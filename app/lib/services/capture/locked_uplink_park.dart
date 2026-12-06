@@ -20,6 +20,7 @@ class LockedUplinkParkInputs {
     required this.omiDevice,
     required this.opusCodec,
     required this.walSupported,
+    required this.pendantRingCustody,
     required this.lastFrameAccepted,
     required this.retentionRisk,
     required this.storageBackpressure,
@@ -40,6 +41,9 @@ class LockedUplinkParkInputs {
   final bool omiDevice;
   final bool opusCodec;
   final bool walSupported;
+
+  /// Pendant flash ring retains live frames until the app writes to disk and sends ADVANCE.
+  final bool pendantRingCustody;
   final bool lastFrameAccepted;
   final bool retentionRisk;
   final bool storageBackpressure;
@@ -62,6 +66,7 @@ enum LockedUplinkParkBlocker {
   notOmi,
   notOpus,
   walUnsupported,
+  noDurableCustody,
   walRefused,
   retentionRisk,
   storageBackpressure,
@@ -82,6 +87,7 @@ LockedUplinkParkBlocker? lockedUplinkParkBlocker(LockedUplinkParkInputs i) {
   if (!i.omiDevice) return LockedUplinkParkBlocker.notOmi;
   if (!i.opusCodec) return LockedUplinkParkBlocker.notOpus;
   if (!i.walSupported) return LockedUplinkParkBlocker.walUnsupported;
+  if (!i.pendantRingCustody) return LockedUplinkParkBlocker.noDurableCustody;
   if (!i.lastFrameAccepted) return LockedUplinkParkBlocker.walRefused;
   if (i.retentionRisk) return LockedUplinkParkBlocker.retentionRisk;
   if (i.storageBackpressure) return LockedUplinkParkBlocker.storageBackpressure;
@@ -119,6 +125,9 @@ class LockedUplinkPark {
   /// The longest an End waits for the parked tail to be sealed, flushed and offered for upload.
   static const endTailTimeout = Duration(seconds: 10);
 
+  /// Bounded replay queue for WAL-refused frames during the unpark-to-reconnect gap (~5 s Opus).
+  static const maxRefusedFrames = 250;
+
   final CaptureScheduling _scheduling;
   final DateTime Function() _now;
   final LockedUplinkParkInputs Function() _inputs;
@@ -135,8 +144,29 @@ class LockedUplinkPark {
   Timer? _recheck;
   Timer? _burst;
   Future<void>? _tail;
+  final List<List<int>> _refusedFrames = [];
 
   bool get parked => _parked;
+  bool get hasRefusedFrames => _refusedFrames.isNotEmpty;
+
+  /// Holds a WAL-refused frame while the uplink recovers after an emergency unpark.
+  void holdRefusedFrame(List<int> payload) {
+    if (_closed) return;
+    if (_refusedFrames.length >= maxRefusedFrames) _refusedFrames.removeAt(0);
+    _refusedFrames.add(List<int>.of(payload));
+  }
+
+  /// Replays any held refused frames onto the reconnected live socket in FIFO order.
+  void drainRefusedFrames(void Function(List<int>) send) {
+    if (_refusedFrames.isEmpty) return;
+    final pending = List<List<int>>.of(_refusedFrames);
+    _refusedFrames.clear();
+    for (final frame in pending) {
+      send(frame);
+    }
+  }
+
+  void clearRefusedFrames() => _refusedFrames.clear();
 
   /// Why the uplink may not park right now; null means it may.
   LockedUplinkParkBlocker? get blocker {
@@ -246,6 +276,7 @@ class LockedUplinkPark {
   void close() {
     _closed = true;
     _parked = false;
+    _refusedFrames.clear();
     _recheck?.cancel();
     _burst?.cancel();
     _recheck = _burst = null;

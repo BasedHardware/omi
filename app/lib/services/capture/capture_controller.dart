@@ -17,6 +17,7 @@ import 'package:omi/services/sockets/local_stt_failure.dart';
 import 'dart:async';
 
 import 'package:omi/services/capture/uplink_silence_timer.dart';
+import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/sync_wake_scope.dart';
 import 'dart:convert';
 import 'package:permission_handler/permission_handler.dart';
@@ -2094,7 +2095,7 @@ class CaptureController extends ChangeNotifier
     int? deviceRevision,
   }) async {
     final socketWasReconnecting = _socketReconnectPending;
-    if (_deviceIdentityStale(deviceRevision)) {
+    if (_deviceIdentityStale(deviceRevision) || _lockedPark.holdsUplink()) {
       await _releaseStaleTranscriptionSocket(socket);
       return;
     }
@@ -2112,6 +2113,8 @@ class CaptureController extends ChangeNotifier
       _lastPublishedSocketCustomStt = socket.customSttMode;
       _localPreview.socketPublished(declared: socket.localPreview, send: _sendPendantToSocket);
       _beginWedgeSession(socket);
+      _lockedPark
+          .drainRefusedFrames((bytes) => _sendPendantToSocket(HeldPendantFrame(bytes, null, false, _now(), null)));
       if (_sessionStartSeconds == 0) {
         liveHeldAudio.reset();
         _sessionStartSeconds = _now().millisecondsSinceEpoch ~/ 1000;
@@ -3348,6 +3351,7 @@ class CaptureController extends ChangeNotifier
     _keepAliveTimer?.cancel();
     _keepAliveTimer = null;
     _liveRecovery.kickTimer?.cancel();
+    _lockedPark.close();
     _continuityTimer?.cancel();
     _continuityTimer = null;
     unawaited(_sessionOwner?.close());
@@ -3361,6 +3365,7 @@ class CaptureController extends ChangeNotifier
     recordingState = state;
     if (state == RecordingState.stop) {
       _retireEndBarrier();
+      _lockedPark.clearRefusedFrames();
       _localPreview.end(send: _openSocketSender);
     }
     if (state == RecordingState.deviceRecord) _reconcileTranscriptionKeepAlive();
@@ -4260,6 +4265,7 @@ class CaptureController extends ChangeNotifier
     // finish that came through the coordinator brings its own, from before it queued). It goes with the
     // request for measurement only (X-Omi-End-Tapped-At); nothing on this phone reads it.
     final endTappedAt = tappedAt ?? DateTime.now();
+    final endedAtNow = DateTime.now();
     if (_lockedPark.beforeEnd() case final parkedTail?) await parkedTail; // Parked audio uploads first.
     // Reliability experiment end_checkpoint: the End is a barrier in the audio. Wait (bounded) until
     // its closing pendant packet has left this phone, then name the End and its lane so the server
@@ -4268,7 +4274,7 @@ class CaptureController extends ChangeNotifier
     // Reliability experiment end_open_conversation: the End happened now, not when the request leaves
     // (it waits for the disk below). Seal the speech file still being written so the audio up to this
     // moment is published, and send the moment with the request. Off: neither happens.
-    var endedAt = checkpoint || ReliabilityExperiments.enabled('end_open_conversation') ? DateTime.now() : null;
+    var endedAt = checkpoint || ReliabilityExperiments.enabled('end_open_conversation') ? endedAtNow : null;
     EndCheckpoint? retry;
     if (endedAt != null && (checkpoint || ExperimentalDesign.enabled)) {
       final unanswered = _unansweredEndAt;

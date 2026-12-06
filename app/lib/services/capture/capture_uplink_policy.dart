@@ -245,14 +245,21 @@ extension _CaptureUplinkPolicy on CaptureController {
         wake: () => RecordingTransferCoordinator.instance.wake(WakeTrigger.mobileBatchReady),
       );
 
+  bool _pendantDurableRingCustodyActive() {
+    final deviceId = _recordingDevice?.id;
+    if (deviceId == null || deviceId.isEmpty) return false;
+    final custody = PendantRingCustody.shared;
+    final epoch = custody.latestEpoch(deviceId);
+    final ringId = custody.currentRingId(deviceId);
+    return custody.sourceMarks(deviceId, epoch, ringId) != null;
+  }
+
   LockedUplinkParkInputs _lockedUplinkParkInputs() {
     final experiment = ReliabilityExperiments.enabled(LockedUplinkPark.experiment);
     LocalWalSyncImpl? phone;
     if (experiment) {
-      try {
-        final sync = _wal.getSyncs().phone;
-        if (sync is LocalWalSyncImpl) phone = sync;
-      } catch (_) {}
+      final sync = _wal.getSyncs().phone;
+      if (sync is LocalWalSyncImpl) phone = sync;
     }
     return LockedUplinkParkInputs(
       experimentEnabled: experiment,
@@ -261,6 +268,7 @@ extension _CaptureUplinkPolicy on CaptureController {
       omiDevice: _recordingDevice?.type == DeviceType.omi,
       opusCodec: _localPreview.pendantCodec.isOpusSupported(),
       walSupported: _isWalSupported,
+      pendantRingCustody: experiment && _pendantDurableRingCustodyActive(),
       lastFrameAccepted: phone?.lastFrameAccepted ?? false,
       retentionRisk: phone?.retentionRisk != null,
       storageBackpressure: phone?.pendantStorageBackpressureActive ?? false,
@@ -295,16 +303,19 @@ extension _CaptureUplinkPolicy on CaptureController {
     _kickLiveRecovery('locked_uplink_unpark');
   }
 
-  /// While parked the uplink returns the moment the safety copy stops keeping every frame.
-  void _checkParkedCustody(bool walAccepted) {
+  /// While parked the uplink returns the moment durable custody stops holding every frame.
+  void _checkParkedCustody(bool walAccepted, List<int> payload) {
     final phone = _wal.getSyncs().phone;
+    if (!walAccepted) _lockedPark.holdRefusedFrame(payload);
     final reason = !walAccepted || phone is! LocalWalSyncImpl
         ? 'wal_refused'
-        : phone.retentionRisk != null
-            ? 'retention_risk'
-            : phone.pendantStorageBackpressureActive
-                ? 'storage_backpressure'
-                : null;
+        : !_pendantDurableRingCustodyActive()
+            ? 'no_durable_custody'
+            : phone.retentionRisk != null
+                ? 'retention_risk'
+                : phone.pendantStorageBackpressureActive
+                    ? 'storage_backpressure'
+                    : null;
     if (reason != null) _lockedPark.unpark(reason);
   }
 }

@@ -7,7 +7,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 
 import '../support/capture/capture_replay_world.dart';
@@ -21,6 +24,7 @@ const _clear = LockedUplinkParkInputs(
   omiDevice: true,
   opusCodec: true,
   walSupported: true,
+  pendantRingCustody: true,
   lastFrameAccepted: true,
   retentionRisk: false,
   storageBackpressure: false,
@@ -40,6 +44,7 @@ LockedUplinkParkInputs _with({
   bool? omiDevice,
   bool? opusCodec,
   bool? walSupported,
+  bool? pendantRingCustody,
   bool? lastFrameAccepted,
   bool? retentionRisk,
   bool? storageBackpressure,
@@ -58,6 +63,7 @@ LockedUplinkParkInputs _with({
       omiDevice: omiDevice ?? _clear.omiDevice,
       opusCodec: opusCodec ?? _clear.opusCodec,
       walSupported: walSupported ?? _clear.walSupported,
+      pendantRingCustody: pendantRingCustody ?? _clear.pendantRingCustody,
       lastFrameAccepted: lastFrameAccepted ?? _clear.lastFrameAccepted,
       retentionRisk: retentionRisk ?? _clear.retentionRisk,
       storageBackpressure: storageBackpressure ?? _clear.storageBackpressure,
@@ -135,6 +141,7 @@ void main() {
       'non-Omi device': (_with(omiDevice: false), LockedUplinkParkBlocker.notOmi),
       'non-Opus codec': (_with(opusCodec: false), LockedUplinkParkBlocker.notOpus),
       'WAL unsupported': (_with(walSupported: false), LockedUplinkParkBlocker.walUnsupported),
+      'no durable pendant custody': (_with(pendantRingCustody: false), LockedUplinkParkBlocker.noDurableCustody),
       'last frame refused': (_with(lastFrameAccepted: false), LockedUplinkParkBlocker.walRefused),
       'retention risk': (_with(retentionRisk: true), LockedUplinkParkBlocker.retentionRisk),
       'storage backpressure': (_with(storageBackpressure: true), LockedUplinkParkBlocker.storageBackpressure),
@@ -353,7 +360,16 @@ void main() {
     late ScriptedDeviceConnection link;
     late _RecordingWedgeMonitor wedge;
     late List<String> events;
+    late int nextSeq;
+    var controllerDisposedInTest = false;
     final pendant = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
+
+    void emitSequentialAudio([int count = 1, int value = 7]) {
+      for (var i = 0; i < count; i++) {
+        final seq = nextSeq++;
+        link.emitRawAudio([seq & 0xFF, (seq >> 8) & 0xFF, 0, ...List<int>.filled(80, value)]);
+      }
+    }
 
     setUp(() async {
       ReliabilityExperiments.overrideForTesting({LockedUplinkPark.experiment});
@@ -364,19 +380,34 @@ void main() {
       world.socketStopReportsClose = true;
       link = ScriptedDeviceConnection();
       world.deviceConnection = link;
+      await PendantRingCustody.shared.beginConnection(
+        pendant.id,
+        1,
+        RingInfo(
+          readSeq: 0,
+          writeSeq: 10,
+          capacityPackets: 1000,
+          droppedPackets: 0,
+          packetSize: 444,
+          ringId: 42,
+        ),
+        effectiveCaps: RingProtocol.capRingId,
+      );
+      PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, true);
       await world.controller.streamDeviceRecording(device: pendant);
       await world.settle();
       events = <String>[];
+      nextSeq = 0;
+      controllerDisposedInTest = false;
       world.controller.lockedUplinkParkForTesting.wake = () async => events.add('burst');
-      for (var i = 0; i < 20; i++) {
-        link.emitAudio();
-      }
+      emitSequentialAudio(20);
       await world.settle();
     });
 
     tearDown(() async {
+      PendantRingCustody.shared.endConnection(pendant.id, 1);
       ReliabilityExperiments.overrideForTesting(null);
-      await world.dispose();
+      if (!controllerDisposedInTest) await world.dispose();
     });
 
     LocalWalSyncImpl phone() => world.wal.syncs.phone;
@@ -432,7 +463,7 @@ void main() {
       final sent = socket.sentBinary.length;
       final before = await walFrames();
       for (var i = 0; i < 300; i++) {
-        link.emitAudio();
+        emitSequentialAudio(1);
       }
       await world.settle();
       expect(phone().lastFrameAccepted, isTrue);
@@ -531,11 +562,11 @@ void main() {
     test('storage backpressure on the safety WAL unparks on the next frame', () async {
       await lockAndPark();
       world.freeDiskBytes = minFreeDiskReserveBytes;
-      link.emitAudio();
+      emitSequentialAudio(1);
       await phone().onAudioCodecChanged(BleAudioCodec.opus);
       await world.settle();
       expect(phone().pendantStorageBackpressureActive, isTrue);
-      link.emitAudio();
+      emitSequentialAudio(1);
       await world.settle();
       expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
       // INV-CAP-1 still: capture was never paused.
@@ -544,9 +575,7 @@ void main() {
 
     test('an End seals, flushes and bursts the parked audio before it is forwarded', () async {
       await lockAndPark();
-      for (var i = 0; i < 200; i++) {
-        link.emitAudio();
-      }
+      emitSequentialAudio(200);
       await world.settle();
       final upload = Completer<void>();
       var framesAtBurst = -1;
@@ -581,6 +610,95 @@ void main() {
       await world.controller.forceProcessingCurrentConversation(manualFinish: true);
       await world.settle();
       expect(events, ['end_forwarded']);
+    });
+
+    test('F4: refuses to park without active pendant ring custody and unparks if custody breaks', () async {
+      PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, false);
+      world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+      await world.elapse(LockedUplinkPark.debounce);
+      expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
+      expect(world.controller.lockedUplinkParkForTesting.blocker, LockedUplinkParkBlocker.noDurableCustody);
+
+      // Re-enabling ring custody lets the next recheck park, and breaking custody unparks on the next frame.
+      PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, true);
+      await world.elapse(LockedUplinkPark.debounce);
+      expect(world.controller.lockedUplinkParkForTesting.parked, isTrue);
+
+      PendantRingCustody.shared.setLivePersistEnabled(pendant.id, 1, false);
+      emitSequentialAudio(1);
+      await world.settle();
+      expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
+    });
+
+    test('F1: WAL refusal while parked holds the refused frame and replays it once the socket reconnects', () async {
+      await lockAndPark();
+      final park = world.controller.lockedUplinkParkForTesting;
+      final refusedPayload = <int>[1, 2, 3, 99, 88, 77];
+      park.holdRefusedFrame(refusedPayload);
+      expect(park.hasRefusedFrames, isTrue);
+      park.unpark('wal_refused');
+      // Advance virtual time so recovery reconnects a fresh socket.
+      await world.elapse(const Duration(seconds: 15));
+      await world.settle();
+      expect(park.hasRefusedFrames, isFalse);
+      expect(world.sockets.last.transport.sentBinary, contains(equals(refusedPayload)));
+    });
+
+    test('F2: in-flight socket open completing after park is discarded without replacing socket', () async {
+      final gate = Completer<BleAudioCodec>();
+      world.audioCodecRead = (_) => gate.future;
+      // Trigger a reconnect attempt while paused before the 30 s debounce elapses.
+      world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+      world.socket!.emitClose();
+      await world.elapse(const Duration(seconds: 5));
+      final beforeCount = world.sockets.length;
+      // Cross the 30 s park boundary while the reconnect socket open is suspended on audioCodecRead.
+      await world.elapse(LockedUplinkPark.debounce);
+      expect(world.controller.lockedUplinkParkForTesting.parked, isTrue);
+      // Release the suspended socket open: _publishTranscriptionSocket must discard it cleanly.
+      gate.complete(BleAudioCodec.opus);
+      await world.settle();
+      expect(world.controller.lockedUplinkParkForTesting.parked, isTrue);
+      expect(world.controller.transcriptServiceReady, isFalse);
+      for (final s in world.sockets.skip(beforeCount)) {
+        expect(s.transport.closeCalls, greaterThanOrEqualTo(1));
+      }
+    });
+
+    test('F3: End stamps endedAt before awaiting parkedTail', () async {
+      ReliabilityExperiments.overrideForTesting({LockedUplinkPark.experiment, 'end_open_conversation'});
+      await lockAndPark();
+      final upload = Completer<void>();
+      DateTime? capturedEndedAt;
+      world.controller.liveWordsOnEnd = (at) {
+        capturedEndedAt = at;
+        return null;
+      };
+      world.controller.lockedUplinkParkForTesting.wake = () => upload.future;
+      world.onProcessInProgress = () {};
+
+      final beforeEnd = DateTime.now();
+      final end = world.controller.forceProcessingCurrentConversation(manualFinish: true);
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      final afterWait = DateTime.now();
+      upload.complete();
+      await end;
+      await world.settle();
+      expect(capturedEndedAt, isNotNull);
+      expect(capturedEndedAt!.isBefore(afterWait), isTrue,
+          reason: 'endedAt must be stamped before the parked-tail await');
+      expect(capturedEndedAt!.difference(beforeEnd).inMilliseconds, lessThan(100));
+    });
+
+    test('F5: CaptureController.dispose closes park timers immediately', () async {
+      await lockAndPark();
+      final park = world.controller.lockedUplinkParkForTesting;
+      controllerDisposedInTest = true;
+      world.controller.dispose();
+      expect(park.parked, isFalse);
+      final beforeBursts = events.length;
+      await world.elapse(LockedUplinkPark.burstInterval * 2);
+      expect(events.length, beforeBursts, reason: 'burst timer must not fire after dispose');
     });
   });
 }
