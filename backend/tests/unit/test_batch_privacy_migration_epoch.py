@@ -347,9 +347,12 @@ def _valid_ledger(redrive, intent_id, action, *, approval_digest='a' * 64, manif
         'action': action,
         'dead_letter_error': error,
         'approval_digest': approval_digest,
-        'approved_by': 'David Zhang',
-        'operator': 'omi-operator',
-        'reviewed_revision': '018fcb543be',
+        'approval_comment_id': '01a24d03-b54d-7638-a275-2035fd17e85d',
+        'approval_revision': 1,
+        'operator': {'user_id': 'operator-id', 'email': 'operator@example.com'},
+        'reviewed_revision': 'a' * 40,
+        'proof_action': 'terminal_review' if action == 'terminal_close' else 'retained',
+        'proof_basis': 'test_basis',
         'manifest_sha256': manifest_sha,
         'evidence_digest': 'c' * 64,
         'custodian': 'omi-privacy-custody',
@@ -379,34 +382,90 @@ def _redrive_with_ledger(monkeypatch, store, ledger_store, extra_args=()):
 
 def test_a4_verifies_custody_dispositions_and_reconciles_manifest(monkeypatch, capsys, tmp_path):
     import json
+    from scripts import batch_privacy_custody_manifest as custody
     from scripts import redrive_batch_privacy_migration_epoch as redrive
 
+    source_binding = {'proof_basis': 'test_basis'}
+    rows = [
+        {
+            'intent_id': 'row-c',
+            'expected_state': 'dead_lettered',
+            'expected_cause': 'recording_lane_unproven',
+            'expected_update_time': COPIED.isoformat(),
+            'cohort': 'recording_lane_unproven',
+            'action': 'transfer_custody',
+            'reason': 'retained under custody policy',
+            'explicit_history_required': False,
+            'proof_action': 'retained',
+            'proof_basis': 'test_basis',
+            'source_binding': source_binding,
+            'obligations': ['retain_audit_record'],
+            'custodian': 'omi-privacy-custody',
+            'retention_policy': {'policy': 'retain_7y'},
+        },
+        {
+            'intent_id': 'row-a',
+            'expected_state': 'dead_lettered',
+            'expected_cause': 'scope_history_ambiguous',
+            'expected_update_time': COPIED.isoformat(),
+            'cohort': 'within_7d',
+            'action': 'terminal_close',
+            'reason': 'source scope proves no retained artifact',
+            'explicit_history_required': False,
+            'proof_action': 'terminal_review',
+            'proof_basis': 'test_basis',
+            'source_binding': source_binding,
+            'obligations': ['archive_decision'],
+            'custodian': 'omi-privacy-custody',
+            'retention_policy': {'policy': 'closed_permanent'},
+        },
+    ]
     manifest = {
-        'schema_version': redrive.CUSTODY_MANIFEST_SCHEMA,
-        'epoch': redrive.canonical_epoch_str(EPOCH),
-        'rows': [
-            {'intent_id': 'row-c', 'action': 'transfer_custody'},
-            {'intent_id': 'row-a', 'action': 'terminal_close'},
-        ],
+        **custody.CUSTODY_HEADER,
+        'rows': rows,
+        'inventory_digest': custody.compute_inventory_digest(rows),
+        'inventory_counts': custody.compute_inventory_counts(rows),
     }
     manifest_sha = redrive.canonical_json_sha256(manifest)
-    approval = {
-        'approved_by': 'David Zhang',
-        'epoch': redrive.canonical_epoch_str(EPOCH),
-        'manifest_sha256': manifest_sha,
-    }
-    approval_sha = redrive.canonical_json_sha256(approval)
     manifest_path = tmp_path / 'm.json'
-    approval_path = tmp_path / 'a.json'
     manifest_path.write_text(json.dumps(manifest))
-    approval_path.write_text(json.dumps(approval))
+    approval_sha = 'a' * 64
 
     disp_c, ledger_c = _valid_ledger(
-        redrive, 'row-c', 'transfer_custody', approval_digest=approval_sha, manifest_sha=manifest_sha
+        redrive,
+        'row-c',
+        'transfer_custody',
+        approval_digest=approval_sha,
+        manifest_sha=manifest_sha,
+        epoch=custody.EPOCH,
     )
     disp_a, ledger_a = _valid_ledger(
-        redrive, 'row-a', 'terminal_close', approval_digest=approval_sha, manifest_sha=manifest_sha
+        redrive,
+        'row-a',
+        'terminal_close',
+        approval_digest=approval_sha,
+        manifest_sha=manifest_sha,
+        epoch=custody.EPOCH,
     )
+    for ledger, row in ((ledger_c, rows[0]), (ledger_a, rows[1])):
+        ledger.update(
+            {
+                'row_version': row['expected_update_time'],
+                'expected_cause': row['expected_cause'],
+                'cohort': row['cohort'],
+                'explicit_history_required': row['explicit_history_required'],
+                'proof_action': row['proof_action'],
+                'proof_basis': row['proof_basis'],
+                'manifest_sha256': manifest_sha,
+                'inventory_digest': manifest['inventory_digest'],
+                'custodian': row['custodian'],
+                'retention_policy': row['retention_policy'],
+                'obligations': row['obligations'],
+                'reason': row['reason'],
+                'source_proof_refs': row['source_binding'],
+                'evidence_digest': custody.compute_evidence_digest(row, row['source_binding']),
+            }
+        )
     store = {
         'row-c': {
             'uid': 'owner',
@@ -439,7 +498,7 @@ def test_a4_verifies_custody_dispositions_and_reconciles_manifest(monkeypatch, c
         monkeypatch,
         store,
         ledger_store,
-        extra_args=['--custody-manifest', str(manifest_path), '--approval', str(approval_path)],
+        extra_args=['--custody-manifest', str(manifest_path), '--epoch', custody.EPOCH.isoformat()],
     )
     assert run() == 0
     out = _report(capsys)
@@ -453,11 +512,16 @@ def test_a4_verifies_custody_dispositions_and_reconciles_manifest(monkeypatch, c
     assert out['rows_scanned_by_kind']['custody_ledger_scan'] >= 1
 
     # Manifest expecting an additional disposition fails reconciliation with exit 3.
-    manifest['rows'].append({'intent_id': 'row-missing', 'action': 'terminal_close'})
-    manifest_sha2 = redrive.canonical_json_sha256(manifest)
-    approval['manifest_sha256'] = manifest_sha2
+    manifest['rows'].append(
+        {
+            **rows[1],
+            'intent_id': 'row-missing',
+            'expected_state': 'dead_lettered',
+        }
+    )
+    manifest['inventory_digest'] = custody.compute_inventory_digest(manifest['rows'])
+    manifest['inventory_counts'] = custody.compute_inventory_counts(manifest['rows'])
     manifest_path.write_text(json.dumps(manifest))
-    approval_path.write_text(json.dumps(approval))
     assert run() == 3
     out2 = _report(capsys)
     assert out2['custody_reconciliation']['matched'] is False
@@ -568,8 +632,14 @@ def test_a4_verified_authorized_reenter_ledger_counted_not_orphan(monkeypatch, c
             'approved_generations': [{'uri_sha256': 'd' * 64, 'generation': 42}],
             'executed_obligations': ['delete_storage_object', 'delete_receipt'],
             'approval_digest': 'a' * 64,
+            'approval_comment_id': '01a24d03-b54d-7638-a275-2035fd17e85d',
+            'approval_revision': 1,
+            'operator': {'user_id': 'operator-id', 'email': 'operator@example.com'},
+            'reviewed_revision': 'a' * 40,
             'manifest_sha256': 'b' * 64,
             'evidence_digest': 'c' * 64,
+            'proof_action': 'retained',
+            'proof_basis': 'test_basis',
             'source_proof_refs': {'proof_basis': 'receipt_lane_unknown'},
         }
     }

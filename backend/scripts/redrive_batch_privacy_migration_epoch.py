@@ -63,12 +63,13 @@ from database.privacy_check_metrics import POST_WINDOW_DEAD_LETTERS
 from scripts.batch_privacy_custody_manifest import (
     CUSTODY_COLLECTION as CUSTODY_COLLECTION,
     CUSTODY_LEDGER_SCHEMA as CUSTODY_LEDGER_SCHEMA,
-    CUSTODY_MANIFEST_SCHEMA as CUSTODY_MANIFEST_SCHEMA,
     DISPOSITION_DEAD_LETTERS as DISPOSITION_DEAD_LETTERS,
     DISPOSITION_ERRORS as DISPOSITION_ERRORS,
     canonical_epoch_str as canonical_epoch_str,
     canonical_json_sha256 as canonical_json_sha256,
+    compute_evidence_digest as compute_evidence_digest,
     custody_disposition_id as custody_disposition_id,
+    read_custody_manifest as read_custody_manifest,
     verify_authorized_reenter_ledger as verify_authorized_reenter_ledger,
     verify_ledger_record as verify_ledger_record,
 )
@@ -250,6 +251,7 @@ def verify_custody_dispositions(
                 'disposition_id': disp_id,
                 'approval_digest': approval_digest,
                 'manifest_sha256': ledger_data['manifest_sha256'],
+                'ledger': ledger_data,
             }
             result.verified_counts[cause] += 1
         else:
@@ -275,6 +277,7 @@ def verify_custody_dispositions(
                     'disposition_id': doc_id,
                     'approval_digest': ledger_data['approval_digest'],
                     'manifest_sha256': ledger_data['manifest_sha256'],
+                    'ledger': ledger_data,
                 }
             elif isinstance(l_intent_id, str) and l_intent_id in live_by_id:
                 result.orphan_ledger_entries.append(
@@ -312,35 +315,23 @@ def verify_custody_dispositions(
 def reconcile_verified_dispositions(
     verification: CustodyVerification,
     manifest_path: Path,
-    approval_path: Path | None,
     epoch: datetime,
 ) -> dict[str, Any]:
-    """Reconcile distinct verified live dispositions in this epoch against an approved custody manifest."""
-    with manifest_path.open() as handle:
-        manifest = json.load(handle)
-    if not isinstance(manifest, dict) or manifest.get('schema_version') != CUSTODY_MANIFEST_SCHEMA:
-        raise ValueError('invalid custody manifest schema')
+    """Reconcile historical ledger receipts against the custody manifest without rereading live approval."""
+    manifest, manifest_digest = read_custody_manifest(manifest_path)
     if canonical_epoch_str(manifest.get('epoch', '')) != canonical_epoch_str(epoch):
         raise ValueError('custody manifest epoch mismatch')
-    manifest_digest = canonical_json_sha256(manifest)
-    expected_approval_digest: str | None = None
-    if approval_path is not None:
-        with approval_path.open() as handle:
-            approval = json.load(handle)
-        if not isinstance(approval, dict) or approval.get('manifest_sha256') != manifest_digest:
-            raise ValueError('approval manifest_sha256 mismatch')
-        if canonical_epoch_str(approval.get('epoch', '')) != canonical_epoch_str(epoch):
-            raise ValueError('approval epoch mismatch')
-        expected_approval_digest = canonical_json_sha256(approval)
     rows = manifest.get('rows')
     if not isinstance(rows, list):
         raise ValueError('invalid custody manifest rows')
     expected_dispositions: dict[str, str] = {}
+    manifest_rows: dict[str, dict[str, Any]] = {}
     expected_reenters: set[str] = set()
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get('intent_id'), str):
             raise ValueError('invalid custody manifest row')
         intent_id = row['intent_id']
+        manifest_rows[intent_id] = row
         action = row.get('action')
         if action in DISPOSITION_ERRORS:
             expected_dispositions[intent_id] = DISPOSITION_ERRORS[action]
@@ -354,11 +345,32 @@ def reconcile_verified_dispositions(
         if verified is None:
             missing_dispositions += 1
             continue
-        if (
-            verified['cause'] != expected_cause
-            or verified['manifest_sha256'] != manifest_digest
-            or (expected_approval_digest is not None and verified['approval_digest'] != expected_approval_digest)
-        ):
+        if verified['cause'] != expected_cause or verified['manifest_sha256'] != manifest_digest:
+            action_or_digest_mismatches += 1
+            continue
+        row_spec = manifest_rows[intent_id]
+        ledger = verified['ledger']
+        expected_ledger_fields = {
+            'intent_id': intent_id,
+            'epoch': canonical_epoch_str(epoch),
+            'row_version': row_spec['expected_update_time'],
+            'expected_cause': row_spec['expected_cause'],
+            'cohort': row_spec['cohort'],
+            'explicit_history_required': row_spec['explicit_history_required'],
+            'proof_action': row_spec['proof_action'],
+            'proof_basis': row_spec['proof_basis'],
+            'action': row_spec['action'],
+            'dead_letter_error': expected_cause,
+            'manifest_sha256': manifest_digest,
+            'inventory_digest': manifest['inventory_digest'],
+            'custodian': row_spec['custodian'],
+            'retention_policy': row_spec['retention_policy'],
+            'obligations': row_spec['obligations'],
+            'reason': row_spec['reason'],
+            'source_proof_refs': row_spec['source_binding'],
+            'evidence_digest': compute_evidence_digest(row_spec, row_spec['source_binding']),
+        }
+        if any(ledger.get(key) != value for key, value in expected_ledger_fields.items()):
             action_or_digest_mismatches += 1
 
     unexpected_live = sum(1 for intent_id in verification.verified_by_intent if intent_id not in expected_dispositions)
@@ -367,8 +379,31 @@ def reconcile_verified_dispositions(
         verified = verification.verified_authorized_reenters.get(intent_id)
         if verified is None or verified['manifest_sha256'] != manifest_digest:
             missing_reenters += 1
-        elif expected_approval_digest is not None and verified['approval_digest'] != expected_approval_digest:
-            action_or_digest_mismatches += 1
+        else:
+            row_spec = manifest_rows[intent_id]
+            ledger = verified['ledger']
+            expected_ledger_fields = {
+                'intent_id': intent_id,
+                'epoch': canonical_epoch_str(epoch),
+                'row_version': row_spec['expected_update_time'],
+                'expected_cause': row_spec['expected_cause'],
+                'cohort': row_spec['cohort'],
+                'explicit_history_required': row_spec['explicit_history_required'],
+                'proof_action': row_spec['proof_action'],
+                'proof_basis': row_spec['proof_basis'],
+                'action': 'authorized_reenter',
+                'status': 'completed',
+                'manifest_sha256': manifest_digest,
+                'inventory_digest': manifest['inventory_digest'],
+                'custodian': row_spec['custodian'],
+                'retention_policy': row_spec['retention_policy'],
+                'obligations': row_spec['obligations'],
+                'reason': row_spec['reason'],
+                'source_proof_refs': row_spec['source_binding'],
+                'evidence_digest': compute_evidence_digest(row_spec, row_spec['source_binding']),
+            }
+            if any(ledger.get(key) != value for key, value in expected_ledger_fields.items()):
+                action_or_digest_mismatches += 1
     unexpected_reenters = sum(
         1 for intent_id in verification.verified_authorized_reenters if intent_id not in expected_reenters
     )
@@ -378,11 +413,11 @@ def reconcile_verified_dispositions(
         and unexpected_live == 0
         and missing_reenters == 0
         and unexpected_reenters == 0
+        and not verification.orphan_ledger_entries
         and not verification.conflicting_ledger_entries
     )
     return {
         'manifest_sha256': manifest_digest,
-        'approval_digest': expected_approval_digest,
         'expected_dispositions': dict(sorted(Counter(expected_dispositions.values()).items())),
         'verified_dispositions': dict(sorted(verification.verified_counts.items())),
         'expected_authorized_reenters': len(expected_reenters),
@@ -632,14 +667,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         '--custody-manifest', type=Path, help='optional custody manifest to reconcile verified dispositions'
     )
-    parser.add_argument(
-        '--approval', type=Path, help='optional independent approval JSON paired with --custody-manifest'
-    )
     args = parser.parse_args(argv)
     if args.claim_only and not args.apply:
         parser.error('--claim-only needs --apply')
-    if args.approval is not None and args.custody_manifest is None:
-        parser.error('--approval requires --custody-manifest')
     if not 1 <= args.workers <= 128:
         parser.error('--workers must be 1-128')
     if args.target_database == args.source_database:
@@ -729,7 +759,7 @@ def main(argv: list[str] | None = None) -> int:
         remaining = sum(classify(row, verification) == 'eligible' for row in left)
     causes, retries = unresolved(left, verification)
     reconciliation = (
-        reconcile_verified_dispositions(verification, args.custody_manifest, args.approval, args.epoch)
+        reconcile_verified_dispositions(verification, args.custody_manifest, args.epoch)
         if args.custody_manifest is not None
         else None
     )
@@ -776,8 +806,16 @@ def main(argv: list[str] | None = None) -> int:
     failed_claims = classes['claim_failed']
     if status != 'complete' or pending or remaining or failed_claims:
         return 2
+    if verification.conflicting_ledger_entries or verification.orphan_ledger_entries:
+        return 3
     reconcile_failed = reconciliation is not None and not reconciliation['matched']
-    if args.apply and not args.claim_only and (causes or verification.conflicting_ledger_entries or reconcile_failed):
+    if (
+        args.apply
+        and not args.claim_only
+        and (
+            causes or verification.conflicting_ledger_entries or verification.orphan_ledger_entries or reconcile_failed
+        )
+    ):
         return 3
     if not args.apply and reconcile_failed:
         return 3

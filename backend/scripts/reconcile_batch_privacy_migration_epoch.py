@@ -21,6 +21,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 from typing import Any, Callable
 
@@ -46,6 +47,11 @@ from scripts.batch_privacy_custody_manifest import (
     CUSTODY_INTENT_FIELDS as CUSTODY_INTENT_FIELDS,
     CUSTODY_LEDGER_SCHEMA as CUSTODY_LEDGER_SCHEMA,
     CUSTODY_MANIFEST_SCHEMA as CUSTODY_MANIFEST_SCHEMA,
+    APPROVAL_ISSUE_ID as APPROVAL_ISSUE_ID,
+    APPROVAL_SCHEMA as APPROVAL_SCHEMA,
+    APPROVAL_WORKSPACE_ID as APPROVAL_WORKSPACE_ID,
+    APPROVER_EMAIL as APPROVER_EMAIL,
+    APPROVER_USER_ID as APPROVER_USER_ID,
     DISPOSITION_ERRORS as DISPOSITION_ERRORS,
     EPOCH as EPOCH,
     LANE_CAUSE as LANE_CAUSE,
@@ -64,8 +70,9 @@ from scripts.batch_privacy_custody_manifest import (
     execute_custody_manifest,
     execute_custody_plan,
     parse_pinned_generation as parse_pinned_generation,
-    read_approval as read_approval,
+    parse_approval_content as parse_approval_content,
     read_custody_manifest as read_custody_manifest,
+    validate_approval_payload as validate_approval_payload,
     write_custody_plan as write_custody_plan,
 )
 from scripts.redrive_batch_privacy_migration_epoch import BudgetExceededError, Report, parse_time
@@ -116,6 +123,160 @@ JOB_FIELDS = (
     'shadow',
 )
 HEADER = {'schema': 1, 'project': PROJECT, 'target': TARGET, 'source': SOURCE, 'epoch': EPOCH.isoformat()}
+UUID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+
+
+class ApprovalAuthorityUnavailable(RuntimeError):
+    """The authenticated Multica record could not be read authoritatively."""
+
+
+class ApprovalRecordMismatch(ValueError):
+    """The current Multica record no longer matches the pinned approval."""
+
+
+def multica_json(args: list[str], *, lookup: str) -> Any:
+    cli_path = os.getenv('MULTICA_CLI_PATH')
+    if not cli_path:
+        raise ApprovalAuthorityUnavailable(f'Multica {lookup} failed: MULTICA_CLI_PATH is unavailable')
+    command = [cli_path, '--workspace-id', APPROVAL_WORKSPACE_ID, *args]
+    try:
+        result = subprocess.run(command, check=False, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ApprovalAuthorityUnavailable(f'Multica {lookup} failed: {type(error).__name__}') from error
+    if result.returncode != 0:
+        raise ApprovalAuthorityUnavailable(f'Multica {lookup} failed with exit code {result.returncode}')
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise ApprovalAuthorityUnavailable(f'Multica {lookup} returned invalid JSON') from error
+
+
+def authenticated_operator_principal() -> dict[str, str]:
+    profile = multica_json(['user', 'profile', 'get', '--output', 'json'], lookup='operator profile lookup')
+    if (
+        not isinstance(profile, dict)
+        or not isinstance(profile.get('id'), str)
+        or not profile['id'].strip()
+        or not isinstance(profile.get('email'), str)
+        or not profile['email'].strip()
+    ):
+        raise ApprovalAuthorityUnavailable('Multica operator profile lookup returned no user ID and email')
+    return {'user_id': profile['id'], 'email': profile['email']}
+
+
+def resolve_approver_member_id() -> str:
+    members = multica_json(
+        ['workspace', 'member', 'list', APPROVAL_WORKSPACE_ID, '--output', 'json'],
+        lookup='workspace approver membership lookup',
+    )
+    if not isinstance(members, list):
+        raise ApprovalAuthorityUnavailable('Multica workspace approver membership lookup returned invalid data')
+    matches = [
+        member
+        for member in members
+        if isinstance(member, dict)
+        and member.get('email') == APPROVER_EMAIL
+        and member.get('user_id') == APPROVER_USER_ID
+    ]
+    if len(matches) != 1:
+        raise ApprovalAuthorityUnavailable('pinned approver is not uniquely present in workspace configuration')
+    return APPROVER_USER_ID
+
+
+def fetch_approval_comment(comment_id: str) -> dict[str, Any]:
+    if not UUID_RE.fullmatch(comment_id):
+        raise ApprovalRecordMismatch('approval comment reference must be a UUID')
+    comments = multica_json(
+        [
+            'issue',
+            'comment',
+            'list',
+            APPROVAL_ISSUE_ID,
+            '--thread',
+            comment_id,
+            '--tail',
+            '30',
+            '--compact',
+            '--output',
+            'json',
+        ],
+        lookup=f'issue {APPROVAL_ISSUE_ID} comment {comment_id} lookup',
+    )
+    if not isinstance(comments, list):
+        raise ApprovalAuthorityUnavailable('Multica approval comment lookup returned invalid data')
+    matches = [comment for comment in comments if isinstance(comment, dict) and comment.get('id') == comment_id]
+    if len(matches) != 1:
+        raise ApprovalRecordMismatch('approval comment is missing or ambiguous')
+    comment = matches[0]
+    if comment.get('parent_id') is not None:
+        raise ApprovalRecordMismatch('approval comment must be top-level')
+    if comment.get('author_type') != 'member':
+        raise ApprovalRecordMismatch('approval author is not a workspace member')
+    if type(comment.get('revision')) is not int or comment['revision'] < 1:
+        raise ApprovalAuthorityUnavailable('Multica approval comment has no valid revision')
+    if not isinstance(comment.get('content'), str):
+        raise ApprovalAuthorityUnavailable('Multica approval comment has no content')
+    return comment
+
+
+def load_approval_comment(
+    comment_id: str,
+    *,
+    expected_manifest_sha256: str,
+    manifest: dict[str, Any],
+    now: datetime,
+    running_revision: str,
+    operator_principal: dict[str, str],
+    approver_member_id: str,
+) -> tuple[dict[str, Any], str]:
+    comment = fetch_approval_comment(comment_id)
+    if comment.get('author_id') != approver_member_id:
+        raise ApprovalRecordMismatch('approval author ID does not match the pinned workspace member')
+    payload = parse_approval_content(comment['content'])
+    approval, approval_digest = validate_approval_payload(
+        payload,
+        expected_manifest_sha256=expected_manifest_sha256,
+        manifest=manifest,
+        now=now,
+        operator_principal=operator_principal,
+        running_revision=running_revision,
+    )
+    return {
+        **approval,
+        '_approval_comment_id': comment_id,
+        '_approval_revision': comment['revision'],
+        '_approver_member_id': approver_member_id,
+    }, approval_digest
+
+
+def verify_running_revision() -> str:
+    repo_root = Path(__file__).resolve().parents[2]
+    try:
+        result = subprocess.run(
+            ['git', '-C', str(repo_root), 'rev-parse', '--verify', 'HEAD'],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        status = subprocess.run(
+            ['git', '-C', str(repo_root), 'status', '--porcelain', '--untracked-files=normal'],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ApprovalAuthorityUnavailable(f'running revision lookup failed: {type(error).__name__}') from error
+    revision = result.stdout.strip()
+    if (
+        result.returncode != 0
+        or status.returncode != 0
+        or status.stdout.strip()
+        or not re.fullmatch(r'[0-9a-f]{40}', revision)
+    ):
+        raise ApprovalRecordMismatch('running revision is unavailable or the checkout is dirty')
+    return revision
 
 
 def stamp(time: datetime) -> str:
@@ -180,6 +341,7 @@ class Reconciler:
         delete_object_fn: Callable[[str, str], None] | None = None,
         purge_postgres_fn: Callable[[str, str], int] | None = None,
         retire_audio_fn: Callable[..., None] | None = None,
+        approval_readback_fn: Callable[[dict[str, Any]], None] | None = None,
     ):
         self.target, self.source, self.now = target, source, now
         self._now_fn = now_fn or (lambda: self.now)
@@ -187,18 +349,37 @@ class Reconciler:
         self._delete_object_fn = delete_object_fn or (lambda uid, uri: delete_batch_object(uid, uri, timeout=5))
         self._purge_postgres_fn = purge_postgres_fn or purge_owner
         self._retire_audio_fn = retire_audio_fn or retire_recording_audio_job
+        self._approval_readback_fn = approval_readback_fn
+        self._approval_blocker: str | None = None
 
     def current_time(self) -> datetime:
         return self._now_fn()
 
     def check_write_boundary(self, approval: dict[str, Any] | None) -> str | None:
-        """Recheck independent approval validity window and execution kill switch at every write boundary."""
+        """Re-read the pinned approval and execution kill switch at every write boundary."""
+        if self._approval_blocker is not None:
+            return self._approval_blocker
         if approval is not None:
             now = self.current_time()
             valid_from = parse_time(approval['valid_from'])
             valid_until = parse_time(approval['valid_until'])
             if not (valid_from <= now < valid_until):
-                return 'approval_expired'
+                self._approval_blocker = 'approval_expired'
+                return self._approval_blocker
+            if self._approval_readback_fn is None:
+                self._approval_blocker = 'approval_unavailable'
+                return self._approval_blocker
+            try:
+                self._approval_readback_fn(approval)
+            except ApprovalExpiredError:
+                self._approval_blocker = 'approval_expired'
+                return self._approval_blocker
+            except ApprovalAuthorityUnavailable:
+                self._approval_blocker = 'approval_unavailable'
+                return self._approval_blocker
+            except Exception:  # noqa: BLE001 - stop all later writes on any approval mismatch
+                self._approval_blocker = 'approval_changed'
+                return self._approval_blocker
         if not lever_enabled('bpp_late_erasure_execute'):
             return 'execution_gate_closed'
         return None
@@ -475,6 +656,10 @@ class Reconciler:
         action = row_spec['action']
         if action not in DISPOSITION_ERRORS:
             return 'held'
+        if proof.action != row_spec['proof_action'] or proof.basis != row_spec['proof_basis']:
+            return 'proof_changed'
+        if action == 'terminal_close' and proof.action != 'terminal_review':
+            return 'proof_unproven'
         boundary = self.check_write_boundary(approval)
         if boundary is not None:
             return boundary
@@ -495,10 +680,13 @@ class Reconciler:
             'expected_cause': row_spec['expected_cause'],
             'cohort': row_spec['cohort'],
             'explicit_history_required': row_spec['explicit_history_required'],
+            'proof_action': row_spec['proof_action'],
+            'proof_basis': row_spec['proof_basis'],
             'action': action,
             'dead_letter_error': target_error,
             'approval_digest': approval_digest,
-            'approved_by': approval['approved_by'],
+            'approval_comment_id': approval['_approval_comment_id'],
+            'approval_revision': approval['_approval_revision'],
             'operator': approval['operator'],
             'reviewed_revision': approval['reviewed_revision'],
             'manifest_sha256': manifest_sha256,
@@ -611,11 +799,7 @@ class Reconciler:
         if not isinstance(authority, dict):
             return 'binding_unproven'
         policy_override = authority.get('policy_override')
-        if (
-            not isinstance(policy_override, dict)
-            or policy_override.get('authorized_by') != approval['approved_by']
-            or authority.get('preserve_original_provenance') is not True
-        ):
+        if not isinstance(policy_override, dict) or authority.get('preserve_original_provenance') is not True:
             return 'binding_unproven'
         expected_override_type = (
             'explicit_history_required' if row_spec['explicit_history_required'] else 'recording_lane_unproven'
@@ -725,14 +909,26 @@ class Reconciler:
             boundary = self.check_write_boundary(approval)
             if boundary is not None:
                 return boundary
-            self._delete_object_fn(uid, live_uri)
+            with legal_holds.bounded_destructive_unit(
+                uid, kind='batch_privacy_custody', firestore_client=self.target
+            ) as unit_authority:
+                boundary = self.check_write_boundary(approval)
+                if boundary is not None:
+                    return boundary
+                unit_authority.remote(lambda: self._delete_object_fn(uid, live_uri), target='storage')
             self.report.wrote_execution('delete_storage_object', 1)
             executed_obligations.append('delete_storage_object')
         if 'purge_postgres' in obligations:
             boundary = self.check_write_boundary(approval)
             if boundary is not None:
                 return boundary
-            self._purge_postgres_fn(namespace, uid)
+            with legal_holds.bounded_destructive_unit(
+                uid, kind='batch_privacy_custody', firestore_client=self.target
+            ) as unit_authority:
+                boundary = self.check_write_boundary(approval)
+                if boundary is not None:
+                    return boundary
+                unit_authority.remote(lambda: self._purge_postgres_fn(namespace, uid), target='postgres')
             self.report.wrote_execution('purge_postgres', 1)
             executed_obligations.append('purge_postgres')
 
@@ -754,6 +950,8 @@ class Reconciler:
             'expected_cause': row_spec['expected_cause'],
             'cohort': row_spec['cohort'],
             'explicit_history_required': row_spec['explicit_history_required'],
+            'proof_action': row_spec['proof_action'],
+            'proof_basis': row_spec['proof_basis'],
             'action': 'authorized_reenter',
             'status': 'completed',
             'preserve_original_provenance': True,
@@ -768,7 +966,8 @@ class Reconciler:
             ],
             'executed_obligations': recorded_obligations,
             'approval_digest': approval_digest,
-            'approved_by': approval['approved_by'],
+            'approval_comment_id': approval['_approval_comment_id'],
+            'approval_revision': approval['_approval_revision'],
             'operator': approval['operator'],
             'reviewed_revision': approval['reviewed_revision'],
             'manifest_sha256': manifest_sha256,
@@ -799,7 +998,7 @@ class Reconciler:
             return boundary
 
         @firestore.transactional
-        def resolve_reenter(transaction):
+        def resolve_reenter(transaction, unit_authority):
             current = self.get(intent_ref, 'cas_intent', INTENT_FIELDS + CUSTODY_INTENT_FIELDS, transaction)
             if not current.exists:
                 return 'cas_mismatch'
@@ -811,7 +1010,7 @@ class Reconciler:
                 or 'execute_at' in cur_data
             ):
                 return 'cas_mismatch'
-            self.authority(uid, transaction)
+            unit_authority.fence(transaction)
             latest_receipt = self.get(receipt_ref, 'cas_receipt', RECEIPT_FIELDS, transaction)
             if not latest_receipt.exists or stamp(latest_receipt.update_time) != expected_receipt_version:
                 return 'cas_mismatch'
@@ -834,7 +1033,13 @@ class Reconciler:
             return 'authorized_reenter_completed'
 
         try:
-            outcome = resolve_reenter(self.target.transaction(max_attempts=1))
+            with legal_holds.bounded_destructive_unit(
+                uid, kind='batch_privacy_custody', firestore_client=self.target
+            ) as unit_authority:
+                boundary = self.check_write_boundary(approval)
+                if boundary is not None:
+                    return boundary
+                outcome = resolve_reenter(self.target.transaction(max_attempts=1), unit_authority)
             if outcome == 'authorized_reenter_completed':
                 if row_writes + 1 > CUSTODY_ACTION_BUDGETS['authorized_reenter']['max_writes']:
                     raise BudgetExceededError('per-row write cap exceeded for authorized_reenter')
@@ -1023,22 +1228,31 @@ def main(argv=None) -> int:
     parser.add_argument('--write-plan', type=Path)
     parser.add_argument('--write-custody-plan', type=Path)
     parser.add_argument('--custody-manifest', type=Path)
-    parser.add_argument('--approval', type=Path)
+    parser.add_argument(
+        '--approval-comment',
+        help=f'top-level Multica comment ID containing a {APPROVAL_SCHEMA} JSON approval',
+    )
+    parser.add_argument('--approval', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--max-reads', type=int)
     parser.add_argument('--max-writes', type=int)
     args = parser.parse_args(argv)
     if args.manifest is not None and args.custody_manifest is not None:
         parser.error('--manifest and --custody-manifest are mutually exclusive')
+    if args.approval is not None:
+        parser.error('local approval files are not trusted; use --approval-comment')
     if args.write_plan is not None and args.write_custody_plan is not None:
         parser.error('--write-plan and --write-custody-plan are mutually exclusive')
     if args.write_custody_plan is not None and (
-        args.apply or args.manifest is not None or args.custody_manifest is not None or args.approval is not None
+        args.apply
+        or args.manifest is not None
+        or args.custody_manifest is not None
+        or args.approval_comment is not None
     ):
         parser.error(
-            '--write-custody-plan is read-only discovery and cannot combine with --apply, --manifest, --custody-manifest, or --approval'
+            '--write-custody-plan is read-only discovery and cannot combine with --apply, --manifest, --custody-manifest, or --approval-comment'
         )
-    if args.approval is not None and args.custody_manifest is None:
-        parser.error('--approval requires --custody-manifest')
+    if args.approval_comment is not None and args.custody_manifest is None:
+        parser.error('--approval-comment requires --custody-manifest')
     if args.apply and (
         (args.manifest is None and args.custody_manifest is None)
         or args.write_plan is not None
@@ -1046,10 +1260,10 @@ def main(argv=None) -> int:
     ):
         parser.error('--apply requires --manifest or --custody-manifest and forbids --write-plan')
     if args.apply and args.custody_manifest is not None:
-        if args.approval is None:
-            parser.error('--custody-manifest --apply requires an independent --approval record')
-        if args.custody_manifest.resolve() == args.approval.resolve():
-            parser.error('--approval must be an independent file from --custody-manifest')
+        if args.approval_comment is None:
+            parser.error('--custody-manifest --apply requires --approval-comment')
+    if args.approval_comment is not None and not UUID_RE.fullmatch(args.approval_comment):
+        parser.error('--approval-comment must be a Multica comment UUID')
     if args.apply and (
         os.getenv('GCP_AGENT_TIER') != 'prod-operator'
         or sweeps.migration_epoch() != EPOCH
@@ -1064,21 +1278,56 @@ def main(argv=None) -> int:
         now = datetime.now(timezone.utc)
         if args.custody_manifest is not None:
             custody_manifest, manifest_sha = read_custody_manifest(args.custody_manifest)
-            approval, approval_sha = (
-                read_approval(
-                    args.approval,
+            approval, approval_sha = None, None
+            approval_readback_fn = None
+            if args.approval_comment is not None:
+                running_revision = verify_running_revision()
+                operator_principal = authenticated_operator_principal()
+                approver_member_id = resolve_approver_member_id()
+                approval, approval_sha = load_approval_comment(
+                    args.approval_comment,
                     expected_manifest_sha256=manifest_sha,
                     manifest=custody_manifest,
                     now=now,
+                    running_revision=running_revision,
+                    operator_principal=operator_principal,
+                    approver_member_id=approver_member_id,
                 )
-                if args.approval is not None
-                else (None, None)
-            )
+
+                pinned_revision = approval['_approval_revision']
+
+                def approval_readback(candidate: dict[str, Any]) -> None:
+                    current_operator = authenticated_operator_principal()
+                    if current_operator != operator_principal:
+                        raise ApprovalRecordMismatch('authenticated operator changed')
+                    current, current_digest = load_approval_comment(
+                        args.approval_comment,
+                        expected_manifest_sha256=manifest_sha,
+                        manifest=custody_manifest,
+                        now=datetime.now(timezone.utc),
+                        running_revision=running_revision,
+                        operator_principal=current_operator,
+                        approver_member_id=approver_member_id,
+                    )
+                    if (
+                        current['_approval_revision'] != pinned_revision
+                        or current_digest != approval_sha
+                        or current.get('_approval_comment_id') != candidate.get('_approval_comment_id')
+                    ):
+                        raise ApprovalRecordMismatch('approval comment revision or content changed')
+
+                approval_readback_fn = approval_readback
             target, source = (
                 rpc_deadline.bind_firestore_client(firestore.Client(project=PROJECT, database=database))
                 for database in (TARGET, SOURCE)
             )
-            reconciler = Reconciler(target, source, now, now_fn=lambda: datetime.now(timezone.utc))
+            reconciler = Reconciler(
+                target,
+                source,
+                now,
+                now_fn=lambda: datetime.now(timezone.utc),
+                approval_readback_fn=approval_readback_fn,
+            )
             summary = run_custody(
                 reconciler,
                 custody_manifest,
@@ -1108,19 +1357,18 @@ def main(argv=None) -> int:
             if args.write_plan and ready:
                 write_plan(args.write_plan, ready)
     except Exception as error:  # noqa: BLE001 - sanitize errors before leaving the operator boundary
-        print(
-            json.dumps(
-                {
-                    **HEADER,
-                    'status': 'failed',
-                    'error_type': type(error).__name__,
-                    'rows_scanned': reconciler.report.reads['target_intent'] if reconciler else 0,
-                    'document_reads_by_kind': reconciler.report.snapshot_reads() if reconciler else {},
-                    'committed_document_updates': reconciler.report.writes if reconciler else 0,
-                    'execution_writes': reconciler.report.execution_writes if reconciler else 0,
-                }
-            )
-        )
+        failure = {
+            **HEADER,
+            'status': 'failed',
+            'error_type': type(error).__name__,
+            'rows_scanned': reconciler.report.reads['target_intent'] if reconciler else 0,
+            'document_reads_by_kind': reconciler.report.snapshot_reads() if reconciler else {},
+            'committed_document_updates': reconciler.report.writes if reconciler else 0,
+            'execution_writes': reconciler.report.execution_writes if reconciler else 0,
+        }
+        if isinstance(error, (ApprovalAuthorityUnavailable, ApprovalRecordMismatch, ApprovalExpiredError)):
+            failure['approval_error'] = str(error)
+        print(json.dumps(failure))
         return 1
     print(json.dumps(summary, sort_keys=True))
     failures = {
@@ -1129,6 +1377,8 @@ def main(argv=None) -> int:
         'authority_changed',
         'ledger_conflict',
         'approval_expired',
+        'approval_changed',
+        'approval_unavailable',
         'execution_gate_closed',
         'budget_exceeded',
         'binding_unproven',

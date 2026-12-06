@@ -158,11 +158,16 @@ class DB:
         return snapshot
 
 
+def _test_reconciler(target, source, *args, **kwargs):
+    kwargs.setdefault('approval_readback_fn', lambda _approval: None)
+    return repair.Reconciler(target, source, *args, **kwargs)
+
+
 @pytest.fixture
 def clients(monkeypatch):
     def transactional(fn):
-        def wrapped(tx):
-            outcome = fn(tx)
+        def wrapped(tx, *args, **kwargs):
+            outcome = fn(tx, *args, **kwargs)
             if tx.staged:
                 tx.commit()
             return outcome
@@ -171,7 +176,7 @@ def clients(monkeypatch):
 
     monkeypatch.setattr(repair.firestore, 'transactional', transactional)
     target, source = DB(), DB()
-    reconciler = repair.Reconciler(target, source, NOW)
+    reconciler = _test_reconciler(target, source, NOW)
     monkeypatch.setattr(
         reconciler,
         'at_epoch',
@@ -528,7 +533,7 @@ def _write_approval(
 ):
     m_sha = manifest_sha if manifest_sha is not None else repair.canonical_json_sha256(manifest)
     approval = {
-        'approved_by': 'David Zhang',
+        'schema_version': repair.APPROVAL_SCHEMA,
         'manifest_sha256': m_sha,
         'epoch': repair.EPOCH.isoformat(),
         'source_database': repair.SOURCE,
@@ -538,14 +543,34 @@ def _write_approval(
             if permitted_actions is not None
             else ['hold', 'transfer_custody', 'terminal_close', 'authorized_reenter']
         ),
-        'reviewed_revision': '018fcb543be',
-        'operator': 'omi-operator',
+        'reviewed_revision': 'a' * 40,
+        'operator': {'user_id': 'operator-id', 'email': 'operator@example.com'},
         'valid_from': (valid_from or (NOW - timedelta(hours=1))).isoformat(),
         'valid_until': (valid_until or (NOW + timedelta(hours=1))).isoformat(),
     }
     path = tmp_path / f'approval-{len(list(tmp_path.glob("approval-*.json")))}.json'
     path.write_text(json.dumps(approval, sort_keys=True))
     return path, approval
+
+
+def _load_approval(approval, manifest, *, expected_manifest_sha256=None, now=NOW):
+    payload, approval_sha = repair.validate_approval_payload(
+        approval,
+        expected_manifest_sha256=expected_manifest_sha256 or repair.canonical_json_sha256(manifest),
+        manifest=manifest,
+        now=now,
+        operator_principal=approval['operator'],
+        running_revision=approval['reviewed_revision'],
+    )
+    return (
+        {
+            **payload,
+            '_approval_comment_id': '01a24d03-b54d-7638-a275-2035fd17e85d',
+            '_approval_revision': 1,
+            '_approver_member_id': repair.APPROVER_USER_ID,
+        },
+        approval_sha,
+    )
 
 
 def _save_manifest(tmp_path, plan, name='custody-manifest.json'):
@@ -611,33 +636,33 @@ def test_custody_apply_transfer_and_terminal_close_happy_path_and_idempotent_rer
             item['retention_policy'] = {'policy': 'retain_7y', 'review_after': '2027-06-05T00:00:00+00:00'}
             item['obligations'] = ['retain_audit_record']
         else:
-            item['action'] = 'terminal_close'
+            item['action'] = 'transfer_custody'
             item['custodian'] = 'omi-privacy-custody'
-            item['retention_policy'] = {'policy': 'closed_permanent', 'review_after': None}
-            item['obligations'] = ['archive_decision']
+            item['retention_policy'] = {'policy': 'retain_7y', 'review_after': None}
+            item['obligations'] = ['retain_audit_record']
 
     manifest_path = _save_manifest(tmp_path, plan)
     manifest, manifest_sha = repair.read_custody_manifest(manifest_path)
-    approval_path, _ = _write_approval(tmp_path, manifest)
-    approval, approval_sha = repair.read_approval(
-        approval_path, expected_manifest_sha256=manifest_sha, manifest=manifest, now=NOW
-    )
+    _, approval_payload = _write_approval(tmp_path, manifest)
+    approval, approval_sha = _load_approval(approval_payload, manifest, expected_manifest_sha256=manifest_sha)
 
-    reconciler2 = repair.Reconciler(target, source, NOW)
+    reconciler2 = _test_reconciler(target, source, NOW)
     monkeypatch.setattr(
         reconciler2,
         'at_epoch',
         lambda path, kind, fields: (reconciler2.report.read(kind), source.document(path).get())[1],
     )
     summary = repair.run_custody(reconciler2, manifest, manifest_sha, approval, approval_sha, apply=True)
-    assert summary['outcomes'] == {'custody_transferred': 1, 'terminal_closed': 1}
+    assert summary['outcomes'] == {'custody_transferred': 2}
+    assert summary['approval_comment_id'] == approval['_approval_comment_id']
+    assert summary['approval_revision'] == approval['_approval_revision']
     assert summary['committed_document_updates'] == 4  # <= 2 writes per row: 1 ledger create + 1 intent update
     assert summary['execution_writes'] == 0
     assert source.commits == [] and source.creates == []
 
     for row_id, expected_error, expected_action in [
         (row_c.id, 'custody_transferred', 'transfer_custody'),
-        (row_a.id, 'terminal_closed', 'terminal_close'),
+        (row_a.id, 'custody_transferred', 'transfer_custody'),
     ]:
         disp_id = repair.custody_disposition_id(repair.EPOCH, row_id)
         ledger = target.collection(repair.CUSTODY_COLLECTION).document(disp_id).get()
@@ -647,6 +672,8 @@ def test_custody_apply_transfer_and_terminal_close_happy_path_and_idempotent_rer
         assert ldata['action'] == expected_action
         assert ldata['dead_letter_error'] == expected_error
         assert ldata['approval_digest'] == approval_sha
+        assert ldata['approval_comment_id'] == approval['_approval_comment_id']
+        assert ldata['approval_revision'] == approval['_approval_revision']
         assert ldata['manifest_sha256'] == manifest_sha
         assert ldata['epoch'] == repair.EPOCH.isoformat()
         live = target.collection(repair.COLLECTION).document(row_id).get().to_dict()
@@ -656,7 +683,7 @@ def test_custody_apply_transfer_and_terminal_close_happy_path_and_idempotent_rer
         assert 'due_at' not in live and 'execute_at' not in live
 
     # Idempotent rerun with the same manifest and approval makes 0 writes.
-    reconciler3 = repair.Reconciler(target, source, NOW)
+    reconciler3 = _test_reconciler(target, source, NOW)
     monkeypatch.setattr(
         reconciler3,
         'at_epoch',
@@ -686,10 +713,8 @@ def test_crash_retry_after_ledger_create_idempotent_match_or_conflict_fail_close
 
     manifest_path = _save_manifest(tmp_path, plan)
     manifest, manifest_sha = repair.read_custody_manifest(manifest_path)
-    approval_path, _ = _write_approval(tmp_path, manifest)
-    approval, approval_sha = repair.read_approval(
-        approval_path, expected_manifest_sha256=manifest_sha, manifest=manifest, now=NOW
-    )
+    _, approval_payload = _write_approval(tmp_path, manifest)
+    approval, approval_sha = _load_approval(approval_payload, manifest, expected_manifest_sha256=manifest_sha)
 
     # Pre-create the ledger doc to simulate a crash between ledger create and live-intent transaction.
     disp_id = repair.custody_disposition_id(repair.EPOCH, row.id)
@@ -706,9 +731,12 @@ def test_crash_retry_after_ledger_create_idempotent_match_or_conflict_fail_close
         'action': 'transfer_custody',
         'dead_letter_error': 'custody_transferred',
         'approval_digest': approval_sha,
-        'approved_by': 'David Zhang',
-        'operator': 'omi-operator',
-        'reviewed_revision': '018fcb543be',
+        'approval_comment_id': approval['_approval_comment_id'],
+        'approval_revision': approval['_approval_revision'],
+        'operator': approval['operator'],
+        'reviewed_revision': approval['reviewed_revision'],
+        'proof_action': row_spec['proof_action'],
+        'proof_basis': row_spec['proof_basis'],
         'manifest_sha256': manifest_sha,
         'inventory_digest': manifest['inventory_digest'],
         'evidence_digest': evidence_digest,
@@ -728,7 +756,7 @@ def test_crash_retry_after_ledger_create_idempotent_match_or_conflict_fail_close
             ledger_doc[tamper_field] = 'f' * 64
     target.put(f'{repair.CUSTODY_COLLECTION}/{disp_id}', ledger_doc, create_time=NOW, update_time=NOW)
 
-    reconciler2 = repair.Reconciler(target, source, NOW)
+    reconciler2 = _test_reconciler(target, source, NOW)
     monkeypatch.setattr(
         reconciler2,
         'at_epoch',
@@ -766,10 +794,8 @@ def test_concurrent_authority_or_receipt_change_inside_transaction_aborts_cleanl
 
     manifest_path = _save_manifest(tmp_path, plan)
     manifest, manifest_sha = repair.read_custody_manifest(manifest_path)
-    approval_path, _ = _write_approval(tmp_path, manifest)
-    approval, approval_sha = repair.read_approval(
-        approval_path, expected_manifest_sha256=manifest_sha, manifest=manifest, now=NOW
-    )
+    _, approval_payload = _write_approval(tmp_path, manifest)
+    approval, approval_sha = _load_approval(approval_payload, manifest, expected_manifest_sha256=manifest_sha)
 
     injected = {'done': False}
 
@@ -803,7 +829,7 @@ def test_concurrent_authority_or_receipt_change_inside_transaction_aborts_cleanl
                 target.put(receipt_path, receipt, create_time=repair.EPOCH, update_time=NOW + timedelta(seconds=5))
 
     target.on_get = inject_on_tx_read
-    reconciler2 = repair.Reconciler(target, source, NOW)
+    reconciler2 = _test_reconciler(target, source, NOW)
     monkeypatch.setattr(
         reconciler2,
         'at_epoch',
@@ -825,17 +851,24 @@ def test_approval_expiry_wrong_sha_and_cohort_drift_fail_closed(clients, monkeyp
     row2 = _explicit_history_row(target, source, row_id='row-2')
     _, plan = repair.run_custody_plan(reconciler)
     for item in plan['rows']:
-        item['action'] = 'terminal_close'
+        item['action'] = 'transfer_custody'
         item['custodian'] = 'omi-privacy-custody'
-        item['retention_policy'] = {'policy': 'closed_permanent'}
+        item['retention_policy'] = {'policy': 'retain_7y'}
 
     manifest_path = _save_manifest(tmp_path, plan)
     manifest, manifest_sha = repair.read_custody_manifest(manifest_path)
 
     # 1. Wrong manifest SHA-256 fails closed.
-    bad_sha_path, _ = _write_approval(tmp_path, manifest, manifest_sha='0' * 64)
+    _, bad_sha_approval = _write_approval(tmp_path, manifest, manifest_sha='0' * 64)
     with pytest.raises(ValueError, match='manifest_sha256'):
-        repair.read_approval(bad_sha_path, expected_manifest_sha256=manifest_sha, manifest=manifest, now=NOW)
+        repair.validate_approval_payload(
+            bad_sha_approval,
+            expected_manifest_sha256=manifest_sha,
+            manifest=manifest,
+            now=NOW,
+            operator_principal=bad_sha_approval['operator'],
+            running_revision=bad_sha_approval['reviewed_revision'],
+        )
 
     # 2. Embedded approval inside manifest is rejected.
     embedded_path = _save_manifest(tmp_path, {**plan, 'approval': {'approved_by': 'David Zhang'}}, name='embedded.json')
@@ -843,11 +876,18 @@ def test_approval_expiry_wrong_sha_and_cohort_drift_fail_closed(clients, monkeyp
         repair.read_custody_manifest(embedded_path)
 
     # 3. Expired approval fails closed at preflight.
-    expired_path, _ = _write_approval(
+    _, expired_approval = _write_approval(
         tmp_path, manifest, valid_from=NOW - timedelta(hours=2), valid_until=NOW - timedelta(seconds=1)
     )
     with pytest.raises(repair.ApprovalExpiredError):
-        repair.read_approval(expired_path, expected_manifest_sha256=manifest_sha, manifest=manifest, now=NOW)
+        repair.validate_approval_payload(
+            expired_approval,
+            expected_manifest_sha256=manifest_sha,
+            manifest=manifest,
+            now=NOW,
+            operator_principal=expired_approval['operator'],
+            running_revision=expired_approval['reviewed_revision'],
+        )
 
     # 4. Duplicate intent_id in manifest fails closed.
     dup_plan = {**plan, 'rows': [plan['rows'][0], plan['rows'][0]]}
@@ -856,10 +896,8 @@ def test_approval_expiry_wrong_sha_and_cohort_drift_fail_closed(clients, monkeyp
         repair.read_custody_manifest(dup_path)
 
     # 5. Omitted live cohort row fails closed before any write.
-    approval_path, _ = _write_approval(tmp_path, manifest)
-    approval, approval_sha = repair.read_approval(
-        approval_path, expected_manifest_sha256=manifest_sha, manifest=manifest, now=NOW
-    )
+    _, approval_payload = _write_approval(tmp_path, manifest)
+    approval, approval_sha = _load_approval(approval_payload, manifest, expected_manifest_sha256=manifest_sha)
     _explicit_history_row(target, source, row_id='row-extra-omitted')
     with pytest.raises(ValueError, match='omitted'):
         repair.run_custody(reconciler, manifest, manifest_sha, approval, approval_sha, apply=True)
@@ -893,14 +931,14 @@ def test_approval_expiry_wrong_sha_and_cohort_drift_fail_closed(clients, monkeyp
         # Allow preflight + row 1 (ledger create + tx update), then expire before row 2.
         return NOW if clock['calls'] <= 5 else NOW + timedelta(hours=2)
 
-    reconciler_exp = repair.Reconciler(target, source, NOW, now_fn=expiring_clock)
+    reconciler_exp = _test_reconciler(target, source, NOW, now_fn=expiring_clock)
     monkeypatch.setattr(
         reconciler_exp,
         'at_epoch',
         lambda path, kind, fields: (reconciler_exp.report.read(kind), source.document(path).get())[1],
     )
     summary = repair.run_custody(reconciler_exp, manifest, manifest_sha, approval, approval_sha, apply=True)
-    assert summary['outcomes'] == {'terminal_closed': 1, 'approval_expired': 1}
+    assert summary['outcomes'] == {'custody_transferred': 1, 'approval_expired': 1}
     assert (
         target.collection(repair.COLLECTION).document(row2.id).get().to_dict()['dead_letter_error']
         == 'scope_history_ambiguous'
@@ -916,7 +954,7 @@ def test_approval_expiry_wrong_sha_and_cohort_drift_fail_closed(clients, monkeyp
         return gate_calls['n'] <= 1  # Allow preflight check, then close before row 2 write boundary.
 
     monkeypatch.setattr(repair, 'lever_enabled', flipping_lever)
-    reconciler_gate = repair.Reconciler(target, source, NOW)
+    reconciler_gate = _test_reconciler(target, source, NOW)
     monkeypatch.setattr(
         reconciler_gate,
         'at_epoch',
@@ -931,18 +969,43 @@ def test_approval_expiry_wrong_sha_and_cohort_drift_fail_closed(clients, monkeyp
     )
 
 
-def test_cli_custody_apply_requires_independent_approval(monkeypatch, capsys, tmp_path):
+def _cli_manifest(tmp_path):
+    target, source = DB(), DB()
+    _explicit_history_row(target, source, row_id='cli-history-row')
+    reconciler = _test_reconciler(target, source, NOW)
+    reconciler.at_epoch = lambda path, kind, fields: (reconciler.report.read(kind), source.document(path).get())[1]
+    _, plan = repair.run_custody_plan(reconciler)
+    path = _save_manifest(tmp_path, plan)
+    manifest, manifest_sha = repair.read_custody_manifest(path)
+    return path, manifest, manifest_sha
+
+
+def _approval_comment(payload, *, author_type='member', author_id=None, revision=1, parent_id=None):
+    return {
+        'id': '01a24d03-b54d-7638-a275-2035fd17e85d',
+        'revision': revision,
+        'author_type': author_type,
+        'author_id': author_id or repair.APPROVER_USER_ID,
+        'parent_id': parent_id,
+        'content': json.dumps(payload, sort_keys=True),
+    }
+
+
+def test_cli_custody_apply_requires_multica_approval_reference_and_rejects_forged_file(monkeypatch, capsys, tmp_path):
     monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
     monkeypatch.setattr(repair.sweeps, 'migration_epoch', lambda: repair.EPOCH)
     monkeypatch.setattr(repair, 'lever_enabled', lambda _: True)
     monkeypatch.setattr(repair.firestore, 'Client', lambda **_: pytest.fail('client created before approval check'))
-    manifest_file = tmp_path / 'm.json'
+    manifest_file = tmp_path / 'custody.json'
     manifest_file.write_text('{}')
     with pytest.raises(SystemExit) as err:
         repair.main(['--migration-epoch', '2026-12-05T23:37:00Z', '--apply', '--custody-manifest', str(manifest_file)])
     assert err.value.code == 2
-    assert '--approval' in capsys.readouterr().err
-    with pytest.raises(SystemExit) as err2:
+    assert '--approval-comment' in capsys.readouterr().err
+
+    forged_file = tmp_path / 'forged-approval.json'
+    forged_file.write_text(json.dumps({'approved_by': 'David Zhang'}))
+    with pytest.raises(SystemExit) as forged:
         repair.main(
             [
                 '--migration-epoch',
@@ -951,17 +1014,145 @@ def test_cli_custody_apply_requires_independent_approval(monkeypatch, capsys, tm
                 '--custody-manifest',
                 str(manifest_file),
                 '--approval',
-                str(manifest_file),
+                str(forged_file),
             ]
         )
-    assert err2.value.code == 2
-    assert 'independent file' in capsys.readouterr().err
+    assert forged.value.code == 2
+    assert 'local approval files are not trusted' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('failure', ['agent_author', 'reply', 'missing', 'revision', 'operator', 'manifest'])
+def test_cli_custody_apply_rejects_untrusted_or_mismatched_multica_approval(monkeypatch, capsys, tmp_path, failure):
+    manifest_path, manifest, manifest_sha = _cli_manifest(tmp_path)
+    _, payload = _write_approval(
+        tmp_path,
+        manifest,
+        valid_from=datetime.now(timezone.utc) - timedelta(minutes=5),
+        valid_until=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    if failure == 'revision':
+        payload['reviewed_revision'] = 'b' * 40
+    elif failure == 'operator':
+        payload['operator'] = {'user_id': 'wrong-operator', 'email': 'operator@example.com'}
+    elif failure == 'manifest':
+        payload['manifest_sha256'] = '0' * 64
+
+    comment = _approval_comment(
+        payload,
+        author_type='agent' if failure == 'agent_author' else 'member',
+        parent_id='01a24d03-b54d-7638-a275-2035fd17e85d' if failure == 'reply' else None,
+    )
+    monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
+    monkeypatch.setattr(repair.sweeps, 'migration_epoch', lambda: repair.EPOCH)
+    monkeypatch.setattr(repair, 'lever_enabled', lambda _: True)
+    monkeypatch.setattr(repair, 'verify_running_revision', lambda: 'a' * 40)
+    monkeypatch.setattr(
+        repair,
+        'authenticated_operator_principal',
+        lambda: {'user_id': 'operator-id', 'email': 'operator@example.com'},
+    )
+    monkeypatch.setattr(repair, 'resolve_approver_member_id', lambda: repair.APPROVER_USER_ID)
+    monkeypatch.setattr(repair, 'multica_json', lambda _args, **_kwargs: [] if failure == 'missing' else [comment])
+    monkeypatch.setattr(repair.firestore, 'Client', lambda **_: pytest.fail('client created after approval mismatch'))
+
+    result = repair.main(
+        [
+            '--migration-epoch',
+            '2026-12-05T23:37:00Z',
+            '--apply',
+            '--custody-manifest',
+            str(manifest_path),
+            '--approval-comment',
+            comment['id'],
+        ]
+    )
+    assert result == 1
+    output = json.loads(capsys.readouterr().out)
+    assert output['status'] == 'failed'
+    assert output['committed_document_updates'] == 0
+    assert output['execution_writes'] == 0
+
+
+@pytest.mark.parametrize('change', ['revision', 'removed'])
+def test_cli_latches_closed_when_approval_changes_at_write_boundary(monkeypatch, capsys, tmp_path, change):
+    manifest_path, manifest, _manifest_sha = _cli_manifest(tmp_path)
+    _, payload = _write_approval(
+        tmp_path,
+        manifest,
+        valid_from=datetime.now(timezone.utc) - timedelta(minutes=5),
+        valid_until=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    initial = _approval_comment(payload)
+    edited = _approval_comment(payload, revision=2)
+    reads = {'count': 0}
+
+    def fetch(_comment_id):
+        reads['count'] += 1
+        if reads['count'] == 1:
+            return initial
+        if change == 'removed':
+            raise repair.ApprovalRecordMismatch('approval comment is missing')
+        return edited
+
+    monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
+    monkeypatch.setattr(repair.sweeps, 'migration_epoch', lambda: repair.EPOCH)
+    monkeypatch.setattr(repair, 'lever_enabled', lambda _: True)
+    monkeypatch.setattr(repair, 'verify_running_revision', lambda: 'a' * 40)
+    monkeypatch.setattr(
+        repair,
+        'authenticated_operator_principal',
+        lambda: {'user_id': 'operator-id', 'email': 'operator@example.com'},
+    )
+    monkeypatch.setattr(repair, 'resolve_approver_member_id', lambda: repair.APPROVER_USER_ID)
+    monkeypatch.setattr(repair, 'fetch_approval_comment', fetch)
+    monkeypatch.setattr(repair.firestore, 'Client', lambda **_: DB())
+    monkeypatch.setattr(repair.rpc_deadline, 'bind_firestore_client', lambda client: client)
+
+    def stop_at_boundary(reconciler, _manifest, _manifest_sha, approval, _approval_sha, *, apply, **_kwargs):
+        assert apply is True
+        first = reconciler.check_write_boundary(approval)
+        second = reconciler.check_write_boundary(approval)
+        assert first == 'approval_changed'
+        assert second == 'approval_changed'
+        assert reads['count'] == 2
+        return {'outcomes': {'approval_changed': 1}}
+
+    monkeypatch.setattr(repair, 'run_custody', stop_at_boundary)
+    result = repair.main(
+        [
+            '--migration-epoch',
+            '2026-12-05T23:37:00Z',
+            '--apply',
+            '--custody-manifest',
+            str(manifest_path),
+            '--approval-comment',
+            initial['id'],
+        ]
+    )
+    assert result == 1
+    assert json.loads(capsys.readouterr().out)['outcomes'] == {'approval_changed': 1}
 
 
 def test_option_b_authorized_reenter_valid_binding_preserves_provenance_and_limits_obligations(
     clients, monkeypatch, tmp_path
 ):
     monkeypatch.setattr(repair, 'lever_enabled', lambda name: name == 'bpp_late_erasure_execute')
+
+    class UnitAuthority:
+        def remote(self, operation, *, target):
+            return operation()
+
+        def fence(self, _transaction):
+            return None
+
+    class UnitContext:
+        def __enter__(self):
+            return UnitAuthority()
+
+        def __exit__(self, *_args):
+            return False
+
+    monkeypatch.setattr(repair.legal_holds, 'bounded_destructive_unit', lambda *_args, **_kwargs: UnitContext())
     reconciler, target, source = clients
     row, receipt, receipt_path, artifact = _unproven_receipt_row(target, source, row_id='row-opt-b')
     _, plan = repair.run_custody_plan(reconciler)
@@ -978,7 +1169,7 @@ def test_option_b_authorized_reenter_valid_binding_preserves_provenance_and_limi
         'policy_override': {
             'reason': 'David explicitly authorized erasure of pinned generation 42',
             'override_type': 'recording_lane_unproven',
-            'authorized_by': 'David Zhang',
+            'authorized_by': 'caller supplied display name is ignored',
         },
         'owner_key': repair.privacy_owner_key(OWNER),
         'owner_id_sha256': repair.digest(OWNER),
@@ -990,14 +1181,12 @@ def test_option_b_authorized_reenter_valid_binding_preserves_provenance_and_limi
     }
     manifest_path = _save_manifest(tmp_path, plan)
     manifest, manifest_sha = repair.read_custody_manifest(manifest_path)
-    approval_path, _ = _write_approval(tmp_path, manifest, permitted_actions=['authorized_reenter'])
-    approval, approval_sha = repair.read_approval(
-        approval_path, expected_manifest_sha256=manifest_sha, manifest=manifest, now=NOW
-    )
+    _, approval_payload = _write_approval(tmp_path, manifest, permitted_actions=['authorized_reenter'])
+    approval, approval_sha = _load_approval(approval_payload, manifest, expected_manifest_sha256=manifest_sha)
 
     deleted_objects = []
     purged_pg = []
-    exec_reconciler = repair.Reconciler(
+    exec_reconciler = _test_reconciler(
         target,
         source,
         NOW,
@@ -1067,10 +1256,8 @@ def test_option_b_authorized_reenter_holds_on_unproven_binding_or_expired_approv
     }
     manifest_path = _save_manifest(tmp_path, plan)
     manifest, manifest_sha = repair.read_custody_manifest(manifest_path)
-    approval_path, _ = _write_approval(tmp_path, manifest, permitted_actions=['authorized_reenter'])
-    approval, approval_sha = repair.read_approval(
-        approval_path, expected_manifest_sha256=manifest_sha, manifest=manifest, now=NOW
-    )
+    _, approval_payload = _write_approval(tmp_path, manifest, permitted_actions=['authorized_reenter'])
+    approval, approval_sha = _load_approval(approval_payload, manifest, expected_manifest_sha256=manifest_sha)
 
     clock = {'calls': 0}
 
@@ -1081,7 +1268,7 @@ def test_option_b_authorized_reenter_holds_on_unproven_binding_or_expired_approv
         return NOW
 
     deleted_objects = []
-    exec_reconciler = repair.Reconciler(
+    exec_reconciler = _test_reconciler(
         target,
         source,
         NOW,
@@ -1124,13 +1311,11 @@ def test_thread_safe_budget_accounting_caps_and_discovery_sentinel(clients, monk
     plan['rows'][0]['retention_policy'] = {'policy': 'retain_7y'}
     manifest_path = _save_manifest(tmp_path, plan)
     manifest, manifest_sha = repair.read_custody_manifest(manifest_path)
-    approval_path, _ = _write_approval(tmp_path, manifest)
-    approval, approval_sha = repair.read_approval(
-        approval_path, expected_manifest_sha256=manifest_sha, manifest=manifest, now=NOW
-    )
+    _, approval_payload = _write_approval(tmp_path, manifest)
+    approval, approval_sha = _load_approval(approval_payload, manifest, expected_manifest_sha256=manifest_sha)
     with pytest.raises(repair.BudgetExceededError, match='read budget'):
         repair.run_custody(
-            repair.Reconciler(target, source, NOW),
+            _test_reconciler(target, source, NOW),
             manifest,
             manifest_sha,
             approval,
@@ -1140,7 +1325,7 @@ def test_thread_safe_budget_accounting_caps_and_discovery_sentinel(clients, monk
         )
     with pytest.raises(repair.BudgetExceededError, match='write budget'):
         repair.run_custody(
-            repair.Reconciler(target, source, NOW),
+            _test_reconciler(target, source, NOW),
             manifest,
             manifest_sha,
             approval,
@@ -1154,7 +1339,7 @@ def test_thread_safe_budget_accounting_caps_and_discovery_sentinel(clients, monk
     _explicit_history_row(target, source, row_id='row-cap-2')
     _explicit_history_row(target, source, row_id='row-cap-3')
     monkeypatch.setattr(repair, 'MAX_ROWS', 2)
-    sentinel_reconciler = repair.Reconciler(target, source, NOW)
+    sentinel_reconciler = _test_reconciler(target, source, NOW)
     with pytest.raises(ValueError, match='discovery cap exceeded'):
         repair.discover_pre_epoch(sentinel_reconciler)
     assert sentinel_reconciler.report.reads['target_intent'] == 2

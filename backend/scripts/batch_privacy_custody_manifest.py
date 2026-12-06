@@ -31,8 +31,8 @@ LANE_CAUSE = 'recording_lane_unproven'
 SCOPE_CAUSES = {'scope_history_ambiguous', 'scope_history_unavailable'}
 
 CUSTODY_COLLECTION = 'batch_pipeline_privacy_custody_transfers'
-CUSTODY_LEDGER_SCHEMA = 'batch_privacy_custody_ledger.v1'
-CUSTODY_MANIFEST_SCHEMA = 'batch_privacy_custody_manifest.v1'
+CUSTODY_LEDGER_SCHEMA = 'batch_privacy_custody_ledger.v2'
+CUSTODY_MANIFEST_SCHEMA = 'batch_privacy_custody_manifest.v2'
 DISPOSITION_ERRORS = {
     'transfer_custody': 'custody_transferred',
     'terminal_close': 'terminal_closed',
@@ -47,6 +47,11 @@ MUTATING_CUSTODY_ACTIONS = frozenset({'transfer_custody', 'terminal_close', 'aut
 OPTION_B_SCHEMA = 'batch_privacy_authorized_reenter.v1'
 OPTION_B_OBLIGATIONS = frozenset({'delete_storage_object', 'delete_receipt', 'purge_postgres', 'retire_audio_job'})
 CUSTODY_INTENT_FIELDS = ('custody_disposition_id', 'custody_approval_digest', 'custody_disposition_at')
+APPROVAL_SCHEMA = 'batch_privacy_custody_approval.v1'
+APPROVAL_WORKSPACE_ID = 'f895fd35-edb9-44e2-8e5a-7f78bd93f47e'
+APPROVAL_ISSUE_ID = '01a238b7-2668-7325-bf56-4cff539a8450'
+APPROVER_EMAIL = 'david@scalingforever.com'
+APPROVER_USER_ID = '64f5cbcf-2434-45c0-a41b-242942f8ff62'
 CUSTODY_HEADER = {
     'schema_version': CUSTODY_MANIFEST_SCHEMA,
     'epoch': EPOCH.isoformat(),
@@ -66,16 +71,18 @@ CUSTODY_ACTION_BUDGETS: dict[str, dict[str, int]] = {
     'authorized_reenter': {'max_reads': 24, 'max_writes': 2, 'max_execution_writes': 4},
 }
 HEX64_RE = re.compile(r'^[0-9a-f]{64}$')
+REVISION_RE = re.compile(r'^[0-9a-f]{40}$')
+UUID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 
 
 class ApprovalExpiredError(ValueError):
-    """The independent approval window is not active at the current UTC time."""
+    """The authoritative approval window is not active at the current UTC time."""
 
 
 def parse_utc_time(value: str) -> datetime:
     parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
-    if parsed.utcoffset() is None:
-        raise ValueError('timestamp needs a UTC offset')
+    if parsed.utcoffset() is None or parsed.utcoffset().total_seconds() != 0:
+        raise ValueError('timestamp must use UTC')
     return parsed
 
 
@@ -146,10 +153,24 @@ def verify_ledger_record(
         val = ledger_data.get(digest_field)
         if not isinstance(val, str) or not HEX64_RE.fullmatch(val):
             return False, f'ledger_{digest_field}_invalid'
-    for text_field in ('row_version', 'custodian', 'approved_by', 'operator', 'reviewed_revision'):
+    for text_field in ('row_version', 'proof_action', 'proof_basis', 'custodian', 'approval_comment_id'):
         val = ledger_data.get(text_field)
         if not isinstance(val, str) or not val.strip():
             return False, f'ledger_{text_field}_missing'
+    if not UUID_RE.fullmatch(ledger_data['approval_comment_id']):
+        return False, 'ledger_approval_comment_id_invalid'
+    if type(ledger_data.get('approval_revision')) is not int or ledger_data['approval_revision'] < 1:
+        return False, 'ledger_approval_revision_invalid'
+    if not isinstance(ledger_data.get('operator'), dict) or set(ledger_data['operator']) != {'user_id', 'email'}:
+        return False, 'ledger_operator_invalid'
+    if any(not isinstance(value, str) or not value.strip() for value in ledger_data['operator'].values()):
+        return False, 'ledger_operator_invalid'
+    if not isinstance(ledger_data.get('reviewed_revision'), str) or not REVISION_RE.fullmatch(
+        ledger_data['reviewed_revision']
+    ):
+        return False, 'ledger_reviewed_revision_invalid'
+    if expected_action == 'terminal_close' and ledger_data['proof_action'] != 'terminal_review':
+        return False, 'ledger_terminal_proof_not_positive'
     retention = ledger_data.get('retention_policy')
     if (
         not isinstance(retention, dict)
@@ -193,12 +214,32 @@ def verify_authorized_reenter_ledger(
         val = ledger_data.get(digest_field)
         if not isinstance(val, str) or not HEX64_RE.fullmatch(val):
             return False, f'ledger_{digest_field}_invalid'
+    comment_id = ledger_data.get('approval_comment_id')
+    if not isinstance(comment_id, str) or not UUID_RE.fullmatch(comment_id):
+        return False, 'ledger_approval_comment_id_invalid'
+    if type(ledger_data.get('approval_revision')) is not int or ledger_data['approval_revision'] < 1:
+        return False, 'ledger_approval_revision_invalid'
+    operator = ledger_data.get('operator')
+    if (
+        not isinstance(operator, dict)
+        or set(operator) != {'user_id', 'email'}
+        or any(not isinstance(value, str) or not value.strip() for value in operator.values())
+    ):
+        return False, 'ledger_operator_invalid'
+    if not isinstance(ledger_data.get('reviewed_revision'), str) or not REVISION_RE.fullmatch(
+        ledger_data['reviewed_revision']
+    ):
+        return False, 'ledger_reviewed_revision_invalid'
     if not isinstance(ledger_data.get('policy_override'), dict) or not ledger_data['policy_override']:
         return False, 'ledger_policy_override_invalid'
     if not isinstance(ledger_data.get('approved_generations'), list) or not ledger_data['approved_generations']:
         return False, 'ledger_approved_generations_invalid'
     if not isinstance(ledger_data.get('executed_obligations'), list):
         return False, 'ledger_executed_obligations_invalid'
+    if ledger_data.get('proof_action') not in {'retained', 'terminal_review'}:
+        return False, 'ledger_proof_action_invalid'
+    if not isinstance(ledger_data.get('proof_basis'), str) or not ledger_data['proof_basis'].strip():
+        return False, 'ledger_proof_basis_invalid'
     if not isinstance(ledger_data.get('source_proof_refs'), dict) or not ledger_data['source_proof_refs']:
         return False, 'ledger_source_proof_refs_missing'
     return True, 'ok'
@@ -212,6 +253,8 @@ def compute_evidence_digest(row_spec: dict[str, Any], source_proof_refs: dict[st
             'expected_cause': row_spec['expected_cause'],
             'cohort': row_spec['cohort'],
             'explicit_history_required': row_spec['explicit_history_required'],
+            'proof_action': row_spec['proof_action'],
+            'proof_basis': row_spec['proof_basis'],
             'source_proof_refs': source_proof_refs,
         }
     )
@@ -228,6 +271,8 @@ def compute_inventory_digest(rows: list[dict[str, Any]]) -> str:
                     'expected_cause': item['expected_cause'],
                     'cohort': item['cohort'],
                     'explicit_history_required': item['explicit_history_required'],
+                    'proof_action': item['proof_action'],
+                    'proof_basis': item['proof_basis'],
                 }
                 for item in ordered
             ],
@@ -276,8 +321,6 @@ def _validate_option_b_authority(row: dict[str, Any]) -> None:
         or not isinstance(override.get('reason'), str)
         or not override['reason'].strip()
         or override.get('override_type') not in {'recording_lane_unproven', 'explicit_history_required'}
-        or not isinstance(override.get('authorized_by'), str)
-        or not override['authorized_by'].strip()
     ):
         raise ValueError('invalid reenter_authority policy_override')
     doc_id = sweeps._document_id  # pyright: ignore[reportPrivateUsage]
@@ -317,6 +360,8 @@ def read_custody_manifest(path: Path) -> tuple[dict[str, Any], str]:
         manifest = json.load(file)
     if not isinstance(manifest, dict):
         raise ValueError('custody manifest must be a JSON object')
+    if manifest.get('schema_version') != CUSTODY_MANIFEST_SCHEMA:
+        raise ValueError('invalid custody manifest schema')
     if 'approval' in manifest:
         raise ValueError('approval must be supplied independently, not embedded in manifest')
     for key, expected in CUSTODY_HEADER.items():
@@ -354,6 +399,12 @@ def read_custody_manifest(path: Path) -> tuple[dict[str, Any], str]:
             raise ValueError('invalid reason in custody manifest')
         if type(item.get('explicit_history_required')) is not bool:
             raise ValueError('explicit_history_required must be bool')
+        if item.get('proof_action') not in {'retained', 'terminal_review'}:
+            raise ValueError('invalid proof_action in custody manifest')
+        if not isinstance(item.get('proof_basis'), str) or not item['proof_basis'].strip():
+            raise ValueError('invalid proof_basis in custody manifest')
+        if action == 'terminal_close' and item['proof_action'] != 'terminal_review':
+            raise ValueError('terminal_close requires positive terminal_review proof')
         if not isinstance(item.get('source_binding'), dict):
             raise ValueError('source_binding must be dict')
         obligations = item.get('obligations')
@@ -382,21 +433,53 @@ def read_custody_manifest(path: Path) -> tuple[dict[str, Any], str]:
     return manifest, canonical_json_sha256(manifest)
 
 
-def read_approval(
-    path: Path,
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('approval contains duplicate JSON keys')
+        result[key] = value
+    return result
+
+
+def parse_approval_content(content: str) -> dict[str, Any]:
+    """Parse the exact top-level JSON approval body; prose, fences and duplicate keys are rejected."""
+    try:
+        approval = json.loads(content, object_pairs_hook=_unique_json_object)
+    except (json.JSONDecodeError, TypeError) as error:
+        raise ValueError('approval comment must contain one top-level JSON object') from error
+    if not isinstance(approval, dict):
+        raise ValueError('approval comment must contain one top-level JSON object')
+    return approval
+
+
+def validate_approval_payload(
+    approval: dict[str, Any],
     *,
     expected_manifest_sha256: str,
     manifest: dict[str, Any],
     now: datetime,
+    operator_principal: dict[str, str],
+    running_revision: str,
 ) -> tuple[dict[str, Any], str]:
-    with path.open() as file:
-        approval = json.load(file)
     if not isinstance(approval, dict):
         raise ValueError('approval record must be a JSON object')
-    for text_field in ('approved_by', 'reviewed_revision', 'operator'):
-        val = approval.get(text_field)
-        if not isinstance(val, str) or not val.strip():
-            raise ValueError(f'approval missing required field: {text_field}')
+    expected_fields = {
+        'schema_version',
+        'manifest_sha256',
+        'epoch',
+        'source_database',
+        'target_database',
+        'permitted_actions',
+        'reviewed_revision',
+        'operator',
+        'valid_from',
+        'valid_until',
+    }
+    if set(approval) != expected_fields:
+        raise ValueError('approval fields do not match the custody approval schema')
+    if approval.get('schema_version') != APPROVAL_SCHEMA:
+        raise ValueError('approval schema_version mismatch')
     m_sha = approval.get('manifest_sha256')
     if not isinstance(m_sha, str) or not HEX64_RE.fullmatch(m_sha) or m_sha != expected_manifest_sha256:
         raise ValueError('approval manifest_sha256 mismatch')
@@ -407,10 +490,32 @@ def read_approval(
         raise ValueError('approval source_database mismatch')
     if approval.get('target_database') != TARGET or approval.get('target_database') != manifest['target_database']:
         raise ValueError('approval target_database mismatch')
+    revision = approval.get('reviewed_revision')
+    if (
+        not isinstance(running_revision, str)
+        or not re.fullmatch(r'[0-9a-f]{40}', running_revision)
+        or not isinstance(revision, str)
+        or revision != running_revision
+    ):
+        raise ValueError('approval reviewed_revision mismatch')
+    if (
+        not isinstance(operator_principal, dict)
+        or set(operator_principal) != {'user_id', 'email'}
+        or any(not isinstance(value, str) or not value.strip() for value in operator_principal.values())
+    ):
+        raise ValueError('authenticated operator principal unavailable')
+    claimed_operator = approval.get('operator')
+    if (
+        not isinstance(claimed_operator, dict)
+        or set(claimed_operator) != {'user_id', 'email'}
+        or claimed_operator != operator_principal
+    ):
+        raise ValueError('approval operator mismatch')
     permitted = approval.get('permitted_actions')
     if (
         not isinstance(permitted, list)
         or not permitted
+        or any(not isinstance(action, str) for action in permitted)
         or len(set(permitted)) != len(permitted)
         or any(action not in CUSTODY_ACTIONS for action in permitted)
     ):
@@ -529,6 +634,8 @@ def build_custody_row(row: Any, proof: Any) -> dict[str, Any]:
         'cohort': custody_cohort_name(row, proof),
         'action': 'hold',
         'reason': proof.basis,
+        'proof_action': proof.action,
+        'proof_basis': proof.basis,
         'explicit_history_required': intent.get(SCOPE_HISTORY_REQUIRED) is True,
         'source_binding': build_source_binding(row, proof),
         'obligations': [],
@@ -694,6 +801,8 @@ def execute_custody_manifest(
                 or cause != row_spec['expected_cause']
                 or custody_cohort_name(row, proof) != row_spec['cohort']
                 or (payload.get(SCOPE_HISTORY_REQUIRED) is True) != row_spec['explicit_history_required']
+                or proof.action != row_spec['proof_action']
+                or proof.basis != row_spec['proof_basis']
             ):
                 out_of_cohort_ids.append(row.id)
                 continue
@@ -794,6 +903,8 @@ def execute_custody_manifest(
         'as_of': reconciler.current_time().isoformat(),
         'manifest_sha256': manifest_sha256,
         'approval_digest': approval_digest,
+        'approval_comment_id': approval.get('_approval_comment_id') if approval is not None else None,
+        'approval_revision': approval.get('_approval_revision') if approval is not None else None,
         'inventory_digest': manifest['inventory_digest'],
         'inventory_counts': manifest['inventory_counts'],
         'rows_scanned': reconciler.report.reads['target_intent'],
