@@ -11939,6 +11939,19 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Omi अपडेट करें';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'वर्शन $version तैयार है';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version तैयार है';
+  }
+
+  @override
   String get updateAvailableTitle => 'अपडेट उपलब्ध है';
 
   @override

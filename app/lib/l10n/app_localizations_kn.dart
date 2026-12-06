@@ -11991,6 +11991,19 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Omi ನವೀಕರಿಸಿ';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version ಆವೃತ್ತಿ ಸಿದ್ಧವಾಗಿದೆ';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version ಸಿದ್ಧವಾಗಿದೆ';
+  }
+
+  @override
   String get updateAvailableTitle => 'ಅಪ್‌ಡೇಟ್ ಲಭ್ಯವಿದೆ';
 
   @override

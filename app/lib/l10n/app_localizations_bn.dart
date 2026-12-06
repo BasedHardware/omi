@@ -11955,6 +11955,19 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Omi আপডেট করুন';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'ভার্সন $version প্রস্তুত';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version প্রস্তুত';
+  }
+
+  @override
   String get updateAvailableTitle => 'আপডেট উপলব্ধ';
 
   @override

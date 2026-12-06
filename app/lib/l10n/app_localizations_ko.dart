@@ -11783,6 +11783,19 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Omi 업데이트';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version 버전이 준비되었습니다';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version 준비 완료';
+  }
+
+  @override
   String get updateAvailableTitle => '업데이트 가능';
 
   @override

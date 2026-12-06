@@ -11957,6 +11957,19 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Oppdater Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Versjon $version er klar';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version er klar';
+  }
+
+  @override
   String get updateAvailableTitle => 'Oppdatering tilgjengelig';
 
   @override

@@ -11942,6 +11942,19 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Opdater Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Version $version er klar';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version er klar';
+  }
+
+  @override
   String get updateAvailableTitle => 'Opdatering tilgængelig';
 
   @override

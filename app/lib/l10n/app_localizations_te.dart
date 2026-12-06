@@ -12006,6 +12006,19 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Omiని అప్‌డేట్ చేయండి';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version వెర్షన్ సిద్ధంగా ఉంది';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version సిద్ధంగా ఉంది';
+  }
+
+  @override
   String get updateAvailableTitle => 'అప్‌డేట్ అందుబాటులో ఉంది';
 
   @override

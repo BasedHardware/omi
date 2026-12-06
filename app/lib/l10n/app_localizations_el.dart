@@ -12035,6 +12035,19 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Ενημέρωση Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Η έκδοση $version είναι έτοιμη';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Το Omi $version είναι έτοιμο';
+  }
+
+  @override
   String get updateAvailableTitle => 'Διαθέσιμη ενημέρωση';
 
   @override

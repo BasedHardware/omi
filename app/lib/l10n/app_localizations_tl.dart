@@ -12056,6 +12056,19 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'I-update ang Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Handa na ang bersyon $version';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Handa na ang Omi $version';
+  }
+
+  @override
   String get updateAvailableTitle => 'May available na update';
 
   @override

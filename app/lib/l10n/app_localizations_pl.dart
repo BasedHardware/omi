@@ -11994,6 +11994,19 @@ class AppLocalizationsPl extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Aktualizuj Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Wersja $version jest gotowa';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version jest gotowa';
+  }
+
+  @override
   String get updateAvailableTitle => 'Dostępna aktualizacja';
 
   @override

@@ -11760,6 +11760,19 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => '更新 Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return '版本 $version 已就绪';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version 已就绪';
+  }
+
+  @override
   String get updateAvailableTitle => '有可用更新';
 
   @override

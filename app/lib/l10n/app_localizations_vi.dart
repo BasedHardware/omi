@@ -11954,6 +11954,19 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Cập nhật Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Phiên bản $version đã sẵn sàng';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version đã sẵn sàng';
+  }
+
+  @override
   String get updateAvailableTitle => 'Có bản cập nhật';
 
   @override

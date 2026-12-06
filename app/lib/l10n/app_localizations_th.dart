@@ -11895,6 +11895,19 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'อัปเดต Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'เวอร์ชัน $version พร้อมแล้ว';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version พร้อมแล้ว';
+  }
+
+  @override
   String get updateAvailableTitle => 'มีอัปเดตใหม่';
 
   @override

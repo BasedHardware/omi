@@ -11980,6 +11980,19 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Kemas kini Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Versi $version sudah sedia';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version sudah sedia';
+  }
+
+  @override
   String get updateAvailableTitle => 'Kemas kini tersedia';
 
   @override

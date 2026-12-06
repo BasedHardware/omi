@@ -11962,6 +11962,19 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Uppdatera Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Version $version är klar';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version är klar';
+  }
+
+  @override
   String get updateAvailableTitle => 'Uppdatering tillgänglig';
 
   @override

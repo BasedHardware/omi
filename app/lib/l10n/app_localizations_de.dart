@@ -12050,6 +12050,19 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Omi aktualisieren';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Version $version ist bereit';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version ist bereit';
+  }
+
+  @override
   String get updateAvailableTitle => 'Update verfügbar';
 
   @override

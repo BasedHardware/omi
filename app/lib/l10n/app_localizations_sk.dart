@@ -11950,6 +11950,19 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Aktualizovať Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Verzia $version je pripravená';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version je pripravený';
+  }
+
+  @override
   String get updateAvailableTitle => 'K dispozícii je aktualizácia';
 
   @override

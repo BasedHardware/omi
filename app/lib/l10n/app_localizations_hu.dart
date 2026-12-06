@@ -12002,6 +12002,19 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Omi frissítése';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version verzió készen áll';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version készen áll';
+  }
+
+  @override
   String get updateAvailableTitle => 'Frissítés érhető el';
 
   @override

@@ -21555,6 +21555,24 @@ abstract class AppLocalizations {
   /// **' You can also say “{searchPhrase} for what I did today.”'**
   String siriShortcutsSearchHint(String searchPhrase);
 
+  /// Title of a row at the top of the Settings screen, shown only when a newer version of the Omi app is in the App Store or Play Store. Tapping it opens the store. Imperative verb + app name; keep 'Omi' untranslated.
+  ///
+  /// In en, this message translates to:
+  /// **'Update Omi'**
+  String get updateOmi;
+
+  /// Subtitle under the 'Update Omi' Settings row: a newer app version is available in the store. {version} is a version number like '1.0.605'.
+  ///
+  /// In en, this message translates to:
+  /// **'Version {version} is ready'**
+  String updateVersionReady(String version);
+
+  /// Short toast at the bottom of the home screen, next to an 'Update' button, when the user has been on an old app version for a few days. {version} is a version number like '1.0.605'. Keep 'Omi' untranslated; keep it short.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi {version} is ready'**
+  String updateReadyToast(String version);
+
   /// Title of the pop-up that offers a newer version of the app
   ///
   /// In en, this message translates to:

@@ -11957,6 +11957,19 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Aktualizovat Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Verze $version je připravena';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version je připraven';
+  }
+
+  @override
   String get updateAvailableTitle => 'Je k dispozici aktualizace';
 
   @override

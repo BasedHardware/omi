@@ -11989,6 +11989,19 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Werk Omi bij';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Versie $version is klaar';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version is klaar';
+  }
+
+  @override
   String get updateAvailableTitle => 'Update beschikbaar';
 
   @override

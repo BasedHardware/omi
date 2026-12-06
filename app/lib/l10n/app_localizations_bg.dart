@@ -11998,6 +11998,19 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Актуализирай Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Версия $version е готова';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version е готов';
+  }
+
+  @override
   String get updateAvailableTitle => 'Налична е актуализация';
 
   @override

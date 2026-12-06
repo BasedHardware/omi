@@ -11780,6 +11780,19 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Omiを更新';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'バージョン$versionの準備ができました';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $versionの準備ができました';
+  }
+
+  @override
   String get updateAvailableTitle => 'アップデートがあります';
 
   @override

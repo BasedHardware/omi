@@ -11886,6 +11886,19 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'تحديث Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'الإصدار $version جاهز';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version جاهز';
+  }
+
+  @override
   String get updateAvailableTitle => 'يتوفر تحديث';
 
   @override

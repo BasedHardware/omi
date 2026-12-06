@@ -11976,6 +11976,19 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Atnaujinti Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version versija paruošta';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version paruošta';
+  }
+
+  @override
   String get updateAvailableTitle => 'Yra naujinys';
 
   @override

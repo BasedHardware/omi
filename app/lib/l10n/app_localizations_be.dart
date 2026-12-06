@@ -11989,6 +11989,19 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Абнавіць Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Версія $version гатовая';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version гатовы';
+  }
+
+  @override
   String get updateAvailableTitle => 'Даступнае абнаўленне';
 
   @override
