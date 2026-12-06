@@ -18,6 +18,9 @@ final class OmiBleManager: NSObject {
         if retire || changed || !enabled {
             pendingAudioRecovery.removeAll()
             packetDays.removeAll()
+            packetDayWindow = nil
+            audioOutageMemory.removeAll()
+            outagePersistGate = OmiOutagePersistGate()
             lastPacketIndex.removeAll()
             audioReceived.removeAll()
             audioExpected.removeAll()
@@ -336,6 +339,10 @@ final class OmiBleManager: NSObject {
     private var audioReceived: [String: Int64] = [:]
     private var audioExpected: [String: Int64] = [:]
     private var packetDays: [String: [[String: Any]]] = [:]
+    /// One local-day lookup for every device. Recomputed only when the clock leaves that day.
+    private var packetDayWindow: OmiLocalDayWindow?
+    private var audioOutageMemory: [String: OmiAudioOutageMemory] = [:]
+    private var outagePersistGate = OmiOutagePersistGate()
     private var pendingAudioRecovery: [String: Int64] = [:]
     private var chargingState: [String: Bool] = [:]
     private var lastDiagnosticsReadUptime: [String: TimeInterval] = [:]
@@ -1360,48 +1367,67 @@ final class OmiBleManager: NSObject {
         let previous = lastPacketIndex[uuid]
         let delta = previous.map { (index - $0 + 65_536) % 65_536 } ?? 1
         if delta == 0 { return } // Duplicate packet.
+        let counted = Int64(delta > 4096 ? 1 : delta) // Stream restart becomes a new baseline.
         audioReceived[uuid, default: 0] += 1
-        audioExpected[uuid, default: 0] += Int64(delta > 4096 ? 1 : delta) // Stream restart becomes a new baseline.
+        audioExpected[uuid, default: 0] += counted
         lastPacketIndex[uuid] = index
         let defaults = UserDefaults.standard
         let now = CheckedIntegerConversion.epochMs()
-        guard let day = CheckedIntegerConversion.int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000) else { return }
+        let nowDate = Date(timeIntervalSince1970: Double(now) / 1000)
+        guard let window = OmiLocalDayWindow.covering(nowDate, cached: packetDayWindow) else { return }
+        packetDayWindow = window
+        let day = window.startMs
         var days = packetDays[uuid] ?? (defaults.array(forKey: "ble_packet_days_\(uuid)") as? [[String: Any]] ?? [])
         if days.last?["ts"] as? Int64 != day {
             var point: [String: Any] = ["ts": day, "received": Int64(0), "expected": Int64(0)]
             point["identity_epoch"] = healthStore.epoch
-        point["app_build"] = OmiDeviceHealthStore.build
+            point["app_build"] = OmiDeviceHealthStore.build
             point["firmware"] = defaults.string(forKey: "ble_observed_firmware_\(uuid)")
             days.append(point)
+            if days.count > 8 { days.removeFirst(days.count - 8) }
         }
         let i = days.count - 1
         days[i]["received"] = (days[i]["received"] as? Int64 ?? 0) + 1
-        days[i]["expected"] = (days[i]["expected"] as? Int64 ?? 0) + Int64(delta > 4096 ? 1 : delta)
+        days[i]["expected"] = (days[i]["expected"] as? Int64 ?? 0) + counted
         days[i]["last_at"] = now
-        packetDays[uuid] = Array(days.suffix(8))
-        if let marker = healthStore.openSince(uuid) {
-            let key = Self.historyKey(uuid)
-            let defaults = UserDefaults.standard
-            var history = defaults.array(forKey: key) as? [[String: Any]] ?? []
-            if let i = history.lastIndex(where: { ($0["timestamp"] as? Int64) == marker }) {
-                history[i]["lostAudioSeconds"] = Double(max(0, now - marker)) / 1000
-                history[i]["lostAudioResolvedAt"] = now
-            } else {
-                history = Array((history + [["timestamp": marker, "lostAudioResolvedAt": now, "identity_epoch": healthStore.epoch]]).suffix(Self.maxDisconnectHistory))
-            }
-            let persisted = persistPropertyListRecords(history, forKey: key, in: defaults)
-            // Audio resumed. Drop the start marker only after some durable
-            // recovery exists. A failed history write keeps the marker unless a
-            // separate small stamp lands, so the outage cannot vanish. A later
-            // success must not delete that stamp until its start is a resolved
-            // history entry; otherwise the earlier outage is recorded nowhere.
-            if persisted {
-                retireRecoveryStampIfDurable(uuid: uuid, history: history, in: defaults)
-                defaults.removeObject(forKey: "ble_audio_outage_\(uuid)")
-                persistPropertyListRecords(packetDays[uuid] ?? [], forKey: "ble_packet_days_\(uuid)", in: defaults)
-            } else if persistAudioRecoveryStamp(uuid: uuid, start: marker, resolvedAt: now, in: defaults) {
-                defaults.removeObject(forKey: "ble_audio_outage_\(uuid)")
-            }
+        packetDays[uuid] = days
+        // Counters above stay in memory for every frame. The disk rewrite of
+        // disconnect history runs only while an outage marker is open, and at
+        // most once a second when that write fails. Audio delivery does not
+        // read this function.
+        var memory = audioOutageMemory[uuid] ?? OmiAudioOutageMemory()
+        let marker = memory.start(revision: healthStore.outageRevision) { self.healthStore.openSince(uuid) }
+        audioOutageMemory[uuid] = memory
+        guard let marker else { return }
+        guard outagePersistGate.allow(uuid, nowMs: now) else { return }
+        let key = Self.historyKey(uuid)
+        var history = defaults.array(forKey: key) as? [[String: Any]] ?? []
+        if let row = history.lastIndex(where: { ($0["timestamp"] as? Int64) == marker }) {
+            history[row]["lostAudioSeconds"] = Double(max(0, now - marker)) / 1000
+            history[row]["lostAudioResolvedAt"] = now
+        } else {
+            history = Array((history + [["timestamp": marker, "lostAudioResolvedAt": now, "identity_epoch": healthStore.epoch]]).suffix(Self.maxDisconnectHistory))
+        }
+        let persisted = persistPropertyListRecords(history, forKey: key, in: defaults)
+        // Audio resumed. Drop the start marker only after some durable
+        // recovery exists. A failed history write keeps the marker unless a
+        // separate small stamp lands, so the outage cannot vanish. A later
+        // success must not delete that stamp until its start is a resolved
+        // history entry; otherwise the earlier outage is recorded nowhere.
+        if persisted {
+            retireRecoveryStampIfDurable(uuid: uuid, history: history, in: defaults)
+            defaults.removeObject(forKey: "ble_audio_outage_\(uuid)")
+            persistPropertyListRecords(packetDays[uuid] ?? [], forKey: "ble_packet_days_\(uuid)", in: defaults)
+            memory.noteCleared(revision: healthStore.outageRevision)
+            audioOutageMemory[uuid] = memory
+            outagePersistGate.succeeded(uuid)
+        } else if persistAudioRecoveryStamp(uuid: uuid, start: marker, resolvedAt: now, in: defaults) {
+            defaults.removeObject(forKey: "ble_audio_outage_\(uuid)")
+            memory.noteCleared(revision: healthStore.outageRevision)
+            audioOutageMemory[uuid] = memory
+            outagePersistGate.succeeded(uuid)
+        } else {
+            outagePersistGate.failed(uuid, nowMs: now)
         }
     }
 
