@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "ट्रांसक्राइब करने के लिए बहुत पुराना",
     "yourDaysAskWeekDraft": "इस हफ़्ते का सारांश बनाएं",
     "yourDaysAskDaysDraft": "इन दिनों का सारांश बनाएं",
-    "activityLogMoreChanges": "{count, plural, =1{+1 और} other{+{count} और}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 और} other{+{count} और}}",
+    "connectAgentIntroTitle": "Omi को अपने AI एजेंटों से जोड़ें",
+    "connectAgentExampleNotifications": "सूचनाओं के उदाहरण",
+    "connectAgentPricingExample": "कॉल पर एलेक्स ने कीमतों के बारे में पूछा था। क्या मैं उन्हें इस बारे में एक संदेश भेजूँ?",
+    "connectAgentGiftExample": "आपने सैम के लिए Steam Deck का ज़िक्र किया था। क्या मैं अलग-अलग मॉडल की तुलना करूँ?",
+    "connectAgentChoose": "एक एजेंट चुनें"
 }

@@ -25,6 +25,7 @@ import 'package:omi/backend/schema/person.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/capture_policy.dart';
+import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/conversation_cache_decode.dart';
@@ -37,6 +38,16 @@ typedef CapturePolicyBridge = Future<Object?> Function(String method, Map<String
 class SharedPreferencesUtil {
   static final SharedPreferencesUtil _instance = SharedPreferencesUtil._internal();
   static SharedPreferences? _preferences;
+  static SharedPreferences? get rawPreferences => _preferences;
+
+  static Future<void> enqueueLegacyPauseUpdate(
+    Future<void> Function(SharedPreferences? prefs, bool muted) update,
+  ) {
+    final op = _capturePolicyQueue.then((_) => update(_preferences, _capturePolicyCache.muted));
+    _capturePolicyQueue = op.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return op;
+  }
+
   static FlutterSecureStorage? _secureStorage;
   final _deviceChanges = StreamController<void>.broadcast(sync: true);
   Stream<void> get deviceChanges => _deviceChanges.stream;
@@ -114,6 +125,7 @@ class SharedPreferencesUtil {
     _mirrorNativeAuthToken = mirrorNativeAuthToken ?? Platform.isAndroid;
     await _loadCapturePolicy();
     await _reconcileNativeCapturePolicy();
+    await LegacyPauseWindowStore.reconcileOnStartup(_preferences, muted: _capturePolicyCache.muted);
     if (secureStorage != null) {
       _secureStorage = secureStorage;
       _testSecureFallback = null;
@@ -378,6 +390,7 @@ class SharedPreferencesUtil {
         if (!persisted) {
           throw StateError('Failed to persist capture policy revision ${requested.revision}');
         }
+        if (muted) await LegacyPauseWindowStore.recordPolicyTransition(_preferences, muted: true);
 
         if (nativeMuteFailure != null) {
           Error.throwWithStackTrace(nativeMuteFailure.$1, nativeMuteFailure.$2);
@@ -409,6 +422,7 @@ class SharedPreferencesUtil {
         if (_capturePolicyNextRevision == requested.revision) {
           _capturePolicyCache = requested;
         }
+        if (!muted) await LegacyPauseWindowStore.recordPolicyTransition(_preferences, muted: false);
         return requested;
       } catch (error) {
         // Never let a failed unmute publish an unmuted policy. Preserve a

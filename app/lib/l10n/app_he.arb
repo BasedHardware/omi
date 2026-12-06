@@ -12622,5 +12622,10 @@
     "phoneOnlyTooOld": "ישן מדי לתמלול",
     "yourDaysAskWeekDraft": "סכם את השבוע הזה",
     "yourDaysAskDaysDraft": "סכם את הימים האלה",
-    "activityLogMoreChanges": "{count, plural, =1{+עוד 1} other{+עוד {count}}}"
+    "activityLogMoreChanges": "{count, plural, =1{+עוד 1} other{+עוד {count}}}",
+    "connectAgentIntroTitle": "חיבור Omi לסוכני ה-AI שלך",
+    "connectAgentExampleNotifications": "התראות לדוגמה",
+    "connectAgentPricingExample": "אלכס שאל על המחירים בשיחה שלך. לשלוח לו הודעת המשך?",
+    "connectAgentGiftExample": "הזכרת Steam Deck בשביל סם. להשוות בין הדגמים?",
+    "connectAgentChoose": "בחר סוכן"
 }

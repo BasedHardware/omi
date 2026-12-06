@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "Zu alt zum Transkribieren",
     "yourDaysAskWeekDraft": "Fasse diese Woche zusammen",
     "yourDaysAskDaysDraft": "Fasse diese Tage zusammen",
-    "activityLogMoreChanges": "{count, plural, =1{+1 weitere} other{+{count} weitere}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 weitere} other{+{count} weitere}}",
+    "connectAgentIntroTitle": "Verbinde Omi mit deinen KI-Agenten",
+    "connectAgentExampleNotifications": "Beispielbenachrichtigungen",
+    "connectAgentPricingExample": "Alex hat in deinem Gespräch nach den Preisen gefragt. Soll ich ihm dazu schreiben?",
+    "connectAgentGiftExample": "Du hast ein Steam Deck für Sam erwähnt. Soll ich die Modelle vergleichen?",
+    "connectAgentChoose": "Agenten auswählen"
 }

@@ -17163,4 +17163,20 @@ class AppLocalizationsMs extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get connectAgentIntroTitle => 'Sambungkan Omi kepada ejen AI anda';
+
+  @override
+  String get connectAgentExampleNotifications => 'Contoh pemberitahuan';
+
+  @override
+  String get connectAgentPricingExample =>
+      'Alex bertanya tentang harga semasa panggilan anda. Mahu saya hantar mesej susulan kepadanya?';
+
+  @override
+  String get connectAgentGiftExample => 'Anda ada menyebut Steam Deck untuk Sam. Mahu saya bandingkan modelnya?';
+
+  @override
+  String get connectAgentChoose => 'Pilih ejen';
 }

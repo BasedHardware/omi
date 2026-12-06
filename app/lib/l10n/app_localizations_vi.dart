@@ -17126,4 +17126,21 @@ class AppLocalizationsVi extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get connectAgentIntroTitle => 'Kết nối Omi với các agent AI của bạn';
+
+  @override
+  String get connectAgentExampleNotifications => 'Thông báo ví dụ';
+
+  @override
+  String get connectAgentPricingExample =>
+      'Alex đã hỏi về giá trong cuộc gọi. Bạn muốn tôi nhắn lại cho anh ấy về việc này không?';
+
+  @override
+  String get connectAgentGiftExample =>
+      'Bạn có nhắc đến một chiếc Steam Deck cho Sam. Bạn muốn tôi so sánh các mẫu không?';
+
+  @override
+  String get connectAgentChoose => 'Chọn agent';
 }

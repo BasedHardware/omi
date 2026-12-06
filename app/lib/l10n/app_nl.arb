@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "Te oud om te transcriberen",
     "yourDaysAskWeekDraft": "Vat deze week samen",
     "yourDaysAskDaysDraft": "Vat deze dagen samen",
-    "activityLogMoreChanges": "{count, plural, =1{+1 meer} other{+{count} meer}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 meer} other{+{count} meer}}",
+    "connectAgentIntroTitle": "Verbind Omi met je AI-agenten",
+    "connectAgentExampleNotifications": "Voorbeelden van meldingen",
+    "connectAgentPricingExample": "Alex vroeg tijdens jullie gesprek naar de prijzen. Zal ik hem daarover een bericht sturen?",
+    "connectAgentGiftExample": "Je had het over een Steam Deck voor Sam. Zal ik de modellen vergelijken?",
+    "connectAgentChoose": "Kies een agent"
 }

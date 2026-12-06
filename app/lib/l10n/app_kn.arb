@@ -12622,5 +12622,10 @@
     "phoneOnlyTooOld": "ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಲು ತುಂಬಾ ಹಳೆಯದು",
     "yourDaysAskWeekDraft": "ಈ ವಾರದ ಸಾರಾಂಶ ನೀಡಿ",
     "yourDaysAskDaysDraft": "ಈ ದಿನಗಳ ಸಾರಾಂಶ ನೀಡಿ",
-    "activityLogMoreChanges": "{count, plural, =1{+1 ಇನ್ನಷ್ಟು} other{+{count} ಇನ್ನಷ್ಟು}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 ಇನ್ನಷ್ಟು} other{+{count} ಇನ್ನಷ್ಟು}}",
+    "connectAgentIntroTitle": "ನಿಮ್ಮ AI ಏಜೆಂಟ್‌ಗಳಿಗೆ Omi ಅನ್ನು ಸಂಪರ್ಕಿಸಿ",
+    "connectAgentExampleNotifications": "ಅಧಿಸೂಚನೆಗಳ ಉದಾಹರಣೆಗಳು",
+    "connectAgentPricingExample": "ಕರೆಯಲ್ಲಿ ಅಲೆಕ್ಸ್ ಬೆಲೆಗಳ ಬಗ್ಗೆ ಕೇಳಿದರು. ಆ ಬಗ್ಗೆ ಅವರಿಗೆ ಸಂದೇಶ ಕಳುಹಿಸಲೇ?",
+    "connectAgentGiftExample": "ಸ್ಯಾಮ್‌ಗಾಗಿ Steam Deck ಬಗ್ಗೆ ಹೇಳಿದ್ದಿರಿ. ಮಾಡೆಲ್‌ಗಳನ್ನು ಹೋಲಿಸಲೇ?",
+    "connectAgentChoose": "ಏಜೆಂಟ್ ಆಯ್ಕೆಮಾಡಿ"
 }

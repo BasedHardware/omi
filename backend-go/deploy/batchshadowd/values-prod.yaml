@@ -1,4 +1,6 @@
 environment: prod
+# SCA-6184 cutover: read the same database as the Python batch store. Rollback: "".
+firestoreDatabaseId: "omi-uc1"
 firestoreServiceAccount: omi-batch-shadow@based-hardware.iam.gserviceaccount.com
 resources:
   requests: {cpu: 250m, memory: 128Mi}

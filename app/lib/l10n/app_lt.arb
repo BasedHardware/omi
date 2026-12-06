@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "Transkribavimui per senas",
     "yourDaysAskWeekDraft": "Apibendrink šią savaitę",
     "yourDaysAskDaysDraft": "Apibendrink šias dienas",
-    "activityLogMoreChanges": "{count, plural, =1{dar +1} other{dar +{count}}}"
+    "activityLogMoreChanges": "{count, plural, =1{dar +1} other{dar +{count}}}",
+    "connectAgentIntroTitle": "Prijunkite Omi prie savo DI agentų",
+    "connectAgentExampleNotifications": "Pranešimų pavyzdžiai",
+    "connectAgentPricingExample": "Per pokalbį Aleksas klausė apie kainas. Ar parašyti jam apie tai?",
+    "connectAgentGiftExample": "Minėjote Steam Deck dovaną Semui. Ar palyginti modelius?",
+    "connectAgentChoose": "Pasirinkti agentą"
 }

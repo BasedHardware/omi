@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "Твърде старо за транскрибиране",
     "yourDaysAskWeekDraft": "Обобщи тази седмица",
     "yourDaysAskDaysDraft": "Обобщи тези дни",
-    "activityLogMoreChanges": "{count, plural, =1{+още 1} other{+още {count}}}"
+    "activityLogMoreChanges": "{count, plural, =1{+още 1} other{+още {count}}}",
+    "connectAgentIntroTitle": "Свържете Omi с вашите AI агенти",
+    "connectAgentExampleNotifications": "Примерни известия",
+    "connectAgentPricingExample": "Алекс попита за цените по време на разговора ви. Да му пиша ли по темата?",
+    "connectAgentGiftExample": "Споменахте Steam Deck за Сам. Да сравня ли моделите?",
+    "connectAgentChoose": "Изберете агент"
 }

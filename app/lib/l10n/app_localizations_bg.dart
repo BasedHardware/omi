@@ -17180,4 +17180,19 @@ class AppLocalizationsBg extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get connectAgentIntroTitle => 'Свържете Omi с вашите AI агенти';
+
+  @override
+  String get connectAgentExampleNotifications => 'Примерни известия';
+
+  @override
+  String get connectAgentPricingExample => 'Алекс попита за цените по време на разговора ви. Да му пиша ли по темата?';
+
+  @override
+  String get connectAgentGiftExample => 'Споменахте Steam Deck за Сам. Да сравня ли моделите?';
+
+  @override
+  String get connectAgentChoose => 'Изберете агент';
 }

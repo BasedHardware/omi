@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "Příliš staré pro přepis",
     "yourDaysAskWeekDraft": "Shrň tento týden",
     "yourDaysAskDaysDraft": "Shrň tyto dny",
-    "activityLogMoreChanges": "{count, plural, =1{+1 další} other{+{count} dalších}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 další} other{+{count} dalších}}",
+    "connectAgentIntroTitle": "Propojte Omi se svými AI agenty",
+    "connectAgentExampleNotifications": "Příklady oznámení",
+    "connectAgentPricingExample": "Alex se během hovoru ptal na ceny. Mám mu k tomu napsat?",
+    "connectAgentGiftExample": "Mluvili jste o Steam Decku pro Sama. Mám porovnat modely?",
+    "connectAgentChoose": "Vybrat agenta"
 }

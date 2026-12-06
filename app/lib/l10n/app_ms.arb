@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "Terlalu lama untuk transkrip",
     "yourDaysAskWeekDraft": "Ringkaskan minggu ini",
     "yourDaysAskDaysDraft": "Ringkaskan hari-hari ini",
-    "activityLogMoreChanges": "{count, plural, =1{+1 lagi} other{+{count} lagi}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 lagi} other{+{count} lagi}}",
+    "connectAgentIntroTitle": "Sambungkan Omi kepada ejen AI anda",
+    "connectAgentExampleNotifications": "Contoh pemberitahuan",
+    "connectAgentPricingExample": "Alex bertanya tentang harga semasa panggilan anda. Mahu saya hantar mesej susulan kepadanya?",
+    "connectAgentGiftExample": "Anda ada menyebut Steam Deck untuk Sam. Mahu saya bandingkan modelnya?",
+    "connectAgentChoose": "Pilih ejen"
 }

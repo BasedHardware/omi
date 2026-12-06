@@ -17188,4 +17188,19 @@ class AppLocalizationsTe extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get connectAgentIntroTitle => 'మీ AI ఏజెంట్లకు Omiని కనెక్ట్ చేయండి';
+
+  @override
+  String get connectAgentExampleNotifications => 'నోటిఫికేషన్ల ఉదాహరణలు';
+
+  @override
+  String get connectAgentPricingExample => 'కాల్‌లో అలెక్స్ ధరల గురించి అడిగారు. దాని గురించి ఆయనకు మెసేజ్ పంపనా?';
+
+  @override
+  String get connectAgentGiftExample => 'సామ్ కోసం Steam Deck గురించి చెప్పారు. మోడళ్లను పోల్చి చూడనా?';
+
+  @override
+  String get connectAgentChoose => 'ఏజెంట్‌ను ఎంచుకోండి';
 }

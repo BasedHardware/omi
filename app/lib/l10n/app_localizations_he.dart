@@ -16989,4 +16989,19 @@ class AppLocalizationsHe extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get connectAgentIntroTitle => 'חיבור Omi לסוכני ה-AI שלך';
+
+  @override
+  String get connectAgentExampleNotifications => 'התראות לדוגמה';
+
+  @override
+  String get connectAgentPricingExample => 'אלכס שאל על המחירים בשיחה שלך. לשלוח לו הודעת המשך?';
+
+  @override
+  String get connectAgentGiftExample => 'הזכרת Steam Deck בשביל סם. להשוות בין הדגמים?';
+
+  @override
+  String get connectAgentChoose => 'בחר סוכן';
 }

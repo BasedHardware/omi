@@ -17126,4 +17126,19 @@ class AppLocalizationsFi extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get connectAgentIntroTitle => 'Yhdistä Omi tekoälyagentteihisi';
+
+  @override
+  String get connectAgentExampleNotifications => 'Esimerkki-ilmoituksia';
+
+  @override
+  String get connectAgentPricingExample => 'Alex kysyi puhelussasi hinnoista. Lähetänkö hänelle aiheesta viestin?';
+
+  @override
+  String get connectAgentGiftExample => 'Mainitsit Steam Deckin Samille. Vertailenko malleja?';
+
+  @override
+  String get connectAgentChoose => 'Valitse agentti';
 }

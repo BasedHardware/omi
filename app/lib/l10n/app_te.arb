@@ -12622,5 +12622,10 @@
     "phoneOnlyTooOld": "ట్రాన్‌స్క్రిప్ట్ చేయడానికి చాలా పాతది",
     "yourDaysAskWeekDraft": "ఈ వారాన్ని సంగ్రహించండి",
     "yourDaysAskDaysDraft": "ఈ రోజులను సంగ్రహించండి",
-    "activityLogMoreChanges": "{count, plural, =1{+ఇంకా 1} other{+ఇంకా {count}}}"
+    "activityLogMoreChanges": "{count, plural, =1{+ఇంకా 1} other{+ఇంకా {count}}}",
+    "connectAgentIntroTitle": "మీ AI ఏజెంట్లకు Omiని కనెక్ట్ చేయండి",
+    "connectAgentExampleNotifications": "నోటిఫికేషన్ల ఉదాహరణలు",
+    "connectAgentPricingExample": "కాల్‌లో అలెక్స్ ధరల గురించి అడిగారు. దాని గురించి ఆయనకు మెసేజ్ పంపనా?",
+    "connectAgentGiftExample": "సామ్ కోసం Steam Deck గురించి చెప్పారు. మోడళ్లను పోల్చి చూడనా?",
+    "connectAgentChoose": "ఏజెంట్‌ను ఎంచుకోండి"
 }

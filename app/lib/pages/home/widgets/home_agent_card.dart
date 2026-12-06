@@ -3,18 +3,17 @@
 // connects something or swipes it away. Dismissing points at the Settings gear, where Connect an
 // Agent stays.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
-import 'package:omi/pages/conversations/home/home_row_shell.dart';
-
+import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
-import 'package:omi/pages/settings/connect_agent/connect_agent_widgets.dart';
 import 'package:omi/pages/settings/connect_agent/settings_gear_hint.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/services/agent_connect/agent_card_gate.dart';
-import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
@@ -42,6 +41,14 @@ class HomeAgentCard extends StatefulWidget {
 }
 
 class _HomeAgentCardState extends State<HomeAgentCard> {
+  Timer? _eligibilityTimer;
+
+  @override
+  void dispose() {
+    _eligibilityTimer?.cancel();
+    super.dispose();
+  }
+
   AgentCardGate get _gate => widget.gate ?? AgentCardGate.instance;
 
   Future<void> _open() async {
@@ -70,7 +77,13 @@ class _HomeAgentCardState extends State<HomeAgentCard> {
     final gate = _gate;
     final hasConversation = widget.hasConversation ??
         context.select<ConversationProvider?, bool>((c) => c?.conversations.isNotEmpty ?? false);
-    if (gate.isDone || !hasConversation) return widget.fallback;
+    _eligibilityTimer?.cancel();
+    if (!hasConversation || gate.isDone) return widget.fallback;
+    final wait = gate.timeUntilEligible;
+    if (wait > Duration.zero) {
+      _eligibilityTimer = Timer(wait, () => setState(() {}));
+      return widget.fallback;
+    }
     return FutureBuilder<bool>(
       future: gate.nothingConnected(),
       builder: (context, snapshot) {
@@ -101,29 +114,12 @@ class _AgentCardState extends State<_AgentCard> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    return HomeRowShell(
+    return HomePromptCardRow(
       key: const ValueKey('home_agent_card'),
-      tile: AgentAppsTile(logos: homeAgentCardLogos(widget.gate.aiTools), size: HomeRowShell.contentExtent),
-      title: l10n.homeAgentCardTitle,
-      titleMaxLines: 2,
+      icon: Icons.link,
+      label: context.l10n.connectAgentIntroTitle,
       onTap: widget.onOpen,
-      trailing: HomeRowShell.chevron(),
       onDismiss: widget.onDismiss,
-      dismissLabel: l10n.dismiss,
     );
   }
-}
-
-/// The logos in the card's tile: the chat apps (the one the person named in onboarding first), Muse,
-/// the listed agents, then the glyph for any other agent.
-List<String?> homeAgentCardLogos(Set<AiTool>? tools) {
-  final chatApps = [AgentLogos.chatGpt, AgentLogos.claude];
-  final claudeFirst = (tools?.contains(AiTool.claude) ?? false) && !(tools?.contains(AiTool.chatgpt) ?? false);
-  return [
-    ...(claudeFirst ? chatApps.reversed : chatApps),
-    AgentLogos.muse,
-    for (final agent in ComputerAgent.values) AgentLogos.forAgent(KeyAgent.listed(agent)),
-    null,
-  ];
 }

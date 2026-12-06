@@ -5212,5 +5212,10 @@
     "phoneOnlyTooOld": "Túl régi az átíráshoz",
     "yourDaysAskWeekDraft": "Foglald össze ezt a hetet",
     "yourDaysAskDaysDraft": "Foglald össze ezeket a napokat",
-    "activityLogMoreChanges": "{count, plural, =1{+1 további} other{+{count} további}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 további} other{+{count} további}}",
+    "connectAgentIntroTitle": "Kapcsold össze az Omit az AI-ügynökeiddel",
+    "connectAgentExampleNotifications": "Példák értesítésekre",
+    "connectAgentPricingExample": "Alex az árakról kérdezett a hívásotok során. Írjak neki erről?",
+    "connectAgentGiftExample": "Említetted, hogy Samnek Steam Decket vennél. Összehasonlítsam a modelleket?",
+    "connectAgentChoose": "Válassz ügynököt"
 }

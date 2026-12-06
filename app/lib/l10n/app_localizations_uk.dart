@@ -17157,4 +17157,19 @@ class AppLocalizationsUk extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get connectAgentIntroTitle => 'Підключіть Omi до своїх ШІ-агентів';
+
+  @override
+  String get connectAgentExampleNotifications => 'Приклади сповіщень';
+
+  @override
+  String get connectAgentPricingExample => 'Під час дзвінка Алекс запитав про ціни. Написати йому про це?';
+
+  @override
+  String get connectAgentGiftExample => 'Ви згадували Steam Deck для Сема. Порівняти моделі?';
+
+  @override
+  String get connectAgentChoose => 'Вибрати агента';
 }

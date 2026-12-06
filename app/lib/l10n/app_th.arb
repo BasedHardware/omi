@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "เก่าเกินกว่าจะถอดเสียงได้",
     "yourDaysAskWeekDraft": "สรุปสัปดาห์นี้",
     "yourDaysAskDaysDraft": "สรุปวันเหล่านี้",
-    "activityLogMoreChanges": "{count, plural, =1{+อีก 1} other{+อีก {count}}}"
+    "activityLogMoreChanges": "{count, plural, =1{+อีก 1} other{+อีก {count}}}",
+    "connectAgentIntroTitle": "เชื่อมต่อ Omi กับเอเจนต์ AI ของคุณ",
+    "connectAgentExampleNotifications": "ตัวอย่างการแจ้งเตือน",
+    "connectAgentPricingExample": "อเล็กซ์ถามเรื่องราคาตอนที่คุณคุยกัน ให้ฉันส่งข้อความไปติดตามเรื่องนี้ไหม",
+    "connectAgentGiftExample": "คุณพูดถึง Steam Deck สำหรับแซม ให้ฉันเปรียบเทียบแต่ละรุ่นไหม",
+    "connectAgentChoose": "เลือกเอเจนต์"
 }

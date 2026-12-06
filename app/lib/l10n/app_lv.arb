@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "Pārāk vecs transkribēšanai",
     "yourDaysAskWeekDraft": "Apkopojiet šo nedēļu",
     "yourDaysAskDaysDraft": "Apkopojiet šīs dienas",
-    "activityLogMoreChanges": "{count, plural, =1{vēl +1} other{vēl +{count}}}"
+    "activityLogMoreChanges": "{count, plural, =1{vēl +1} other{vēl +{count}}}",
+    "connectAgentIntroTitle": "Savienojiet Omi ar saviem MI aģentiem",
+    "connectAgentExampleNotifications": "Paziņojumu piemēri",
+    "connectAgentPricingExample": "Sarunas laikā Alekss jautāja par cenām. Vai uzrakstīt viņam par to?",
+    "connectAgentGiftExample": "Jūs minējāt Steam Deck kā dāvanu Semam. Vai salīdzināt modeļus?",
+    "connectAgentChoose": "Izvēlēties aģentu"
 }

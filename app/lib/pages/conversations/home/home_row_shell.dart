@@ -3,6 +3,16 @@ import 'package:flutter/semantics.dart';
 
 import 'package:omi/ui/ui.dart';
 
+/// Supplies Today's heading when a prompt is its only row. A prompt that decides to
+/// hide itself never builds a row shell, so an empty day leaves no heading or gap.
+class HomePromptHeading extends InheritedWidget {
+  const HomePromptHeading({super.key, required this.heading, required super.child});
+  final Widget? heading;
+
+  @override
+  bool updateShouldNotify(HomePromptHeading oldWidget) => oldWidget.heading != heading;
+}
+
 /// The one shape every Home row uses: an 8pt gap above, 16pt sides, a `surface1` card with
 /// `OmiRadius.xl`, 14pt padding, a 36pt tile, a one-line title and subtitle, and an optional
 /// trailing control. Conversation rows draw the same geometry themselves ([ConversationListItem]).
@@ -153,7 +163,7 @@ class HomeRowShell extends StatelessWidget {
         ),
       ),
     );
-    return Padding(
+    final row = Padding(
       padding: margin,
       child: onDismiss == null
           ? card
@@ -164,6 +174,8 @@ class HomeRowShell extends StatelessWidget {
               child: card,
             ),
     );
+    final heading = context.dependOnInheritedWidgetOfExactType<HomePromptHeading>()?.heading;
+    return heading == null ? row : Column(children: [heading, row]);
   }
 }
 

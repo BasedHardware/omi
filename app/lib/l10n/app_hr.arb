@@ -12622,5 +12622,10 @@
     "phoneOnlyTooOld": "Prestaro za transkribiranje",
     "yourDaysAskWeekDraft": "Sažmi ovaj tjedan",
     "yourDaysAskDaysDraft": "Sažmi ove dane",
-    "activityLogMoreChanges": "{count, plural, =1{+1 više} other{+{count} više}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 više} other{+{count} više}}",
+    "connectAgentIntroTitle": "Povežite Omi sa svojim AI agentima",
+    "connectAgentExampleNotifications": "Primjeri obavijesti",
+    "connectAgentPricingExample": "Alex je tijekom poziva pitao za cijene. Želite li da mu se javim u vezi s tim?",
+    "connectAgentGiftExample": "Spomenuli ste Steam Deck za Sama. Želite li da usporedim modele?",
+    "connectAgentChoose": "Odaberite agenta"
 }

@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "전사하기에 너무 오래되었습니다",
     "yourDaysAskWeekDraft": "이번 주를 요약해 주세요",
     "yourDaysAskDaysDraft": "이 날짜들을 요약해 주세요",
-    "activityLogMoreChanges": "{count, plural, =1{외 1건} other{외 {count}건}}"
+    "activityLogMoreChanges": "{count, plural, =1{외 1건} other{외 {count}건}}",
+    "connectAgentIntroTitle": "Omi를 내 AI 에이전트에 연결하기",
+    "connectAgentExampleNotifications": "알림 예시",
+    "connectAgentPricingExample": "통화 중에 알렉스가 가격을 물어봤어요. 관련 내용을 메시지로 보내 드릴까요?",
+    "connectAgentGiftExample": "샘에게 줄 Steam Deck을 말씀하셨죠. 모델별로 비교해 드릴까요?",
+    "connectAgentChoose": "에이전트 선택"
 }

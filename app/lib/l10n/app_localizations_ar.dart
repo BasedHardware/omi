@@ -17014,4 +17014,19 @@ class AppLocalizationsAr extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get connectAgentIntroTitle => 'اربط Omi بوكلاء الذكاء الاصطناعي لديك';
+
+  @override
+  String get connectAgentExampleNotifications => 'أمثلة على الإشعارات';
+
+  @override
+  String get connectAgentPricingExample => 'سألك أليكس عن الأسعار أثناء المكالمة. هل تريد أن أرسل له رسالة متابعة؟';
+
+  @override
+  String get connectAgentGiftExample => 'ذكرت جهاز Steam Deck هديةً لسام. هل تريد أن أقارن بين الطرازات؟';
+
+  @override
+  String get connectAgentChoose => 'اختر وكيلاً';
 }

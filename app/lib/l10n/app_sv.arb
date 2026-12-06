@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "För gammal för att transkriberas",
     "yourDaysAskWeekDraft": "Sammanfatta den här veckan",
     "yourDaysAskDaysDraft": "Sammanfatta de här dagarna",
-    "activityLogMoreChanges": "{count, plural, =1{+1 till} other{+{count} till}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 till} other{+{count} till}}",
+    "connectAgentIntroTitle": "Anslut Omi till dina AI-agenter",
+    "connectAgentExampleNotifications": "Exempel på notiser",
+    "connectAgentPricingExample": "Alex frågade om priser under ditt samtal. Ska jag följa upp med ett meddelande?",
+    "connectAgentGiftExample": "Du nämnde en Steam Deck till Sam. Ska jag jämföra modellerna?",
+    "connectAgentChoose": "Välj en agent"
 }

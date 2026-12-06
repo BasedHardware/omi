@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "Prea veche pentru transcriere",
     "yourDaysAskWeekDraft": "Rezumă săptămâna aceasta",
     "yourDaysAskDaysDraft": "Rezumă zilele acestea",
-    "activityLogMoreChanges": "{count, plural, =1{+1 în plus} other{+{count} în plus}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 în plus} other{+{count} în plus}}",
+    "connectAgentIntroTitle": "Conectează Omi la agenții tăi AI",
+    "connectAgentExampleNotifications": "Exemple de notificări",
+    "connectAgentPricingExample": "Alex a întrebat despre prețuri în timpul apelului. Vrei să-i trimit un mesaj pe tema asta?",
+    "connectAgentGiftExample": "Ai menționat un Steam Deck pentru Sam. Vrei să compar modelele?",
+    "connectAgentChoose": "Alege un agent"
 }

@@ -17160,4 +17160,20 @@ class AppLocalizationsPt extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get connectAgentIntroTitle => 'Conecte o Omi aos seus agentes de IA';
+
+  @override
+  String get connectAgentExampleNotifications => 'Exemplos de notificações';
+
+  @override
+  String get connectAgentPricingExample =>
+      'Alex perguntou sobre os preços durante a ligação. Quer que eu envie uma mensagem para ele sobre isso?';
+
+  @override
+  String get connectAgentGiftExample => 'Você mencionou um Steam Deck para Sam. Quer que eu compare os modelos?';
+
+  @override
+  String get connectAgentChoose => 'Escolha um agente';
 }

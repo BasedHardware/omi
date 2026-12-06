@@ -161,9 +161,9 @@ final developerHomeUrl = Uri.parse('https://app.omi.me/developers');
 /// The one voice-profile flow, from Settings and Home's "Teach Omi your voice" card: the same
 /// free-talk capture as first run (`TeachVoiceView`), on its own page. It records a real
 /// conversation and replaces the voice profile, with or without an existing one.
-Future<void> openVoiceProfile(BuildContext context, {VoiceProfileEntry entry = VoiceProfileEntry.settings}) async {
+Future<bool?> openVoiceProfile(BuildContext context, {VoiceProfileEntry entry = VoiceProfileEntry.settings}) async {
   PlatformManager.instance.analytics.pageOpened('Profile Speech Profile');
-  await routeToPage(context, VoiceProfilePage(entry: entry));
+  return await routeToPage(context, VoiceProfilePage(entry: entry)) as bool?;
 }
 
 /// Help center languages (checked 2026-09-24); any other app language opens English.

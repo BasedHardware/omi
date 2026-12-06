@@ -16861,4 +16861,19 @@ class AppLocalizationsJa extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get connectAgentIntroTitle => 'OmiをAIエージェントに接続';
+
+  @override
+  String get connectAgentExampleNotifications => '通知の例';
+
+  @override
+  String get connectAgentPricingExample => '通話でアレックスが料金について尋ねていました。フォローアップのメッセージを送りましょうか？';
+
+  @override
+  String get connectAgentGiftExample => 'サムにSteam Deckを贈る話をしていましたね。モデルを比較しましょうか？';
+
+  @override
+  String get connectAgentChoose => 'エージェントを選ぶ';
 }

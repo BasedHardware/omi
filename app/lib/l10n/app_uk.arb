@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "Занадто старий для транскрипції",
     "yourDaysAskWeekDraft": "Підсумуй цей тиждень",
     "yourDaysAskDaysDraft": "Підсумуй ці дні",
-    "activityLogMoreChanges": "{count, plural, =1{+ще 1} other{+ще {count}}}"
+    "activityLogMoreChanges": "{count, plural, =1{+ще 1} other{+ще {count}}}",
+    "connectAgentIntroTitle": "Підключіть Omi до своїх ШІ-агентів",
+    "connectAgentExampleNotifications": "Приклади сповіщень",
+    "connectAgentPricingExample": "Під час дзвінка Алекс запитав про ціни. Написати йому про це?",
+    "connectAgentGiftExample": "Ви згадували Steam Deck для Сема. Порівняти моделі?",
+    "connectAgentChoose": "Вибрати агента"
 }

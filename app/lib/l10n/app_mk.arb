@@ -12622,5 +12622,10 @@
     "phoneOnlyTooOld": "Премногу старо за транскрибирање",
     "yourDaysAskWeekDraft": "Резимирај ја оваа недела",
     "yourDaysAskDaysDraft": "Резимирај ги овие денови",
-    "activityLogMoreChanges": "{count, plural, =1{уште +1} other{уште +{count}}}"
+    "activityLogMoreChanges": "{count, plural, =1{уште +1} other{уште +{count}}}",
+    "connectAgentIntroTitle": "Поврзете го Omi со вашите агенти со ВИ",
+    "connectAgentExampleNotifications": "Примери за известувања",
+    "connectAgentPricingExample": "Алекс праша за цените за време на разговорот. Да му пишам за тоа?",
+    "connectAgentGiftExample": "Споменавте Steam Deck за Сем. Да ги споредам моделите?",
+    "connectAgentChoose": "Изберете агент"
 }

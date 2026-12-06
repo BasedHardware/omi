@@ -1,5 +1,5 @@
 // Recordings that are not conversations yet, and what Omi did on its own: Home's pending row in
-// Today, the On the Way page it opens, the Activity bell in the header and the Activity page.
+// Today, the On the Way page it opens, and the Activity page in Notifications & Display.
 import 'dart:async';
 
 import 'package:flutter/material.dart';

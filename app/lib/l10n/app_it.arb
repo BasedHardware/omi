@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "Troppo datato per la trascrizione",
     "yourDaysAskWeekDraft": "Riepiloga questa settimana",
     "yourDaysAskDaysDraft": "Riepiloga questi giorni",
-    "activityLogMoreChanges": "{count, plural, =1{+1 altro} other{+{count} altri}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 altro} other{+{count} altri}}",
+    "connectAgentIntroTitle": "Collega Omi ai tuoi agenti IA",
+    "connectAgentExampleNotifications": "Esempi di notifiche",
+    "connectAgentPricingExample": "Alex ti ha chiesto i prezzi durante la chiamata. Vuoi che gli scriva in merito?",
+    "connectAgentGiftExample": "Hai parlato di uno Steam Deck per Sam. Vuoi che confronti i modelli?",
+    "connectAgentChoose": "Scegli un agente"
 }

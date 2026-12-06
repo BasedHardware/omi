@@ -102,6 +102,19 @@ class AgentCardGate {
     }();
   }
 
+  /// A first-run user sees the examples in onboarding before Home can offer the same setup.
+  void deferAfterOnboarding() {
+    final uid = _uid;
+    if (uid.isEmpty) return;
+    SharedPreferencesUtil()
+        .saveInt('agentCard/v1/eligibleAt/$uid', _now().add(const Duration(days: 1)).millisecondsSinceEpoch);
+  }
+
+  Duration get timeUntilEligible {
+    final eligibleAt = SharedPreferencesUtil().getInt('agentCard/v1/eligibleAt/$_uid');
+    return Duration(milliseconds: eligibleAt - _now().millisecondsSinceEpoch);
+  }
+
   /// Checks the connection again: after Connect an Agent closes, wherever it was opened from.
   void refresh() => _connectionCheck = null;
 

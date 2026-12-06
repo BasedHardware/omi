@@ -85,6 +85,10 @@ def inspect_audio(item, audio, *, vad=None):
             pcm = wav.readframes(wav.getnframes())
             if len(pcm) != wav.getnframes() * 2:
                 raise ValueError('truncated')
+            if getattr(item, 'live_receipt_overlap_samples', ()):
+                from utils.batch_pipeline.audio import mask_pcm
+
+                pcm = mask_pcm(pcm, item.live_receipt_overlap_samples)
             return pcm, duration
 
     pcm, duration = at_stage('audio_validation', 'invalid_audio', decode)

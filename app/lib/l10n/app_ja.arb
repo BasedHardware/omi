@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "文字起こしの期限を過ぎています",
     "yourDaysAskWeekDraft": "今週を要約して",
     "yourDaysAskDaysDraft": "これらの日を要約して",
-    "activityLogMoreChanges": "{count, plural, =1{他1件} other{他{count}件}}"
+    "activityLogMoreChanges": "{count, plural, =1{他1件} other{他{count}件}}",
+    "connectAgentIntroTitle": "OmiをAIエージェントに接続",
+    "connectAgentExampleNotifications": "通知の例",
+    "connectAgentPricingExample": "通話でアレックスが料金について尋ねていました。フォローアップのメッセージを送りましょうか？",
+    "connectAgentGiftExample": "サムにSteam Deckを贈る話をしていましたね。モデルを比較しましょうか？",
+    "connectAgentChoose": "エージェントを選ぶ"
 }

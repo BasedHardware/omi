@@ -5151,5 +5151,10 @@
     "phoneOnlyTooOld": "Za stare do transkrypcji",
     "yourDaysAskWeekDraft": "Podsumuj ten tydzień",
     "yourDaysAskDaysDraft": "Podsumuj te dni",
-    "activityLogMoreChanges": "{count, plural, =1{+1 więcej} other{+{count} więcej}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 więcej} other{+{count} więcej}}",
+    "connectAgentIntroTitle": "Połącz Omi ze swoimi agentami AI",
+    "connectAgentExampleNotifications": "Przykładowe powiadomienia",
+    "connectAgentPricingExample": "Alex pytał o ceny podczas rozmowy. Napisać do niego w tej sprawie?",
+    "connectAgentGiftExample": "W rozmowie padł pomysł na Steam Deck dla Sama. Porównać modele?",
+    "connectAgentChoose": "Wybierz agenta"
 }

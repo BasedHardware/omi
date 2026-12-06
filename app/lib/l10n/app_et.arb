@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "Liiga vana transkribeerimiseks",
     "yourDaysAskWeekDraft": "Tee selle nädala kokkuvõte",
     "yourDaysAskDaysDraft": "Tee nende päevade kokkuvõte",
-    "activityLogMoreChanges": "{count, plural, =1{+1 veel} other{+{count} veel}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 veel} other{+{count} veel}}",
+    "connectAgentIntroTitle": "Ühenda Omi oma tehisintellektiagentidega",
+    "connectAgentExampleNotifications": "Teavituste näited",
+    "connectAgentPricingExample": "Alex küsis teie kõne ajal hindu. Kas kirjutan talle sel teemal?",
+    "connectAgentGiftExample": "Mainisid Samile Steam Decki ostmist. Kas võrdlen mudeleid?",
+    "connectAgentChoose": "Vali agent"
 }

@@ -17159,4 +17159,19 @@ class AppLocalizationsLv extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get connectAgentIntroTitle => 'Savienojiet Omi ar saviem MI aģentiem';
+
+  @override
+  String get connectAgentExampleNotifications => 'Paziņojumu piemēri';
+
+  @override
+  String get connectAgentPricingExample => 'Sarunas laikā Alekss jautāja par cenām. Vai uzrakstīt viņam par to?';
+
+  @override
+  String get connectAgentGiftExample => 'Jūs minējāt Steam Deck kā dāvanu Semam. Vai salīdzināt modeļus?';
+
+  @override
+  String get connectAgentChoose => 'Izvēlēties aģentu';
 }

@@ -17114,4 +17114,19 @@ class AppLocalizationsEt extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get connectAgentIntroTitle => 'Ühenda Omi oma tehisintellektiagentidega';
+
+  @override
+  String get connectAgentExampleNotifications => 'Teavituste näited';
+
+  @override
+  String get connectAgentPricingExample => 'Alex küsis teie kõne ajal hindu. Kas kirjutan talle sel teemal?';
+
+  @override
+  String get connectAgentGiftExample => 'Mainisid Samile Steam Decki ostmist. Kas võrdlen mudeleid?';
+
+  @override
+  String get connectAgentChoose => 'Vali agent';
 }

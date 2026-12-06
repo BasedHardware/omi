@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "Quá cũ để phiên âm",
     "yourDaysAskWeekDraft": "Tóm tắt tuần này",
     "yourDaysAskDaysDraft": "Tóm tắt những ngày này",
-    "activityLogMoreChanges": "{count, plural, =1{+1 nữa} other{+{count} nữa}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 nữa} other{+{count} nữa}}",
+    "connectAgentIntroTitle": "Kết nối Omi với các agent AI của bạn",
+    "connectAgentExampleNotifications": "Thông báo ví dụ",
+    "connectAgentPricingExample": "Alex đã hỏi về giá trong cuộc gọi. Bạn muốn tôi nhắn lại cho anh ấy về việc này không?",
+    "connectAgentGiftExample": "Bạn có nhắc đến một chiếc Steam Deck cho Sam. Bạn muốn tôi so sánh các mẫu không?",
+    "connectAgentChoose": "Chọn agent"
 }

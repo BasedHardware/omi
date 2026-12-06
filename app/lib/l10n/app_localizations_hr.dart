@@ -17160,4 +17160,20 @@ class AppLocalizationsHr extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get connectAgentIntroTitle => 'Povežite Omi sa svojim AI agentima';
+
+  @override
+  String get connectAgentExampleNotifications => 'Primjeri obavijesti';
+
+  @override
+  String get connectAgentPricingExample =>
+      'Alex je tijekom poziva pitao za cijene. Želite li da mu se javim u vezi s tim?';
+
+  @override
+  String get connectAgentGiftExample => 'Spomenuli ste Steam Deck za Sama. Želite li da usporedim modele?';
+
+  @override
+  String get connectAgentChoose => 'Odaberite agenta';
 }

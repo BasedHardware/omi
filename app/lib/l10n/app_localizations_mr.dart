@@ -17127,4 +17127,19 @@ class AppLocalizationsMr extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get connectAgentIntroTitle => 'Omi तुमच्या AI एजंटशी जोडा';
+
+  @override
+  String get connectAgentExampleNotifications => 'सूचनांची उदाहरणे';
+
+  @override
+  String get connectAgentPricingExample => 'कॉलवर ॲलेक्सने किमतींबद्दल विचारलं होतं. त्याला याबद्दल संदेश पाठवू का?';
+
+  @override
+  String get connectAgentGiftExample => 'तुम्ही सॅमसाठी Steam Deck चा उल्लेख केला होता. मॉडेल्सची तुलना करू का?';
+
+  @override
+  String get connectAgentChoose => 'एजंट निवडा';
 }

@@ -12622,5 +12622,10 @@
     "phoneOnlyTooOld": "ट्रांसक्राइब करण्यासाठी खूप जुने",
     "yourDaysAskWeekDraft": "या आठवड्याचा सारांश द्या",
     "yourDaysAskDaysDraft": "या दिवसांचा सारांश द्या",
-    "activityLogMoreChanges": "{count, plural, =1{+1 अधिक} other{+{count} अधिक}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 अधिक} other{+{count} अधिक}}",
+    "connectAgentIntroTitle": "Omi तुमच्या AI एजंटशी जोडा",
+    "connectAgentExampleNotifications": "सूचनांची उदाहरणे",
+    "connectAgentPricingExample": "कॉलवर ॲलेक्सने किमतींबद्दल विचारलं होतं. त्याला याबद्दल संदेश पाठवू का?",
+    "connectAgentGiftExample": "तुम्ही सॅमसाठी Steam Deck चा उल्लेख केला होता. मॉडेल्सची तुलना करू का?",
+    "connectAgentChoose": "एजंट निवडा"
 }

@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "Massa antic per transcriure",
     "yourDaysAskWeekDraft": "Resumeix aquesta setmana",
     "yourDaysAskDaysDraft": "Resumeix aquests dies",
-    "activityLogMoreChanges": "{count, plural, =1{+1 més} other{+{count} més}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 més} other{+{count} més}}",
+    "connectAgentIntroTitle": "Connecta Omi als teus agents d’IA",
+    "connectAgentExampleNotifications": "Exemples de notificacions",
+    "connectAgentPricingExample": "L’Alex t’ha preguntat pels preus durant la trucada. Vols que li escrigui per fer-ne el seguiment?",
+    "connectAgentGiftExample": "Has parlat d’una Steam Deck per a en Sam. Vols que en compari els models?",
+    "connectAgentChoose": "Tria un agent"
 }

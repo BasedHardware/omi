@@ -21226,5 +21226,25 @@
                 "type": "int"
             }
         }
+    },
+    "connectAgentIntroTitle": "Connect Omi to your AI agents",
+    "@connectAgentIntroTitle": {
+        "description": "Onboarding heading introducing the option to connect Omi with a personal AI agent."
+    },
+    "connectAgentExampleNotifications": "Example notifications",
+    "@connectAgentExampleNotifications": {
+        "description": "Heading above two illustrative, non-interactive notifications."
+    },
+    "connectAgentPricingExample": "Alex asked for pricing on your call. Want me to send him a follow-up?",
+    "@connectAgentPricingExample": {
+        "description": "Example notification from Claude offering to follow up on a client call about pricing."
+    },
+    "connectAgentGiftExample": "You mentioned a Steam Deck for Sam. Want me to compare models?",
+    "@connectAgentGiftExample": {
+        "description": "Example notification from Muse offering to compare Steam Deck models for a gift. Steam Deck is a product name."
+    },
+    "connectAgentChoose": "Choose an agent",
+    "@connectAgentChoose": {
+        "description": "Button opening the agent selection page in onboarding."
     }
 }

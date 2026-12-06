@@ -5116,5 +5116,10 @@
     "phoneOnlyTooOld": "Liian vanha litteroitavaksi",
     "yourDaysAskWeekDraft": "Tee yhteenveto tästä viikosta",
     "yourDaysAskDaysDraft": "Tee yhteenveto näistä päivistä",
-    "activityLogMoreChanges": "{count, plural, =1{+1 lisää} other{+{count} lisää}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 lisää} other{+{count} lisää}}",
+    "connectAgentIntroTitle": "Yhdistä Omi tekoälyagentteihisi",
+    "connectAgentExampleNotifications": "Esimerkki-ilmoituksia",
+    "connectAgentPricingExample": "Alex kysyi puhelussasi hinnoista. Lähetänkö hänelle aiheesta viestin?",
+    "connectAgentGiftExample": "Mainitsit Steam Deckin Samille. Vertailenko malleja?",
+    "connectAgentChoose": "Valitse agentti"
 }

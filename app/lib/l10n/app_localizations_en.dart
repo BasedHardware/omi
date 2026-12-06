@@ -17096,4 +17096,19 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get connectAgentIntroTitle => 'Connect Omi to your AI agents';
+
+  @override
+  String get connectAgentExampleNotifications => 'Example notifications';
+
+  @override
+  String get connectAgentPricingExample => 'Alex asked for pricing on your call. Want me to send him a follow-up?';
+
+  @override
+  String get connectAgentGiftExample => 'You mentioned a Steam Deck for Sam. Want me to compare models?';
+
+  @override
+  String get connectAgentChoose => 'Choose an agent';
 }

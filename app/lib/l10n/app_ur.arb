@@ -12622,5 +12622,10 @@
     "phoneOnlyTooOld": "ٹرانسکرائب کرنے کے لیے بہت پرانا ہے",
     "yourDaysAskWeekDraft": "اس ہفتے کا خلاصہ کریں",
     "yourDaysAskDaysDraft": "ان دنوں کا خلاصہ کریں",
-    "activityLogMoreChanges": "{count, plural, =1{+1 مزید} other{+{count} مزید}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 مزید} other{+{count} مزید}}",
+    "connectAgentIntroTitle": "Omi کو اپنے AI ایجنٹس سے جوڑیں",
+    "connectAgentExampleNotifications": "اطلاعات کی مثالیں",
+    "connectAgentPricingExample": "ایلکس نے کال پر قیمتوں کے بارے میں پوچھا تھا۔ کیا میں اس بارے میں انہیں پیغام بھیج دوں؟",
+    "connectAgentGiftExample": "آپ نے سیم کے لیے Steam Deck کا ذکر کیا تھا۔ کیا میں ماڈلز کا موازنہ کروں؟",
+    "connectAgentChoose": "ایک ایجنٹ منتخب کریں"
 }

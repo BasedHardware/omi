@@ -17,6 +17,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+
+import 'package:clock/clock.dart';
+import 'package:omi/pages/conversations/home/home_setup_reminder.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -411,6 +414,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     ListenClientState.instance.onLifecycle(state);
+    final uid = SharedPreferencesUtil().uid;
+    if (uid.isNotEmpty) {
+      final setup = HomeSetupReminder(uid);
+      if (state == AppLifecycleState.paused) setup.recordActivity(clock.now());
+      if (state == AppLifecycleState.resumed) setup.beginVisit(clock.now());
+    }
     String event = '';
     if (state == AppLifecycleState.paused) {
       event = 'App is paused';
@@ -501,6 +510,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         ),
       ),
     );
+    final setupOwner = SharedPreferencesUtil().uid;
+    if (setupOwner.isNotEmpty) HomeSetupReminder(setupOwner).beginVisit(clock.now());
     SharedPreferencesUtil().onboardingCompleted = true;
     unawaited(OnboardingSyncRuntime.enqueue(completed: true));
 

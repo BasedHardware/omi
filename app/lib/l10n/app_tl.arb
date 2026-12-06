@@ -12622,5 +12622,10 @@
     "phoneOnlyTooOld": "Masyadong luma upang i-transcribe",
     "yourDaysAskWeekDraft": "Buodin ang linggong ito",
     "yourDaysAskDaysDraft": "Buodin ang mga araw na ito",
-    "activityLogMoreChanges": "{count, plural, =1{+1 pa} other{+{count} pa}}"
+    "activityLogMoreChanges": "{count, plural, =1{+1 pa} other{+{count} pa}}",
+    "connectAgentIntroTitle": "Ikonekta ang Omi sa mga AI agent mo",
+    "connectAgentExampleNotifications": "Mga halimbawang notification",
+    "connectAgentPricingExample": "Nagtanong si Alex tungkol sa presyo noong magkausap kayo. Gusto mo bang padalhan ko siya ng follow-up?",
+    "connectAgentGiftExample": "Nabanggit mo ang Steam Deck para kay Sam. Gusto mo bang ihambing ko ang mga modelo?",
+    "connectAgentChoose": "Pumili ng agent"
 }

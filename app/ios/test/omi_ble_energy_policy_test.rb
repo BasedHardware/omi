@@ -8,6 +8,70 @@ class OmiBleEnergyPolicyTest < Minitest::Test
   IOS_ROOT = File.expand_path('..', __dir__)
   POLICY_SOURCE = File.join(IOS_ROOT, 'Runner', 'Ble', 'OmiBleEnergyPolicy.swift')
 
+  def test_audio_batch_deadline_size_and_link_retirement
+    Dir.mktmpdir('omi-ble-audio-batches') do |directory|
+      harness = File.join(directory, 'main.swift')
+      binary = File.join(directory, 'audio-batch-test')
+      File.write(harness, <<~SWIFT)
+        import Foundation
+
+        final class Link {}
+        typealias Batches = OmiBleAudioBatches<Link>
+        var timers: [() -> Void] = []
+        var cancellations = 0
+        var deliveries: [[UInt8]] = []
+        let batches = Batches(schedule: { delay, task in
+            precondition(delay == 0.2)
+            timers.append(task)
+            return { cancellations += 1 }
+        }, send: { _, _, frames in
+            deliveries.append(frames.map { $0.first! })
+        })
+        let stream = Batches.Stream(service: "service", characteristic: "audio")
+        let original = Link()
+        batches.begin("device", link: original)
+        for i in 0..<12 {
+            batches.append("device", link: original, stream: stream, value: Data([UInt8(i)]))
+        }
+        precondition(deliveries == [(0..<12).map(UInt8.init)])
+        precondition(cancellations == 1)
+
+        batches.append("device", link: original, stream: stream, value: Data([12]))
+        timers[0]() // A cancelled task cannot flush the next batch on the same link.
+        precondition(deliveries.count == 1)
+        timers[1]()
+        precondition(deliveries.last == [12])
+
+        batches.append("device", link: original, stream: stream, value: Data([13]))
+        batches.flush("device", stream: stream)
+        precondition(deliveries.last == [13])
+        batches.append("device", link: original, stream: stream, value: Data([14]))
+        batches.end("device")
+        precondition(deliveries.last == [14])
+
+        let replacement = Link()
+        batches.begin("device", link: replacement)
+        batches.append("device", link: replacement, stream: stream, value: Data([15]))
+        batches.append("device", link: original, stream: stream, value: Data([99]))
+        timers[3]()
+        precondition(deliveries.count == 4)
+        batches.flushAll()
+        precondition(deliveries.last == [15])
+        precondition(cancellations == 5)
+
+        precondition(OmiBleRssiDiagnostics.trend(samples: [], nowMs: 25_000) == "gap")
+        precondition(OmiBleRssiDiagnostics.trend(samples: [(24_000, -70)], nowMs: 25_000) == "unknown")
+        precondition(OmiBleRssiDiagnostics.trend(samples: [(1, -70)], nowMs: 25_000) == "gap")
+        precondition(OmiBleRssiDiagnostics.ageMs(samples: [], nowMs: 25_000) == -1)
+      SWIFT
+
+      output, status = Open3.capture2e('swiftc', POLICY_SOURCE, harness, '-o', binary)
+      assert status.success?, output
+      output, status = Open3.capture2e(binary)
+      assert status.success?, output
+    end
+  end
+
   def test_recovery_backfills_retained_history_after_retry_storms
     Dir.mktmpdir('omi-ble-recovery-history') do |directory|
       harness = File.join(directory, 'main.swift')
