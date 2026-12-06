@@ -19,7 +19,11 @@ func runFinal(cfg config, stderr io.Writer) int {
 	if err != nil || goState.ImplSHA != cfg.commit {
 		return setupError(stderr, "could not read Go final state for the requested commit")
 	}
-	report := batchcompare.CompareFinal(python, goState)
+	compare := batchcompare.CompareFinal
+	if cfg.requireBudget {
+		compare = batchcompare.CompareFinalWithFirestore
+	}
+	report := compare(python, goState)
 	if report.InputError {
 		return setupError(stderr, "incompatible final states")
 	}

@@ -365,6 +365,8 @@ func validEvidenceLeaf(name string, value any) bool {
 		number, ok := value.(json.Number)
 		_, err := strconv.Atoi(number.String())
 		return ok && err == nil && decimalInteger(number.String())
+	case "firestore":
+		return firestoreEvidence(value) != nil
 	case "provenance":
 		return shape(value, "engine handoff complete") && validProvenance(value)
 	default:

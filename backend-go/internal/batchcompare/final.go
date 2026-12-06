@@ -12,12 +12,13 @@ import (
 // FinalState is the quiet replay snapshot. Conversation document IDs are local;
 // the capture identities establish which chunks each document contains.
 type FinalState struct {
-	Schema        string              `json:"schema"`
-	PolicyDigest  string              `json:"policy_digest"`
-	Case          string              `json:"case"`
-	ImplSHA       string              `json:"impl_sha"`
-	Uploads       []FinalUpload       `json:"uploads"`
-	Conversations []FinalConversation `json:"conversations"`
+	Schema        string               `json:"schema"`
+	PolicyDigest  string               `json:"policy_digest"`
+	Case          string               `json:"case"`
+	ImplSHA       string               `json:"impl_sha"`
+	Uploads       []FinalUpload        `json:"uploads"`
+	Conversations []FinalConversation  `json:"conversations"`
+	Firestore     *FirestoreOperations `json:"firestore,omitempty"`
 }
 
 // FinalMetrics captures transcript text, speech duration, and paid calls for replay comparison.
@@ -127,10 +128,28 @@ func (s FinalState) valid() bool {
 
 // CompareFinal compares quiet outcomes independently of intermediate edits.
 func CompareFinal(python, goState FinalState) Report {
+	return compareFinal(python, goState, false)
+}
+
+// CompareFinalWithFirestore qualifies quiet outcomes and requires paired cost evidence.
+func CompareFinalWithFirestore(python, goState FinalState) Report {
+	return compareFinal(python, goState, true)
+}
+
+func compareFinal(python, goState FinalState, requireBudget bool) Report {
 	report := Report{Diffs: []Diff{}, Findings: []Finding{}, Rules: []RuleCount{{ID: GBSplit, Status: "Approved"}}}
 	if python.Case != goState.Case || python.PolicyDigest != goState.PolicyDigest || !python.valid() || !goState.valid() {
 		report.InputError = true
 		return report
+	}
+	if requireBudget || python.Firestore != nil || goState.Firestore != nil {
+		if !python.Firestore.complete() || !goState.Firestore.complete() {
+			report.InputError = true
+			return report
+		}
+		for _, operation := range firestoreOverages(python.Firestore, goState.Firestore) {
+			report.finalDiff("firestore_budget", operation, "")
+		}
 	}
 	owners := make(map[string]bool)
 	uploads := make(map[[2]string][2]*FinalMetrics)

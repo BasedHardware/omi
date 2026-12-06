@@ -58,3 +58,22 @@ func TestFinalSameGroupingChecksConversationText(t *testing.T) {
 		t.Fatalf("unexpected report: %+v", report)
 	}
 }
+
+func TestFinalFirestoreQualification(t *testing.T) {
+	t.Parallel()
+	input := FinalState{Schema: FinalSchema, PolicyDigest: strings.Repeat("a", 64), Case: "budget", Uploads: []FinalUpload{}, Conversations: []FinalConversation{}}
+	if result := CompareFinalWithFirestore(input, input); !result.InputError {
+		t.Fatalf("missing meters qualified: %+v", result)
+	}
+	zero, one, twenty, twentyOne, twentyTwo := uint64(0), uint64(1), uint64(20), uint64(21), uint64(22)
+	python, goState := input, input
+	python.Firestore = &FirestoreOperations{Reads: &twenty, Writes: &zero}
+	goState.Firestore = &FirestoreOperations{Reads: &twentyOne, Writes: &zero}
+	if report := CompareFinalWithFirestore(python, goState); report.InputError || report.GateCount != 0 {
+		t.Fatalf("inclusive 5%% limit was rejected: %+v", report)
+	}
+	goState.Firestore = &FirestoreOperations{Reads: &twentyTwo, Writes: &one}
+	if report := CompareFinalWithFirestore(python, goState); report.InputError || report.GateCount != 2 {
+		t.Fatalf("quiet-outcome match hid the budget overage: %+v", report)
+	}
+}

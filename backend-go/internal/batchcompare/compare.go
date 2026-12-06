@@ -68,6 +68,7 @@ func cleanPair(python, goRecords []Record, report *Report) Pair {
 	report.Findings = append(report.Findings, rightFindings...)
 	report.Findings = append(report.Findings, writeFindings(left)...)
 	report.Findings = append(report.Findings, writeFindings(right)...)
+	report.Findings = append(report.Findings, firestoreRecordFindings(left, right)...)
 	report.Findings = append(report.Findings, liveCoverage(left, right)...)
 	return Pair{left, right}
 }

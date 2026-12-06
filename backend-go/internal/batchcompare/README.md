@@ -38,3 +38,8 @@ evidence. A replay emitter reports unattributed committed writes via
 `evidence.unattributed_writes`. Field values, join keys and evidence payloads
 are omitted from serialized reports. Comparator attribution share is null
 without independent attribution data.
+
+Metered decision records can attach `evidence.firestore` with `reads` and
+`writes` for the same prepared input as their counterpart. Comparison rejects
+one-sided cost evidence and counts each operation over the 5% allowance as
+a gap. Final-state qualification requires the same counters on both snapshots.

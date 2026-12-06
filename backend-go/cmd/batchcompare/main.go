@@ -22,7 +22,7 @@ func main() {
 
 type config struct {
 	python, goInput, output, commit string
-	whatIf, final                   bool
+	whatIf, final, requireBudget    bool
 }
 
 func parseArgs(args []string) (config, bool) {
@@ -35,16 +35,18 @@ func parseArgs(args []string) (config, bool) {
 	flags.StringVar(&cfg.commit, "commit", "", "full Go implementation commit")
 	flags.BoolVar(&cfg.whatIf, "what-if", false, "evaluate proposed divergence rules")
 	flags.BoolVar(&cfg.final, "final", false, "compare quiet JSON snapshots instead of decisions")
+	flags.BoolVar(&cfg.requireBudget, "require-firestore-budget", false, "require paired Firestore counters in quiet snapshots")
 	err := flags.Parse(args)
 	_, hexErr := hex.DecodeString(cfg.commit)
 	return cfg, err == nil && flags.NArg() == 0 && cfg.python != "" && cfg.goInput != "" &&
-		cfg.output != "" && len(cfg.commit) == 40 && hexErr == nil && strings.ToLower(cfg.commit) == cfg.commit
+		cfg.output != "" && len(cfg.commit) == 40 && hexErr == nil && strings.ToLower(cfg.commit) == cfg.commit &&
+		(!cfg.requireBudget || cfg.final)
 }
 
 func run(args []string, stderr io.Writer) int {
 	cfg, ok := parseArgs(args)
 	if !ok {
-		return setupError(stderr, "usage: batchcompare -python a.jsonl -go b.jsonl -output report.json -commit <40hex> [-what-if] [-final]")
+		return setupError(stderr, "usage: batchcompare -python a.jsonl -go b.jsonl -output report.json -commit <40hex> [-what-if] [-final [-require-firestore-budget]]")
 	}
 	if cfg.final {
 		return runFinal(cfg, stderr)

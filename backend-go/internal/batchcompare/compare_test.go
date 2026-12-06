@@ -94,6 +94,26 @@ func hasPath(report Report, path string) bool {
 		})
 }
 
+func TestDecisionFirestoreEvidenceCannotHideAnOverage(t *testing.T) {
+	t.Parallel()
+	python, goRecords := goldenStream(t), goStream(t)
+	python[0].Evidence["firestore"] = map[string]any{"reads": 20, "writes": 0}
+	goRecords[0].Evidence["firestore"] = map[string]any{"reads": 22, "writes": 1}
+	report := Compare(python, goRecords, NoRules{})
+	if report.InputError || !hasPath(report, "/evidence/firestore/reads") || !hasPath(report, "/evidence/firestore/writes") {
+		t.Fatalf("an outcome match hid a budget violation: %+v", report)
+	}
+	delete(python[0].Evidence, "firestore")
+	report = Compare(python, goRecords, NoRules{})
+	if report.InputError || !hasPath(report, "/evidence/firestore") {
+		t.Fatalf("one-sided attribution was not reported: %+v", report)
+	}
+	goRecords[0].Evidence["firestore"] = map[string]any{"reads": 22}
+	if report = Compare(python, goRecords, NoRules{}); !report.InputError {
+		t.Fatalf("missing counter was accepted: %+v", report)
+	}
+}
+
 func TestSwappedCommitsAndStrictCheckpoints(t *testing.T) {
 	t.Parallel()
 	left, right := goldenStream(t), goStream(t)

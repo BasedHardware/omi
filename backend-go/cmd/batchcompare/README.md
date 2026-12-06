@@ -27,3 +27,7 @@ invocation continues to compare decision streams. Final snapshots identify
 conversations by their capture membership. Reports include the approved
 `GB-SPLIT` count for regroupings at real capture gaps whose ordered text,
 speech and paid totals agree and whose upload metrics pass.
+
+Pass `-final -require-firestore-budget` for qualification. Both snapshots
+must include complete Firestore read and write counters on the same inputs.
+Each count may be at most 5% above the Python reference.
