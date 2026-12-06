@@ -52,13 +52,14 @@ class UserEndTimingTest(unittest.TestCase):
         self.assertEqual(end.elapsed(ended(v3_created_delivered_at=at(7)), requested, requested), {"Post-processing": 7.0})
 
     def test_rows_keep_every_end_and_time_only_those_with_the_request(self):
-        rows = list(end.stage_rows(("day", 100), 5, [{"Title": 2.0, "Summary": 10.0}, {"Title": 4.0}], 999))
+        names = [name for name, _ in end.STAGES]
+        rows = list(end.stage_rows(("day", 100), 5, [{"Title": 2.0, "Summary": 10.0}, {"Title": 4.0}], 999, names))
         self.assertEqual([r[3] for r in rows], [name for name, _ in end.STAGES])
         title, summary = rows[1], rows[2]
         self.assertEqual(title[:8], ["day", 100, 2, "Title", 5, 2, 2, 3.0])
         self.assertEqual(summary[4:9], [5, 2, 1, 10.0, 10.0])
         self.assertEqual(rows[0][5:8], [2, 0, None])
-        self.assertEqual(next(end.stage_rows(("day", 100), 3, [], 999))[4:8], [3, 0, 0, None])
+        self.assertEqual(next(end.stage_rows(("day", 100), 3, [], 999, names))[4:8], [3, 0, 0, None])
 
     def test_weeks_and_months_pool_the_ends_of_their_days(self):
         def day(label):
