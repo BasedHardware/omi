@@ -17,7 +17,7 @@ SDK installation differs by consumer:
   `requirements.txt` and installs the SDK by relative path (`../omi-plugin-sdk`)
   from within its own directory — not via `plugins/requirements.txt`.
 
-## 2. `omi-*-app/` — independently deployed plugin services (28)
+## 2. `omi-*-app/` — independently deployed plugin services (31)
 
 Each `omi-<name>-app/` directory (notion, github, slack, dropbox, whoop, ...)
 is a self-contained FastAPI service with its own `main.py`, dependency file,
