@@ -1,6 +1,6 @@
 """Conversation summary persistence and content-scoped retry fences."""
 
-from database import conversations_v3_leases as leases
+from database import conversations_v3_leases as leases, summary_auto_retry_arm
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.conversations_v3_fence import permits_native_source, wake_repairs
 from utils.conversations.v3.finish_stamp import (
@@ -1081,10 +1081,12 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
     fingerprint = processing_hash(row)
 
     repairs = []
+    failed_row = {}
 
     @firestore.transactional
     def begin(tx):
         repairs.clear()
+        failed_row.clear()
         current = ref.get(transaction=tx).to_dict() or {}
         lease = held.get(transaction=tx).to_dict() or {}
         if lease.get('token') != token or lease.get('until', datetime.min.replace(tzinfo=timezone.utc)) <= datetime.now(
@@ -1111,7 +1113,9 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             else 0
         )
         if attempts >= 2:
-            tx.update(ref, failure_patch(retryable=bool(row.get('transcript_segments')), reason='attempts_exhausted'))
+            exhausted = failure_patch(retryable=bool(row.get('transcript_segments')), reason='attempts_exhausted')
+            tx.update(ref, exhausted)
+            failed_row.update({'id': row['id'], 'backfilled': current.get('backfilled'), **exhausted})
             return 'failed' if not current.get('v3_process_failed') else 'terminal'
         patch = {
             'v3_process_fingerprint': fingerprint,
@@ -1135,6 +1139,7 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
     wake_repairs(uid, repairs)
     if result == 'failed':
         metrics.safe_metric(lambda: metrics.terminal_failure('attempts_exhausted'))
+        summary_auto_retry_arm.arm_after_commit(uid, failed_row, firestore_client=client)
     if result in ('failed', 'terminal'):
         return TERMINAL
     return result is True
@@ -1158,11 +1163,13 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
 
     settle_enabled = terminal_settled.serving(uid)
     failed_row = {}
+    armed_row = {}
     repairs = []
 
     @firestore.transactional
     def fail(tx):
         failed_row.clear()
+        armed_row.clear()
         repairs.clear()
         snapshot = ref.get(transaction=tx)
         row = snapshot.to_dict() or {}
@@ -1179,12 +1186,9 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
         if row.get('sync_content_revision') != revision:
             if not content_hash or processing_hash(store.decode_row(uid, snapshot)) != content_hash:
                 raise Conflict('processing_source_changed')
-        tx.update(
-            ref,
-            terminal_settled.stamp(
-                row, failure_patch(retryable=retryable), now=datetime.now(timezone.utc), enabled=settle_enabled
-            ),
-        )
+        patch = failure_patch(retryable=retryable)
+        tx.update(ref, terminal_settled.stamp(row, patch, now=datetime.now(timezone.utc), enabled=settle_enabled))
+        armed_row.update({'id': cid, 'backfilled': row.get('backfilled'), **patch})
         if not row.get('v3_notes_written'):
             failed_row.update(row)
         return not row.get('v3_process_failed')
@@ -1194,6 +1198,9 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
     wake_repairs(uid, repairs)
     if changed is _STALE_NATIVE_SOURCE:
         raise Conflict('processing_source_changed')
+    if changed and armed_row:
+        # A failed retry re-arms too; the sweep's per-input marker refuses a second attempt.
+        summary_auto_retry_arm.arm_after_commit(uid, armed_row, firestore_client=client)
     if changed:
         metrics.safe_metric(lambda: metrics.terminal_failure('processing'))
         if failed_row:

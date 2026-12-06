@@ -277,6 +277,10 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     | _BATCH_PIPELINE_LISTEN_ONLY,
     "prod": frozenset(
         {
+            # SCA-6392: Pusher leaves these unbound and defaults both behaviors
+            # off at startup pending their scoped admission. Listen keeps its bindings.
+            "BATCH_READY_COUNT_CAP_ENABLED",
+            "DELETION_MARKER_FOUND_CACHE",
             # 2026-11-18 listen chart fold of values listen already served (privateEnv overlay /
             # lead2 f9bdc4). They equal the code defaults, so pusher, which leaves them unset, behaves the same.
             "MEDIA_NOISE_MODE",
@@ -343,6 +347,7 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "ACCOUNT_DELETION_DISPATCH_MODE",
             "ACCOUNT_DELETION_TASKS_QUEUE",
             # Conversation purge/erasure dispatch runs in main.py's reconciler; pusher never enqueues it.
+            "BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS",
             "CONVERSATION_ERASURE_TASKS_QUEUE",
             "BETA_PROMOTION_TOKEN",
             "DESKTOP_UPDATE_POINTERS_MODE",

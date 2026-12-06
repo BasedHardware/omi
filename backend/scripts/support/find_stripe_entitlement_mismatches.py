@@ -10,6 +10,10 @@ Usage:
     --project based-hardware --output /tmp/stripe-entitlement-mismatches.json
 
 The script is read-only. It does not repair users.
+
+The Firestore target follows ``FIRESTORE_DATABASE_ID`` (``omi-uc1`` after the SCA-6184
+single-region cutover) and falls back to ``(default)`` for the historical nam5 database.
+The database it read is recorded in the output so a run can name it.
 """
 
 from __future__ import annotations
@@ -40,6 +44,16 @@ from config.plan_catalog import (  # noqa: E402 - path bootstrap above is intent
 DEFAULT_PRICE_TO_PLAN = {price_id: plan.value for price_id, plan in RECOGNIZED_STRIPE_PRICE_PLAN_TYPES.items()}
 ENV_PRICE_PLAN_KEYS = {env_var: plan.value for env_var, plan in BILLING_ENV_VAR_PLAN_TYPES.items()}
 PAID_PLANS = set(PAID_PLAN_IDS)
+
+
+def firestore_database() -> str:
+    """The Firestore database this run reads.
+
+    Mirrors ``backend/scripts/finops/run_unit_cost.py``: an unset variable keeps the
+    historical ``(default)`` (nam5) target, and the value is recorded in the output
+    so a readback names the database it actually read.
+    """
+    return os.environ.get("FIRESTORE_DATABASE_ID") or "(default)"
 
 
 @dataclass
@@ -170,7 +184,7 @@ def build_stripe_source_of_truth(
 def compare_firestore(project: str, stripe_by_uid: dict[str, StripeSub]) -> list[Mismatch]:
     from google.cloud import firestore
 
-    db = firestore.Client(project=project)
+    db = firestore.Client(project=project, database=firestore_database())
     mismatches: list[Mismatch] = []
 
     for uid, stripe_sub in sorted(stripe_by_uid.items()):
@@ -257,6 +271,7 @@ def main() -> int:
 
     result = {
         "project": args.project,
+        "firestore_database": firestore_database(),
         "scanned_at": datetime.now(timezone.utc).isoformat(),
         "stripe_statuses": args.statuses,
         "stripe_paid_uid_count": len(stripe_by_uid),

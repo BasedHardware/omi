@@ -189,19 +189,23 @@ def test_unpinned_intake_has_identical_documents_response_bytes_and_reads(monkey
 
 def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_UNIT_SECONDS', '7200')
+    # Keep the two-hour capture clock and exercise real serialization and splitting
+    # with small chunks. Two one-second PCM chunks exceed this scaled body budget.
+    assert go_session.MAX_ADMISSION_BYTES < (160 << 20)
+    monkeypatch.setattr(go_session, 'MAX_ADMISSION_BYTES', 64 << 10)
     monkeypatch.setattr(go_engine, 'switch_open', lambda: True)
     monkeypatch.setattr(go_session_intake, 'select_intake_route', lambda *args, **kwargs: (None, False, None))
     posts = []
 
     def decode(max_seconds):
         assert max_seconds == 3600
-        unit = audio_unit(100, bytes(2 * RATE * int(max_seconds)))
+        unit = audio_unit(100, bytes(2 * RATE))
         for offset in range(0, 7200, int(max_seconds)):
             yield replace(unit, capture_at=100 + offset)
 
     def workerd(method, path, uid, body, *, byok):
         assert (method, path, uid, byok) == ('POST', go_session.ADMISSION_PATH, OWNER, False)
-        assert len(body) <= go_session.MAX_ADMISSION_BYTES < (160 << 20)
+        assert len(body) <= go_session.MAX_ADMISSION_BYTES
         end = body.index(b',"chunks":[')
         envelope = json.loads(body[:end] + b'}')
         metadata = body[body.rfind(b'","capture_at"') + 2 :]

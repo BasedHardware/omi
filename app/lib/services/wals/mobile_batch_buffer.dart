@@ -23,6 +23,7 @@ class MobileBatchBuffer {
       this.onPublishFailed,
       this.maxBytes = 256 * 1024 * 1024,
       this.maxFiles = 4096,
+      this.rescanMinInterval = defaultRescanMinInterval,
       DateTime Function()? now,
       RandomAccessFile Function(File)? openWriter})
       : _now = now ?? DateTime.now,
@@ -31,6 +32,7 @@ class MobileBatchBuffer {
   static RandomAccessFile _openAppend(File file) => file.openSync(mode: FileMode.append);
 
   static const defaultMaxFileSeconds = 60;
+  static const defaultRescanMinInterval = Duration(minutes: 2);
 
   /// Longest file this buffer writes before sealing it. Applies from the next
   /// frame, so an open file longer than a newly lowered cap seals at once.
@@ -56,6 +58,7 @@ class MobileBatchBuffer {
   final void Function(Wal)? onPublishFailed;
   final int maxBytes;
   final int maxFiles;
+  final Duration rescanMinInterval;
   final DateTime Function() _now;
   final RandomAccessFile Function(File) _openWriter;
   RandomAccessFile? _writer;
@@ -127,50 +130,101 @@ class MobileBatchBuffer {
     return count;
   }
 
-  /// Re-runs on every authorization, so the budget follows files the uploader
-  /// has since deleted. [directory] is Documents itself, which holds every WAL.
-  /// The first scan stays synchronous: the lane's readiness (and so whether
-  /// account-switch preservation can write here) must not wait on a worker.
-  /// Later scans run on a background isolate, where a large backlog cannot stall
-  /// frames. Counts only grow between scans, so while one is pending a budget
-  /// refusal re-reads usage inline once ([_refreshIfRefused]), as the old
-  /// synchronous scan would have; a worker result raced by an append or by that
-  /// inline read is dropped, and the next scan catches up.
-  Future<void> initialize() async {
-    final rescan = _scanned;
-    if (rescan) {
-      _pendingRescans++;
-      _inlineRefreshed = false;
-    }
-    try {
+  /// Initializes retained batch usage from [directory] (Documents, which holds
+  /// every WAL). The first scan stays synchronous so lane readiness (and
+  /// account-switch preservation) never waits on a worker.
+  ///
+  /// After the initial scan, [_files] and [_bytes] are maintained incrementally
+  /// as conservative upper bounds (writes increment them; external actors only
+  /// delete). Later calls skip full-directory rescans while usage is below half
+  /// of both budget limits or within [rescanMinInterval] of the last completed
+  /// rescan, and coalesce overlapping rescans so at most one worker enumerates
+  /// Documents at a time. A budget refusal refreshes inline once per
+  /// [rescanMinInterval] (or once during an in-flight rescan) via
+  /// [_refreshIfRefused] so skipped or throttled rescans never leave the buffer
+  /// permanently stuck at budget after external deletions.
+  Future<void> initialize({DateTime? now}) async {
+    final timestamp = now ?? _now();
+    if (!_scanned) {
       await directory.create(recursive: true);
-      final path = directory.path;
-      if (!rescan) {
-        _setUsage(_retainedBatchAudioUsage(path));
-        _scanned = true;
-        return;
-      }
-      final version = _usageVersion;
-      // Overlapping re-scans: only the newest listing may land, or an older one that
-      // finishes last would restore counts the uploader has since freed.
-      final scan = ++_rescanGeneration;
-      final usage = await offUiIsolate(() => _retainedBatchAudioUsage(path),
-          size: 1, threshold: 0, debugName: 'mobile_batch_buffer_usage');
-      if (_usageVersion == version && scan == _rescanGeneration) {
-        _files = usage.files;
-        _bytes = usage.bytes;
-      }
-    } finally {
-      if (rescan) _pendingRescans--;
+      _setUsage(_retainedBatchAudioUsage(directory.path));
+      _scanned = true;
+      _lastRefusalRefreshAt = timestamp;
+      return;
     }
+    final elapsed = _lastRescanCompletedAt == null ? null : timestamp.difference(_lastRescanCompletedAt!);
+    final throttled = elapsed != null && !elapsed.isNegative && elapsed < rescanMinInterval;
+    if (!_nearBudgetLimit || throttled) return;
+    await _runCoalescedRescan(timestamp);
   }
 
   bool _scanned = false;
   int _pendingRescans = 0;
   int _rescanGeneration = 0;
   bool _inlineRefreshed = false;
+  DateTime? _lastRescanCompletedAt;
+  DateTime? _lastRefusalRefreshAt;
+  Future<void>? _activeRescan;
+  Future<void>? _queuedRescan;
+  DateTime? _queuedRescanTimestamp;
   // Bumped by every count change other than a worker result.
   int _usageVersion = 0;
+
+  bool get _nearBudgetLimit => _files * 2 >= _fileLimit || _bytes * 2 >= maxBytes;
+
+  Future<void> _runCoalescedRescan(DateTime timestamp) async {
+    _pendingRescans++;
+    _inlineRefreshed = false;
+    final generation = ++_rescanGeneration;
+    try {
+      final active = _activeRescan ?? _queuedRescan;
+      if (active == null) {
+        final run = _runWorkerScan(generation, timestamp);
+        _activeRescan = run;
+        try {
+          await run;
+        } finally {
+          if (identical(_activeRescan, run)) _activeRescan = null;
+        }
+        return;
+      }
+      _queuedRescanTimestamp = timestamp;
+      var queued = _queuedRescan;
+      if (queued == null) {
+        queued = active.catchError((Object _) {}).then((_) async {
+          _queuedRescan = null;
+          final trailing = _runWorkerScan(_rescanGeneration, _queuedRescanTimestamp!);
+          _activeRescan = trailing;
+          try {
+            await trailing;
+          } finally {
+            if (identical(_activeRescan, trailing)) _activeRescan = null;
+          }
+        });
+        _queuedRescan = queued;
+      }
+      await queued;
+    } finally {
+      _pendingRescans--;
+    }
+  }
+
+  Future<void> _runWorkerScan(int generation, DateTime timestamp) async {
+    await directory.create(recursive: true);
+    if (generation != _rescanGeneration) return;
+    final version = _usageVersion;
+    final path = directory.path;
+    final usage = await offUiIsolate(() => _retainedBatchAudioUsage(path),
+        size: 1, threshold: 0, debugName: 'mobile_batch_buffer_usage');
+    if (generation == _rescanGeneration) {
+      _lastRescanCompletedAt = timestamp;
+      _lastRefusalRefreshAt = timestamp;
+      if (_usageVersion == version) {
+        _files = usage.files;
+        _bytes = usage.bytes;
+      }
+    }
+  }
 
   void _setUsage(({int files, int bytes}) usage) {
     _files = usage.files;
@@ -178,27 +232,42 @@ class MobileBatchBuffer {
     _usageVersion++;
   }
 
-  /// A budget refusal while a re-scan is pending may come from counts the
-  /// uploader has since shrunk: re-read them inline, once per pending scan.
+  /// A budget refusal while a re-scan is pending, or once [rescanMinInterval]
+  /// has elapsed since the last scan/refresh, may come from counts the uploader
+  /// has since shrunk: re-read them inline at most once per interval before
+  /// refusing so the buffer never stays permanently stuck at budget.
   void _refreshIfRefused(bool Function() refused) {
-    if (_pendingRescans == 0 || _inlineRefreshed || !refused()) return;
-    _inlineRefreshed = true;
+    final pendingRefresh = _pendingRescans > 0 && !_inlineRefreshed;
+    final timestamp = _now();
+    final elapsed = _lastRefusalRefreshAt == null ? null : timestamp.difference(_lastRefusalRefreshAt!);
+    final intervalRefresh = _scanned && (elapsed == null || elapsed.isNegative || elapsed >= rescanMinInterval);
+    if ((!pendingRefresh && !intervalRefresh) || !refused()) return;
+    if (_pendingRescans > 0) _inlineRefreshed = true;
+    _lastRefusalRefreshAt = timestamp;
     try {
       _setUsage(_retainedBatchAudioUsage(directory.path));
     } on FileSystemException {
       // A file the uploader deleted mid-scan, or no directory: keep the counts. The refusal
-      // leaves the audio on the caller's live/WAL path, and the pending scan corrects them.
+      // leaves the audio on the caller's live/WAL path, and a later scan corrects them.
     }
   }
 
   static ({int files, int bytes}) _retainedBatchAudioUsage(String path) {
     var files = 0, bytes = 0;
-    // omi-perf-allow: sync-file-io -- Once per buffer inline (readiness contract); every re-scan runs in offUiIsolate.
-    for (final entry in Directory(path).listSync()) {
-      if (entry is! File || !_isRetainedBatchAudio(entry.path)) continue;
-      files++;
-      // omi-perf-allow: sync-file-io -- Same scan; only matching batch files are measured.
-      bytes += entry.lengthSync();
+    final prefixEnd = path.endsWith('/') ? path.length : path.length + 1;
+    // omi-perf-allow: sync-file-io -- Cold-start inline (readiness contract) and bounded budget-refusal recovery (at most once per rescanMinInterval); background re-scans run in offUiIsolate.
+    for (final entry in Directory(path).listSync(followLinks: false)) {
+      if (entry is! File) continue;
+      final entryPath = entry.path;
+      final nameStart = entryPath.length > prefixEnd && entryPath.codeUnitAt(prefixEnd - 1) == 0x2F ? prefixEnd : null;
+      if (!_isRetainedBatchAudio(entryPath, nameStart)) continue;
+      try {
+        // omi-perf-allow: sync-file-io -- Same scan; only matching batch files are measured.
+        bytes += entry.lengthSync();
+        files++;
+      } on PathNotFoundException {
+        // Uploader deleted the file between listing and stat: no longer retained.
+      }
     }
     return (files: files, bytes: bytes);
   }
@@ -420,12 +489,18 @@ class MobileBatchBuffer {
   Future<void> get pending => _pending;
   bool get hasFrames => _writer != null;
 
-  // Torn originals are kept for recovery/export and share the same budget.
-  static bool _isRetainedBatchAudio(String path) =>
-      _isBatchAudio(path) || (path.endsWith('.torn') && _isBatchAudio(path.substring(0, path.length - 5)));
+  static const _batchAudioPrefix = 'audio_omimobilebatch';
 
-  static bool _isBatchAudio(String path) =>
-      path.endsWith('.bin') && path.startsWith('audio_omimobilebatch', path.lastIndexOf('/') + 1);
+  // Torn originals are kept for recovery/export and share the same budget.
+  static bool _isRetainedBatchAudio(String path, [int? nameStart]) {
+    final start = nameStart ?? (path.lastIndexOf('/') + 1);
+    return path.startsWith(_batchAudioPrefix, start) && (path.endsWith('.bin') || path.endsWith('.bin.torn'));
+  }
+
+  static bool _isBatchAudio(String path, [int? nameStart]) {
+    final start = nameStart ?? (path.lastIndexOf('/') + 1);
+    return path.startsWith(_batchAudioPrefix, start) && path.endsWith('.bin');
+  }
 
   static final _batchDevice = RegExp(r'^omimobilebatch(?:phonemic)?[0-9a-f]{32}$');
 

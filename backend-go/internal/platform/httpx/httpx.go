@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -44,6 +45,16 @@ type Fault struct {
 	Code string
 	// RetryAfter is the delay the remote asked for, or zero.
 	RetryAfter time.Duration
+	// cause is the transport error for FaultTransport. It is not part of String().
+	cause error
+}
+
+// Cause returns the transport error for FaultTransport, or nil. It is not logged.
+func (f *Fault) Cause() error {
+	if f == nil {
+		return nil
+	}
+	return f.cause
 }
 
 // String names the fault without any remote text.
@@ -76,6 +87,8 @@ type Request struct {
 const (
 	errorBodyLimit = 4 << 10
 	bodyLimit      = 64 << 20
+	retryAfterCap  = 15 * time.Minute
+	defaultIdle    = 8
 )
 
 // Client calls one base URL.
@@ -93,11 +106,23 @@ func New(base string, idle int, timeout time.Duration, c clock.Clock) (*Client, 
 		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("httpx: base must be an http(s) origin without credentials, query or fragment")
 	}
+	if timeout <= 0 || c == nil || idle < 0 {
+		return nil, errors.New("httpx: timeout must be positive, idle must be non-negative, and a clock is required")
+	}
+	if idle == 0 {
+		idle = defaultIdle
+	}
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{
-		MaxIdleConns:        idle,
-		MaxIdleConnsPerHost: idle,
-		IdleConnTimeout:     90 * time.Second,
-		ForceAttemptHTTP2:   true,
+		Proxy:                 nil,
+		DialContext:           dialer.DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: responseHeaderTimeout(timeout),
+		ExpectContinueTimeout: 1 * time.Second,
+		MaxIdleConns:          idle,
+		MaxIdleConnsPerHost:   idle,
+		IdleConnTimeout:       90 * time.Second,
+		ForceAttemptHTTP2:     true,
 	}
 	return &Client{
 		base: strings.TrimRight(base, "/"),
@@ -122,7 +147,7 @@ func (c *Client) Do(ctx context.Context, in Request) *Fault {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return &Fault{Kind: FaultTransport}
+		return &Fault{Kind: FaultTransport, cause: err}
 	}
 	fault = c.read(resp, in.Out)
 	if err := resp.Body.Close(); err != nil && fault == nil {
@@ -197,16 +222,33 @@ func drain(body io.Reader) *Fault {
 }
 
 // RetryAfter parses a Retry-After header as delta seconds or an HTTP date, relative to now.
-// An absent, malformed or past value is zero.
+// An absent, malformed, negative or past value is zero. A delay above 15 minutes is capped
+// so a webhook cannot park a job for a year.
 func RetryAfter(value string, now time.Time) time.Duration {
 	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil && seconds >= 0 {
-		const maxSeconds = int64((1<<63 - 1) / time.Second)
-		return time.Duration(min(seconds, maxSeconds)) * time.Second
+		if seconds > int64(retryAfterCap/time.Second) {
+			return retryAfterCap
+		}
+		return time.Duration(seconds) * time.Second
 	}
 	if at, err := http.ParseTime(value); err == nil {
-		return max(0, at.Sub(now))
+		delay := at.Sub(now)
+		if delay <= 0 {
+			return 0
+		}
+		if delay > retryAfterCap {
+			return retryAfterCap
+		}
+		return delay
 	}
 	return 0
+}
+
+func responseHeaderTimeout(timeout time.Duration) time.Duration {
+	if timeout > 30*time.Second {
+		return 30 * time.Second
+	}
+	return timeout
 }
 
 // Path appends percent-escaped segments to prefix.

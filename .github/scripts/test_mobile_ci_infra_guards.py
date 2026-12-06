@@ -41,6 +41,7 @@ Infrastructure failures on mobile-app-checks.yml:
 
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -154,6 +155,13 @@ class MobileCIInfraGuardTests(unittest.TestCase):
         self.assertIn('echo "selected=$selected"', selection["run"])
         self.assertIn("exit 1", selection["run"])
 
+        dart_steps = self.jobs["analyze-and-test-merge-group"]["steps"]
+        wal_receipt_test = next(step for step in dart_steps if step["name"] == "Exercise live WAL receipt kill switch")
+        self.assertEqual(
+            wal_receipt_test.get("if"),
+            "${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}",
+        )
+
         ios_steps = self.jobs["ios-compile-check-merge-group"]["steps"]
         fetch_index = next(i for i, step in enumerate(ios_steps) if step.get("name") == "Fetch iOS manifest base history")
         manifest_index = next(
@@ -173,24 +181,28 @@ class MobileCIInfraGuardTests(unittest.TestCase):
             source.mkdir()
             git(source, "init", "-b", "main")
             identity = ("-c", "user.name=Mobile Scope Test", "-c", "user.email=mobile-scope@example.invalid")
+
+            # Keep the real predictor inside the fixture repository. Its base
+            # reader uses `git show`; running it from REPO_ROOT would ask a
+            # partial clone to fetch this fixture's synthetic base SHA.
+            for relative in (
+                "scripts/changed-files",
+                "scripts/pre_push_ci_prediction.py",
+                ".github/scripts/plan-desktop-release.py",
+                "desktop/macos/scripts/desktop_flow_contract.py",
+            ):
+                destination = source / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(REPO_ROOT / relative, destination)
+            (source / "scripts/changed-files").chmod(0o755)
+            git(source, "add", ".")
+
             git(source, *identity, "commit", "--allow-empty", "-m", "base")
             base_sha = git(source, "rev-parse", "HEAD")
             git(source, "checkout", "-b", "change")
             changed = source / "app/lib/probe.dart"
             changed.parent.mkdir(parents=True)
             changed.write_text("void probe() {}\n", encoding="utf-8")
-            script = source / "scripts/changed-files"
-            script.parent.mkdir(parents=True)
-            script.write_text(
-                "#!/usr/bin/env bash\nset -euo pipefail\ngit diff --name-only \"$1\"\n",
-                encoding="utf-8",
-            )
-            script.chmod(0o755)
-            prediction = source / "scripts/pre_push_ci_prediction.py"
-            prediction.write_text(
-                "import runpy\nimport os\nrunpy.run_path(os.environ['MOBILE_SCOPE_PREDICTOR'], run_name='__main__')\n",
-                encoding="utf-8",
-            )
             git(source, "add", ".")
             git(source, *identity, "commit", "-m", "app change")
             git(source, "checkout", "-b", "merge", base_sha)
@@ -225,7 +237,6 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                 EVENT_NAME="merge_group",
                 MERGE_GROUP_BASE_SHA=base_sha,
                 GITHUB_OUTPUT=str(output),
-                MOBILE_SCOPE_PREDICTOR=str(REPO_ROOT / "scripts/pre_push_ci_prediction.py"),
             )
             detect = detect.replace("${{ github.event_name }}", "merge_group")
             subprocess.run(["bash", "-e", "-c", detect], cwd=checkout, env=env, check=True, timeout=15)

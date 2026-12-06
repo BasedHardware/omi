@@ -10,8 +10,9 @@ answer equals ``c`` only when the true count is at least ``c``, and then both th
 true count sit on the same side of every ``<``, ``<=``, ``>``, ``>=`` or ``==`` against the
 threshold. :func:`above` is that cap.
 
-``BATCH_READY_COUNT_CAP_ENABLED`` is the kill switch (unset is on). False makes every store ignore
-the cap, which restores the uncapped counts everywhere. Read per call.
+``BATCH_READY_COUNT_CAP_ENABLED`` is the kill switch. When unset, the cap stays off in Pusher
+pending scoped admission and stays on for other processes. False restores uncapped counts.
+Read per call.
 
 ``BATCH_READY_COUNT_HPA_CAP`` is the cap for the HPA gauge, rendered by the batch-pipeline-worker
 chart from its HPA saturation point (see ``hpa_cap``). Unset or malformed leaves the gauge uncapped.
@@ -26,9 +27,17 @@ from config.refactor_modes import default_on
 
 KILL_SWITCH_ENV = 'BATCH_READY_COUNT_CAP_ENABLED'
 HPA_CAP_ENV = 'BATCH_READY_COUNT_HPA_CAP'
+_enabled_when_unset = True
+
+
+def configure_pusher_default() -> None:
+    global _enabled_when_unset
+    _enabled_when_unset = False
 
 
 def enabled() -> bool:
+    if not _enabled_when_unset and not os.getenv(KILL_SWITCH_ENV, '').strip():
+        return False
     # Shared kill-switch parser: an unknown value stays on and is logged once.
     return default_on(KILL_SWITCH_ENV)
 

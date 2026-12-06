@@ -33,6 +33,18 @@ and does not declare child deployments separately. The uninstalled sync-backfill
 `_ramp` names bind the runtime reader and the name's writer schema so older
 readers cannot silently reject a newly written name.
 
+`ROSTER_EXCLUSIONS` in `live_preflight.py` can drop named runtimes from one key's
+roster when reviewed call-path evidence shows they never evaluate the key and their
+serving builds handle everything it writes (first use: `speech_first_lid`, SCA-6889).
+Each dropped runtime prints `RAMP_PREFLIGHT NOTE roster_excluded key=<K> runtime=<name>`.
+An exclusion is bound to the reviewed set of runtime reading files. If a reader is
+added or removed, it prints `RAMP_PREFLIGHT NOTE roster_exclusion_void key=<K>
+reason=readers_changed` and the full roster applies until the entry is re-reviewed.
+An excluded name the roster no longer contains emits `RAMP_PREFLIGHT UNREAD
+roster_exclusion reason=stale:<names>` (exit 4). Remove or correct the stale name in
+the entry; this reason is the one non-fixed UNREAD token. Delete an entry once its key
+is default-on or the excluded runtimes are current.
+
 The gate refuses at the first missing proof:
 
 - `key_unread`: no runtime reading site.

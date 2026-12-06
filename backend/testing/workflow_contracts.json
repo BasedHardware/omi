@@ -44,6 +44,20 @@
   },
   "workflows": [
     {
+      "id": "people_generation_writer_inventory",
+      "risk": "high",
+      "sources": [
+        "backend/docs/people-generation-writers.json"
+      ],
+      "tests": [
+        "tests/unit/test_people_generation_inventory.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "every new or changed People generation scope requires a matching reviewed fingerprint"
+      ]
+    },
+    {
       "id": "stuck_sync_private_watchlist",
       "risk": "high",
       "sources": [
@@ -977,9 +991,12 @@
       "risk": "high",
       "sources": [
         ".github/workflows/grafana_dashboard_provisioning.yml",
+        ".github/workflows/grafana_sca6845_alert_recovery.yml",
+        "backend/scripts/provision_sca6845_alerts.py",
         "backend/scripts/provision_grafana_dashboards.py",
         "backend/scripts/provision_monitoring_alerts.py",
         "backend/scripts/restore_soniox_alert.py",
+        "backend/scripts/provision_page_alarms.py",
         "backend/scripts/verify_gmp_frontend_render.py",
         "backend/charts/monitoring/gmp/**",
         "backend/scripts/monitoring_gmp_shadow.py",
@@ -992,7 +1009,9 @@
         "tests/unit/test_provision_grafana_dashboards.py",
         "tests/unit/test_provision_monitoring_alerts.py",
         "tests/unit/test_restore_soniox_alert.py",
+        "tests/unit/test_provision_page_alarms.py",
         "tests/unit/test_grafana_soniox_workflow.py",
+        "tests/unit/test_provision_sca6845_alerts.py",
         "tests/unit/test_monitoring_gmp_frontend.py",
         "tests/unit/test_monitoring_datasource_health.py",
         "tests/unit/test_cloud_run_metrics_egress_workflow.py",

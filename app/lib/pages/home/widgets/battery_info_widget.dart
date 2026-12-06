@@ -13,15 +13,13 @@ import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
 import 'package:omi/pages/home/device.dart';
+import 'package:omi/pages/home/widgets/device_glyph.dart';
 import 'package:omi/pages/home/widgets/phone_mic_sheet.dart';
 import 'package:omi/providers/capture_provider.dart';
-import 'package:omi/services/services.dart';
 import 'package:omi/pages/phone_calls/phone_calls_page.dart';
-import 'package:omi/providers/conversation_provider.dart';
-import 'package:omi/providers/sync_provider.dart';
-import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
+import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/utils/device.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
@@ -95,19 +93,15 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                   PlatformManager.instance.analytics.batteryIndicatorClicked();
                 },
                 children: [
-                  _SyncRing(
-                    child: SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: Image.asset(
-                        DeviceUtils.getDeviceImagePath(
-                          deviceType: connectedDevice.type,
-                          modelNumber: connectedDevice.modelNumber,
-                          deviceName: connectedDevice.name,
-                        ),
-                        fit: BoxFit.contain,
-                      ),
+                  // The product image alone: nothing spins around the pendant (sync and processing
+                  // progress live on the device page and Home's rows).
+                  DeviceGlyph(
+                    image: DeviceUtils.getDeviceImagePath(
+                      deviceType: connectedDevice.type,
+                      modelNumber: connectedDevice.modelNumber,
+                      deviceName: connectedDevice.name,
                     ),
+                    size: 16,
                   ),
                   // A charging bolt shows even when the percentage is unknown or withheld.
                   if (isCharging && !hasBattery) ...[
@@ -127,6 +121,8 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                     const SizedBox(width: 4.0),
                     Text(
                       '$batteryLevel%',
+                      maxLines: 1,
+                      softWrap: false,
                       style: OmiType.caption.copyWith(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
@@ -159,9 +155,9 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                 ],
               );
             } else if (pairedDevice != null && pairedDevice.id.isNotEmpty) {
-              // Paired but not connected: "Connecting…" while a reconnect runs, otherwise one word,
-              // "Disconnected" (the device page uses the same word).
-              final status = isConnecting ? l10n.deviceConnecting : l10n.disconnected;
+              // Paired but not connected: the greyed product image and "Connecting…" or "Not connected",
+              // muted. No red slash and no ring: the image itself says the device is away.
+              final status = isConnecting ? l10n.deviceConnecting : l10n.deviceLinkNotConnected;
               return _DevicePill(
                 semanticsLabel: '${pairedDevice.name}, $status',
                 onTap: () async {
@@ -171,9 +167,16 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                     await showPhoneMicSheet(
                       context,
                       deviceName: pairedDevice.name,
+                      deviceImage: DeviceUtils.getDeviceImagePath(
+                        deviceType: pairedDevice.type,
+                        modelNumber: pairedDevice.modelNumber,
+                        deviceName: pairedDevice.name,
+                      ),
+                      disconnectedSince: PendantAbsence.isPendant(pairedDevice)
+                          ? PendantAbsence.instance.absenceStartedAt(SharedPreferencesUtil().uid)
+                          : null,
                       connecting: isConnecting,
-                      onReconnect: () =>
-                          unawaited(ServiceManager.instance().device.reconnectSavedDevice('phone_mic_sheet')),
+                      onReconnect: () => context.read<DeviceProvider>().reconnectSavedDeviceFromUser('phone_mic_sheet'),
                       onDeviceSettings: () => routeToPage(context, const ConnectedDevice()),
                       onConnectDevice: () => routeToPage(context, const ConnectedDevice()),
                     );
@@ -182,21 +185,20 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                   await routeToPage(context, const ConnectedDevice());
                 },
                 children: [
-                  // Device icon with slash line
-                  SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: Stack(
-                      children: [
-                        Image.asset(DeviceUtils.getDeviceImageFromBtDevice(pairedDevice), fit: BoxFit.contain),
-                        if (!isConnecting) Positioned.fill(child: CustomPaint(painter: SlashLinePainter())),
-                      ],
+                  DeviceGlyph(
+                    image: DeviceUtils.getDeviceImagePath(
+                      deviceType: pairedDevice.type,
+                      modelNumber: pairedDevice.modelNumber,
+                      deviceName: pairedDevice.name,
                     ),
+                    size: 16,
+                    away: true,
                   ),
                   const SizedBox(width: 6.0),
                   Flexible(
                     child: Text(status,
                         maxLines: 1,
+                        softWrap: false,
                         overflow: TextOverflow.ellipsis,
                         style: OmiType.caption.copyWith(fontSize: 12, color: OmiColors.textSecondary)),
                   ),
@@ -223,7 +225,7 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                       context,
                       deviceName: null,
                       connecting: false,
-                      onReconnect: () {},
+                      onReconnect: () async {},
                       onDeviceSettings: () {},
                       onConnectDevice: () => unawaited(connect()),
                     );
@@ -240,7 +242,10 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(label,
-                          maxLines: 1, overflow: TextOverflow.ellipsis, style: OmiType.caption.copyWith(fontSize: 12)),
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                          style: OmiType.caption.copyWith(fontSize: 12)),
                     ),
                   ],
                 ],
@@ -249,30 +254,6 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
           },
         );
       },
-    );
-  }
-}
-
-/// The quiet sync indicator: a thin ring circles the device glyph while offline sync or
-/// processing runs. No words on the pill; the device page says what is happening.
-class _SyncRing extends StatelessWidget {
-  const _SyncRing({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final syncing = context.select<SyncProvider?, bool>((s) => s?.isSyncing ?? false);
-    final processing =
-        context.select<ConversationProvider?, bool>((c) => c?.processingConversations.isNotEmpty ?? false);
-    return ListenableBuilder(
-      listenable: PendingWorkStore.instance,
-      builder: (context, _) => OmiActivityRing(
-        key: const Key('device_pill_sync_ring'),
-        active: syncing || processing || PendingWorkStore.instance.pending.isNotEmpty,
-        diameter: 22,
-        child: child,
-      ),
     );
   }
 }
@@ -323,39 +304,6 @@ class _DevicePill extends StatelessWidget {
       ),
     );
   }
-}
-
-class SlashLinePainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = OmiColors.danger
-      ..strokeWidth = 2.0
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-
-    // Position the cross at the bottom right
-    final crossSize = size.width * 0.2; // Size of the cross
-    final centerX = size.width - crossSize / 2 - 2; // Bottom right positioning
-    final centerY = size.height - crossSize / 2 - 2;
-    final halfCrossSize = crossSize / 2;
-
-    // Draw the X (cross) - two diagonal lines
-    canvas.drawLine(
-      Offset(centerX - halfCrossSize, centerY - halfCrossSize),
-      Offset(centerX + halfCrossSize, centerY + halfCrossSize),
-      paint,
-    );
-
-    canvas.drawLine(
-      Offset(centerX + halfCrossSize, centerY - halfCrossSize),
-      Offset(centerX - halfCrossSize, centerY + halfCrossSize),
-      paint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class BatteryGlyph extends StatelessWidget {

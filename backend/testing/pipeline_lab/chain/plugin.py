@@ -15,7 +15,8 @@ Cacheable as one unit (``unit = 'chain'``): the orchestrator keys the eight stag
 the corpus day (everything but audio), the upstream stages' outputs and stored artifacts (the
 replayed transcripts), the engine and embedder, the whole backend tree, overlay and model config;
 it stores every run file the composite wrote (conversations, chain.json, day.json, notifications,
-baseline view, vector index) and restores them on a hit. The emulator state is not restored: no
+baseline view) and restores them on a hit. The vector index lives in memory for one execution and is
+never a run file. The emulator state is not restored: no
 lab stage reads it after the chain. ``--from-stage`` anywhere inside the unit re-runs the unit.
 
 Why one unit: ``discard`` .. ``goals`` run inside one ``process_conversation`` per conversation,

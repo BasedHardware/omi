@@ -62,6 +62,8 @@ def project_alias(store, item, binding, now, *, policy):
             return False, False
         if canonical is None:
             source_reuse.observe('alias_wait')
+            # A hint for the follow-up push (``utils.batch_pipeline.followup_push``): which row is awaited.
+            source_reuse.note_wait(item.owner_id, row.get('segment_id'))
             raise SourceReuseUnavailable('canonical source result not ready')
         if not expected and not source_reuse.enabled():
             source_reuse.observe('alias_refusal')

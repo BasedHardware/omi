@@ -194,41 +194,15 @@ def test_v2_messages_normal_answer_still_emits_single_done_frame(chat_environmen
         _cleanup(saved)
 
 
-def test_rejected_chat_session_releases_turn_for_next_client(chat_environment, monkeypatch):
-    leases = {}
-
-    def acquire(uid, surface):
-        key = (uid, surface)
-        if key in leases:
-            return None
-        leases[key] = 'test-turn'
-        return leases[key]
-
-    def release(uid, surface, token):
-        assert leases[(uid, surface)] == token
-        del leases[(uid, surface)]
-
-    _exercise_chat_preparation_recovery(
-        chat_environment, monkeypatch, SimpleNamespace(acquire=acquire, release=release)
-    )
-
-
-def _exercise_chat_preparation_recovery(chat_environment, monkeypatch, store):
+def test_rejected_chat_session_allows_next_request(chat_environment, monkeypatch):
     client, _, _, chat_db, _ = chat_environment
     turn = sys.modules['utils.chat_turn']
-
-    def acquire(uid):
-        token = store.acquire(uid, 'app')
-        if token is None:
-            raise RuntimeError('App surface already has an active turn')
-        return store, token
 
     async def answer(*args, **kwargs):
         kwargs['callback_data']['answer'] = 'Recovered reply'
         yield None
 
     monkeypatch.setattr(turn, 'cohort_enabled', lambda uid: True)
-    monkeypatch.setattr(turn.app_awareness, 'acquire', acquire, raising=False)
     monkeypatch.setattr(turn, 'execute_chat_stream', answer)
 
     rejected = client.post(
@@ -247,10 +221,47 @@ def _exercise_chat_preparation_recovery(chat_environment, monkeypatch, store):
     assert reply['text'] == 'Recovered reply'
     ai_writes = [call.args[1] for call in chat_db.add_message.call_args_list if call.args[1]['sender'] == 'ai']
     assert [message['id'] for message in ai_writes] == [reply['id']]
-    uid = chat_db.add_message.call_args.args[0]
-    next_token = store.acquire(uid, 'app')
-    assert next_token
-    store.release(uid, 'app', next_token)
+
+
+def test_app_awareness_setup_error_releases_charged_chat_quota(chat_environment, monkeypatch):
+    from datetime import datetime, timezone
+
+    client, _, _, chat_db, _ = chat_environment
+    turn = sys.modules['utils.chat_turn']
+    llm_usage_db = sys.modules['database.llm_usage']
+    released = []
+
+    async def unavailable_prepare(*args, **kwargs):
+        raise RuntimeError('Firestore unavailable')
+
+    chat_db.get_chat_session_by_id.return_value = {
+        'id': 'sess-1',
+        'created_at': datetime.now(timezone.utc),
+        'app_id': None,
+        'message_ids': [],
+        'file_ids': [],
+    }
+    monkeypatch.setattr(chat_db, 'add_files_to_chat_session', MagicMock(), raising=False)
+    monkeypatch.setattr(chat_db, 'add_message_to_chat_session', MagicMock(), raising=False)
+    monkeypatch.setattr(turn, 'cohort_enabled', lambda uid: True)
+    monkeypatch.setattr(turn.app_awareness, 'prepare', unavailable_prepare, raising=False)
+    monkeypatch.setattr(
+        llm_usage_db,
+        'release_chat_quota_question',
+        lambda uid, idempotency_key: released.append((uid, idempotency_key)),
+        raising=False,
+    )
+
+    with pytest.raises(RuntimeError, match='Firestore unavailable'):
+        client.post(
+            '/v2/messages',
+            params={'chat_session_id': 'sess-1'},
+            json={'text': 'Question'},
+            headers={'X-App-Platform': 'ios'},
+        )
+
+    assert len(released) == 1
+    assert released[0][1].startswith('v2_messages:')
 
 
 def _collect_voice_frames(chat_utils):

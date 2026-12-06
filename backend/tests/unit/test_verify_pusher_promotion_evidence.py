@@ -1246,6 +1246,65 @@ def test_live_receipt_names_out_of_band_env_without_values(receipt_builder: Simp
     assert "secret-ish" not in difference
 
 
+@pytest.mark.parametrize(
+    ("isolated_canary", "live_bindings", "config_data", "error"),
+    [
+        (True, {"OUT_OF_BAND_SETTING": "on"}, {}, "live-only env: OUT_OF_BAND_SETTING"),
+        (False, {"OUT_OF_BAND_SETTING": "on"}, {}, None),
+        (False, {"PUSHER_CREATOR_FILTER_FIRST": "false"}, {}, "differing env: PUSHER_CREATOR_FILTER_FIRST"),
+        (False, {"SHARED_SETTING": "override"}, {"SHARED_SETTING": "base"}, "live-only env: SHARED_SETTING"),
+        (False, {"BATCH_READY_COUNT_CAP_ENABLED": "true"}, {}, "required to be absent: BATCH_READY_COUNT_CAP_ENABLED"),
+        (False, {}, {"DELETION_MARKER_FOUND_CACHE": "true"}, "required to be absent: DELETION_MARKER_FOUND_CACHE"),
+    ],
+)
+def test_full_helm_receipt_scopes_retained_env_without_weakening_admitted_bindings(
+    receipt_builder, monkeypatch, isolated_canary, live_bindings, config_data, error
+) -> None:
+    release = "prod-omi-pusher"
+    config_name = "prod-omi-backend-config"
+    expected_bindings = {"MEMORY_ENABLED": "on", "PUSHER_CREATOR_FILTER_FIRST": "true"}
+
+    def deployment(bindings):
+        container = {
+            "name": "pusher",
+            "image": f"{REPOSITORY}@{DIGEST}",
+            "env": [{"name": name, "value": value} for name, value in bindings.items()],
+            "envFrom": [{"configMapRef": {"name": config_name}}],
+        }
+        return {
+            "kind": "Deployment",
+            "metadata": {"name": release},
+            "spec": {"template": {"spec": {"containers": [container]}}},
+        }
+
+    payloads = {
+        "deployment": deployment(expected_bindings | live_bindings),
+        "pods": {},
+        "configmap": {"metadata": {"name": config_name}, "data": config_data},
+    }
+    record = receipt_builder.record_live_receipt
+    monkeypatch.setitem(record.__globals__, "_run_json", lambda command: payloads[command[4]])
+    monkeypatch.setitem(
+        record.__globals__, "rendered_chart_documents", lambda *a, **kw: [deployment(expected_bindings)]
+    )
+    monkeypatch.setitem(record.__globals__, "validate_live_identity", lambda *a, **kw: {"deployment_name": release})
+    options = {
+        "environment": "prod",
+        "namespace": "prod-omi-backend",
+        "repository": REPOSITORY,
+        "digest": DIGEST,
+        "source_sha": SOURCE_SHA,
+        "run_id": RUN_ID,
+        "isolated_canary": isolated_canary,
+    }
+    if error:
+        with pytest.raises(receipt_builder.ReceiptError, match=error):
+            record(**options)
+    else:
+        receipt = record(**options)
+        assert receipt["expected_pod_template_sha256"] == receipt["live_pod_template_sha256"]
+
+
 def test_isolated_canary_render_uses_one_proposed_config_map_for_every_reference(
     receipt_builder: SimpleNamespace,
 ) -> None:

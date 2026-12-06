@@ -321,4 +321,36 @@ void main() {
     copy.sourceFrameStart = null;
     expect(captureEvidenceUploadHeader([copy], [file]), isNull);
   });
+  test('batch custody commit releases covered WALs across a large backlog while keeping uncovered rows pending',
+      () async {
+    await setRefactorFlags({'custody_durable_audio_release': true});
+    final ledger = await custodyLedger();
+    final coveredA = wal()
+      ..sourceFrameStart = 0
+      ..totalFrames = 50
+      ..filePath = 'audio_phone_pcm16_16000_1_100.bin';
+    final coveredB = wal()
+      ..timerStart = 200
+      ..sourceFrameStart = 50
+      ..totalFrames = 50
+      ..filePath = 'audio_phone_pcm16_16000_1_200.bin';
+    await writeWal(directory, coveredA);
+    await writeWal(directory, coveredB);
+    final backlog = List<Wal>.generate(
+      120,
+      (i) => wal()
+        ..timerStart = 300 + i
+        ..captureRoot = 'aaaaaaaa-bbbb-4ccc-8ddd-${i.toString().padLeft(12, '0')}'
+        ..sourceFrameStart = 0
+        ..totalFrames = 10
+        ..filePath = 'audio_phone_pcm16_16000_1_${300 + i}.bin',
+    );
+    ledger.testWals = [coveredA, ...backlog, coveredB];
+    await ledger.recordCustodyReceipt(audioReceipt(0, 100), owner: 'owner');
+    expect(coveredA.status, WalStatus.synced);
+    expect(coveredA.syncedAt, greaterThan(0));
+    expect(coveredB.status, WalStatus.synced);
+    expect(coveredB.syncedAt, greaterThan(0));
+    expect(backlog.every((w) => w.status == WalStatus.miss && w.syncedAt == 0), isTrue);
+  });
 }

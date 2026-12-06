@@ -7,6 +7,7 @@ Run: firebase emulators:exec --only firestore --project demo-omi \
   tests/integration/test_conversation_batch_purge_emulator.py"
 """
 
+from collections import Counter
 import hashlib
 import json
 import os
@@ -47,6 +48,20 @@ ERASURE_ON = '{"bpp_late_erasure_execute":100}'
 @pytest.fixture
 def delayed_execution(monkeypatch):
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
+
+
+@pytest.fixture(autouse=True)
+def _one_execution_step_per_tick(monkeypatch):
+    # These tests walk execution one step per tick. Continuing an intent
+    # within a tick is covered by test_batch_privacy_late_sweep_history.
+    monkeypatch.setenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_STEPS', '1')
+
+
+def _assert_commit_proof(intent):
+    # SCA-6348: a Commit whose own write fixes the scope certifies its intent.
+    data = intent.reference.get().to_dict()
+    assert data['scope_verified'] is True and data['scope_proof'] == late_intents.COMMIT_PROOF
+    assert 'due_at' not in data and 'execute_at' in data
 
 
 @pytest.fixture
@@ -1018,9 +1033,14 @@ def test_late_privacy_sweep_recovers_an_inflight_object(plane, monkeypatch, tmp_
     [intent] = list(client.collection(intents.COLLECTION).stream())
     data = intent.to_dict()
     assert data['reason'] == reason
-    assert sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=client) == (
-        {} if reason == 'account_deleted' else {'scope_verified': 1}
-    )
+    if policy == 'conversation_recording':
+        # A masked edit that omits the lane leaves the committed lane to the reconciler.
+        assert 'scope_verified' not in data
+        assert sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=client) == {'scope_verified': 1}
+    else:
+        if reason != 'account_deleted':
+            _assert_commit_proof(intent)
+        assert sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=client) == {}
 
     # The delayed provider write lands after the privacy mutation, while the
     # original create-only receipt still predates the new policy.
@@ -1119,7 +1139,8 @@ def test_recording_revocation_recovers_crashed_pre_admission_upload(plane, monke
     assert not unit_job.get().exists
     blob = storage.bucket(bucket).blob(receipt.get('uri').removeprefix(f'gs://{bucket}/'))
     assert blob.exists()
-    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=client) == {'scope_verified': 1}
+    _assert_commit_proof(intent)
+    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=client) == {}
 
     clock = [intent.get('changed_at') + late_intents.DELAY + timedelta(seconds=1)]
     monkeypatch.setattr(late_sweeps, '_now', lambda: clock[0])
@@ -1234,7 +1255,7 @@ def test_audio_admission_preserves_recording_erasure_window(plane, monkeypatch, 
     monkeypatch.setattr(late_sweeps, '_now', lambda: clock[0])
     reconcile = late_sweeps.reconcile_batch_privacy_late_sweeps
     if denied_at_commit:
-        assert reconcile(firestore_client=client) == {'scope_verified': 1}
+        _assert_commit_proof(intent)
         for _ in range(8):
             clock[0] += late_sweeps.PAGE_RETRY
             if reconcile(firestore_client=client) == {'completed': 1}:
@@ -1442,7 +1463,8 @@ def test_account_opt_out_preserves_allowed_admitted_results(plane, monkeypatch, 
     clock = [start + timedelta(minutes=5)]
     monkeypatch.setattr(late_sweeps, '_now', lambda: clock[0])
     reconcile = late_sweeps.reconcile_batch_privacy_late_sweeps
-    assert reconcile(firestore_client=plane.client) == {'scope_verified': 1}
+    _assert_commit_proof(intent)
+    assert reconcile(firestore_client=plane.client) == {}
     clock[0] = start + timedelta(minutes=30)
     for _ in range(8):
         if reconcile(firestore_client=plane.client) == {'completed': 1}:
@@ -1468,7 +1490,8 @@ def test_default_closed_sweep_keeps_proof_and_resumes_after_orphan_grace(plane, 
     user.update({'private_cloud_sync_enabled': False})
     [intent] = client.collection(late_intents.COLLECTION).stream()
     reconcile = late_sweeps.reconcile_batch_privacy_late_sweeps
-    assert reconcile(firestore_client=client) == {'scope_verified': 1}
+    _assert_commit_proof(intent)
+    assert reconcile(firestore_client=client) == {}
     proof = intent.reference.get().to_dict()
     assert proof['scope_verified'] is True and 'due_at' not in proof
     assert _pending_count('artifact_execution') == 1
@@ -1702,7 +1725,8 @@ def test_paused_sweep_erases_artifact_after_reservation_retirement(plane, monkey
     [intent] = client.collection(late_intents.COLLECTION).stream()
     assert reserved.create_time <= intent.get('changed_at') <= deadline
     reconcile = late_sweeps.reconcile_batch_privacy_late_sweeps
-    assert reconcile(firestore_client=client) == {'scope_verified': 1}
+    _assert_commit_proof(intent)
+    assert reconcile(firestore_client=client) == {}
     user.update({'data_protection_level': 'standard'})
     retire()
     retired = receipt.get().to_dict()
@@ -1924,6 +1948,22 @@ def test_account_recording_erasures_require_a_denial_at_the_policy_commit(plane,
     [intent] = client.collection(late_intents.COLLECTION).stream()
     assert intent.get('reason') == 'recording_policy' and intent.get('conversation_id') == ''
     assert receipt.get().create_time <= intent.create_time <= pending
+    if path == 'same-commit-restore':
+        # Two writes to the scope document in one Commit: proof stays with the reconciler.
+        assert 'scope_verified' not in intent.to_dict()
+    else:
+        _assert_commit_proof(intent)
+    if path in {'history-unreadable', 'history-transient', 'unverified-retry'}:
+        # Intents written before Commit proof (SCA-6348) still need history.
+        intent.reference.update(
+            {
+                'scope_verified': firestore.DELETE_FIELD,
+                'scope_proof': firestore.DELETE_FIELD,
+                'execute_at': firestore.DELETE_FIELD,
+                'due_at': intent.get('changed_at'),
+            }
+        )
+        intent = intent.reference.get()
     if path == 'later-restore':
         # A request-time stamp is written on a millisecond floor, so the stored
         # changed_at can land just below the artifact's Commit even though the
@@ -1936,7 +1976,8 @@ def test_account_recording_erasures_require_a_denial_at_the_policy_commit(plane,
         )
         intent = intent.reference.get()
 
-    clock = [max(intent.get('due_at'), pending) + timedelta(seconds=1)]
+    scheduled = intent.to_dict().get('due_at') or intent.get('execute_at')
+    clock = [max(scheduled, pending) + timedelta(seconds=1)]
     monkeypatch.setattr(late_sweeps, '_now', lambda: clock[0])
     reconcile = late_sweeps.reconcile_batch_privacy_late_sweeps
     if path in {'history-unreadable', 'history-transient', 'unverified-retry'}:
@@ -1965,19 +2006,30 @@ def test_account_recording_erasures_require_a_denial_at_the_policy_commit(plane,
             assert reconcile(firestore_client=client) == {}
             assert _dead_letter_count('scope_history_unavailable') == before
             clock[0] += late_sweeps.RETRY
-        assert reconcile(firestore_client=client) == {'dead_lettered': 1}
+        # Unprovable history parks the obligation recoverably instead of dead-lettering it.
+        assert reconcile(firestore_client=client) == {'proof_unresolved': 1}
         assert reconcile(firestore_client=client) == {}
         debt = intent.reference.get().to_dict()
-        assert debt['permanent_attempts'] == 5
-        assert debt['dead_letter_error'] == 'scope_history_unavailable'
-        assert 'due_at' not in debt
+        assert debt['permanent_attempts'] == 4
+        assert debt['proof_unresolved_cause'] == 'scope_history_unavailable'
+        assert 'dead_letter_error' not in debt
+        committed = debt['changed_at'] if path == 'unverified-retry' else intent.create_time
+        assert debt['due_at'] == committed + late_sweeps.LEGACY_HISTORY_RETENTION
         assert 'execute_at' not in debt
-        assert _dead_letter_count('scope_history_unavailable') == before + 1
+        assert _dead_letter_count('scope_history_unavailable') == before
+        assert (
+            late_sweeps.resolve_unresolved_proofs(
+                cause='scope_history_unavailable', decision='erase', dry_run=False, firestore_client=client
+            )
+            == 1
+        )
+        requeued = intent.reference.get().to_dict()
+        assert requeued['scope_verified'] is True and requeued['scope_proof'] == 'operator'
+        assert 'proof_unresolved_cause' not in requeued and 'permanent_attempts' not in requeued
     elif path == 'same-commit-restore':
         assert reconcile(firestore_client=client) == {'superseded': 1}
         assert not intent.reference.get().exists
     else:
-        assert reconcile(firestore_client=client) == {'scope_verified': 1}
         assert intent.reference.get().get('scope_verified') is True
         assert receipt.get().exists and blob.exists()
         for _ in range(10):
@@ -2046,7 +2098,8 @@ def test_late_sweep_settles_receipt_after_normal_retention_cleanup(plane, monkey
     [intent] = client.collection(late_intents.COLLECTION).stream()
     assert reserved.create_time <= intent.get('changed_at') <= deadline
     reconcile = late_sweeps.reconcile_batch_privacy_late_sweeps
-    assert reconcile(firestore_client=client) == {'scope_verified': 1}
+    _assert_commit_proof(intent)
+    assert reconcile(firestore_client=client) == {}
 
     client.collection('batch_pipeline_dev_jobs').document(reserved.get('segment_id')).update({'result.result_uri': uri})
     cleanup_at = deadline + ORPHAN_GRACE + timedelta(seconds=1)
@@ -2122,7 +2175,9 @@ def test_permanent_receipt_failure_dead_letters_and_valid_rows_recover(plane, mo
     good_blob.upload_from_string(b'valid recording')
     bad_blob.upload_from_string(b'unverified identity')
     user.update({'private_cloud_sync_enabled': False})
-    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=client) == {'scope_verified': 1}
+    [intent] = client.collection(late_intents.COLLECTION).stream()
+    _assert_commit_proof(intent)
+    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=client) == {}
     error = 'artifact_identity' if invalid == 'identity' else 'artifact_address'
     before = _dead_letter_count(error)
     clock = [pending + timedelta(seconds=10)]
@@ -2163,7 +2218,8 @@ def test_late_sweep_read_budget_includes_full_artifact_page(plane, monkeypatch):
     batch.commit()
     client.collection('users').document(uid).update({'private_cloud_sync_enabled': False})
     [event] = client.collection(late_intents.COLLECTION).stream()
-    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=client) == {'scope_verified': 1}
+    _assert_commit_proof(event)
+    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=client) == {}
     monkeypatch.setattr(
         late_sweeps, '_now', lambda: event.get('changed_at') + late_intents.DELAY + timedelta(seconds=1)
     )
@@ -2175,7 +2231,10 @@ def test_late_sweep_read_budget_includes_full_artifact_page(plane, monkeypatch):
     )
     [budget] = [row for row in manifest['budgets'] if row['collection'] == late_intents.COLLECTION]
     assert 100 < reads <= budget['reads_per_unit_budget']
-    assert budget['reads_per_day_budget'] >= budget['reads_per_unit_budget'] * 4 * 24 * 60
+    # Execution steps per tick, each budgeting one full artifact page (SCA-6348).
+    assert (
+        budget['reads_per_day_budget'] >= budget['reads_per_unit_budget'] * late_sweeps.DEFAULT_EXECUTE_STEPS * 24 * 60
+    )
 
 
 @pytest.mark.parametrize('malformed', ['missing-owner', 'missing-scope', 'invalid-receipt-id', 'invalid-cursor'])
@@ -2421,3 +2480,212 @@ def test_completed_account_intent_is_inert_if_account_is_restored(plane, monkeyp
     monkeypatch.setattr(sweeps, 'create_storage_client', unexpected_erase)
     assert sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=client) == {'superseded': 1}
     assert not intent.reference.get().exists and user.get().exists
+
+
+# --- SCA-6184: an export/import copy resets create/update times and drops history. ---
+
+
+@pytest.fixture
+def copied_plane(monkeypatch, tmp_path):
+    """A source database with one recording revocation in flight, copied into a target database.
+
+    The copy rewrites every document, so each one carries the copy time as its
+    create and update time, as a managed import does. The policy Commit and the
+    receipt reservation both close before the copy.
+    """
+    host = os.getenv('FIRESTORE_EMULATOR_HOST', '')
+    if not host.startswith(('127.0.0.1:', 'localhost:')):
+        pytest.skip('loopback emulator required; no cloud fallback')
+    from database import _client, batch_privacy_write_fence as fence
+    from database.batch_pipeline_privacy import privacy_owner_key
+
+    project = f'demo-epoch-{uuid4().hex[:10]}'
+    source = firestore.Client(project=project, credentials=AnonymousCredentials())
+    target = firestore.Client(project=project, database='omi-uc1', credentials=AnonymousCredentials())
+    monkeypatch.setattr(_client, '_firestore_client', target)
+    monkeypatch.setattr(_client, '_data_plane_firestore_client', target)
+    storage = LocalStorageClient(tmp_path / 'epoch-storage')
+    bucket = 'synthetic-late-batch'
+    monkeypatch.setenv('BUCKET_BATCH_PIPELINE', bucket)
+    monkeypatch.setattr(late_sweeps, 'create_storage_client', lambda: storage)
+    purged = []
+    monkeypatch.setattr(late_sweeps, 'purge_owner', lambda namespace, owner: purged.append((namespace, owner)) or 1)
+    uid = f'synthetic-epoch-{uuid4().hex[:10]}'
+    key, cid = privacy_owner_key(uid), 'synthetic-recording'
+
+    def receipt(client, name, pending, conversation=cid):
+        segment = f'synthetic-{name}'
+        path = f'batch-pipeline/batch_pipeline_prod/owners/{key}/results/{segment}/{uuid4().hex}.enc'
+        client.collection('batch_pipeline_prod_artifacts').document(name).set(
+            {
+                'owner_key': key,
+                'owner_id': uid,
+                'segment_id': segment,
+                'conversation_ids': [conversation],
+                'kind': 'results',
+                'record_origin': True,
+                'record_lane_owner': 'batch_live_v1',
+                'uri': f'gs://{bucket}/{path}',
+                'write_pending_until': pending,
+            }
+        )
+        blob = storage.bucket(bucket).blob(path)
+        blob.upload_from_string(b'synthetic object')
+        return blob
+
+    user = source.collection('users').document(uid)
+    user.set({'data_protection_level': 'standard', 'private_cloud_sync_enabled': True})
+    conversation = user.collection('conversations').document(cid)
+    conversation.set({'record_lane_owner': 'batch_live_v1', 'private_cloud_sync_enabled': True})
+    # A short reservation that is open at the revocation and closed long before the copy.
+    owed = receipt(source, 'owed', datetime.now(timezone.utc) + timedelta(seconds=2))
+    conversation.update({'private_cloud_sync_enabled': False})
+    [intent] = source.collection(late_intents.COLLECTION).stream()
+    # Registered after the revocation: the write fence owns it, never this sweep.
+    later = receipt(source, 'later', datetime.now(timezone.utc) + timedelta(seconds=2))
+    time.sleep(2.5)
+    epoch = datetime.now(timezone.utc)
+
+    def copy(re_enabled=False):
+        if re_enabled:
+            # A later re-enable cannot cancel the obligation committed with the intent.
+            conversation.update({'private_cloud_sync_enabled': True})
+        time.sleep(0.05)
+        rows = [*source.collection('users').stream(), *conversation.parent.stream()]
+        rows += [*source.collection('batch_pipeline_prod_artifacts').stream()]
+        rows += [*source.collection(late_intents.COLLECTION).stream()]
+        # An import is not an application write: the write fence never sees it.
+        monkeypatch.setattr(fence, 'late_sweep_writes', lambda writes: [])
+        for row in rows:
+            target.document(row.reference.path).set(row.to_dict())
+        monkeypatch.setattr(fence, 'late_sweep_writes', late_intents.late_sweep_writes)
+        return target.document(intent.reference.path)
+
+    return SimpleNamespace(
+        project=project,
+        source=source,
+        target=target,
+        uid=uid,
+        cid=cid,
+        intent=intent,
+        epoch=epoch,
+        owed=owed,
+        later=later,
+        purged=purged,
+        copy=copy,
+        receipt=receipt,
+    )
+
+
+def _after_reservations(monkeypatch, plane):
+    clock = [datetime.now(timezone.utc) + late_intents.DELAY + timedelta(minutes=1)]
+    monkeypatch.setattr(late_sweeps, '_now', lambda: clock[0])
+    return clock
+
+
+def _drain(client, clock, reference, rounds=12):
+    outcomes = Counter()
+    for _ in range(rounds):
+        outcomes.update(late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=client))
+        if not reference.get().exists:
+            break
+        clock[0] += late_sweeps.PAGE_RETRY
+    return outcomes
+
+
+@pytest.mark.parametrize('re_enabled', [False, True], ids=['still-revoked', 're-enabled-before-copy'])
+def test_copied_intent_without_an_epoch_silently_skips_its_erasure(copied_plane, monkeypatch, re_enabled):
+    """The hazard this guard exists for (unchanged behaviour with the epoch unset)."""
+    plane = copied_plane
+    monkeypatch.delenv(late_sweeps.MIGRATION_EPOCH_ENV, raising=False)
+    copied = plane.copy(re_enabled)
+    clock = _after_reservations(monkeypatch, plane)
+    outcomes = _drain(plane.target, clock, copied)
+    # The intent is gone, counted as done or superseded, and the owed object survives.
+    assert not copied.get().exists
+    assert outcomes.keys() & {'completed', 'superseded'}
+    assert 'dead_lettered' not in outcomes
+    assert plane.owed.exists()
+
+
+@pytest.mark.parametrize(
+    're_enabled,source_ttl',
+    [(False, False), (True, False), (False, True)],
+    ids=['still-revoked', 're-enabled-before-copy', 'source-ttl-after-copy'],
+)
+def test_copied_intent_dead_letters_visibly_then_redrives_from_the_source(
+    copied_plane, monkeypatch, re_enabled, source_ttl
+):
+    from database import privacy_check_metrics as metrics
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    plane = copied_plane
+    monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, plane.epoch.isoformat())
+    copied = plane.copy(re_enabled)
+    if source_ttl:
+        # TTL keeps running on the frozen source after the copy.
+        plane.source.document('batch_pipeline_prod_artifacts/owed').delete()
+    clock = _after_reservations(monkeypatch, plane)
+    dead = metrics.POST_WINDOW_DEAD_LETTERS.labels('migration_epoch')
+    before = dead._value.get()
+    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.target) == {'dead_lettered': 1}
+    parked = copied.get().to_dict()
+    assert parked['dead_letter_error'] == 'migration_epoch'
+    assert 'due_at' not in parked and 'execute_at' not in parked
+    assert dead._value.get() == before + 1
+    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.target) == {}
+    assert plane.owed.exists()
+
+    # A receipt registered on the target after the flip is not in the source.
+    fresh = plane.receipt(plane.target, 'after-flip', datetime.now(timezone.utc) - timedelta(seconds=1))
+    args = ['--project', plane.project, '--target-database', 'omi-uc1', '--epoch', plane.epoch.isoformat()]
+    assert redrive.main([*args, '--workers', '2']) == 0  # dry run
+    assert copied.get().to_dict() == parked
+    assert plane.owed.exists()
+
+    assert redrive.main([*args, '--apply', '--workers', '2']) == 0
+    assert not copied.get().exists
+    assert not plane.owed.exists()
+    assert not plane.target.document('batch_pipeline_prod_artifacts/owed').get().exists
+    assert plane.later.exists() and fresh.exists()
+    assert plane.target.document('batch_pipeline_prod_artifacts/later').get().exists
+    assert ('batch_pipeline_prod', plane.uid) in plane.purged
+    # Nothing was written to the source.
+    assert plane.source.document(plane.intent.reference.path).get().exists
+    assert plane.source.document('batch_pipeline_prod_artifacts/later').get().exists
+    # Idempotent: a second pass finds nothing left to drive.
+    assert redrive.main([*args, '--apply', '--workers', '2']) == 0
+
+
+def test_redrive_claims_queued_pre_epoch_intents_before_the_live_sweep(copied_plane, monkeypatch, capsys):
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    plane = copied_plane
+    monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, plane.epoch.isoformat())
+    copied = plane.copy()
+    _after_reservations(monkeypatch, plane)
+    assert 'due_at' in copied.get().to_dict()
+    args = ['--project', plane.project, '--target-database', 'omi-uc1', '--epoch', plane.epoch.isoformat()]
+    assert redrive.main([*args, '--apply', '--claim-only']) == 0
+    claimed = copied.get().to_dict()
+    assert claimed['dead_letter_error'] == 'migration_epoch' and 'due_at' not in claimed
+    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.target) == {}
+    capsys.readouterr()
+    assert redrive.main([*args, '--apply']) == 0
+    report = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert report['outcomes'] == {'completed': 1}
+    assert report['rows_scanned'] > 0 and report['remaining_eligible'] == 0
+    assert not plane.owed.exists() and plane.later.exists()
+
+
+def test_post_epoch_intent_on_the_target_runs_normally(copied_plane, monkeypatch):
+    plane = copied_plane
+    monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, plane.epoch.isoformat())
+    copied = plane.copy()
+    copied.delete()
+    conversation = plane.target.document(f'users/{plane.uid}/conversations/second')
+    conversation.set({'record_lane_owner': 'batch_live_v1', 'private_cloud_sync_enabled': True})
+    conversation.update({'private_cloud_sync_enabled': False})
+    [fresh] = plane.target.collection(late_intents.COLLECTION).stream()
+    assert fresh.get('changed_at') > plane.epoch
+    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=plane.target) == {'scope_verified': 1}

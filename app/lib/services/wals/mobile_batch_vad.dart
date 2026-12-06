@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:omi/services/on_device/android_onnx_compatibility.dart';
 import 'package:flutter/services.dart';
 import 'package:onnxruntime_v2/onnxruntime_v2.dart';
 import 'package:opus_dart/opus_dart.dart';
@@ -16,6 +17,7 @@ class SileroMobileBatchVad implements MobileBatchVad {
   SileroMobileBatchVad._(this._session, this._options);
 
   static Future<SileroMobileBatchVad> load() async {
+    requireCompatibleOnnx();
     final model = await rootBundle.load('assets/models/silero_vad.onnx');
     final options = OrtSessionOptions()
       ..setIntraOpNumThreads(1)

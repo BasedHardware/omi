@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-your-days-week.png",
+      "platform": "mobile-ios",
+      "description": "Your days, Week: today so far, two recapped days (counts from their recaps), Write Recap on a day without a recap, empty days, Ask About This Week (opens chat with 'Summarize this week' typed)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-your-days-month-range.png",
+      "platform": "mobile-ios",
+      "description": "Your days, Month: heat map from Light to Busy with Nov 20-22 selected; the range panel offers Summarize These Days, Ask About Them and See Conversations",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-day-page-conversations.png",
+      "platform": "mobile-ios",
+      "description": "Day page below the unchanged recap: Dream's one-line note with Review, then the day's conversations with Try Again on a failed one",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-home-phone-only-cards.png",
+      "platform": "mobile-ios",
+      "description": "Home phone-only rows on HomeRowShell (36pt tile, chevron, whole row tappable): old audio (swipes away), failed send and phone storage full (problems, no swipe, no X); Home shows one at a time",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-phone-only-sheet.png",
+      "platform": "mobile-ios",
+      "description": "Phone-only sheet: each recording has Save; a recording past 60 days says Too old to transcribe with Save and Delete; Transcribe Both skips it; Save All under Transcribe Both",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-activity-log.png",
+      "platform": "mobile-ios",
+      "description": "Settings > Activity log: each row leads with the change itself (old text struck through and dimmed, then the new text, one line; a batch adds +N more), its kind and time beneath beside Review and Undo; then a quiet Processing history A conversation whose summary failed (Hiring sync) is listed as Summary failed with Try Again.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-your-days-refreshing.png",
+      "platform": "mobile-ios",
+      "description": "Your days on a later visit: the cached week draws at once with a small spinner beside the dates while it refreshes in the background (never a blank list)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-home-before-summary-failed.png",
+      "platform": "mobile-ios",
+      "description": "Before (main): a failed summary on Home is a red Summary failed row with Try Again",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-home-summary-failed-plain.png",
+      "platform": "mobile-ios",
+      "description": "After: the same conversation (Weekly 1:1) is a plain Home row with its time and length; Try Again is in the Activity log",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-ios-gear-dot-needs-attention.png",
+      "platform": "mobile-ios",
+      "description": "Home Settings gear with an orange dot: a failed summary the Activity log has not shown yet",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-mobile-ios-settings-activity-log-dot.png",
+      "platform": "mobile-ios",
+      "description": "Settings: the Activity log row (beside Memories, Goals, People) carries the same orange dot",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "012-mobile-ios-gear-dot-update.png",
+      "platform": "mobile-ios",
+      "description": "Home Settings gear with the accent dot: a firmware or app update",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "013-mobile-ios-settings-firmware-row.png",
+      "platform": "mobile-ios",
+      "description": "Settings: Update Omi firmware leads Settings with the accent dot; firmware is no longer a Home prompt",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

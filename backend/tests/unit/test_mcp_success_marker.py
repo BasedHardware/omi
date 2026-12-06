@@ -180,7 +180,7 @@ def test_success_uses_clientinfo_and_never_infers_user_from_auth_or_user_agent(m
     auth = MCPAuthContext(uid='u', auth_type='oauth', scopes=['memories.read'])
     request = transport.McpRequestContext(auth, client_name='chatgpt', user_agent='ChatGPT')
     transport._handle_tool_call(auth, request, 1, {'name': 'get_memories', 'arguments': {}}, DEFAULT_PROTOCOL_VERSION)
-    success.assert_called_once_with(uid='u', tool_name='get_memories', client_name='unknown')
+    success.assert_called_once_with(uid='u', tool_name='get_memories', client_name='unknown', agent='unknown')
     success.reset_mock()
     transport._handle_tool_call(
         auth,
@@ -189,7 +189,7 @@ def test_success_uses_clientinfo_and_never_infers_user_from_auth_or_user_agent(m
         {'name': 'get_memories', 'arguments': {}, '_meta': {'io.modelcontextprotocol/clientInfo': {'name': 'codex'}}},
         DEFAULT_PROTOCOL_VERSION,
     )
-    success.assert_called_once_with(uid='u', tool_name='get_memories', client_name='codex')
+    success.assert_called_once_with(uid='u', tool_name='get_memories', client_name='codex', agent='unknown')
 
 
 def test_top_level_clientinfo_is_attributed_per_tool_message(monkeypatch):
@@ -208,7 +208,7 @@ def test_top_level_clientinfo_is_attributed_per_tool_message(monkeypatch):
             '_meta': {'io.modelcontextprotocol/clientInfo': {'name': 'codex'}},
         },
     )
-    success.assert_called_once_with(uid='u', tool_name='get_memories', client_name='codex')
+    success.assert_called_once_with(uid='u', tool_name='get_memories', client_name='codex', agent='unknown')
 
 
 def test_local_http_success_marker_includes_shared_defaults_and_ignores_failed_posts(monkeypatch):

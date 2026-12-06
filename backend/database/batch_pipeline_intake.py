@@ -57,6 +57,7 @@ def admit(
     namespace: str,
     intake: dict | None = None,
     require_artifacts: bool = False,
+    live_receipt_proof=None,
     policy: BatchUnitPolicy | None = None,
     enqueue: Callable[..., bool] | None = None,
     unit_enqueues: dict[str, Callable[..., bool]] | None = None,
@@ -87,6 +88,7 @@ def admit(
     ``fresh_unit_priority`` is that class for an upload whose oldest audio is past the fresh bar: only the
     new units whose own audio ended inside the bar are served with it.
     ``tail_capture_received_at`` carries the sync router's verified clock provenance.
+    ``live_receipt_proof`` fences cross-path PCM ownership and publishes job-dependent hints.
     """
     enqueue_item = enqueue or Scheduler.enqueue_in_transaction
     unit_enqueues = unit_enqueues or {}
@@ -122,6 +124,7 @@ def admit(
 
     def commit(tx) -> dict[str, Any]:
         created_units = 0
+        overlap_units = overlap_samples = 0
         if coalescing_group is not None:
             from database.batch_pipeline_coalescing import guard
 
@@ -237,6 +240,8 @@ def admit(
             and allowance_hold.intake_enabled()
             and intake_refusal.current(tx.get(allowance_hold.OWNERS, owner_key(binding.owner_id)), time.time())
         )
+        if live_receipt_proof is not None:
+            live_receipt_proof.commit(tx, record_row=row)
         parked = 0
         priority_assignments: Counter[tuple[str, str]] = Counter()
         created_tail_candidate = False
@@ -281,6 +286,10 @@ def admit(
                     stamp(marked, 'source_reuse_version')
                     tx.put('jobs', item.segment_id, marked)
             created_units += int(bool(created) and not item.shadow)
+            ranges = getattr(item, 'live_receipt_overlap_samples', ())
+            if created and ranges:
+                overlap_units += 1
+                overlap_samples += sum(end - start for start, end in zip(ranges[::2], ranges[1::2]))
             if created and sync_gpu and ring_unit:
                 rule = 'unit_end' if promoted or (by_end and not park_allowance) else 'lane_start'
                 # The class the ring serves (Scheduler.enqueue_in_transaction): an earlier service_priority
@@ -385,6 +394,7 @@ def admit(
             '_admitted_seconds': sum(i.duration_seconds for i in items),
             '_reused_seconds': sum(i.duration_seconds for i in items if i.segment_id in (source_aliases or {})),
             '_created_units': created_units,
+            '_overlap': (overlap_units, overlap_samples),
             '_priority_assignments': priority_assignments,
             '_created_tail_candidate': created_tail_candidate,
             '_allowance_parked': parked,
@@ -394,6 +404,14 @@ def admit(
     # even when an admission runs inside a post-intake scope.
     with batch_privacy_cert.intake_scope():
         outcome = store.run(commit)
+    overlap_units, overlap_samples = outcome.pop('_overlap', (0, 0))
+    if overlap_units:
+        logger.info(
+            'event=batch_ios_live_receipt_overlap outcome=admitted path=%s units=%d samples=%d',
+            'live' if binding.native_record else 'receipt',
+            overlap_units,
+            overlap_samples,
+        )
     created_units = int(outcome.pop('_created_units', 0) or 0)
     if created_units:
         upload_metrics.CREATED.labels(upload_metrics.bounded_class((intake or {}).get('upload_entitlement'))).inc(

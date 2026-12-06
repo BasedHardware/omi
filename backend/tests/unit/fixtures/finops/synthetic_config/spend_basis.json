@@ -1,0 +1,241 @@
+{
+  "adjustments": {
+    "prepaid_run_rate": {
+      "days": 30,
+      "vendors": {
+        "modulate": "stt_modulate_run_rate",
+        "openrouter": "openrouter_run_rate"
+      }
+    },
+    "saas_classes": {
+      "one_time": {
+        "exclude": true,
+        "charges": [
+          {
+            "ledger": "monthly",
+            "merchant": "Acme One-Time",
+            "note": "synthetic one-time charge fixture",
+            "posted": "2026-11-01",
+            "usd": 304.375
+          }
+        ]
+      },
+      "shares": {
+        "as_of": "2026-11-01",
+        "company_overhead": 0.4,
+        "engineering_tooling": 0.2,
+        "product_runtime": 0.25,
+        "unknown": 0.15
+      }
+    },
+    "stripe_fees": {
+      "mode": "subscription_measured"
+    }
+  },
+  "exclusions": [
+    {
+      "id": "vertex_pt_fee",
+      "note": "Synthetic fixture exclusion rule for Vertex PT reservation memo."
+    }
+  ],
+  "line_classes": {
+    "GCP fixed remainder": {
+      "class": "fixed"
+    },
+    "GCP usage SKUs": {
+      "class": "variable"
+    },
+    "Infra non-GCP (Cloudflare, Hetzner)": {
+      "class": "fixed"
+    },
+    "LLM Anthropic API": {
+      "class": "variable"
+    },
+    "LLM OpenAI": {
+      "class": "variable"
+    },
+    "LLM OpenRouter": {
+      "class": "variable"
+    },
+    "Other GCP: Vertex paygo (Gemini/embeddings)": {
+      "class": "variable"
+    },
+    "STT Modulate": {
+      "class": "variable"
+    },
+    "STT Soniox (live)": {
+      "class": "variable"
+    },
+    "pinecone": {
+      "class": "variable"
+    },
+    "stripe_fees": {
+      "class": "variable"
+    }
+  },
+  "lines": {
+    "gcp:*": {
+      "basis_class": "fixed",
+      "class_rule": "GCP fixed remainder",
+      "in_all_in": true,
+      "in_margin_basis": false
+    },
+    "gcp:*:usage": {
+      "basis_class": "variable",
+      "class_rule": "GCP usage SKUs",
+      "in_all_in": true,
+      "in_margin_basis": true
+    },
+    "gcp_dev": {
+      "basis_class": "memo",
+      "class_rule": null,
+      "in_all_in": false,
+      "in_margin_basis": false
+    },
+    "gcp_gemini_api": {
+      "basis_class": "variable",
+      "class_rule": "Other GCP: Vertex paygo (Gemini/embeddings)",
+      "in_all_in": true,
+      "in_margin_basis": true
+    },
+    "gcp_vertex_ai": {
+      "basis_class": "variable",
+      "class_rule": "Other GCP: Vertex paygo (Gemini/embeddings)",
+      "in_all_in": true,
+      "in_margin_basis": true
+    },
+    "gcp_vertex_provisioned_throughput": {
+      "basis_class": "memo",
+      "class_rule": null,
+      "in_all_in": false,
+      "in_margin_basis": false
+    },
+    "infra_non_gcp": {
+      "basis_class": "fixed",
+      "class_rule": "Infra non-GCP (Cloudflare, Hetzner)",
+      "in_all_in": true,
+      "in_margin_basis": false
+    },
+    "llm_anthropic_api": {
+      "basis_class": "variable",
+      "class_rule": "LLM Anthropic API",
+      "in_all_in": true,
+      "in_margin_basis": true
+    },
+    "llm_openai": {
+      "basis_class": "variable",
+      "class_rule": "LLM OpenAI",
+      "in_all_in": true,
+      "in_margin_basis": true
+    },
+    "openrouter_run_rate": {
+      "basis_class": "variable",
+      "class_rule": "LLM OpenRouter",
+      "in_all_in": true,
+      "in_margin_basis": true
+    },
+    "pinecone": {
+      "basis_class": "variable",
+      "class_rule": "pinecone",
+      "in_all_in": true,
+      "in_margin_basis": true
+    },
+    "replicate": {
+      "basis_class": "memo",
+      "class_rule": null,
+      "in_all_in": false,
+      "in_margin_basis": false
+    },
+    "saas_anthropic_seats": {
+      "basis_class": "memo",
+      "class_rule": null,
+      "in_all_in": false,
+      "in_margin_basis": false
+    },
+    "saas_coding_plans": {
+      "basis_class": "memo",
+      "class_rule": null,
+      "in_all_in": false,
+      "in_margin_basis": false
+    },
+    "saas_company_overhead": {
+      "basis_class": "memo",
+      "class_rule": null,
+      "in_all_in": false,
+      "in_margin_basis": false
+    },
+    "saas_engineering_tooling": {
+      "basis_class": "fixed",
+      "class_rule": null,
+      "in_all_in": true,
+      "in_margin_basis": false
+    },
+    "saas_one_time": {
+      "basis_class": "memo",
+      "class_rule": null,
+      "in_all_in": false,
+      "in_margin_basis": false
+    },
+    "saas_posthog": {
+      "basis_class": "fixed",
+      "class_rule": null,
+      "in_all_in": true,
+      "in_margin_basis": false
+    },
+    "saas_product_runtime": {
+      "basis_class": "fixed",
+      "class_rule": null,
+      "in_all_in": true,
+      "in_margin_basis": false
+    },
+    "saas_unknown": {
+      "basis_class": "fixed",
+      "class_rule": null,
+      "in_all_in": true,
+      "in_margin_basis": false
+    },
+    "stripe_fees_other": {
+      "basis_class": "memo",
+      "class_rule": null,
+      "in_all_in": false,
+      "in_margin_basis": false
+    },
+    "stripe_fees_subscription": {
+      "basis_class": "variable",
+      "class_rule": "stripe_fees",
+      "in_all_in": true,
+      "in_margin_basis": true
+    },
+    "stt_deepgram": {
+      "basis_class": "variable",
+      "class_rule": "STT Soniox (live)",
+      "in_all_in": true,
+      "in_margin_basis": true
+    },
+    "stt_modulate_modelled": {
+      "basis_class": "crosscheck",
+      "class_rule": null,
+      "in_all_in": false,
+      "in_margin_basis": false
+    },
+    "stt_modulate_run_rate": {
+      "basis_class": "variable",
+      "class_rule": "STT Modulate",
+      "in_all_in": true,
+      "in_margin_basis": true
+    },
+    "stt_soniox": {
+      "basis_class": "variable",
+      "class_rule": "STT Soniox (live)",
+      "in_all_in": true,
+      "in_margin_basis": true
+    },
+    "xai": {
+      "basis_class": "memo",
+      "class_rule": null,
+      "in_all_in": false,
+      "in_margin_basis": false
+    }
+  },
+  "version": "2026-11-28.1"
+}

@@ -19,6 +19,21 @@ and the [behavior contract](../contracts/batch.md).
 | `Meter` | K12 wires serving instrumentation, R6 supplies replay counting, and K14 wires shadow counters. |
 | Executable wiring, erase replay, transfer | K12 wires the serving kernel, K14 wires the isolated shadow kernel, K15 restores the erase journal, K16 adds external-cohort transfer and write-back. |
 
+## Projection follow-up and quarantine holds
+
+Apply these constraints when porting projection follow-up from Python (#27410).
+
+1. Make follow-up due only when a dependency changes: a sibling result lands,
+   quarantine recovery settles, or a hold is released. Use durable event-driven
+   scheduling in place of a periodic discovery scan.
+2. Park quarantine-held uploads in Postgres coordination state. Resume or settle
+   them when recovery or expiry changes the hold. Skip attempts while it is parked.
+3. Write hints and state only when the stored value would change. Count the writes
+   in the per-unit budget. Compare Go against the post-SCA-6905 Python baseline
+   in the SCA-3177 replay oracle.
+4. Check sibling readiness with a plain read before opening a transaction or
+   obtaining a privacy proof. Re-verify readiness inside the completion transaction.
+
 ## Python planner spike
 
 **First-owner decision:** `shadow_projection.plan` is insufficient for serving
