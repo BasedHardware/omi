@@ -97,9 +97,8 @@ STAGED_ROLLOUT_FRACTION = 0.01
 STAGED_ROLLOUT_LADDER = (0.01, 0.10, 0.50, 1.0)
 # Add a code or raise its cap only in a reviewed PR citing David's explicit
 # Multica authorization for that exact code and fraction.
-# 1698 (1.0.605) -> 1.0: David, 2026-12-05 (SCA-6956 RULING comment); every hop
-# still needs the health gate, Play Vitals >= 20 users and the observation window.
-ANDROID_ROLLOUT_CEILINGS = {1698: Decimal("1")}
+# SCA-6424 authorizes Android 1.0.605 (1698) at 1% pending separate approval.
+ANDROID_ROLLOUT_CEILINGS = {1698: Decimal("0.01")}
 # Apple's phased release starts at 1% and reaches 100% only on day 7, and its
 # schedule is not customizable. The train therefore releases to everyone once
 # the live rollout has been observable for this many hours: PATCH
@@ -901,6 +900,28 @@ def ios_beta_group_sampling_builds(rest_call, group_id: str) -> list[str]:
     )
 
 
+# External beta states in which a new Beta App Review submission is redundant:
+# Apple answers 422 (e.g. INVALID_QC_STATE) because the build is already
+# approved, in review or installable (later builds of an approved version are
+# often auto-approved).
+_BETA_REVIEW_SETTLED_STATES = frozenset({"WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW"}) | frozenset(testflight.APPROVED)
+
+
+def _beta_review_already_settled(rest_call, status: int, build_id: str) -> str | None:
+    """On a 422, return the build's settled external beta state, else None."""
+    if status != 422:
+        return None
+    detail_status, payload = rest_call(
+        "GET", f"/v1/builds/{urllib.parse.quote(build_id, safe='')}/buildBetaDetail"
+    )
+    if detail_status != 200 or not isinstance(payload, dict):
+        return None
+    detail = payload.get("data")
+    attrs = detail.get("attributes") if isinstance(detail, dict) else None
+    state = attrs.get("externalBuildState") if isinstance(attrs, dict) else None
+    return state if state in _BETA_REVIEW_SETTLED_STATES else None
+
+
 def _another_beta_build_in_review(status: int, payload: object) -> bool:
     """Apple allows one Beta App Review at a time per app; this is a wait, not a fault."""
     if status != 422 or not isinstance(payload, dict):
@@ -986,7 +1007,10 @@ def promote_ios_beta(
                     f"ios-beta=waiting-review {candidate.version} ({candidate.build_number}) -> {target_group} "
                     "(another build is in Beta App Review)"
                 )
-            if rev_status not in (200, 201, 409):
+            settled = _beta_review_already_settled(rest_call, rev_status, candidate.build_id)
+            if settled:
+                log(f"iOS beta {candidate.build_number}: Beta App Review already settled ({settled})")
+            elif rev_status not in (200, 201, 409):
                 raise TrainError(
                     f"App Store Connect betaAppReviewSubmissions failed for already-assigned build "
                     f"{candidate.build_number}: HTTP {rev_status} {rev_payload}"
@@ -1043,7 +1067,11 @@ def promote_ios_beta(
             f"ios-beta=waiting-review {candidate.version} ({candidate.build_number}) -> {target_group} "
             "(assigned; another build is in Beta App Review)"
         )
-    if rev_status not in (200, 201, 409):
+    settled = _beta_review_already_settled(rest_call, rev_status, candidate.build_id)
+    if settled:
+        log(f"iOS beta {candidate.build_number}: Beta App Review already settled ({settled})")
+        rev_status = 409
+    elif rev_status not in (200, 201, 409):
         raise TrainError(
             f"App Store Connect betaAppReviewSubmissions failed for build {candidate.build_number}: HTTP {rev_status} {rev_payload}"
         )

@@ -133,6 +133,7 @@ def test_account_wipe_enumerates_custody_and_choice_subcollections_even_without_
     user = Mock()
     user.get.return_value.exists = root_exists
     user.collections.return_value = subcollections
+    user.collection.return_value.list_documents.side_effect = lambda: iter(())
     client = Mock()
     client.collection.return_value.document.return_value = user
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)

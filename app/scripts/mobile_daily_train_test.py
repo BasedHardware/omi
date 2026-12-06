@@ -2456,6 +2456,8 @@ class CaptureHealthWiringTests(unittest.TestCase):
                 return 409, {}
             if method == "POST" and path == "/v1/betaGroups/grp-discord/relationships/builds":
                 return 204, {}
+            if method == "GET" and path == "/v1/builds/build-1703/buildBetaDetail":
+                return 200, {"data": {"attributes": {"externalBuildState": "READY_FOR_BETA_SUBMISSION"}}}
             if method == "POST" and path == "/v1/betaAppReviewSubmissions":
                 return 422, busy
             raise AssertionError(f"unexpected REST call {method} {path}")
@@ -2481,6 +2483,50 @@ class CaptureHealthWiringTests(unittest.TestCase):
             ), patch.object(train, "_sync_canary_builds", return_value=True):
                 with self.assertRaisesRegex(train.TrainError, "HTTP 422"):
                     train.promote_ios_beta(dry_run=False, asc=Mock(side_effect=fake_asc), rest_call=fake_rest)
+
+    def test_submission_422_for_an_already_installable_build_is_success(self):
+        def fake_asc(*args):
+            if args[:2] == ("apps", "app-store-versions"):
+                return [version("live-605", "1.0.605", "READY_FOR_SALE")]
+            if args[:2] == ("apps", "pre-release-versions"):
+                return [{"attributes": {"platform": "IOS", "version": "1.0.606"}}]
+            return [{"id": "build-1710", "attributes": {"version": "1710", "processingState": "VALID", "expired": False}}]
+
+        state = {"value": "IN_BETA_TESTING"}
+
+        def fake_rest(method, path, body=None):
+            if method == "GET" and path.startswith("/v1/betaGroups?filter%5Bapp%5D="):
+                return 200, {"data": [{"id": "grp-discord", "attributes": {"name": "Everyone", "isInternalGroup": False}}]}
+            if method == "GET" and path.startswith("/v1/betaGroups/grp-discord/builds?"):
+                return 200, {"data": []}
+            if method == "GET" and path == "/v1/builds/build-1710/buildBetaDetail":
+                return 200, {"data": {"attributes": {"externalBuildState": state["value"]}}}
+            if method == "POST" and path == "/v1/betaBuildLocalizations":
+                return 409, {}
+            if method == "POST" and path == "/v1/betaGroups/grp-discord/relationships/builds":
+                return 204, {}
+            if method == "POST" and path == "/v1/betaAppReviewSubmissions":
+                return 422, {"errors": [{"status": "422", "code": "ENTITY_UNPROCESSABLE.INVALID_QC_STATE"}]}
+            raise AssertionError(f"unexpected REST call {method} {path}")
+
+        def run(already):
+            with patch.dict(os.environ, CREDENTIALS), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
+                train, "ios_phased_release", return_value=None
+            ), patch.object(train, "observe_ios_beta", return_value=(already, True, "installable")), patch.object(
+                train, "_sync_canary_builds", return_value=True
+            ):
+                return train.promote_ios_beta(dry_run=False, asc=Mock(side_effect=fake_asc), rest_call=fake_rest)
+
+        for settled in ("WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW", "BETA_APPROVED", "READY_FOR_BETA_TESTING", "IN_BETA_TESTING"):
+            with self.subTest(settled=settled):
+                state["value"] = settled
+                self.assertEqual(run(False), "ios-beta=promoted 1.0.606 (1710) -> Everyone (already in/past Beta App Review)")
+                self.assertEqual(run(True), "ios-beta=already-assigned 1.0.606 (1710) -> Everyone")
+        # A 422 for a build that is not in a settled beta state still fails.
+        state["value"] = "READY_FOR_BETA_SUBMISSION"
+        for already in (False, True):
+            with self.subTest(unsettled_already=already), self.assertRaisesRegex(train.TrainError, "HTTP 422"):
+                run(already)
 
     def test_promote_ios_beta_skips_live_build_and_prunes_canary_list(self):
         def fake_asc(*args):
@@ -2815,7 +2861,6 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.assertIn("unverified review state", self.run_train())
         self.client.edits().tracks().update.assert_not_called()
 
-    @patch.dict(train.ANDROID_ROLLOUT_CEILINGS, {1698: Decimal("0.01")}, clear=True)
     def test_ceiling_blocks_eligible_hop_and_pending_stamp_on_both_entry_points(self):
         for advance_only in (False, True):
             for marker in (train.ANDROID_AUTO_ROLLOUT, train.ANDROID_AUTO_REVIEW):
@@ -2835,12 +2880,6 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
                     self.assertIn("Android rollout hold: code 1698 at 1.00%", output.getvalue())
         self.client.edits().tracks().update.assert_not_called()
         self.client.edits().commit.assert_not_called()
-
-    def test_authorized_1698_ceiling_allows_the_full_health_gated_ladder(self):
-        self.assertEqual(train.ANDROID_ROLLOUT_CEILINGS[1698], Decimal("1"))
-        for current, nxt in ((0.01, 0.10), (0.10, 0.50), (0.50, 1.0)):
-            self.assertIsNone(train._android_ceiling_hold("1698", current, nxt))
-        self.assertEqual(train._android_ceiling_hold("1699", 0.01, 0.10), "missing ceiling")
 
     def test_newer_code_missing_or_invalid_ceiling_holds_on_both_entry_points(self):
         name = STALE_RECEIPT_NAME.replace("1.0.554", "1.0.553") + train.ANDROID_AUTO_REVIEW

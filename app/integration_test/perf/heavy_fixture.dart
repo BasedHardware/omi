@@ -115,6 +115,7 @@ Future<void> seedHeavyPreferences() async {
     'showDiscardedMemories': false,
     'devLogsToFileEnabled': false,
     'cachedConversations': [for (final conversation in conversations) jsonEncode(conversation.toJson())],
+    'cachedConversationsOwner': heavyFixtureUid,
     'cachedPeople': [
       for (var i = 0; i < 40; i++)
         jsonEncode(

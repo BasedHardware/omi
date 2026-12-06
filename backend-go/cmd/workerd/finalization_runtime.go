@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
+	"net/http"
 	"sync"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"google.golang.org/api/idtoken"
 	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
+	htransport "google.golang.org/api/transport/http"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/finalizationdocs"
@@ -116,12 +119,46 @@ func (m *finalizationRuntime) registerQuietRecovery(enabled, hasArchive bool, cl
 	return nil
 }
 
+func objectLakeTransport() *http.Transport {
+	return &http.Transport{
+		Proxy:                 nil,
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConnsPerHost:   4,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 15 * time.Second,
+		ExpectContinueTimeout: time.Second,
+	}
+}
+
+// objectLakeHTTPClient bounds TCP/TLS/header/request timeouts while preserving
+// Google ADC OAuth authentication via transport/http.NewTransport.
+func objectLakeHTTPClient(ctx context.Context, opts ...option.ClientOption) (*http.Client, error) {
+	transport, err := htransport.NewTransport(ctx, objectLakeTransport(), opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Client{
+		Timeout:   30 * time.Second,
+		Transport: transport,
+	}, nil
+}
+
 func openTranscriptReader(ctx context.Context, cfg config, docs *docstore.Store) (conversations.TranscriptReader, error) {
-	storage, err := gcs.NewService(ctx, option.WithScopes(gcs.DevstorageReadOnlyScope))
+	storageClient, err := objectLakeHTTPClient(ctx, option.WithScopes(gcs.DevstorageReadOnlyScope))
 	if err != nil {
 		return nil, errors.New("could not open object-lake storage reader")
 	}
-	kms, err := cloudkms.NewService(ctx)
+	storage, err := gcs.NewService(ctx, option.WithHTTPClient(storageClient))
+	if err != nil {
+		return nil, errors.New("could not open object-lake storage reader")
+	}
+	kmsClient, err := objectLakeHTTPClient(ctx, option.WithScopes(cloudkms.CloudPlatformScope, cloudkms.CloudkmsScope))
+	if err != nil {
+		return nil, errors.New("could not open object-lake KMS reader")
+	}
+	kms, err := cloudkms.NewService(ctx, option.WithHTTPClient(kmsClient))
 	if err != nil {
 		return nil, errors.New("could not open object-lake KMS reader")
 	}
@@ -130,7 +167,11 @@ func openTranscriptReader(ctx context.Context, cfg config, docs *docstore.Store)
 
 func (m *finalizationRuntime) bindMaintenanceAdapters(ctx, startup context.Context, cfg config, store *finalizationdocs.Store) error {
 	if cfg.privateArchive != "" {
-		client, err := gcs.NewService(startup, option.WithScopes(gcs.DevstorageReadOnlyScope))
+		archiveClient, err := objectLakeHTTPClient(startup, option.WithScopes(gcs.DevstorageReadOnlyScope))
+		if err != nil {
+			return errors.New("could not open recording archive inventory")
+		}
+		client, err := gcs.NewService(startup, option.WithHTTPClient(archiveClient))
 		if err != nil {
 			return errors.New("could not open recording archive inventory")
 		}
@@ -223,11 +264,22 @@ func runMaintenance(ctx context.Context, interval time.Duration, tick func()) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		tick()
+		// A panic here used to kill the process with leases still held, so
+		// serve never reached Drain. One bad tick must not skip that cleanup.
+		runMaintenanceTick(tick)
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		}
 	}
+}
+
+func runMaintenanceTick(tick func()) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			slog.Error("maintenance tick panicked", "panic", recovered)
+		}
+	}()
+	tick()
 }

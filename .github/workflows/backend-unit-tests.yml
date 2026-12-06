@@ -68,6 +68,8 @@ on:
   # check. The ci-tier job decides from the push paths above whether the suite applies; when it does not, the
   # shards are skipped and the gate reports success (.github/actions/ci-tier/backend_unit_scope.py).
   pull_request:
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
@@ -83,10 +85,11 @@ concurrency:
   # group with cancel-in-progress false: the running suite finishes and only
   # the newest pending main SHA runs next, so a burst of merges no longer
   # queues a full superseded suite for every intermediate SHA. Manual
-  # dispatches keep per-run groups and an independent result: sharing the
-  # push group would let a dispatch evict the newest pending push run, and a
-  # cancelled push check fails scripts/pre_push_ci_verified.py for that SHA.
-  group: backend-unit-tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  # dispatches and merge groups keep independent groups: a group is keyed by
+  # its exact head SHA and can neither cancel another group nor a main push.
+  # Sharing the push group would let a dispatch evict the newest pending push
+  # run, and a cancelled push check fails scripts/pre_push_ci_verified.py.
+  group: backend-unit-tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'merge_group' && format('merge-group-{0}', github.event.merge_group.head_sha)) || (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -100,10 +103,11 @@ jobs:
     name: Resolve CI Tier
     runs-on: ubuntu-latest
     outputs:
-      full_ci: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.resolve.outputs.full_ci) }}
+      full_ci: ${{ inputs.nightly_main_sha != '' && 'true' || (github.event_name == 'merge_group' && steps.unit-plan.outputs.group_full_ci) || steps.resolve.outputs.full_ci }}
       applies: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.scope.outputs.applies || 'true') }}
       unit_mode: ${{ steps.unit-shards.outputs.mode }}
       unit_main_base: ${{ steps.unit-plan.outputs.main_base }}
+      unit_group_base: ${{ steps.unit-plan.outputs.group_base }}
       unit_rotation: ${{ steps.unit-plan.outputs.rotation }}
       unit_shards: ${{ steps.unit-shards.outputs.shards }}
       unit_shard_count: ${{ steps.unit-shards.outputs.shard_count }}
@@ -122,6 +126,27 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version-file: backend/.python-version
+      - id: merge-group-diff
+        if: github.event_name == 'merge_group'
+        name: Read merge-group changed paths
+        timeout-minutes: 3
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$MERGE_GROUP_BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$MERGE_GROUP_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::merge-group base/head must be full commit SHAs"
+            exit 1
+          fi
+          if [[ "$(git rev-parse HEAD)" != "$MERGE_GROUP_HEAD_SHA" ]]; then
+            echo "::error::checkout does not match the merge-group head SHA"
+            exit 1
+          fi
+          git fetch --depth=1 --filter=blob:none --no-tags origin "$MERGE_GROUP_BASE_SHA"
+          changed_files="$RUNNER_TEMP/backend-unit-merge-group-files.nul"
+          scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA" > "$changed_files"
+          printf 'changed_files_file=%s\n' "$changed_files" >> "$GITHUB_OUTPUT"
       - id: resolve
         uses: ./.github/actions/ci-tier
       # Missing or failed scope output means the suite applies (see the job output above).
@@ -131,13 +156,16 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          CHANGED_FILES_FILE: ${{ steps.merge-group-diff.outputs.changed_files_file }}
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/actions/ci-tier/backend_unit_scope.py --workflow .github/workflows/backend-unit-tests.yml
       # One plan per run so every shard consumes the same changed-path list.
       # Main pushes select from the diff since the last green main run plus
-      # a rotating 1/8 slice of the suite instead of --all every push; the
-      # nightly (workflow_call) and the ci:full label still run everything.
+      # a rotating 1/8 slice of the suite instead of --all every push. Backend
+      # merge groups run all shards. The queue lookup resolves guardrails,
+      # including ci:full on any PR in the exact group.
       - id: unit-plan
+        if: github.event_name != 'merge_group' || steps.scope.outputs.applies != 'false'
         name: Plan backend unit selection
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -145,17 +173,25 @@ jobs:
           NIGHTLY_MAIN_SHA: ${{ inputs.nightly_main_sha }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
           MAIN_SELECTION: ${{ vars.BACKEND_UNIT_MAIN_SELECTION }}
           GH_TOKEN: ${{ github.token }}
         run: bash .github/actions/ci-tier/plan_backend_unit_selection.sh
       - id: unit-shards
+        if: github.event_name != 'merge_group' || steps.scope.outputs.applies != 'false'
         name: Resolve changed files and backend unit shard count
         env:
           APPLIES: ${{ steps.scope.outputs.applies || 'true' }}
-          FULL_CI: ${{ steps.resolve.outputs.full_ci }}
+          # The group planner selects all tests independently of the
+          # full_ci tier that controls guardrails.
+          FULL_CI: ${{ github.event_name == 'merge_group' && 'false' || steps.resolve.outputs.full_ci }}
           BASE_REF: ${{ github.base_ref }}
           UNIT_MODE: ${{ steps.unit-plan.outputs.mode }}
           UNIT_MAIN_BASE: ${{ steps.unit-plan.outputs.main_base }}
+          UNIT_GROUP_BASE: ${{ steps.unit-plan.outputs.group_base }}
+          UNIT_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
           UNIT_ROTATION: ${{ steps.unit-plan.outputs.rotation }}
           BACKEND_UNIT_GRAPH_SELECTION: ${{ vars.BACKEND_UNIT_GRAPH_SELECTION }}
           BACKEND_UNIT_STEP_BUDGET_SECONDS: "900"
@@ -391,15 +427,16 @@ jobs:
           BACKEND_UNIT_GRAPH_SELECTION: ${{ vars.BACKEND_UNIT_GRAPH_SELECTION }}
           UNIT_MODE: ${{ needs.ci-tier.outputs.unit_mode }}
           UNIT_MAIN_BASE: ${{ needs.ci-tier.outputs.unit_main_base }}
+          UNIT_GROUP_BASE: ${{ needs.ci-tier.outputs.unit_group_base }}
           UNIT_ROTATION: ${{ needs.ci-tier.outputs.unit_rotation }}
           UNIT_CHANGED_FILES: ${{ runner.temp }}/backend-unit-selection/changed-files.txt
           UNIT_SHARD_COUNT: ${{ needs.ci-tier.outputs.unit_shard_count }}
           UNIT_SHARD: ${{ matrix.shard }}
         run: |
           step_started=$SECONDS
-          if [[ "$UNIT_MODE" == "pr" && "${{ github.event_name }}" == "pull_request" ]]; then
+          if [[ "$UNIT_MODE" == "pr" && "${{ github.event_name }}" == "pull_request" ]] || [[ "$UNIT_MODE" == "merge_group" && "${{ github.event_name }}" == "merge_group" ]]; then
             bash scripts/run-unit-ci.sh --changed-files "$UNIT_CHANGED_FILES" --shard "$UNIT_SHARD_COUNT/$UNIT_SHARD"
-          elif [[ "$UNIT_MODE" == "main" ]]; then
+          elif [[ "$UNIT_MODE" == "main" ]] && git merge-base --is-ancestor "$UNIT_MAIN_BASE" HEAD; then
             # Everything merged since the last green main run, so a replaced
             # pending run or a red run cannot drop a commit from main coverage.
             echo "main selection since $UNIT_MAIN_BASE ($(wc -l < "$UNIT_CHANGED_FILES") changed paths), rotation $UNIT_ROTATION"
@@ -479,6 +516,7 @@ jobs:
           TIER_RESULT: ${{ needs.ci-tier.result }}
           FULL_CI: ${{ needs.ci-tier.outputs.full_ci }}
           APPLIES: ${{ needs.ci-tier.outputs.applies }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           failed=0
           # Out of scope is decided only by the ci-tier job, and only as the literal 'false'. Then nothing may
@@ -488,8 +526,10 @@ jobs:
               echo "FAIL: suite marked out of scope but shards were '$SHARD_RESULT' and guardrails '$GUARDRAILS_RESULT'" >&2
               exit 1
             fi
-            echo "Backend unit suite does not apply to this pull request: no changed path is covered." >> "$GITHUB_STEP_SUMMARY"
-            echo "Backend unit suite does not apply to this pull request; reporting success."
+            subject='pull request'
+            if [ "$EVENT_NAME" = "merge_group" ]; then subject='merge group'; fi
+            echo "Backend unit suite does not apply to this $subject: no changed path is covered." >> "$GITHUB_STEP_SUMMARY"
+            echo "Backend unit suite does not apply to this $subject; reporting success."
             exit 0
           fi
           if [ "$TIER_RESULT" != "success" ]; then
@@ -503,7 +543,8 @@ jobs:
           guardrails_required=success
           if [ "$FULL_CI" != true ]; then
             guardrails_required=skipped
-            notice='fork PR — a maintainer adds label ci:full, then Re-run all jobs'
+            notice='guardrails run for internal PRs and ci:full queue entries'
+            if [ "$EVENT_NAME" = "pull_request" ]; then notice='fork PR — a maintainer adds label ci:full, then Re-run all jobs'; fi
             echo "::notice title=Heavy CI deferred::$notice"
             echo "Heavy CI deferred: $notice" >> "$GITHUB_STEP_SUMMARY"
           fi
