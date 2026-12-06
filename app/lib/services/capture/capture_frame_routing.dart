@@ -85,6 +85,7 @@ extension _CaptureFrameRouting on CaptureController {
       }
     }
 
+    if (_lockedPark.parked && frames.isNotEmpty) _checkParkedCustody(walAccepted);
     if (microphone && !walAccepted) throw StateError('Microphone audio could not be journaled');
 
     // Send WS. A local-preview socket may hold the frame until its verdict.

@@ -76,6 +76,7 @@ import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/services/capture/home_row_telemetry.dart';
 import 'package:omi/services/capture/live_finalize_gate.dart';
+import 'package:omi/services/capture/locked_uplink_park.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/services/capture/speaker_suggestions.dart';
 import 'package:omi/services/experiments/client_refactor_flags.dart';
@@ -425,6 +426,9 @@ class CaptureController extends ChangeNotifier
 
   Timer? _keepAliveTimer;
   final _liveRecovery = _LiveRecoveryState();
+  late final _lockedPark = _newLockedUplinkPark();
+  @visibleForTesting
+  LockedUplinkPark get lockedUplinkParkForTesting => _lockedPark;
 
   static const Duration _rejectedTokenRefreshInterval = Duration(seconds: 30);
   DateTime? _lastRejectedTokenRefreshAt;
@@ -786,6 +790,7 @@ class CaptureController extends ChangeNotifier
       onAppResumed();
       return;
     }
+    if (state == AppLifecycleState.paused) _lockedPark.appPaused();
     if (!_appSuspended) {
       _appSuspended = true;
       _syncCalendarGapTimer();
@@ -795,6 +800,7 @@ class CaptureController extends ChangeNotifier
   void onAppResumed() {
     if (_captureControllerDisposed) return;
     _appSuspended = false;
+    _lockedPark.appResumed();
     _syncCalendarGapTimer();
     unawaited(_resumeSilenceLogged());
     _recoverCaptureOnResume();
@@ -923,7 +929,8 @@ class CaptureController extends ChangeNotifier
   int _systemSurfaceConversationRevision = 0;
   int get systemSurfaceConversationRevision => _systemSurfaceConversationRevision;
   // Committed coordinator ownership, as the live page reads it.
-  bool get systemSurfaceBatchCapture => _capture.readModel.pendantBatchSession;
+  // A parked uplink (locked_uplink_park) is recording into the safety copy, not reconnecting.
+  bool get systemSurfaceBatchCapture => _capture.readModel.pendantBatchSession || _lockedPark.parked;
 
   /// A Live Activity button: one more caller of the live page's controls, so the
   /// coordinator decides what pause, resume and finish do for the source that
@@ -939,6 +946,7 @@ class CaptureController extends ChangeNotifier
         _systemSurfaceConversationRevision != conversationRevision) {
       throw StateError('Recording changed');
     }
+    _lockedPark.unpark('system_surface_$action');
     final target = SystemSurfaceTarget(recordingId: recordingId, conversationRevision: conversationRevision);
     // A reconnect is a device action, not a capture transition, so it does not
     // ride the coordinator's event fence; it re-establishes the link the
@@ -1101,6 +1109,7 @@ class CaptureController extends ChangeNotifier
   /// Background gap accounting is per packet (sub-second gaps count). Foreground
   /// packets only clear that clock, so one sample per foreground stretch is enough.
   void _sampleBackgroundSocketHealth(TranscriptSegmentSocketService? socket, String id) {
+    if (_lockedPark.parked) return; // An intentionally parked uplink is not an outage.
     final background = _socketHealthBackground;
     if (!background && _socketHealthSawForeground && _socketHealthSampledId == id) return;
     final payload = _backgroundSocketHealth.frame(
@@ -1658,6 +1667,7 @@ class CaptureController extends ChangeNotifier
   }
 
   Future<Object?> _setBatchModeBody({required bool enabled}) async {
+    _lockedPark.unpark('batch_mode_changed');
     if (_preferences.batchModeEnabled == enabled) return true;
     // With batch on the realtime socket is suppressed for every device type, so a
     // device without a batch capture path would record nothing at all.
@@ -1793,6 +1803,7 @@ class CaptureController extends ChangeNotifier
     bool force = false,
     String? source,
   }) async {
+    if (_lockedPark.holdsUplink()) return; // locked_uplink_park: the uplink stays parked.
     if (_fenceUplinkForSync() || (isPaused && _capture.stagedReadModel.pendantOwns)) return;
     // Resolve the defaults here so two callers that spell the same
     // configuration differently (null vs the value it defaults to) share a key.
@@ -2320,6 +2331,7 @@ class CaptureController extends ChangeNotifier
   /// the tap (end checkpoint).
   void _handleButtonEvent(String deviceId, int buttonState, {int? pendantEndPacket}) {
     unawaited(DebugLogManager.logEvent('pendant_button_event', {'state': buttonState}));
+    _lockedPark.unpark('button');
     // Only an admitted capture transition may move the question UI. Raw
     // presses can be ignored (auto-submit grace / a reply already pending).
     final tutorial = deviceOnboardingProvider;
@@ -4248,6 +4260,7 @@ class CaptureController extends ChangeNotifier
     // finish that came through the coordinator brings its own, from before it queued). It goes with the
     // request for measurement only (X-Omi-End-Tapped-At); nothing on this phone reads it.
     final endTappedAt = tappedAt ?? DateTime.now();
+    if (_lockedPark.beforeEnd() case final parkedTail?) await parkedTail; // Parked audio uploads first.
     // Reliability experiment end_checkpoint: the End is a barrier in the audio. Wait (bounded) until
     // its closing pendant packet has left this phone, then name the End and its lane so the server
     // finalizes only once that audio is transcribed. It also stamps the End time below.

@@ -228,7 +228,83 @@ extension _CaptureUplinkPolicy on CaptureController {
   }
 
   bool get _shouldReconnectTranscriptionSocket {
+    if (_lockedPark.parked) return false; // locked_uplink_park: no keepalive or recovery reconnects.
     final activeDeviceCapture = _recordingDevice != null && recordingState == RecordingState.deviceRecord && !isPaused;
     return _microphone != null || activeDeviceCapture || recordingState == RecordingState.systemAudioRecord;
+  }
+
+  // ---- locked_uplink_park (locked_uplink_park.dart) ---------------------------------------------------
+
+  LockedUplinkPark _newLockedUplinkPark() => LockedUplinkPark(
+        scheduling: _scheduling,
+        now: _now,
+        inputs: _lockedUplinkParkInputs,
+        onPark: _parkLockedUplink,
+        onUnpark: _unparkLockedUplink,
+        sealAndFlush: () async => await _wal.getSyncs().phone.finalizeCurrentSession(),
+        wake: () => RecordingTransferCoordinator.instance.wake(WakeTrigger.mobileBatchReady),
+      );
+
+  LockedUplinkParkInputs _lockedUplinkParkInputs() {
+    final experiment = ReliabilityExperiments.enabled(LockedUplinkPark.experiment);
+    LocalWalSyncImpl? phone;
+    if (experiment) {
+      try {
+        final sync = _wal.getSyncs().phone;
+        if (sync is LocalWalSyncImpl) phone = sync;
+      } catch (_) {}
+    }
+    return LockedUplinkParkInputs(
+      experimentEnabled: experiment,
+      transcriptVisible: ListenClientState.instance.value.transcriptVisible,
+      pendantLive: _committedUplinkAdmitted && recordingState == RecordingState.deviceRecord,
+      omiDevice: _recordingDevice?.type == DeviceType.omi,
+      opusCodec: _localPreview.pendantCodec.isOpusSupported(),
+      walSupported: _isWalSupported,
+      lastFrameAccepted: phone?.lastFrameAccepted ?? false,
+      retentionRisk: phone?.retentionRisk != null,
+      storageBackpressure: phone?.pendantStorageBackpressureActive ?? false,
+      voiceCommand: _voiceCommandSession != null,
+      onboarding: deviceOnboardingProvider?.isOnboardingActive == true,
+      customStt: _preferences.useCustomStt || _socket?.customSttMode == true,
+      callActive: _capture.stagedReadModel.callActive || _omiCallActive,
+      batchMode: _preferences.batchModeEnabled,
+      keepAudioLocal: OnDeviceTranscriptionController.instance.shouldKeepAudioLocal,
+      endPending: _pendingEnd != null,
+    );
+  }
+
+  /// Closes the live socket as an intentional stop (its late close event is fenced by the socket
+  /// generation, so no outage or recovery follows) and stops every reconnect. INV-CAP-1: the BLE
+  /// stream, [_bleBytesStream] and [_isWalSupported] are left alone; frames keep reaching the WAL.
+  void _parkLockedUplink() {
+    _liveRecovery.kickTimer?.cancel();
+    _liveRecovery.kickTimer = null;
+    _keepAliveTimer?.cancel();
+    _keepAliveTimer = null;
+    final handle = _wedgeSession?.handle;
+    if (handle != null && handle >= 0) _wedgeMonitor.setTranscriptExpected(handle, false);
+    unawaited(_abandonTranscriptionSocket(reason: LockedUplinkPark.experiment));
+    _publishCaptureChange();
+  }
+
+  void _unparkLockedUplink(String reason) {
+    if (_captureControllerDisposed) return;
+    _publishCaptureChange();
+    _startKeepAliveServices();
+    _kickLiveRecovery('locked_uplink_unpark');
+  }
+
+  /// While parked the uplink returns the moment the safety copy stops keeping every frame.
+  void _checkParkedCustody(bool walAccepted) {
+    final phone = _wal.getSyncs().phone;
+    final reason = !walAccepted || phone is! LocalWalSyncImpl
+        ? 'wal_refused'
+        : phone.retentionRisk != null
+            ? 'retention_risk'
+            : phone.pendantStorageBackpressureActive
+                ? 'storage_backpressure'
+                : null;
+    if (reason != null) _lockedPark.unpark(reason);
   }
 }
