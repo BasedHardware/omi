@@ -3,13 +3,18 @@ package speech
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/textproto"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -58,9 +63,15 @@ func (m *Modulate) upload(
 	if err != nil {
 		return Transcript{}, storeFailure(err)
 	}
-	resp, err := m.http.Do(req)
+	var getConn, gotConn atomic.Bool
+	trace := &httptrace.ClientTrace{
+		GetConn: func(string) { getConn.Store(true) },
+		GotConn: func(httptrace.GotConnInfo) { gotConn.Store(true) },
+	}
+	resp, err := m.http.Do(req.WithContext(httptrace.WithClientTrace(ctx, trace)))
 	if err != nil {
-		return Transcript{}, failure(CauseUnresolved)
+		preConn := getConn.Load() && !gotConn.Load()
+		return m.uploadTransportFailure(ctx, g, claim, err, preConn)
 	}
 	body, tooLarge, readErr := readReply(resp)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -93,6 +104,44 @@ func (m *Modulate) upload(
 		return Transcript{}, err
 	}
 	return result, nil
+}
+
+func (m *Modulate) uploadTransportFailure(ctx context.Context, g queue.Guarded, claim reservation, err error, preConn bool) (Transcript, error) {
+	retryable, out := classifyUploadTransport(ctx, err, preConn)
+	if !retryable {
+		return Transcript{}, out
+	}
+	if finishErr := m.finish(ctx, g, claim, operationRecord{State: stateRetryable, Cause: string(CauseNotSent)}); finishErr != nil {
+		return Transcript{}, finishErr
+	}
+	return Transcript{}, out
+}
+
+// classifyUploadTransport splits a Do error that never left the process from one
+// that may have reached the vendor. Cancel and lease loss are returned as-is so
+// the queue aborts. Any failure before GotConn (dial, DNS, or TLS handshake
+// including peer EOF/reset) or matching requestNotSent is speech_not_sent.
+// Post-connection write and read errors stay unresolved: the body may already
+// have been sent.
+func classifyUploadTransport(ctx context.Context, err error, preConn bool) (bool, error) {
+	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, queue.ErrLease) {
+		return false, err
+	}
+	if preConn || requestNotSent(err) {
+		return true, queue.Classify(err, queue.Retry(CauseNotSent, 0))
+	}
+	return false, failure(CauseUnresolved)
+}
+
+func requestNotSent(err error) bool {
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*tls.RecordHeaderError](err); ok {
+		return true
+	}
+	op, ok := errors.AsType[*net.OpError](err)
+	return ok && op.Op == "dial"
 }
 
 func readReply(resp *http.Response) ([]byte, bool, error) {
