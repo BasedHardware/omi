@@ -1,0 +1,164 @@
+{{- if and (hasKey .Values "weightedRehearsal") (or (hasPrefix "prod-" .Release.Name) (hasPrefix "prod-" .Release.Namespace)) }}
+{{- fail "Pusher weighted rehearsal settings are development-only" }}
+{{- end }}
+{{- $gateway := .Values.weightedGateway }}
+{{- if $gateway.enabled }}
+{{- $name := printf "%s-ws-gateway" (include "pusher.fullname" . | trunc 52 | trimSuffix "-") }}
+{{- $route := required "weightedGateway.routeConfigMap is required" $gateway.routeConfigMap }}
+{{- if not (regexMatch "^[^[:space:]@]+@sha256:[a-f0-9]{64}$" $gateway.image) }}
+{{- fail "weightedGateway.image must be pinned by digest" }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ $route | quote }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+roleRef:
+  kind: Role
+  name: {{ $name }}
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  selector:
+    app.kubernetes.io/name: pusher-weighted-gateway
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pusher-weighted-gateway
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pusher-weighted-gateway
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      serviceAccountName: {{ $name }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          minDomains: 3
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: pusher-weighted-gateway
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      containers:
+        - name: gateway
+          image: {{ $gateway.image | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 2
+          env:
+            - name: PUSHER_ROUTE_CONFIGMAP
+              value: {{ $route | quote }}
+            - name: PUSHER_SLOT_A_URL
+              value: {{ required "weightedGateway.slots.a is required" $gateway.slots.a | quote }}
+            - name: PUSHER_SLOT_B_URL
+              value: {{ required "weightedGateway.slots.b is required" $gateway.slots.b | quote }}
+          resources:
+            requests:
+              cpu: 500m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pusher-weighted-gateway
+      app.kubernetes.io/instance: {{ .Release.Name }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+spec:
+  minReplicas: 3
+  maxReplicas: 12
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $name }}
+  behavior:
+    scaleDown:
+      selectPolicy: Disabled
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+    - type: Pods
+      pods:
+        metric:
+          name: pusher_gateway_open_sockets
+        target:
+          type: AverageValue
+          averageValue: {{ required "weightedGateway.socketsPerPod requires a qualified target" $gateway.socketsPerPod | quote }}
+---
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: {{ $name }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pusher-weighted-gateway
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+{{- end }}

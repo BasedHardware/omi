@@ -955,6 +955,7 @@ class FallbackReason(StrEnum):
     SEND_QUEUE_FULL = 'send_queue_full'
     REPLAY_SEND_STALLED = 'replay_send_stalled'
     DELIVERY_EXPIRED = 'delivery_expired'
+    ROUTE_LEASE_EXPIRED = 'route_lease_expired'
     REPLAY_RING_OVERFLOW = 'replay_ring_overflow'
     ALLOCATION_REJECTED = 'allocation_rejected'
     CAPABILITY_MISMATCH = 'capability_mismatch'
