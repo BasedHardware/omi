@@ -105,6 +105,8 @@ When creating/updating the Omi app, use these URLs:
 | `GOOGLE_CLIENT_ID` | Google OAuth Client ID | Yes |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth Client Secret | Yes |
 | `GOOGLE_REDIRECT_URI` | OAuth callback URL | Yes |
+| `OMI_PLUGIN_APP_ID` | This app's Omi app ID, as registered in the backend's `OMI_PLUGIN_TRANSPORT_JSON` | Yes |
+| `OMI_PLUGIN_SIGNING_KEY` | The 32+ byte key registered for this app in `OMI_PLUGIN_TRANSPORT_JSON`. Unset, chat tools and settings fail closed (`omi_plugin_auth.py`) | Yes |
 | `PORT` | Server port (default: 8080) | No |
 | `REDIS_URL` | Redis connection URL | No (uses file storage if not set) |
 

@@ -54,6 +54,12 @@ OAUTH_REDIRECT_URL=https://your-app-url.com/auth/callback
 # Secret used to sign the omi_clickup_settings cookie (required for settings writes)
 CLICKUP_SETTINGS_SECRET=your_random_secret
 
+# Backend-signed calls (omi_plugin_auth.py): this app's Omi app ID and the 32+ byte key
+# registered for it in the backend's OMI_PLUGIN_TRANSPORT_JSON. Unset, /webhook fails
+# closed.
+OMI_PLUGIN_APP_ID=your_omi_app_id
+OMI_PLUGIN_SIGNING_KEY=your_registered_signing_key
+
 # OpenAI for AI extraction
 OPENAI_API_KEY=your_openai_key
 

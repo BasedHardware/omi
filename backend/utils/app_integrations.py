@@ -681,6 +681,9 @@ async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: 
         try:
             headers = dict(pin_kwargs['headers'])
             headers['Content-Type'] = 'application/octet-stream'
+            transport = plugin_transport(app.id)
+            if transport:
+                headers.update(transport.raw_delivery_headers(uid, url, bytes(data)))
             async with get_webhook_semaphore():
                 if not latest_wins_check(uid, version):
                     return  # Check again after acquiring semaphore
@@ -766,12 +769,17 @@ async def _async_trigger_realtime_integrations(
             return
 
         try:
+            payload = {"session_id": uid, "segments": [transcript_segment_for_client(s) for s in segments]}
+            headers = dict(pin_kwargs['headers'])
+            transport = plugin_transport(app.id)
+            if transport:
+                headers.update(transport.delivery_headers(uid, url, payload))
             async with get_webhook_semaphore():
                 client = get_webhook_client()
                 response = await client.post(
                     pinned_url,
-                    json={"session_id": uid, "segments": [transcript_segment_for_client(s) for s in segments]},
-                    headers=pin_kwargs['headers'],
+                    json=payload,
+                    headers=headers,
                     extensions=pin_kwargs['extensions'],
                     follow_redirects=False,
                 )

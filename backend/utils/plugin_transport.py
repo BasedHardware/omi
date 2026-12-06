@@ -89,17 +89,25 @@ class PluginTransport:
         query.extend([('uid', uid), ('omi_token', self.token(uid, scope))])
         return urlunsplit(parts._replace(query=urlencode(query)))
 
-    def delivery_headers(self, uid: str, url: str, payload: dict) -> dict[str, str]:
+    def delivery_headers(self, uid: str, url: str, payload, method: str = 'POST') -> dict[str, str]:
+        """Sign a JSON delivery: account, request path, method and canonical-JSON digest."""
+        return self._delivery_headers(uid, url, canonical_payload(payload), method)
+
+    def raw_delivery_headers(self, uid: str, url: str, body: bytes, method: str = 'POST') -> dict[str, str]:
+        """Sign a non-JSON delivery (realtime audio bytes) over its exact body bytes."""
+        return self._delivery_headers(uid, url, bytes(body), method)
+
+    def _delivery_headers(self, uid: str, url: str, body: bytes, method: str) -> dict[str, str]:
         self.validate_url(url)
-        digest = hashlib.sha256(canonical_payload(payload)).hexdigest()
+        digest = hashlib.sha256(body).hexdigest()
         return {
             'X-Omi-Plugin-Authorization': self.token(
-                uid, 'delivery', path=urlsplit(url).path, sha256=digest, method='POST'
+                uid, 'delivery', path=urlsplit(url).path, sha256=digest, method=method.upper()
             )
         }
 
 
-def canonical_payload(payload: dict) -> bytes:
+def canonical_payload(payload) -> bytes:
     return json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode()
 
 

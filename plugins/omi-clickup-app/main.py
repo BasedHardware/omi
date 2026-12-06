@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Request, HTTPException, Query
+from fastapi import Depends, FastAPI, Request, HTTPException, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 import html
 import json
@@ -17,6 +17,7 @@ from simple_storage import SimpleUserStorage, SimpleSessionStorage
 _PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 if _PLUGIN_DIR not in sys.path:
     sys.path.insert(0, _PLUGIN_DIR)
+from omi_plugin_auth import require_query_delivery
 from clickup_settings_auth import (
     COOKIE_MAX_AGE_SECONDS,
     COOKIE_NAME,
@@ -834,7 +835,7 @@ async def logout(
         return {"success": False, "error": "Failed to log out."}
 
 
-@app.post("/webhook")
+@app.post("/webhook", dependencies=[Depends(require_query_delivery)])
 async def webhook(
     request: Request,
     uid: str = Query(..., description="User ID from OMI"),
