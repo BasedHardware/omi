@@ -20,6 +20,7 @@ except ImportError:
 from config.conversations_v3 import SPEECH_LANDED_FIELD
 from config.speaker_match_scores import FIELD as MATCH_SCORES
 from database import conversations
+from database.home_feed_fields import LIST_TRANSCRIPT, LIST_TRANSCRIPT_SOURCE_VERSION
 from utils.conversations.v3 import metrics
 from utils.conversations.speaker_grouping_storage import FIELD as SPEAKER_GROUPING, reveal_segments
 from utils.encryption import decrypt
@@ -312,6 +313,10 @@ def same_conversation(uid: str, stored: dict, planned: dict) -> bool:
     # same speech moves it without changing the card, which must not cost a conversation write.
     before.pop(SPEECH_LANDED_FIELD, None)
     after.pop(SPEECH_LANDED_FIELD, None)
+    # The commit hook sets this to the same generated home_source_version. A new
+    # encryption of unchanged compact evidence must not become another write.
+    before.pop(LIST_TRANSCRIPT_SOURCE_VERSION, None)
+    after.pop(LIST_TRANSCRIPT_SOURCE_VERSION, None)
     if _generated_version(before.get('home_source_version')):
         before.pop('home_source_version')
         after.pop('home_source_version', None)
@@ -343,6 +348,14 @@ def same_conversation(uid: str, stored: dict, planned: dict) -> bool:
             if marker is not None and (before.get(marker) is not True or after.get(marker) is not True):
                 return _write_on_uncertainty()
             if not _same_protected_field(uid, field, old, value):
+                return False
+            continue
+        if field == LIST_TRANSCRIPT:
+            stored_evidence = _display_accepted_for_skip(uid, old)
+            planned_evidence = _display_accepted_for_skip(uid, value)
+            if stored_evidence is None or planned_evidence is None:
+                return _write_on_uncertainty()
+            if not same_value(stored_evidence, planned_evidence):
                 return False
             continue
         if same_value(old, value) or field == DISPLAY:
