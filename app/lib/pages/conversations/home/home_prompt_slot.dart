@@ -1,6 +1,6 @@
-// Home shows one prompt. After payment and firmware come voice setup, the device guide,
-// the new-owner offer, free minutes, a locked row in Today and Review. Connect an Agent and the quiet-payer
-// row fill an empty slot.
+// Home shows one prompt. After payment and recordings at risk on this phone come voice setup,
+// the device guide, the new-owner offer, free minutes, a locked row in Today and Review. Connect
+// an Agent and the quiet-payer row fill an empty slot.
 
 import 'dart:async';
 
@@ -24,6 +24,7 @@ import 'package:omi/pages/home/widgets/free_minutes_row.dart';
 import 'package:omi/pages/home/widgets/home_agent_card.dart';
 import 'package:omi/pages/home/widgets/new_owner_offer_row.dart';
 import 'package:omi/pages/home/widgets/payment_issue_row.dart';
+import 'package:omi/pages/home/widgets/phone_only_alert.dart';
 import 'package:omi/pages/home/widgets/quiet_payer_row.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/review/widgets/review_entry_card.dart';
@@ -35,12 +36,12 @@ import 'package:omi/providers/usage_provider.dart';
 
 /// What can ask for the reader's attention in Today, most important first.
 /// [lockedRow] leaves the slot empty: the locked row in Today's list is the prompt.
-enum HomePrompt { payment, firmware, voiceProfile, deviceGuide, newOwnerOffer, freeMinutes, lockedRow, review }
+enum HomePrompt { payment, phoneOnly, voiceProfile, deviceGuide, newOwnerOffer, freeMinutes, lockedRow, review }
 
 /// The one prompt Home shows, or null. Pure, so the order is tested without widgets.
 HomePrompt? homePrompt({
   required bool paymentIssue,
-  required bool firmwareUpdate,
+  bool phoneOnlyAlert = false,
   required bool voiceProfileMissing,
   bool deviceGuideDue = false,
   bool freeMinutesWarning = false,
@@ -49,7 +50,9 @@ HomePrompt? homePrompt({
   required bool reviewWaiting,
 }) {
   if (paymentIssue) return HomePrompt.payment;
-  if (firmwareUpdate) return HomePrompt.firmware;
+  // Audio that exists only on this phone and is at risk (a failed send, near the 60-day limit, or a
+  // full phone pausing recording): it can be lost, so it goes before every other prompt.
+  if (phoneOnlyAlert) return HomePrompt.phoneOnly;
   if (voiceProfileMissing) return HomePrompt.voiceProfile;
   if (deviceGuideDue) return HomePrompt.deviceGuide;
   // A dated, one-time price at the moment it matters (minutes used up, or its last day).
@@ -66,8 +69,8 @@ HomePrompt? homePrompt({
 /// their turn instead of stacking. With none of them, the slot holds [HomeAgentCard] (Connect an
 /// Agent, until the person connects or dismisses it) and, when that does not show, [QuietPayerRow], which shows
 /// only for a paying monthly reader whose Omi is offline and has recorded nothing for 5 days (it
-/// reads the plan asynchronously, so it cannot be one of the pure answers; firmware and voice
-/// profile need a connected Omi, so they never compete with it). Review questions are still fetched while another prompt shows,
+/// reads the plan asynchronously, so it cannot be one of the pure answers; voice profile needs a
+/// connected Omi, so it never competes with it). Review questions are still fetched while another prompt shows,
 /// so they appear as soon as the slot frees up.
 class HomePromptSlot extends StatefulWidget {
   const HomePromptSlot({super.key, this.openFreeMinutesPlans, this.lockedToday = false});
@@ -167,10 +170,16 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
 
   @override
   Widget build(BuildContext context) {
+    // The phone-only card also follows the capture monitor, on-device transcription and its snooze.
+    return ListenableBuilder(listenable: phoneOnlyAlertListenable, builder: (context, _) => _buildSlot(context));
+  }
+
+  Widget _buildSlot(BuildContext context) {
+    final phoneOnly = currentPhoneOnlyAlert(context);
     final payment = context
         .select<UsageProvider?, bool>((u) => u?.showSubscriptionUI == true && u?.subscription?.paymentIssue != null);
-    final (firmware, deviceReady, tutorialReady) = context.select<DeviceProvider?, (bool, bool, bool)>((d) => (
-          d?.havingNewFirmware == true,
+    // A firmware update is not a Home prompt (David, 2026-12-06): it is a Settings row and the gear's dot.
+    final (deviceReady, tutorialReady) = context.select<DeviceProvider?, (bool, bool)>((d) => (
           d != null && d.pairedDevice != null && d.isConnected && d.pairedDevice?.firmwareRevision != '1.0.2',
           d?.pairedDevice != null && d!.isConnected && d.supportsInteractiveTutorial,
         ));
@@ -198,7 +207,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     final homeActive = context.select<HomeProvider?, bool>((h) => h == null || h.selectedIndex == HomeProvider.homeTab);
     final prompt = homePrompt(
       paymentIssue: payment,
-      firmwareUpdate: firmware,
+      phoneOnlyAlert: phoneOnly != null,
       voiceProfileMissing: voiceMissing,
       deviceGuideDue: guide != null,
       freeMinutesWarning: minutes != null && minutes.due(ownsOmi: ownsOmi),
@@ -218,7 +227,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
 
     return switch (prompt) {
       HomePrompt.payment => const PaymentIssueRow(),
-      HomePrompt.firmware => const UpdateFirmwareCardWidget(),
+      HomePrompt.phoneOnly => PhoneOnlyAlertCard(alert: phoneOnly!),
       HomePrompt.voiceProfile => HomePromptCardRow(
           key: const ValueKey('home-voice-setup'),
           label: context.l10n.teachOmiYourVoice,

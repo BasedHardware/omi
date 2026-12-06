@@ -18,14 +18,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/review.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
-import 'package:omi/pages/activity/activity_page.dart';
-import 'package:omi/pages/activity/activity_seen.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/activity/past_processing_section.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
@@ -239,12 +237,10 @@ void main() {
                   theme: _theme(),
                   localizationsDelegates: AppLocalizations.localizationsDelegates,
                   supportedLocales: AppLocalizations.supportedLocales,
-                  home: ActivityPage(
+                  home: ActivityLogPage(
                       pendingWork: store,
                       captureWedgeMonitor: monitor,
-                      seen: ActivitySeen(read: () => 0, write: (_) {}),
                       probeDreamReport: () async => false,
-                      loadRecaps: () async => (items: <DailySummary>[], ok: true),
                       loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: [])))))));
       await _capture(tester, boundary, '0${19 + index}-mobile-ios-notes-case-0${10 + index}');
       expect(find.text(title), findsOneWidget);
@@ -339,12 +335,10 @@ void main() {
               theme: _theme(),
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
-              home: ActivityPage(
+              home: ActivityLogPage(
                   pendingWork: store,
                   captureWedgeMonitor: monitor,
-                  seen: ActivitySeen(read: () => 0, write: (_) {}),
                   probeDreamReport: () async => false,
-                  loadRecaps: () async => (items: <DailySummary>[], ok: true),
                   loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: []))),
             )));
         final index = empty ? (after ? '008' : '007') : (after ? '006' : '005');
@@ -371,7 +365,7 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  evidenceTest('Activity observes pending arrivals and completion even when recaps fail', (tester) async {
+  evidenceTest('the Activity log observes pending arrivals and completion', (tester) async {
     var items = <PendingWorkItem>[];
     final store = PendingWorkStore(
       loadPending: () async => ApiSuccess(
@@ -389,12 +383,10 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      home: ActivityPage(
+      home: ActivityLogPage(
           pendingWork: store,
           captureWedgeMonitor: monitor,
-          seen: ActivitySeen(read: () => 0, write: (_) {}),
           probeDreamReport: () async => false,
-          loadRecaps: () async => (items: <DailySummary>[], ok: false),
           loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: []))),
     ));
     await tester.pumpAndSettle();
@@ -466,12 +458,10 @@ void main() {
       await tester.pumpWidget(MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: ActivityPage(
+          home: ActivityLogPage(
               pendingWork: store,
               captureWedgeMonitor: monitor,
-              seen: ActivitySeen(read: () => 0, write: (_) {}),
               probeDreamReport: () async => false,
-              loadRecaps: () async => (items: <DailySummary>[], ok: true),
               loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: [])))));
       await tester.pump(const Duration(milliseconds: 200));
       await tester.pump();
@@ -622,7 +612,7 @@ void main() {
                   theme: _theme(),
                   localizationsDelegates: AppLocalizations.localizationsDelegates,
                   supportedLocales: AppLocalizations.supportedLocales,
-                  home: ActivityPage(
+                  home: ActivityLogPage(
                       pendingWork: store,
                       captureWedgeMonitor: monitor,
                       reprocessConversation: (id) async {
@@ -630,9 +620,7 @@ void main() {
                         calls++;
                         return ReprocessResult.fromConversation(await retry.future);
                       },
-                      seen: ActivitySeen(read: () => 0, write: (_) {}),
                       probeDreamReport: () async => false,
-                      loadRecaps: () async => (items: <DailySummary>[], ok: true),
                       loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: [])))))));
       await _capture(
           tester, boundary, '${after ? '014' : '013'}-mobile-ios-activity-failed-${after ? 'after' : 'before'}');

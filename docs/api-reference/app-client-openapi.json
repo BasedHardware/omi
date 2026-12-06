@@ -3863,6 +3863,17 @@
       },
       "AppSubscriptionResponse": {
         "properties": {
+          "has_cancellable_subscription": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Cancellable Subscription"
+          },
           "subscription": {
             "anyOf": [
               {

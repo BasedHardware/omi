@@ -1697,8 +1697,17 @@ class SharedPreferencesUtil {
     calendarEnabled = false;
     _preferences?.remove('cachedMemories');
     if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey('cachedMemories', ownerUid));
+    if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey(_yourDaysCacheKey, ownerUid));
     _preferences?.remove(_cachedConversationsOwnerKey);
   }
+
+  static const String _yourDaysCacheKey = 'yourDaysCache';
+
+  /// Your days' last answer for [ownerUid]: recap previews and day counts (JSON), never transcripts.
+  String yourDaysCache(String ownerUid) => getString(_userScopedKey(_yourDaysCacheKey, ownerUid));
+
+  Future<bool> setYourDaysCache(String ownerUid, String value) =>
+      saveString(_userScopedKey(_yourDaysCacheKey, ownerUid), value);
 
   String _userScopedKey(String baseKey, String ownerUid) => '$baseKey:$ownerUid';
 

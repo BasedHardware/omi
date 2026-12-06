@@ -204,11 +204,10 @@ void main() {
     expect(homeTileState(row), ConversationTileState.transcribing);
   });
 
-  test('one prompt at most: payment, then firmware, then voice profile, then free minutes, then Review', () {
-    HomePrompt? prompt({bool p = false, bool f = false, bool v = false, bool m = false, bool r = false}) =>
-        homePrompt(paymentIssue: p, firmwareUpdate: f, voiceProfileMissing: v, freeMinutesWarning: m, reviewWaiting: r);
-    expect(prompt(p: true, f: true, v: true, m: true, r: true), HomePrompt.payment);
-    expect(prompt(f: true, v: true, m: true, r: true), HomePrompt.firmware);
+  test('one prompt at most: payment, then voice profile, then free minutes, then Review', () {
+    HomePrompt? prompt({bool p = false, bool v = false, bool m = false, bool r = false}) =>
+        homePrompt(paymentIssue: p, voiceProfileMissing: v, freeMinutesWarning: m, reviewWaiting: r);
+    expect(prompt(p: true, v: true, m: true, r: true), HomePrompt.payment);
     expect(prompt(v: true, m: true, r: true), HomePrompt.voiceProfile);
     expect(prompt(m: true, r: true), HomePrompt.freeMinutes);
     expect(prompt(r: true), HomePrompt.review);
@@ -218,7 +217,6 @@ void main() {
   test('a locked row in Today outranks Review and the empty-slot rows, not money or setup prompts', () {
     HomePrompt? prompt({bool p = false, bool m = false, bool o = false, bool r = false}) => homePrompt(
         paymentIssue: p,
-        firmwareUpdate: false,
         voiceProfileMissing: false,
         freeMinutesWarning: m,
         newOwnerReminder: o,

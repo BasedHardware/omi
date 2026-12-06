@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Unified deterministic health gate for Omi mobile releases (iOS + Android).
 
-Used for both Beta -> 1% Production admission (`--stage admit`) and staged
-rollout hops (`--stage hop`: Android 1%->10%->50%->100%, iOS phased->100%).
+Used for both initial production admission (`--stage admit`) and staged
+rollout hops (`--stage hop`: Android 10%->50%->100%, iOS phased->100%).
 
 Three layers, evaluated deterministically with zero third-party dependencies:
 1. Android Play Vitals (`playdeveloperreporting.googleapis.com`):
@@ -11,7 +11,7 @@ Three layers, evaluated deterministically with zero third-party dependencies:
    - Hard-breaches (`action="halt"`) when distinctUsers >= 20 and crash rate exceeds
      max(2x baseline, 2.5%) or ANR rate exceeds max(2x baseline, 1.5%), attaching
      top Play Vitals errorIssues signatures.
-   - Thin-sample admission (`stage="admit"`): allows 1% Production admission when
+   - Thin-sample admission (`stage="admit"`): allows initial production admission when
      Play Vitals has <20 users yet (upstream CI smoke in `mobile-app-checks.yml`
      gates the build before upload). On rollout hops (`stage="hop"`), holds until
      Play Vitals has >=20 users.
@@ -26,7 +26,7 @@ Three layers, evaluated deterministically with zero third-party dependencies:
 3. Capture & recording health (PostHog, shared with `mobile_capture_health.py`):
    - Reweights BOTH `Capture Wedge Detected` AND `Device Session Ended` by `100 / omi_sample_pct`
      for rate comparisons while enforcing all sample-size floors on raw observed user counts.
-   - Thin-sample rule (`stage="admit"`): allows admission to 1% Production even with
+   - Thin-sample rule (`stage="admit"`): allows initial production admission even with
      <20 observed pendant users when no regression is present; enforces statistical
      checks on rollout hops (`stage="hop"`).
 
@@ -603,7 +603,7 @@ def judge_play_vitals(
             return CheckResult(
                 name="play_vitals",
                 action="proceed",
-                reason=f"Android {build} Play Vitals thin sample ({users} users < {VITALS_MIN_USERS}){obs_note}; admitted for 1% rollout",
+                reason=f"Android {build} Play Vitals thin sample ({users} users < {VITALS_MIN_USERS}){obs_note}; admitted for initial rollout",
                 details={"build": build, "distinct_users": users, "baseline_build": base_vc, "stage": stage},
             )
         return CheckResult(
@@ -938,7 +938,7 @@ def judge_capture_health(
             return CheckResult(
                 name="capture_health",
                 action="proceed",
-                reason=f"{os_name} {build}: 0 pendant users in last {hours}h (thin-sample admitted for 1% rollout)",
+                reason=f"{os_name} {build}: 0 pendant users in last {hours}h (thin-sample admitted for initial rollout)",
                 details={"observed_pendant_users": 0, "stage": stage},
             )
         return CheckResult(

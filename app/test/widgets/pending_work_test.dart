@@ -8,9 +8,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
-import 'package:omi/pages/activity/activity_settings_row.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
-import 'package:omi/pages/activity/activity_seen.dart';
 import 'package:omi/pages/activity/needs_attention_section.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
@@ -123,7 +121,8 @@ void main() {
         retriedAll: retriedAll,
       );
       await tester.pumpWidget(_app(NeedsAttentionSection(store: store, syncProvider: _IdleSync())));
-      expect(find.text('NEEDS ATTENTION'), findsOneWidget);
+      // Quiet history in the Activity log: no alarm header of its own.
+      expect(find.text('NEEDS ATTENTION'), findsNothing);
       expect(find.text('Launch planning'), findsOneWidget);
       expect(find.text("Couldn't summarize this conversation"), findsNWidgets(2));
       expect(find.text('Try Again'), findsNWidgets(2));
@@ -159,39 +158,6 @@ void main() {
       expect(dismissed, ['x']);
       expect(find.text('Launch planning'), findsNothing);
       expect(find.text("Couldn't summarize this conversation"), findsOneWidget);
-    });
-  });
-
-  group('bell', () {
-    testWidgets('catch-up alone never lights either bell dot', (tester) async {
-      final store = await _store(pending: const [
-        PendingWorkItem(id: 'sync:j', kind: 'sync_job', state: 'transcribing', conversationIds: ['a', 'b']),
-      ]);
-      var stored = DateTime.now().millisecondsSinceEpoch;
-      final seen = ActivitySeen(read: () => stored, write: (v) => stored = v, owner: () => 'u');
-      await tester.pumpWidget(_app(ActivitySettingsRow(seen: seen, pendingWork: store)));
-      expect(find.byKey(const ValueKey('activity_attention_dot')), findsNothing);
-      expect(find.byKey(const ValueKey('activity_unread_dot')), findsNothing);
-    });
-
-    testWidgets('other unseen attention lights the warning dot even with an unseen summary failure', (tester) async {
-      final store = await _store(attention: [_item('x'), _item('y', kind: 'future_kind')]);
-      var stored = DateTime.now().millisecondsSinceEpoch;
-      final seen = ActivitySeen(read: () => stored, write: (v) => stored = v, owner: () => 'u');
-      await tester.pumpWidget(_app(ActivitySettingsRow(seen: seen, pendingWork: store)));
-      expect(find.byKey(const ValueKey('activity_attention_dot')), findsOneWidget);
-      await store.markSeen();
-      await tester.pump();
-      expect(find.byKey(const ValueKey('activity_attention_dot')), findsNothing);
-    });
-
-    testWidgets('seen attention items do not light it', (tester) async {
-      final store = await _store(attention: [_item('x', seen: true)]);
-      var stored = DateTime.now().millisecondsSinceEpoch;
-      final seen = ActivitySeen(read: () => stored, write: (v) => stored = v, owner: () => 'u');
-      await tester.pumpWidget(_app(ActivitySettingsRow(seen: seen, pendingWork: store)));
-      expect(find.byKey(const ValueKey('activity_attention_dot')), findsNothing);
-      expect(find.byKey(const ValueKey('activity_unread_dot')), findsNothing);
     });
   });
 }

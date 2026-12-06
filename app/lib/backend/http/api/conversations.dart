@@ -1192,20 +1192,16 @@ final _walCoverageWaits = WalCoverageWaits(
   (key, value) => SharedPreferencesUtil().saveString(key, value),
 );
 
+bool syncWalHasAnyCoverageWaits() => _walCoverageWaits.hasAnyTracked(SharedPreferencesUtil().uid);
+
 bool syncWalHasUnresolvedCoverage(String? filePath) =>
-    filePath != null &&
-    filePath.isNotEmpty &&
-    _walCoverageWaits.hasTrackedName(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+    _walCoverageWaits.hasTrackedFilePath(SharedPreferencesUtil().uid, filePath);
 
 bool syncWalCoverageRecoveryDue(String? filePath) =>
-    filePath != null &&
-    filePath.isNotEmpty &&
-    _walCoverageWaits.recoveryDue(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+    _walCoverageWaits.recoveryDueForFilePath(SharedPreferencesUtil().uid, filePath);
 
 bool syncWalCoverageIsPaced(String? filePath) =>
-    filePath != null &&
-    filePath.isNotEmpty &&
-    _walCoverageWaits.isPaced(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+    _walCoverageWaits.isPacedFilePath(SharedPreferencesUtil().uid, filePath);
 
 Future<String?> _probeWalCoverage(
     String owner, String target, List<Map<String, String>> claims, String bundleKey, String? recordingSessionId) async {

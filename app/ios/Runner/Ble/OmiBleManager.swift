@@ -58,6 +58,7 @@ final class OmiBleManager: NSObject {
 
     /// Discovered services per peripheral, keyed by peripheral UUID.
     private var discoveredServices: [String: [CBService]] = [:]
+    private let notificationRoutes = OmiBleNotificationRoutes()
 
     /// Pending GATT read/write requests, FIFO per "peripheralUuid:serviceUuid:charUuid".
     /// CoreBluetooth allows one outstanding read or write per characteristic, so only the
@@ -101,6 +102,7 @@ final class OmiBleManager: NSObject {
 
     private let backgroundRssiGatingEnabled = UserDefaults.standard.object(forKey: "backgroundRssiGatingEnabled") as? Bool ?? true
     private let bleAudioBatchingEnabled = UserDefaults.standard.object(forKey: "bleAudioBatchingEnabled") as? Bool ?? true
+    private let bleAudioBackgroundWindowEnabled = OmiBleEnergyPolicy.audioBackgroundWindowEnabled()
     /// Active link objects. A repeated CoreBluetooth UUID may represent a new connection.
     private var sampledLinks: [String: ObjectIdentifier] = [:]
     private var rssiTimers: [String: Timer] = [:]
@@ -441,7 +443,7 @@ final class OmiBleManager: NSObject {
     private var deferredConnects: [String] = []
 
     func markBackgroundTelemetryStart() {
-        audioBatches.flushAll()
+        audioBatches.setBackground(bleAudioBackgroundWindowEnabled)
         guard !isBackgroundTelemetryWindowActive else { return }
         nativeBackgroundBytesConsumed.removeAll()
         nativeBackgroundPacketsConsumed.removeAll()
@@ -453,7 +455,7 @@ final class OmiBleManager: NSObject {
     }
 
     func markBackgroundTelemetryEnd() {
-        audioBatches.flushAll()
+        audioBatches.setBackground(false)
         isBackgroundTelemetryWindowActive = false
     }
 
@@ -665,6 +667,7 @@ final class OmiBleManager: NSObject {
     }
 
     private func discoverServices(for peripheral: CBPeripheral, uuid: String) {
+        notificationRoutes.invalidate(uuid)
         discoveryStartedAt[uuid] = ProcessInfo.processInfo.systemUptime
         peripheral.discoverServices(nil)
         scheduleDiscoveryRetry(for: peripheral, uuid: uuid)
@@ -764,6 +767,7 @@ final class OmiBleManager: NSObject {
         guard peripheral.state == .connected, !failedReadyRequests.contains(uuid), let services = peripheral.services,
               readyNotified.insert(uuid).inserted else { return }
         beginPowerPolicies(for: peripheral, uuid: uuid)
+        notificationRoutes.invalidate(uuid)
         discoveredServices[uuid] = services
         discoveryStartedAt.removeValue(forKey: uuid)
         finishReadyRequest(uuid: uuid)
@@ -1219,31 +1223,13 @@ final class OmiBleManager: NSObject {
 
     private func findCharacteristic(peripheralUuid: String, serviceUuid: String, characteristicUuid: String) -> CBCharacteristic? {
         guard let services = discoveredServices[peripheralUuid] else { return nil }
-        let sUuid = CBUUID(string: serviceUuid)
-        let cUuid = CBUUID(string: characteristicUuid)
-
-        guard let service = services.first(where: { $0.uuid == sUuid }) else { return nil }
-        return service.characteristics?.first(where: { $0.uuid == cUuid })
+        return findBleCharacteristic(
+            in: services, service: CBUUID(string: serviceUuid), characteristic: CBUUID(string: characteristicUuid)
+        )
     }
 
     private func peripheralUuidString(_ peripheral: CBPeripheral) -> String {
         return peripheral.identifier.uuidString
-    }
-
-    /// Normalize a CBUUID to its full 128-bit string representation.
-    /// CoreBluetooth returns "180A" for standard 16-bit UUIDs but Dart sends
-    /// "0000180a-0000-1000-8000-00805f9b34fb". This ensures consistent keys.
-    private func fullUuidString(_ uuid: CBUUID) -> String {
-        if uuid.data.count == 2 {
-            // 16-bit UUID → expand to 128-bit Bluetooth Base UUID
-            let short = uuid.uuidString // e.g. "180A"
-            return "0000\(short)-0000-1000-8000-00805F9B34FB".lowercased()
-        } else if uuid.data.count == 4 {
-            // 32-bit UUID → expand
-            let short = uuid.uuidString
-            return "\(short)-0000-1000-8000-00805F9B34FB".lowercased()
-        }
-        return uuid.uuidString.lowercased()
     }
 
     // MARK: - Diagnostics Persistence
@@ -1376,21 +1362,14 @@ final class OmiBleManager: NSObject {
         let nowDate = Date(timeIntervalSince1970: Double(now) / 1000)
         guard let window = OmiLocalDayWindow.covering(nowDate, cached: packetDayWindow) else { return }
         packetDayWindow = window
-        let day = window.startMs
-        var days = packetDays[uuid] ?? (defaults.array(forKey: "ble_packet_days_\(uuid)") as? [[String: Any]] ?? [])
-        if days.last?["ts"] as? Int64 != day {
-            var point: [String: Any] = ["ts": day, "received": Int64(0), "expected": Int64(0)]
-            point["identity_epoch"] = healthStore.epoch
-            point["app_build"] = OmiDeviceHealthStore.build
-            point["firmware"] = defaults.string(forKey: "ble_observed_firmware_\(uuid)")
-            days.append(point)
-            if days.count > 8 { days.removeFirst(days.count - 8) }
+        OmiBleEnergyPolicy.recordPacketDay(
+            &packetDays[uuid, default: defaults.array(forKey: "ble_packet_days_\(uuid)") as? [[String: Any]] ?? []],
+            day: window.startMs, expected: counted, now: now
+        ) {
+            var metadata: [String: Any] = ["identity_epoch": healthStore.epoch, "app_build": OmiDeviceHealthStore.build]
+            metadata["firmware"] = defaults.string(forKey: "ble_observed_firmware_\(uuid)")
+            return metadata
         }
-        let i = days.count - 1
-        days[i]["received"] = (days[i]["received"] as? Int64 ?? 0) + 1
-        days[i]["expected"] = (days[i]["expected"] as? Int64 ?? 0) + counted
-        days[i]["last_at"] = now
-        packetDays[uuid] = days
         // Counters above stay in memory for every frame. The disk rewrite of
         // disconnect history runs only while an outage marker is open, and at
         // most once a second when that write fails. Audio delivery does not
@@ -1846,6 +1825,7 @@ final class OmiBleManager: NSObject {
 
     private func cleanupPeripheral(_ peripheralUuid: String) {
         audioBatches.end(peripheralUuid)
+        notificationRoutes.invalidate(peripheralUuid)
         sampledLinks.removeValue(forKey: peripheralUuid)
         headlessRetiringLinks.remove(peripheralUuid)
         timedOutNotifications = timedOutNotifications.filter { !$0.hasPrefix(peripheralUuid.lowercased() + ":") }
@@ -2236,6 +2216,14 @@ extension OmiBleManager: CBCentralManagerDelegate {
 
 extension OmiBleManager: CBPeripheralDelegate {
 
+    func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
+        let uuid = peripheralUuidString(peripheral)
+        guard peripherals[uuid] === peripheral else { return }
+        audioBatches.flush(uuid)
+        notificationRoutes.invalidate(uuid)
+        discoveredServices[uuid]?.removeAll { service in invalidatedServices.contains { $0 === service } }
+    }
+
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         let uuid = peripheralUuidString(peripheral)
         guard peripherals[uuid] === peripheral else { return }
@@ -2246,6 +2234,7 @@ extension OmiBleManager: CBPeripheralDelegate {
             retryDiscoveryIfNeeded(for: peripheral, uuid: uuid, reason: "services_error")
             return
         }
+        notificationRoutes.invalidate(uuid)
         discoveredServices[uuid] = services
 
         if let bleServices = completedBleServices(for: peripheral) {
@@ -2262,6 +2251,7 @@ extension OmiBleManager: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         let uuid = peripheralUuidString(peripheral)
         guard peripherals[uuid] === peripheral else { return }
+        notificationRoutes.invalidate(uuid)
         guard !readyNotified.contains(uuid), !failedReadyRequests.contains(uuid) else { return }
 
         if let error {
@@ -2300,16 +2290,18 @@ extension OmiBleManager: CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        let uuid = peripheralUuidString(peripheral)
-        guard let service = characteristic.service else { return }
+        guard let route = notificationRoutes.route(
+            for: characteristic, link: peripheral, liveAudio: Self.liveAudioCharacteristics, omiAudio: Self.audioCharUuid,
+            peripherals: peripherals, discoveredServices: discoveredServices
+        ) else { return }
+        let uuid = route.uuid
+        let serviceUuid = route.stream.service
+        let charUuid = route.stream.characteristic
+        let key = route.key
 
         if characteristic.uuid != Self.diagnosticsCharUuid && OmiBleConnectionPolicy.requiresPairingRecovery(error) {
             beginPairingRecovery(for: peripheral, uuid: uuid)
         }
-
-        let serviceUuid = fullUuidString(service.uuid)
-        let charUuid = fullUuidString(characteristic.uuid)
-        let key = "\(uuid):\(serviceUuid):\(charUuid)".lowercased()
 
         // A timed-out read's late reply belongs to no waiter: issue the next op instead.
         // On a notifying characteristic it is indistinguishable from a notification.
@@ -2355,9 +2347,7 @@ extension OmiBleManager: CBPeripheralDelegate {
         }
 
         if characteristic.uuid == Self.audioCharUuid {
-            guard let service = characteristic.service,
-                  findCharacteristic(peripheralUuid: uuid, serviceUuid: service.uuid.uuidString,
-                                     characteristicUuid: characteristic.uuid.uuidString) === characteristic else { return }
+            guard route.isCurrentOmiAudio else { return }
             recordAudioPacket(uuid: uuid, value: data)
             if data.count > 3 { captureSessions[uuid]?.audio() }
         }
@@ -2399,17 +2389,13 @@ extension OmiBleManager: CBPeripheralDelegate {
             }
             return
         }
-        let stream = OmiBleAudioBatches<CBPeripheral>.Stream(service: serviceUuid, characteristic: charUuid)
-        if bleAudioBatchingEnabled {
-            if Self.liveAudioCharacteristics.contains(characteristic.uuid) ||
-                (charUuid == Self.plaudNotify && data.first == 2) {
-                beginPowerPolicies(for: peripheral, uuid: uuid)
-                audioBatches.append(uuid, link: peripheral, stream: stream, value: data)
-                return
-            }
-            // A Plaud command reply must stay immediate and follow earlier audio on its stream.
-            if charUuid == Self.plaudNotify { audioBatches.flush(uuid, stream: stream) }
+        let isAudio = route.isAudio || (charUuid == Self.plaudNotify && data.first == 2)
+        if isAudio && bleAudioBatchingEnabled {
+            beginPowerPolicies(for: peripheral, uuid: uuid)
+            audioBatches.append(uuid, link: peripheral, stream: route.stream, value: data)
+            return
         }
+        if !isAudio { audioBatches.flush(uuid) }
         let typedData = FlutterStandardTypedData(bytes: data)
         flutterApi.onCharacteristicValueUpdated(
             peripheralUuid: uuid,
