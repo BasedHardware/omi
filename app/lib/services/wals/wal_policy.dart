@@ -5,6 +5,11 @@ part of 'local_wal_sync.dart';
 bool captureEndAccepted(Wal wal) =>
     wal.status == WalStatus.uploaded || (wal.status == WalStatus.synced && wal.syncedAt > 0);
 
+String _walBasename(String filePath) {
+  final slash = filePath.lastIndexOf('/');
+  return slash < 0 ? filePath : filePath.substring(slash + 1);
+}
+
 extension CaptureEndAcceptance on LocalWalSyncImpl {
   Map<String, int> captureEndAcceptedFileBytes(String recordingSessionId) => {
         for (final wal in _wals)
@@ -12,7 +17,7 @@ extension CaptureEndAcceptance on LocalWalSyncImpl {
               captureEndAccepted(wal) &&
               wal.filePath != null &&
               wal.storageTotalBytes > 0)
-            wal.filePath!.split('/').last: wal.storageTotalBytes,
+            _walBasename(wal.filePath!): wal.storageTotalBytes,
       };
 }
 
@@ -31,16 +36,179 @@ const int maxRetainedCaptureWalCount = 720;
 
 const int minFreeDiskReserveBytes = 512 * 1024 * 1024;
 
+/// Tracks the live frame buffer while maintaining an O(1) count of 3-byte
+/// BLE sync-key frames so 100 Hz pendant ingress never scans [_frames].
+class _TrackedFrameList extends ListBase<WalFrame> {
+  _TrackedFrameList([Iterable<WalFrame> source = const []]) : _items = List<WalFrame>.of(source) {
+    recomputeThreeByteKeyCount();
+  }
+
+  final List<WalFrame> _items;
+  int _threeByteKeyCount = 0;
+
+  int get threeByteKeyCount => _threeByteKeyCount;
+
+  static bool _hasThreeByteKey(WalFrame frame) => frame.syncKey.bytes.length == 3;
+
+  int recomputeThreeByteKeyCount() {
+    var count = 0;
+    for (final frame in _items) {
+      if (_hasThreeByteKey(frame)) count++;
+    }
+    return _threeByteKeyCount = count;
+  }
+
+  @override
+  int get length => _items.length;
+
+  @override
+  set length(int value) {
+    if (value > _items.length) throw UnsupportedError('Frame list cannot contain null');
+    while (_items.length > value) {
+      if (_hasThreeByteKey(_items.removeLast())) _threeByteKeyCount--;
+    }
+  }
+
+  @override
+  WalFrame operator [](int index) => _items[index];
+
+  @override
+  void operator []=(int index, WalFrame value) {
+    final old = _items[index];
+    if (_hasThreeByteKey(old)) _threeByteKeyCount--;
+    if (_hasThreeByteKey(value)) _threeByteKeyCount++;
+    _items[index] = value;
+  }
+
+  @override
+  void add(WalFrame element) {
+    _items.add(element);
+    if (_hasThreeByteKey(element)) _threeByteKeyCount++;
+  }
+
+  @override
+  void addAll(Iterable<WalFrame> iterable) {
+    for (final frame in iterable) {
+      add(frame);
+    }
+  }
+
+  @override
+  void insert(int index, WalFrame element) {
+    _items.insert(index, element);
+    if (_hasThreeByteKey(element)) _threeByteKeyCount++;
+  }
+
+  @override
+  WalFrame removeAt(int index) {
+    final removed = _items.removeAt(index);
+    if (_hasThreeByteKey(removed)) _threeByteKeyCount--;
+    return removed;
+  }
+
+  @override
+  void removeRange(int start, int end) {
+    for (var i = start; i < end; i++) {
+      if (_hasThreeByteKey(_items[i])) _threeByteKeyCount--;
+    }
+    _items.removeRange(start, end);
+  }
+
+  @override
+  void clear() {
+    _items.clear();
+    _threeByteKeyCount = 0;
+  }
+
+  @override
+  List<WalFrame> sublist(int start, [int? end]) => _items.sublist(start, end);
+}
+
+/// Per-ledger cached hotpath slices over [_activeWals], invalidated whenever
+/// the list reference, its structural revision, or any tracked WAL's persisted
+/// fields change.
+class _ActiveWalSlicesCache {
+  WalTrackedList? activeWals;
+  int revision = -1;
+  int changes = -1;
+  List<Wal> memWals = const [];
+  List<Wal> commitDiskWals = const [];
+  List<Wal> autoUploadCandidates = const [];
+  String? pendantDeviceId;
+  int pendantMemFrames = 0;
+  bool pendantValid = false;
+}
+
+final _activeWalSlices = Expando<_ActiveWalSlicesCache>();
+
 extension _PendantBufferPolicy on LocalWalSyncImpl {
-  int _countPendantBuffered() {
-    var count = _frames.where(_isPendantFrame).length;
-    for (final wal in _wals) {
-      if (wal.storage == WalStorage.mem && _isPendantWal(wal)) {
-        count += wal.totalFrames;
+  bool get _hasPendantDeviceId => _deviceId != null && _deviceId!.isNotEmpty && _deviceId != 'phone';
+
+  _ActiveWalSlicesCache _walSlices() {
+    var cache = _activeWalSlices[this];
+    if (cache == null) {
+      cache = _ActiveWalSlicesCache();
+      _activeWalSlices[this] = cache;
+    }
+    final active = _activeWals;
+    final rev = active.revision;
+    final chg = _indexInventory.changes;
+    if (identical(cache.activeWals, active) && cache.revision == rev && cache.changes == chg) {
+      return cache;
+    }
+    final mem = <Wal>[];
+    final commitDisk = <Wal>[];
+    final autoUpload = <Wal>[];
+    for (final wal in active) {
+      final storage = wal.storage;
+      if (storage == WalStorage.mem) {
+        mem.add(wal);
+      } else if (storage == WalStorage.disk && !wal.holdForUser && !wal.onDeviceOnly) {
+        final status = wal.status;
+        if (!wal.playbackCopy && (status == WalStatus.miss || (status == WalStatus.synced && wal.syncedAt == 0))) {
+          commitDisk.add(wal);
+        }
+        if (status == WalStatus.uploadRejected || (status == WalStatus.miss && wal.retryCount < walMaxAutoRetries)) {
+          autoUpload.add(wal);
+        }
       }
     }
-    return count;
+    cache
+      ..activeWals = active
+      ..revision = rev
+      ..changes = chg
+      ..memWals = mem
+      ..commitDiskWals = commitDisk
+      ..autoUploadCandidates = autoUpload
+      ..pendantValid = false;
+    return cache;
   }
+
+  List<Wal> _memWals() => _walSlices().memWals;
+  List<Wal> _commitCandidateDiskWals() => _walSlices().commitDiskWals;
+  List<Wal> _autoUploadCandidateWals() => _walSlices().autoUploadCandidates;
+
+  int _countPendantBuffered() {
+    if (!_hasPendantDeviceId) return 0;
+    final cache = _walSlices();
+    final deviceId = _deviceId;
+    if (!cache.pendantValid || cache.pendantDeviceId != deviceId) {
+      var memCount = 0;
+      for (final wal in cache.memWals) {
+        if (wal.device == deviceId) memCount += wal.totalFrames;
+      }
+      cache
+        ..pendantDeviceId = deviceId
+        ..pendantMemFrames = memCount
+        ..pendantValid = true;
+    }
+    return _trackedFrames.threeByteKeyCount + cache.pendantMemFrames;
+  }
+}
+
+extension PendantBufferPolicyTesting on LocalWalSyncImpl {
+  @visibleForTesting
+  int get testPendantBufferedFrames => _countPendantBuffered();
 }
 
 class WalRetentionRisk {

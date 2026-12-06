@@ -32,6 +32,7 @@ import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/review.dart' show ReviewChangesPage;
 import 'package:omi/pages/activity/activity_page.dart';
+import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
 import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/backend/schema/structured.dart';
@@ -831,6 +832,13 @@ void main() {
   testWidgets('v3: one flat list, the conversation in progress on top, tiles show the pipeline', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final home = await _pumpHome(tester, v3: true);
+      final heading = tester.getRect(find.byType(DateListItem).first);
+      final live = tester.getRect(find.byKey(const ValueKey('live-1')));
+      final prompt = tester.getRect(find.byKey(const ValueKey('today_prompt')));
+      final firstSaved = tester.getRect(find.byKey(const ValueKey('c-call')));
+      expect(heading.bottom, lessThanOrEqualTo(live.top));
+      expect(live.bottom, lessThanOrEqualTo(prompt.top));
+      expect(prompt.bottom, lessThanOrEqualTo(firstSaved.top));
       expect(home.conversationsV3.v3, isTrue);
       expect(home.liveReads, greaterThanOrEqualTo(1));
 
@@ -2897,7 +2905,6 @@ void main() {
           expect(v3.finishRow, isNull);
           expect(find.byKey(const Key('home_finishing')), findsNothing);
           expect(find.byType(SnackBar), findsNothing);
-          expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
           // A failed result is in Activity, not on Home (SCA-5226); neither is the fixture's own failure.
           expect(find.byKey(const Key('conversation_summary_failed_indicator')), findsNothing);
           expect(find.byKey(const ValueKey('live-1')), resultAfterTimeout ? findsOneWidget : findsNothing);
@@ -3318,6 +3325,43 @@ void main() {
         await _dispose(tester, home);
         debugDefaultTargetPlatformOverride = null;
       });
+    });
+  });
+
+  group('prompt slot yields to a locked row only when it is today\'s', () {
+    ServerConversation locked(String id, DateTime at) => ServerConversation(
+          id: id,
+          createdAt: at,
+          startedAt: at,
+          finishedAt: at.add(const Duration(minutes: 12)),
+          structured: Structured('Locked $id', ''),
+          isLocked: true,
+          v3: _done,
+        );
+
+    Future<bool> slotLockedToday(WidgetTester tester, DateTime lockedAt) async {
+      late bool value;
+      await withClock(Clock.fixed(_now), () async {
+        final home = await _pumpHome(tester,
+            v3: true,
+            prepare: (h) => h.conversations
+              ..conversations = [
+                _conversation('done', DateTime(2026, 11, 16, 9, 0), 'Standup', v3: _done),
+                locked('locked', lockedAt),
+              ]
+              ..groupConversationsByDate());
+        value = tester.widget<HomePromptSlot>(find.byType(HomePromptSlot)).lockedToday;
+        await _dispose(tester, home);
+      });
+      return value;
+    }
+
+    testWidgets('locked row today', (tester) async {
+      expect(await slotLockedToday(tester, DateTime(2026, 11, 16, 8, 10)), isTrue);
+    });
+
+    testWidgets('locked row only yesterday', (tester) async {
+      expect(await slotLockedToday(tester, DateTime(2026, 11, 15, 8, 10)), isFalse);
     });
   });
 }

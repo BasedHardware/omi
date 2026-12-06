@@ -49,27 +49,140 @@ bool isClaudeClientId(String clientId, {Set<String> ids = claudeClientIds}) {
   return _claudeClientHosts.any((host) => uri.host == host || uri.host.endsWith('.$host'));
 }
 
-/// Agents that run on their own computer. They cannot approve Omi in the phone's browser, so each
-/// gets its own MCP key, handed over through a one-time zkr link inside a copy-paste prompt.
+/// Product name; never translated.
+const museBrandName = 'Muse';
+
+/// Muse (Meta's personal agent) connects through Omi's sign-in, not a key: the person types this
+/// client ID into Muse, Muse opens Omi's consent page, and the approval is an OAuth grant. Fallback
+/// when the backend does not serve Muse's client ids.
+const museClientId = 'meta-muse';
+const museClientIds = {museClientId};
+
+/// The suffix on every key this screen makes. It keeps a key someone named "Instinct" on the web
+/// from being mistaken for one this screen made, and lets the backend label the agent for analytics
+/// (`backend/config/mcp_agents.py`).
+const appKeySuffix = ' (Omi app)';
+
+/// The longest name a person can give their own agent.
+const maxAgentNameLength = 40;
+
+/// Agents listed by name that run on their own computer. They cannot approve Omi in the phone's
+/// browser, so each gets its own MCP key, handed over through a one-time zkr link inside a
+/// copy-paste prompt. Any other agent is added by name ([KeyAgent.named]).
 ///
-/// Order is the order on screen: personal agents with their own computer, then the catch-all,
-/// which covers coding agents (Claude Code, Codex, Cursor) through the same generic prompt.
+/// Order is the order on screen. The backend maps the same names to analytics labels in
+/// `backend/config/mcp_agents.py`; a name added here must be added there.
 enum ComputerAgent {
-  grokBot('Grok Bot'),
-  muse('Muse'),
-  instinct('Instinct'),
-  hermes('Hermes'),
-  openClaw('OpenClaw'),
-  other(null);
+  grokBot('Grok Bot', 'grok_bot'),
+  instinct('Instinct', 'instinct'),
+  hermes('Hermes', 'hermes'),
+  openClaw('OpenClaw', 'openclaw');
 
-  const ComputerAgent(this.brandName);
+  const ComputerAgent(this.brandName, this.label);
 
-  /// Product name; never translated. Null for the catch-all row.
-  final String? brandName;
+  /// Product name; never translated.
+  final String brandName;
 
-  /// The MCP key's name, which is also how the row finds its active key again. The suffix keeps a
-  /// key someone named "Muse" or "Agent" on the web from being mistaken for one this screen made.
-  String get keyName => '${brandName ?? 'Agent'} (Omi app)';
+  /// Analytics label, the same one the backend reports for this agent's key.
+  final String label;
+
+  /// The listed agent called [name], ignoring case and surrounding space.
+  static ComputerAgent? byName(String name) {
+    final wanted = name.trim().toLowerCase();
+    for (final agent in values) {
+      if (agent.brandName.toLowerCase() == wanted) return agent;
+    }
+    return null;
+  }
+}
+
+/// An agent that reaches Omi with its own MCP key: a listed [ComputerAgent], or one the person
+/// named. Two agents are the same agent when their names match ignoring case, because the key
+/// name is the only record of which agent holds a key.
+@immutable
+class KeyAgent {
+  const KeyAgent._(this.name, this.listed);
+
+  KeyAgent.listed(ComputerAgent agent) : this._(agent.brandName, agent);
+
+  /// The agent a person typed; a listed agent's name becomes that agent.
+  factory KeyAgent.named(String name) {
+    final trimmed = name.trim();
+    final listed = ComputerAgent.byName(trimmed);
+    return listed == null ? KeyAgent._(trimmed, null) : KeyAgent.listed(listed);
+  }
+
+  /// The agent a key made by this screen belongs to, or null for a key named anywhere else.
+  static KeyAgent? fromKeyName(String keyName) {
+    if (!keyName.endsWith(appKeySuffix)) return null;
+    final name = keyName.substring(0, keyName.length - appKeySuffix.length).trim();
+    return name.isEmpty ? null : KeyAgent.named(name);
+  }
+
+  /// What the person sees; never translated.
+  final String name;
+
+  /// Null for an agent the person named.
+  final ComputerAgent? listed;
+
+  bool get isCustom => listed == null;
+
+  /// The key's name, which is also how this agent finds its keys again.
+  String get keyName => '$name$appKeySuffix';
+
+  /// Analytics label: the listed agent's, or `custom`. The name a person typed never leaves the
+  /// device; the backend labels well-known names (Codex, Cursor, ...) from the key name itself.
+  String get label => listed?.label ?? 'custom';
+
+  String get _identity => name.toLowerCase();
+
+  @override
+  bool operator ==(Object other) => other is KeyAgent && other._identity == _identity;
+
+  @override
+  int get hashCode => _identity.hashCode;
+
+  @override
+  String toString() => 'KeyAgent($name)';
+}
+
+/// Why a typed agent name cannot be used, or null when it can.
+enum AgentNameProblem { empty, tooLong, reserved }
+
+AgentNameProblem? agentNameProblem(String name) {
+  final trimmed = name.trim();
+  if (trimmed.isEmpty) return AgentNameProblem.empty;
+  if (trimmed.length > maxAgentNameLength) return AgentNameProblem.tooLong;
+  // The suffix would make the key name ambiguous.
+  if (trimmed.toLowerCase().contains(appKeySuffix.trim().toLowerCase())) return AgentNameProblem.reserved;
+  return null;
+}
+
+/// The key an agent's row describes among the keys it holds: the newest one the agent has used,
+/// else the newest one (a link it has not run yet).
+McpApiKey currentAgentKey(List<McpApiKey> keys) {
+  final used = keys.where((key) => key.lastUsedAt != null).toList();
+  final pool = used.isEmpty ? keys : used;
+  return pool.reduce((a, b) => b.createdAt.isAfter(a.createdAt) ? b : a);
+}
+
+/// Keys an agent no longer needs: every key made before the newest key it has used. A new link
+/// replaces the old key only once the agent has actually used the new one, so copying a fresh
+/// prompt (or abandoning it) never cuts off an agent that works.
+List<McpApiKey> supersededAgentKeys(List<McpApiKey> keys) {
+  final byAgent = <KeyAgent, List<McpApiKey>>{};
+  for (final key in keys) {
+    final agent = KeyAgent.fromKeyName(key.name);
+    if (agent != null) byAgent.putIfAbsent(agent, () => []).add(key);
+  }
+  return [
+    for (final group in byAgent.values)
+      if (group.any((key) => key.lastUsedAt != null))
+        ...() {
+          final newestUsed = currentAgentKey(group);
+          return group.where((key) => key.createdAt.isBefore(newestUsed.createdAt));
+        }(),
+  ];
 }
 
 /// Mirrors the backend token check (`database/mcp_oauth.py`): only an `active`, unrevoked grant
@@ -82,7 +195,8 @@ bool isLiveGrant(Map<String, dynamic> grant, {DateTime? now}) {
   return expiry != null && expiry.isAfter(now ?? DateTime.now());
 }
 
-/// What is connected right now: live ChatGPT grants and the MCP key each computer agent holds.
+/// What is connected right now: live OAuth grants (ChatGPT, Claude, Muse) and the MCP key each
+/// key agent holds.
 @immutable
 class AgentConnections {
   const AgentConnections({
@@ -90,13 +204,19 @@ class AgentConnections {
     required this.agentKeys,
     this.chatGptMissingScopes = const {},
     this.claudeGrantIds = const [],
+    this.museGrantIds = const [],
   });
 
   final List<String> chatGptGrantIds;
 
   /// Live grants Claude holds (a custom connector the person approved).
   final List<String> claudeGrantIds;
-  final Map<ComputerAgent, McpApiKey> agentKeys;
+
+  /// Live grants Muse holds.
+  final List<String> museGrantIds;
+
+  /// The key each agent's row describes ([currentAgentKey]).
+  final Map<KeyAgent, McpApiKey> agentKeys;
 
   /// Required scopes no live ChatGPT grant carries. Empty when the grants do not list scopes, so
   /// an older grant record is never mistaken for a partial one.
@@ -106,65 +226,81 @@ class AgentConnections {
 
   bool get claudeConnected => claudeGrantIds.isNotEmpty;
 
+  bool get museConnected => museGrantIds.isNotEmpty;
+
   /// ChatGPT is connected but was approved without access the screens rely on; connecting again
   /// asks for it.
   bool get chatGptNeedsReconnect => chatGptConnected && chatGptMissingScopes.isNotEmpty;
 
-  /// ChatGPT can look up a conversation for "Ask About This Conversation".
-  bool get chatGptCanReadConversations => chatGptConnected && !chatGptMissingScopes.contains('conversations.read');
+  /// Agents the person named themselves, alphabetically.
+  List<KeyAgent> get customAgents => agentKeys.keys.where((agent) => agent.isCustom).toList()
+    ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
-  AgentConnections withoutChatGpt() =>
-      AgentConnections(chatGptGrantIds: const [], agentKeys: agentKeys, claudeGrantIds: claudeGrantIds);
+  McpApiKey? keyFor(KeyAgent agent) => agentKeys[agent];
 
-  AgentConnections withoutClaude() => AgentConnections(
-        chatGptGrantIds: chatGptGrantIds,
-        agentKeys: agentKeys,
-        chatGptMissingScopes: chatGptMissingScopes,
+  AgentConnections _copy({
+    List<String>? chatGptGrantIds,
+    Set<String>? chatGptMissingScopes,
+    List<String>? claudeGrantIds,
+    List<String>? museGrantIds,
+    Map<KeyAgent, McpApiKey>? agentKeys,
+  }) =>
+      AgentConnections(
+        chatGptGrantIds: chatGptGrantIds ?? this.chatGptGrantIds,
+        chatGptMissingScopes: chatGptMissingScopes ?? this.chatGptMissingScopes,
+        claudeGrantIds: claudeGrantIds ?? this.claudeGrantIds,
+        museGrantIds: museGrantIds ?? this.museGrantIds,
+        agentKeys: agentKeys ?? this.agentKeys,
       );
 
-  AgentConnections withoutAgentKey(ComputerAgent agent) => AgentConnections(
-        chatGptGrantIds: chatGptGrantIds,
-        agentKeys: {...agentKeys}..remove(agent),
-        chatGptMissingScopes: chatGptMissingScopes,
-        claudeGrantIds: claudeGrantIds,
-      );
+  AgentConnections withoutChatGpt() => _copy(chatGptGrantIds: const [], chatGptMissingScopes: const {});
+
+  AgentConnections withoutClaude() => _copy(claudeGrantIds: const []);
+
+  AgentConnections withoutMuse() => _copy(museGrantIds: const []);
+
+  AgentConnections withoutAgentKey(KeyAgent agent) => _copy(agentKeys: {...agentKeys}..remove(agent));
 
   static AgentConnections from({
     required List<Map<String, dynamic>> grants,
     required List<McpApiKey> keys,
     ConnectorAccess? chatGptAccess,
     ConnectorAccess? claudeAccess,
+    ConnectorAccess? museAccess,
   }) {
     final clientIds = chatGptAccess?.clientIds ?? chatGptClientIds;
     final claudeIds = claudeAccess?.clientIds ?? claudeClientIds;
+    final museIds = museAccess?.clientIds ?? museClientIds;
     final requiredScopes = chatGptAccess?.requiredScopes ?? chatGptRequiredScopes;
     final live = [
       for (final grant in grants)
-        if (clientIds.contains(grant['client_id']) && isLiveGrant(grant) && grant['id'] is String) grant,
+        if (grant['client_id'] is String && isLiveGrant(grant) && grant['id'] is String) grant,
     ];
-    final chatGpt = [for (final grant in live) grant['id'] as String];
-    final claude = [
-      for (final grant in grants)
-        if (grant['client_id'] is String &&
-            isClaudeClientId(grant['client_id'] as String, ids: claudeIds) &&
-            isLiveGrant(grant) &&
-            grant['id'] is String)
-          grant['id'] as String,
+    final chatGptLive = [
+      for (final grant in live)
+        if (clientIds.contains(grant['client_id'])) grant,
     ];
     final scopes = <String>{
-      for (final grant in live)
+      for (final grant in chatGptLive)
         if (grant['scopes'] is List) ...(grant['scopes'] as List).whereType<String>(),
     };
-    final agentKeys = <ComputerAgent, McpApiKey>{};
-    for (final agent in ComputerAgent.values) {
-      final matches = keys.where((key) => key.name == agent.keyName).toList();
-      if (matches.isNotEmpty) agentKeys[agent] = matches.first;
+    final byAgent = <KeyAgent, List<McpApiKey>>{};
+    for (final key in keys) {
+      final agent = KeyAgent.fromKeyName(key.name);
+      if (agent != null) byAgent.putIfAbsent(agent, () => []).add(key);
     }
     return AgentConnections(
-      chatGptGrantIds: chatGpt,
-      agentKeys: agentKeys,
+      chatGptGrantIds: [for (final grant in chatGptLive) grant['id'] as String],
+      agentKeys: {for (final entry in byAgent.entries) entry.key: currentAgentKey(entry.value)},
       chatGptMissingScopes: scopes.isEmpty ? const {} : requiredScopes.difference(scopes),
-      claudeGrantIds: claude,
+      claudeGrantIds: [
+        for (final grant in live)
+          if (isClaudeClientId(grant['client_id'] as String, ids: claudeIds)) grant['id'] as String,
+      ],
+      museGrantIds: [
+        for (final grant in live)
+          if (museIds.contains(grant['client_id'])) grant['id'] as String,
+      ],
     );
   }
 }
@@ -195,13 +331,29 @@ class AgentConnectService {
   final Future<ZkrShare> Function(String secret) _share;
   final String? _apiBase;
 
+  /// Loads what is connected. Keys an agent has replaced by using a newer one
+  /// ([supersededAgentKeys]) are revoked on the way, best effort: the list already describes each
+  /// agent by its newest used key, and the next load retries a delete that failed.
   Future<AgentConnections> load() async {
     final results = await Future.wait([_loadGrants(), _loadKeys()]);
+    final grants = results[0] as McpOauthGrants;
+    final keys = results[1] as List<McpApiKey>;
+    final superseded = supersededAgentKeys(keys);
+    if (superseded.isNotEmpty) {
+      await Future.wait(superseded.map((key) => _deleteKey(key.id).catchError((Object e) {
+            Logger.debug('Revoking a replaced agent key failed: $e');
+          })));
+    }
+    final gone = {for (final key in superseded) key.id};
     return AgentConnections.from(
-      grants: (results[0] as McpOauthGrants).grants,
-      chatGptAccess: (results[0] as McpOauthGrants).chatGptAccess,
-      claudeAccess: (results[0] as McpOauthGrants).claudeAccess,
-      keys: results[1] as List<McpApiKey>,
+      grants: grants.grants,
+      chatGptAccess: grants.chatGptAccess,
+      claudeAccess: grants.claudeAccess,
+      museAccess: grants.museAccess,
+      keys: [
+        for (final key in keys)
+          if (!gone.contains(key.id)) key
+      ],
     );
   }
 
@@ -215,33 +367,25 @@ class AgentConnectService {
     return keys.isNotEmpty || grants.any(isLiveGrant);
   }
 
-  /// Whether ChatGPT can look up a conversation; grants only, for surfaces that do not show keys.
-  Future<bool> chatGptCanReadConversations() async {
-    final response = await _loadGrants();
-    return AgentConnections.from(
-      grants: response.grants,
-      keys: const [],
-      chatGptAccess: response.chatGptAccess,
-    ).chatGptCanReadConversations;
-  }
-
   Future<void> disconnectChatGpt(AgentConnections connections) =>
       Future.wait(connections.chatGptGrantIds.map(_revokeGrant));
 
   Future<void> disconnectClaude(AgentConnections connections) =>
       Future.wait(connections.claudeGrantIds.map(_revokeGrant));
 
-  /// The hosted MCP server URL a custom connector (Claude) is pointed at.
+  Future<void> disconnectMuse(AgentConnections connections) => Future.wait(connections.museGrantIds.map(_revokeGrant));
+
+  /// The hosted MCP server URL a custom connector (Claude, Muse) is pointed at.
   String get mcpServerUrl => hostedMcpUrl(_base);
 
-  /// The prompt [agent] receives, with a placeholder where the one-time link goes. Shown before
+  /// The prompt an agent receives, with a placeholder where the one-time link goes. Shown before
   /// any key exists, so opening the sheet never creates one.
   String previewPrompt() => buildMcpKeyPrompt(_base, '<one-time secure link — made when you copy>');
 
   /// Creates a key named for [agent], seals it in a one-time link, and returns the prompt that
-  /// carries the link. If the link cannot be made, the new key is deleted again. Older keys are left
-  /// alone here; [retireOlderKeys] replaces them once the new prompt has been handed over.
-  Future<PreparedAgentPrompt> preparePrompt(ComputerAgent agent) async {
+  /// carries the link. If the link cannot be made, the new key is deleted again. Older keys stay:
+  /// [load] retires them once the agent has used the new one.
+  Future<PreparedAgentPrompt> preparePrompt(KeyAgent agent) async {
     final created = await _createKey(agent.keyName);
     try {
       final share = await _share(created.key);
@@ -252,32 +396,22 @@ class AgentConnectService {
     }
   }
 
-  /// One live key per agent: revokes every key with [agent]'s name except [keepKeyId]. Called only
-  /// after the new prompt was copied, so an abandoned or failed attempt never cuts off a working
-  /// agent, and a list that missed a key (a failed reload) cannot leave a forgotten one behind.
-  /// Best effort: the next link for this agent retries.
-  Future<void> retireOlderKeys(ComputerAgent agent, String keepKeyId) async {
-    try {
-      final older = (await _loadKeys()).where((key) => key.name == agent.keyName && key.id != keepKeyId);
-      await Future.wait(older.map((key) => _deleteKey(key.id)));
-    } catch (e) {
-      // Still best effort, but no longer silent: revokeAgent sweeps any key left behind.
-      Logger.debug('retireOlderKeys failed for ${agent.keyName}: $e');
-    }
-  }
+  /// Creates a key named for [agent] and returns its secret, for an agent that keeps secrets only
+  /// in a vault the person fills in by hand and cannot open a zkr link. Like [preparePrompt], older
+  /// keys stay until the agent uses this one.
+  Future<McpApiKeyCreated> createRawKey(KeyAgent agent) => _createKey(agent.keyName);
 
   String get _base => _apiBase ?? Env.apiBaseUrl ?? 'https://api.omi.me/';
 
   Future<void> revokeKey(String keyId) => _deleteKey(keyId);
 
-  /// Revokes every key [agent] holds, not only the one on screen: a failed [retireOlderKeys] can
-  /// leave an older key alive under the same name. Reloads the list first, so a stale screen cannot
-  /// miss one, and throws if any delete fails so the agent is never shown gone while a key works.
+  /// Revokes every key [agent] holds, not only the one on screen: an unused newer link, or an older
+  /// key not yet retired, works too. Reloads the list first, so a stale screen cannot miss one, and
+  /// throws if any delete fails so the agent is never shown gone while a key works.
   ///
   /// If the list itself cannot load, the shown key is still revoked and the call throws, so the
-  /// sheet says it failed and a retry (with a working list) sweeps the rest. A key the list no
-  /// longer has is already gone and is not deleted twice.
-  Future<void> revokeAgent(ComputerAgent agent, {required String shownKeyId}) async {
+  /// sheet says it failed and a retry (with a working list) sweeps the rest.
+  Future<void> revokeAgent(KeyAgent agent, {required String shownKeyId}) async {
     final List<McpApiKey> listed;
     try {
       listed = await _loadKeys();
@@ -287,7 +421,7 @@ class AgentConnectService {
     }
     final ids = [
       for (final key in listed)
-        if (key.name == agent.keyName) key.id
+        if (KeyAgent.fromKeyName(key.name) == agent) key.id
     ];
     await Future.wait(ids.map(_deleteKey));
   }

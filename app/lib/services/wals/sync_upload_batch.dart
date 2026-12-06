@@ -6,6 +6,7 @@ import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_ring_position.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 
 /// One batch is one server-side sync job, and a job must finish inside the
 /// backend's 600s stale guard (backend/database/sync_jobs.py). The job's cost
@@ -40,13 +41,51 @@ List<Wal> _takeWithinBudget(Iterable<Wal> wals) {
 
 const _captureEvidenceHeaderMaxBytes = 4096;
 
-final _captureClaimRootPattern = RegExp(
-  r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
-);
-final _captureClaimNamePattern = RegExp(r'^[A-Za-z0-9_.\-]{1,255}$');
+bool _isAsciiHexDigit(int c) =>
+    (c >= 0x30 && c <= 0x39) || // 0-9
+    (c >= 0x41 && c <= 0x46) || // A-F
+    (c >= 0x61 && c <= 0x66); // a-f
 
-String _walUploadFileName(Wal wal) =>
-    (wal.filePath != null && wal.filePath!.isNotEmpty) ? wal.filePath!.split('/').last : wal.getFileName();
+/// Exact zero-allocation equivalent of
+/// `RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')`.
+bool _isValidCaptureClaimRoot(String root) {
+  if (root.length != 36) return false;
+  for (var i = 0; i < 36; i++) {
+    final c = root.codeUnitAt(i);
+    if (i == 8 || i == 13 || i == 18 || i == 23) {
+      if (c != 0x2D) return false; // '-'
+    } else if (!_isAsciiHexDigit(c)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Exact zero-allocation equivalent of `RegExp(r'^[A-Za-z0-9_.\-]{1,255}$')`.
+bool _isValidCaptureClaimName(String name) {
+  final len = name.length;
+  if (len == 0 || len > 255) return false;
+  for (var i = 0; i < len; i++) {
+    final c = name.codeUnitAt(i);
+    final ok = (c >= 0x61 && c <= 0x7A) || // a-z
+        (c >= 0x30 && c <= 0x39) || // 0-9
+        c == 0x5F || // _
+        c == 0x2E || // .
+        c == 0x2D || // -
+        (c >= 0x41 && c <= 0x5A); // A-Z
+    if (!ok) return false;
+  }
+  return true;
+}
+
+String _walUploadFileName(Wal wal) {
+  final filePath = wal.filePath;
+  if (filePath != null && filePath.isNotEmpty) {
+    final slash = filePath.lastIndexOf('/');
+    return slash < 0 ? filePath : filePath.substring(slash + 1);
+  }
+  return wal.getFileName();
+}
 
 bool _legacyCaptureClaimable(Wal wal, String name) {
   final root = wal.captureRoot;
@@ -61,8 +100,8 @@ bool _legacyCaptureClaimable(Wal wal, String name) {
       wal.sampleRate > 0 &&
       wal.channel == 1 &&
       (wal.codec.isOpusSupported() || wal.codec == BleAudioCodec.pcm16) &&
-      _captureClaimRootPattern.hasMatch(root) &&
-      _captureClaimNamePattern.hasMatch(name);
+      _isValidCaptureClaimRoot(root) &&
+      _isValidCaptureClaimName(name);
 }
 
 Map<String, dynamic>? _legacyCaptureClaim(Wal wal, String name) {
@@ -87,7 +126,7 @@ Map<String, dynamic>? _captureEvidenceClaim(Wal wal, String name) {
       wal.fileSha256 == null ||
       wal.totalFrames <= 0 ||
       wal.channel != 1 ||
-      !_captureClaimNamePattern.hasMatch(name)) {
+      !_isValidCaptureClaimName(name)) {
     return legacy;
   }
   final ring = wal.ringPosition;
@@ -235,6 +274,44 @@ Map<Wal, String> recordingGroupKeys(List<Wal> wals) {
   return keys;
 }
 
+/// Computes the exact same [recordingGroupKeys] entries as
+/// `recordingGroupKeys(allWals)` for every WAL in [targets], without computing
+/// keys for already-synced/non-target keyed WALs or scanning unrelated devices
+/// for id-less runs.
+Map<Wal, String> recordingGroupKeysForTargets(List<Wal> allWals, Iterable<Wal> targets) {
+  final keys = <Wal, String>{};
+  Set<String>? neededIdlessDevices;
+  for (final wal in targets) {
+    if (wal.conversationId != null || wal.recordingSessionId != null) {
+      keys[wal] = recordingGroupKey(wal);
+    } else {
+      (neededIdlessDevices ??= <String>{}).add(wal.device);
+    }
+  }
+  if (neededIdlessDevices == null) return keys;
+  final byDevice = <String, List<Wal>>{};
+  for (final wal in allWals) {
+    if (wal.conversationId == null && wal.recordingSessionId == null && neededIdlessDevices.contains(wal.device)) {
+      byDevice.putIfAbsent(wal.device, () => []).add(wal);
+    }
+  }
+  for (final entry in byDevice.entries) {
+    final run = entry.value..sort((a, b) => a.timerStart.compareTo(b.timerStart));
+    var runStart = run.first.timerStart;
+    var runEnd = run.first.timerStart + run.first.seconds;
+    for (final wal in run) {
+      if (wal.timerStart > runEnd + _deviceRunGapToleranceSeconds) {
+        runStart = wal.timerStart;
+        runEnd = wal.timerStart + wal.seconds;
+      } else if (wal.timerStart + wal.seconds > runEnd) {
+        runEnd = wal.timerStart + wal.seconds;
+      }
+      keys[wal] = 'device-run|${entry.key}|$runStart';
+    }
+  }
+  return keys;
+}
+
 /// Batches one recording may consume before a drain with other recordings
 /// waiting moves on to them (36 × 300s = 3h of audio). Oldest-first ordering
 /// is kept for the server's backfill deadline, but a pathological recording
@@ -303,7 +380,12 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
   if (indexed.isEmpty) return const [];
   final ordered = [for (final entry in indexed) entry.$1];
   bool isEndFile(Wal wal) => EndCheckpointUploads.endIdFor([wal.filePath ?? '']) != null;
-  if (isEndFile(ordered.first)) return [ordered.first];
+  // The backend admission key covers the entire bundle. Keep each positioned
+  // safety WAL's identity stable if more audio seals during an ambiguous POST.
+  final shared = ReliabilityExperiments.enabled('shared_capture_receipts');
+  bool singleJob(Wal wal) =>
+      isEndFile(wal) || (shared && wal.conversationId?.isNotEmpty == true && captureEvidenceWalClaimable(wal));
+  if (singleJob(ordered.first)) return [ordered.first];
   final conversationId = ordered.first.conversationId;
   final recordingSessionId = ordered.first.recordingSessionId;
   final phone = _isPhoneMicrophoneUpload(ordered.first);
@@ -313,7 +395,7 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
   final group = ordered
       .where(
         (wal) =>
-            !isEndFile(wal) &&
+            !singleJob(wal) &&
             _isPhoneMicrophoneUpload(wal) == phone &&
             wal.conversationId == conversationId &&
             wal.recordingSessionId == recordingSessionId &&

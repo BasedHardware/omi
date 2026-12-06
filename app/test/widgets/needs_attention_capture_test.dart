@@ -14,7 +14,7 @@ import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/review.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
-import 'package:omi/pages/activity/activity_bell_button.dart';
+import 'package:omi/pages/activity/activity_settings_row.dart';
 import 'package:omi/pages/activity/activity_page.dart';
 import 'package:omi/pages/activity/activity_seen.dart';
 import 'package:omi/pages/activity/needs_attention_section.dart';
@@ -403,14 +403,14 @@ void main() {
 
       _seedStorage(monitor);
       await tester.pumpWidget(pageApp(Scaffold(
-        body: Center(child: ActivityBellButton(seen: seen, pendingWork: store, captureMonitor: monitor)),
+        body: Center(child: ActivitySettingsRow(seen: seen, pendingWork: store, captureMonitor: monitor)),
       )));
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget);
+      expect(find.byKey(const ValueKey('activity_attention_dot')), findsOneWidget);
       expect(find.bySemanticsLabel('Activity, needs attention'), findsOneWidget);
 
       monitor.markCaptureAttentionSeen();
       await tester.pump();
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
+      expect(find.byKey(const ValueKey('activity_attention_dot')), findsNothing);
     });
 
     testWidgets('a stalled pendant link lights the warning dot until audio flows again', (tester) async {
@@ -421,9 +421,9 @@ void main() {
       final seen = ActivitySeen(read: () => stored, write: (v) => stored = v, owner: () => 'u');
 
       await tester.pumpWidget(pageApp(Scaffold(
-        body: Center(child: ActivityBellButton(seen: seen, pendingWork: store, captureMonitor: monitor)),
+        body: Center(child: ActivitySettingsRow(seen: seen, pendingWork: store, captureMonitor: monitor)),
       )));
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
+      expect(find.byKey(const ValueKey('activity_attention_dot')), findsNothing);
 
       for (var i = 0; i < 3; i++) {
         final handle = monitor.onCaptureSessionConnected(deviceId: 'dev-a', source: 'omi');
@@ -432,7 +432,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(monitor.acuteEpisode, isNotNull);
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget,
+      expect(find.byKey(const ValueKey('activity_attention_dot')), findsOneWidget,
           reason: 'Home has no banner, so the bell carries an acute stall');
 
       final handle = monitor.onCaptureSessionConnected(deviceId: 'dev-a', source: 'omi');
@@ -440,7 +440,7 @@ void main() {
       monitor.onCaptureSessionEnded(handle, binaryBytesSent: 64);
       await tester.pump();
       expect(monitor.acuteEpisode, isNull);
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing,
+      expect(find.byKey(const ValueKey('activity_attention_dot')), findsNothing,
           reason: 'a resolved stall is no longer attention');
     });
   });

@@ -92,10 +92,16 @@ PINNED: dict[str, dict[str, str]] = {
         'notes-11': 'ad4467431b6707c53ec21fa11e69573834d30a61a12532aa232cf51d998a96c3',
         # SCA-4852 notes-12, re-pinned on the merge with main (main's ACTION_ITEMS_V2 removal touches the sources).
         'notes-12': '59b0ae12d0921fffe2bd9582a382519a96acc4baab7f860b2f3988354a1adcc1',
+        # notes-13: utils/prompts.py gains the guarded L1 memory prompt; notes output unchanged (notes-12 reusable).
+        'notes-13': '7dd90543f6627378fbdcde4bd141f41fed80b4994b8b54eb65950887c607874f',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
-    'l1': {'l1-1': 'a942e46fd3b975523d8401106347db495b7185d287fb8c3b203e698029283e0d'},
+    # Refreshed in place (CONVERSATIONS_V3_QUALITY_GUARDS): the guarded prompt is read only by
+    # new_memories_extractor (offline scripts/rag). The reuse-keyed L1 paths (canonical extractor and external
+    # text) never read it, so their output is unchanged and l1-1 checkpoints must not be re-bought. Re-pinned
+    # again when utils/llm/memories.py moved its prompt imports to module scope (no prompt text changed).
+    'l1': {'l1-1': '38995173b2461faf48563b59647ed0353fcf49b78ea2d22913805146c12d04d5'},
 }
 
 

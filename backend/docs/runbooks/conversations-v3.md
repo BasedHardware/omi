@@ -251,7 +251,10 @@ v3 reconcile (`backend` for on-open rebuilds, `backend-sync`, `backend-sync-back
 the own-word floor. Validated manual finishes remain visible at every setting.
 `CONVERSATIONS_V3_HOME_LIST_SHORT` (default `off`; `on` in prod for `backend`, `backend-sync`,
 `backend-sync-backfill`, `backend-integration` and `backend-projection-pump`) keeps a finished automatic
-conversation under either word minimum listed on Home. The row keeps its reason (`below_word_minimum` or
+conversation under either word minimum listed on Home when it stands alone. With the default-on
+`CONVERSATIONS_V3_HOME_FRAGMENT_FILTER`, an uncertain-background fragment under 20 own words stays hidden, and a
+completed full card can hide an already-loaded neighbouring short. Turn that switch off to restore the prior rules
+on subsequent passes. The row keeps its reason (`below_word_minimum` or
 `uncertain_background_below_word_minimum`), gets the same notes as when it was hidden and owes no
 conversation-created delivery. Media and recognized background stay hidden. To roll back, set the five
 prod overlay entries to `off`; deleting them leaves the value on the service.

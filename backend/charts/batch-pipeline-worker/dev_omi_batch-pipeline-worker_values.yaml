@@ -8,9 +8,9 @@ serviceAccountName: batch-pipeline-worker
 gcpServiceAccount: batch-pipeline-worker@based-hardware-dev.iam.gserviceaccount.com
 bucket: based-hardware-dev-batch-pipeline-staging
 dataPlaneProject: based-hardware
-# Dev's data plane is prod: the SCA-6184 cutover sets firestoreDataPlaneDatabaseId to omi-uc1.
+# Dev's data plane is prod: SCA-6184 cutover to omi-uc1. Rollback: "" ((default) nam5).
 # firestoreDatabaseId stays empty in dev (the chart refuses it).
-firestoreDataPlaneDatabaseId: ""
+firestoreDataPlaneDatabaseId: "omi-uc1"
 stage: dev
 namespace: batch_pipeline_dev
 secretName: dev-omi-backend-secrets

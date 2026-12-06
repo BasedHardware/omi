@@ -24,6 +24,8 @@ from database.firestore_query_types import FieldIndexRequirement  # noqa: E402
 from scripts import firestore_field_indexes as field_indexes  # noqa: E402
 
 DEFAULT_DATABASE = '(default)'
+DEFAULT_RUNTIME_ENV_PATH = BACKEND_ROOT / 'deploy' / 'runtime_env.yaml'
+PROD_MANIFEST_PROJECT = 'based-hardware'
 DEFAULT_TIMEOUT_SECONDS = 900.0
 DEFAULT_POLL_INTERVAL_SECONDS = 10.0
 DEFAULT_PROPOSAL_TTL_SECONDS = 3600
@@ -1224,6 +1226,87 @@ def reconcile(
     )
 
 
+def _parse_prod_manifest_database_stdlib(text: str) -> str:
+    """Extract environments.prod.cloud_run.services.backend.env.FIRESTORE_DATABASE_ID without PyYAML."""
+    stack: list[tuple[int, str]] = []
+    target_path = ('environments', 'prod', 'cloud_run', 'services', 'backend', 'env', 'FIRESTORE_DATABASE_ID')
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith('#'):
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(' '))
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        if ':' not in stripped:
+            continue
+        key, _, rest = stripped.partition(':')
+        key = key.strip()
+        val = rest.strip()
+        cur_path = tuple(k for _, k in stack) + (key,)
+        if cur_path == target_path:
+            if val.startswith('{'):
+                for part in val.strip('{}').split(','):
+                    k, _, v = part.partition(':')
+                    if k.strip() == 'value':
+                        cleaned = v.strip().strip("'\"")
+                        return cleaned or DEFAULT_DATABASE
+            elif val:
+                cleaned = val.strip().strip("'\"")
+                return cleaned or DEFAULT_DATABASE
+        elif cur_path == target_path + ('value',):
+            cleaned = val.strip().strip("'\"")
+            return cleaned or DEFAULT_DATABASE
+        if not val:
+            stack.append((indent, key))
+    return DEFAULT_DATABASE
+
+
+def expected_prod_manifest_database(runtime_env_path: Path | None = None) -> str:
+    """Return the Firestore database rendered for prod backend in runtime_env.yaml."""
+    path = runtime_env_path or DEFAULT_RUNTIME_ENV_PATH
+    if not path.is_file():
+        return DEFAULT_DATABASE
+    text = path.read_text(encoding='utf-8')
+    try:
+        import yaml  # type: ignore[import-untyped]
+
+        loader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
+        data = yaml.load(text, Loader=loader) or {}
+        env = (
+            data.get('environments', {})
+            .get('prod', {})
+            .get('cloud_run', {})
+            .get('services', {})
+            .get('backend', {})
+            .get('env', {})
+        )
+        entry = env.get('FIRESTORE_DATABASE_ID')
+        raw = entry.get('value') if isinstance(entry, Mapping) else entry
+        cleaned = str(raw or '').strip()
+        return cleaned or DEFAULT_DATABASE
+    except ImportError:
+        return _parse_prod_manifest_database_stdlib(text)
+
+
+def validate_database_against_prod_manifest(
+    project: str,
+    database: str,
+    *,
+    runtime_env_path: Path | None = None,
+) -> None:
+    """Fail closed when prod index gates/reconcilers target a different database than runtime_env.yaml."""
+    if project != PROD_MANIFEST_PROJECT:
+        return
+    expected = expected_prod_manifest_database(runtime_env_path)
+    normalized = (database or '').strip() or DEFAULT_DATABASE
+    if normalized != expected:
+        raise ValueError(
+            f'Firestore database {normalized!r} for project {project!r} does not match '
+            f'prod manifest FIRESTORE_DATABASE_ID={expected!r}; set the GitHub prod environment '
+            f'variable FIRESTORE_DATABASE_ID={expected} before running index gates or reconcilers'
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project')
@@ -1273,6 +1356,7 @@ def main() -> int:
             return 0
         if not args.project:
             raise ValueError('--project is required for reconciliation')
+        validate_database_against_prod_manifest(args.project, args.database)
         if args.validate_proposal is not None:
             if args.add_only_base is not None:
                 raise ValueError('--add-only-base cannot validate proposals')

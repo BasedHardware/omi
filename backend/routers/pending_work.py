@@ -40,7 +40,7 @@ def pending_work(
     channel: Optional[str] = Header(None, alias=APP_CHANNEL_HEADER),
     home_ownership: Optional[str] = Header(None, alias=OWNERSHIP_HEADER),
 ):
-    attention = store.list_items(uid, limit=store.LIMIT)
+    attention = store.list_items(uid, limit=store.LIMIT, hide_aged=True)
     conversations = store.pending_conversations(uid)
     if ownership_enabled(uid):
         represented = {cid for item in conversations for cid in item['conversation_ids']}
@@ -57,7 +57,7 @@ def pending_work(
 
 @router.get('/v1/attention-items', response_model=AttentionItemsPage)
 def attention_items(uid: str = Depends(auth.get_current_user_uid)):
-    items = store.list_items(uid)
+    items = store.list_items(uid, hide_aged=True)
     return {'enabled': True, 'items': items, 'unseen_count': sum(not item['seen'] for item in items)}
 
 
@@ -65,8 +65,18 @@ def _operation_response(operation: dict[str, Any]) -> dict[str, Any]:
     return {'operation_id': operation['operation_id'], 'state': operation['state']}
 
 
-def _run(uid: str, item_id: str, operation: dict[str, Any], background_tasks: BackgroundTasks) -> None:
-    # Existing reprocess is synchronous. Share its implementation, preserving speaker learning.
+def run_claimed_retry(
+    uid: str,
+    item_id: str | None,
+    operation: dict[str, Any],
+    background_tasks: BackgroundTasks,
+    *,
+    first_party_only: bool = False,
+) -> None:
+    """Run one owned claim and finish it; the attention Retry and the automatic retry share it.
+
+    Existing reprocess is synchronous. Share its implementation, preserving speaker learning.
+    """
     from routers.conversations import execute_reprocess
     from database import conversations as conversations_db
     from utils.conversations.factory import deserialize_conversation
@@ -96,6 +106,7 @@ def _run(uid: str, item_id: str, operation: dict[str, Any], background_tasks: Ba
             bool(raw.get('discarded')),
             background_tasks,
             None,
+            first_party_only=first_party_only,
         )
         state = 'failed' if not result.structured.overview else 'succeeded'
     except Exception:
@@ -121,7 +132,8 @@ def _claim_item(uid: str, item_id: str, idempotency_key: str | None = None) -> t
 def retry_all(
     request: RetryAllRequest, background_tasks: BackgroundTasks, uid: str = Depends(auth.get_current_user_uid)
 ):
-    items = [item for item in store.list_items(uid) if item['retryable']]
+    # Retry only what Activity shows; aged items stay hidden and unpaid.
+    items = [item for item in store.list_items(uid, hide_aged=True) if item['retryable']]
     request_ref = (
         db.collection('users')
         .document(uid)
@@ -170,7 +182,7 @@ def retry_all(
     response, owned = run_transactional(db, reserve)
     for item_id, operation in owned:
         try:
-            _run(uid, item_id, operation, background_tasks)
+            run_claimed_retry(uid, item_id, operation, background_tasks)
         except Exception:
             logging.getLogger(__name__).error('Attention retry failed operation_id=%s', operation['operation_id'])
     return response
@@ -200,7 +212,7 @@ def retry(
             return JSONResponse(status_code=409, content={'state': 'not_retryable'})
         raise
     if owned:
-        _run(uid, item_id, operation, background_tasks)
+        run_claimed_retry(uid, item_id, operation, background_tasks)
     return _operation_response(operation)
 
 
