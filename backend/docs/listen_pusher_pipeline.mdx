@@ -5524,7 +5524,7 @@ committed speech into a fresh conversation.
 | `conversation_session` | `{type, conversation_id, recording_session_id?, status}` | Exact recording-to-conversation binding; identified clients require IDs to match |
 | `memory_processing_started` | `{type, recording_session_id?, memory: {id, ...}}` | Conversation sent to pusher for LLM; only emitted for the listen session's current conversation |
 | `memory_created` | `{type, recording_session_id?, memory: {id, structured: {title, overview, ...}}}` | LLM processing complete; only emitted for the listen session's current conversation |
-| `speaker_label_suggestion` | `{type, speaker_id, person_id, person_name, segment_id, suggested_person_id?}` | Speaker matched via embedding. With `PINNED_SPEAKER_PRIOR_ENABLED`, a pinned near-miss arrives with an empty `person_id` (a suggestion, never a label) and `suggested_person_id` naming the pinned person; the field is omitted otherwise |
+| `speaker_label_suggestion` | `{type, speaker_id, person_id, person_name, segment_id, suggested_person_id?}` | An embedding match may carry a label in `person_id`. An introduction or a pinned near-miss (when `PINNED_SPEAKER_PRIOR_ENABLED` is on) carries an empty `person_id`. Its optional `suggested_person_id` identifies a contact the client can offer for confirmation using `person_name`. |
 
 ### Client → Server
 
@@ -9387,8 +9387,10 @@ contracts only, not a population role-inversion rate or real-audio acceptance.
 
 Speaker refinement uses the same evidence record: count hints cannot merge
 confident distinct identities, and desktop-channel/near-field anchors remain
-explicit candidates. Live text-only introductions cannot create or link people
-in the speaker serve cohort. Unknown acoustic evidence preserves the existing
+explicit candidates. Live text-only introductions can suggest an existing
+contact across speaker evidence modes. An explicit introduction can create a
+contact when the session permits speaker creation. Voice evidence or manual
+confirmation assigns the transcript label. Unknown acoustic evidence preserves the existing
 identity/status; count consolidation does not require an identity claim.
 
 `MEDIA_NOISE_MODE` classifies before paid notes, using current speaker evidence
