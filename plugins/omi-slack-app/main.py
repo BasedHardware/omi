@@ -16,7 +16,13 @@ from simple_storage import SimpleUserStorage, SimpleSessionStorage
 _PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 if _PLUGIN_DIR not in sys.path:
     sys.path.insert(0, _PLUGIN_DIR)
-from omi_plugin_auth import require_query_delivery, require_tool_call
+from omi_plugin_auth import (
+    page_account,
+    require_query_delivery,
+    require_tool_call,
+    signin_required_page,
+    start_session,
+)
 from slack_settings_auth import (
     COOKIE_MAX_AGE_SECONDS,
     COOKIE_NAME,
@@ -170,7 +176,7 @@ async def shutdown_event():
 
 
 @app.get("/")
-async def root(uid: str = Query(None)):
+async def root(request: Request, uid: str = Query(None), omi_token: str = Query(None)):
     """Root endpoint - Homepage with channel selection (mobile-first UI)."""
     if not uid:
         return {
@@ -184,6 +190,9 @@ async def root(uid: str = Query(None)):
             }
         }
     
+    if page_account(request, uid, omi_token) is None:
+        return signin_required_page("Slack")
+
     # Get user info
     user = SimpleUserStorage.get_user(uid)
     
@@ -191,7 +200,7 @@ async def root(uid: str = Query(None)):
         # Not authenticated - show auth page
         uid_q = quote(uid, safe="")
         auth_url = f"/auth?uid={uid_q}"
-        return HTMLResponse(content=f"""
+        return start_session(HTMLResponse(content=f"""
         <html>
             <head>
                 <meta charset="utf-8">
@@ -260,7 +269,7 @@ async def root(uid: str = Query(None)):
                 </div>
             </body>
         </html>
-        """)
+        """), uid)
     
     # Authenticated - show channel selection page
     channels = user.get("available_channels", [])
@@ -277,7 +286,7 @@ async def root(uid: str = Query(None)):
         escaped_name = html.escape(str(channel['name']), quote=True)
         channel_options += f'<option value="{escaped_id}" {selected_attr}>{privacy} {escaped_name}</option>'
     
-    return HTMLResponse(content=f"""
+    return start_session(HTMLResponse(content=f"""
     <html>
         <head>
             <meta charset="utf-8">
@@ -431,12 +440,18 @@ async def root(uid: str = Query(None)):
             </script>
         </body>
     </html>
-    """)
+    """), uid)
 
 
 @app.get("/auth")
-async def auth_start(uid: str = Query(..., description="User ID from OMI")):
+async def auth_start(
+    request: Request,
+    uid: str = Query(..., description="User ID from OMI"),
+    omi_token: str = Query(None),
+):
     """Start OAuth flow for Slack authentication."""
+    if page_account(request, uid, omi_token) is None:
+        return signin_required_page("Slack")
     redirect_uri = os.getenv("OAUTH_REDIRECT_URL", "http://localhost:8000/auth/callback")
     
     try:
@@ -447,7 +462,7 @@ async def auth_start(uid: str = Query(..., description="User ID from OMI")):
         # Get authorization URL
         auth_url = slack_client.get_authorization_url(redirect_uri, state)
         
-        return RedirectResponse(url=auth_url)
+        return start_session(RedirectResponse(url=auth_url), uid)
     except Exception as e:
         import traceback
         traceback.print_exc()

@@ -195,6 +195,12 @@ def test_unconfigured_plugin_fails_closed(monkeypatch):
     assert _post_json(MODULE_CLIENT, "/tools/act", BODY, _signed("/tools/act", BODY)).status_code == 503
 
 
+def test_transition_mode_never_relaxes_an_unconfigured_plugin(monkeypatch):
+    monkeypatch.setenv("OMI_PLUGIN_AUTH_MODE", "transition")
+    monkeypatch.delenv("OMI_PLUGIN_SIGNING_KEY")
+    assert _post_json(MODULE_CLIENT, "/tools/act", BODY).status_code == 503
+
+
 def test_transition_mode_accepts_unsigned_but_still_checks_signatures(monkeypatch):
     monkeypatch.setenv("OMI_PLUGIN_AUTH_MODE", "transition")
     assert _post_json(MODULE_CLIENT, "/tools/act", BODY).status_code == 200
@@ -245,6 +251,7 @@ def test_settings_page_needs_a_fresh_grant_or_the_session():
     assert auth.page_account(_Req(), OTHER, grant) is None
     assert auth.page_account(_Req(), UID, SIGNER.token(UID, "status")) is None
     assert auth.page_account(_Req(), UID, SIGNER.token(UID, "setup", ttl=-120)) is None
+    assert auth.page_account(_Req(), UID, grant) is None, "a setup grant starts one session only"
 
     response = auth.start_session(_Resp(), UID)
     session = {auth.SESSION_COOKIE: response.cookies[auth.SESSION_COOKIE]}
@@ -312,6 +319,8 @@ SESSION_ROUTES = {
 }
 # GET pages that render per-account settings or start OAuth.
 PAGE_ROUTES = {
+    "omi-slack-app": ["/", "/auth"],
+    "omi-clickup-app": ["/", "/auth"],
     "omi-twitter-chat-tools-app": ["/", "/auth/twitter"],
     "omi-google-calendar-app": ["/", "/auth/google"],
     "omi-hive-app": ["/"],

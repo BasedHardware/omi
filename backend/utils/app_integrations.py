@@ -641,6 +641,24 @@ def _process_proactive_notification(uid: str, app: App, data):
     return message
 
 
+def _plugin_delivery_headers(app_id: str, uid: str, url: str, *, payload=None, body: bytes | None = None) -> dict:
+    """Signed headers for a registered plugin, {} for a legacy app.
+
+    A registration that does not match the webhook is a configuration error, not a
+    delivery failure: it is logged and raises ValueError without touching app health.
+    """
+    try:
+        transport = plugin_transport(app_id)
+        if transport is None:
+            return {}
+        if body is not None:
+            return transport.raw_delivery_headers(uid, url, body)
+        return transport.delivery_headers(uid, url, payload)
+    except ValueError:
+        logger.warning('Realtime webhook for app %s does not match its plugin transport registration', app_id)
+        raise
+
+
 async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: bytearray):
     apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_realtime_audio_bytes() and app.enabled]
@@ -678,19 +696,22 @@ async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: 
         if not cb.allow_request():
             return
 
+        body = bytes(data)
+        try:
+            signed = _plugin_delivery_headers(app.id, uid, url, body=body)
+        except ValueError:
+            return
         try:
             headers = dict(pin_kwargs['headers'])
             headers['Content-Type'] = 'application/octet-stream'
-            transport = plugin_transport(app.id)
-            if transport:
-                headers.update(transport.raw_delivery_headers(uid, url, bytes(data)))
+            headers.update(signed)
             async with get_webhook_semaphore():
                 if not latest_wins_check(uid, version):
                     return  # Check again after acquiring semaphore
                 client = get_webhook_client()
                 response = await client.post(
                     pinned_url,
-                    content=bytes(data),
+                    content=body,
                     headers=headers,
                     extensions=pin_kwargs['extensions'],
                     follow_redirects=False,
@@ -768,12 +789,14 @@ async def _async_trigger_realtime_integrations(
             logger.info(f'trigger_realtime_integrations: circuit breaker open for {app.id}')
             return
 
+        payload = {"session_id": uid, "segments": [transcript_segment_for_client(s) for s in segments]}
         try:
-            payload = {"session_id": uid, "segments": [transcript_segment_for_client(s) for s in segments]}
-            headers = dict(pin_kwargs['headers'])
-            transport = plugin_transport(app.id)
-            if transport:
-                headers.update(transport.delivery_headers(uid, url, payload))
+            signed = _plugin_delivery_headers(app.id, uid, url, payload=payload)
+        except ValueError:
+            journey_attempt.fail('invalid_response')
+            return
+        try:
+            headers = {**pin_kwargs['headers'], **signed}
             async with get_webhook_semaphore():
                 client = get_webhook_client()
                 response = await client.post(

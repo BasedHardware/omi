@@ -152,3 +152,19 @@ async def test_realtime_audio_webhook_is_signed_over_raw_bytes(registered, monke
     claims = registered.decode(sent['headers'][HEADER], 'delivery')
     assert claims['sub'] == 'user-a' and claims['path'] == '/audio'
     assert claims['sha256'] == hashlib.sha256(sent['content']).hexdigest()
+
+
+@pytest.mark.asyncio
+async def test_realtime_webhook_off_the_registered_origin_is_a_config_error(registered, monkeypatch):
+    app = _realtime_app('/webhook')
+    app.external_integration.webhook_url = 'https://elsewhere.example.invalid/webhook'
+    client = _wire_realtime(monkeypatch, app)
+    failures = MagicMock()
+    monkeypatch.setattr(integrations, 'record_app_webhook_failure', failures)
+    monkeypatch.setattr(integrations, 'transcript_segment_for_client', lambda segment: segment)
+
+    await integrations._async_trigger_realtime_integrations('user-a', [{'text': 'hi'}], None)
+    await integrations._async_trigger_realtime_audio_bytes('user-a', 16000, bytearray(b'\x01'))
+
+    assert client.post.call_count == 0
+    assert failures.call_count == 0

@@ -13,7 +13,8 @@ least 32 bytes), the same app ID and key the backend registers for this app in
   HS256 token whose subject is the account and whose claims bind the request path,
   method and body digest. The account a route acts on must equal that subject.
 * Browser pages opened from Omi carry ``omi_token`` (a short-lived setup grant for
-  the account). A valid grant starts an HttpOnly, SameSite=Lax session cookie;
+  the account). A grant is used once per plugin process and starts an HttpOnly,
+  SameSite=Lax session cookie;
   settings writes, disconnect and OAuth start require that session.
 * OAuth ``state`` is a random value held in a signed, account-bound cookie for the
   browser that started the flow; the callback takes the account from that cookie,
@@ -43,11 +44,15 @@ ISSUER = "omi-plugin-transport/v1"
 DELIVERY_HEADER = "X-Omi-Plugin-Authorization"
 SESSION_COOKIE = "omi_plugin_session"
 STATE_COOKIE = "omi_plugin_oauth_state"
-SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
+SESSION_TTL_SECONDS = 24 * 60 * 60
 STATE_TTL_SECONDS = 15 * 60
 CLOCK_SKEW_SECONDS = 60
 
 logger = logging.getLogger(__name__)
+
+# Setup-grant IDs already used in this process, with their expiry. A grant starts
+# at most one session; a reload of the same page is served by that session.
+_used_grants: dict = {}
 
 
 def _unauthorized() -> HTTPException:
@@ -56,7 +61,7 @@ def _unauthorized() -> HTTPException:
 
 def _config() -> Tuple[str, bytes]:
     app_id = os.getenv("OMI_PLUGIN_APP_ID", "").strip()
-    key = os.getenv("OMI_PLUGIN_SIGNING_KEY", "")
+    key = os.getenv("OMI_PLUGIN_SIGNING_KEY", "").strip()
     if not app_id or len(key.encode("utf-8")) < 32:
         raise HTTPException(status_code=503, detail="omi plugin auth is not configured")
     return app_id, key.encode("utf-8")
@@ -138,12 +143,12 @@ async def require_delivery(request: Request, uid: Optional[str], *, raw_body: bo
     It must equal the signed subject; the signed path, method and body digest must
     match this request. ``raw_body`` hashes the raw bytes instead of canonical JSON.
     """
+    _config()
     tokens = request.headers.getlist(DELIVERY_HEADER)
     if not tokens:
         if _transition_mode() and uid:
             logger.warning("omi_plugin_unsigned_request path=%s", request.url.path)
             return uid
-        _config()
         raise _unauthorized()
     if len(tokens) != 1 or not uid:
         raise _unauthorized()
@@ -214,11 +219,24 @@ def session_uid(request: Request) -> Optional[str]:
     return uid or None
 
 
+def _consume_grant(claims: dict) -> bool:
+    """True the first time this process sees the grant's ID."""
+    now = time.time()
+    for jti, expires in list(_used_grants.items()):
+        if expires <= now:
+            _used_grants.pop(jti, None)
+    jti = str(claims["jti"])
+    if jti in _used_grants:
+        return False
+    _used_grants[jti] = float(claims["exp"]) + CLOCK_SKEW_SECONDS
+    return True
+
+
 def page_account(request: Request, uid: Optional[str], omi_token: Optional[str] = None) -> Optional[str]:
     """The account a browser page may act on, or None.
 
-    Accepts a fresh ``omi_token`` setup grant for ``uid`` or an existing session for
-    ``uid``. A bare uid never authorizes.
+    Accepts an unused ``omi_token`` setup grant for ``uid`` or an existing session
+    for ``uid``. A bare uid never authorizes.
     """
     if not uid:
         return None
@@ -228,7 +246,7 @@ def page_account(request: Request, uid: Optional[str], omi_token: Optional[str] 
             claims = verify_token(omi_token, "setup")
         except HTTPException:
             claims = None
-        if claims is not None and _same(claims["sub"], uid):
+        if claims is not None and _same(claims["sub"], uid) and _consume_grant(claims):
             return uid
     current = session_uid(request)
     if current is not None and _same(current, uid):

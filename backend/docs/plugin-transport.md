@@ -102,15 +102,18 @@ every app's real routes against this signer
 
 - `/tools/*` and backend webhooks require one delivery token whose subject equals
   the account the route acts on (body `uid` or query `uid`).
-- A settings page or OAuth start needs a fresh `setup` grant for the account or the
-  app's session cookie (HttpOnly, Secure, SameSite=Lax, 7 days). The grant starts
-  that session. Settings writes, API-key connect and disconnect (POST) require it.
+- A settings page or OAuth start needs an unused `setup` grant for the account
+  (one use per plugin process) or the app's session cookie (HttpOnly, Secure,
+  SameSite=Lax, 24 hours). The grant starts that session. Settings writes, API-key
+  connect and disconnect (POST) require it. Slack and ClickUp gate their page and
+  OAuth start this way and keep their own post-OAuth settings cookie for writes.
 - OAuth `state` is random and held in a signed, account-bound cookie for the
   browser that started the flow (and server-side per account where the app already
   stores state). The callback takes the account from that cookie.
 - Fails closed: 503 when unconfigured, 401 on a missing or mismatched credential.
   `OMI_PLUGIN_AUTH_MODE=transition` accepts unsigned backend calls (logged as
-  `omi_plugin_unsigned_request`) for a rollout window; browser routes never relax.
+  `omi_plugin_unsigned_request`) for a rollout window, only on a configured plugin;
+  browser routes never relax.
 
 Rollout order for these apps, so live plugins keep working:
 
