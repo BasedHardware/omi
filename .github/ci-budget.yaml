@@ -143,63 +143,6 @@
       },
       "runs_on": "ubuntu-latest"
     },
-    "backend-hermetic-e2e.yml/cancel-failed-hermetic-e2e-merge-group": {
-      "budget_p50_minutes": 1,
-      "display_name": "Cancel merge-group run (Hermetic Backend E2E failure)",
-      "expected_merge_group_runs_per_day": 2,
-      "expected_runs_class": "failure-only-merge-group",
-      "expected_runs_per_day": 0,
-      "if": "${{ failure() && github.event_name == 'merge_group' }}",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "hermetic-e2e-merge-group",
-      "owner": "CI maintainers",
-      "rationale": "Failure-only merge-group coordinator. It does not check out code. Provisional budget: 1 minute and 2 runs/day, 20 Linux minutes/day across the ten coordinators, until observed failure rates replace the estimate.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
-    "backend-hermetic-e2e.yml/cancel-failed-listen-pusher-stack-gauntlet-merge-group": {
-      "budget_p50_minutes": 1,
-      "display_name": "Cancel merge-group run (Listen Pusher Stack Gauntlet failure)",
-      "expected_merge_group_runs_per_day": 2,
-      "expected_runs_class": "failure-only-merge-group",
-      "expected_runs_per_day": 0,
-      "if": "${{ failure() && github.event_name == 'merge_group' }}",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "listen-pusher-stack-gauntlet-merge-group",
-      "owner": "CI maintainers",
-      "rationale": "Failure-only merge-group coordinator. It does not check out code. Provisional budget: 1 minute and 2 runs/day, 20 Linux minutes/day across the ten coordinators, until observed failure rates replace the estimate.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
-    "backend-hermetic-e2e.yml/cancel-failed-sync-cloud-tasks-stack-gauntlet-merge-group": {
-      "budget_p50_minutes": 1,
-      "display_name": "Cancel merge-group run (Sync Cloud Tasks Stack Gauntlet failure)",
-      "expected_merge_group_runs_per_day": 2,
-      "expected_runs_class": "failure-only-merge-group",
-      "expected_runs_per_day": 0,
-      "if": "${{ failure() && github.event_name == 'merge_group' }}",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "sync-cloud-tasks-stack-gauntlet-merge-group",
-      "owner": "CI maintainers",
-      "rationale": "Failure-only merge-group coordinator. It does not check out code. Provisional budget: 1 minute and 2 runs/day, 20 Linux minutes/day across the ten coordinators, until observed failure rates replace the estimate.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
     "backend-hermetic-e2e.yml/hermetic-e2e": {
       "budget_p50_minutes": 3,
       "display_name": "Hermetic Backend E2E",
@@ -289,7 +232,7 @@
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 207,
-      "if": "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (always() && (github.event_name == 'merge_group' || !cancelled())) }}",
+      "if": "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
@@ -3219,139 +3162,6 @@
       "needs": [],
       "owner": "CI maintainers",
       "rationale": "2026-12-03 merge-group flattening: 3.59 selected runs/day use the existing 7-minute p50 plus 0.5 minute for local scope resolution; 56.41 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
-    "mobile-app-checks.yml/cancel-failed-analyze-and-test-merge-group": {
-      "budget_p50_minutes": 1,
-      "display_name": "Cancel merge-group run (Dart Analyze & Tests failure)",
-      "expected_merge_group_runs_per_day": 2,
-      "expected_runs_class": "failure-only-merge-group",
-      "expected_runs_per_day": 0,
-      "if": "${{ failure() && github.event_name == 'merge_group' }}",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "analyze-and-test-merge-group",
-      "owner": "CI maintainers",
-      "rationale": "Failure-only merge-group coordinator. It does not check out code. Provisional budget: 1 minute and 2 runs/day, 20 Linux minutes/day across the ten coordinators, until observed failure rates replace the estimate.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
-    "mobile-app-checks.yml/cancel-failed-android-compile-smoke-merge-group": {
-      "budget_p50_minutes": 1,
-      "display_name": "Cancel merge-group run (Android Compile Smoke failure)",
-      "expected_merge_group_runs_per_day": 2,
-      "expected_runs_class": "failure-only-merge-group",
-      "expected_runs_per_day": 0,
-      "if": "${{ failure() && github.event_name == 'merge_group' }}",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "android-compile-smoke-merge-group",
-      "owner": "CI maintainers",
-      "rationale": "Failure-only merge-group coordinator. It does not check out code. Provisional budget: 1 minute and 2 runs/day, 20 Linux minutes/day across the ten coordinators, until observed failure rates replace the estimate.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
-    "mobile-app-checks.yml/cancel-failed-android-emulator-checks-merge-group": {
-      "budget_p50_minutes": 1,
-      "display_name": "Cancel merge-group run (Android Emulator Acceptance failure)",
-      "expected_merge_group_runs_per_day": 2,
-      "expected_runs_class": "failure-only-merge-group",
-      "expected_runs_per_day": 0,
-      "if": "${{ failure() && github.event_name == 'merge_group' }}",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "android-emulator-checks-merge-group",
-      "owner": "CI maintainers",
-      "rationale": "Failure-only merge-group coordinator. It does not check out code. Provisional budget: 1 minute and 2 runs/day, 20 Linux minutes/day across the ten coordinators, until observed failure rates replace the estimate.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
-    "mobile-app-checks.yml/cancel-failed-android-unit-tests-merge-group": {
-      "budget_p50_minutes": 1,
-      "display_name": "Cancel merge-group run (Android JVM Unit Tests failure)",
-      "expected_merge_group_runs_per_day": 2,
-      "expected_runs_class": "failure-only-merge-group",
-      "expected_runs_per_day": 0,
-      "if": "${{ failure() && github.event_name == 'merge_group' }}",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "android-unit-tests-merge-group",
-      "owner": "CI maintainers",
-      "rationale": "Failure-only merge-group coordinator. It does not check out code. Provisional budget: 1 minute and 2 runs/day, 20 Linux minutes/day across the ten coordinators, until observed failure rates replace the estimate.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
-    "mobile-app-checks.yml/cancel-failed-generated-files-merge-group": {
-      "budget_p50_minutes": 1,
-      "display_name": "Cancel merge-group run (Generated Files failure)",
-      "expected_merge_group_runs_per_day": 2,
-      "expected_runs_class": "failure-only-merge-group",
-      "expected_runs_per_day": 0,
-      "if": "${{ failure() && github.event_name == 'merge_group' }}",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "generated-files-merge-group",
-      "owner": "CI maintainers",
-      "rationale": "Failure-only merge-group coordinator. It does not check out code. Provisional budget: 1 minute and 2 runs/day, 20 Linux minutes/day across the ten coordinators, until observed failure rates replace the estimate.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
-    "mobile-app-checks.yml/cancel-failed-ios-compile-check-merge-group": {
-      "budget_p50_minutes": 1,
-      "display_name": "Cancel merge-group run (iOS Compile Check failure)",
-      "expected_merge_group_runs_per_day": 2,
-      "expected_runs_class": "failure-only-merge-group",
-      "expected_runs_per_day": 0,
-      "if": "${{ failure() && github.event_name == 'merge_group' }}",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "ios-compile-check-merge-group",
-      "owner": "CI maintainers",
-      "rationale": "Failure-only merge-group coordinator. It does not check out code. Provisional budget: 1 minute and 2 runs/day, 20 Linux minutes/day across the ten coordinators, until observed failure rates replace the estimate.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
-    "mobile-app-checks.yml/cancel-failed-journeys-hermetic-merge-group": {
-      "budget_p50_minutes": 1,
-      "display_name": "Cancel merge-group run (Seeded Journeys (hermetic) failure)",
-      "expected_merge_group_runs_per_day": 2,
-      "expected_runs_class": "failure-only-merge-group",
-      "expected_runs_per_day": 0,
-      "if": "${{ failure() && github.event_name == 'merge_group' }}",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "journeys-hermetic-merge-group",
-      "owner": "CI maintainers",
-      "rationale": "Failure-only merge-group coordinator. It does not check out code. Provisional budget: 1 minute and 2 runs/day, 20 Linux minutes/day across the ten coordinators, until observed failure rates replace the estimate.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {

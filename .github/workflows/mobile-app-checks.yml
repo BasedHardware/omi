@@ -1370,104 +1370,6 @@ jobs:
       selected: ${{ steps.merge_group_scope.outputs.selected }}
     steps: *merge_group_ios_compile_check_steps
 
-  cancel-failed-generated-files-merge-group:
-    name: Cancel merge-group run (Generated Files failure)
-    runs-on: ubuntu-latest
-    needs: generated-files-merge-group
-    if: ${{ failure() && github.event_name == 'merge_group' }}
-    timeout-minutes: 1
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel this merge-group run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-
-  cancel-failed-analyze-and-test-merge-group:
-    name: Cancel merge-group run (Dart Analyze & Tests failure)
-    runs-on: ubuntu-latest
-    needs: analyze-and-test-merge-group
-    if: ${{ failure() && github.event_name == 'merge_group' }}
-    timeout-minutes: 1
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel this merge-group run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-
-  cancel-failed-journeys-hermetic-merge-group:
-    name: Cancel merge-group run (Seeded Journeys (hermetic) failure)
-    runs-on: ubuntu-latest
-    needs: journeys-hermetic-merge-group
-    if: ${{ failure() && github.event_name == 'merge_group' }}
-    timeout-minutes: 1
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel this merge-group run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-
-  cancel-failed-android-compile-smoke-merge-group:
-    name: Cancel merge-group run (Android Compile Smoke failure)
-    runs-on: ubuntu-latest
-    needs: android-compile-smoke-merge-group
-    if: ${{ failure() && github.event_name == 'merge_group' }}
-    timeout-minutes: 1
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel this merge-group run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-
-  cancel-failed-android-unit-tests-merge-group:
-    name: Cancel merge-group run (Android JVM Unit Tests failure)
-    runs-on: ubuntu-latest
-    needs: android-unit-tests-merge-group
-    if: ${{ failure() && github.event_name == 'merge_group' }}
-    timeout-minutes: 1
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel this merge-group run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-
-  cancel-failed-android-emulator-checks-merge-group:
-    name: Cancel merge-group run (Android Emulator Acceptance failure)
-    runs-on: ubuntu-latest
-    needs: android-emulator-checks-merge-group
-    if: ${{ failure() && github.event_name == 'merge_group' }}
-    timeout-minutes: 1
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel this merge-group run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-
-  cancel-failed-ios-compile-check-merge-group:
-    name: Cancel merge-group run (iOS Compile Check failure)
-    runs-on: ubuntu-latest
-    needs: ios-compile-check-merge-group
-    if: ${{ failure() && github.event_name == 'merge_group' }}
-    timeout-minutes: 1
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel this merge-group run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-
   # This is the only mobile status that a release-admission caller should
   # consume.  Lane D must query this exact check name on the exact source SHA,
   # then write the normalized evidence expected by
@@ -1517,7 +1419,6 @@ jobs:
     steps:
       - name: Aggregate conditional mobile checks
         id: aggregate
-        if: ${{ always() }}
         env:
           EVENT_NAME: ${{ github.event_name }}
           MG_GENERATED_FILES_RESULT: ${{ needs.generated-files-merge-group.result }}

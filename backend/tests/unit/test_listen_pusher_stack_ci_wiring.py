@@ -208,11 +208,12 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     assert "github.event_name != 'push'" in pipeline_lab
     merge_gate = gate.split('\n  post-merge-failure-issues:\n', 1)[0]
     assert 'pipeline-lab-scenarios' not in merge_gate
-    # Drafts defer the gate. A cancelled merge-group run must still fail the
-    # required check; a superseded pull_request run stays neutral.
+    # Drafts defer the gate. Superseded pull_request runs stay neutral.
     assert "github.event.pull_request.draft" in gate
-    assert "github.event_name == 'merge_group' || !cancelled()" in gate
-    assert 'if: ${{ always() }}' in gate
+    assert (
+        "if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() }}" in gate
+    )
+    assert 'if: ${{ always() }}' not in gate.split('    steps:\n', 1)[0]
     gate_needs = next(line for line in gate.splitlines() if line.strip().startswith('needs:'))
     for job_name in (
         'scope',

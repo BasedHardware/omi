@@ -326,10 +326,7 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
 
         workflow = (ROOT / ".github/workflows/mobile-app-checks.yml").read_text(encoding="utf-8")
         self.assertIn("name: Mobile Release Eligibility", workflow)
-        eligibility = workflow.split("  mobile-release-eligibility:\n", 1)[1].split("\n  post-merge-failure-issues:", 1)[0]
-        self.assertIn("always()", eligibility)
-        self.assertIn("github.event_name != 'pull_request' || !cancelled()", eligibility)
-        self.assertIn("if: ${{ always() }}", eligibility)
+        self.assertIn("if: ${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}", workflow)
         self.assertIn("success|skipped", workflow)
         for job_id in (
             "changes",
