@@ -1174,3 +1174,170 @@ test('a string-table carry binds each change to its key or method', async () => 
     if (state === 'failure') assert.equal(f.statuses.at(-1).description,'Waiting for Nik or David approval on affected same-head PRs',label);
   }
 });
+
+test('Swift comments and plain non-UI data structs do not trigger UI gating', () => {
+  const {stripSwiftComments} = require('../ui-author-approval.cjs');
+  // Doc comments mentioning views or AppKit panels stay out, while real calls stay gated.
+  for (const source of [
+    'import AppKit\n/// User selects a file (NSOpenPanel or drag-drop)\nstruct ChatAttachment {}',
+    'import AppKit\n/* Nested /* NSWindow */ comment */\nstruct Service { func run() { _ = NSWorkspace.shared } }',
+    'import AppKit\nstruct CallAudioBrowserWindow { let bundleID: String; let title: String }',
+    'import SwiftUI\nenum ChatSystemPromptStyle: String { case concise }\nfinal class Store: ObservableObject {}',
+    'import SwiftUI\nenum RewindTrackWindow { case short, long }\nfinal class Model: ObservableObject {}',
+    'import SwiftUI\n/// View model for managing Sparkle auto-updates\nfinal class UpdaterViewModel: ObservableObject {}',
+  ]) assert.equal(swiftUI(source), false, source);
+
+  // Real UI extensions, AppKit panels/menus, SwiftUI views/factories and malformed comments stay gated.
+  for (const source of [
+    'import AppKit\nextension FloatingControlBarWindow { func refresh() {} }',
+    'import SwiftUI\nextension SettingsContentView { func update() {} }',
+    'import AppKit\nfunc pick() { let p = NSOpenPanel(); _ = p }',
+    'import AppKit\nfunc make() -> NSMenuItem { NSMenuItem() }',
+    'import SwiftUI\nextension View { func tagId(_ s: String) -> some View { self } }',
+    'import SwiftUI\nfunc make() -> AnyView { AnyView(CustomPreview()) }',
+    'import SwiftUI\nlet list = ForEach(items, id: \\.self) { item in CustomRow(item) }',
+    'import AppKit\n/* unclosed comment\nstruct Broken { let x = NSOpenPanel() }',
+    'import SwiftUI\nlet s = "/* not a comment */\n"; extension View { func x() -> some View { self } }',
+    // Nested quotes inside string interpolation containing "//" must not swallow trailing UI code (panel F3).
+    'import SwiftUI\nlet u = "\\(ok ? "https://a" : "https://b")"; let t = Text("hi")',
+    'import SwiftUI\nlet u = #"\\#(ok ? "https://a" : "https://b")"#; let t = Text("hi")',
+  ]) assert.equal(swiftUI(source), true, source);
+
+  // Raw and multiline strings preserve comment-like tokens inside literals.
+  assert.ok(stripSwiftComments('let a = #"// kept"#\n// dropped').includes('// kept'));
+  assert.ok(!stripSwiftComments('let a = #"// kept"#\n// dropped').includes('dropped'));
+});
+
+test('pure Dart analytics/telemetry files under app/lib/pages/ need no approval; UI refs stay gated', async () => {
+  const pure = "import 'package:omi/utils/analytics/registry/events.g.dart';\nexport 'package:omi/utils/analytics/registry/events.g.dart' show Foo;\nvoid trackFoo() {}\n";
+  const withFlutter = "import 'package:flutter/material.dart';\nvoid trackFoo(BuildContext c) {}\n";
+  const withRelative = "import './widget.dart';\nvoid trackFoo() {}\n";
+  const filename = 'app/lib/pages/conversations/conversation_action_analytics.dart';
+  const runCase = async (baseSrc, headSrc, extra = {}) => {
+    const f = fixture();
+    f.github.rest.repos.compareCommitsWithBasehead = async () => ({
+      data: {files: [{filename, status: 'modified', patch: '@@ -1 +1 @@\n-a\n+b', ...extra}], commits: [], total_commits: 0},
+    });
+    f.github.rest.repos.getContent = async ({ref}) => {
+      const src = ref === f.p.base.sha ? baseSrc : headSrc;
+      if (src === null) { const err = new Error('404'); err.status = 404; throw err; }
+      return {data: {encoding: 'base64', size: Buffer.byteLength(src), content: Buffer.from(src).toString('base64')}};
+    };
+    await run(f);
+    return f.statuses.at(-1).state;
+  };
+  assert.equal(await runCase(pure, pure), 'success');
+  assert.equal(await runCase(pure, withFlutter), 'failure');
+  assert.equal(await runCase(withFlutter, pure), 'failure');
+  assert.equal(await runCase(pure, withRelative), 'failure');
+  // Renames from another UI file stay gated.
+  assert.equal(await runCase(pure, pure, {status: 'renamed', previous_filename: 'app/lib/pages/home/page.dart'}), 'failure');
+  // Web admin stays gated (not excluded).
+  assert.equal(decision({...pr, user: actor}, [{filename: 'web/admin/app/dashboard/page.tsx'}], [], []).allowed, false);
+});
+
+test('generated Dart string tables carry across blank-line shifts after merges from main (#27532)', async () => {
+  const dartOut = patch => ({filename: 'app/lib/l10n/app_localizations_th.dart', status: 'modified', patch});
+  const before = dartOut([
+    '@@ -16790,4 +16790,12 @@ class AppLocalizationsTh extends AppLocalizations {',
+    '   @override',
+    "   String get prev => 'a';",
+    '+',
+    '+  @override',
+    "+  String get updateOmi => 'อัปเดต Omi';",
+    '+',
+    '+  @override',
+    "+  String get updateReady => 'พร้อมแล้ว';",
+    ' }',
+  ].join('\n'));
+  const after = dartOut([
+    '@@ -11894,6 +11894,14 @@ class AppLocalizationsTh extends AppLocalizations {',
+    ' ',
+    '+  @override',
+    "+  String get updateOmi => 'อัปเดต Omi';",
+    '+',
+    '+  @override',
+    "+  String get updateReady => 'พร้อมแล้ว';",
+    '+',
+    '   @override',
+    "   String get updateAvailable => 'มีอัปเดต';",
+  ].join('\n'));
+  const f = contentFixture({approvedFiles: [before], headFiles: [after]});
+  await run(f);
+  assert.equal(f.statuses.at(-1).state, 'success');
+});
+
+test('truncated Compare API patches on l10n tables carry via immutable source diff (#27514)', async () => {
+  const enc = s => ({data: {encoding: 'base64', size: Buffer.byteLength(s), content: Buffer.from(s).toString('base64')}});
+  const arbBase1 = JSON.stringify({keep: 'K', oldKey: 'Old'});
+  const arbHead1 = JSON.stringify({keep: 'K', newKey: 'New'});
+  // After merging main, main added `fromMain` so both base and head now contain it.
+  const arbBase2 = JSON.stringify({keep: 'K', oldKey: 'Old', fromMain: 'M'});
+  const arbHead2 = JSON.stringify({keep: 'K', newKey: 'New', fromMain: 'M'});
+  const dartBase1 = "class AppLocalizationsZh {\n  @override\n  String get keep => 'K';\n\n  @override\n  String get oldKey => 'Old';\n}\n";
+  const dartHead1 = "class AppLocalizationsZh {\n  @override\n  String get keep => 'K';\n\n  @override\n  String get newKey => 'New';\n}\n";
+  const dartBase2 = "class AppLocalizationsZh {\n  @override\n  String get keep => 'K';\n\n  @override\n  String get oldKey => 'Old';\n\n  @override\n  String get fromMain => 'M';\n}\n";
+  const dartHead2 = "class AppLocalizationsZh {\n  @override\n  String get keep => 'K';\n\n  @override\n  String get fromMain => 'M';\n\n  @override\n  String get newKey => 'New';\n}\n";
+  const dartEdited = dartHead2.replace("'New'", "'Changed'");
+
+  const runTruncated = async (sources, {arbStatus = 'modified', dartStatus = 'modified', extraFiles = []} = {}) => {
+    const f = contentFixture({
+      approvedFiles: [
+        {filename: 'app/lib/l10n/app_zh.arb', status: arbStatus},
+        {filename: 'app/lib/l10n/app_localizations_zh.dart', status: dartStatus},
+        ...extraFiles,
+      ],
+      headFiles: [
+        {filename: 'app/lib/l10n/app_zh.arb', status: arbStatus},
+        {filename: 'app/lib/l10n/app_localizations_zh.dart', status: dartStatus},
+        ...extraFiles,
+      ],
+    });
+    const base1 = '1'.repeat(40), base2 = '2'.repeat(40);
+    const origCompare = f.github.rest.repos.compareCommitsWithBasehead;
+    f.github.rest.repos.compareCommitsWithBasehead = async args => {
+      const res = await origCompare(args);
+      if (args.basehead.endsWith(f.approved)) res.data.merge_base_commit = {sha: base1};
+      if (args.basehead.endsWith(f.p.head.sha)) res.data.merge_base_commit = {sha: base2};
+      return res;
+    };
+    f.github.rest.repos.getContent = async ({path, ref}) => {
+      const key = `${ref}:${path}`;
+      if (!(key in sources)) { const err = new Error('404'); err.status = 404; throw err; }
+      return enc(sources[key]);
+    };
+    await run(f);
+    return f.statuses.at(-1).state;
+  };
+
+  const base1 = '1'.repeat(40), base2 = '2'.repeat(40);
+  const fRef = contentFixture({approvedFiles: [], headFiles: []});
+  const okSources = {
+    [`${base1}:app/lib/l10n/app_zh.arb`]: arbBase1,
+    [`${fRef.approved}:app/lib/l10n/app_zh.arb`]: arbHead1,
+    [`${base2}:app/lib/l10n/app_zh.arb`]: arbBase2,
+    [`${fRef.p.head.sha}:app/lib/l10n/app_zh.arb`]: arbHead2,
+    [`${base1}:app/lib/l10n/app_localizations_zh.dart`]: dartBase1,
+    [`${fRef.approved}:app/lib/l10n/app_localizations_zh.dart`]: dartHead1,
+    [`${base2}:app/lib/l10n/app_localizations_zh.dart`]: dartBase2,
+    [`${fRef.p.head.sha}:app/lib/l10n/app_localizations_zh.dart`]: dartHead2,
+  };
+  assert.equal(await runTruncated(okSources), 'success');
+
+  // An actual edit to a truncated string table refuses carry.
+  assert.equal(await runTruncated({
+    ...okSources,
+    [`${fRef.p.head.sha}:app/lib/l10n/app_localizations_zh.dart`]: dartEdited,
+  }), 'failure');
+
+  // Invalid JSON in a truncated .arb fails closed.
+  assert.equal(await runTruncated({
+    ...okSources,
+    [`${fRef.p.head.sha}:app/lib/l10n/app_zh.arb`]: '{broken',
+  }), 'failure');
+
+  // A truncated non-l10n code UI file still refuses carry.
+  assert.equal(await runTruncated(okSources, {
+    extraFiles: [{filename: 'app/lib/pages/home/page.dart', status: 'modified'}],
+  }), 'failure');
+});
