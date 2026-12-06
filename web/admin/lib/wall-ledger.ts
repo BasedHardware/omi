@@ -258,6 +258,26 @@ export function ledgerAllInByDay(ledger: LedgerHistory | undefined) {
   return out;
 }
 
+/** Option A Prod Fixed Cloud USD/day per renderable day (gap days absent, never 0).
+ * Reads `margin_daily.fixed_cloud_usd`, falling back to `allInUsd - variableUsd`
+ * on fixtures/views that do not carry the explicit column yet. */
+export function ledgerFixedCloudByDay(ledger: LedgerHistory | undefined) {
+  ledger = usableLedger(ledger);
+  const lines = linesByDay(ledger);
+  const out = new Map<string, number>();
+  for (const m of ledger?.margin ?? []) {
+    if (ledgerDayGap(m, lines.get(m.day) ?? []) != null) continue;
+    const fc =
+      m.fixedCloudUsd != null
+        ? m.fixedCloudUsd
+        : m.allInUsd != null && m.variableUsd != null
+        ? m.allInUsd - m.variableUsd
+        : null;
+    if (fc != null) out.set(m.day, fc);
+  }
+  return out;
+}
+
 /** The `cost` frame: one row per ledger day, last `days` days. Stacked fields
  * per group, `variableTotal` (a line), `allInTotal` = `total`, `memoTotal`
  * (tooltip only; margin_daily.memo_usd, basis_class = 'memo' rows only),
@@ -348,8 +368,14 @@ export function ledgerVariableMargin(
           return {
             date: ts(m.day),
             marginPct: ok ? round(m.variableMarginPct7d, 1) : null,
+            trialAdjustedMarginPct: ok
+              ? round(m.trialAdjustedVariableMarginPct7d, 1)
+              : null,
             allInMarginPct: ok ? round(m.allInMarginPct7d, 1) : null,
             dayMarginPct: ok ? round(m.variableMarginPct, 1) : null,
+            dayTrialAdjustedMarginPct: ok
+              ? round(m.trialAdjustedVariableMarginPct, 1)
+              : null,
             live: 0,
             costPerMonth:
               ok && m.variableUsd7d != null

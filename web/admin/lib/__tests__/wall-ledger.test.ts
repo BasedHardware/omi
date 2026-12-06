@@ -906,3 +906,43 @@ describe("settled plan allocation", () => {
     }
   });
 });
+
+describe("Option A: fixedCloud guardrail and trial-adjusted variable margin", () => {
+  it("exposes fixedCloud in headline and trialAdjustedMarginPct in variableMargin", () => {
+    const d1 = "2026-11-25";
+    const d2 = "2026-11-26";
+    const ledger: LedgerHistory = {
+      lines: [...dayLines(d1), ...dayLines(d2)],
+      margin: [
+        marginDay(d1, {
+          variableUsd: 300,
+          allInUsd: 500,
+          fixedCloudUsd: 200,
+          variableMarginPct7d: 35.0,
+          trialAdjustedVariableMarginPct7d: 42.5,
+          trialAdjustedVariableMarginPct: 41.2,
+        }),
+        marginDay(d2, {
+          variableUsd: 300,
+          allInUsd: 500,
+          fixedCloudUsd: 200,
+          variableMarginPct7d: 36.0,
+          trialAdjustedVariableMarginPct7d: 43.8,
+          trialAdjustedVariableMarginPct: 44.0,
+        }),
+      ],
+    };
+    const now = new Date("2026-11-28T12:00:00Z");
+    const headline = headlineFrames({ ledger }, null, now);
+    expect(headline.fixedCloud).toEqual([
+      { date: "2026-11-25T00:00:00Z", value: 200 },
+      { date: "2026-11-26T00:00:00Z", value: 200 },
+    ]);
+    const health = healthFrames({ ledger }, null, now);
+    expect(health.variableMargin.at(-1)).toMatchObject({
+      marginPct: 36,
+      trialAdjustedMarginPct: 43.8,
+      dayTrialAdjustedMarginPct: 44,
+    });
+  });
+});
