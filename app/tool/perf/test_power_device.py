@@ -383,5 +383,196 @@ class IosTests(unittest.TestCase):
         self.assertTrue(summary['diagnostic_only'])
 
 
+def trace_xml(name, columns, rows, continuation=()):
+    schema = ''.join(f'<col><mnemonic>{column}</mnemonic></col>' for column in columns.split())
+    content = ''.join(f'<row>{row}</row>' for row in rows)
+    extra = ''.join(f'<row>{row}</row>' for row in continuation)
+    return (f'<trace-query-result><node><schema name="{name}">{schema}</schema>{content}</node>'
+            + (f'<node>{extra}</node>' if extra else '') + '</trace-query-result>')
+
+
+def span(start, length):
+    return f'<start-time>{round(start * 1e9)}</start-time><duration>{round(length * 1e9)}</duration>'
+
+
+class FakePowerProfiler:
+    """Xcode 27-style mnemonics, nested IDs, continuation tables and nanoseconds."""
+
+    process = '<process id="p" fmt="Runner (42)"><pid id="pid">42</pid></process>'
+    ref = '<process ref="p"/>'
+
+    def __init__(self, charging=False):
+        self.calls = []
+        p, ref = self.process, self.ref
+        self.tables = {}
+
+        def table(name, columns, rows, continuation=()):
+            self.tables[name] = trace_xml(name, columns, rows, continuation)
+
+        def impact(start, length, process, kind, cpu, display, gpu, network, instructions, wifi):
+            # Put nonzero poison values in unrelated lanes to catch mixed-row averaging.
+            return (span(start, length) + process + f'<impact>{cpu}</impact><impact>{display}</impact>'
+                    f'<impact>{gpu}</impact><impact>{network}</impact><uint64>{instructions}</uint64>'
+                    f'<size-in-bytes>{wifi}</size-in-bytes><uint32>{kind}</uint32>')
+
+        table('DeviceChargingState', 'start duration', [span(12, 4)] if charging else [])
+        table('ProcessLifecycleChange', 'start duration process application-period', [
+            span(0, 2) + p + '<app-period id="bg" fmt="Background">Background</app-period>',
+            span(2, 128) + ref + '<app-period fmt="Foreground">Foreground</app-period>',
+            span(130, 120) + ref + '<app-period ref="bg"/>',
+        ])
+        table('DisplayBrightnessLevel', 'start duration brightness', [
+            span(0, 131) + '<display-brightness id="bright" fmt="63%">63</display-brightness>',
+            span(131, 112) + '<display-brightness fmt="4%">4</display-brightness>',
+            span(243, 7) + '<display-brightness ref="bright"/>',
+        ])
+        table('SystemPowerLevel', 'start duration power-usage', [
+            span(0, 1) + '<percent-per-hour fmt="5841.1%/hr">5841.134817625</percent-per-hour>',
+            span(1, 64) + '<percent-per-hour>40</percent-per-hour>',
+            span(65, 65) + '<percent-per-hour>26</percent-per-hour>',
+            span(130, 113) + '<percent-per-hour>9.7</percent-per-hour>',
+            span(243, 7) + '<percent-per-hour>52</percent-per-hour>',
+        ])
+        table('ProcessSubsystemPowerImpact',
+              'start duration process cpu-impact display-impact gpu-impact networking-impact cpu-instructions '
+              'wifi-transmitted row-kind', [
+                  impact(2, 128, p, 0, 9.9, 1.2, 999, 999, 768_000_000_000, 999),
+                  impact(2, 128, ref, 2, 999, 999, 1.94, 999, 999, 999),
+                  impact(129, 2, ref, 1, 999, 999, 999, 1, 999, 2048),
+              ])
+        table('ProcessQOSExecution', 'start duration process qos-duration qos-class', [
+            span(2, 128) + p + '<duration-on-core>256000000000</duration-on-core>'
+            '<quality-of-service-class id="default" fmt="Default">2</quality-of-service-class>',
+            span(129, 2) + ref + '<duration-on-core>2000000000</duration-on-core>'
+            '<quality-of-service-class fmt="User Interactive">5</quality-of-service-class>',
+            span(130, 120) + ref + '<duration-on-core>180000000000</duration-on-core><quality-of-service-class ref="default"/>',
+        ])
+        table('SystemThermalState', 'start duration thermal-state', [
+            span(0, 68) + '<thermal-state fmt="Fair">Fair</thermal-state>',
+            span(68, 182) + '<thermal-state fmt="Serious">Serious</thermal-state>',
+        ])
+        table('SystemSleepState', 'start duration', [span(135, 2)])
+        table('OSSignpostIntervals', 'start duration name process', [
+            span(20, .268) + '<signpost-name id="hang">HangInterval</signpost-name>' + p,
+            span(35, .921) + '<signpost-name ref="hang"/><process><pid>11</pid></process>',
+        ], [
+            span(80, .616) + '<signpost-name ref="hang"/>' + ref,
+            span(244, .500) + '<signpost-name ref="hang"/>' + ref,
+        ])
+        table('MicrostackshotsProfile', 'timestamp core process thread backtrace weight', [
+            '<event-time>34000000000</event-time><core fmt="CPU 5 (P Core)">5</core>' + p +
+            '<thread id="t" fmt="DartWorker"><tid>4</tid></thread>'
+            '<backtrace id="b"><frame id="f" addr="0x1020"><binary id="img" name="Flutter" '
+            'UUID="12345678-0000-0000-0000-000000000000" arch="arm64" load-addr="0x1000"/></frame>'
+            '<frame ref="f"/></backtrace><uint64>2</uint64>',
+            '<event-time>140000000000</event-time><core fmt="CPU 1 (E Core)">1</core>' + ref +
+            '<thread ref="t"/><backtrace ref="b"/><uint64>1</uint64>',
+        ])
+
+    def __call__(self, argv):
+        self.calls.append(argv)
+        if argv[:2] == ['/usr/bin/aa', 'extract']:
+            (Path(argv[-1]) / 'capture.atrc').touch()
+            return ''
+        if argv[:3] == ['xcrun', 'xctrace', 'import']:
+            Path(argv[-1]).mkdir()
+            return ''
+        if argv[:3] == ['xcrun', 'dwarfdump', '--uuid']:
+            return 'UUID: 12345678-0000-0000-0000-000000000000 (arm64) Flutter'
+        if argv[:2] == ['xcrun', 'atos']:
+            return 'Dart_Invoke\n'
+        if argv[-1] == '--toc':
+            tables = ''.join(f'<table schema="{name}"/>' for name in self.tables)
+            return ('<trace-toc><run number="1"><info><target><device os-version="27.2.1"/></target>'
+                    '<summary><duration>250</duration><instruments-version>27.2</instruments-version></summary>'
+                    '</info><processes><process name="Runner" pid="42"/></processes>'
+                    f'<data>{tables}</data></run></trace-toc>')
+        return self.tables[argv[-1].split('"')[-2]]
+
+
+class IosImportTests(unittest.TestCase):
+    def run_import(self, root, fake, suffix='.trace', extra=()):
+        source = root / f'PowerProfiler{suffix}'
+        source.touch()
+        out = root / 'out'
+        args = device.parse_import_args(['--input', str(source), '--out', str(out), '--label', 'prod',
+                                        '--scenario', 'pendant_fg_bg', *extra])
+        summary = device.ios_import(args, fake)
+        receipt = json.loads((out / 'power_device_receipt.json').read_text())
+        self.assertEqual(sorted(path.name for path in out.iterdir()),
+                         ['ios_import_summary.json', 'power_device_receipt.json'])
+        return summary, receipt
+
+    def test_lifecycle_power_qos_and_signposts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            summary, receipt = self.run_import(Path(directory), FakePowerProfiler())
+        self.assertTrue(summary['verified_unplugged'])
+        self.assertTrue(receipt['qualified_baseline'])
+        self.assertEqual(receipt['schema'], 'omi.power_device_receipt/v1')
+        self.assertEqual(receipt['trials'][0]['measured']['headline_unit'], 'pct_per_hr')
+        fg, bg, all_phases = (summary['phases'][name] for name in ('foreground', 'background', 'all'))
+        self.assertEqual(summary['unlock_tail_start_s'], 243)
+        self.assertEqual(fg['duration_s'], 128)
+        self.assertEqual(bg['duration_s'], 113)
+        self.assertEqual(all_phases['duration_s'], 250)
+        self.assertEqual(all_phases['system_power']['init_spikes_filtered'], 1)
+        self.assertAlmostEqual(fg['system_power']['pct_per_hr'], (63 * 40 + 65 * 26) / 128, places=5)
+        self.assertEqual(bg['system_power']['pct_per_hr'], 9.7)
+        self.assertAlmostEqual(fg['cpu']['active_cores'], 257 / 128, delta=1e-6)
+        self.assertEqual(bg['cpu']['qos']['Default']['cpu_s'], 169.5)
+        self.assertEqual(fg['cpu']['qos']['User Interactive']['cpu_s'], 1)
+        self.assertEqual(fg['process_power_by_row_kind']['0']['cpu-impact'], 9.9)
+        self.assertEqual(fg['process_power_by_row_kind']['2']['gpu-impact'], 1.94)
+        self.assertEqual(fg['process_power_by_row_kind']['1']['wifi-transmitted'], 1024)
+        self.assertEqual(bg['process_power_by_row_kind']['1']['wifi-transmitted'], 1024)
+        self.assertEqual(fg['thermal'][1]['start_s'], 68)
+        self.assertEqual(bg['thermal'][0]['state'], 'Serious')
+        self.assertEqual(bg['sleep_intervals'], 1)
+        self.assertEqual(fg['hangs'], {'count': 2, 'max_ms': 616.0, 'durations_ms': [268.0, 616.0]})
+        self.assertEqual(bg['hangs']['count'], 0)
+        self.assertEqual(all_phases['hangs']['count'], 3)
+        self.assertEqual(all_phases['microstackshots']['weighted_samples'], 3)
+        self.assertEqual(fg['microstackshots']['core_share_pct']['P'], 100)
+        self.assertEqual(bg['microstackshots']['top_offsets'][0]['offset'], '0x20')
+
+    def test_charging_or_missing_table_is_diagnostic_even_when_acknowledged(self):
+        for missing, allow in [(False, False), (False, True), (True, False)]:
+            with self.subTest(missing=missing, allow=allow), tempfile.TemporaryDirectory() as directory:
+                fake = FakePowerProfiler(charging=True)
+                if missing:
+                    del fake.tables['DeviceChargingState']
+                rich, receipt = self.run_import(Path(directory), fake, extra=['--allow-charging-diagnostic'] if allow else [])
+                self.assertFalse(rich['verified_unplugged'])
+                self.assertTrue(receipt['diagnostic_only'])
+                self.assertEqual(receipt['qualification_failure'], 'charging_unverified' if missing else 'charging')
+                with self.assertRaisesRegex(ValueError, 'diagnostic'):
+                    device.scorer.compare(receipt['trials'], receipt['trials'], min_runs=1)
+
+    def test_archive_and_atrc_dispatch_and_symbolication(self):
+        for suffix in ('.trace', '.atrc', '.aar'):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                dsym = root / 'Flutter.dSYM/Contents/Resources/DWARF/Flutter'
+                dsym.parent.mkdir(parents=True)
+                dsym.touch()
+                fake = FakePowerProfiler()
+                rich, _ = self.run_import(root, fake, suffix, ['--dsym-dir', str(root)])
+                operations = [call[:3] for call in fake.calls]
+                self.assertEqual(any(call[:2] == ['/usr/bin/aa', 'extract'] for call in fake.calls), suffix == '.aar')
+                self.assertEqual(['xcrun', 'xctrace', 'import'] in operations, suffix != '.trace')
+                self.assertIn('Dart_Invoke', str(rich['phases']['foreground']['microstackshots']['top_offsets']))
+                self.assertTrue(any(call[-3:] == ['-l', '0x1000', '0x1020'] for call in fake.calls))
+
+    def test_fallback_headline_and_incomplete_phase(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake = FakePowerProfiler()
+            del fake.tables['SystemPowerLevel']
+            del fake.tables['ProcessLifecycleChange']
+            rich, receipt = self.run_import(Path(directory), fake)
+            self.assertEqual(rich['qualification_failure'], 'missing_lifecycle_phase')
+            self.assertEqual(receipt['trials'][0]['measured']['headline_unit'], 'power_impact')
+            self.assertAlmostEqual(receipt['trials'][0]['measured']['headline_value'], 14.04)
+
+
 if __name__ == '__main__':
     unittest.main()

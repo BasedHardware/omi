@@ -145,3 +145,135 @@ at or before the last window sent.
 
 Kill switch: preference `power_telemetry_v2_enabled` (default true). `false`
 removes every `interval_*` key and stops MetricKit draining; the v2 event is unchanged.
+
+## Virtual Pendant Power Gym (SCA-7076)
+
+Use the headless pipeline to rank changes, run the full Flutter fixture to
+inspect Home redraws and background Dart work, then import a physical trace
+for a milestone. Compare runs from the same layer, platform, scenario,
+packet rate, duration, and profiling setting.
+
+### Layer 1A · Headless pipeline
+
+From the repository root, with the usual Flutter test bootstrap and generated
+Dart sources available:
+
+```bash
+python3 app/tool/perf/power_gym.py bench --out /Volumes/Ephemeral/scratch/power/gym-a
+python3 app/tool/perf/power_gym.py bench --observe --out /Volumes/Ephemeral/scratch/power/gym-a-profile
+```
+
+The default feeds 60 simulated seconds at 100 packets/s through the real Omi
+connection, BLE frame parser, phone WAL and recording inventory. The benchmark
+advances virtual time between notifications and checks the on-disk frame and
+byte counts against the input. A ten-second virtual warmup runs before
+measurement, in its own temporary directory. Every measured trial starts with
+fresh storage. `--warmup-seconds 0` measures a cold pipeline. Use
+`--rate 50` for 20 ms Opus payloads or `--codec pcm` for the headless PCM path.
+The rate is a fixture parameter. The virtual pendant advertises Omi codec 20,
+whose production nominal timing is 100 frames/s.
+
+For a direct Flutter entry point:
+
+```bash
+cd app
+flutter test tool/perf/pendant_pipeline_bench.dart -r expanded \
+  --dart-define=OMI_POWER_GYM_OUT=/absolute/path/bench.json
+```
+
+`wall_ms` and `cpu_ms` cover pipeline work and exclude Flutter compilation and
+VM setup. The Tier 1 score normalizes by *simulated* seconds to compare a fixed
+amount of audio. `bytes_written_disk` measures the fixture files present at
+the end, including the index. `wal_audio_bytes` gives the exact serialized
+audio size. Disk counters here exclude filesystem write amplification.
+Record several runs and use the scorer's variance gate. Wall and CPU timings
+still depend on host load, JIT and filesystem behavior.
+
+### Layer 1B · Virtual device and Home
+
+With a dev Flutter build environment and a booted iOS Simulator or Android
+Emulator, get the exact ID from `flutter devices --machine`. The `macos`
+target needs a configured Flutter macOS Runner project. This checkout ships
+mobile Runner projects.
+
+```bash
+python3 app/tool/perf/power_gym.py sim --device <virtual-device-id> \
+  --scenario pendant_recording_home_fg --seconds 120 --out /Volumes/Ephemeral/scratch/power/gym-fg
+```
+
+- `pendant_recording_home_fg` renders Conversations on Home while Omi audio
+  flows through capture. The window includes a scripted WAL flush and sync.
+- `pendant_recording_bg` runs the same workload after Flutter enters
+  `AppLifecycleState.paused`.
+- `idle_connected_bg` keeps the GATT connection while paused with no audio
+  frames or scripted upload.
+
+The gym uses the production Flutter shell, real providers, a synthetic account
+and an isolated loopback fixture. The fixture performs real directory fsync
+through the WAL test seam because the native channel only admits the real app
+Documents directory. The host passes `OMI_POWER_RADIO_PROXY_URL`
+and collects the relay's events within the measured window. Android uses ADB
+forward and reverse routes scoped to the emulator and the ports for this run.
+The result includes a compatible `bundle.json`, `power_summary.json`, and
+`hotspots.json`. Frame stalls are engine frame spans. A paused window can have
+zero frames and null frame percentiles. These scenarios model Flutter
+lifecycle and Dart work. Physical OS suspension, BLE bridge, radio, and wake
+behavior require hardware evidence.
+
+VM attribution is opt-in for `bench` and on by default for `sim`. Use
+`--no-observe` for an unprofiled virtual run. `vm-profile --uri <loopback-uri>
+--out <directory>` takes a snapshot of an already-running VM service. The
+profile includes sampled exclusive and inclusive CPU share, VM-reported
+allocations and heap, and isolate names. Functions without a script or
+resolvable token position have a null line. Allocation deltas use the VM counters for isolate groups
+the service can still inspect at the end. When the VM exposes only current
+heap sizes, the profile ranks live-heap growth and leaves total allocation
+bytes null. Missing counters are null. Isolate starts
+come from the VM event stream. The gym also reports completed workers from
+the existing `offUiIsolate` counter. That count covers the measured Omi helper
+and carries a source label. A VM-only snapshot cannot count Flutter
+`compute()` calls exactly.
+
+```bash
+python3 app/tool/perf/power_gym.py compare --before runs/a1 runs/a2 --after runs/b1 runs/b2
+```
+
+A hotspot missing from a top-ten list has no reported delta. The compare table
+also shows redraw FPS and radio burst changes when both arms measured them.
+
+### Layer 2 · Import an offline iOS Power Profiler recording
+
+```bash
+python3 app/tool/perf/power_device_run.py ios-import \
+  --input PowerProfiler_26-12-05_175715_to_26-12-05_180129.aar \
+  --label baseline-1.0.604 --scenario pendant_fg_bg --out /Volumes/Ephemeral/scratch/power/ios-baseline
+```
+
+On macOS, the importer accepts Apple Archive `.aar`, Instruments `.atrc`, or an
+existing `.trace`. It extracts or imports into temporary output storage and
+only invokes local archive and Xcode tools. Use `--process-name` to select a
+process other than `Runner`, `--pid` when the name is ambiguous, and
+`--dsym-dir` to symbolize top offsets when UUID and architecture match.
+
+`ios_import_summary.json` reports full-trace and per-phase power, CPU by QoS,
+row-kind-specific subsystem impact, network counters, thermal and sleep
+intervals, hangs, and microstackshots. Lifecycle intervals define the phases.
+The importer can trim a return to pre-lock brightness in the last ten seconds
+from locked background when the lifecycle table missed the unlock. The
+full-trace view keeps those samples. Power means are weighted by covered
+duration. The initial counter spike above 500%/hr at trace time zero is
+excluded and counted in the summary.
+
+An exported, empty `DeviceChargingState` table verifies unplugged operation.
+Any charging row or a missing charging table makes the receipt diagnostic.
+`--allow-charging-diagnostic` records acknowledgement and keeps the evidence
+ineligible for milestone comparison. `power_device_receipt.json` uses the
+full-trace system drain headline (`pct_per_hr`), with a process `power_impact`
+fallback if system drain is unavailable. Compare multiple matching recordings
+with the existing Tier 2 compare command:
+
+```bash
+python3 app/tool/perf/power_proxy_run.py compare \
+  --before runs/a1/power_device_receipt.json runs/a2/power_device_receipt.json \
+  --after runs/b1/power_device_receipt.json runs/b2/power_device_receipt.json
+```
