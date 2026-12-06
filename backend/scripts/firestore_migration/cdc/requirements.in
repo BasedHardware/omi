@@ -1,0 +1,8 @@
+# Worker image only. Versions match backend/pylock.runtime.toml.
+google-cloud-firestore==2.20.0
+google-api-core[grpc]==2.19.1
+google-auth==2.32.0
+grpcio==1.66.0
+protobuf==5.29.6
+proto-plus==1.24.0
+requests==2.33.1
