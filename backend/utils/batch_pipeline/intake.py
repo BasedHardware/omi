@@ -786,6 +786,17 @@ def _upload_route_inputs(
     return admission_language, sampled
 
 
+async def _configured_go_session_pin(store, uid, previous, byok_enabled, user, intake_context) -> EnginePin | None:
+    if not session_log_configured() or previous or byok_enabled:
+        return None
+    if await run_blocking(db_executor, requires_python_byok, user):
+        return None
+    pin = (intake_context or {}).get('_go_session_pin')
+    if not isinstance(pin, EnginePin):
+        pin = await run_blocking(db_executor, store.run, lambda tx: read_pin(tx.get('owners', owner_key(uid))))
+    return pin if pin.admits_go else None
+
+
 async def accept_upload(
     *,
     uid: str,
@@ -932,35 +943,29 @@ async def accept_upload(
         user = snapshots['user']
         target = snapshots.get('conversations', {}).get(conversation_id) or {}
         user, target = _coalescing_language(user, target, _coalescing_group)
-        if session_log_configured() and not previous and not byok_enabled:
-            if not await run_blocking(db_executor, requires_python_byok, user):
-                pin = (intake_context or {}).get('_go_session_pin')
-                if not isinstance(pin, EnginePin):
-                    pin = await run_blocking(
-                        db_executor, store.run, lambda tx: read_pin(tx.get('owners', owner_key(uid)))
-                    )
-                if pin.admits_go:
-                    phase = 'go_session_admit'
-                    return await admit_session_upload(
-                        uid,
-                        paths,
-                        decode,
-                        pin,
-                        context,
-                        seed,
-                        policy,
-                        target.get('language') or user.get('language') or 'multi',
-                        source,
-                        client_device_id,
-                        should_lock,
-                        lane,
-                        evidence,
-                        intake_context=intake_context,
-                        store=store,
-                        vendor_table=vendor_table,
-                        unsupported=bool(repair_job_id or _coalescing_group is not None),
-                        user=user,
-                    )
+        pin = await _configured_go_session_pin(store, uid, previous, byok_enabled, user, intake_context)
+        if pin is not None:
+            phase = 'go_session_admit'
+            return await admit_session_upload(
+                uid,
+                paths,
+                decode,
+                pin,
+                context,
+                seed,
+                policy,
+                target.get('language') or user.get('language') or 'multi',
+                source,
+                client_device_id,
+                should_lock,
+                lane,
+                evidence,
+                intake_context=intake_context,
+                store=store,
+                vendor_table=vendor_table,
+                unsupported=bool(repair_job_id or _coalescing_group is not None),
+                user=user,
+            )
         # Privacy authorization already loaded this row. Rollback may drain a
         # native owner here without adding an ownership-discovery read to dark
         # uploads, or accidentally admitting a second GPU job.
@@ -1304,7 +1309,7 @@ async def accept_upload(
             and client_device_id
             and upload_capture_trust(intake_context) == 'untrusted'
             and not (intake_context or {}).get('capture_source_conversation_id')
-            and not (conversation_id or decode is not None or repair_job_id or _coalescing_group or source_aliases)
+            and not any((conversation_id, decode is not None, repair_job_id, _coalescing_group, source_aliases))
         ):
             items, live_receipt_proof = await run_blocking(
                 storage_executor,
@@ -1386,14 +1391,8 @@ async def accept_upload(
             intake_refusal=intake_refusal,
             tail_capture_received_at=(
                 tail_capture_received_at
-                if not (
-                    provider
-                    or record_origin
-                    or decode is not None
-                    or repair_job_id
-                    or _coalescing_group
-                    or adopt
-                    or release
+                if not any(
+                    (provider, record_origin, decode is not None, repair_job_id, _coalescing_group, adopt, release)
                 )
                 else None
             ),
