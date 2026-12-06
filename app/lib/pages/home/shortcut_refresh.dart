@@ -81,7 +81,9 @@ class _HomeShortcutListenerState extends State<HomeShortcutListener> {
     // identity publishes only when that pair actually differs.
     final publish = _attached && _projection.changed(connected: connected, muted: muted);
     if (!_attached) _projection.remember(connected: connected, muted: muted);
+    // omi-perf-allow: unselected-provider-listener -- returns immediately when (connected, muted) shortcut key is unchanged
     device.addListener(_onChanged);
+    // omi-perf-allow: unselected-provider-listener -- returns immediately when (connected, muted) shortcut key is unchanged
     capture.addListener(_onChanged);
     _attached = true;
     if (!publish || !mounted) return;
