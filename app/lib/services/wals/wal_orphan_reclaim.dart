@@ -6,11 +6,23 @@ const orphanReclaimPassCap = inventoryReclaimPassCap;
 const orphanReclaimBatchSize = 5;
 
 extension LocalOrphanReclaim on LocalWalSyncImpl {
-  Future<void> reclaimOrphanAudio() => _orphanReclaimInFlight ??= _reclaimOrphanAudioOnce().whenComplete(() {
+  Future<void> reclaimOrphanAudio({RecordingOrphanCensus? reuseCensus}) =>
+      _orphanReclaimInFlight ??= _reclaimOrphanAudioOnce(reuseCensus).whenComplete(() {
         _orphanReclaimInFlight = null;
       });
 
-  Future<void> _reclaimOrphanAudioOnce() async {
+  /// Age is on the candidate itself. Nothing old enough to delete needs no
+  /// second directory walk; a deletable file still gets its own census and
+  /// every commit fence. This is the same wake, not a retry.
+  bool _orphanReclaimHasDeletable(RecordingOrphanCensus snapshot) {
+    for (final file in snapshot.orphans) {
+      if (!snapshot.isDocumentsFile(file)) continue;
+      if (file.reclaimSkipReason(_now()) == null) return true;
+    }
+    return false;
+  }
+
+  Future<void> _reclaimOrphanAudioOnce(RecordingOrphanCensus? reuseCensus) async {
     final passStopwatch = Stopwatch()..start();
     final generation = _sessionGeneration, uid = SharedPreferencesUtil().uid;
     var result = 'completed', deleted = 0, bytes = 0;
@@ -102,6 +114,15 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
       final legacyReferenceNames = await preferences.fileReferenceNames();
       if (fence() case final reason?) {
         result = reason;
+        return;
+      }
+      if (reuseCensus != null &&
+          reuseCensus.complete &&
+          reuseCensus.owner == uid &&
+          reuseCensus.summary['memory_snapshot_available'] == true &&
+          preferences.complete &&
+          !_orphanReclaimHasDeletable(reuseCensus)) {
+        census = reuseCensus;
         return;
       }
       census = await (_orphanCensusOverride?.call() ??

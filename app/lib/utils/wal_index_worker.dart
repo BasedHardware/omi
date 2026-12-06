@@ -20,8 +20,9 @@ import 'wal_index_snapshot_rows.dart';
 typedef WorkerIndexCommit = ({CustodyIndex? custody, RetirementBindings main, RetirementBindings? backup});
 
 /// What one index write did. [kind]: `snapshot` (the whole file, as always before the journal), `append` (one
-/// journal record), `adopt` (a journal started for the snapshot on disk, with its first record) or `checkpoint`
-/// (snapshot written and a new journal started). No names or row content.
+/// journal record), `adopt` (a journal started for the snapshot on disk, with its first record), `checkpoint`
+/// (snapshot written and a new journal started) or `unchanged` (the admitted rows were already the bytes on
+/// disk, so no snapshot was rewritten). No names or row content.
 typedef WalIndexWrite = ({String kind, int micros, int bytes, int rows, int total});
 
 typedef _WorkerArgs = ({
@@ -74,6 +75,18 @@ class _WorkerRows extends MapBase<int, Map<String, dynamic>> {
   Map<String, dynamic>? remove(Object? key) => _decode(_values.remove(key));
   @override
   void clear() => _values.clear();
+}
+
+/// True when every changed token is already stored as the same canonical JSON.
+/// An empty delta is not a skip: callers use it to force a snapshot.
+bool _snapshotDeltaAlreadyStored(_WorkerRows rows, Map<int, Map<String, dynamic>> changed) {
+  if (changed.isEmpty) return false;
+  for (final entry in changed.entries) {
+    if (!rows.containsKey(entry.key)) return false;
+    final next = utf8.encode(jsonEncode(entry.value));
+    if (!listEquals(rows.bytes(entry.key), next)) return false;
+  }
+  return true;
 }
 
 // Batch native file I/O on large snapshots while keeping the existing 256 KiB
@@ -187,7 +200,7 @@ class WalIndexWorker {
         final pending = _pending.remove(id);
         final waited = _sentAt.remove(id);
         if (write != null) {
-          lastSaveJournaled = write.kind != 'snapshot';
+          lastSaveJournaled = write.kind != 'snapshot' && write.kind != 'unchanged';
           WalIndexSaveMeter.record(write, waitMicros: waited?.elapsedMicroseconds);
         }
         if (error == null) {
@@ -735,6 +748,23 @@ void _runIndexWorker(_WorkerArgs args) async {
           final delta = (resolver ??= WalIndexRebaser(rows)).rebase(rows, incoming, deletions, before);
           changed = delta.changed;
           removed = delta.removed;
+        }
+        // Disk already holds these rows. Rewriting the snapshot would only
+        // advance its timestamp and hash the whole history again. A removal,
+        // a journal commit, a foreign file or a failed carry still writes.
+        if (!journalMode &&
+            !foreign &&
+            !rebase &&
+            carry.isEmpty &&
+            removed.isEmpty &&
+            _snapshotDeltaAlreadyStored(rows, changed)) {
+          events.send((
+            id,
+            null,
+            null,
+            (kind: 'unchanged', micros: watch.elapsedMicroseconds, bytes: 0, rows: 0, total: rows.length)
+          ));
+          continue;
         }
         admitted = true;
         rows.addAll(changed);

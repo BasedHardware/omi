@@ -152,6 +152,11 @@ void main() {
     () {
       final t0 = DateTime.utc(2026, 11, 21, 5);
       expect(orphanRecoveryDue(now: t0), isTrue, reason: 'never run: due');
+      expect(
+        orphanRecoveryDue(now: t0, lastLiveFrame: t0),
+        isFalse,
+        reason: 'streaming and never scanned: the first wake must not scan',
+      );
       final idleLater = t0.add(const Duration(minutes: 15));
       expect(
         orphanRecoveryDue(now: idleLater, lastRun: t0),
@@ -4382,6 +4387,80 @@ void main() {
     timers[2].fire();
     await done.future;
     expect(scans, 2);
+  });
+
+  test('live audio does not census until two hours, including the first wake', () async {
+    var seconds = now, scans = 0;
+    final timers = <_RecoveryTimer>[];
+    var done = Completer<void>();
+    final sync = await ledger(
+      clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000),
+      periodic: (_, callback) {
+        final timer = _RecoveryTimer(callback);
+        timers.add(timer);
+        return timer;
+      },
+      scan: () {
+        scans++;
+        return census();
+      },
+      onEvent: (_) {
+        if (!done.isCompleted) done.complete();
+      },
+    );
+    sync.onFrameCaptured(WalFrame(payload: const [0xAA], syncKey: FrameSyncKey([1])));
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    timers[2].fire();
+    await pumpEventQueue(times: 100);
+    expect(scans, 0, reason: 'streaming and never scanned: no recording_census');
+    expect(sync.orphanRecoveryDueNow, isFalse);
+
+    seconds += 15 * 60;
+    sync.onFrameCaptured(WalFrame(payload: const [0xBB], syncKey: FrameSyncKey([2])));
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    timers[2].fire();
+    await pumpEventQueue(times: 100);
+    expect(scans, 0, reason: 'fifteen minutes of live audio is still inside the two-hour interval');
+
+    seconds += orphanRecoveryStreamingInterval.inSeconds;
+    sync.onFrameCaptured(WalFrame(payload: const [0xCC], syncKey: FrameSyncKey([3])));
+    expect(sync.orphanRecoveryDueNow, isTrue);
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await done.future.timeout(const Duration(seconds: 30));
+    expect(scans, 1, reason: 'a two-hour stream still gets one census');
+  });
+
+  test('reclaim does not walk again when the recovery census has nothing to delete', () async {
+    var scans = 0;
+    final sync = await ledger(
+      reclaimOff: () async => false,
+      scan: () {
+        scans++;
+        return census();
+      },
+    );
+    final found = await sync.recoverOrphanAudio();
+    expect(found, isNotNull);
+    await sync.reclaimOrphanAudio(reuseCensus: found);
+    expect(scans, 1);
+  });
+
+  test('reclaim still walks and deletes when the recovery census has an old file', () async {
+    const stamp = now - orphanReclaimAgeSeconds - 86400;
+    final file = await audio(name(stamp));
+    await file.setLastModified(DateTime.fromMillisecondsSinceEpoch(stamp * 1000));
+    var scans = 0;
+    final sync = await ledger(
+      reclaimOff: () async => false,
+      scan: () {
+        scans++;
+        return census();
+      },
+    );
+    final found = await sync.recoverOrphanAudio();
+    await sync.reclaimOrphanAudio(reuseCensus: found);
+    expect(scans, 2, reason: 'a deletable file still gets its own census and commit fences');
+    expect(await file.exists(), isFalse);
   });
 
   test(

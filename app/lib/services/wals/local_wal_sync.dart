@@ -217,7 +217,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         lastRun: _lastOrphanRecoveryWake,
         lastLiveFrame: _lastLiveFrameAt,
       );
-  Future<void>? _orphanRecoveryInFlight;
+  Future<RecordingOrphanCensus?>? _orphanRecoveryInFlight;
   Future<void>? _orphanReclaimInFlight;
   final Future<bool> Function()? _orphanReclaimOffOverride;
   final void Function()? _orphanReclaimAfterTombstone;
