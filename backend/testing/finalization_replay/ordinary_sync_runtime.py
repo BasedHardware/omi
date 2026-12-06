@@ -448,8 +448,8 @@ def run_cases(
                     if hasattr(state, 'gateway_before_erasure'):
                         after = gateway_case.erasure_counters()
                         activity = out[side]['go_evidence']['post_erasure']
-                        for key, before in state.gateway_before_erasure.items():
-                            activity[key] = max(activity[key], after[key] - before)
+                        for counter, before in state.gateway_before_erasure.items():
+                            activity[counter] = max(activity[counter], after[counter] - before)
                     out[side]['firestore_read_sources'] = state.read_sources.rows() + getattr(
                         state, 'go_read_sources', []
                     )
