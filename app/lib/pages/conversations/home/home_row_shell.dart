@@ -51,7 +51,7 @@ class HomeRowShell extends StatelessWidget {
   /// Replaces [subtitle] when the line is more than text (a chip, a live preview).
   final Widget? subtitleWidget;
 
-  /// A subtitle that names a problem uses `OmiColors.warning` or `OmiColors.danger`.
+  /// A subtitle that names a failure uses `OmiColors.danger`; delayed or pending states stay neutral.
   final Color? subtitleColor;
   final Widget? trailing;
   final VoidCallback? onTap;

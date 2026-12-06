@@ -96,7 +96,6 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
       channelKey: 'channel',
       channelName: NotificationChannelStrings.omiChannelName,
       channelDescription: NotificationChannelStrings.omiChannelDescription,
-      defaultColor: const Color(0xFF9D50DD),
       ledColor: Colors.white,
     );
     await _initializeAwesomeNotifications();
@@ -130,7 +129,6 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
           channelKey: channel.channelKey,
           channelName: channel.channelName,
           channelDescription: channel.channelDescription,
-          defaultColor: const Color(0xFF9D50DD),
           ledColor: Colors.white,
         ),
       ],
