@@ -4140,6 +4140,11 @@ def _messaging_session(client, combo, trial):
     client.documents['users/' + UID] = {'name': 'synthetic'}
 
 
+def _messaging_legacy_session(client, combo, trial):
+    _messaging_session(client, combo, trial)
+    client.documents['users/' + UID + '/chat_sessions/session'] = {'id': 'session'}
+
+
 def _messaging_claim(client, combo, trial):
     client.documents['channel_identities/link/inbox/job'] = {'status': 'pending', 'created_at': T0, 'payload': '{}'}
 
@@ -4161,8 +4166,8 @@ from database.messaging import MessagingStore
 _messaging_store = MessagingStore()
 for method, base, setup in (
     ('links', {'uid': UID}, None),
-    ('events', {'uid': UID, 'session_id': 'session'}, None),
-    ('migrate_event_fences', {'uid': UID, 'session_id': 'session'}, None),
+    ('events', {'uid': UID, 'session_id': 'session'}, _messaging_legacy_session),
+    ('migrate_event_fences', {'uid': UID, 'session_id': 'session'}, _messaging_legacy_session),
     (
         'append_event',
         {'uid': UID, 'session_id': 'session', 'event': {'id': 'new', 'at': '', 'content': 'synthetic'}},
