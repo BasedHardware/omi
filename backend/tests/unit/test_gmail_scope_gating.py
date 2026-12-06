@@ -12,6 +12,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from fastapi import HTTPException
 
 import routers.integrations as integrations_router
 from database import google_calendar_preferences
@@ -101,7 +102,33 @@ def test_disconnecting_gmail_deletes_the_google_grant(monkeypatch):
     assert deleted == ['google_calendar']
 
 
-def test_gmail_oauth_url_runs_the_google_flow(monkeypatch):
+def test_gmail_is_reported_unavailable_while_its_scope_cannot_be_requested(stored_grants):
+    stored_grants['google_calendar'] = {'connected': True, 'granted_scopes': [CALENDAR_SCOPE]}
+
+    assert integrations_router.get_integration('gmail', uid='u1').available is False
+    assert integrations_router.get_integration('google_calendar', uid='u1').available is None
+
+
+def test_gmail_stays_manageable_for_a_grant_that_already_carries_the_scope(stored_grants):
+    stored_grants['google_calendar'] = GRANT_WITH_GMAIL
+
+    assert integrations_router.get_integration('gmail', uid='u1').available is None
+
+
+def test_gmail_oauth_url_is_refused_while_the_scope_cannot_be_requested():
+    # A consent screen that omits gmail.readonly "succeeds" and leaves Gmail disconnected.
+    with pytest.raises(HTTPException) as refused:
+        integrations_router.get_oauth_url('gmail', uid='u1')
+
+    assert refused.value.status_code == 409
+    assert refused.value.detail == 'integration_not_available'
+
+
+@pytest.mark.parametrize('app_key', ['google_calendar', 'gmail'])
+def test_google_oauth_url_runs_the_google_flow(monkeypatch, app_key):
+    _, provider = resolve_integration_provider('google_calendar')
+    if app_key == 'gmail':
+        monkeypatch.setitem(provider, 'consent_pending_scopes', ())
     stored_state: Dict[str, str] = {}
 
     class FakeRedis:
@@ -112,19 +139,29 @@ def test_gmail_oauth_url_runs_the_google_flow(monkeypatch):
     monkeypatch.setenv('BASE_API_URL', 'https://api.example.com')
     monkeypatch.setenv('GOOGLE_CLIENT_ID', 'client-id')
 
-    auth_url = integrations_router.get_oauth_url('gmail', uid='u1').auth_url
+    auth_url = integrations_router.get_oauth_url(app_key, uid='u1').auth_url
 
     params = parse_qs(urlparse(auth_url).query)
-    # Gmail routes through the Google flow, but the unverified gmail.readonly scope is
-    # withheld from the consent request; Calendar is still asked for.
-    assert GMAIL_READONLY_SCOPE not in params['scope'][0]
+    # Gmail routes through the Google flow, and asks for its scope once that is no longer pending.
+    assert (GMAIL_READONLY_SCOPE in params['scope'][0]) is (app_key == 'gmail')
     assert CALENDAR_SCOPE in params['scope'][0]
     assert params['redirect_uri'] == ['https://api.example.com/v2/integrations/google-calendar/callback']
     # The callback validates state against the source key, so state must carry it.
     assert '"app_key": "google_calendar"' in next(iter(stored_state.values()))
 
 
-async def test_gmail_tool_asks_for_reconnect_when_the_scope_is_missing():
+async def test_gmail_tool_says_unavailable_instead_of_asking_for_a_reconnect_that_cannot_work():
+    config = {"configurable": {"user_id": "u1", "user_timezone": "UTC"}}
+    with patch.object(gmail_tools, 'prepare_access', return_value=('u1', LEGACY_GRANT, 'token', None)):
+        result = await gmail_tools.get_gmail_messages_tool.ainvoke({}, config=config)
+
+    assert 'not available' in result.lower()
+    assert 'reconnect' not in result.lower()
+
+
+async def test_gmail_tool_asks_for_reconnect_when_the_scope_is_missing(monkeypatch):
+    _, provider = resolve_integration_provider('google_calendar')
+    monkeypatch.setitem(provider, 'consent_pending_scopes', ())
     config = {"configurable": {"user_id": "u1", "user_timezone": "UTC"}}
     with patch.object(gmail_tools, 'prepare_access', return_value=('u1', LEGACY_GRANT, 'token', None)):
         result = await gmail_tools.get_gmail_messages_tool.ainvoke({}, config=config)
