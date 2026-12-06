@@ -133,6 +133,16 @@ class ReliabilityExperiments {
         'Loading replays the journal on top of the snapshot it names and stops at the first record that does not '
         'check; this replay runs whether or not the experiment is on. Off: every save writes the whole index, as '
         'before, and the first such save removes a journal left from when it was on.',
+    'locked_uplink_park': 'After the app has been in the background for 30 s with a live Omi pendant (Opus, '
+        'pendant ring custody active, safety copy accepting every frame, no storage pressure, no voice question, '
+        'onboarding, custom speech-to-text, call, Transcribe Later, on-phone retention or pending End), the live '
+        'transcription socket closes and its reconnects stop. The pendant keeps streaming into the safety copy as '
+        'before; every 150 s that audio is offered for upload, so the radio can sleep in between. The Live Activity '
+        'shows recording, not reconnecting. Opening the app, a pendant button, a Live Activity action, an End, '
+        'turning Transcribe Later on or off, or the safety copy refusing a frame reconnects the socket and uploads '
+        'the parked audio at once (disabling the remote flag reconnects on the next 150 s burst check or on app '
+        'open); an End stamps its time before waiting (up to 10 s) for that upload. Off: the socket stays open, and '
+        'reconnects, while the phone is locked.',
   };
 
   static Set<String> _selected = localSelectionAllowed ? parse(compileTimeValue) : const {};
