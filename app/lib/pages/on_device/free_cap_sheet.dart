@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/on_device/on_device_components.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
+import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/experiments/paywall_experiment.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/pages/held_audio/allowance_block_observation.dart';
@@ -17,7 +21,7 @@ enum FreeCapChoice { upgrade, transcribeOnPhone }
 /// The free plan's one prompt at the monthly cloud cap (David, 2026-11-16): Omi Pro first and
 /// primary, transcribing on this phone second. Returns the reader's choice, or null when they close
 /// the sheet. Capture is never interrupted; the sheet waits for it to stop.
-/// [usage] supplies the price shown under Upgrade, and redraws it once the plans arrive.
+/// [usage] supplies the offer shown under Upgrade, and redraws it once the prices arrive.
 Future<FreeCapChoice?> showFreeCapSheet(
   BuildContext context, {
   required int capMinutes,
@@ -29,7 +33,8 @@ Future<FreeCapChoice?> showFreeCapSheet(
     builder: (sheetContext) {
       FreeCapSheet sheet() => FreeCapSheet(
             capMinutes: capMinutes,
-            price: usage == null ? null : freeCapUpgradePrice(usage),
+            offer: usage == null ? null : freeCapUpgradeOffer(usage),
+            loading: usage != null && freeCapPricesLoading(usage),
             onChoice: (choice) => Navigator.of(sheetContext).pop(choice),
           );
       return AllowanceBlockObservation(
@@ -41,22 +46,53 @@ Future<FreeCapChoice?> showFreeCapSheet(
   );
 }
 
-/// The price of the plan Upgrade opens with selected: the paywall and the plans sheet both start on
-/// yearly (monthly only when the catalog has no yearly price). Play's own price for a Play-billed
-/// reader. Null until those prices have loaded.
-PaywallPrice? freeCapUpgradePrice(UsageProvider usage) {
+/// The offer Upgrade opens: the price it starts on, and the free-trial length when that page sells a
+/// trial. A trial-eligible reader gets the trial paywall (Stripe: its own trial; Google Play: Play's
+/// trial for the yearly plan, on the trial page and the Play plans alike); anyone else gets the plans
+/// sheet's plain price. The paywall and the plans sheet both start on yearly (monthly only when there
+/// is no yearly price). Null until those prices have loaded.
+typedef FreeCapOffer = ({PaywallPrice price, int? trialDays});
+
+FreeCapOffer? freeCapUpgradeOffer(UsageProvider usage) {
   final offer = PaywallOffer.forUsage(usage);
-  return offer?.yearly ?? offer?.monthly;
+  final price = offer?.yearly ?? offer?.monthly;
+  if (price == null) return null;
+  final eligible = usage.subscription?.trialEligible == true;
+  final int? trialDays;
+  if (usage.playBilledPurchaser) {
+    trialDays = eligible && (price.trialDays ?? 0) > 0 ? price.trialDays : null;
+  } else {
+    trialDays =
+        eligible && PaywallExperiment.current.variant == PaywallVariant.trial ? TrialPaywallPage.trialDays : null;
+  }
+  return (price: price, trialDays: trialDays);
+}
+
+/// The reader's prices are still on their way (Play's offers for a Play-billed reader, the server
+/// catalog otherwise).
+bool freeCapPricesLoading(UsageProvider usage) =>
+    usage.billingProviderPending || (usage.playBilledPurchaser ? usage.playOffersLoading : usage.isLoadingPlans);
+
+/// Fetches the prices the sheet's offer line and the paywall behind Upgrade read, only when they are
+/// missing: Play's offers for a Play-billed reader, the server catalog otherwise.
+void loadFreeCapPrices(UsageProvider usage) {
+  if (usage.playBilledPurchaser) {
+    if (usage.playOffers == null) usage.retryPlayOffers();
+  } else if (!usage.billingProviderUnknown && usage.availablePlans == null) {
+    unawaited(usage.loadAvailablePlans());
+  }
 }
 
 class FreeCapSheet extends StatelessWidget {
-  const FreeCapSheet({super.key, required this.capMinutes, required this.onChoice, this.price});
+  const FreeCapSheet({super.key, required this.capMinutes, required this.onChoice, this.offer, this.loading = false});
 
   /// The plan's monthly cloud minutes, as the title states them.
   final int capMinutes;
 
-  /// What Upgrade's plan costs, from [freeCapUpgradePrice]; nothing is shown while it is null.
-  final PaywallPrice? price;
+  /// What Upgrade opens, from [freeCapUpgradeOffer]. Null: no line, except one held empty while
+  /// [loading] so nothing moves when the price arrives.
+  final FreeCapOffer? offer;
+  final bool loading;
   final ValueChanged<FreeCapChoice> onChoice;
 
   @override
@@ -102,14 +138,18 @@ class FreeCapSheet extends StatelessWidget {
                   expand: true,
                   onPressed: () => onChoice(FreeCapChoice.upgrade),
                 ),
-                const SizedBox(height: OmiSpacing.xs),
-                // Under the button, with its line kept while the price loads, so nothing moves when it arrives.
-                Text(
-                  price?.recurringLabel(context) ?? '',
-                  key: const Key('free_cap_price'),
-                  textAlign: TextAlign.center,
-                  style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
-                ),
+                if (offer != null || loading) ...[
+                  const SizedBox(height: OmiSpacing.xs),
+                  ExcludeSemantics(
+                    excluding: offer == null,
+                    child: Text(
+                      offer == null ? '' : _offerLabel(context, offer!),
+                      key: const Key('free_cap_price'),
+                      textAlign: TextAlign.center,
+                      style: OmiType.footnote,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -128,5 +168,10 @@ class FreeCapSheet extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  static String _offerLabel(BuildContext context, FreeCapOffer offer) {
+    final days = offer.trialDays;
+    return days == null ? offer.price.recurringLabel(context) : offer.price.trialLabel(context, days);
   }
 }
