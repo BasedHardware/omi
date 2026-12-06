@@ -60,6 +60,12 @@ grep -qE 'secretName: prod-omi-batchshadow-cohort' <<<"$deployment"
 grep -qE 'name: BATCH_SHADOW_POLL_SECONDS, value: "600"' <<<"$deployment"
 grep -qE 'name: BATCH_SHADOW_FIRESTORE_READS_PER_HOUR, value: "2000"' <<<"$deployment"
 grep -qE 'name: BATCH_SHADOW_FIRESTORE_READS_PER_DAY, value: "36000"' <<<"$deployment"
+# SCA-6184: prod values read omi-uc1; an emptied value (rollback) renders no database override.
+grep -qF '{name: FIRESTORE_DATABASE_ID, value: "omi-uc1"}' <<<"$deployment"
+if render --set enabled=true --set-string "image.digest=$digest" --set-string firestoreDatabaseId= | grep -q FIRESTORE_DATABASE_ID; then
+  echo 'an emptied firestoreDatabaseId rendered FIRESTORE_DATABASE_ID' >&2
+  exit 1
+fi
 
 if rejected="$(helm template prod-omi-workerd "$chart" --namespace prod-omi-backend \
   -f "$chart/values-prod.yaml" --set enabled=true --set-string "image.digest=$digest" 2>&1)" ||
