@@ -253,11 +253,11 @@ class CaptureController extends ChangeNotifier
   int? _lastPendantPacket;
   int _endAudioRevision = 0;
   DateTime? _lastPendantPacketAt;
+  int? _lastPendantPacketUs;
 
   /// Production clock for side effects that do not need a sample per packet.
   /// Virtual tests inject [_nowOverride] and still observe every packet.
   final Stopwatch _packetSideEffectClock = Stopwatch()..start();
-  int _pendantStampAtMs = 0;
   int _custodySampleAtMs = -1000;
   int _syncActivityAtMs = -60000;
   DateTime? _batchSilenceNowCached;
@@ -265,7 +265,6 @@ class CaptureController extends ChangeNotifier
   bool _socketHealthSawForeground = false;
   String? _socketHealthSampledId;
 
-  static const int _pendantStampIntervalMs = 200;
   static const int _custodySampleIntervalMs = 1000;
   static const int _syncActivityIntervalMs = 60000;
   static const int _batchSilenceIntervalMs = 1000;
@@ -1127,11 +1126,8 @@ class CaptureController extends ChangeNotifier
       SyncHealthWatchdog.instance.recordSyncActivity(source: 'ble_audio');
       return;
     }
+    _lastPendantPacketUs = _packetSideEffectClock.elapsedMicroseconds;
     final elapsed = _packetSideEffectClock.elapsedMilliseconds;
-    if (_lastPendantPacketAt == null || elapsed - _pendantStampAtMs >= _pendantStampIntervalMs) {
-      _pendantStampAtMs = elapsed;
-      _lastPendantPacketAt = DateTime.now();
-    }
     if (elapsed - _custodySampleAtMs >= _custodySampleIntervalMs) {
       _custodySampleAtMs = elapsed;
       CaptureContinuityMonitor.instance.onFrameInCustody();
@@ -1542,6 +1538,7 @@ class CaptureController extends ChangeNotifier
     _unansweredEndCheckpoint = null;
     _lastPendantPacket = null;
     _lastPendantPacketAt = null;
+    _lastPendantPacketUs = null;
     _liveSocketIdentity = null;
     _mobileStandardBatchAllowed = false;
     _mobileStandardBatch?.authorize(false);
@@ -2618,8 +2615,14 @@ class CaptureController extends ChangeNotifier
 
   /// Pendant audio is arriving now (not a stale index from an earlier session).
   int? get _livePendantPacket {
-    final at = _lastPendantPacketAt;
-    if (_recordingDevice == null || at == null || _now().difference(at) > const Duration(seconds: 2)) return null;
+    if (_recordingDevice == null) return null;
+    if (_nowOverride != null) {
+      final at = _lastPendantPacketAt;
+      if (at == null || _now().difference(at) > const Duration(seconds: 2)) return null;
+      return _lastPendantPacket;
+    }
+    final us = _lastPendantPacketUs;
+    if (us == null || _packetSideEffectClock.elapsedMicroseconds - us > 2000000) return null;
     return _lastPendantPacket;
   }
 
