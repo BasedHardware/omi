@@ -127,6 +127,16 @@ def narrow_roster(key: str, roster: list[dict], reading_sites: list[str]) -> lis
     return [runtime for runtime in roster if runtime['name'] not in excluded]
 
 
+# The introducing-commit search must find the reader change, not the gate's own
+# files: a key name in the gate, its tests or its runbook would make a later gate
+# commit the "reader" and refuse every runtime that does not serve it yet.
+GATE_SEARCH_EXCLUDES = (
+    ':(exclude)backend/scripts/rollout',
+    ':(exclude)backend/tests',
+    ':(exclude)backend/docs',
+)
+
+
 class Unread(RuntimeError):
     def __init__(self, what: str, reason: str):
         self.what, self.reason = what, reason
@@ -720,6 +730,7 @@ class Prover:
                 self.ref,
                 '--',
                 'backend/database/rollout_cohorts.py' if ramp else 'backend/',
+                *(() if ramp else GATE_SEARCH_EXCLUDES),
             ),
             ('log', '-1', '--format=%H', '-S"key":"' + key + '"', self.ref, '--', 'config/feature-flags.yaml'),
         ):
