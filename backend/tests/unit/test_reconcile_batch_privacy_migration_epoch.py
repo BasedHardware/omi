@@ -346,3 +346,64 @@ def test_wrong_epoch_or_changed_plan_cannot_apply(clients, tmp_path):
     path.write_text(json.dumps({**repair.HEADER, 'epoch': '2026-12-05T23:38:00+00:00', 'rows': [entry]}))
     with pytest.raises(ValueError, match='migration binding'):
         repair.read_plan(path)
+
+
+@pytest.mark.parametrize(
+    ('original_segment', 'stamped_lane', 'action'),
+    [
+        (SEGMENT, None, 'reenter'),
+        ('coalesced-original', 'batch_live_v1', 'reenter'),
+        ('coalesced-original', None, 'retained'),
+    ],
+)
+def test_staging_and_coalescing_keep_original_receipt_keys(clients, original_segment, stamped_lane, action):
+    reconciler, target, source = clients
+    row, receipt = receipt_retry(target, source)
+    staging_id = repair.staging_artifact_id(original_segment, URI)
+    assert staging_id != ARTIFACT
+    path = f'{NAMESPACE}_artifacts/{staging_id}'
+    target.put(path, receipt, create_time=repair.EPOCH)
+    source.put(path, {**receipt, 'record_lane_owner': stamped_lane})
+    row = target.put(INTENT_PATH, {**row.to_dict(), 'artifact_id': staging_id})
+    checked = reconciler.proof(row)
+    assert checked.action == action
+    if stamped_lane:
+        assert checked.basis == 'source_receipt_lane'
+    if original_segment != SEGMENT:
+        assert reconciler.report.reads['source_job'] == 0
+
+
+def test_stale_row_does_not_prevent_independent_manifest_row(clients):
+    reconciler, target, source = clients
+    stale, _ = receipt_retry(target, source)
+    legacy_commit = COMMIT - timedelta(days=7)
+    legacy_path = f'{repair.COLLECTION}/legacy'
+    legacy = target.put(
+        legacy_path,
+        {
+            'uid': OWNER,
+            'reason': 'recording_policy',
+            'conversation_id': '',
+            'changed_at': legacy_commit,
+            'dead_letter_error': 'scope_history_unavailable',
+        },
+    )
+    source.put(legacy_path, legacy.to_dict(), create_time=legacy_commit)
+    manifest = [reconciler.proof(row).entry(row) for row in (stale, legacy)]
+    target.put(INTENT_PATH, stale.to_dict(), update_time=NOW + timedelta(seconds=1))
+    summary, _ = repair.run(reconciler, manifest, apply=True)
+    assert summary['outcomes'] == {'cas_mismatch': 1, 'applied': 1}
+    assert stale.reference.get().to_dict() == stale.to_dict()
+    assert legacy.reference.get().to_dict()['dead_letter_error'] == 'migration_epoch'
+
+
+@pytest.mark.parametrize('blocked', ['tier', 'runtime_epoch', 'execution_gate'])
+def test_cli_apply_checks_authority_before_creating_clients(monkeypatch, capsys, blocked):
+    monkeypatch.setenv('GCP_AGENT_TIER', 'ro-prod' if blocked == 'tier' else 'prod-operator')
+    monkeypatch.setattr(repair.sweeps, 'migration_epoch', lambda: None if blocked == 'runtime_epoch' else repair.EPOCH)
+    monkeypatch.setattr(repair, 'lever_enabled', lambda _: blocked != 'execution_gate')
+    monkeypatch.setattr(repair.firestore, 'Client', lambda **_: pytest.fail('client created before gate check'))
+    with pytest.raises(SystemExit) as error:
+        repair.main(['--migration-epoch', '2026-12-05T23:37:00Z', '--apply', '--manifest', 'unused.json'])
+    assert error.value.code == 2
+    assert 'exact runtime epoch and execution gate' in capsys.readouterr().err

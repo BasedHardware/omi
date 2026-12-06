@@ -36,6 +36,7 @@ from database import batch_privacy_late_sweeps as sweeps
 from database import legal_holds, rpc_deadline
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.batch_pipeline_purge import NAMESPACES
+from database.batch_pipeline_staging import artifact_id as staging_artifact_id
 from database.batch_privacy_late_intents import COLLECTION, SCOPE_HISTORY_REQUIRED
 from scripts.redrive_batch_privacy_migration_epoch import Report
 
@@ -64,7 +65,6 @@ RECEIPT_FIELDS = (
     'cleanup_after',
     'cleanup_hold',
     'shadow',
-    'erasure_requested',
 )
 INTENT_IDENTITY = ('uid', 'reason', 'changed_at', 'conversation_id', SCOPE_HISTORY_REQUIRED)
 INTENT_FIELDS = (
@@ -77,7 +77,6 @@ INTENT_FIELDS = (
     'due_at',
     'execute_at',
     'needs_postgres',
-    'has_receipt_retries',
 )
 JOB_FIELDS = (
     'owner_id',
@@ -264,7 +263,6 @@ class Reconciler:
             or not sweeps._document_id(segment)  # pyright: ignore[reportPrivateUsage]
             or not isinstance(uri, str)
             or not uri
-            or hashlib.sha256(f'{segment}\0{uri}'.encode()).hexdigest() != artifact_id
             or not same_fields(live, original, RECEIPT_IDENTITY)
             or original.get('shadow')
             or live.get('shadow')
@@ -282,7 +280,15 @@ class Reconciler:
 
         lane = original.get('record_lane_owner')
         basis = 'source_receipt_lane'
-        if lane is None:
+        # The frozen source snapshot is already the server's receipt for this
+        # exact document key. Coalescing can keep the original audio key while
+        # reattaching its receipt to a different segment's retention lifecycle.
+        # That segment's job does not prove the original recording's lane.
+        direct_key = artifact_id in (
+            staging_artifact_id(segment, uri),
+            hashlib.sha256(f'{segment}\0{uri}'.encode()).hexdigest(),  # retention registration
+        )
+        if lane is None and direct_key:
             job = self.at_epoch(f'{namespace}_jobs/{segment}', 'source_job', JOB_FIELDS)
             if job.exists:
                 lane = job_lane(data(job), original)
@@ -445,14 +451,12 @@ def run(reconciler: Reconciler, manifest: list[dict] | None, apply: bool) -> tup
     counts: Counter = Counter()
     projected: Counter = Counter()
     ready, hashes = [], {}
-    mismatch = any(outcome in ('cas_mismatch', 'proof_changed') for _, _, outcome, _ in inspected)
     for row_id, proof, outcome, candidate in inspected:
         if candidate is not None:
             row, checked, entry = candidate
             ready.append(entry)
             if apply:
-                outcome = 'apply_blocked' if mismatch else reconciler.apply(row, checked)
-                mismatch = mismatch or outcome != 'applied'
+                outcome = reconciler.apply(row, checked)
         if proof is not None:
             counts[(proof.cohort, proof.cause, proof.basis, outcome)] += 1
         projected[outcome] += 1
@@ -477,7 +481,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--migration-epoch', required=True, choices=('2026-12-05T23:37:00Z',))
     modes = parser.add_mutually_exclusive_group()
-    modes.add_argument('--dry-run', action='store_true')
+    modes.add_argument('--dry-run', action='store_true', help='explicitly select the default read-only mode')
     modes.add_argument('--apply', action='store_true')
     parser.add_argument('--manifest', type=Path)
     parser.add_argument('--write-plan', type=Path)
@@ -519,7 +523,7 @@ def main(argv=None) -> int:
         )
         return 1
     print(json.dumps(summary, sort_keys=True))
-    failures = {'cas_mismatch', 'proof_changed', 'authority_changed', 'apply_blocked'}
+    failures = {'cas_mismatch', 'proof_changed', 'authority_changed'}
     return int(bool(failures & summary['outcomes'].keys()))
 
 
