@@ -372,10 +372,11 @@ class _AgentExampleStackState extends State<AgentExampleStack> {
         (TextPainter(text: TextSpan(text: text, style: style), textDirection: TextDirection.ltr, textScaler: scaler)
               ..layout())
             .height;
-    final cardHeight = OmiSpacing.sm * 2 +
-        max(_kLogo, height('A', nameStyle)) +
-        OmiSpacing.xxs +
-        height('A\nA', lineStyle).ceilToDouble();
+    // Measure a line of real localized text as well as Latin: scripts drawn in a fallback face
+    // (Devanagari, Arabic, Thai) set taller lines than the Latin sample.
+    final lineHeight = height('A${lines.take(3).join()}', lineStyle);
+    final cardHeight =
+        OmiSpacing.sm * 2 + max(_kLogo, height('A', nameStyle)) + OmiSpacing.xxs + (lineHeight * 2).ceilToDouble();
     final top = _cards.first;
     return Semantics(
       container: true,
@@ -527,7 +528,9 @@ class _ToolTile extends StatelessWidget {
     final duration = OmiMotion.of(context).standard;
     return Semantics(
       button: true,
+      enabled: onTap != null,
       label: label,
+      onTap: onTap,
       excludeSemantics: true,
       child: InkWell(
         onTap: onTap,

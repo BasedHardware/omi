@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -103,9 +104,14 @@ void main() {
       Iterable<String> shown() =>
           tester.widgetList<Text>(find.byType(Text)).map((t) => t.data).whereType<String>().where(lines.contains);
       expect(find.text('Give your AI a memory'), findsOneWidget);
+      final semantics = tester.ensureSemantics();
       for (final choice in AiToolChoice.all) {
-        expect(find.byKey(ValueKey('ai_tools_${choice.id}')), findsOneWidget);
+        final tile = find.byKey(ValueKey('ai_tools_${choice.id}'));
+        expect(tile, findsOneWidget);
+        // A screen reader's double-tap must open the setup, not just announce a button.
+        expect(tester.getSemantics(tile).getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
       }
+      semantics.dispose();
       expect(shown(), hasLength(1));
       final first = shown().single;
 
