@@ -1,0 +1,730 @@
+<!DOCTYPE html><html><head><meta charset="utf-8">
+<title>Omi Consumer — Hardware Architecture</title>
+<style>
+:root {
+  --bg: #08080e;
+  --surface: #111119;
+  --border: #1c1c2a;
+  --text: #d0d0e0;
+  --text2: #5a5a72;
+  --accent: #00d4aa;
+  --accent-dim: rgba(0,212,170,0.10);
+  --accent-glow: rgba(0,212,170,0.25);
+  --warn: #ff6b4a;
+  --mono: 'SF Mono','Fira Code','Cascadia Code','Consolas',monospace;
+  --sans: system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%;overflow-x:hidden}
+body{background:var(--bg);color:var(--text);font-family:var(--sans);line-height:1.5;
+  background-image:
+    linear-gradient(rgba(28,28,42,0.5) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(28,28,42,0.5) 1px, transparent 1px);
+  background-size: 40px 40px;
+  background-position: center center;
+}
+
+/* --- HEADER --- */
+.header{padding:1.5rem 3rem 0.75rem;display:flex;align-items:center;gap:1.5rem;flex-wrap:wrap}
+.header h1{font-family:var(--mono);font-size:1.15rem;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;color:var(--text)}
+.header .sub{font-family:var(--mono);font-size:0.6rem;letter-spacing:0.3em;text-transform:uppercase;color:var(--text2)}
+.header .badge{font-family:var(--mono);font-size:0.55rem;padding:0.2em 0.7em;border:1px solid var(--accent);color:var(--accent);border-radius:2px;letter-spacing:0.1em}
+.header .oss{font-family:var(--mono);font-size:0.55rem;padding:0.2em 0.7em;border:1px solid var(--text2);color:var(--text2);border-radius:2px;letter-spacing:0.1em}
+
+/* --- STATS BAR --- */
+.stats{display:flex;gap:2.5rem;padding:0.6rem 3rem 1rem;flex-wrap:wrap}
+.stat{font-family:var(--mono);font-size:0.6rem;letter-spacing:0.1em}
+.stat .sv{color:var(--accent);font-weight:600;margin-right:0.3em}
+.stat .sl{color:var(--text2);text-transform:uppercase;letter-spacing:0.15em}
+
+/* --- MAIN LAYOUT --- */
+.main{display:flex;min-height:calc(100vh - 8rem);padding:0 3rem 1.5rem;gap:2rem}
+@media(max-width:1000px){.main{flex-direction:column;padding:0 1.5rem 2rem}}
+
+/* --- CANVAS SIDE --- */
+.viz-wrap{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;min-height:460px}
+.viz-label{font-family:var(--mono);font-size:0.5rem;letter-spacing:0.3em;text-transform:uppercase;color:var(--text2);margin-bottom:0.5rem}
+canvas#pendant{cursor:pointer;max-width:100%}
+.viz-instructions{font-family:var(--mono);font-size:0.5rem;letter-spacing:0.2em;text-transform:uppercase;color:var(--text2);margin-top:0.75rem;text-align:center}
+.viz-instructions span{color:var(--accent)}
+
+/* --- INDEX SIDE --- */
+.index{width:300px;flex-shrink:0;display:flex;flex-direction:column;gap:0;overflow-y:auto;max-height:calc(100vh - 8rem)}
+@media(max-width:1000px){.index{width:100%;max-height:none;flex-direction:row;flex-wrap:wrap;gap:0.5rem}}
+.index-header{font-family:var(--mono);font-size:0.5rem;letter-spacing:0.3em;text-transform:uppercase;color:var(--text2);padding:0.4rem 0;border-bottom:1px solid var(--border);margin-bottom:0.5rem}
+.index-header span{color:var(--accent);font-weight:600}
+
+.comp-item{padding:0.4rem 0.7rem;border-left:2px solid transparent;cursor:pointer;transition:all 0.15s;border-radius:0 3px 3px 0;margin-bottom:1px}
+.comp-item:hover{background:var(--accent-dim);border-left-color:var(--accent)}
+.comp-item.active{background:var(--accent-dim);border-left-color:var(--accent)}
+@media(max-width:1000px){.comp-item{border-left:none;border-bottom:2px solid transparent;flex:1 1 45%;min-width:140px}
+.comp-item:hover,.comp-item.active{border-bottom-color:var(--accent)}}
+
+.comp-num{font-family:var(--mono);font-size:0.55rem;color:var(--text2);letter-spacing:0.1em}
+.comp-item.active .comp-num{color:var(--accent)}
+.comp-name{font-family:var(--mono);font-size:0.75rem;font-weight:600;color:var(--text);letter-spacing:0.04em}
+.comp-item.active .comp-name{color:var(--accent)}
+.comp-brief{font-size:0.65rem;color:var(--text2);margin-top:0.05rem}
+
+/* --- DETAIL PANEL --- */
+.detail-section{padding:0 3rem 2rem}
+@media(max-width:1000px){.detail-section{padding:0 1.5rem 2rem}}
+
+.detail-card{background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:1.8rem 2.2rem;max-width:1100px;margin:0 auto;display:none}
+.detail-card.visible{display:block;animation:fadeSlide 0.25s ease}
+@keyframes fadeSlide{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+
+.detail-card .d-head{display:flex;align-items:baseline;gap:0.8rem;margin-bottom:1.2rem;flex-wrap:wrap}
+.detail-card .d-num{font-family:var(--mono);font-size:0.6rem;color:var(--accent);letter-spacing:0.15em;padding:0.15em 0.5em;border:1px solid var(--accent);border-radius:2px}
+.detail-card .d-title{font-family:var(--mono);font-size:1rem;font-weight:600;letter-spacing:0.04em}
+.detail-card .d-subtitle{font-family:var(--mono);font-size:0.6rem;color:var(--text2);letter-spacing:0.1em;text-transform:uppercase}
+
+.detail-card .d-body{display:grid;grid-template-columns:1fr 1fr;gap:1.8rem}
+@media(max-width:700px){.detail-card .d-body{grid-template-columns:1fr}}
+
+.d-desc{font-size:0.82rem;line-height:1.7;color:var(--text)}
+.d-desc strong{color:var(--accent);font-weight:600}
+.d-desc .warn{color:var(--warn);font-weight:500}
+
+.spec-table{width:100%}
+.spec-table th{font-family:var(--mono);font-size:0.5rem;letter-spacing:0.2em;text-transform:uppercase;color:var(--text2);text-align:left;padding:0.35rem 0;border-bottom:1px solid var(--border)}
+.spec-table td{font-family:var(--mono);font-size:0.7rem;padding:0.35rem 0;border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums}
+.spec-table td:first-child{color:var(--text2);width:38%}
+.spec-table td:last-child{color:var(--text);font-weight:500}
+
+/* --- FOOTER --- */
+.footer{text-align:center;padding:1.5rem;font-family:var(--mono);font-size:0.5rem;color:var(--text2);letter-spacing:0.15em;text-transform:uppercase;border-top:1px solid var(--border);margin:0 3rem}
+.footer a{color:var(--accent);text-decoration:none}
+.footer a:hover{text-decoration:underline}
+</style>
+</head><body>
+
+<div class="header">
+  <h1>Omi Consumer</h1>
+  <span class="sub">Hardware Architecture</span>
+  <span class="badge">v1.2</span>
+  <span class="oss">Open Source</span>
+</div>
+
+<div class="stats">
+  <div class="stat"><span class="sv">25.5mm</span><span class="sl">diameter</span></div>
+  <div class="stat"><span class="sv">4-layer</span><span class="sl">HDI PCB</span></div>
+  <div class="stat"><span class="sv">154</span><span class="sl">placements</span></div>
+  <div class="stat"><span class="sv">0.6mm</span><span class="sl">board thickness</span></div>
+  <div class="stat"><span class="sv">BLE 5.3</span><span class="sl">+ Wi-Fi 6</span></div>
+  <div class="stat"><span class="sv">150mAh</span><span class="sl">LiPo</span></div>
+</div>
+
+<div class="main">
+  <div class="viz-wrap">
+    <div class="viz-label">Interactive Schematic — <span style="color:var(--accent)">click any component</span></div>
+    <canvas id="pendant" width="560" height="560"></canvas>
+    <div class="viz-instructions"><span>Hover</span> to inspect · <span>Click</span> to explore details below</div>
+  </div>
+
+  <div class="index">
+    <div class="index-header">Component Index — <span>09 Parts</span></div>
+    <div class="comp-item" data-id="0" onclick="selectComp(0)">
+      <div class="comp-num">01</div>
+      <div class="comp-name">nRF5340</div>
+      <div class="comp-brief">BLE 5.3 SoC, dual Cortex-M33</div>
+    </div>
+    <div class="comp-item" data-id="1" onclick="selectComp(1)">
+      <div class="comp-num">02</div>
+      <div class="comp-name">nRF7002</div>
+      <div class="comp-brief">Wi-Fi 6 companion (2.4 + 5 GHz)</div>
+    </div>
+    <div class="comp-item" data-id="2" onclick="selectComp(2)">
+      <div class="comp-num">03</div>
+      <div class="comp-name">Mainboard</div>
+      <div class="comp-brief">4-layer HDI, 144 placements</div>
+    </div>
+    <div class="comp-item" data-id="3" onclick="selectComp(3)">
+      <div class="comp-num">04</div>
+      <div class="comp-name">FPC</div>
+      <div class="comp-brief">Flex cable + charge ring</div>
+    </div>
+    <div class="comp-item" data-id="4" onclick="selectComp(4)">
+      <div class="comp-num">05</div>
+      <div class="comp-name">Battery</div>
+      <div class="comp-brief">150mAh LiPo coin cell</div>
+    </div>
+    <div class="comp-item" data-id="5" onclick="selectComp(5)">
+      <div class="comp-num">06</div>
+      <div class="comp-name">Enclosure</div>
+      <div class="comp-brief">CNC AL6061-T6 aluminium</div>
+    </div>
+    <div class="comp-item" data-id="6" onclick="selectComp(6)">
+      <div class="comp-num">07</div>
+      <div class="comp-name">Antenna</div>
+      <div class="comp-brief">Shared BLE/Wi-Fi, diplexer</div>
+    </div>
+    <div class="comp-item" data-id="7" onclick="selectComp(7)">
+      <div class="comp-num">08</div>
+      <div class="comp-name">Microphone</div>
+      <div class="comp-brief">PDM MEMS audio capture</div>
+    </div>
+    <div class="comp-item" data-id="8" onclick="selectComp(8)">
+      <div class="comp-num">09</div>
+      <div class="comp-name">Charger Dock</div>
+      <div class="comp-brief">Pogo-pin dock, 2-layer PCB</div>
+    </div>
+  </div>
+</div>
+
+<div class="detail-section" id="detailSection"></div>
+
+<div class="footer">
+  <a href="https://github.com/BasedHardware/omi/tree/main/omi/hardware/consumer">Source on GitHub</a> ·
+  <a href="https://docs.omi.me">Documentation</a> ·
+  <a href="https://discord.gg/omi">Community</a> ·
+  All data from KiCad 9 source + factory BOM
+</div>
+
+<script>
+const COMPONENTS = [
+  { id:'nrf5340', num:'01', name:'nRF5340-CLAA', sub:'BLE 5.3 SoC — Application + Network Core',
+    color:'#00d4aa',
+    desc:'<strong>Dual-core Cortex-M33</strong> — the brain of the device. Application core runs at 128 MHz (user firmware, BLE stack, audio pipeline). Network core runs at 64 MHz (BLE radio, protocol timing).\n\nWLCSP-95 package at <strong>0.35mm ball pitch</strong> — cannot be hand-soldered. Requires professional PCBA with X-ray inspection.\n\nFlashed via SWD test points (TP3 SWDIO, TP8 SWDCLK) using a J-Link debug probe. <span class="warn">⚠ J-Link VTref is sense-only — power the board separately.</span>',
+    specs:[['Package','WLCSP-95 (4.4 × 4.0 mm)'],['Ball pitch','0.35 mm'],['App core','Cortex-M33 @ 128 MHz'],['App memory','1 MB flash, 512 KB RAM'],['Net core','Cortex-M33 @ 64 MHz'],['Net memory','256 KB flash, 64 KB RAM'],['Radio','BLE 5.3, 802.15.4, NFC'],['TX power','+3 dBm'],['Designator','U1']]
+  },
+  { id:'nrf7002', num:'02', name:'nRF7002-CEAA-R7', sub:'Wi-Fi 6 Companion IC',
+    color:'#00b4ff',
+    desc:'<strong>Wi-Fi 6 companion</strong> adding 2.4 GHz and 5 GHz connectivity to the nRF5340. Connected via <strong>SPI bus</strong>. Shares a single antenna with BLE through a diplexer (U3) and RF switch (U10).\n\nThe nRF7002 handles Wi-Fi association and data transfer; the nRF5340 remains the host processor. 2.4 GHz is active in the current RF path. 5 GHz is routed but firmware support depends on build configuration.',
+    specs:[['Package','WLCSP-81 (3.75 × 3.385 mm)'],['Ball pitch','0.35 mm'],['Standards','Wi-Fi 6 (802.11ax)'],['Bands','2.4 GHz + 5 GHz'],['TX current','191 mA (2.4G) / 260 mA (5G)'],['Interface','SPI to nRF5340'],['Coexistence','3-wire PTA'],['Designator','U2']]
+  },
+  { id:'mainboard', num:'03', name:'Mainboard PCBA', sub:'4-Layer HDI — Heart of the Pendant',
+    color:'#c0a050',
+    desc:'<strong>25.5mm diameter</strong>, 4-layer HDI PCB at only <strong>0.6mm thick</strong>. Houses all active electronics: nRF5340, nRF7002, power management (BQ25101 charger, TPS628438 buck, TPS22916 load switches), QSPI flash (128 Mbit), IMU (LSM6DS3TR-C), and the shared antenna path.\n\n<strong>144 component placements</strong> — 120 on top, 24 on bottom (including 5 ICs). Requires dual-side reflow assembly. HDI Type II with blind/buried vias, via-in-pad, 3 lamination cycles.',
+    specs:[['Diameter','25.5 mm (circular)'],['Thickness','0.6 mm ± 0.1 mm'],['Stackup','F.Cu / GND / PWR / B.Cu'],['HDI type','Type II (blind + buried)'],['Via drill','0.102 mm laser, 0.152 mm PTH'],['Placements','144 (120 top, 24 bottom)'],['Unique MPNs','63 (48 LCSC, 15 consigned)'],['Surface finish','ENIG']]
+  },
+  { id:'fpc', num:'04', name:'FPC Assembly', sub:'Flex Cable — Mainboard to Charge Ring',
+    color:'#e07020',
+    desc:'<strong>2-layer polyimide flex</strong> connecting the mainboard to the charging contact ring. Carries <strong>9 signals</strong>: SWD debug (SWDCLK, SWDIO), UART (TXD, RXD), power (VIN+, VDD_3V3, bat+), reset, and GND.\n\nBTB connector (0.35mm pitch, 6+4P) mates mainboard to FPC. The charge ring on the FPC provides the <strong>pogo-pin dock charging</strong> interface — exposed at the bottom of the pendant.\n\n<strong>Minimum bend radius: 2.2mm</strong> (static, IPC-2223C). RA copper required in bend zones.',
+    specs:[['Size','~29.3 × 12.5 mm'],['Layers','2 (polyimide)'],['Copper','1 oz RA (rolled annealed)'],['Coverlay','Polyimide'],['BTB pitch','0.35 mm (6+4P)'],['Signals','9 (SWD, UART, power, reset)'],['Min bend','2.2 mm (static)'],['Stiffener','0.3 mm FR4 under connector']]
+  },
+  { id:'battery', num:'05', name:'GRP1654M1', sub:'LiPo Coin Cell — 150 mAh',
+    color:'#40c040',
+    desc:'<strong>3.7V 150mAh lithium polymer</strong> in a 16mm coin cell form factor. Built-in protection circuit (overcharge, overdischarge, short circuit). Charged by the BQ25101 IC at ~135mA (0.9C).\n\nWires solder directly to mainboard pads — no connector. <span class="warn">⚠ Reversed polarity destroys the BQ25101 charger IC.</span> Always verify with a multimeter before soldering.\n\nMust handle <strong>Wi-Fi TX peaks</strong> — protection circuit must not trip below 800mA.',
+    specs:[['Chemistry','Lithium polymer'],['Voltage','3.7 V nom, 4.2 V max'],['Capacity','150 mAh (≥140 acceptable)'],['Diameter','≤ 16.0 mm'],['Height','≤ 6.1 mm'],['Charge rate','~135 mA (R8 = 1KΩ)'],['Energy','0.56 Wh'],['Protection','Built-in OVP/UVP/SCP']]
+  },
+  { id:'enclosure', num:'06', name:'CNC Enclosure', sub:'AL6061-T6 Aluminium — Two-Part Shell',
+    color:'#8888aa',
+    desc:'<strong>CNC-machined AL6061-T6 aluminium</strong>, anodized finish. Two parts: <strong>case-a</strong> (top, with laser-engraved RF window) and <strong>case-b</strong> (bottom, holds charging contact ring). Secured with M1.4×3mm screws and 4 magnets.\n\nInside: a <strong>PC+ABS wrapper</strong> acts as the primary RF window for BLE/Wi-Fi signal, a silicone pad for cushioning, and an SLA-printed frame + LED guide.\n\nLaser engraving on case-a provides a secondary RF path — no final-enclosure VNA data yet.',
+    specs:[['Material','AL6061-T6 aluminium'],['Finish','Anodized'],['Outer diameter','25.5 mm'],['Parts','case-a (top) + case-b (bottom)'],['RF window','PC+ABS wrapper'],['Fasteners','M1.4×3 screws (×3) + magnets (×4)'],['Internal','Wrapper, pad, frame, LED guide'],['Manufacturing','CNC machining']]
+  },
+  { id:'antenna', num:'07', name:'Shared Antenna', sub:'BLE + Wi-Fi — Diplexer Architecture',
+    color:'#d060d0',
+    desc:'A <strong>single antenna</strong> serves both BLE (nRF5340) and Wi-Fi (nRF7002). A <strong>diplexer</strong> (U3, Murata LFD182G45DCHD277) splits 2.4 GHz from 5 GHz bands. An <strong>RF switch</strong> (U10, FM8625H) arbitrates 2.4 GHz access between BLE and Wi-Fi via 3-wire coexistence.\n\nMatching network (L3, L4, C12, C15) is critical and enclosure-dependent. <span class="warn">⚠ Do not substitute RF components without VNA measurement.</span>\n\nExpected insertion loss: ~0.9 dB BLE, ~0.9 dB Wi-Fi 2.4G, ~0.5 dB Wi-Fi 5G.',
+    specs:[['Architecture','Shared, diplexer + RF switch'],['Diplexer','Murata LFD182G45DCHD277'],['RF switch','FM8625H (U10)'],['BLE path loss','~0.9 dB'],['Wi-Fi 2.4G loss','~0.9 dB'],['Wi-Fi 5G loss','~0.5 dB'],['Matching','L3, L4, C12, C15 — DO NOT SUB'],['Impedance','50Ω microstrip']]
+  },
+  { id:'mic', num:'08', name:'PDM Microphone', sub:'MEMS — Always-On Audio Capture',
+    color:'#ff9040',
+    desc:'<strong>PDM MEMS microphone</strong> for continuous audio capture — the core sensing element of the Omi wearable. Connected to the nRF5340 via the PDM interface (clock + data lines).\n\nAudio is processed through the <strong>Opus codec</strong> in firmware and streamed over BLE to the Omi app for AI processing.\n\nRequires an acoustic port in the enclosure aligned with its sound hole. Optional foam gaskets for wind noise isolation.',
+    specs:[['Type','PDM MEMS'],['Interface','PDM (clock + data)'],['SNR','≥ 64 dB (typical)'],['Sensitivity','~-26 dBFS'],['Current','< 1 mA active'],['Codec','Opus (firmware)'],['Transport','BLE → Omi app'],['Acoustic','Port alignment required']]
+  },
+  { id:'charger', num:'09', name:'Charger Dock', sub:'Pogo-Pin Charging Station',
+    color:'#6090ff',
+    desc:'Separate <strong>2-layer PCB</strong> that serves as the charging station. Connects to the pendant via <strong>pogo pins</strong> that contact the FPC charge ring exposed at the bottom of case-b.\n\nThe charger board is <strong>not installed in the wearable</strong> — it sits on a desk. The pendant drops onto it magnetically for charging. 8 component placements on simple 2-layer FR4.\n\nUSB-C power input through the dock feeds VIN+ to the BQ25101 charger IC on the mainboard.',
+    specs:[['Layers','2 (FR4)'],['Thickness','~1.0 mm'],['Placements','8'],['Interface','Pogo pins → charge ring'],['Power input','USB-C'],['Connection','Magnetic alignment'],['Surface finish','ENIG'],['Location','External (desk dock)']]
+  }
+];
+
+// ---- CANVAS ----
+const canvas = document.getElementById('pendant');
+const ctx = canvas.getContext('2d');
+const DPR = window.devicePixelRatio || 1;
+const W = 560, H = 560;
+canvas.width = W * DPR; canvas.height = H * DPR;
+canvas.style.width = W+'px'; canvas.style.height = H+'px';
+ctx.scale(DPR, DPR);
+
+let hovered = -1, selected = -1;
+const CX = 240, CY = 220;
+
+// Geometry for hit-testing and drawing
+// All positioned relative to a 25.5mm pendant centered at CX,CY
+// PCB radius ~105px (scaled from 12.75mm), enclosure ~115px
+
+function hexRgb(h){return[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)]}
+
+// --- Draw helpers ---
+function drawBallGrid(x, y, cols, rows, pitch, color, alpha) {
+  const [r,g,b] = hexRgb(color);
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      ctx.beginPath();
+      ctx.arc(x + col*pitch, y + row*pitch, 1.2, 0, Math.PI*2);
+      ctx.fillStyle = `rgba(${r},${g},${b},${alpha})`;
+      ctx.fill();
+    }
+  }
+}
+
+function drawTrace(points, color, alpha, width) {
+  const [r,g,b] = hexRgb(color);
+  ctx.beginPath();
+  ctx.moveTo(points[0][0], points[0][1]);
+  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i][0], points[i][1]);
+  ctx.strokeStyle = `rgba(${r},${g},${b},${alpha})`;
+  ctx.lineWidth = width || 0.8;
+  ctx.stroke();
+}
+
+function drawVia(x, y, color, alpha) {
+  const [r,g,b] = hexRgb(color);
+  ctx.beginPath();
+  ctx.arc(x, y, 2, 0, Math.PI*2);
+  ctx.strokeStyle = `rgba(${r},${g},${b},${alpha})`;
+  ctx.lineWidth = 0.6;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x, y, 0.8, 0, Math.PI*2);
+  ctx.fillStyle = `rgba(${r},${g},${b},${alpha*0.5})`;
+  ctx.fill();
+}
+
+function drawChip(x, y, w, h, color, isAct, label) {
+  const [r,g,b] = hexRgb(color);
+  const al = isAct ? 0.85 : 0.35;
+  const sl = isAct ? 1.0 : 0.55;
+  ctx.save();
+  if (isAct) { ctx.shadowColor = color; ctx.shadowBlur = 20; }
+  // Package body
+  ctx.fillStyle = `rgba(${r},${g},${b},${al*0.4})`;
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = `rgba(${r},${g},${b},${sl})`;
+  ctx.lineWidth = isAct ? 2 : 1;
+  ctx.strokeRect(x, y, w, h);
+  // Pin-1 marker
+  ctx.beginPath();
+  ctx.arc(x+3, y+3, 1.5, 0, Math.PI*2);
+  ctx.fillStyle = `rgba(${r},${g},${b},${sl*0.8})`;
+  ctx.fill();
+  ctx.restore();
+  // Chip label inside
+  ctx.font = `600 ${w > 25 ? 8 : 6}px 'SF Mono',monospace`;
+  ctx.fillStyle = `rgba(${r},${g},${b},${isAct ? 1 : 0.7})`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(label, x+w/2, y+h/2);
+}
+
+function drawLeader(fromX, fromY, toX, toY, color, isAct, num, label) {
+  const [r,g,b] = hexRgb(color);
+  const al = isAct ? 0.9 : 0.25;
+  // Line
+  ctx.beginPath();
+  ctx.moveTo(fromX, fromY);
+  // Elbow
+  const mx = (fromX + toX) / 2;
+  if (Math.abs(toX - fromX) > 30) {
+    ctx.lineTo(toX > fromX ? fromX + 10 : fromX - 10, fromY);
+    ctx.lineTo(toX, toY);
+  } else {
+    ctx.lineTo(toX, toY);
+  }
+  ctx.strokeStyle = `rgba(${r},${g},${b},${al})`;
+  ctx.lineWidth = 0.8;
+  ctx.stroke();
+  // Dot at component end
+  ctx.beginPath();
+  ctx.arc(fromX, fromY, 2, 0, Math.PI*2);
+  ctx.fillStyle = `rgba(${r},${g},${b},${isAct?1:0.5})`;
+  ctx.fill();
+  // Badge
+  const txt = num + ' ' + label;
+  ctx.font = `600 8px 'SF Mono',monospace`;
+  const tw = ctx.measureText(txt).width + 10;
+  const bh = 15;
+  const bx = toX - tw/2, by = toY - bh/2;
+  ctx.fillStyle = isAct ? color : `rgba(${r},${g},${b},0.12)`;
+  ctx.beginPath();
+  ctx.roundRect(bx, by, tw, bh, 2);
+  ctx.fill();
+  ctx.fillStyle = isAct ? '#08080e' : `rgba(${r},${g},${b},0.85)`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(txt, toX, toY);
+}
+
+function isA(i) { return i === hovered || i === selected; }
+
+// Hit test regions
+const HIT = [
+  // 0: nRF5340 chip rect
+  (mx,my) => mx>=CX-22 && mx<=CX+6 && my>=CY-18 && my<=CY+2,
+  // 1: nRF7002 chip rect
+  (mx,my) => mx>=CX+14 && mx<=CX+36 && my>=CY-16 && my<=CY+2,
+  // 2: Mainboard circle (donut)
+  (mx,my) => { const d=Math.sqrt((mx-CX)**2+(my-CY)**2); return d<=108 && d>=40; },
+  // 3: FPC arc below
+  (mx,my) => { const d=Math.sqrt((mx-CX)**2+(my-(CY+165))**2); return d<=65 && d>=35 && my>CY+130; },
+  // 4: Battery circle
+  (mx,my) => { const d=Math.sqrt((mx-CX)**2+(my-(CY+50))**2); return d<=38; },
+  // 5: Enclosure outer ring
+  (mx,my) => { const d=Math.sqrt((mx-CX)**2+(my-CY)**2); return d<=120 && d>=108; },
+  // 6: Antenna rect
+  (mx,my) => mx>=CX+52 && mx<=CX+90 && my>=CY-72 && my<=CY-58,
+  // 7: Mic rect
+  (mx,my) => mx>=CX-80 && mx<=CX-62 && my>=CY-55 && my<=CY-38,
+  // 8: Charger rect
+  (mx,my) => mx>=CX-55 && mx<=CX+55 && my>=CY+250 && my<=CY+300,
+];
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  // --- Background crosshairs ---
+  ctx.strokeStyle = 'rgba(100,100,140,0.06)';
+  ctx.lineWidth = 0.5;
+  ctx.setLineDash([2,4]);
+  ctx.beginPath(); ctx.moveTo(CX, 10); ctx.lineTo(CX, H-10); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(10, CY); ctx.lineTo(W-10, CY); ctx.stroke();
+  // Diagonal guides
+  ctx.beginPath(); ctx.moveTo(CX-150, CY-150); ctx.lineTo(CX+150, CY+150); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(CX+150, CY-150); ctx.lineTo(CX-150, CY+150); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // === 5: ENCLOSURE (outer ring) ===
+  const enc_a = isA(5);
+  const [er,eg,eb] = hexRgb('#8888aa');
+  ctx.save();
+  if (enc_a) { ctx.shadowColor='#8888aa'; ctx.shadowBlur=15; }
+  ctx.beginPath(); ctx.arc(CX, CY, 115, 0, Math.PI*2);
+  ctx.strokeStyle = `rgba(${er},${eg},${eb},${enc_a?1:0.4})`;
+  ctx.lineWidth = enc_a ? 3.5 : 2;
+  ctx.stroke();
+  ctx.restore();
+  // Screw holes
+  for (const a of [Math.PI*0.3, Math.PI*0.9, Math.PI*1.5]) {
+    ctx.beginPath();
+    ctx.arc(CX + 112*Math.cos(a), CY + 112*Math.sin(a), 2.5, 0, Math.PI*2);
+    ctx.strokeStyle = `rgba(${er},${eg},${eb},${enc_a?0.6:0.2})`;
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+  }
+  // Magnet positions
+  for (const a of [0, Math.PI*0.5, Math.PI, Math.PI*1.5]) {
+    const mx = CX + 110*Math.cos(a), my = CY + 110*Math.sin(a);
+    ctx.beginPath(); ctx.arc(mx, my, 3.5, 0, Math.PI*2);
+    ctx.fillStyle = `rgba(${er},${eg},${eb},${enc_a?0.2:0.06})`;
+    ctx.fill();
+    ctx.strokeStyle = `rgba(${er},${eg},${eb},${enc_a?0.5:0.15})`;
+    ctx.lineWidth = 0.5;
+    ctx.stroke();
+  }
+
+  // === 8: CHARGER DOCK (bottom) ===
+  const dock_a = isA(8);
+  const [dr,dg,db] = hexRgb('#6090ff');
+  ctx.save();
+  if (dock_a) { ctx.shadowColor='#6090ff'; ctx.shadowBlur=15; }
+  // Dock body
+  ctx.fillStyle = `rgba(${dr},${dg},${db},${dock_a?0.25:0.08})`;
+  ctx.strokeStyle = `rgba(${dr},${dg},${db},${dock_a?0.9:0.35})`;
+  ctx.lineWidth = dock_a ? 2 : 1;
+  ctx.beginPath();
+  ctx.roundRect(CX-52, CY+252, 104, 42, 4);
+  ctx.fill(); ctx.stroke();
+  ctx.restore();
+  // USB-C port
+  ctx.fillStyle = `rgba(${dr},${dg},${db},${dock_a?0.5:0.15})`;
+  ctx.beginPath(); ctx.roundRect(CX-8, CY+290, 16, 5, 2); ctx.fill();
+  ctx.font = '6px SF Mono,monospace';
+  ctx.fillStyle = `rgba(${dr},${dg},${db},${dock_a?0.7:0.25})`;
+  ctx.textAlign = 'center';
+  ctx.fillText('USB-C', CX, CY+300);
+  // Pogo pins
+  for (const px of [-15, -5, 5, 15]) {
+    ctx.beginPath(); ctx.arc(CX+px, CY+255, 2, 0, Math.PI*2);
+    ctx.fillStyle = `rgba(${dr},${dg},${db},${dock_a?0.6:0.2})`;
+    ctx.fill();
+  }
+
+  // === Connection line from pendant to dock ===
+  ctx.setLineDash([3,5]);
+  ctx.strokeStyle = 'rgba(96,144,255,0.15)';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath(); ctx.moveTo(CX, CY+115); ctx.lineTo(CX, CY+250); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // === 3: FPC (flex cable arc) ===
+  const fpc_a = isA(3);
+  const [fr,fg,fb] = hexRgb('#e07020');
+  ctx.save();
+  if (fpc_a) { ctx.shadowColor='#e07020'; ctx.shadowBlur=15; }
+  ctx.beginPath();
+  ctx.arc(CX, CY+165, 50, Math.PI*0.65, Math.PI*0.35+Math.PI*2);
+  ctx.strokeStyle = `rgba(${fr},${fg},${fb},${fpc_a?0.95:0.4})`;
+  ctx.lineWidth = fpc_a ? 4 : 2.5;
+  ctx.stroke();
+  ctx.restore();
+  // BTB connector at top of FPC arc
+  ctx.fillStyle = `rgba(${fr},${fg},${fb},${fpc_a?0.6:0.2})`;
+  ctx.fillRect(CX-6, CY+118, 12, 4);
+  // Charge ring at bottom
+  ctx.beginPath();
+  ctx.arc(CX, CY+165, 52, Math.PI*0.85, Math.PI*0.15+Math.PI*2);
+  ctx.strokeStyle = `rgba(${fr},${fg},${fb},${fpc_a?0.5:0.15})`;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // === 2: MAINBOARD (PCB circle) ===
+  const pcb_a = isA(2);
+  const [pr,pg,pb] = hexRgb('#c0a050');
+  ctx.save();
+  if (pcb_a) { ctx.shadowColor='#c0a050'; ctx.shadowBlur=15; }
+  ctx.beginPath(); ctx.arc(CX, CY, 105, 0, Math.PI*2);
+  ctx.fillStyle = `rgba(${pr},${pg},${pb},${pcb_a?0.12:0.04})`;
+  ctx.fill();
+  ctx.strokeStyle = `rgba(${pr},${pg},${pb},${pcb_a?0.9:0.35})`;
+  ctx.lineWidth = pcb_a ? 2 : 1;
+  ctx.stroke();
+  ctx.restore();
+
+  // PCB detail: trace patterns (decorative but representative)
+  const traceAlpha = pcb_a ? 0.3 : 0.08;
+  // SPI bus from U1 to U2
+  drawTrace([[CX+6,CY-8],[CX+14,CY-8]], '#c0a050', traceAlpha*2, 0.6);
+  drawTrace([[CX+6,CY-4],[CX+14,CY-4]], '#c0a050', traceAlpha*2, 0.6);
+  drawTrace([[CX+6,CY],[CX+14,CY]], '#c0a050', traceAlpha*2, 0.6);
+  // Power traces (thicker)
+  drawTrace([[CX-22,CY+2],[CX-22,CY+25],[CX-40,CY+25]], '#c0a050', traceAlpha, 1.2);
+  drawTrace([[CX+36,CY],[CX+50,CY],[CX+50,CY+20]], '#c0a050', traceAlpha, 1);
+  // PDM to mic
+  drawTrace([[CX-22,CY-12],[CX-40,CY-12],[CX-40,CY-45],[CX-62,CY-45]], '#c0a050', traceAlpha, 0.6);
+  // Antenna trace (thicker, RF)
+  drawTrace([[CX+36,CY-12],[CX+50,CY-12],[CX+50,CY-65],[CX+52,CY-65]], '#c0a050', traceAlpha*1.5, 1.5);
+
+  // Passive components (tiny rects scattered on board)
+  const passives = [
+    [CX-50,CY-30,6,3],[CX-35,CY+35,6,3],[CX+40,CY+30,3,6],[CX+60,CY-20,6,3],
+    [CX-60,CY+10,3,6],[CX+70,CY+10,6,3],[CX-30,CY-60,6,3],[CX+20,CY+40,3,6],
+    [CX-45,CY+60,6,3],[CX+55,CY+50,6,3],[CX-20,CY+70,3,6],[CX+30,CY-50,6,3],
+    [CX-70,CY-20,3,6],[CX+80,CY-40,6,3],[CX-15,CY+55,6,3],[CX+45,CY+65,3,6],
+    [CX-60,CY+40,6,3],[CX+65,CY+40,6,3],[CX-40,CY-55,3,6],[CX+20,CY+25,6,3],
+  ];
+  for (const [px,py,pw,ph] of passives) {
+    const d = Math.sqrt((px+pw/2-CX)**2+(py+ph/2-CY)**2);
+    if (d < 100) {
+      ctx.fillStyle = `rgba(${pr},${pg},${pb},${pcb_a?0.25:0.08})`;
+      ctx.fillRect(px, py, pw, ph);
+    }
+  }
+
+  // Vias (scattered)
+  const vias = [
+    [CX-30,CY-25],[CX+25,CY-30],[CX-50,CY+5],[CX+55,CY+5],
+    [CX-10,CY+30],[CX+15,CY-45],[CX-25,CY+45],[CX+40,CY+45],
+    [CX-65,CY-5],[CX+75,CY-25],[CX-35,CY+65],[CX+30,CY+60],
+    [CX-55,CY-40],[CX+60,CY+25],[CX-10,CY-50],[CX+10,CY+65],
+  ];
+  for (const [vx,vy] of vias) {
+    const d = Math.sqrt((vx-CX)**2+(vy-CY)**2);
+    if (d < 100) drawVia(vx, vy, '#c0a050', pcb_a?0.35:0.1);
+  }
+
+  // Test points
+  const tps = [[CX-80,CY-10,'TP3'],[CX-80,CY+5,'TP8'],[CX+85,CY-10,'TP1'],[CX+85,CY+5,'TP2']];
+  for (const [tx,ty,tl] of tps) {
+    const d = Math.sqrt((tx-CX)**2+(ty-CY)**2);
+    if (d < 108) {
+      ctx.beginPath(); ctx.arc(tx, ty, 3, 0, Math.PI*2);
+      ctx.strokeStyle = `rgba(${pr},${pg},${pb},${pcb_a?0.5:0.15})`;
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      ctx.font = '5px SF Mono,monospace';
+      ctx.fillStyle = `rgba(${pr},${pg},${pb},${pcb_a?0.4:0.1})`;
+      ctx.textAlign = 'center';
+      ctx.fillText(tl, tx, ty+10);
+    }
+  }
+
+  // === 4: BATTERY ===
+  const bat_a = isA(4);
+  const [br2,bg2,bb2] = hexRgb('#40c040');
+  ctx.save();
+  if (bat_a) { ctx.shadowColor='#40c040'; ctx.shadowBlur=15; }
+  ctx.beginPath(); ctx.arc(CX, CY+50, 35, 0, Math.PI*2);
+  ctx.fillStyle = `rgba(${br2},${bg2},${bb2},${bat_a?0.15:0.04})`;
+  ctx.fill();
+  ctx.strokeStyle = `rgba(${br2},${bg2},${bb2},${bat_a?0.9:0.3})`;
+  ctx.lineWidth = bat_a ? 2 : 1;
+  ctx.stroke();
+  ctx.restore();
+  // Battery + / - markings
+  ctx.font = `600 10px 'SF Mono',monospace`;
+  ctx.fillStyle = `rgba(${br2},${bg2},${bb2},${bat_a?0.7:0.2})`;
+  ctx.textAlign = 'center';
+  ctx.fillText('+', CX-10, CY+53);
+  ctx.fillText('−', CX+10, CY+53);
+
+  // === 6: ANTENNA ===
+  const ant_a = isA(6);
+  const [ar,ag,ab] = hexRgb('#d060d0');
+  ctx.save();
+  if (ant_a) { ctx.shadowColor='#d060d0'; ctx.shadowBlur=15; }
+  // Antenna trace (meander pattern)
+  ctx.beginPath();
+  const ax = CX+52, ay = CY-68;
+  ctx.moveTo(ax, ay+5);
+  for (let i = 0; i < 8; i++) {
+    ctx.lineTo(ax + (i%2===0 ? 36 : 2), ay + 5 + (i+1)*1);
+  }
+  ctx.strokeStyle = `rgba(${ar},${ag},${ab},${ant_a?0.9:0.35})`;
+  ctx.lineWidth = ant_a ? 2.5 : 1.5;
+  ctx.stroke();
+  ctx.restore();
+  // Ground plane cutout
+  ctx.setLineDash([2,2]);
+  ctx.beginPath();
+  ctx.roundRect(ax-2, ay-2, 42, 16, 2);
+  ctx.strokeStyle = `rgba(${ar},${ag},${ab},${ant_a?0.4:0.1})`;
+  ctx.lineWidth = 0.5;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // === 7: MIC ===
+  const mic_a = isA(7);
+  const [mr,mg,mb] = hexRgb('#ff9040');
+  ctx.save();
+  if (mic_a) { ctx.shadowColor='#ff9040'; ctx.shadowBlur=15; }
+  // Mic body
+  ctx.beginPath();
+  ctx.arc(CX-71, CY-46, 8, 0, Math.PI*2);
+  ctx.fillStyle = `rgba(${mr},${mg},${mb},${mic_a?0.35:0.1})`;
+  ctx.fill();
+  ctx.strokeStyle = `rgba(${mr},${mg},${mb},${mic_a?0.9:0.35})`;
+  ctx.lineWidth = mic_a ? 2 : 1;
+  ctx.stroke();
+  ctx.restore();
+  // Sound port
+  ctx.beginPath();
+  ctx.arc(CX-71, CY-46, 3, 0, Math.PI*2);
+  ctx.strokeStyle = `rgba(${mr},${mg},${mb},${mic_a?0.6:0.2})`;
+  ctx.lineWidth = 0.5;
+  ctx.stroke();
+
+  // === 1: nRF7002 chip ===
+  drawChip(CX+14, CY-16, 22, 18, '#00b4ff', isA(1), 'U2');
+  // WLCSP ball grid
+  if (isA(1) || !isA(-1)) {
+    drawBallGrid(CX+17, CY-13, 5, 4, 3.5, '#00b4ff', isA(1)?0.5:0.12);
+  }
+
+  // === 0: nRF5340 chip ===
+  drawChip(CX-22, CY-18, 28, 20, '#00d4aa', isA(0), 'U1');
+  // WLCSP ball grid
+  if (isA(0) || !isA(-1)) {
+    drawBallGrid(CX-19, CY-15, 7, 5, 3, '#00d4aa', isA(0)?0.5:0.12);
+  }
+
+  // === Power ICs (decorative, part of mainboard) ===
+  const pmAlpha = pcb_a ? 0.25 : 0.06;
+  // BQ25101
+  ctx.fillStyle = `rgba(${pr},${pg},${pb},${pmAlpha})`;
+  ctx.fillRect(CX-48, CY+20, 8, 8);
+  ctx.font = '4px SF Mono,monospace';
+  ctx.fillStyle = `rgba(${pr},${pg},${pb},${pcb_a?0.3:0.08})`;
+  ctx.textAlign = 'center';
+  ctx.fillText('CHG', CX-44, CY+34);
+  // TPS628438
+  ctx.fillStyle = `rgba(${pr},${pg},${pb},${pmAlpha})`;
+  ctx.fillRect(CX+42, CY+16, 6, 6);
+  ctx.fillText('BUCK', CX+45, CY+28);
+  // IMU
+  ctx.fillStyle = `rgba(${pr},${pg},${pb},${pmAlpha})`;
+  ctx.fillRect(CX+25, CY+32, 10, 10);
+  ctx.fillText('IMU', CX+30, CY+48);
+  // Flash
+  ctx.fillStyle = `rgba(${pr},${pg},${pb},${pmAlpha})`;
+  ctx.fillRect(CX-45, CY-55, 8, 6);
+  ctx.fillText('FLASH', CX-41, CY-44);
+
+  // === DIMENSION LINE ===
+  const dimY = CY + 130;
+  ctx.strokeStyle = 'rgba(208,208,224,0.15)';
+  ctx.lineWidth = 0.5;
+  ctx.setLineDash([2,3]);
+  ctx.beginPath(); ctx.moveTo(CX-115, dimY); ctx.lineTo(CX+115, dimY); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(CX-115, dimY-4); ctx.lineTo(CX-115, dimY+4); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(CX+115, dimY-4); ctx.lineTo(CX+115, dimY+4); ctx.stroke();
+  ctx.font = '8px SF Mono,monospace';
+  ctx.fillStyle = 'rgba(208,208,224,0.3)';
+  ctx.textAlign = 'center';
+  ctx.fillText('∅ 25.5 mm', CX, dimY + 12);
+
+  // === LEADER LINES ===
+  drawLeader(CX-8, CY-8, CX-115, CY-85, '#00d4aa', isA(0), '01', 'nRF5340');
+  drawLeader(CX+25, CY-7, CX+130, CY-85, '#00b4ff', isA(1), '02', 'nRF7002');
+  drawLeader(CX+90, CY+30, CX+150, CY+55, '#c0a050', isA(2), '03', 'PCB');
+  drawLeader(CX+30, CY+140, CX+140, CY+165, '#e07020', isA(3), '04', 'FPC');
+  drawLeader(CX-25, CY+50, CX-130, CY+55, '#40c040', isA(4), '05', 'BAT');
+  drawLeader(CX, CY-115, CX, CY-140, '#8888aa', isA(5), '06', 'CASE');
+  drawLeader(CX+70, CY-65, CX+155, CY-55, '#d060d0', isA(6), '07', 'ANT');
+  drawLeader(CX-71, CY-46, CX-140, CY-55, '#ff9040', isA(7), '08', 'MIC');
+  drawLeader(CX, CY+273, CX+110, CY+305, '#6090ff', isA(8), '09', 'DOCK');
+}
+
+// --- Mouse ---
+canvas.addEventListener('mousemove', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const mx = (e.clientX - rect.left) * (W / rect.width);
+  const my = (e.clientY - rect.top) * (H / rect.height);
+  let found = -1;
+  const order = [0,1,7,6,4,2,3,8,5];
+  for (const i of order) {
+    if (HIT[i](mx, my)) { found = i; break; }
+  }
+  if (found !== hovered) {
+    hovered = found;
+    canvas.style.cursor = found >= 0 ? 'pointer' : 'default';
+    draw();
+    document.querySelectorAll('.comp-item').forEach((el, idx) => {
+      el.classList.toggle('active', idx === found || idx === selected);
+    });
+  }
+});
+
+canvas.addEventListener('mouseleave', () => {
+  hovered = -1;
+  draw();
+  document.querySelectorAll('.comp-item').forEach((el, idx) => {
+    el.classList.toggle('active', idx === selected);
+  });
+});
+
+canvas.addEventListener('click', () => { if (hovered >= 0) selectComp(hovered); });
+
+function selectComp(idx) {
+  selected = idx;
+  draw();
+  document.querySelectorAll('.comp-item').forEach((el, i) => {
+    el.classList.toggle('active', i === idx);
+  });
+  const C = COMPONENTS[idx];
+  const section = document.getElementById('detailSection');
+  const descHtml = C.desc.replace(/\n\n/g, '<br><br>');
+  let specsHtml = '<table class="spec-table"><tr><th>Parameter</th><th>Value</th></tr>';
+  for (const [k,v] of C.specs) specsHtml += `<tr><td>${k}</td><td>${v}</td></tr>`;
+  specsHtml += '</table>';
+  section.innerHTML = `
+    <div class="detail-card visible">
+      <div class="d-head">
+        <span class="d-num">${C.num}</span>
+        <span class="d-title">${C.name}</span>
+        <span class="d-subtitle">${C.sub}</span>
+      </div>
+      <div class="d-body">
+        <div class="d-desc">${descHtml}</div>
+        <div>${specsHtml}</div>
+      </div>
+    </div>`;
+  section.scrollIntoView({ behavior:'smooth', block:'nearest' });
+}
+
+// Initial render + select first component
+draw();
+selectComp(0);
+</script>
+</body></html>
