@@ -272,7 +272,7 @@ BODY_DIGEST = {
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
     'database.user_data_deletion.purge_user_subtree': 'c2b6e3855780fcd38056ddcce688246a3020c6f44f84ba3769a05f5d69bd3001',
-    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
+    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '0ba2af31bbb8b9b7ff6985e10dfda9c807d50c87ceb04b14c1bb1015379d54de',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
     # Re-reviewed: positional .where converted to filter=FieldFilter — same field/op/value shape.

@@ -187,3 +187,74 @@ async def test_accepted_upload_drains_after_rollback_with_encrypted_context_and_
     assert owner_after['log_tail'] == segment
     assert owner_after['projection_watermark'] == segment
     client.close()
+
+
+@pytest.mark.asyncio
+async def test_unbound_ios_wal_overlap_is_cut_before_encrypted_staging(tmp_path, monkeypatch):
+    if not os.getenv('FIRESTORE_EMULATOR_HOST', '').startswith(('127.0.0.1:', 'localhost:')):
+        pytest.skip('owned loopback emulator required; no cloud fallback')
+    import random
+
+    from database import _client
+    from database.batch_pipeline_store import FirestoreStore
+    from tests.unit.test_batch_pipeline_artifacts import ObjectClient
+    from utils.batch_pipeline import intake, wal_overlap
+    from utils.batch_pipeline.artifact_policy import create_artifact_store
+    from utils.batch_pipeline.contracts import WorkItem
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
+    monkeypatch.setenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', 'true')
+    client = firestore.Client(project=f'demo-wal-overlap-{uuid4().hex[:8]}', credentials=AnonymousCredentials())
+    monkeypatch.setattr(_client, '_firestore_client', client)
+    uid = 'synthetic-wal'
+    client.collection('users').document(uid).set(
+        {
+            'data_protection_level': 'standard',
+            'private_cloud_sync_enabled': False,
+            'language': 'en',
+            'transcription_preferences': {'single_language_mode': True},
+        }
+    )
+    store = FirestoreStore(f'batch_pipeline_test_{uuid4().hex}', firestore_client=client)
+    artifacts = create_artifact_store(
+        store, ObjectClient(), 'synthetic-batch-bucket', b'synthetic-master-key-0123456789012345'
+    )
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda *a, **kw: store)
+    monkeypatch.setattr(intake, 'artifacts_for', lambda _: artifacts)
+
+    start = int(time.time()) - 60
+    random_pcm = random.Random(5943)
+    prefix, shared, tail = [random_pcm.randbytes(32000) for _ in range(3)]
+
+    async def upload(content_id, when, data):
+        path = tmp_path / f'audio_omi_pcm16_16000_{when}.bin'
+        path.write_bytes(struct.pack('<I', len(data)) + data)
+        return await intake.accept_upload(
+            uid=uid,
+            job_id=uuid4().hex,
+            content_id=content_id,
+            paths=[str(path)],
+            lane='backfill',
+            recording_age_seconds=60,
+            source='omi',
+            should_lock=False,
+            conversation_id=None,
+            client_device_id='synthetic-ios-device',
+            client_platform='ios',
+        )
+
+    assert (await upload('first', start, prefix + shared)).status_code == 202
+    second = await upload('second', start + 1, shared + tail)
+    assert second.status_code == 202
+    public_id = json.loads(second.body)['job_id']
+    receipt = store.run(lambda tx: tx.get('intakes', public_id))
+    (sid,) = receipt['segment_ids']
+    job = store.run(lambda tx: tx.get('jobs', sid))
+    assert job['capture_at'] == start + 2
+    assert job['duration_seconds'] == 1
+    assert wal_overlap.pcm(artifacts.fetch_audio(WorkItem.from_dict(job))) == tail
+    assert receipt['wal_overlap_repair']['cuts'] == {'0': [16000, 32000]}
+    assert (await upload('third', start + 1, shared + tail)).status_code == 200
+    assert store.run(lambda tx: tx.get('content', f'{uid}/third')) == {}

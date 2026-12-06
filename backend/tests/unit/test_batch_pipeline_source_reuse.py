@@ -733,7 +733,9 @@ async def test_missing_input_repair_preserves_accepted_file_boundaries_after_off
     snapshots = {job['segment_id']: job for job in jobs}
     protocol = SimpleNamespace(restore_reupload=Mock(return_value='job'))
     monkeypatch.setattr(repair, '_repair_plan', lambda *a: (protocol, (binding, jobs, snapshots)))
-    monkeypatch.setattr(repair, '_repair_evidence', lambda *a: ({}, {sid: {'stt_language': 'en'} for sid in snapshots}))
+    monkeypatch.setattr(
+        repair, '_repair_evidence', lambda *a: ({}, {sid: {'stt_language': 'en'} for sid in snapshots}, None)
+    )
     monkeypatch.setenv('BATCH_SOURCE_REUSE_ENABLED', 'false')
     artifacts = SimpleNamespace(stage_audio=Mock(return_value='gs://synthetic/repaired#1'))
     assert (

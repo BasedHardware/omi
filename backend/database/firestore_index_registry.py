@@ -1915,6 +1915,18 @@ FINALIZATION_STALE_IN_PROGRESS_QUERY = FirestoreQuerySpec(
     index_fields=(_asc('status'), _asc('finished_at'), _asc('__name__')),
 )
 
+FINALIZATION_CLOSED_CAPTURE_STOCK_QUERY = FirestoreQuerySpec(
+    identifier='finalization_closed_capture_stock',
+    collection_group='conversations',
+    query_scope='COLLECTION_GROUP',
+    filters=(
+        FirestoreQueryFilter('status', '==', 'status'),
+        FirestoreQueryFilter('record_audio_closed', '==', 'audio_closed'),
+        FirestoreQueryFilter('finished_at', '<=', 'finished_before'),
+    ),
+    index_fields=(_asc('status'), _asc('record_audio_closed'), _asc('finished_at'), _asc('__name__')),
+)
+
 CONVERSATION_KEYFRAME_JOBS_DEVICE_STATE_QUERY = FirestoreQuerySpec(
     identifier='conversation_keyframe_jobs_device_state',
     collection_group='conversation_keyframe_jobs',
@@ -2182,6 +2194,7 @@ QUERY_SPECS = (
     FINALIZATION_BYOK_ABANDONMENT_QUERY,
     FINALIZATION_BYOK_RECLAIM_QUERY,
     FINALIZATION_STALE_IN_PROGRESS_QUERY,
+    FINALIZATION_CLOSED_CAPTURE_STOCK_QUERY,
     CONVERSATION_KEYFRAME_JOBS_DEVICE_STATE_QUERY,
     SCREEN_ACTIVITY_KEYFRAME_QUERY,
     FRAME_VISION_OUTPUT_EXPIRY_QUERY,
