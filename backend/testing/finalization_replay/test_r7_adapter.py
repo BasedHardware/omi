@@ -258,10 +258,15 @@ def test_gateway_report_preserves_metered_delta_when_attribution_is_incomplete()
     }
     python = {
         'gateway_r7': evidence,
+        'status': 'completed',
         'replay_entrypoints': ['python_fixture'],
         'firestore_read_sources': [{'count': 5, 'path': 'users/replay-one', 'call_site': 'database.users::read'}],
     }
-    go = {'gateway_r7': evidence | {'upstream_provider_calls': 2}, 'replay_entrypoints': ['go_fixture']}
+    go = {
+        'gateway_r7': evidence | {'upstream_provider_calls': 2},
+        'status': 'completed',
+        'replay_entrypoints': ['go_fixture'],
+    }
     report = gateway_report(
         [{'name': 'fixture', 'errors': {}, 'python': python, 'go': go, 'assignment': {'python': {}}}],
         {'default': {'python': ['python_fixture'], 'go': ['go_fixture']}, 'shortcuts': {}, 'overrides': {}, 'rule': ''},

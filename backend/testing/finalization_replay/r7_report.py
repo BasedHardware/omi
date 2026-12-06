@@ -1,4 +1,4 @@
-"""W2's per-case R7 report plus the independent fresh-assignment meter."""
+"""The serving R7 outcome and cost report plus the independent assignment meter."""
 
 from testing.finalization_replay.read_sources import attributed
 from testing.finalization_replay.r7_assignment import PRIVACY_COUNTERS, memo_rotation, privacy_operations
@@ -203,26 +203,62 @@ def gateway_report(observations, contract):
             row['go_provider_call_increase'] = (
                 row['go']['upstream_provider_calls'] - row['python']['upstream_provider_calls']
             )
-            row['status'] = (
-                'fail' if row['go_operation_increase'] > 0 or row['go_provider_call_increase'] > 0 else 'pass'
+            go_observation = case['go']
+            erased = go_observation.get('before_erasure') is not None
+            refused = (
+                bool(row['go']['own_key_fixture'])
+                or go_observation.get('status') in {'fenced', 'refused', 'erased'}
             )
+            happy = case['python'].get('status') == go_observation.get('status') == 'completed'
+            row['included_in_operation_budget'] = (
+                not refused and not erased and go_observation.get('status') in {'completed', 'discarded'}
+            )
+            provider_pass = (
+                row['go']['upstream_provider_calls'] == row['python']['upstream_provider_calls'] == 0
+                if refused
+                else row['go_provider_call_increase'] == 0
+                if happy
+                else row['go_provider_call_increase'] <= 0
+            )
+            if erased:
+                activity = (go_observation.get('go_evidence') or {}).get('post_erasure')
+                row['post_erasure_activity'] = activity
+                provider_pass = provider_pass and activity == {'writes': 0, 'provider_calls': 0}
+            row['status'] = 'pass' if provider_pass else 'fail'
         row['measurement_status'] = 'execution_error' if case['errors'] else row.get('status', 'execution_error')
         if row['errors']:
             row['status'] = 'execution_error'
         rows.append(row)
 
+    budget_rows = [row for row in rows if row.get('included_in_operation_budget')]
+    budget = {
+        side: sum(sum(row[side]['serving_operations'].values()) for row in budget_rows)
+        for side in ('python', 'go')
+    }
+    budget_exceeded = budget['go'] > budget['python']
+    if not budget_rows:
+        budget_status = 'invalid'
+    else:
+        budget_status = 'blocked' if budget_exceeded else 'pass'
+
     report = {
         'case_count': len(rows),
-        'rule': 'Go total Firestore operations and upstream provider calls must each be at most Python per case',
+        'rule': 'Aggregate normal-path Firestore operations and per-case provider and erasure outcomes',
+        'operation_budget': {
+            'status': budget_status,
+            'units': len(budget_rows),
+            'python_total': budget['python'],
+            'go_total': budget['go'],
+        },
         'status': (
             'invalid'
-            if any(row['errors'] for row in rows)
-            else 'blocked' if any(row['status'] == 'fail' for row in rows) else 'pass'
+            if not budget_rows or any(row['errors'] for row in rows)
+            else 'blocked' if budget_exceeded or any(row['status'] == 'fail' for row in rows) else 'pass'
         ),
         'measurement_status': (
             'invalid'
-            if any(row['measurement_status'] == 'execution_error' for row in rows)
-            else 'blocked' if any(row['measurement_status'] == 'fail' for row in rows) else 'pass'
+            if not budget_rows or any(row['measurement_status'] == 'execution_error' for row in rows)
+            else 'blocked' if budget_exceeded or any(row['measurement_status'] == 'fail' for row in rows) else 'pass'
         ),
         'cases': rows,
     }

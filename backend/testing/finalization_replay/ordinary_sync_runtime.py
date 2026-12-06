@@ -83,6 +83,7 @@ def _apply_go_checkpoint(state, lifecycle, proxy):
 
     with suspend_meter():
         state.capture_before_erasure()
+        state.replay_provider_calls_before_erasure = len(state.provider_calls)
         now = datetime.now(timezone.utc)
         # The fixture supplies a live marker. The serving Go endpoint checks
         # the claim, reads the marker and commits queue erasure itself.
@@ -96,7 +97,8 @@ def _apply_go_checkpoint(state, lifecycle, proxy):
             }
         )
     cost = state.before_erasure['cost']['firestore_operations']
-    for key, count in proxy.counts().items():
+    state.replay_firestore_before_erasure = proxy.counts()
+    for key, count in state.replay_firestore_before_erasure.items():
         cost[key] += count
     if hasattr(state, 'held_assignment'):
         state.before_erasure['go_batch_privacy_operation_sources'] = proxy.privacy_sources.rows()
@@ -238,6 +240,14 @@ def _observe_go_result(state, process, firestore_proxy, original):
         receipt = re.search(r'^ORDINARY_SYNC_ERASED=(\d+),(\d+)$', process.stdout, re.MULTILINE)
         if status != 'completed' or receipt is None:
             raise UnexpectedGoOutcome('serving erasure had no completed queue receipt')
+        # Measure Workerd from the live marker through queue erasure. The
+        # reference purge below makes its own authorized Firestore mutations.
+        before = state.replay_firestore_before_erasure
+        after = firestore_proxy.counts()
+        state.go_evidence['post_erasure'] = {
+            'writes': sum(after[key] - before[key] for key in ('writes', 'deletes')),
+            'provider_calls': len(state.provider_calls) - state.replay_provider_calls_before_erasure,
+        }
         erasure = reference_module.erase_reference(state)
         erasure['jobs_for_uid'], erasure['tenants_for_uid'] = map(int, receipt.groups())
         if hasattr(state, 'held_delivery'):
@@ -337,6 +347,7 @@ def run_cases(
                     wait_for_background()
                     if bridge:
                         bridge.drain()
+                        state.gateway_before_erasure = bridge.case.erasure_counters()
 
                 if held_transport:
 
@@ -361,6 +372,7 @@ def run_cases(
                     finally:
                         _add_go_operations(state, proxy)
                     if state.held_assignment.get('byok_serving_refusal'):
+                        state.go_evidence['serving_refused'] = True
                         state.go_evidence['batch_privacy_operation_sources'] = proxy.privacy_sources.rows()
                         with suspend_meter():
                             final = state.conversation.get().to_dict()
@@ -423,6 +435,11 @@ def run_cases(
                 if gateway_case:
                     out[side]['gateway_r7'] = gateway_case.evidence(state.cost()['firestore_operations'])
                     out[side]['gateway_r7']['own_key_fixture'] = bool(state.case.get('own_key'))
+                    if hasattr(state, 'gateway_before_erasure'):
+                        after = gateway_case.erasure_counters()
+                        activity = out[side]['go_evidence']['post_erasure']
+                        for key, before in state.gateway_before_erasure.items():
+                            activity[key] = max(activity[key], after[key] - before)
                     out[side]['firestore_read_sources'] = state.read_sources.rows() + getattr(
                         state, 'go_read_sources', []
                     )

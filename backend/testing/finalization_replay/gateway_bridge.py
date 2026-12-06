@@ -51,6 +51,13 @@ class GatewayCase:
             'deletes': self.operations['deletes'],
         }
 
+    def erasure_counters(self):
+        with self.lock:
+            return {
+                'writes': self.operations['writes'] + self.operations['deletes'],
+                'provider_calls': sum(self.upstream.values()),
+            }
+
     def evidence(self, finalization):
         return {
             'gateway_operations': self.billed_operations(),
