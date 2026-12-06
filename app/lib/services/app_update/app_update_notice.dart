@@ -34,6 +34,13 @@ class AppUpdateNotice extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Clears the offer only if [openStore] is still the one on record, so an alert going away does
+  /// not erase an offer a newer alert already made (a new Home mounts before the old one is
+  /// disposed, as after signing out and back in).
+  void withdraw(VoidCallback openStore) {
+    if (identical(_openStore, openStore)) clear();
+  }
+
   /// Opens the store listing for the offered version. Does nothing when there is none.
   void openStore() => _openStore?.call();
 }

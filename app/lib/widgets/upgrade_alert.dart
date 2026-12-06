@@ -94,7 +94,22 @@ class MyUpgradeAlert extends UpgradeAlert {
 }
 
 class MyUpgradeAlertState extends UpgradeAlertState {
+  static const _toastId = 'update-toast';
+  static const _sheetId = 'upgrade-alert';
+
   UpgraderVersionInfo? _nudged;
+
+  /// One stable instance, so [dispose] can withdraw exactly the offer this alert made.
+  late final VoidCallback _openStoreAction = _storeOpener(widget.upgrader);
+
+  @override
+  void dispose() {
+    // Queued prompts and the Settings row close over this alert; a later Home makes its own.
+    PromptQueue.instance.remove(_toastId);
+    PromptQueue.instance.remove(_sheetId);
+    AppUpdateNotice.instance.withdraw(_openStoreAction);
+    super.dispose();
+  }
 
   /// Runs on every Home build once a store check has landed; [nudge] runs once per store check.
   @override
@@ -115,11 +130,11 @@ class MyUpgradeAlertState extends UpgradeAlertState {
       AppUpdateNotice.instance.clear();
       return;
     }
-    AppUpdateNotice.instance.offer(version, openStore: _openStore);
+    AppUpdateNotice.instance.offer(version, openStore: _openStoreAction);
     if (nudge != UpdateNudge.toast) return;
     // Queued like the other startup prompts, so it never lands over a recording or a sheet.
     PromptQueue.instance.enqueue(
-      'update-toast',
+      _toastId,
       PromptPriority.low,
       show: (promptContext) async {
         await upgrader.saveLastAlerted();
@@ -129,17 +144,19 @@ class MyUpgradeAlertState extends UpgradeAlertState {
           promptContext.l10n.updateReadyToast(version),
           icon: Icons.system_update_rounded,
           actionLabel: promptContext.l10n.update,
-          onAction: _openStore,
+          onAction: _openStoreAction,
         );
       },
     );
   }
 
-  void _openStore() {
-    // App-version update prompt, not the subscription paywall.
-    PlatformManager.instance.analytics.upgradeModalClicked();
-    widget.upgrader.sendUserToAppStore();
-  }
+  /// Opens the store through [upgrader] itself, never through `widget`, so a toast still on
+  /// screen after this alert is disposed (signing out) still works when tapped.
+  static VoidCallback _storeOpener(Upgrader upgrader) => () {
+        // App-version update prompt, not the subscription paywall.
+        PlatformManager.instance.analytics.upgradeModalClicked();
+        upgrader.sendUserToAppStore();
+      };
 
   @override
   void showTheDialog({
@@ -154,7 +171,7 @@ class MyUpgradeAlertState extends UpgradeAlertState {
     // Only a required update reaches here ([MyUpgrader.shouldDisplayUpgrade]); it goes first in
     // the queue of startup prompts, but still never over a recording or a call.
     PromptQueue.instance.enqueue(
-      'upgrade-alert',
+      _sheetId,
       widget.upgrader.blocked() ? PromptPriority.critical : PromptPriority.normal,
       show: (promptContext) {
         // Stamp the alert time the way upgrader's own dialog does.

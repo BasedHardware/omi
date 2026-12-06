@@ -42,6 +42,16 @@ class _FakeStore extends UpgraderStore {
       );
 }
 
+/// Records store opens instead of launching the store.
+class _RecordingUpgrader extends MyUpgrader {
+  _RecordingUpgrader({required super.upgraderOS, required super.storeController}) : super(isTestFlight: () => false);
+
+  int storeOpens = 0;
+
+  @override
+  Future<void> sendUserToAppStore() async => storeOpens++;
+}
+
 /// An upgrader that has loaded its saved prefs and sees [storeVersion] in the store.
 Future<MyUpgrader> _upgrader({String storeVersion = '1.0.605', bool testFlight = false, String? minVersion}) async {
   final upgrader = MyUpgrader(isTestFlight: () => testFlight);
@@ -169,6 +179,67 @@ void main() {
       await tester.pump(const Duration(seconds: 7));
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(SnackBar), findsNothing, reason: 'the offer times out on its own');
+    });
+
+    testWidgets('Home going away (sign-out) drops its queued toast and its offer', (tester) async {
+      // Hold the queue, as during a recording, so the toast is still waiting when Home goes.
+      PromptQueue.instance.blocked = () => true;
+      await pumpHome(tester, _FakeStore('1.0.606'));
+      expect(PromptQueue.instance.pendingIds, contains('update-toast'));
+      expect(AppUpdateNotice.instance.available, isTrue);
+
+      await tester.pumpWidget(const SizedBox());
+      expect(PromptQueue.instance.pendingIds, isNot(contains('update-toast')));
+      expect(AppUpdateNotice.instance.available, isFalse);
+    });
+
+    testWidgets('a toast still up after Home goes away still opens the store', (tester) async {
+      final upgrader = _RecordingUpgrader(
+        upgraderOS: MockUpgraderOS(ios: true),
+        storeController: UpgraderStoreController(oniOS: () => _FakeStore('1.0.606')),
+      );
+      addTearDown(upgrader.dispose);
+      upgrader.updateState(upgrader.state.copyWith(packageInfo: _packageInfo()));
+      Widget app(Widget home) => MaterialApp(
+            navigatorKey: globalNavigatorKey,
+            theme: ThemeData(useMaterial3: false, brightness: Brightness.dark, platform: TargetPlatform.iOS),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: home,
+          );
+      await tester.pumpWidget(app(Scaffold(body: MyUpgradeAlert(upgrader: upgrader, child: const SizedBox.expand()))));
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump();
+      }
+      for (var i = 0; i < 3; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(find.text('Omi 1.0.606 is ready'), findsOneWidget);
+
+      // Sign-out replaces Home; the app's ScaffoldMessenger carries the toast to the next screen.
+      await tester.pumpWidget(app(const Scaffold(body: SizedBox.expand(key: ValueKey('signed-out')))));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const ValueKey('signed-out')), findsOneWidget);
+      expect(find.text('Omi 1.0.606 is ready'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(SnackBarAction, 'Update'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.takeException(), isNull);
+      expect(upgrader.storeOpens, 1);
+    });
+
+    test('an old alert going away keeps the offer a newer alert made', () {
+      void oldOpen() {}
+      void newOpen() {}
+      AppUpdateNotice.instance.offer('1.0.605', openStore: oldOpen);
+      AppUpdateNotice.instance.offer('1.0.605', openStore: newOpen);
+      AppUpdateNotice.instance.withdraw(oldOpen);
+      expect(AppUpdateNotice.instance.available, isTrue);
+      AppUpdateNotice.instance.withdraw(newOpen);
+      expect(AppUpdateNotice.instance.available, isFalse);
     });
 
     testWidgets('a required update still gets the sheet, with no Not Now', (tester) async {
