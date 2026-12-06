@@ -45,7 +45,8 @@ import type {
   VoiceHubSeedContextArgs,
   VoiceToolExecuteArgs,
   VoiceTurnOutboxInput,
-  AiUserProfileRecord,
+  AiProfileResult,
+  AiUserProfile,
   AssistantSettingsView,
   ActionItemRecord,
   TaskCreateFields,
@@ -70,6 +71,8 @@ import type {
   McpCloudConnectorInfo
 } from '../shared/mcpExports'
 import { GPU_CONTEXT_LOST_CHANNEL } from '../shared/types'
+
+let checkoutRequestId = 0
 
 const omi: OmiBridgeApi = {
   getCaptureSources: () => ipcRenderer.invoke('capture:getSources'),
@@ -167,7 +170,21 @@ const omi: OmiBridgeApi = {
   getChatScreenshotSharing: () => ipcRenderer.invoke('chat:getScreenshotSharing'),
   setChatScreenshotSharing: (enabled: boolean) =>
     ipcRenderer.invoke('chat:setScreenshotSharing', enabled),
-  openCheckout: (url: string) => ipcRenderer.invoke('billing:openCheckout', url),
+  openCheckout: async (url, onShown) => {
+    const requestId = ++checkoutRequestId
+    const detach = (): void => { ipcRenderer.removeListener('billing:checkoutShown', handleShown) }
+    const handleShown = (_event: Electron.IpcRendererEvent, shownId: number): void => {
+      if (shownId !== requestId) return
+      detach()
+      onShown()
+    }
+    ipcRenderer.on('billing:checkoutShown', handleShown)
+    try {
+      return await ipcRenderer.invoke('billing:openCheckout', url, requestId)
+    } finally {
+      detach()
+    }
+  },
   openExternalUrl: (url: string) => ipcRenderer.invoke('billing:openExternal', url),
   checkAppSetup: (args: { url: string; uid: string }) =>
     ipcRenderer.invoke('apps:checkSetup', args),
@@ -215,13 +232,13 @@ const omi: OmiBridgeApi = {
   aiProfileSetSession: (
     session: { apiBase: string; desktopApiBase: string; token: string } | null
   ) => ipcRenderer.invoke('aiProfile:setSession', session),
-  aiProfileGenerateNow: (session?: { apiBase: string; desktopApiBase: string; token: string }) =>
-    ipcRenderer.invoke('aiProfile:generateNow', session) as Promise<AiUserProfileRecord>,
-  aiProfileGetLatest: () =>
-    ipcRenderer.invoke('aiProfile:getLatest') as Promise<AiUserProfileRecord | null>,
-  aiProfileEdit: (id: number, text: string) => ipcRenderer.invoke('aiProfile:edit', id, text),
-  aiProfileDelete: (id: number) => ipcRenderer.invoke('aiProfile:delete', id),
-  aiProfileDeleteAll: () => ipcRenderer.invoke('aiProfile:deleteAll'),
+  aiProfileGet: () =>
+    ipcRenderer.invoke('aiProfile:get') as Promise<AiProfileResult<AiUserProfile | null>>,
+  aiProfileRefresh: () =>
+    ipcRenderer.invoke('aiProfile:refresh') as Promise<AiProfileResult<AiUserProfile>>,
+  aiProfileEdit: (text: string) =>
+    ipcRenderer.invoke('aiProfile:edit', text) as Promise<AiProfileResult<AiUserProfile>>,
+  aiProfileDelete: () => ipcRenderer.invoke('aiProfile:delete') as Promise<AiProfileResult<null>>,
   // --- Main-process token PULL (session freshness) ---
   onSessionTokenRequest: (cb: (requestId: number) => void) => {
     const listener = (_e: Electron.IpcRendererEvent, requestId: number): void => cb(requestId)

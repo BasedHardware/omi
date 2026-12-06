@@ -171,6 +171,8 @@ int main(void) {
         attrs_end = transport.index("// Advertisement data", attrs_start)
         identity_start = transport.index("static int ensure_local_ble_identity(void)")
         identity_end = transport.index("//\n// Ring Buffer", identity_start)
+        name_start = transport.index("#define SHORT_UNIT_ID_LEN")
+        name_end = transport.index("static struct k_spinlock adv_name_lock;", name_start)
         safe_start = transport.index("int transport_start_safe(void)")
         safe_end = transport.index("// periodic advertising", safe_start)
         headers = {"zephyr/sys/byteorder.h": """#include <stdint.h>
@@ -186,6 +188,12 @@ static inline void sys_put_le32(uint32_t v, uint8_t *p) {
 #include <errno.h>
 #include <sys/types.h>
 #include "recovery_diagnostics.h"
+#include "boot_identity.h"
+static unsigned boot_identity_prepares;
+void omi_boot_identity_prepare(void) { ++boot_identity_prepares; }
+void omi_boot_identity_snapshot(uint8_t out[OMI_BOOT_IDENTITY_SIZE]) {
+    for (unsigned i=0;i<OMI_BOOT_IDENTITY_SIZE;++i) out[i]=(uint8_t)i;
+}
 #include <zephyr/kernel.h>
 #define CONFIG_BT_MAX_CONN 2
 #define BT_GATT_ERR(e) (-(e))
@@ -195,8 +203,22 @@ static inline void sys_put_le32(uint32_t v, uint8_t *p) {
 #define CONFIG_BT_ID_MAX 1
 #define CONFIG_BT_DEVICE_NAME "Omi"
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
-#define LOG_ERR(...) ((void)0)
-#define LOG_INF(...) ((void)0)
+#define BUILD_ASSERT _Static_assert
+#define MAX_DEVICE_NAME_LEN 26
+static unsigned serial_writes;
+static ssize_t hwinfo_get_device_id(uint8_t *out, size_t len) {
+    const uint8_t factory_id[] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0x0B, 0xEE};
+    assert(len == sizeof(factory_id));
+    memcpy(out, factory_id, len);
+    return (ssize_t)len;
+}
+static int settings_runtime_set(const char *name, const void *data, size_t len) {
+    assert(strcmp(name, "bt/dis/serial") == 0);
+    assert(len == 16 && memcmp(data, "0123456789AB0BEE", len) == 0);
+    ++serial_writes;
+    return 0;
+}
+#include "lib/core/unit_id.c"
 struct bt_uuid { uint32_t value; };
 struct bt_uuid_128 { struct bt_uuid uuid; };
 #define BT_UUID_128_ENCODE(a, b, c, d, e) (a)
@@ -244,8 +266,8 @@ static int bt_le_adv_start(const struct adv_param *p, const struct bt_data *ad, 
                           const struct bt_data *sd, size_t sn) {
     assert(p->options == 1 && p->min == 1600 && p->max == 3200);
     assert(ad == bt_ad && an == 1 && sn == 2);
-    assert(sd[1].type == BT_DATA_NAME_COMPLETE && sd[1].size == 3);
-    assert(memcmp(sd[1].data, "Omi", 3) == 0);
+    assert(sd[1].type == BT_DATA_NAME_COMPLETE && sd[1].size == 8);
+    assert(memcmp(sd[1].data, "Omi 0BEE", 8) == 0);
     return 0;
 }
 static struct safe_mode_snapshot state = {
@@ -274,12 +296,22 @@ static ssize_t diagnostics_read_handler(struct bt_conn *c, const struct bt_gatt_
 '''
         suffix = r'''
 int main(void) {
-    assert(diagnostics_service.count == 5 && safe_diagnostics_service.count == 3);
+    assert(diagnostics_service.count == 7 && safe_diagnostics_service.count == 5);
     assert(diagnostics_service.attrs[0].uuid->value == 0x19b10040);
     assert(diagnostics_service.attrs[2].uuid->value == 0x19b10041);
     assert(diagnostics_service.attrs[4].uuid->value == 0x19b10042);
     assert(diagnostics_service.attrs[2].read == diagnostics_read_handler);
     assert(safe_diagnostics_service.attrs[2].uuid->value == 0x19b10042);
+    assert(diagnostics_service.attrs[6].uuid->value == 0x19b10043);
+    assert(safe_diagnostics_service.attrs[4].uuid->value == 0x19b10043);
+    assert(diagnostics_service.attrs[6].read == boot_identity_read);
+    uint8_t id[44];
+    struct bt_conn id_conn = {0};
+    assert(boot_identity_read(&id_conn,NULL,id,22,0)==22);
+    assert(boot_identity_read(&id_conn,NULL,id+22,22,22)==22);
+    for(unsigned i=0;i<44;++i) assert(id[i]==i);
+    assert(boot_identity_read(&id_conn,NULL,id,1,44)==0);
+    assert(boot_identity_read(&id_conn,NULL,id,1,45)==-7);
     uint8_t packet[OMI_RECOVERY_DIAGNOSTICS_SIZE];
     struct bt_conn conn = {0}, other = {1}, invalid = {2};
     const uint8_t expected[] = {2, 1, 1, 1, 0x78, 0x56, 0x34, 0x12,
@@ -299,13 +331,13 @@ int main(void) {
     assert(recovery_diagnostics_read(&invalid, NULL, packet, 16, 0) == -14);
     assert(recovery_diagnostics_read(&conn, NULL, packet, 16, 96) == 0);
     assert(recovery_diagnostics_read(&conn, NULL, packet, 16, 97) == -7);
-    assert(transport_start_safe() == 0 && advertising_started);
+    assert(transport_start_safe() == 0 && advertising_started && boot_identity_prepares == 1);
     assert(connection_callbacks == &recovery_callbacks);
     connection_callbacks->disconnected(&conn, 0);
     connection_callbacks->connected(&conn, 0);
     assert(recovery_diagnostics_read(&conn, NULL, packet, 4, 20) == 4 && packet[0] == 4);
     assert(registered == &safe_diagnostics_service && registrations == 1);
-    assert(settings_reads == 0 && identities == 1);
+    assert(settings_reads == 0 && identities == 1 && serial_writes == 1);
     safe_active = false;
     assert(ensure_local_ble_identity() == 0 && settings_reads == 1);
     enable_error = -5;
@@ -316,7 +348,8 @@ int main(void) {
 }
 '''
         production = (transport[uuid_start:cache_start] + transport[attrs_start:attrs_end]
-                      + transport[identity_start:identity_end] + transport[safe_start:safe_end])
+                      + transport[identity_start:identity_end] + transport[name_start:name_end]
+                      + transport[safe_start:safe_end])
         self.compile_run(prefix + production + suffix, headers)
 
 

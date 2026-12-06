@@ -228,6 +228,22 @@ struct bt_conn *get_current_connection(void)
 {
     return omi_sim_connected() ? (struct bt_conn *) &fake_conn : NULL;
 }
+struct bt_conn *get_current_connection_ref(void)
+{
+    return get_current_connection();
+}
+void bt_conn_unref(struct bt_conn *conn)
+{
+    ARG_UNUSED(conn);
+}
+bool transport_audio_streaming(struct bt_conn *conn)
+{
+    return false;
+}
+uint32_t mic_capture_frame(void)
+{
+    return 0;
+}
 static bool transport_up;
 bool omi_sim_transport_up(void)
 {
@@ -253,10 +269,11 @@ int transport_start_safe(void)
 {
     return 0;
 }
-int broadcast_audio_packets(uint8_t *buffer, size_t size)
+int broadcast_audio_packets(uint8_t *buffer, size_t size, uint32_t frame)
 {
     ARG_UNUSED(buffer);
     ARG_UNUSED(size);
+    ARG_UNUSED(frame);
     return -ENOTSUP;
 }
 
@@ -338,10 +355,10 @@ int codec_start(void)
     LOG_INF("SIM: codec init stub (ARM Opus not linked)");
     return 0;
 }
-int codec_receive_pcm(int16_t *data, size_t len)
+int codec_receive_pcm(int16_t *data, uint32_t frame)
 {
     ARG_UNUSED(data);
-    ARG_UNUSED(len);
+    ARG_UNUSED(frame);
     return -ENOTSUP;
 }
 void set_mic_callback(mix_handler callback)

@@ -3,6 +3,7 @@
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401
 
 import asyncio
+from contextlib import contextmanager
 import threading
 
 from prometheus_client import CollectorRegistry
@@ -160,3 +161,106 @@ def test_broken_start_clock_preserves_the_operation_and_its_exception(monkeypatc
         with timings.measure('asr'):
             raise failure
     assert raised.value is failure
+
+
+CHAIN_PHASES = ['chain_vad_phase', 'chain_asr_phase', 'chain_assemble_phase', 'chain_diarize_phase']
+
+
+@pytest.mark.parametrize('io_concurrency', [1, 3])
+def test_chain_phases_partition_the_gpu_section_and_time_prefetch_wait(io_concurrency):
+    registry = CollectorRegistry()
+    timings = StageTimings(registry)
+    worker, _, saved, _, _, failures = setup_worker(timings=timings, io_concurrency=io_concurrency)
+    results = worker.process_batch([item(), item('b')])
+    assert [r.segment_id for r in results] == ['a', 'b'] and len(saved) == 2 and not failures
+    for stage in CHAIN_PHASES:
+        assert registry.get_sample_value('omi_batch_pipeline_stage_seconds_count', {'stage': stage}) == 1
+    prefetched = registry.get_sample_value('omi_batch_pipeline_stage_seconds_count', {'stage': 'prefetch_wait'})
+    # Only the IO pool prefetches; serial decode is already timed as fetch_decode.
+    assert prefetched == (2 if io_concurrency > 1 else None)
+
+
+def test_phase_clock_observes_back_to_back_intervals(monkeypatch):
+    registry = CollectorRegistry()
+    timings = StageTimings(registry)
+    clock = iter([1.0, 1.5, 4.0])
+    monkeypatch.setattr(module.time, 'perf_counter', lambda: next(clock))
+    phase = timings.phases()
+    phase.mark('chain_vad_phase')
+    phase.mark('chain_asr_phase')
+    assert registry.get_sample_value('omi_batch_pipeline_stage_seconds_sum', {'stage': 'chain_vad_phase'}) == 0.5
+    assert registry.get_sample_value('omi_batch_pipeline_stage_seconds_sum', {'stage': 'chain_asr_phase'}) == 2.5
+    with pytest.raises(ValueError):
+        phase.mark('synthetic-owner')
+
+
+def test_phase_clock_is_inert_when_disabled_or_the_clock_fails(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_STAGE_PROFILING_ENABLED', 'false')
+    calls = []
+    monkeypatch.setattr(module.time, 'perf_counter', lambda: calls.append(1) or 0.0)
+    StageTimings(CollectorRegistry()).phases().mark('chain_vad_phase')
+    assert not calls  # Disabled profiling never reads the clock.
+    monkeypatch.setenv('BATCH_PIPELINE_STAGE_PROFILING_ENABLED', 'true')
+
+    def broken():
+        raise RuntimeError('clock failed')
+
+    monkeypatch.setattr(module.time, 'perf_counter', broken)
+    registry = CollectorRegistry()
+    phase = StageTimings(registry).phases()
+    phase.mark('chain_vad_phase')  # A failed clock drops the sample, never the chain.
+    assert not registry.get_sample_value('omi_batch_pipeline_stage_seconds_count', {'stage': 'chain_vad_phase'})
+
+
+def test_chain_phases_are_ordered_contiguous_and_contain_their_leaves(monkeypatch):
+    registry = CollectorRegistry()
+    timings = StageTimings(registry)
+    ticks = iter(range(100_000))
+    monkeypatch.setattr(module.time, 'perf_counter', lambda: float(next(ticks)))
+    marks, leaves = [], []
+    clock = timings.phases
+
+    def recording_phases():
+        phase = clock()
+        start = phase._last
+        mark = phase.mark
+
+        def recorded(stage):
+            mark(stage)
+            marks.append((stage, phase._last))
+
+        phase.mark = recorded
+        marks.append(('start', start))
+        return phase
+
+    measure = timings.measure
+
+    @contextmanager
+    def recording_measure(stage):
+        begin = float(next(ticks))
+        with measure(stage):
+            yield
+        leaves.append((stage, begin, float(next(ticks))))
+
+    monkeypatch.setattr(timings, 'phases', recording_phases)
+    monkeypatch.setattr(timings, 'measure', recording_measure)
+    worker, _, saved, _, _, failures = setup_worker(timings=timings)
+    assert worker.process_batch([item(), item('b')]) and len(saved) == 2 and not failures
+    assert [stage for stage, _ in marks] == ['start', *CHAIN_PHASES]
+    bounds = {stage: (marks[i][1], marks[i + 1][1]) for i, stage in enumerate(CHAIN_PHASES)}
+    # Back-to-back marks: the observed phase sums cover the whole chain span exactly.
+    total = sum(registry.get_sample_value('omi_batch_pipeline_stage_seconds_sum', {'stage': s}) for s in CHAIN_PHASES)
+    assert total == marks[-1][1] - marks[0][1]
+    owner = {
+        'vad': 'chain_vad_phase',
+        'windows': 'chain_vad_phase',
+        'asr': 'chain_asr_phase',
+        'diarize': 'chain_diarize_phase',
+    }
+    seen = set()
+    for stage, begin, end in leaves:
+        if stage in owner:
+            low, high = bounds[owner[stage]]
+            assert low <= begin and end <= high, (stage, begin, end, bounds[owner[stage]])
+            seen.add(stage)
+    assert seen == set(owner)

@@ -8,8 +8,10 @@ owner carries no fresh decision and must not be counted.
 
 from unittest.mock import AsyncMock, Mock, patch
 from types import SimpleNamespace
+from functools import partial
 
 import pytest
+import anthropic  # noqa: F401 - unrelated SDK cold import belongs to harness setup, not routing CPU
 from starlette.datastructures import UploadFile
 
 from config.policy import BatchUnitPolicy, ramp
@@ -62,14 +64,31 @@ def _counts():
     return {outcome: INTAKE_OUTCOMES.labels(outcome=outcome)._value.get() for outcome in sorted(OUTCOMES)}
 
 
+@pytest.fixture
 def _router():
+    # Import/construct the isolated HTTP harness in setup; the real request and
+    # cleanup remain under the unchanged per-test call CPU guard.
     module, saved, jobs, BytesIO, _, _ = _load_sync_router_for_fast_path()
     return module, saved, BytesIO
 
 
+@pytest.fixture
+def router_harness(_router):
+    # Cold construction of the stubbed router is setup, not the routing behavior
+    # measured by the call-phase CPU guard. Keep the route and assertions timed.
+    module, saved, BytesIO = _router
+    try:
+        yield module, BytesIO
+    finally:
+        _restore(saved)
+
+
 async def _upload(module, BytesIO, *, conversation_id=None):
+    # This suite tests routing counters, not wall-clock lookback admission. Keep
+    # the classifier's clock aligned with its fixed synthetic file timestamp.
+    module.classify_sync_lane = partial(module.classify_sync_lane, now=1792152000.0)
     return await module.sync_local_files_v2(
-        files=[UploadFile(filename='omi_1792152000.bin', file=BytesIO(b'\x00' * 10))],
+        files=[UploadFile(filename=f'omi_{int(module.time.time())}.bin', file=BytesIO(b'\x00' * 10))],
         uid=UID,
         conversation_id=conversation_id,
     )
@@ -194,25 +213,28 @@ async def test_accept_upload_marks_evidence_only_on_a_fresh_admission(monkeypatc
     """Luna r1 P1: the batch flag belongs to the admission itself, never to the
     non-None responses that re-ack prior batch custody."""
 
-    store = MemoryStore()
-    store.namespace = 'batch_pipeline_dev'
-    monkeypatch.setattr(intake, 'FirestoreStore', lambda *a: store)
+    world = _language_world(monkeypatch, owner='batch_sync_v1')
+    world.client.rows[CONVERSATION]['language'] = 'en'
+    world.client.rows[USER]['live_stt_language_sessions'] = [{'zh': 30}, {'en': 4, 'zh': 21}]
+    store = world.store
+    monkeypatch.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_LANGUAGE_INHERITANCE_ENABLED', 'true')
     monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
     monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: ON)
     monkeypatch.setattr(intake, 'serving_for', lambda *a, **k: False)
-    monkeypatch.setattr(intake, 'admission_language_exclusion_enabled', lambda: False)
-    monkeypatch.setattr(intake, 'language_guard_enabled', lambda: False)
+    monkeypatch.setattr(intake, 'language_guard_enabled', lambda: True)
     monkeypatch.setattr(
         intake, 'provider_config', lambda: SimpleNamespace(pool_kind='dedicated_batch', max_unit_seconds=600)
     )
-    monkeypatch.setattr(intake, 'with_context', lambda wav, ctx: wav)
+    freeze = Mock(side_effect=lambda wav, ctx: wav)
+    monkeypatch.setattr(intake, 'with_context', freeze)
     artifacts = Mock()
     artifacts.stage_audio = Mock(return_value='gs://synthetic/audio.bin')
     monkeypatch.setattr(intake, 'artifacts_for', Mock(return_value=artifacts))
 
     def authorize(_store, _work, snapshots):
-        snapshots['user'] = {}
-        snapshots['conversations'] = {}
+        snapshots['user'] = world.client.rows[USER]
+        snapshots['conversations'] = {CID: world.client.rows[CONVERSATION]}
         return ProtectionContext('standard', 0)
 
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
@@ -231,13 +253,12 @@ async def test_accept_upload_marks_evidence_only_on_a_fresh_admission(monkeypatc
     )
     from utils.stt import batch_language
 
-    monkeypatch.setattr(
-        batch_language,
-        'resolve_language',
-        lambda *a, **k: SimpleNamespace(
-            language='en', parakeet_safe=True, evidence=None, confidence=1.0, probe_seconds=0.0
-        ),
+    classify = Mock(
+        return_value=SimpleNamespace(
+            language='und', parakeet_safe=False, evidence='unavailable', confidence=0.0, probe_seconds=0.0
+        )
     )
+    monkeypatch.setattr(batch_language, 'resolve_language', classify)
 
     def decode(_max_seconds):
         yield SimpleNamespace(capture_at=0.0, duration_seconds=1.0, wav=b'x', coverage_runs=())
@@ -251,16 +272,29 @@ async def test_accept_upload_marks_evidence_only_on_a_fresh_admission(monkeypatc
         recording_age_seconds=60,
         source='omi',
         should_lock=False,
-        conversation_id=None,
+        conversation_id=CID,
         client_device_id=None,
         client_platform='ios',
         policy=BatchUnitPolicy(batch_enabled=True, batch_percent=5),
         decode=decode,
     )
+    route = await live_upload.registered_record_response(
+        uid=UID,
+        conversation_id=CID,
+        content_id='content',
+        paths=[],
+        source='omi',
+        client_device_id=None,
+        policy=world.policy,
+    )
+    assert route is RecordUploadRoute.BATCH and not world.claims
     evidence = IntakeRouteEvidence()
     response = await intake.accept_upload(**arguments, evidence=evidence)
     assert response.status_code == 202
     assert evidence.batch_accepted
+    assert classify.call_args.args[0] == 'multi'
+    assert freeze.call_args.args[1]['stt_language'] == 'und'
+    assert freeze.call_args.args[1]['stt_language_evidence'] == 'unavailable'
 
     # A prior batch receipt re-ACKs custody with the same 202 shape: no fresh admission.
     store.rows['content', f'{UID}/content'] = {'dispatch_protocol': 'batch_v1', 'job_id': 'bp_prior'}
@@ -311,34 +345,31 @@ async def test_session_resolved_final_pass_owner_marks_the_follow(monkeypatch):
 # --- one counter branch per upload outcome, through the real router ------------------------------
 
 
-async def test_upload_accepted_by_batch_counts_batch(monkeypatch):
-    module, saved, BytesIO = _router()
-    try:
-        monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: ON)
-        module.resolve_batch_policy = lambda uid: enabled_policy()
-        module.ramp_admission_policy = lambda uid, policy, **kwargs: policy
+async def test_upload_accepted_by_batch_counts_batch(monkeypatch, router_harness):
+    module, BytesIO = router_harness
+    monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: ON)
+    module.resolve_batch_policy = lambda uid: enabled_policy()
+    module.ramp_admission_policy = lambda uid, policy, **kwargs: policy
 
-        async def admit_fresh(**kwargs):
-            kwargs['evidence'].batch_accepted = True
-            return module.JSONResponse(status_code=202, content={'job_id': 'bp_1', 'status': 'queued'})
+    async def admit_fresh(**kwargs):
+        kwargs['evidence'].batch_accepted = True
+        return module.JSONResponse(status_code=202, content={'job_id': 'bp_1', 'status': 'queued'})
 
-        module.accept_batch_upload = admit_fresh
-        module.create_sync_job = Mock()
-        before = _counts()
-        response = await _upload(module, BytesIO)
-        assert response.status_code == 202
-        after = _counts()
-        assert after['batch'] == before['batch'] + 1
-        assert {k: v for k, v in after.items() if k != 'batch'} == {k: v for k, v in before.items() if k != 'batch'}
-        module.create_sync_job.assert_not_called()
-    finally:
-        _restore(saved)
+    module.accept_batch_upload = admit_fresh
+    module.create_sync_job = Mock()
+    before = _counts()
+    response = await _upload(module, BytesIO)
+    assert response.status_code == 202
+    after = _counts()
+    assert after['batch'] == before['batch'] + 1
+    assert {k: v for k, v in after.items() if k != 'batch'} == {k: v for k, v in before.items() if k != 'batch'}
+    module.create_sync_job.assert_not_called()
 
 
-async def test_batch_response_without_fresh_admission_is_not_counted(monkeypatch):
+async def test_batch_response_without_fresh_admission_is_not_counted(monkeypatch, _router):
     """Luna r1 P1: a non-None batch response is not a landing — only an admission is."""
 
-    module, saved, BytesIO = _router()
+    module, saved, BytesIO = _router
     try:
         monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: ON)
         module.resolve_batch_policy = lambda uid: enabled_policy()
@@ -360,12 +391,12 @@ async def test_batch_response_without_fresh_admission_is_not_counted(monkeypatch
         _restore(saved)
 
 
-async def test_rehomed_final_pass_owner_batch_landing_is_not_counted(monkeypatch):
+async def test_rehomed_final_pass_owner_batch_landing_is_not_counted(monkeypatch, _router):
     """Luna r1 P1: a rehomed legacy_final_pass_v1 owner follows a durable owner,
     so its batch landing is an owner transition, not a fresh ramp admission."""
 
     world = _language_world(monkeypatch, owner='legacy_final_pass_v1')
-    module, saved, BytesIO = _router()
+    module, saved, BytesIO = _router
     try:
         monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: LegacySyncMode.DRAINING)
         monkeypatch.setattr(final_pass_rehome, 'upload_rehome', lambda *a, **k: RehomeOutcome.REHOMED)
@@ -389,8 +420,8 @@ async def test_rehomed_final_pass_owner_batch_landing_is_not_counted(monkeypatch
         _restore(saved)
 
 
-async def test_heavy_owner_excluded_upload_counts_heavy_excluded(monkeypatch):
-    module, saved, BytesIO = _router()
+async def test_heavy_owner_excluded_upload_counts_heavy_excluded(monkeypatch, _router):
+    module, saved, BytesIO = _router
     try:
         monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: ON)
         module.resolve_batch_policy = lambda uid: enabled_policy()
@@ -419,9 +450,9 @@ async def test_heavy_owner_excluded_upload_counts_heavy_excluded(monkeypatch):
         _restore(saved)
 
 
-async def test_language_excluded_upload_counts_language_excluded(monkeypatch):
+async def test_language_excluded_upload_counts_language_excluded(monkeypatch, _router):
     world = _language_world(monkeypatch)
-    module, saved, BytesIO = _router()
+    module, saved, BytesIO = _router
     try:
         monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: ON)
         monkeypatch.setattr(legacy_dark, 'read_ledger_row', lambda *a: None)
@@ -444,8 +475,8 @@ async def test_language_excluded_upload_counts_language_excluded(monkeypatch):
         _restore(saved)
 
 
-async def test_not_cohort_upload_counts_not_cohort(monkeypatch):
-    module, saved, BytesIO = _router()
+async def test_not_cohort_upload_counts_not_cohort(monkeypatch, _router):
+    module, saved, BytesIO = _router
     try:
         monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: ON)
         module.resolve_batch_policy = lambda uid: BatchUnitPolicy(batch_enabled=False)
@@ -465,8 +496,8 @@ async def test_not_cohort_upload_counts_not_cohort(monkeypatch):
         _restore(saved)
 
 
-async def test_durable_legacy_owner_landing_is_not_counted(monkeypatch):
-    module, saved, BytesIO = _router()
+async def test_durable_legacy_owner_landing_is_not_counted(monkeypatch, _router):
+    module, saved, BytesIO = _router
     try:
         monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: ON)
         module.resolve_batch_policy = lambda uid: enabled_policy()

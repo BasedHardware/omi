@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Mapping
 from enum import Enum
 from typing import NamedTuple
@@ -10,6 +11,11 @@ from typing import NamedTuple
 from fastapi import HTTPException
 
 from utils.byok import get_byok_key, has_validated_byok_keys
+from utils.conversations.processing_metrics import REPROCESS_METRIC_ROUTE, record_retryable_processing_response
+from utils.conversations.processing_retry import retryable_provider_failure_class
+from utils.conversations.reprocess_contract import EmptyAppResult
+from utils.other.raise_site import raise_site_of, tag_raise_site
+from utils.other.request_deadline import REPROCESS_REQUEST_BUDGET_SECONDS, RequestDeadlineExceeded
 
 BYOK_RATE_LIMIT_FAILURE_CLASS = 'byok_rate_limit'
 BYOK_QUOTA_FAILURE_CLASS = 'byok_quota'
@@ -65,6 +71,26 @@ _BYOK_ACCOUNT_STATE_FAILURE_CLASSES = frozenset(
     {BYOK_RATE_LIMIT_FAILURE_CLASS, BYOK_QUOTA_FAILURE_CLASS, BYOK_INVALID_KEY_FAILURE_CLASS}
 )
 GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL = 'Error processing conversation, please try again later'
+APP_RESULT_FAILED_ERROR_DETAIL = {
+    'code': 'app_result_failed',
+    'message': 'The selected app produced no summary content.',
+}
+# A provider/transport fault another attempt can clear is not a server fault and
+# not a terminal answer: the conversation is preserved and the caller can retry.
+# Answering the explicit retryable contract (503 + Retry-After) instead of the
+# generic 500 lets the mobile caller make one delayed same-request retry and
+# stops provider timeouts from counting as user-visible processing 500s.
+RETRYABLE_CONVERSATION_PROCESSING_ERROR_CODE = 'conversation_processing_retryable'
+RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL = {
+    'code': RETRYABLE_CONVERSATION_PROCESSING_ERROR_CODE,
+    'message': 'Conversation processing is temporarily unavailable. Please retry.',
+}
+RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS = '2'
+# Kill switch (default on). Off restores the generic 500 for transient
+# provider/transport failures while keeping the conversation recoverable: the
+# admission guard rolls the row back to ``in_progress``. No schema or migration.
+RETRYABLE_PROVIDER_FAILURE_SWITCH = 'CONVERSATION_PROCESSING_RETRYABLE_PROVIDER_FAILURE_ENABLED'
+
 
 logger = logging.getLogger(__name__)
 
@@ -168,21 +194,16 @@ def classify_byok_provider_failure(error: BaseException) -> ByokProviderFailure 
     status_code = getattr(error, 'status_code', None)
     body = getattr(error, 'body', None)
     gateway_error = body.get('error', body) if isinstance(body, Mapping) else None
-    if status_code == 429 and isinstance(gateway_error, Mapping):
-        if (
-            _string_value(gateway_error.get('code')) == GATEWAY_CREDENTIAL_FAILURE_CODE
-            and _string_value(gateway_error.get('failure_class')) == BYOK_RATE_LIMIT_FAILURE_CLASS
-        ):
+    if (
+        isinstance(gateway_error, Mapping)
+        and _string_value(gateway_error.get('code')) == GATEWAY_CREDENTIAL_FAILURE_CODE
+    ):
+        failure_class = _string_value(gateway_error.get('failure_class'))
+        if status_code == 429 and failure_class == BYOK_RATE_LIMIT_FAILURE_CLASS:
             return ByokProviderFailure(BYOK_RATE_LIMIT_FAILURE_CLASS, 'gateway')
-        if (
-            _string_value(gateway_error.get('code')) == GATEWAY_CREDENTIAL_FAILURE_CODE
-            and _string_value(gateway_error.get('failure_class')) == BYOK_QUOTA_FAILURE_CLASS
-        ):
+        if status_code == 429 and failure_class == BYOK_QUOTA_FAILURE_CLASS:
             return ByokProviderFailure(BYOK_QUOTA_FAILURE_CLASS, 'gateway')
-        if (
-            _string_value(gateway_error.get('code')) == GATEWAY_CREDENTIAL_FAILURE_CODE
-            and _string_value(gateway_error.get('failure_class')) == 'byok_auth'
-        ):
+        if status_code in (401, 429) and failure_class == 'byok_auth':
             return ByokProviderFailure(BYOK_INVALID_KEY_FAILURE_CLASS, 'gateway')
 
     error_module = type(error).__module__
@@ -312,8 +333,94 @@ def is_byok_account_state_http_exception(error: BaseException) -> bool:
     return _string_value(detail.get('code')) in _BYOK_ACCOUNT_STATE_FAILURE_CLASSES
 
 
+def is_retryable_processing_http_exception(error: BaseException) -> bool:
+    """Return whether ``error`` is the typed retryable response this boundary raises.
+
+    Lifecycle owners wrapping the composition boundary use it to log a transient
+    provider halt by its bounded class: the boundary already logged it, and a
+    traceback there would re-emit the chained provider error body.
+    """
+    if not isinstance(error, HTTPException) or error.status_code != 503:
+        return False
+    detail = error.detail
+    if not isinstance(detail, Mapping):
+        return False
+    return _string_value(detail.get('code')) == RETRYABLE_CONVERSATION_PROCESSING_ERROR_CODE
+
+
+def is_retryable_provider_failure(error: BaseException) -> bool:
+    """Whether a provider/transport failure can use the synchronous retry contract."""
+    return retryable_provider_failure_class(error) is not None
+
+
+def retryable_provider_failure_answer_enabled() -> bool:
+    """Kill switch for the retryable provider-failure answer. Default on.
+
+    Unset, blank and unknown values keep the reviewed behavior; only an explicit
+    false token restores the previous generic 500. The conversation stays
+    recoverable either way — the admission guard owns the rollback.
+    """
+    raw = os.getenv(RETRYABLE_PROVIDER_FAILURE_SWITCH)
+    if raw is None:
+        return True
+    return raw.strip().lower() not in {'0', 'false', 'no', 'off'}
+
+
+def retryable_provider_failure_http_exception(error: BaseException, *, route: str) -> HTTPException | None:
+    """Build the mobile boundary's typed 503 for a transient provider/transport failure.
+
+    Cloud Tasks routes may use this adapter for classification and metric
+    recording, but must translate the result to ``retry_response`` (409):
+    Cloud Tasks ignores ``Retry-After`` and can system-throttle a queue that
+    sees fast 5xx responses. Returns None for anything that is not a retryable
+    provider fault, or when the kill switch is off, so the caller re-raises the
+    original error and genuine Omi-side bugs keep their loud 500.
+    """
+    budget_cut = isinstance(error, RequestDeadlineExceeded)
+    failure_class = 'request_budget_exhausted' if budget_cut else retryable_provider_failure_class(error)
+    if failure_class is None or not retryable_provider_failure_answer_enabled():
+        return None
+    record_retryable_processing_response(failure_class, route)
+    # Class name only: never the provider message, which can carry request
+    # content. WARNING, not ERROR, because this is a retryable provider
+    # fault, not an Omi-side processing bug.
+    logger.warning(
+        'transient provider failure; answering retryable: failure_class=%s route=%s',
+        failure_class,
+        route,
+    )
+    # Name the raise site so the route-level 503 hook logs one attributable
+    # WARNING line; the tag is metadata only and the response is unchanged.
+    return retryable_processing_response(
+        'request_budget_exhausted' if budget_cut else 'conversation_processing_retryable',
+        failure_class=failure_class,
+    )
+
+
+def retryable_processing_response(raise_site: str, *, failure_class: str | None = None) -> HTTPException:
+    response = HTTPException(
+        status_code=503,
+        detail=RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
+        headers={'Retry-After': RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS},
+    )
+    if failure_class is not None:
+        setattr(response, 'omi_retryable_processing_failure_class', failure_class)
+    return tag_raise_site(response, raise_site)
+
+
+def retryable_processing_response_failure_class(error: HTTPException) -> str | None:
+    if not is_retryable_processing_http_exception(error):
+        return None
+    default = 'request_budget_exhausted' if raise_site_of(error) == 'request_budget_exhausted' else 'other'
+    return getattr(error, 'omi_retryable_processing_failure_class', default)
+
+
 def conversation_processing_http_exception(
-    error: BaseException, *, route: str = 'conversation_processing'
+    error: BaseException,
+    *,
+    route: str = 'conversation_processing',
+    empty_app_result: EmptyAppResult | None = None,
+    conversation_id: str | None = None,
 ) -> HTTPException:
     """Map a processing failure to the existing safe HTTP contract.
 
@@ -321,6 +428,11 @@ def conversation_processing_http_exception(
     provider failure on the user's own key answers the typed detail (429 for
     quota/rate-limit/invalid-key account states) and logs one structured
     WARNING line, so severity>=ERROR keeps counting only Omi-side faults.
+    A transient provider/transport fault (timeout, dropped connection, 429/5xx)
+    answers the explicit retryable contract (503 + Retry-After) and logs one
+    bounded WARNING: the conversation is preserved and the caller retries, so
+    the timeout class never surfaces as an unhandled processing 500.
+    An app result with known empty input or output answers 502.
     Every other exception retains the existing generic response and a
     privacy-safe log entry.
     """
@@ -332,5 +444,64 @@ def conversation_processing_http_exception(
         if failure.failure_class == BYOK_INVALID_KEY_FAILURE_CLASS:
             return HTTPException(status_code=429, detail=BYOK_INVALID_KEY_ERROR_DETAIL)
         return HTTPException(status_code=429, detail=BYOK_QUOTA_ERROR_DETAIL)
+    retryable = retryable_provider_failure_http_exception(error, route=route)
+    if retryable is not None:
+        return retryable
+    if empty_app_result is not None:
+        failure_class = empty_app_result.value
+        logger.warning(
+            'selected app produced no summary: failure_class=%s route=%s conversation_id=%s',
+            failure_class,
+            route,
+            conversation_id,
+        )
+        return HTTPException(status_code=502, detail={**APP_RESULT_FAILED_ERROR_DETAIL, 'failure_class': failure_class})
     logger.error('Conversation processing failed: %s', type(error).__name__)
     return HTTPException(status_code=500, detail=GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL)
+
+
+def reprocess_not_completed_http_exception(error: BaseException) -> HTTPException:
+    """Answer a v3 writer that returned without a stored summary.
+
+    The write was refused or the run did not complete: the conversation is
+    unchanged, and a retry after the source settles can succeed. That is the
+    documented retryable condition, so answer the typed 503 + ``Retry-After``
+    contract the mobile caller already retries instead of an untyped 500. One
+    bounded line names the stage that stopped completion and the notes lane
+    that ran last, so a refused write attributes the wait as well as the cause.
+    The existing provider-retry kill switch restores the generic 500.
+    """
+    stage = getattr(error, 'stage', None) or 'persistence_fenced'
+    notes_lane = getattr(error, 'notes_stage', 'none')
+    elapsed = getattr(error, 'elapsed_seconds', None)
+    fields = f'stage={stage} notes_stage={notes_lane}'
+    if elapsed is not None:
+        fields += f' elapsed_seconds={elapsed:.3f}'
+    if not retryable_provider_failure_answer_enabled():
+        logger.error('event=reprocess_processing_not_completed outcome=generic_500 %s', fields)
+        return HTTPException(status_code=500, detail=GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL)
+    record_retryable_processing_response('other', REPROCESS_METRIC_ROUTE)
+    logger.warning('event=reprocess_processing_not_completed outcome=retryable_503 %s', fields)
+    return retryable_processing_response('v3_processing_not_completed')
+
+
+def reprocess_request_budget_http_exception(*, elapsed_seconds: float) -> HTTPException:
+    """Answer the spent reprocess budget before the caller's own 180 s pool expires.
+
+    The client stops waiting at 180 s, so a summary that needs 209-298 s can
+    never answer it usefully: without a request deadline the work ran past the
+    caller and the answer arrived to a closed socket. The route arms
+    ``REPROCESS_REQUEST_BUDGET_SECONDS`` so the notes loop and its step guards
+    stop inside the caller's window and the existing typed 503 + ``Retry-After``
+    contract is delivered in time. A request budget is the request's own
+    deadline, not a provider verdict, so the provider-retry kill switch does not
+    govern it (the from-segments budget answers the same way).
+    """
+    logger.warning(
+        'event=reprocess_request_budget_exhausted budget_seconds=%.1f elapsed_seconds=%.3f route=%s',
+        REPROCESS_REQUEST_BUDGET_SECONDS,
+        elapsed_seconds,
+        REPROCESS_METRIC_ROUTE,
+    )
+    record_retryable_processing_response('timeout', REPROCESS_METRIC_ROUTE)
+    return retryable_processing_response('request_budget_exhausted')

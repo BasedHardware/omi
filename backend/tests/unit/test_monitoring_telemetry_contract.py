@@ -18,7 +18,16 @@ import pytest
 import yaml
 
 from scripts.alert_backtest import metric_names, prometheus
+from scripts.redis_pager_route import (
+    QUEUE_PAGE_INSTANCES,
+    QUEUE_OWNER_UIDS,
+    QUEUE_OWNER_RECEIVER,
+    QUEUE_PAGE_RECEIVER,
+    QUEUE_TARGET,
+)
+from scripts.redis_pager_route import REDIS_PAGER_RECEIVER, REDIS_PAGER_TARGET, REDIS_PAGER_UID
 from tests.unit.test_record_seal_cluster_repair_deploy import documents as repair_documents
+from utils.conversations.v3 import metrics as v3_metrics
 
 REPO = Path(__file__).resolve().parents[3]
 MONITORING = REPO / 'backend/charts/monitoring'
@@ -36,6 +45,38 @@ CLOUD_RUN_SYNC_EXPORTER = (
 CLOUD_RUN_SYNC_EXPORTER_DEV = (
     MONITORING / 'prometheus-stackdriver-exporter' / 'dev_sync_omi_cloud_run_metrics_exporter.yaml'
 )
+
+
+def test_app_review_sweep_counter_is_declared_with_its_outcome_label():
+    from utils.metrics import OMI_APP_REVIEW_CONFIG_SWEEP_TOTAL
+
+    inventory = json.loads((MONITORING / 'metric-inventory.prod.json').read_text())
+    assert 'omi_app_review_config_sweep_total' in inventory['declared_metrics']
+    assert tuple(OMI_APP_REVIEW_CONFIG_SWEEP_TOTAL._labelnames) == ('outcome',)
+
+
+def test_backend_sync_scrapes_v3_builder_metric_families():
+    sync = yaml.safe_load((REPO / 'backend/deploy/cloud_run_gmp_sync.yaml').read_text())
+    (keep,) = [
+        rule
+        for rule in sync['spec']['endpoints'][0]['metricRelabeling']
+        if rule['action'] == 'keep' and rule['sourceLabels'] == ['__name__']
+    ]
+    for counter in (
+        v3_metrics.RECONCILES,
+        v3_metrics.MODEL_CALLS,
+        v3_metrics.TERMINAL_FAILURES,
+        v3_metrics.RACES,
+        v3_metrics.SUMMARY_WRITES,
+    ):
+        (family,) = counter.collect()
+        assert re.fullmatch(keep['regex'], f'{family.name}_total'), family.name
+    (pending_age,) = v3_metrics.PENDING_AGE.collect()
+    for sample in pending_age.samples:
+        if not sample.name.endswith('_created'):
+            assert re.fullmatch(keep['regex'], sample.name), sample.name
+    (unlisted,) = v3_metrics.ADOPTED.collect()
+    assert not re.fullmatch(keep['regex'], f'{unlisted.name}_total')
 
 
 def _cpu_millicores(value: object) -> float:
@@ -103,11 +144,12 @@ def test_every_record_token_alert_metric_survives_its_producer_scrape_filters(en
     )
     assert result.returncode == 0, result.stderr
     pusher_monitors = [doc for doc in yaml.safe_load_all(result.stdout) if doc and doc['kind'] == 'PodMonitoring']
-    assert len(pusher_monitors) == 1
+    assert {m['metadata']['name'] for m in pusher_monitors} == {'prod-omi-pusher', 'prod-omi-pusher-bulk'}
+    primary_monitor = next(m for m in pusher_monitors if m['metadata']['name'] == 'prod-omi-pusher')
     repair = repair_documents()['PodMonitoring', 'record-seal-repair']
     paths = {
         'sync': sync_relabels,
-        'pusher': pusher_monitors[0]['spec']['endpoints'][0].get('metricRelabeling', []),
+        'pusher': primary_monitor['spec']['endpoints'][0].get('metricRelabeling', []),
         'repair': repair['spec']['endpoints'][0].get('metricRelabeling', []),
     }
     for metric in queried:
@@ -307,6 +349,7 @@ CLOUD_RUN_EXPORTER_PREFIXES = [
     'prometheus.googleapis.com/omi_chat_search_tool_outcomes_total/',
     'prometheus.googleapis.com/omi_client_app_startup_duration_seconds/',
     'prometheus.googleapis.com/omi_client_events_total/',
+    'prometheus.googleapis.com/omi_client_device_signal_',
     'prometheus.googleapis.com/omi_client_journey_accepted_total/',
     'prometheus.googleapis.com/omi_client_journey_duration_seconds/',
     'prometheus.googleapis.com/omi_client_journey_issues_total/',
@@ -356,6 +399,7 @@ CLOUD_RUN_SYNC_EXPORTER_FILTER = (
 # series per backend-sync instance generation through this release.
 CLOUD_RUN_SYNC_EXPORTER_PREFIXES = [
     'prometheus.googleapis.com/omi_batch_timeliness_',
+    'prometheus.googleapis.com/omi_batch_allowance_held_units/',
     'prometheus.googleapis.com/omi_batch_held_oldest_age_seconds/',
     'prometheus.googleapis.com/omi_batch_projection_drain_oldest_age_seconds/',
     'prometheus.googleapis.com/omi_batch_staged_input_clock_invalid_total/',
@@ -391,6 +435,7 @@ CLOUD_RUN_SYNC_EXPORTER_PREFIXES = [
     'prometheus.googleapis.com/omi_held_content_',
     'prometheus.googleapis.com/omi_stt_cap_recovery_reconciliation_total/',
     'prometheus.googleapis.com/omi_queue_oldest_ready_',
+    'prometheus.googleapis.com/omi_batch_pipeline_census_',
 ]
 
 
@@ -599,9 +644,18 @@ def test_alert_rules_use_declared_receiver_and_instatus_components():
     label_key = routing['instatus_label']
 
     for rule in _alert_rules():
-        receiver = (rule.get('notification_settings') or {}).get('receiver')
-        assert receiver == default_receiver, f"{rule.get('uid')}: unexpected receiver {receiver!r}"
+        uid = rule.get('uid')
         labels = rule.get('labels') or {}
+        receiver = (rule.get('notification_settings') or {}).get('receiver')
+        expected_receiver = REDIS_PAGER_RECEIVER if uid == REDIS_PAGER_UID else default_receiver
+        if uid in QUEUE_PAGE_INSTANCES:
+            expected_receiver = QUEUE_PAGE_RECEIVER
+            assert labels.get('paging_target') == QUEUE_TARGET, uid
+        elif uid in QUEUE_OWNER_UIDS:
+            expected_receiver = QUEUE_OWNER_RECEIVER
+        assert receiver == expected_receiver, f"{uid}: unexpected receiver {receiver!r}"
+        if uid == REDIS_PAGER_UID:
+            assert labels.get('paging_target') == REDIS_PAGER_TARGET, uid
         component = labels.get(label_key)
         canary_sources = {
             'omi-datasource-prometheus': 'prometheus',
@@ -627,9 +681,8 @@ def test_alert_rules_use_declared_receiver_and_instatus_components():
 
 
 def test_every_alert_rule_declares_tier_owner_and_audience():
-    # Only tier=page reaches the human Telegram channel. Agent-tier rules keep
-    # evaluating (agents read them from the Alertmanager API) but are muted by
-    # the always-on time interval, so a missing label is a page-noise bug.
+    # Agent-tier Telegram rules keep evaluating under the always-on mute.
+    # The Redis pilot uses a direct receiver and retains its agent labels.
     routing = _load_inventory()['routing']
     silent = routing['agent_tier_mute_timing']
     for rule in _alert_rules():
@@ -638,7 +691,15 @@ def test_every_alert_rule_declares_tier_owner_and_audience():
         settings = rule.get('notification_settings') or {}
         assert labels.get('owner'), f"{uid}: missing owner label"
         assert labels.get('tier') in {'page', 'agent'}, f"{uid}: tier must be page or agent"
-        if labels['tier'] == 'page':
+        if uid == REDIS_PAGER_UID:
+            assert labels.get('paging_target') == REDIS_PAGER_TARGET, uid
+            assert labels['tier'] == labels.get('audience') == 'agent', uid
+            assert settings.get('mute_time_intervals', []) == [], uid
+        elif uid in QUEUE_OWNER_UIDS:
+            assert labels['tier'] == labels.get('audience') == 'agent', uid
+            assert settings.get('receiver') == QUEUE_OWNER_RECEIVER, uid
+            assert settings.get('mute_time_intervals', []) == [], uid
+        elif labels['tier'] == 'page':
             assert labels.get('audience') == 'human', uid
             assert silent not in (settings.get('mute_time_intervals') or []), f"{uid}: page rule is muted"
         else:
@@ -838,6 +899,32 @@ def test_record_dead_letter_alert_metrics_survive_each_ingestion_allowlist(path,
                 assert matched, (profile, name)
             elif relabel['action'] == 'drop':
                 assert not matched, (profile, name)
+
+
+def test_batch_privacy_dead_letter_stock_and_timestamp_share_gmp_scrape_paths():
+    from database.batch_privacy_dead_letter_stock import DEAD_LETTER_OBSERVED_AT, DEAD_LETTER_UNITS
+    from scripts.alert_backtest import metric_names
+
+    rules = json.loads((MONITORING / 'alerts' / 'batch-privacy-erasure.json').read_text())
+    gauges = {
+        sample.name for gauge in (DEAD_LETTER_UNITS, DEAD_LETTER_OBSERVED_AT) for sample in gauge.collect()[0].samples
+    }
+    for rule in rules[1:]:
+        query = rule['data'][0]
+        assert query['datasourceUid'] == 'gmp-cloud-run'
+        assert metric_names(query['model']['expr']) == gauges
+        assert rule['labels']['tier'] == rule['labels']['audience'] == 'agent'
+
+    listen = REPO / 'backend/charts/backend-listen/prod_omi_backend_listen_values.yaml'
+    fast = yaml.safe_load(listen.read_text())['podMonitoring']['fastMetrics']
+    assert all(re.fullmatch(fast, name) for name in gauges)
+    for profile in ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'):
+        config = yaml.safe_load((REPO / 'backend/deploy' / profile).read_text())
+        relabels = config['spec']['endpoints'][0]['metricRelabeling']
+        keep = next(
+            rule['regex'] for rule in relabels if rule['action'] == 'keep' and rule['sourceLabels'] == ['__name__']
+        )
+        assert all(re.fullmatch(keep, name) for name in gauges)
 
 
 BACKLOG_ALERTS = MONITORING / 'alerts' / 'backlog-state-machine.json'

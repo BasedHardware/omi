@@ -1,0 +1,1210 @@
+{
+ "generated_by": "web/admin/grafana/verify_cost_panel_local.py",
+ "grafana": "grafana/grafana:13.1.3",
+ "infinity": "yesoreyeram-infinity-datasource@4.1.1",
+ "selectors": {
+  "pre_ledger": "frames.cost.($merge([$, {\"llmUsd\": $sum([vertexLlm ? vertexLlm : 0, openai ? openai : 0, anthropic ? anthropic : 0]), \"sttActualUsd\": $sum([sttMeasuredUsd ? sttMeasuredUsd : 0, sttCashUsd ? sttCashUsd : 0]), \"sttEstimatedUsd\": $sum([sttEstimateUsd ? sttEstimateUsd : 0, sttModulateModelledUsd ? sttModulateModelledUsd : 0])}]))",
+  "legacy": "($rows := $filter(frames.cost, function($r){$not($r.costSource = \"ledger\")}); $count($rows) = 0 ? [] : $rows.($merge([$, {\"llmUsd\": $sum([vertexLlm ? vertexLlm : 0, openai ? openai : 0, anthropic ? anthropic : 0]), \"sttActualUsd\": $sum([sttMeasuredUsd ? sttMeasuredUsd : 0, sttCashUsd ? sttCashUsd : 0]), \"sttEstimatedUsd\": $sum([sttEstimateUsd ? sttEstimateUsd : 0, sttModulateModelledUsd ? sttModulateModelledUsd : 0])}])))",
+  "ledger": "$filter(frames.cost, function($r){$r.costSource = \"ledger\"})"
+ },
+ "transformations": [
+  {
+   "id": "merge",
+   "options": {}
+  },
+  {
+   "id": "organize",
+   "options": {
+    "indexByName": {
+     "date": 0,
+     "GCP usage": 1,
+     "GCP": 2,
+     "LLM": 3,
+     "STT": 4,
+     "STT actual": 5,
+     "STT est/model": 6,
+     "Fees & Pinecone": 7,
+     "Other variable": 8,
+     "GCP fixed": 9,
+     "SaaS & infra": 10,
+     "Other fixed": 11,
+     "Variable cost": 12,
+     "Vertex LLM": 13,
+     "Vertex/Gemini pay-go": 14,
+     "OpenAI": 15,
+     "Anthropic": 16,
+     "Soniox": 17,
+     "Modulate": 18,
+     "Stripe fees (subs)": 19,
+     "Pinecone": 20,
+     "STT measured": 21,
+     "STT cash (Mercury)": 22,
+     "Modulate modelled": 23,
+     "STT est.": 24,
+     "SaaS measured (Mercury)": 25,
+     "SaaS est.": 26,
+     "Engineering tooling": 27,
+     "Revenue": 28,
+     "Memo (not in totals)": 29,
+     "Vertex PT (memo)": 30,
+     "Dev GCP (memo)": 31,
+     "Coding plans (memo)": 32,
+     "Modulate model (cross-check)": 33,
+     "One-time excluded": 34,
+     "All-in total": 35
+    },
+    "excludeByName": {},
+    "renameByName": {}
+   }
+  }
+ ],
+ "input": {
+  "legacy": [
+   {
+    "date": "2026-11-20T00:00:00Z",
+    "live": 0,
+    "gcp": 2100,
+    "vertexLlm": 300,
+    "openai": 150,
+    "anthropic": 40,
+    "stt": 260,
+    "sttSource": "measured",
+    "sttEstimateUsd": null,
+    "sttMeasuredUsd": 180,
+    "sttModulateModelledUsd": 50,
+    "sttCashUsd": 30,
+    "saas": 160,
+    "saasSource": "measured",
+    "saasEstimateUsd": null,
+    "saasMeasuredUsd": 160,
+    "infra": 37,
+    "infraSource": "measured",
+    "infraEstimateUsd": null,
+    "infraMeasuredUsd": 37,
+    "infraFeesCashUsd": null,
+    "estimateStale": 0,
+    "fees": 95,
+    "feesUnavailable": 0,
+    "oneTimeExcluded": null,
+    "total": 3142,
+    "revenuePerDay": 3300
+   },
+   {
+    "date": "2026-11-21T00:00:00Z",
+    "live": 0,
+    "gcp": 2101,
+    "vertexLlm": 300,
+    "openai": 150,
+    "anthropic": 40,
+    "stt": 260,
+    "sttSource": "measured",
+    "sttEstimateUsd": null,
+    "sttMeasuredUsd": 180,
+    "sttModulateModelledUsd": 50,
+    "sttCashUsd": 30,
+    "saas": 160,
+    "saasSource": "measured",
+    "saasEstimateUsd": null,
+    "saasMeasuredUsd": 160,
+    "infra": 37,
+    "infraSource": "measured",
+    "infraEstimateUsd": null,
+    "infraMeasuredUsd": 37,
+    "infraFeesCashUsd": null,
+    "estimateStale": 0,
+    "fees": 95,
+    "feesUnavailable": 0,
+    "oneTimeExcluded": null,
+    "total": 3143,
+    "revenuePerDay": 3300
+   },
+   {
+    "date": "2026-11-22T00:00:00Z",
+    "live": 0,
+    "gcp": 2102,
+    "vertexLlm": 300,
+    "openai": 150,
+    "anthropic": 40,
+    "stt": 260,
+    "sttSource": "measured",
+    "sttEstimateUsd": null,
+    "sttMeasuredUsd": 180,
+    "sttModulateModelledUsd": 50,
+    "sttCashUsd": 30,
+    "saas": 160,
+    "saasSource": "measured",
+    "saasEstimateUsd": null,
+    "saasMeasuredUsd": 160,
+    "infra": 37,
+    "infraSource": "measured",
+    "infraEstimateUsd": null,
+    "infraMeasuredUsd": 37,
+    "infraFeesCashUsd": null,
+    "estimateStale": 0,
+    "fees": 95,
+    "feesUnavailable": 0,
+    "oneTimeExcluded": null,
+    "total": 3144,
+    "revenuePerDay": 3300
+   },
+   {
+    "date": "2026-11-23T00:00:00Z",
+    "live": 0,
+    "gcp": 2103,
+    "vertexLlm": 300,
+    "openai": 150,
+    "anthropic": 40,
+    "stt": 260,
+    "sttSource": "measured",
+    "sttEstimateUsd": null,
+    "sttMeasuredUsd": 180,
+    "sttModulateModelledUsd": 50,
+    "sttCashUsd": 30,
+    "saas": 160,
+    "saasSource": "measured",
+    "saasEstimateUsd": null,
+    "saasMeasuredUsd": 160,
+    "infra": 37,
+    "infraSource": "measured",
+    "infraEstimateUsd": null,
+    "infraMeasuredUsd": 37,
+    "infraFeesCashUsd": null,
+    "estimateStale": 0,
+    "fees": 95,
+    "feesUnavailable": 0,
+    "oneTimeExcluded": null,
+    "total": 3145,
+    "revenuePerDay": 3300
+   },
+   {
+    "date": "2026-11-24T00:00:00Z",
+    "live": 0,
+    "gcp": 2104,
+    "vertexLlm": 300,
+    "openai": 150,
+    "anthropic": 40,
+    "stt": 260,
+    "sttSource": "measured",
+    "sttEstimateUsd": null,
+    "sttMeasuredUsd": 180,
+    "sttModulateModelledUsd": 50,
+    "sttCashUsd": 30,
+    "saas": 160,
+    "saasSource": "measured",
+    "saasEstimateUsd": null,
+    "saasMeasuredUsd": 160,
+    "infra": 37,
+    "infraSource": "measured",
+    "infraEstimateUsd": null,
+    "infraMeasuredUsd": 37,
+    "infraFeesCashUsd": null,
+    "estimateStale": 0,
+    "fees": 95,
+    "feesUnavailable": 0,
+    "oneTimeExcluded": null,
+    "total": 3146,
+    "revenuePerDay": 3300
+   },
+   {
+    "date": "2026-11-25T00:00:00Z",
+    "live": 0,
+    "gcp": 2105,
+    "vertexLlm": 300,
+    "openai": 150,
+    "anthropic": 40,
+    "stt": 260,
+    "sttSource": "measured",
+    "sttEstimateUsd": null,
+    "sttMeasuredUsd": 180,
+    "sttModulateModelledUsd": 50,
+    "sttCashUsd": 30,
+    "saas": 160,
+    "saasSource": "measured",
+    "saasEstimateUsd": null,
+    "saasMeasuredUsd": 160,
+    "infra": 37,
+    "infraSource": "measured",
+    "infraEstimateUsd": null,
+    "infraMeasuredUsd": 37,
+    "infraFeesCashUsd": null,
+    "estimateStale": 0,
+    "fees": 95,
+    "feesUnavailable": 0,
+    "oneTimeExcluded": null,
+    "total": 3147,
+    "revenuePerDay": 3300
+   },
+   {
+    "date": "2026-11-26T00:00:00Z",
+    "live": 0,
+    "gcp": 2106,
+    "vertexLlm": 300,
+    "openai": 150,
+    "anthropic": 40,
+    "stt": 260,
+    "sttSource": "measured",
+    "sttEstimateUsd": null,
+    "sttMeasuredUsd": 180,
+    "sttModulateModelledUsd": 50,
+    "sttCashUsd": 30,
+    "saas": 160,
+    "saasSource": "measured",
+    "saasEstimateUsd": null,
+    "saasMeasuredUsd": 160,
+    "infra": 37,
+    "infraSource": "measured",
+    "infraEstimateUsd": null,
+    "infraMeasuredUsd": 37,
+    "infraFeesCashUsd": null,
+    "estimateStale": 0,
+    "fees": 95,
+    "feesUnavailable": 0,
+    "oneTimeExcluded": null,
+    "total": 3148,
+    "revenuePerDay": 3300
+   }
+  ],
+  "one": [
+   {
+    "date": "2026-11-20T00:00:00Z",
+    "live": 0,
+    "gcp": 2100,
+    "vertexLlm": 300,
+    "openai": 150,
+    "anthropic": 40,
+    "stt": 260,
+    "sttSource": "measured",
+    "sttEstimateUsd": null,
+    "sttMeasuredUsd": 180,
+    "sttModulateModelledUsd": 50,
+    "sttCashUsd": 30,
+    "saas": 160,
+    "saasSource": "measured",
+    "saasEstimateUsd": null,
+    "saasMeasuredUsd": 160,
+    "infra": 37,
+    "infraSource": "measured",
+    "infraEstimateUsd": null,
+    "infraMeasuredUsd": 37,
+    "infraFeesCashUsd": null,
+    "estimateStale": 0,
+    "fees": 95,
+    "feesUnavailable": 0,
+    "oneTimeExcluded": null,
+    "total": 3142,
+    "revenuePerDay": 3300
+   }
+  ],
+  "ledger": [
+   {
+    "date": "2026-11-20T00:00:00Z",
+    "live": 0,
+    "costSource": "ledger",
+    "basisVersion": "2026-11-28.1",
+    "gap": null,
+    "gcpUsage": 900,
+    "llm": 500,
+    "stt": 260,
+    "feesPinecone": 120,
+    "otherVariable": null,
+    "gcpFixed": 1300,
+    "saasInfra": 200,
+    "otherFixed": null,
+    "variableTotal": 1780,
+    "allInTotal": 3280,
+    "total": 3280,
+    "memoTotal": 420,
+    "revenuePerDay": 3300,
+    "openai": 150,
+    "anthropic": 40,
+    "vertexPaygo": 310,
+    "soniox": 200,
+    "modulate": 60,
+    "stripeSubscription": 40,
+    "pinecone": 80,
+    "ptMemo": 380,
+    "devMemo": 40,
+    "modulateModelled": 55,
+    "codingPlansMemo": 15,
+    "engineeringTooling": 185
+   },
+   {
+    "date": "2026-11-21T00:00:00Z",
+    "live": 0,
+    "costSource": "ledger",
+    "basisVersion": "2026-11-28.1",
+    "gap": null,
+    "gcpUsage": 900,
+    "llm": 500,
+    "stt": 260,
+    "feesPinecone": 120,
+    "otherVariable": null,
+    "gcpFixed": 1300,
+    "saasInfra": 200,
+    "otherFixed": null,
+    "variableTotal": 1780,
+    "allInTotal": 3280,
+    "total": 3280,
+    "memoTotal": 420,
+    "revenuePerDay": 3300,
+    "openai": 150,
+    "anthropic": 40,
+    "vertexPaygo": 310,
+    "soniox": 200,
+    "modulate": 60,
+    "stripeSubscription": 40,
+    "pinecone": 80,
+    "ptMemo": 380,
+    "devMemo": 40,
+    "modulateModelled": 55,
+    "codingPlansMemo": 15,
+    "engineeringTooling": 185
+   },
+   {
+    "date": "2026-11-22T00:00:00Z",
+    "live": 0,
+    "costSource": "ledger",
+    "basisVersion": "2026-11-06.1",
+    "gap": "old method (basis 2026-11-06.1)",
+    "gcpUsage": null,
+    "llm": null,
+    "stt": null,
+    "feesPinecone": null,
+    "otherVariable": null,
+    "gcpFixed": null,
+    "saasInfra": null,
+    "otherFixed": null,
+    "openai": null,
+    "anthropic": null,
+    "vertexPaygo": null,
+    "soniox": null,
+    "modulate": null,
+    "stripeSubscription": null,
+    "pinecone": null,
+    "ptMemo": null,
+    "devMemo": null,
+    "modulateModelled": null,
+    "codingPlansMemo": null,
+    "engineeringTooling": null,
+    "variableTotal": null,
+    "allInTotal": null,
+    "total": null,
+    "memoTotal": null,
+    "revenuePerDay": 3300
+   },
+   {
+    "date": "2026-11-23T00:00:00Z",
+    "live": 0,
+    "costSource": "ledger",
+    "basisVersion": "2026-11-28.1",
+    "gap": null,
+    "gcpUsage": 900,
+    "llm": 500,
+    "stt": 260,
+    "feesPinecone": 120,
+    "otherVariable": null,
+    "gcpFixed": 1300,
+    "saasInfra": 200,
+    "otherFixed": null,
+    "variableTotal": 1780,
+    "allInTotal": 3280,
+    "total": 3280,
+    "memoTotal": 420,
+    "revenuePerDay": 3300,
+    "openai": 150,
+    "anthropic": 40,
+    "vertexPaygo": 310,
+    "soniox": 200,
+    "modulate": 60,
+    "stripeSubscription": 40,
+    "pinecone": 80,
+    "ptMemo": 380,
+    "devMemo": 40,
+    "modulateModelled": 55,
+    "codingPlansMemo": 15,
+    "engineeringTooling": 185
+   },
+   {
+    "date": "2026-11-24T00:00:00Z",
+    "live": 0,
+    "costSource": "ledger",
+    "basisVersion": "2026-11-28.1",
+    "gap": null,
+    "gcpUsage": 900,
+    "llm": 500,
+    "stt": 260,
+    "feesPinecone": 120,
+    "otherVariable": null,
+    "gcpFixed": 1300,
+    "saasInfra": 200,
+    "otherFixed": null,
+    "variableTotal": 1780,
+    "allInTotal": 3280,
+    "total": 3280,
+    "memoTotal": 420,
+    "revenuePerDay": 3300,
+    "openai": 150,
+    "anthropic": 40,
+    "vertexPaygo": 310,
+    "soniox": 200,
+    "modulate": 60,
+    "stripeSubscription": 40,
+    "pinecone": 80,
+    "ptMemo": 380,
+    "devMemo": 40,
+    "modulateModelled": 55,
+    "codingPlansMemo": 15,
+    "engineeringTooling": 185
+   },
+   {
+    "date": "2026-11-25T00:00:00Z",
+    "live": 0,
+    "costSource": "ledger",
+    "basisVersion": "2026-11-28.1",
+    "gap": null,
+    "gcpUsage": 900,
+    "llm": 500,
+    "stt": 260,
+    "feesPinecone": 120,
+    "otherVariable": null,
+    "gcpFixed": 1300,
+    "saasInfra": 200,
+    "otherFixed": null,
+    "variableTotal": 1780,
+    "allInTotal": 3280,
+    "total": 3280,
+    "memoTotal": 420,
+    "revenuePerDay": 3300,
+    "openai": 150,
+    "anthropic": 40,
+    "vertexPaygo": 310,
+    "soniox": 200,
+    "modulate": 60,
+    "stripeSubscription": 40,
+    "pinecone": 80,
+    "ptMemo": 380,
+    "devMemo": 40,
+    "modulateModelled": 55,
+    "codingPlansMemo": 15,
+    "engineeringTooling": 185
+   },
+   {
+    "date": "2026-11-26T00:00:00Z",
+    "live": 0,
+    "costSource": "ledger",
+    "basisVersion": "2026-11-28.1",
+    "gap": null,
+    "gcpUsage": 900,
+    "llm": 500,
+    "stt": 260,
+    "feesPinecone": 120,
+    "otherVariable": null,
+    "gcpFixed": 1300,
+    "saasInfra": 200,
+    "otherFixed": null,
+    "variableTotal": 1780,
+    "allInTotal": 3280,
+    "total": 3280,
+    "memoTotal": 420,
+    "revenuePerDay": 3300,
+    "openai": 150,
+    "anthropic": 40,
+    "vertexPaygo": 310,
+    "soniox": 200,
+    "modulate": 60,
+    "stripeSubscription": 40,
+    "pinecone": 80,
+    "ptMemo": 380,
+    "devMemo": 40,
+    "modulateModelled": 55,
+    "codingPlansMemo": 15,
+    "engineeringTooling": 185
+   }
+  ],
+  "empty": []
+ },
+ "pre_ledger_panel": {
+  "legacy": {
+   "A": {
+    "error": null,
+    "frames": [
+     {
+      "All-in total": [
+       3142,
+       3143,
+       3144,
+       3145,
+       3146,
+       3147,
+       3148
+      ],
+      "Anthropic": [
+       40,
+       40,
+       40,
+       40,
+       40,
+       40,
+       40
+      ],
+      "GCP": [
+       2100,
+       2101,
+       2102,
+       2103,
+       2104,
+       2105,
+       2106
+      ],
+      "LLM": [
+       490,
+       490,
+       490,
+       490,
+       490,
+       490,
+       490
+      ],
+      "Modulate modelled": [
+       50,
+       50,
+       50,
+       50,
+       50,
+       50,
+       50
+      ],
+      "One-time excluded": [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ],
+      "OpenAI": [
+       150,
+       150,
+       150,
+       150,
+       150,
+       150,
+       150
+      ],
+      "Revenue": [
+       3300,
+       3300,
+       3300,
+       3300,
+       3300,
+       3300,
+       3300
+      ],
+      "STT actual": [
+       210,
+       210,
+       210,
+       210,
+       210,
+       210,
+       210
+      ],
+      "STT cash (Mercury)": [
+       30,
+       30,
+       30,
+       30,
+       30,
+       30,
+       30
+      ],
+      "STT est.": [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ],
+      "STT est/model": [
+       50,
+       50,
+       50,
+       50,
+       50,
+       50,
+       50
+      ],
+      "STT measured": [
+       180,
+       180,
+       180,
+       180,
+       180,
+       180,
+       180
+      ],
+      "SaaS est.": [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ],
+      "SaaS measured (Mercury)": [
+       160,
+       160,
+       160,
+       160,
+       160,
+       160,
+       160
+      ],
+      "Vertex LLM": [
+       300,
+       300,
+       300,
+       300,
+       300,
+       300,
+       300
+      ],
+      "date": [
+       1795132800000,
+       1795219200000,
+       1795305600000,
+       1795392000000,
+       1795478400000,
+       1795564800000,
+       1795651200000
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "panel": {
+  "legacy": {
+   "A": {
+    "error": null,
+    "frames": [
+     {
+      "All-in total": [
+       3142,
+       3143,
+       3144,
+       3145,
+       3146,
+       3147,
+       3148
+      ],
+      "Anthropic": [
+       40,
+       40,
+       40,
+       40,
+       40,
+       40,
+       40
+      ],
+      "GCP": [
+       2100,
+       2101,
+       2102,
+       2103,
+       2104,
+       2105,
+       2106
+      ],
+      "LLM": [
+       490,
+       490,
+       490,
+       490,
+       490,
+       490,
+       490
+      ],
+      "Modulate modelled": [
+       50,
+       50,
+       50,
+       50,
+       50,
+       50,
+       50
+      ],
+      "One-time excluded": [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ],
+      "OpenAI": [
+       150,
+       150,
+       150,
+       150,
+       150,
+       150,
+       150
+      ],
+      "Revenue": [
+       3300,
+       3300,
+       3300,
+       3300,
+       3300,
+       3300,
+       3300
+      ],
+      "STT actual": [
+       210,
+       210,
+       210,
+       210,
+       210,
+       210,
+       210
+      ],
+      "STT cash (Mercury)": [
+       30,
+       30,
+       30,
+       30,
+       30,
+       30,
+       30
+      ],
+      "STT est.": [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ],
+      "STT est/model": [
+       50,
+       50,
+       50,
+       50,
+       50,
+       50,
+       50
+      ],
+      "STT measured": [
+       180,
+       180,
+       180,
+       180,
+       180,
+       180,
+       180
+      ],
+      "SaaS est.": [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ],
+      "SaaS measured (Mercury)": [
+       160,
+       160,
+       160,
+       160,
+       160,
+       160,
+       160
+      ],
+      "Vertex LLM": [
+       300,
+       300,
+       300,
+       300,
+       300,
+       300,
+       300
+      ],
+      "date": [
+       1795132800000,
+       1795219200000,
+       1795305600000,
+       1795392000000,
+       1795478400000,
+       1795564800000,
+       1795651200000
+      ]
+     }
+    ]
+   },
+   "B": {
+    "error": null,
+    "frames": [
+     {}
+    ]
+   }
+  },
+  "one": {
+   "A": {
+    "error": null,
+    "frames": [
+     {
+      "All-in total": [
+       3142
+      ],
+      "Anthropic": [
+       40
+      ],
+      "GCP": [
+       2100
+      ],
+      "LLM": [
+       490
+      ],
+      "Modulate modelled": [
+       50
+      ],
+      "One-time excluded": [
+       null
+      ],
+      "OpenAI": [
+       150
+      ],
+      "Revenue": [
+       3300
+      ],
+      "STT actual": [
+       210
+      ],
+      "STT cash (Mercury)": [
+       30
+      ],
+      "STT est.": [
+       null
+      ],
+      "STT est/model": [
+       50
+      ],
+      "STT measured": [
+       180
+      ],
+      "SaaS est.": [
+       null
+      ],
+      "SaaS measured (Mercury)": [
+       160
+      ],
+      "Vertex LLM": [
+       300
+      ],
+      "date": [
+       1795132800000
+      ]
+     }
+    ]
+   },
+   "B": {
+    "error": null,
+    "frames": [
+     {}
+    ]
+   }
+  },
+  "ledger": {
+   "A": {
+    "error": null,
+    "frames": [
+     {}
+    ]
+   },
+   "B": {
+    "error": null,
+    "frames": [
+     {
+      "All-in total": [
+       3280,
+       3280,
+       null,
+       3280,
+       3280,
+       3280,
+       3280
+      ],
+      "Anthropic": [
+       40,
+       40,
+       null,
+       40,
+       40,
+       40,
+       40
+      ],
+      "Coding plans (memo)": [
+       15,
+       15,
+       null,
+       15,
+       15,
+       15,
+       15
+      ],
+      "Dev GCP (memo)": [
+       40,
+       40,
+       null,
+       40,
+       40,
+       40,
+       40
+      ],
+      "Engineering tooling": [
+       185,
+       185,
+       null,
+       185,
+       185,
+       185,
+       185
+      ],
+      "Fees & Pinecone": [
+       120,
+       120,
+       null,
+       120,
+       120,
+       120,
+       120
+      ],
+      "GCP fixed": [
+       1300,
+       1300,
+       null,
+       1300,
+       1300,
+       1300,
+       1300
+      ],
+      "GCP usage": [
+       900,
+       900,
+       null,
+       900,
+       900,
+       900,
+       900
+      ],
+      "LLM": [
+       500,
+       500,
+       null,
+       500,
+       500,
+       500,
+       500
+      ],
+      "Memo (not in totals)": [
+       420,
+       420,
+       null,
+       420,
+       420,
+       420,
+       420
+      ],
+      "Modulate": [
+       60,
+       60,
+       null,
+       60,
+       60,
+       60,
+       60
+      ],
+      "Modulate model (cross-check)": [
+       55,
+       55,
+       null,
+       55,
+       55,
+       55,
+       55
+      ],
+      "OpenAI": [
+       150,
+       150,
+       null,
+       150,
+       150,
+       150,
+       150
+      ],
+      "Other fixed": [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ],
+      "Other variable": [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ],
+      "Pinecone": [
+       80,
+       80,
+       null,
+       80,
+       80,
+       80,
+       80
+      ],
+      "Revenue": [
+       3300,
+       3300,
+       3300,
+       3300,
+       3300,
+       3300,
+       3300
+      ],
+      "STT": [
+       260,
+       260,
+       null,
+       260,
+       260,
+       260,
+       260
+      ],
+      "SaaS & infra": [
+       200,
+       200,
+       null,
+       200,
+       200,
+       200,
+       200
+      ],
+      "Soniox": [
+       200,
+       200,
+       null,
+       200,
+       200,
+       200,
+       200
+      ],
+      "Stripe fees (subs)": [
+       40,
+       40,
+       null,
+       40,
+       40,
+       40,
+       40
+      ],
+      "Variable cost": [
+       1780,
+       1780,
+       null,
+       1780,
+       1780,
+       1780,
+       1780
+      ],
+      "Vertex PT (memo)": [
+       380,
+       380,
+       null,
+       380,
+       380,
+       380,
+       380
+      ],
+      "Vertex/Gemini pay-go": [
+       310,
+       310,
+       null,
+       310,
+       310,
+       310,
+       310
+      ],
+      "date": [
+       1795132800000,
+       1795219200000,
+       1795305600000,
+       1795392000000,
+       1795478400000,
+       1795564800000,
+       1795651200000
+      ]
+     }
+    ]
+   }
+  },
+  "empty": {
+   "A": {
+    "error": null,
+    "frames": [
+     {}
+    ]
+   },
+   "B": {
+    "error": null,
+    "frames": [
+     {}
+    ]
+   }
+  }
+ },
+ "legacy_render_pixel_identical": true,
+ "help_values": {
+  "legacy": {
+   "healthHelp": "All-in cost counts every line: GCP net of committed-use credits (one-time incidents excluded), Vertex/Gemini LLM, OpenAI and Anthropic invoices, STT and SaaS. STT uses the dated $5.3K/month Soniox-console estimate as of 2026-10-16 until a measured FinOps line exists (the FinOps stt_vendor_low model overstated it ~2×). SaaS uses the dated fixed $4.8K/month estimate as of 2026-10-16 until a complete fresh Mercury row exists, then it is measured SaaS (Mercury). Measured lines are labeled by source; an estimate older than 35 days is marked stale under Margin by plan. All-in/day: the settled day D−2, every line of the all-in stack above (it excludes the margin-only lines OpenRouter and Pinecone); relative % change, up is bad. Uptime: of every settled attempt in a core journey over the last 7 days, the share that went the way it should (attempt-weighted, so busy journeys weigh more). Journeys: live capture (an audio session not cut by a queue wait or application error), conversation saved (finalization job success), chat answer (server chat_response) and cloud push-to-talk. Cancelled, degraded and unknown outcomes are not settled. Same counters as Omi Core Features, read from in-cluster Prometheus by the board's own sidecar. Change below: percentage points vs the prior 7 days. ",
+   "costHelp": "All-in cost counts every line: GCP net of committed-use credits (one-time incidents excluded), Vertex/Gemini LLM, OpenAI and Anthropic invoices, STT and SaaS. STT uses the dated $5.3K/month Soniox-console estimate as of 2026-10-16 until a measured FinOps line exists (the FinOps stt_vendor_low model overstated it ~2×). SaaS uses the dated fixed $4.8K/month estimate as of 2026-10-16 until a complete fresh Mercury row exists, then it is measured SaaS (Mercury). Measured lines are labeled by source; an estimate older than 35 days is marked stale under Margin by plan. Settled through D−2. Seven legend entries group the same costs: GCP; LLM (Vertex, OpenAI, Anthropic); STT actual (Soniox/Deepgram measured plus Mercury cash); STT est/model (Soniox console estimate plus Modulate modelled); measured SaaS (Mercury); SaaS est.; Revenue. Actual/invoiced groups are blue-grey; estimates and models stay sand-colored. Provider detail remains in the tooltip. Modulate modelled is measured volume × committed price, not measured spend. Grouping never changes the cost total. One-time GCP spikes (a service-day above 2× and $500 over its 14-day median) are excluded. Revenue (violet line) = FinOps MRR ÷ 30.4.",
+   "marginHelp": "Variable margin (approved 2026-10-24, definition 2026-10-23): (MRR − real monthly cost) ÷ MRR. Real monthly cost = the trailing-7-day run rate (× 30.44) of GCP net of credits with only the prepaid Vertex reserved capacity excluded (a one-time GCP incident stays in), plus OpenAI, Soniox, Modulate (Mercury cash), OpenRouter and Pinecone (configured, dated estimates) and Stripe fees. The development project's GCP is excluded. It excludes marketing, hardware, SaaS tooling and non-GCP infra (the all-in stack on Health counts those). MRR = the FinOps plan book, USD-only: non-USD paying subscriptions are excluded from the figure and counted in the variableMarginStatus frame of /api/omi/stats/wall/series/health. The headline uses the margin meter's newest hourly row (omi_finops.margin_meter_hourly) while it is under 3 hours old, else the metered Cloud Monitoring estimate lagged 5 minutes when there is one, else the latest settled day's margin. The visible line below names Hourly meter, Live estimate or Settled and its date; a stale meter is named. The meter's figure is its own 24-hour basis, so the last point can step away from the trailing-7d sparkline; the variableMarginStatus frame names the meter hour, or how long it has been stale. Settled through D−2 beneath it; the sparkline is the daily trailing-7d series over 60 days. Goal 50%: green at or above, red below. When the latest day has no MRR book snapshot the headline shows no value (no MRR book) unless a fresh margin-meter row supplies it (the meter uses its own revenue basis), never the previous day's margin. The variableMarginStatus frame names each line's source; a missing or stale vendor line is disclosed there, never silently dropped."
+  },
+  "ledger": {
+   "healthHelp": "Cost comes from one ledger, omi_finops.spend_daily (read through the margin_daily view), basis 2026-11-28.1: settled days only, the newest non-provisional run per day and source. Variable cost = GCP usage (Firestore, Cloud Storage, Cloud Run, Compute), pay-go Vertex/Gemini, OpenAI, Anthropic API, OpenRouter, Soniox, Deepgram, Modulate, Stripe fees on subscription charges and Pinecone. All-in = variable + fixed (the rest of GCP; SaaS for product runtime, engineering tooling, PostHog and unclassified SaaS; non-GCP infra). Memo lines are shown, never summed: Vertex provisioned throughput (PT), the development project's GCP, developer and agent tooling (Anthropic seats, xAI, Replicate), company-overhead and one-time SaaS and other Stripe fees. The Modulate volume model is a cross-check beside the measured line, never a cost: in no total, not even memo. A day not wholly on basis 2026-11-28.1, or that the ledger does not call complete, is a gap: never an older method's number, never $0. All-in/day: the newest usable ledger day (the last bar of Cost vs revenue), variable + fixed; change vs the day before, relative %, up is bad. Uptime: of every settled attempt in a core journey over the last 7 days, the share that went the way it should (attempt-weighted, so busy journeys weigh more). Journeys: live capture (an audio session not cut by a queue wait or application error), conversation saved (finalization job success), chat answer (server chat_response) and cloud push-to-talk. Cancelled, degraded and unknown outcomes are not settled. Same counters as Omi Core Features, read from in-cluster Prometheus by the board's own sidecar. Change below: percentage points vs the prior 7 days. ",
+   "costHelp": "Cost comes from one ledger, omi_finops.spend_daily (read through the margin_daily view), basis 2026-11-28.1: settled days only, the newest non-provisional run per day and source. Variable cost = GCP usage (Firestore, Cloud Storage, Cloud Run, Compute), pay-go Vertex/Gemini, OpenAI, Anthropic API, OpenRouter, Soniox, Deepgram, Modulate, Stripe fees on subscription charges and Pinecone. All-in = variable + fixed (the rest of GCP; SaaS for product runtime, engineering tooling, PostHog and unclassified SaaS; non-GCP infra). Memo lines are shown, never summed: Vertex provisioned throughput (PT), the development project's GCP, developer and agent tooling (Anthropic seats, xAI, Replicate), company-overhead and one-time SaaS and other Stripe fees. The Modulate volume model is a cross-check beside the measured line, never a cost: in no total, not even memo. A day not wholly on basis 2026-11-28.1, or that the ledger does not call complete, is a gap: never an older method's number, never $0. Bars: the all-in cost of each settled ledger day, stacked variable first (GCP usage, LLM, STT, Fees & Pinecone, then GCP fixed, SaaS & infra); a line the ledger cannot place by name stacks as Other variable or Other fixed by its flags, never dropped. A day whose stack does not add up to margin_daily's totals within $0.01 is a gap. White dashed line: variable cost. Violet line: revenue = margin_daily MRR (cash, the Stripe plan book) ÷ 30.44. Vendor detail, the memo lines (PT, dev GCP, tooling) and the cross-check are in the tooltip only. An empty day is a gap: old method, incomplete, unreconciled, or no 7-day margin yet (a day in its window is missing). This is the same usable-day rule as the Variable margin tile, so the chart and the tile never disagree about a day. When the ledger cannot be read or margin_daily returns no rows, the chart is empty and the tile says Ledger unavailable. ",
+   "marginHelp": "Variable margin, reported (basis 2026-11-28.1, ruling 2026-11-28): (revenue − variable cost) ÷ revenue over the trailing 7 days, from omi_finops.margin_daily, which reads the one ledger omi_finops.spend_daily. Variable cost = GCP usage (Firestore, Cloud Storage, Cloud Run, Compute), pay-go Vertex/Gemini, OpenAI, Anthropic API, OpenRouter, Soniox, Deepgram, Modulate, Stripe fees on subscription charges and Pinecone. Fixed cost (the rest of GCP, product and engineering SaaS, non-GCP infra) is in the all-in margin, not here. Memo lines are never in either: Vertex provisioned throughput (PT), the development project's GCP, developer/agent tooling and company-overhead or one-time SaaS. Revenue = cash MRR, the Stripe plan book (margin_daily mrr_usd ÷ 30.44 a day); a trial-adjusted margin is only ever a labelled forecast, never this number. The big number is always the latest usable ledger day's 7-day margin. A day is usable when it is on the current basis, complete, its cost stack reconciles with margin_daily within $0.01 (the rule that gaps Cost vs revenue) and its 7-day window is complete. The line below says Settled and that date; a newer day that is not usable is named there as a gap (Settled · Nov 25 · Nov 26 gap). With no usable day the tile shows no margin and the line says No usable ledger day; when the ledger cannot be read, or margin_daily returns no rows, it says Ledger unavailable. The hourly margin meter is not used. The sparkline is the daily 7-day series over 60 days, gapped on days that are not usable. Goal 50%: green at or above, red below. The all-in 7-day margin and each day's own margin ride in the API (variableMargin allInMarginPct, dayMarginPct; variableMarginStatus)."
+  }
+ },
+ "help_rendered": {
+  "pre_ledger": {
+   "Health": "All-in cost counts every line: GCP net of committed-use credits (one-time incidents excluded), Vertex/Gemini LLM, OpenAI and Anthropic invoices, STT and SaaS. STT uses the dated $5.3K/month Soniox-console estimate as of 2026-10-16 until a measured FinOps line exists (the FinOps stt_vendor_low model overstated it ~2×). SaaS uses the dated fixed $4.8K/month estimate as of 2026-10-16 until a complete fresh Mercury row exists, then it is measured SaaS (Mercury). Measured lines are labeled by source; an estimate older than 35 days is marked stale under Margin by plan. All-in/day: the settled day D−2, every line of the all-in stack above (it excludes the margin-only lines OpenRouter and Pinecone); relative % change, up is bad. Uptime: of every settled attempt in a core journey over the last 7 days, the share that went the way it should (attempt-weighted, so busy journeys weigh more). Journeys: live capture (an audio session not cut by a queue wait or application error), conversation saved (finalization job success), chat answer (server chat_response) and cloud push-to-talk. Cancelled, degraded and unknown outcomes are not settled. Same counters as Omi Core Features, read from in-cluster Prometheus by the board's own sidecar. Change below: percentage points vs the prior 7 days.",
+   "Cost vs revenue": "All-in cost counts every line: GCP net of committed-use credits (one-time incidents excluded), Vertex/Gemini LLM, OpenAI and Anthropic invoices, STT and SaaS. STT uses the dated $5.3K/month Soniox-console estimate as of 2026-10-16 until a measured FinOps line exists (the FinOps stt_vendor_low model overstated it ~2×). SaaS uses the dated fixed $4.8K/month estimate as of 2026-10-16 until a complete fresh Mercury row exists, then it is measured SaaS (Mercury). Measured lines are labeled by source; an estimate older than 35 days is marked stale under Margin by plan. Settled through D−2. Seven legend entries group the same costs: GCP; LLM (Vertex, OpenAI, Anthropic); STT actual (Soniox/Deepgram measured plus Mercury cash); STT est/model (Soniox console estimate plus Modulate modelled); measured SaaS (Mercury); SaaS est.; Revenue. Actual/invoiced groups are blue-grey; estimates and models stay sand-colored. Provider detail remains in the tooltip. Modulate modelled is measured volume × committed price, not measured spend. Grouping never changes the cost total. One-time GCP spikes (a service-day above 2× and $500 over its 14-day median) are excluded. Revenue (violet line) = FinOps MRR ÷ 30.4.",
+   "Variable margin": "Variable margin (approved 2026-10-24, definition 2026-10-23): (MRR − real monthly cost) ÷ MRR. Real monthly cost = the trailing-7-day run rate (× 30.44) of GCP net of credits with only the prepaid Vertex reserved capacity excluded (a one-time GCP incident stays in), plus OpenAI, Soniox, Modulate (Mercury cash), OpenRouter and Pinecone (configured, dated estimates) and Stripe fees. The development project's GCP is excluded. It excludes marketing, hardware, SaaS tooling and non-GCP infra (the all-in stack on Health counts those). MRR = the FinOps plan book, USD-only: non-USD paying subscriptions are excluded from the figure and counted in the variableMarginStatus frame of /api/omi/stats/wall/series/health. The headline uses the margin meter's newest hourly row (omi_finops.margin_meter_hourly) while it is under 3 hours old, else the metered Cloud Monitoring estimate lagged 5 minutes when there is one, else the latest settled day's margin. The visible line below names Hourly meter, Live estimate or Settled and its date; a stale meter is named. The meter's figure is its own 24-hour basis, so the last point can step away from the trailing-7d sparkline; the variableMarginStatus frame names the meter hour, or how long it has been stale. Settled through D−2 beneath it; the sparkline is the daily trailing-7d series over 60 days. Goal 50%: green at or above, red below. When the latest day has no MRR book snapshot the headline shows no value (no MRR book) unless a fresh margin-meter row supplies it (the meter uses its own revenue basis), never the previous day's margin. The variableMarginStatus frame names each line's source; a missing or stale vendor line is disclosed there, never silently dropped."
+  },
+  "legacy": {
+   "Health": "All-in cost counts every line: GCP net of committed-use credits (one-time incidents excluded), Vertex/Gemini LLM, OpenAI and Anthropic invoices, STT and SaaS. STT uses the dated $5.3K/month Soniox-console estimate as of 2026-10-16 until a measured FinOps line exists (the FinOps stt_vendor_low model overstated it ~2×). SaaS uses the dated fixed $4.8K/month estimate as of 2026-10-16 until a complete fresh Mercury row exists, then it is measured SaaS (Mercury). Measured lines are labeled by source; an estimate older than 35 days is marked stale under Margin by plan. All-in/day: the settled day D−2, every line of the all-in stack above (it excludes the margin-only lines OpenRouter and Pinecone); relative % change, up is bad. Uptime: of every settled attempt in a core journey over the last 7 days, the share that went the way it should (attempt-weighted, so busy journeys weigh more). Journeys: live capture (an audio session not cut by a queue wait or application error), conversation saved (finalization job success), chat answer (server chat_response) and cloud push-to-talk. Cancelled, degraded and unknown outcomes are not settled. Same counters as Omi Core Features, read from in-cluster Prometheus by the board's own sidecar. Change below: percentage points vs the prior 7 days.",
+   "Cost vs revenue": "All-in cost counts every line: GCP net of committed-use credits (one-time incidents excluded), Vertex/Gemini LLM, OpenAI and Anthropic invoices, STT and SaaS. STT uses the dated $5.3K/month Soniox-console estimate as of 2026-10-16 until a measured FinOps line exists (the FinOps stt_vendor_low model overstated it ~2×). SaaS uses the dated fixed $4.8K/month estimate as of 2026-10-16 until a complete fresh Mercury row exists, then it is measured SaaS (Mercury). Measured lines are labeled by source; an estimate older than 35 days is marked stale under Margin by plan. Settled through D−2. Seven legend entries group the same costs: GCP; LLM (Vertex, OpenAI, Anthropic); STT actual (Soniox/Deepgram measured plus Mercury cash); STT est/model (Soniox console estimate plus Modulate modelled); measured SaaS (Mercury); SaaS est.; Revenue. Actual/invoiced groups are blue-grey; estimates and models stay sand-colored. Provider detail remains in the tooltip. Modulate modelled is measured volume × committed price, not measured spend. Grouping never changes the cost total. One-time GCP spikes (a service-day above 2× and $500 over its 14-day median) are excluded. Revenue (violet line) = FinOps MRR ÷ 30.4.",
+   "Variable margin": "Variable margin (approved 2026-10-24, definition 2026-10-23): (MRR − real monthly cost) ÷ MRR. Real monthly cost = the trailing-7-day run rate (× 30.44) of GCP net of credits with only the prepaid Vertex reserved capacity excluded (a one-time GCP incident stays in), plus OpenAI, Soniox, Modulate (Mercury cash), OpenRouter and Pinecone (configured, dated estimates) and Stripe fees. The development project's GCP is excluded. It excludes marketing, hardware, SaaS tooling and non-GCP infra (the all-in stack on Health counts those). MRR = the FinOps plan book, USD-only: non-USD paying subscriptions are excluded from the figure and counted in the variableMarginStatus frame of /api/omi/stats/wall/series/health. The headline uses the margin meter's newest hourly row (omi_finops.margin_meter_hourly) while it is under 3 hours old, else the metered Cloud Monitoring estimate lagged 5 minutes when there is one, else the latest settled day's margin. The visible line below names Hourly meter, Live estimate or Settled and its date; a stale meter is named. The meter's figure is its own 24-hour basis, so the last point can step away from the trailing-7d sparkline; the variableMarginStatus frame names the meter hour, or how long it has been stale. Settled through D−2 beneath it; the sparkline is the daily trailing-7d series over 60 days. Goal 50%: green at or above, red below. When the latest day has no MRR book snapshot the headline shows no value (no MRR book) unless a fresh margin-meter row supplies it (the meter uses its own revenue basis), never the previous day's margin. The variableMarginStatus frame names each line's source; a missing or stale vendor line is disclosed there, never silently dropped."
+  },
+  "ledger": {
+   "Health": "Cost comes from one ledger, omi_finops.spend_daily (read through the margin_daily view), basis 2026-11-28.1: settled days only, the newest non-provisional run per day and source. Variable cost = GCP usage (Firestore, Cloud Storage, Cloud Run, Compute), pay-go Vertex/Gemini, OpenAI, Anthropic API, OpenRouter, Soniox, Deepgram, Modulate, Stripe fees on subscription charges and Pinecone. All-in = variable + fixed (the rest of GCP; SaaS for product runtime, engineering tooling, PostHog and unclassified SaaS; non-GCP infra). Memo lines are shown, never summed: Vertex provisioned throughput (PT), the development project's GCP, developer and agent tooling (Anthropic seats, xAI, Replicate), company-overhead and one-time SaaS and other Stripe fees. The Modulate volume model is a cross-check beside the measured line, never a cost: in no total, not even memo. A day not wholly on basis 2026-11-28.1, or that the ledger does not call complete, is a gap: never an older method's number, never $0. All-in/day: the newest usable ledger day (the last bar of Cost vs revenue), variable + fixed; change vs the day before, relative %, up is bad. Uptime: of every settled attempt in a core journey over the last 7 days, the share that went the way it should (attempt-weighted, so busy journeys weigh more). Journeys: live capture (an audio session not cut by a queue wait or application error), conversation saved (finalization job success), chat answer (server chat_response) and cloud push-to-talk. Cancelled, degraded and unknown outcomes are not settled. Same counters as Omi Core Features, read from in-cluster Prometheus by the board's own sidecar. Change below: percentage points vs the prior 7 days.",
+   "Cost vs revenue": "Cost comes from one ledger, omi_finops.spend_daily (read through the margin_daily view), basis 2026-11-28.1: settled days only, the newest non-provisional run per day and source. Variable cost = GCP usage (Firestore, Cloud Storage, Cloud Run, Compute), pay-go Vertex/Gemini, OpenAI, Anthropic API, OpenRouter, Soniox, Deepgram, Modulate, Stripe fees on subscription charges and Pinecone. All-in = variable + fixed (the rest of GCP; SaaS for product runtime, engineering tooling, PostHog and unclassified SaaS; non-GCP infra). Memo lines are shown, never summed: Vertex provisioned throughput (PT), the development project's GCP, developer and agent tooling (Anthropic seats, xAI, Replicate), company-overhead and one-time SaaS and other Stripe fees. The Modulate volume model is a cross-check beside the measured line, never a cost: in no total, not even memo. A day not wholly on basis 2026-11-28.1, or that the ledger does not call complete, is a gap: never an older method's number, never $0. Bars: the all-in cost of each settled ledger day, stacked variable first (GCP usage, LLM, STT, Fees & Pinecone, then GCP fixed, SaaS & infra); a line the ledger cannot place by name stacks as Other variable or Other fixed by its flags, never dropped. A day whose stack does not add up to margin_daily's totals within $0.01 is a gap. White dashed line: variable cost. Violet line: revenue = margin_daily MRR (cash, the Stripe plan book) ÷ 30.44. Vendor detail, the memo lines (PT, dev GCP, tooling) and the cross-check are in the tooltip only. An empty day is a gap: old method, incomplete, unreconciled, or no 7-day margin yet (a day in its window is missing). This is the same usable-day rule as the Variable margin tile, so the chart and the tile never disagree about a day. When the ledger cannot be read or margin_daily returns no rows, the chart is empty and the tile says Ledger unavailable.",
+   "Variable margin": "Variable margin, reported (basis 2026-11-28.1, ruling 2026-11-28): (revenue − variable cost) ÷ revenue over the trailing 7 days, from omi_finops.margin_daily, which reads the one ledger omi_finops.spend_daily. Variable cost = GCP usage (Firestore, Cloud Storage, Cloud Run, Compute), pay-go Vertex/Gemini, OpenAI, Anthropic API, OpenRouter, Soniox, Deepgram, Modulate, Stripe fees on subscription charges and Pinecone. Fixed cost (the rest of GCP, product and engineering SaaS, non-GCP infra) is in the all-in margin, not here. Memo lines are never in either: Vertex provisioned throughput (PT), the development project's GCP, developer/agent tooling and company-overhead or one-time SaaS. Revenue = cash MRR, the Stripe plan book (margin_daily mrr_usd ÷ 30.44 a day); a trial-adjusted margin is only ever a labelled forecast, never this number. The big number is always the latest usable ledger day's 7-day margin. A day is usable when it is on the current basis, complete, its cost stack reconciles with margin_daily within $0.01 (the rule that gaps Cost vs revenue) and its 7-day window is complete. The line below says Settled and that date; a newer day that is not usable is named there as a gap (Settled · Nov 25 · Nov 26 gap). With no usable day the tile shows no margin and the line says No usable ledger day; when the ledger cannot be read, or margin_daily returns no rows, it says Ledger unavailable. The hourly margin meter is not used. The sparkline is the daily 7-day series over 60 days, gapped on days that are not usable. Goal 50%: green at or above, red below. The all-in 7-day margin and each day's own margin ride in the API (variableMargin allInMarginPct, dayMarginPct; variableMarginStatus)."
+  }
+ }
+}

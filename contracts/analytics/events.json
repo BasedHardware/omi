@@ -1,6 +1,8 @@
 {
   "version": 1,
-  "adopted_files": [],
+  "adopted_files": [
+    "app/lib/services/wals/wal_orphan_reclaim.dart"
+  ],
   "events": [
     {
       "id": "onDeviceTranscriptionUsed",
@@ -34,6 +36,44 @@
       "correlation": null
     },
     {
+      "id": "walWriteReceipt",
+      "wire_name": "WAL Write Receipt",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "result": {
+          "type": "enum",
+          "wire_name": "result",
+          "values": [
+            "replay",
+            "invalid",
+            "deleted_owner",
+            "missing_audio",
+            "content_mismatch",
+            "budget_exhausted",
+            "scan_unavailable",
+            "index_unavailable",
+            "publish_failed",
+            "directory_sync_failed"
+          ]
+        },
+        "recovered": {
+          "type": "int",
+          "wire_name": "recovered"
+        },
+        "withheld": {
+          "type": "int",
+          "wire_name": "withheld"
+        }
+      },
+      "consumers": [
+        "wal-write-receipt"
+      ],
+      "correlation": null
+    },
+    {
       "id": "savedPendantReconnectObserved",
       "wire_name": "Saved Pendant Reconnect",
       "status": "active",
@@ -49,7 +89,8 @@
             "resume",
             "adapter_on",
             "backoff",
-            "native_retry"
+            "native_retry",
+            "accessory_migrated"
           ]
         },
         "attempt": {
@@ -221,6 +262,67 @@
       "correlation": null
     },
     {
+      "id": "signInFailureDetail",
+      "wire_name": "Sign In Failure Detail",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "provider": {
+          "type": "enum",
+          "wire_name": "provider",
+          "values": [
+            "apple",
+            "google"
+          ]
+        },
+        "errorCode": {
+          "type": "enum",
+          "wire_name": "error_code",
+          "values": [
+            "apple_canceled",
+            "apple_failed",
+            "apple_invalid_response",
+            "apple_not_handled",
+            "apple_not_interactive",
+            "apple_unknown",
+            "apple_credential_export",
+            "apple_credential_import",
+            "apple_matched_excluded_credential",
+            "apple_not_supported",
+            "apple_credentials_error",
+            "apple_platform_error",
+            "apple_missing_identity_token",
+            "firebase_invalid_credential",
+            "firebase_invalid_credential_audience",
+            "firebase_invalid_credential_stale",
+            "firebase_invalid_idp_response",
+            "firebase_missing_or_invalid_nonce",
+            "firebase_account_exists_with_different_credential",
+            "firebase_credential_already_in_use",
+            "firebase_email_already_in_use",
+            "firebase_operation_not_allowed",
+            "firebase_admin_restricted_operation",
+            "firebase_user_disabled",
+            "firebase_app_not_authorized",
+            "firebase_invalid_api_key",
+            "firebase_too_many_requests",
+            "firebase_network_request_failed",
+            "firebase_internal_error",
+            "firebase_other",
+            "network",
+            "timeout",
+            "other"
+          ]
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
       "id": "onboardingPermissionResult",
       "wire_name": "Onboarding Permission Result",
       "status": "active",
@@ -308,6 +410,35 @@
       "correlation": null
     },
     {
+      "id": "deviceScanEmptyDiagnosis",
+      "wire_name": "Device Scan Empty Diagnosis",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "scanOutcome": {
+          "type": "enum",
+          "wire_name": "scan_outcome",
+          "values": [
+            "not_started",
+            "unfinished",
+            "blocked",
+            "failed",
+            "completed"
+          ]
+        },
+        "peripheralsSeen": {
+          "type": "int",
+          "wire_name": "peripherals_seen"
+        }
+      },
+      "consumers": [
+        "device-scan-empty-diagnosis"
+      ],
+      "correlation": null
+    },
+    {
       "id": "deviceConnectFailureShown",
       "wire_name": "Device Connect Failure Shown",
       "status": "active",
@@ -326,6 +457,37 @@
             "not_found_or_dropped",
             "stale_bond",
             "unknown"
+          ]
+        },
+        "platform": {
+          "type": "enum",
+          "wire_name": "platform",
+          "values": [
+            "ios",
+            "android",
+            "other"
+          ]
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "devicePairingSettingsOpened",
+      "wire_name": "Device Pairing Settings Opened",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "failureReason": {
+          "type": "enum",
+          "wire_name": "failure_reason",
+          "values": [
+            "bluetooth_permission_denied",
+            "nearby_devices_denied"
           ]
         },
         "platform": {
@@ -2701,6 +2863,16 @@
         "objectId": {
           "type": "record_reference",
           "wire_name": "object_id"
+        },
+        "homePassageMs": {
+          "type": "int",
+          "wire_name": "home_passage_ms",
+          "optional": true
+        },
+        "homePassageReadyMs": {
+          "type": "int",
+          "wire_name": "home_passage_ready_ms",
+          "optional": true
         }
       },
       "consumers": [
@@ -2757,6 +2929,29 @@
       },
       "consumers": [
         "mobile-conversation-actions"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "conversationAskOpened",
+      "wire_name": "Conversation Ask Opened",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "conversationState": {
+          "type": "enum",
+          "wire_name": "conversation_state",
+          "values": [
+            "live",
+            "finishing",
+            "finished"
+          ]
+        }
+      },
+      "consumers": [
+        "mobile-conversation-ask-state"
       ],
       "correlation": null
     },
@@ -3780,7 +3975,11 @@
             "budget_80",
             "onboarding",
             "aha_first_summary",
-            "free_cap"
+            "free_cap",
+            "on_phone_banner",
+            "held_recording",
+            "held_recording_detail",
+            "free_minutes_warning"
           ]
         },
         "currentPlan": {
@@ -3794,6 +3993,29 @@
             "operator",
             "architect",
             "unknown"
+          ]
+        }
+      },
+      "consumers": [
+        "subscription-funnel"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "freeCapSheetChoice",
+      "wire_name": "Free Cap Sheet Choice",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "choice": {
+          "type": "enum",
+          "wire_name": "choice",
+          "values": [
+            "upgrade",
+            "transcribe_on_phone",
+            "dismissed"
           ]
         }
       },
@@ -3860,12 +4082,145 @@
             "budget_80",
             "onboarding",
             "aha_first_summary",
-            "free_cap"
+            "free_cap",
+            "on_phone_banner",
+            "held_recording",
+            "held_recording_detail",
+            "free_minutes_warning"
           ]
         }
       },
       "consumers": [
         "subscription-funnel"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "checkoutOpened",
+      "wire_name": "Checkout Opened",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "plan": {
+          "type": "enum",
+          "wire_name": "plan",
+          "values": [
+            "basic",
+            "plus",
+            "unlimited",
+            "unlimited_v2",
+            "operator",
+            "architect",
+            "unknown"
+          ]
+        },
+        "billingInterval": {
+          "type": "enum",
+          "wire_name": "billing_interval",
+          "values": [
+            "month",
+            "year",
+            "unknown"
+          ]
+        },
+        "source": {
+          "type": "enum",
+          "wire_name": "source",
+          "values": [
+            "chat_quota_exceeded",
+            "freemium_switch",
+            "locked_conversation",
+            "locked_memory",
+            "chat_apps",
+            "usage_page",
+            "transcription_settings",
+            "unlimited_deeplink",
+            "macos_billing",
+            "macos_usage_limit",
+            "macos_chat_quota_banner",
+            "windows_billing",
+            "windows_usage_limit",
+            "web_plans",
+            "macos_settings_view",
+            "windows_settings_view",
+            "unknown",
+            "budget_100_percent",
+            "proactive_agent_gate",
+            "screen_context_gate",
+            "mcp_daily_cap",
+            "budget_80",
+            "onboarding",
+            "aha_first_summary",
+            "free_cap",
+            "on_phone_banner",
+            "held_recording",
+            "held_recording_detail",
+            "held_audio",
+            "on_device_at_cap",
+            "macos_chat",
+            "mobile_mcp_cap",
+            "free_minutes_warning"
+          ]
+        },
+        "provider": {
+          "type": "enum",
+          "wire_name": "provider",
+          "values": [
+            "stripe",
+            "play"
+          ]
+        }
+      },
+      "consumers": [
+        "subscription-funnel"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "allowanceBlockShown",
+      "wire_name": "Allowance Block Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "source": {
+          "type": "enum",
+          "wire_name": "source",
+          "values": [
+            "free_cap",
+            "held_recording",
+            "held_recording_detail",
+            "on_device_at_cap",
+            "held_audio"
+          ]
+        },
+        "currentPlan": {
+          "type": "enum",
+          "wire_name": "current_plan",
+          "values": [
+            "basic",
+            "plus",
+            "unlimited",
+            "unlimited_v2",
+            "operator",
+            "architect",
+            "unknown"
+          ]
+        },
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "plan_allowance_exhausted",
+            "usage_budget_exhausted"
+          ]
+        }
+      },
+      "consumers": [
+        "eligible-allowance-blocks"
       ],
       "correlation": null
     },
@@ -3888,6 +4243,48 @@
             "operator",
             "architect",
             "unknown"
+          ]
+        },
+        "billingInterval": {
+          "type": "enum",
+          "wire_name": "billing_interval",
+          "values": [
+            "month",
+            "year",
+            "unknown"
+          ]
+        }
+      },
+      "consumers": [
+        "subscription-funnel"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "upgradeBillingProvider",
+      "wire_name": "Upgrade Billing Provider",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "provider": {
+          "type": "enum",
+          "wire_name": "provider",
+          "values": [
+            "stripe",
+            "play"
+          ]
+        },
+        "stage": {
+          "type": "enum",
+          "wire_name": "stage",
+          "values": [
+            "selected",
+            "succeeded",
+            "cancelled",
+            "pending",
+            "failed"
           ]
         },
         "billingInterval": {
@@ -4237,7 +4634,7 @@
     {
       "id": "guidedIntroPayoffShown",
       "wire_name": "Guided Intro Payoff Shown",
-      "status": "active",
+      "status": "deprecated",
       "replaced_by": null,
       "phase": "point",
       "intent": null,
@@ -4267,7 +4664,7 @@
     {
       "id": "guidedIntroPayoffContinued",
       "wire_name": "Guided Intro Payoff Continued",
-      "status": "active",
+      "status": "deprecated",
       "replaced_by": null,
       "phase": "point",
       "intent": null,
@@ -4499,7 +4896,11 @@
             "budget_80",
             "onboarding",
             "aha_first_summary",
-            "free_cap"
+            "free_cap",
+            "on_phone_banner",
+            "held_recording",
+            "held_recording_detail",
+            "free_minutes_warning"
           ]
         }
       },
@@ -4596,6 +4997,24 @@
         "trial": {
           "type": "bool",
           "wire_name": "trial"
+        }
+      },
+      "consumers": [
+        "mobile-instrumentation-presence"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "paywallProofShown",
+      "wire_name": "Paywall Proof Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "quotes": {
+          "type": "int",
+          "wire_name": "quotes"
         }
       },
       "consumers": [
@@ -4713,6 +5132,59 @@
       },
       "consumers": [
         "wal-backlog-health"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "mobileHeldWalBacklog",
+      "wire_name": "Mobile Held WAL Backlog",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "trigger": {
+          "type": "enum",
+          "wire_name": "trigger",
+          "values": [
+            "startup",
+            "foreground",
+            "hourly"
+          ]
+        },
+        "heldWalCount": {
+          "type": "int",
+          "wire_name": "held_wal_count"
+        },
+        "oldestHeldAgeS": {
+          "type": "int",
+          "wire_name": "oldest_held_age_s"
+        },
+        "holdFlagOn": {
+          "type": "bool",
+          "wire_name": "hold_flag_on"
+        },
+        "holdState": {
+          "type": "enum",
+          "wire_name": "hold_state",
+          "values": [
+            "bg300",
+            "fg_preview300",
+            "fg60",
+            "unknown"
+          ]
+        },
+        "cohort": {
+          "type": "enum",
+          "wire_name": "cohort",
+          "values": [
+            "on",
+            "off"
+          ]
+        }
+      },
+      "consumers": [
+        "mobile-held-wal-backlog"
       ],
       "correlation": null
     },
@@ -5030,6 +5502,37 @@
       "correlation": null
     },
     {
+      "id": "walReceiptRecovery",
+      "wire_name": "WAL Receipt Recovery",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "outcome": {
+          "type": "enum",
+          "wire_name": "outcome",
+          "values": [
+            "exact_retry",
+            "overlap_only",
+            "lookup",
+            "hit",
+            "miss",
+            "error",
+            "fallback"
+          ]
+        },
+        "bytesAvoided": {
+          "type": "int",
+          "wire_name": "bytes_avoided"
+        }
+      },
+      "consumers": [
+        "wal-receipt-recovery"
+      ],
+      "correlation": null
+    },
+    {
       "id": "walUploadRefused",
       "wire_name": "WAL Upload Refused",
       "status": "active",
@@ -5096,6 +5599,1747 @@
       "properties": {},
       "consumers": [
         "subscription-payment-recovery"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "subscriptionPaymentIssueMonthlyShown",
+      "wire_name": "Subscription Payment Issue Monthly Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "subscription-payment-recovery"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "subscriptionPaymentIssueMonthlyTapped",
+      "wire_name": "Subscription Payment Issue Monthly Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "subscription-payment-recovery"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "subscriptionPaymentIssueMonthlySwitched",
+      "wire_name": "Subscription Payment Issue Monthly Switched",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "subscription-payment-recovery"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "subscriptionPaymentIssueMonthlyFailed",
+      "wire_name": "Subscription Payment Issue Monthly Failed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "declined",
+            "refused",
+            "error"
+          ]
+        }
+      },
+      "consumers": [
+        "subscription-payment-recovery"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "subscriptionQuietRowShown",
+      "wire_name": "Subscription Quiet Row Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "subscription-quiet-row"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "subscriptionQuietRowTapped",
+      "wire_name": "Subscription Quiet Row Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "subscription-quiet-row"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "planMinutesWarningShown",
+      "wire_name": "Plan Minutes Warning Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "threshold": {
+          "type": "int",
+          "wire_name": "threshold"
+        }
+      },
+      "consumers": [
+        "plan-minutes-warning"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "planMinutesWarningTapped",
+      "wire_name": "Plan Minutes Warning Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "threshold": {
+          "type": "int",
+          "wire_name": "threshold"
+        }
+      },
+      "consumers": [
+        "plan-minutes-warning"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "planMinutesWarningDismissed",
+      "wire_name": "Plan Minutes Warning Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "threshold": {
+          "type": "int",
+          "wire_name": "threshold"
+        }
+      },
+      "consumers": [
+        "plan-minutes-warning"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "mobileDeviceHealthDailyRingRead",
+      "wire_name": "Mobile Device Health Daily",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "disconnectsDuringRingRead": {
+          "type": "int",
+          "wire_name": "disconnects_during_ring_read"
+        },
+        "disconnectsWithRingReadState": {
+          "type": "int",
+          "wire_name": "disconnects_with_ring_read_state"
+        },
+        "rssiBelowMinus90": {
+          "type": "int",
+          "wire_name": "ring_read_disconnect_rssi_below_minus90"
+        },
+        "rssiMinus90ToMinus80": {
+          "type": "int",
+          "wire_name": "ring_read_disconnect_rssi_minus90_to_minus80"
+        },
+        "rssiMinus80ToMinus60": {
+          "type": "int",
+          "wire_name": "ring_read_disconnect_rssi_minus80_to_minus60"
+        },
+        "rssiAtLeastMinus60": {
+          "type": "int",
+          "wire_name": "ring_read_disconnect_rssi_at_least_minus60"
+        },
+        "rssiUnknown": {
+          "type": "int",
+          "wire_name": "ring_read_disconnect_rssi_unknown"
+        }
+      },
+      "consumers": [
+        "pendant-ring-read-disconnects"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "walStopDrain",
+      "wire_name": "WAL Stop Drain",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "lateFramesIndexed": {
+          "type": "int",
+          "wire_name": "late_frames_indexed"
+        },
+        "result": {
+          "type": "enum",
+          "wire_name": "result",
+          "values": [
+            "drained",
+            "pending",
+            "failed",
+            "superseded"
+          ]
+        }
+      },
+      "consumers": [
+        "wal-stop-drain"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "orphanAudioRecovery",
+      "wire_name": "Orphan Audio Recovery",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "classWorkingCount": {
+          "type": "int",
+          "wire_name": "class_working_count"
+        },
+        "classWorkingBytes": {
+          "type": "int",
+          "wire_name": "class_working_bytes"
+        },
+        "classUnparseableCount": {
+          "type": "int",
+          "wire_name": "class_unparseable_count"
+        },
+        "classUnparseableBytes": {
+          "type": "int",
+          "wire_name": "class_unparseable_bytes"
+        },
+        "classRecoverableCount": {
+          "type": "int",
+          "wire_name": "class_recoverable_count"
+        },
+        "classRecoverableBytes": {
+          "type": "int",
+          "wire_name": "class_recoverable_bytes"
+        },
+        "classExpiredCount": {
+          "type": "int",
+          "wire_name": "class_expired_count"
+        },
+        "classExpiredBytes": {
+          "type": "int",
+          "wire_name": "class_expired_bytes"
+        },
+        "classOwnerUnknownCount": {
+          "type": "int",
+          "wire_name": "class_owner_unknown_count"
+        },
+        "classOwnerUnknownBytes": {
+          "type": "int",
+          "wire_name": "class_owner_unknown_bytes"
+        },
+        "age07Count": {
+          "type": "int",
+          "wire_name": "age_0_7_count"
+        },
+        "age07Bytes": {
+          "type": "int",
+          "wire_name": "age_0_7_bytes"
+        },
+        "age814Count": {
+          "type": "int",
+          "wire_name": "age_8_14_count"
+        },
+        "age814Bytes": {
+          "type": "int",
+          "wire_name": "age_8_14_bytes"
+        },
+        "age1528Count": {
+          "type": "int",
+          "wire_name": "age_15_28_count"
+        },
+        "age1528Bytes": {
+          "type": "int",
+          "wire_name": "age_15_28_bytes"
+        },
+        "age2945Count": {
+          "type": "int",
+          "wire_name": "age_29_45_count"
+        },
+        "age2945Bytes": {
+          "type": "int",
+          "wire_name": "age_29_45_bytes"
+        },
+        "ageOver45Count": {
+          "type": "int",
+          "wire_name": "age_over_45_count"
+        },
+        "ageOver45Bytes": {
+          "type": "int",
+          "wire_name": "age_over_45_bytes"
+        },
+        "ageUnknownCount": {
+          "type": "int",
+          "wire_name": "age_unknown_count"
+        },
+        "ageUnknownBytes": {
+          "type": "int",
+          "wire_name": "age_unknown_bytes"
+        },
+        "adopted": {
+          "type": "int",
+          "wire_name": "adopted"
+        },
+        "changed": {
+          "type": "int",
+          "wire_name": "changed"
+        },
+        "referenced": {
+          "type": "int",
+          "wire_name": "referenced"
+        },
+        "passCap": {
+          "type": "int",
+          "wire_name": "passCap"
+        },
+        "dailyCap": {
+          "type": "int",
+          "wire_name": "dailyCap"
+        },
+        "pressureCap": {
+          "type": "int",
+          "wire_name": "pressureCap"
+        },
+        "result": {
+          "type": "enum",
+          "wire_name": "result",
+          "values": [
+            "completed",
+            "admission_pending",
+            "headless",
+            "background",
+            "kill_switch",
+            "generation_changed",
+            "incomplete_census",
+            "sources_changed",
+            "budget_unavailable",
+            "failed"
+          ]
+        },
+        "censusComplete": {
+          "type": "bool",
+          "wire_name": "census_complete"
+        },
+        "expiredSinceCensus": {
+          "type": "int",
+          "wire_name": "expired_since_census"
+        },
+        "outsideDocuments": {
+          "type": "int",
+          "wire_name": "outside_documents"
+        }
+      },
+      "consumers": [
+        "orphan-audio-recovery"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "orphanAudioReclaim",
+      "wire_name": "Orphan Audio Reclaim",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "deletedFiles": {
+          "type": "int",
+          "wire_name": "deleted_files"
+        },
+        "deletedBytes": {
+          "type": "int",
+          "wire_name": "deleted_bytes"
+        },
+        "working": {
+          "type": "int",
+          "wire_name": "working"
+        },
+        "unknownCaptureTime": {
+          "type": "int",
+          "wire_name": "unknown_capture_time"
+        },
+        "captureTooYoung": {
+          "type": "int",
+          "wire_name": "capture_too_young"
+        },
+        "mtimeTooYoung": {
+          "type": "int",
+          "wire_name": "mtime_too_young"
+        },
+        "outsideDocuments": {
+          "type": "int",
+          "wire_name": "outside_documents"
+        },
+        "passCap": {
+          "type": "int",
+          "wire_name": "pass_cap"
+        },
+        "sourcesChanged": {
+          "type": "int",
+          "wire_name": "sources_changed"
+        },
+        "referenced": {
+          "type": "int",
+          "wire_name": "referenced"
+        },
+        "fileChanged": {
+          "type": "int",
+          "wire_name": "file_changed"
+        },
+        "sidecarType": {
+          "type": "int",
+          "wire_name": "sidecar_type"
+        },
+        "durationMs": {
+          "type": "int",
+          "wire_name": "duration_ms"
+        },
+        "result": {
+          "type": "enum",
+          "wire_name": "result",
+          "values": [
+            "completed",
+            "admission_pending",
+            "headless",
+            "background",
+            "kill_switch",
+            "generation_changed",
+            "incomplete_census",
+            "sources_changed",
+            "journal_unavailable",
+            "failed"
+          ]
+        },
+        "censusComplete": {
+          "type": "bool",
+          "wire_name": "census_complete"
+        }
+      },
+      "consumers": [
+        "orphan-audio-reclaim"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "orphanAudioReceiptless",
+      "wire_name": "Orphan Audio Receiptless Custody",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "phase": {
+          "type": "enum",
+          "wire_name": "phase",
+          "values": [
+            "recovery",
+            "reclaim"
+          ]
+        },
+        "receiptlessManagedCount": {
+          "type": "int",
+          "wire_name": "receiptless_managed_count"
+        },
+        "receiptlessManagedBytes": {
+          "type": "int",
+          "wire_name": "receiptless_managed_bytes"
+        },
+        "managedReceiptMissingSkipCount": {
+          "type": "int",
+          "wire_name": "managed_receipt_missing_skip_count"
+        },
+        "receiptScanTruncated": {
+          "type": "bool",
+          "wire_name": "receipt_scan_truncated"
+        },
+        "censusComplete": {
+          "type": "bool",
+          "wire_name": "census_complete"
+        }
+      },
+      "consumers": [
+        "orphan-audio-receiptless"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "orphanReclaimDryRun",
+      "wire_name": "Orphan Reclaim Dry Run",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "audioFiles": {
+          "type": "int",
+          "wire_name": "audio_files"
+        },
+        "logicalBytes": {
+          "type": "int",
+          "wire_name": "logical_bytes"
+        },
+        "allocatedBytes": {
+          "type": "int",
+          "wire_name": "allocated_bytes"
+        },
+        "unknownAllocationFiles": {
+          "type": "int",
+          "wire_name": "unknown_allocation_files"
+        },
+        "candidateFiles": {
+          "type": "int",
+          "wire_name": "candidate_files"
+        },
+        "candidateLogicalBytes": {
+          "type": "int",
+          "wire_name": "candidate_logical_bytes"
+        },
+        "candidateAllocatedBytes": {
+          "type": "int",
+          "wire_name": "candidate_allocated_bytes"
+        },
+        "wallMs": {
+          "type": "int",
+          "wire_name": "wall_ms"
+        },
+        "cpuMs": {
+          "type": "int",
+          "wire_name": "cpu_ms"
+        },
+        "freeBytes": {
+          "type": "int",
+          "wire_name": "free_bytes"
+        },
+        "priorIncompletePasses": {
+          "type": "int",
+          "wire_name": "prior_incomplete_passes"
+        },
+        "reclaimOff": {
+          "type": "bool",
+          "wire_name": "reclaim_off"
+        },
+        "completed": {
+          "type": "bool",
+          "wire_name": "completed"
+        },
+        "priorInterrupted": {
+          "type": "bool",
+          "wire_name": "prior_interrupted"
+        },
+        "serverProofKnown": {
+          "type": "bool",
+          "wire_name": "server_proof_known"
+        },
+        "predicateReferencedFiles": {
+          "type": "int",
+          "wire_name": "predicate_referenced_files"
+        },
+        "predicateReferencedLogicalBytes": {
+          "type": "int",
+          "wire_name": "predicate_referenced_logical_bytes"
+        },
+        "predicateReferencedAllocatedBytes": {
+          "type": "int",
+          "wire_name": "predicate_referenced_allocated_bytes"
+        },
+        "predicateCandidateFiles": {
+          "type": "int",
+          "wire_name": "predicate_candidate_files"
+        },
+        "predicateCandidateLogicalBytes": {
+          "type": "int",
+          "wire_name": "predicate_candidate_logical_bytes"
+        },
+        "predicateCandidateAllocatedBytes": {
+          "type": "int",
+          "wire_name": "predicate_candidate_allocated_bytes"
+        },
+        "predicateManagedReceiptFiles": {
+          "type": "int",
+          "wire_name": "predicate_managed_receipt_files"
+        },
+        "predicateManagedReceiptLogicalBytes": {
+          "type": "int",
+          "wire_name": "predicate_managed_receipt_logical_bytes"
+        },
+        "predicateManagedReceiptAllocatedBytes": {
+          "type": "int",
+          "wire_name": "predicate_managed_receipt_allocated_bytes"
+        },
+        "predicateOutsideDocumentsFiles": {
+          "type": "int",
+          "wire_name": "predicate_outside_documents_files"
+        },
+        "predicateOutsideDocumentsLogicalBytes": {
+          "type": "int",
+          "wire_name": "predicate_outside_documents_logical_bytes"
+        },
+        "predicateOutsideDocumentsAllocatedBytes": {
+          "type": "int",
+          "wire_name": "predicate_outside_documents_allocated_bytes"
+        },
+        "predicateWorkingFiles": {
+          "type": "int",
+          "wire_name": "predicate_working_files"
+        },
+        "predicateWorkingLogicalBytes": {
+          "type": "int",
+          "wire_name": "predicate_working_logical_bytes"
+        },
+        "predicateWorkingAllocatedBytes": {
+          "type": "int",
+          "wire_name": "predicate_working_allocated_bytes"
+        },
+        "predicateUnknownCaptureTimeFiles": {
+          "type": "int",
+          "wire_name": "predicate_unknown_capture_time_files"
+        },
+        "predicateUnknownCaptureTimeLogicalBytes": {
+          "type": "int",
+          "wire_name": "predicate_unknown_capture_time_logical_bytes"
+        },
+        "predicateUnknownCaptureTimeAllocatedBytes": {
+          "type": "int",
+          "wire_name": "predicate_unknown_capture_time_allocated_bytes"
+        },
+        "predicateCaptureTooYoungFiles": {
+          "type": "int",
+          "wire_name": "predicate_capture_too_young_files"
+        },
+        "predicateCaptureTooYoungLogicalBytes": {
+          "type": "int",
+          "wire_name": "predicate_capture_too_young_logical_bytes"
+        },
+        "predicateCaptureTooYoungAllocatedBytes": {
+          "type": "int",
+          "wire_name": "predicate_capture_too_young_allocated_bytes"
+        },
+        "predicateMtimeTooYoungFiles": {
+          "type": "int",
+          "wire_name": "predicate_mtime_too_young_files"
+        },
+        "predicateMtimeTooYoungLogicalBytes": {
+          "type": "int",
+          "wire_name": "predicate_mtime_too_young_logical_bytes"
+        },
+        "predicateMtimeTooYoungAllocatedBytes": {
+          "type": "int",
+          "wire_name": "predicate_mtime_too_young_allocated_bytes"
+        },
+        "predicatePassCapFiles": {
+          "type": "int",
+          "wire_name": "predicate_pass_cap_files"
+        },
+        "predicatePassCapLogicalBytes": {
+          "type": "int",
+          "wire_name": "predicate_pass_cap_logical_bytes"
+        },
+        "predicatePassCapAllocatedBytes": {
+          "type": "int",
+          "wire_name": "predicate_pass_cap_allocated_bytes"
+        },
+        "predicateFileChangedFiles": {
+          "type": "int",
+          "wire_name": "predicate_file_changed_files"
+        },
+        "predicateFileChangedLogicalBytes": {
+          "type": "int",
+          "wire_name": "predicate_file_changed_logical_bytes"
+        },
+        "predicateFileChangedAllocatedBytes": {
+          "type": "int",
+          "wire_name": "predicate_file_changed_allocated_bytes"
+        },
+        "predicateSidecarTypeFiles": {
+          "type": "int",
+          "wire_name": "predicate_sidecar_type_files"
+        },
+        "predicateSidecarTypeLogicalBytes": {
+          "type": "int",
+          "wire_name": "predicate_sidecar_type_logical_bytes"
+        },
+        "predicateSidecarTypeAllocatedBytes": {
+          "type": "int",
+          "wire_name": "predicate_sidecar_type_allocated_bytes"
+        },
+        "sourceLiveReceiptFiles": {
+          "type": "int",
+          "wire_name": "source_live_receipt_files"
+        },
+        "sourceLiveReceiptLogicalBytes": {
+          "type": "int",
+          "wire_name": "source_live_receipt_logical_bytes"
+        },
+        "sourceLiveReceiptAllocatedBytes": {
+          "type": "int",
+          "wire_name": "source_live_receipt_allocated_bytes"
+        },
+        "sourceLimitlessFiles": {
+          "type": "int",
+          "wire_name": "source_limitless_files"
+        },
+        "sourceLimitlessLogicalBytes": {
+          "type": "int",
+          "wire_name": "source_limitless_logical_bytes"
+        },
+        "sourceLimitlessAllocatedBytes": {
+          "type": "int",
+          "wire_name": "source_limitless_allocated_bytes"
+        },
+        "sourceMobileBatchFiles": {
+          "type": "int",
+          "wire_name": "source_mobile_batch_files"
+        },
+        "sourceMobileBatchLogicalBytes": {
+          "type": "int",
+          "wire_name": "source_mobile_batch_logical_bytes"
+        },
+        "sourceMobileBatchAllocatedBytes": {
+          "type": "int",
+          "wire_name": "source_mobile_batch_allocated_bytes"
+        },
+        "sourceNativeBatchFiles": {
+          "type": "int",
+          "wire_name": "source_native_batch_files"
+        },
+        "sourceNativeBatchLogicalBytes": {
+          "type": "int",
+          "wire_name": "source_native_batch_logical_bytes"
+        },
+        "sourceNativeBatchAllocatedBytes": {
+          "type": "int",
+          "wire_name": "source_native_batch_allocated_bytes"
+        },
+        "sourceFramedRecordingFiles": {
+          "type": "int",
+          "wire_name": "source_framed_recording_files"
+        },
+        "sourceFramedRecordingLogicalBytes": {
+          "type": "int",
+          "wire_name": "source_framed_recording_logical_bytes"
+        },
+        "sourceFramedRecordingAllocatedBytes": {
+          "type": "int",
+          "wire_name": "source_framed_recording_allocated_bytes"
+        },
+        "sourceOtherAudioFiles": {
+          "type": "int",
+          "wire_name": "source_other_audio_files"
+        },
+        "sourceOtherAudioLogicalBytes": {
+          "type": "int",
+          "wire_name": "source_other_audio_logical_bytes"
+        },
+        "sourceOtherAudioAllocatedBytes": {
+          "type": "int",
+          "wire_name": "source_other_audio_allocated_bytes"
+        },
+        "age07Files": {
+          "type": "int",
+          "wire_name": "age_0_7_files"
+        },
+        "age07LogicalBytes": {
+          "type": "int",
+          "wire_name": "age_0_7_logical_bytes"
+        },
+        "age07AllocatedBytes": {
+          "type": "int",
+          "wire_name": "age_0_7_allocated_bytes"
+        },
+        "age828Files": {
+          "type": "int",
+          "wire_name": "age_8_28_files"
+        },
+        "age828LogicalBytes": {
+          "type": "int",
+          "wire_name": "age_8_28_logical_bytes"
+        },
+        "age828AllocatedBytes": {
+          "type": "int",
+          "wire_name": "age_8_28_allocated_bytes"
+        },
+        "age2967Files": {
+          "type": "int",
+          "wire_name": "age_29_67_files"
+        },
+        "age2967LogicalBytes": {
+          "type": "int",
+          "wire_name": "age_29_67_logical_bytes"
+        },
+        "age2967AllocatedBytes": {
+          "type": "int",
+          "wire_name": "age_29_67_allocated_bytes"
+        },
+        "ageOver67Files": {
+          "type": "int",
+          "wire_name": "age_over_67_files"
+        },
+        "ageOver67LogicalBytes": {
+          "type": "int",
+          "wire_name": "age_over_67_logical_bytes"
+        },
+        "ageOver67AllocatedBytes": {
+          "type": "int",
+          "wire_name": "age_over_67_allocated_bytes"
+        },
+        "ageUnknownFiles": {
+          "type": "int",
+          "wire_name": "age_unknown_files"
+        },
+        "ageUnknownLogicalBytes": {
+          "type": "int",
+          "wire_name": "age_unknown_logical_bytes"
+        },
+        "ageUnknownAllocatedBytes": {
+          "type": "int",
+          "wire_name": "age_unknown_allocated_bytes"
+        },
+        "proofOutsideOrphanScopeFiles": {
+          "type": "int",
+          "wire_name": "proof_outside_orphan_scope_files"
+        },
+        "proofOutsideOrphanScopeLogicalBytes": {
+          "type": "int",
+          "wire_name": "proof_outside_orphan_scope_logical_bytes"
+        },
+        "proofOutsideOrphanScopeAllocatedBytes": {
+          "type": "int",
+          "wire_name": "proof_outside_orphan_scope_allocated_bytes"
+        },
+        "proofServerConfirmationUnknownFiles": {
+          "type": "int",
+          "wire_name": "proof_server_confirmation_unknown_files"
+        },
+        "proofServerConfirmationUnknownLogicalBytes": {
+          "type": "int",
+          "wire_name": "proof_server_confirmation_unknown_logical_bytes"
+        },
+        "proofServerConfirmationUnknownAllocatedBytes": {
+          "type": "int",
+          "wire_name": "proof_server_confirmation_unknown_allocated_bytes"
+        },
+        "gateReclaimOffFiles": {
+          "type": "int",
+          "wire_name": "gate_reclaim_off_files"
+        },
+        "gateReclaimOffLogicalBytes": {
+          "type": "int",
+          "wire_name": "gate_reclaim_off_logical_bytes"
+        },
+        "gateReclaimOffAllocatedBytes": {
+          "type": "int",
+          "wire_name": "gate_reclaim_off_allocated_bytes"
+        },
+        "gateJournalUnavailableFiles": {
+          "type": "int",
+          "wire_name": "gate_journal_unavailable_files"
+        },
+        "gateJournalUnavailableLogicalBytes": {
+          "type": "int",
+          "wire_name": "gate_journal_unavailable_logical_bytes"
+        },
+        "gateJournalUnavailableAllocatedBytes": {
+          "type": "int",
+          "wire_name": "gate_journal_unavailable_allocated_bytes"
+        },
+        "gateSourcesChangedFiles": {
+          "type": "int",
+          "wire_name": "gate_sources_changed_files"
+        },
+        "gateSourcesChangedLogicalBytes": {
+          "type": "int",
+          "wire_name": "gate_sources_changed_logical_bytes"
+        },
+        "gateSourcesChangedAllocatedBytes": {
+          "type": "int",
+          "wire_name": "gate_sources_changed_allocated_bytes"
+        },
+        "gateMemoryUnavailableFiles": {
+          "type": "int",
+          "wire_name": "gate_memory_unavailable_files"
+        },
+        "gateMemoryUnavailableLogicalBytes": {
+          "type": "int",
+          "wire_name": "gate_memory_unavailable_logical_bytes"
+        },
+        "gateMemoryUnavailableAllocatedBytes": {
+          "type": "int",
+          "wire_name": "gate_memory_unavailable_allocated_bytes"
+        },
+        "evidenceUnreadableMetadata": {
+          "type": "int",
+          "wire_name": "evidence_unreadable_metadata"
+        },
+        "priorUnreadableMetadata": {
+          "type": "int",
+          "wire_name": "prior_unreadable_metadata"
+        },
+        "evidenceChangedMetadata": {
+          "type": "int",
+          "wire_name": "evidence_changed_metadata"
+        },
+        "priorChangedMetadata": {
+          "type": "int",
+          "wire_name": "prior_changed_metadata"
+        },
+        "evidenceInvalidRows": {
+          "type": "int",
+          "wire_name": "evidence_invalid_rows"
+        },
+        "priorInvalidRows": {
+          "type": "int",
+          "wire_name": "prior_invalid_rows"
+        },
+        "evidenceMissingReferenceIdentity": {
+          "type": "int",
+          "wire_name": "evidence_missing_reference_identity"
+        },
+        "priorMissingReferenceIdentity": {
+          "type": "int",
+          "wire_name": "prior_missing_reference_identity"
+        },
+        "evidenceMissingFileReferences": {
+          "type": "int",
+          "wire_name": "evidence_missing_file_references"
+        },
+        "priorMissingFileReferences": {
+          "type": "int",
+          "wire_name": "prior_missing_file_references"
+        },
+        "evidenceStatErrors": {
+          "type": "int",
+          "wire_name": "evidence_stat_errors"
+        },
+        "priorStatErrors": {
+          "type": "int",
+          "wire_name": "prior_stat_errors"
+        },
+        "evidenceLinksSkipped": {
+          "type": "int",
+          "wire_name": "evidence_links_skipped"
+        },
+        "priorLinksSkipped": {
+          "type": "int",
+          "wire_name": "prior_links_skipped"
+        },
+        "evidenceUnreadableDirectories": {
+          "type": "int",
+          "wire_name": "evidence_unreadable_directories"
+        },
+        "priorUnreadableDirectories": {
+          "type": "int",
+          "wire_name": "prior_unreadable_directories"
+        },
+        "evidenceIncompletePreferences": {
+          "type": "int",
+          "wire_name": "evidence_incomplete_preferences"
+        },
+        "priorIncompletePreferences": {
+          "type": "int",
+          "wire_name": "prior_incomplete_preferences"
+        },
+        "snapshotGateOpen": {
+          "type": "bool",
+          "wire_name": "snapshot_gate_open"
+        },
+        "journalReadable": {
+          "type": "bool",
+          "wire_name": "journal_readable"
+        },
+        "sourcesStable": {
+          "type": "bool",
+          "wire_name": "sources_stable"
+        }
+      },
+      "consumers": [
+        "orphan-reclaim-dry-run"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "walIndexMix",
+      "wire_name": "WAL Index Mix",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "rows": {
+          "type": "int",
+          "wire_name": "rows"
+        },
+        "encodedBytes": {
+          "type": "int",
+          "wire_name": "encoded_bytes"
+        },
+        "invalidRows": {
+          "type": "int",
+          "wire_name": "invalid_rows"
+        },
+        "invalidBytes": {
+          "type": "int",
+          "wire_name": "invalid_bytes"
+        },
+        "notDiskRows": {
+          "type": "int",
+          "wire_name": "not_disk_rows"
+        },
+        "notDiskBytes": {
+          "type": "int",
+          "wire_name": "not_disk_bytes"
+        },
+        "playbackCopyRows": {
+          "type": "int",
+          "wire_name": "playback_copy_rows"
+        },
+        "playbackCopyBytes": {
+          "type": "int",
+          "wire_name": "playback_copy_bytes"
+        },
+        "emptyRingMarkerRows": {
+          "type": "int",
+          "wire_name": "empty_ring_marker_rows"
+        },
+        "emptyRingMarkerBytes": {
+          "type": "int",
+          "wire_name": "empty_ring_marker_bytes"
+        },
+        "protectedRows": {
+          "type": "int",
+          "wire_name": "protected_rows"
+        },
+        "protectedBytes": {
+          "type": "int",
+          "wire_name": "protected_bytes"
+        },
+        "pendingRows": {
+          "type": "int",
+          "wire_name": "pending_rows"
+        },
+        "pendingBytes": {
+          "type": "int",
+          "wire_name": "pending_bytes"
+        },
+        "syncedUnconfirmedRows": {
+          "type": "int",
+          "wire_name": "synced_unconfirmed_rows"
+        },
+        "syncedUnconfirmedBytes": {
+          "type": "int",
+          "wire_name": "synced_unconfirmed_bytes"
+        },
+        "syncedRecentRows": {
+          "type": "int",
+          "wire_name": "synced_recent_rows"
+        },
+        "syncedRecentBytes": {
+          "type": "int",
+          "wire_name": "synced_recent_bytes"
+        },
+        "syncedOldRows": {
+          "type": "int",
+          "wire_name": "synced_old_rows"
+        },
+        "syncedOldBytes": {
+          "type": "int",
+          "wire_name": "synced_old_bytes"
+        },
+        "duplicateGroups": {
+          "type": "int",
+          "wire_name": "duplicate_groups"
+        },
+        "duplicateExtraRows": {
+          "type": "int",
+          "wire_name": "duplicate_extra_rows"
+        },
+        "duplicateExtraBytes": {
+          "type": "int",
+          "wire_name": "duplicate_extra_bytes"
+        },
+        "duplicateFileMissingRows": {
+          "type": "int",
+          "wire_name": "duplicate_file_missing_rows"
+        },
+        "samePathVariantRows": {
+          "type": "int",
+          "wire_name": "same_path_variant_rows"
+        },
+        "censusComplete": {
+          "type": "bool",
+          "wire_name": "census_complete"
+        }
+      },
+      "consumers": [
+        "wal-index-mix"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "walCustodyAudit",
+      "wire_name": "WAL Custody Audit",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "agreeCovered": {
+          "type": "int",
+          "wire_name": "agree_covered"
+        },
+        "agreePending": {
+          "type": "int",
+          "wire_name": "agree_pending"
+        },
+        "disagree": {
+          "type": "int",
+          "wire_name": "disagree"
+        },
+        "unknown": {
+          "type": "int",
+          "wire_name": "unknown"
+        },
+        "released": {
+          "type": "int",
+          "wire_name": "released"
+        }
+      },
+      "consumers": [
+        "wal-custody-audit"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "appForegroundEnded",
+      "wire_name": "App Foreground Ended",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "foregroundSeconds": {
+          "type": "int",
+          "wire_name": "foreground_seconds"
+        },
+        "capturingSeconds": {
+          "type": "int",
+          "wire_name": "capturing_seconds"
+        }
+      },
+      "consumers": [
+        "app-foreground-time"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "batteryReadingHidden",
+      "wire_name": "Battery Reading Hidden",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "charging_low",
+            "first_pairing",
+            "long_charge",
+            "flat",
+            "unconfirmed"
+          ]
+        }
+      },
+      "consumers": [
+        "battery-reading-hidden"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "conversationAudioReady",
+      "wire_name": "Conversation Audio Ready",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "source": {
+          "type": "enum",
+          "wire_name": "source",
+          "values": [
+            "server_conversation",
+            "server_parts",
+            "local",
+            "server_after_local_failure"
+          ]
+        },
+        "localCoverage": {
+          "type": "enum",
+          "wire_name": "local_coverage",
+          "values": [
+            "not_checked",
+            "none",
+            "partial",
+            "full"
+          ]
+        },
+        "loadMs": {
+          "type": "int",
+          "wire_name": "load_ms"
+        },
+        "pollCount": {
+          "type": "int",
+          "wire_name": "poll_count"
+        },
+        "conversationAgeHours": {
+          "type": "int",
+          "wire_name": "conversation_age_hours"
+        }
+      },
+      "consumers": [
+        "conversation-playback-readiness"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "subscriptionCancelHelpTapped",
+      "wire_name": "Subscription Cancel Help Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "too_expensive",
+            "not_using_enough",
+            "missing_features",
+            "audio_quality",
+            "battery_drain",
+            "found_alternative",
+            "other",
+            "none",
+            "unknown"
+          ]
+        }
+      },
+      "consumers": [
+        "subscription-funnel"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "conversationManualEnd",
+      "wire_name": "Conversation Manual End",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "result": {
+          "type": "enum",
+          "wire_name": "result",
+          "values": [
+            "accepted",
+            "not_accepted"
+          ]
+        },
+        "responseMs": {
+          "type": "int",
+          "wire_name": "response_ms"
+        }
+      },
+      "consumers": [
+        "mobile-conversation-manual-end"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeRowClockStarted",
+      "wire_name": "home_row_clock_started",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "attempt",
+      "intent": "product_journey",
+      "properties": {
+        "journey": {
+          "type": "enum",
+          "wire_name": "journey",
+          "values": [
+            "search",
+            "chat_text",
+            "chat_voice",
+            "subscription_cancel",
+            "summary_feedback",
+            "recording_feedback",
+            "notification_open",
+            "integration_connect",
+            "integration_sync",
+            "onboarding",
+            "permission",
+            "task_mutation",
+            "conversation_load",
+            "capture"
+          ]
+        },
+        "surface": {
+          "type": "enum",
+          "wire_name": "start_app_state",
+          "values": [
+            "background",
+            "foreground_preview_on",
+            "foreground_preview_off"
+          ]
+        },
+        "holdArm": {
+          "type": "enum",
+          "wire_name": "hold_arm",
+          "values": [
+            "held",
+            "unheld"
+          ]
+        },
+        "clock": {
+          "type": "enum",
+          "wire_name": "clock",
+          "values": [
+            "first_visible",
+            "completed_visible"
+          ]
+        }
+      },
+      "consumers": [
+        "mobile-home-row-latency"
+      ],
+      "correlation": {
+        "type": "random_attempt_id",
+        "field": "correlation_id"
+      }
+    },
+    {
+      "id": "homeRowFirstVisible",
+      "wire_name": "home_row_first_visible",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "progress",
+      "intent": "product_journey",
+      "properties": {
+        "journey": {
+          "type": "enum",
+          "wire_name": "journey",
+          "values": [
+            "search",
+            "chat_text",
+            "chat_voice",
+            "subscription_cancel",
+            "summary_feedback",
+            "recording_feedback",
+            "notification_open",
+            "integration_connect",
+            "integration_sync",
+            "onboarding",
+            "permission",
+            "task_mutation",
+            "conversation_load",
+            "capture"
+          ]
+        },
+        "surface": {
+          "type": "enum",
+          "wire_name": "start_app_state",
+          "values": [
+            "background",
+            "foreground_preview_on",
+            "foreground_preview_off"
+          ]
+        },
+        "holdArm": {
+          "type": "enum",
+          "wire_name": "hold_arm",
+          "values": [
+            "held",
+            "unheld"
+          ]
+        },
+        "elapsedMs": {
+          "type": "int",
+          "wire_name": "elapsed_ms"
+        }
+      },
+      "consumers": [
+        "mobile-home-row-latency"
+      ],
+      "correlation": {
+        "type": "random_attempt_id",
+        "field": "correlation_id"
+      }
+    },
+    {
+      "id": "homeRowCompletedVisible",
+      "wire_name": "home_row_completed_visible",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "progress",
+      "intent": "product_journey",
+      "properties": {
+        "journey": {
+          "type": "enum",
+          "wire_name": "journey",
+          "values": [
+            "search",
+            "chat_text",
+            "chat_voice",
+            "subscription_cancel",
+            "summary_feedback",
+            "recording_feedback",
+            "notification_open",
+            "integration_connect",
+            "integration_sync",
+            "onboarding",
+            "permission",
+            "task_mutation",
+            "conversation_load",
+            "capture"
+          ]
+        },
+        "surface": {
+          "type": "enum",
+          "wire_name": "start_app_state",
+          "values": [
+            "background",
+            "foreground_preview_on",
+            "foreground_preview_off"
+          ]
+        },
+        "holdArm": {
+          "type": "enum",
+          "wire_name": "hold_arm",
+          "values": [
+            "held",
+            "unheld"
+          ]
+        },
+        "elapsedMs": {
+          "type": "int",
+          "wire_name": "elapsed_ms"
+        }
+      },
+      "consumers": [
+        "mobile-home-row-latency"
+      ],
+      "correlation": {
+        "type": "random_attempt_id",
+        "field": "correlation_id"
+      }
+    },
+    {
+      "id": "pendantStopQuestionShown",
+      "wire_name": "Pendant Stop Question Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "pendant-stop-question"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pendantStopQuestionAnswered",
+      "wire_name": "Pendant Stop Question Answered",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "uncomfortable_to_wear",
+            "forgot_or_no_habit",
+            "charging_is_a_hassle",
+            "not_useful_enough",
+            "device_problem",
+            "other",
+            "note_only"
+          ]
+        },
+        "daysWithoutConnection": {
+          "type": "int",
+          "wire_name": "days_without_connection"
+        },
+        "noteProvided": {
+          "type": "bool",
+          "wire_name": "note_provided"
+        },
+        "plan": {
+          "type": "enum",
+          "wire_name": "plan",
+          "values": [
+            "paid",
+            "free",
+            "unknown"
+          ]
+        }
+      },
+      "consumers": [
+        "pendant-stop-question"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pendantStopQuestionDismissed",
+      "wire_name": "Pendant Stop Question Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "pendant-stop-question"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "captureStallEpisode",
+      "wire_name": "Capture Stall Episode",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "transition": {
+          "type": "enum",
+          "wire_name": "transition",
+          "values": [
+            "entered",
+            "cleared"
+          ]
+        },
+        "condition": {
+          "type": "enum",
+          "wire_name": "condition",
+          "values": [
+            "phone_queue",
+            "device_audio"
+          ]
+        },
+        "pendingSecondsBucket": {
+          "type": "enum",
+          "wire_name": "pending_seconds_bucket",
+          "values": [
+            "to_15_min",
+            "to_30_min",
+            "to_60_min",
+            "to_120_min",
+            "to_240_min",
+            "to_480_min",
+            "over_480_min"
+          ]
+        },
+        "stalledHours": {
+          "type": "int",
+          "wire_name": "stalled_hours"
+        },
+        "networkUp": {
+          "type": "bool",
+          "wire_name": "network_up"
+        },
+        "deviceConnected": {
+          "type": "bool",
+          "wire_name": "device_connected"
+        }
+      },
+      "consumers": [
+        "capture-stall-prevalence"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "agentConnectOptionTapped",
+      "wire_name": "Agent Connect Option Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "surface": {
+          "type": "enum",
+          "wire_name": "surface",
+          "values": [
+            "settings",
+            "home_card",
+            "onboarding"
+          ]
+        },
+        "option": {
+          "type": "enum",
+          "wire_name": "option",
+          "values": [
+            "chatgpt",
+            "claude",
+            "dot",
+            "duet",
+            "muse",
+            "grok_bot",
+            "instinct",
+            "hermes",
+            "openclaw",
+            "custom",
+            "add_agent"
+          ]
+        }
+      },
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "agentKeyCreated",
+      "wire_name": "Agent Key Created",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "agent": {
+          "type": "enum",
+          "wire_name": "agent",
+          "values": [
+            "grok_bot",
+            "instinct",
+            "hermes",
+            "openclaw",
+            "custom"
+          ]
+        },
+        "method": {
+          "type": "enum",
+          "wire_name": "method",
+          "values": [
+            "prompt",
+            "key"
+          ]
+        }
+      },
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onboardingAiToolsAnswered",
+      "wire_name": "Onboarding AI Tools Answered",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "chatgpt": {
+          "type": "bool",
+          "wire_name": "chatgpt"
+        },
+        "claude": {
+          "type": "bool",
+          "wire_name": "claude"
+        },
+        "codingAgents": {
+          "type": "bool",
+          "wire_name": "coding_agents"
+        },
+        "personalAgents": {
+          "type": "bool",
+          "wire_name": "personal_agents"
+        },
+        "other": {
+          "type": "bool",
+          "wire_name": "other"
+        },
+        "none": {
+          "type": "bool",
+          "wire_name": "none"
+        }
+      },
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeAgentCardShown",
+      "wire_name": "Home Agent Card Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeAgentCardTapped",
+      "wire_name": "Home Agent Card Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeAgentCardDismissed",
+      "wire_name": "Home Agent Card Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "agent-connect"
       ],
       "correlation": null
     }

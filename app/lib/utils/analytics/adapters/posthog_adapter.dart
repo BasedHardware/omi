@@ -27,12 +27,34 @@ class PostHogAnalyticsAdapter
     this.captureLifecycleEvents = false,
     this.debug = false,
     this.omiFlags,
+    this.exposedFlags = const {},
   });
 
   /// Omi is the only flag authority. A failed refresh keeps this account's last
   /// answer; a missing key is unknown and each caller applies its own default.
   final Future<Map<String, OmiFlag>?> Function()? omiFlags;
   Map<String, OmiFlag> _omi = const {};
+
+  /// Flag keys whose answer rides on every event as `$feature/<key>`, the property PostHog attaches
+  /// for its own flags. Omi's store answers these flags, so PostHog never learns who has one on;
+  /// with it a product metric can be compared between the accounts a rollout admits and the rest.
+  /// A super property adds no event, so it costs nothing at ingestion. Only listed keys are stamped.
+  final Set<String> exposedFlags;
+
+  void _stampExposure(Map<String, OmiFlag> flags) {
+    if (!_initialized) return;
+    for (final key in exposedFlags) {
+      final flag = flags[key];
+      final property = '\$feature/$key';
+      if (flag == null) {
+        // Also clears an answer the SDK kept from an earlier launch or account.
+        _background(() => Posthog().unregister(property));
+      } else {
+        final Object value = flag.enabled ? (flag.variant ?? true) : false;
+        _background(() => Posthog().register(property, value));
+      }
+    }
+  }
 
   /// Bumped on every identity change; a reload commits its answer only if the generation it started
   /// in is still current, so a slow response for account A cannot land after B took over.
@@ -44,6 +66,8 @@ class PostHogAnalyticsAdapter
     _flagIdentity = identity;
     _identityGeneration++;
     _omi = const {};
+    // The next account's answers are not known yet: its events must not carry this account's.
+    _stampExposure(const {});
   }
 
   // Pinned by posthog_adapter_flags_test against pubspec.lock on dependency upgrades.
@@ -215,6 +239,7 @@ class PostHogAnalyticsAdapter
       final flags = await fetch();
       if (flags == null || generation != _identityGeneration) return false;
       _omi = Map.unmodifiable(flags);
+      _stampExposure(_omi);
       return true;
     } catch (_) {
       return false;

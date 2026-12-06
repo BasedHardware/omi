@@ -60,6 +60,7 @@ void main() {
       },
     );
     expect(shown, isFalse, reason: 'control means the opener shows the PlansSheet');
+    expect(find.byKey(const Key('trial_paywall_proof')), findsNothing, reason: 'the quotes are the trial page only');
     expect(exposures, ['paywall-variant=control']);
   });
 
@@ -116,6 +117,7 @@ void main() {
     );
     expect(shown, isFalse, reason: 'no trial page for a reader the backend will not give a trial');
     expect(find.byType(TrialPaywallPage), findsNothing);
+    expect(find.byKey(const Key('trial_paywall_proof')), findsNothing);
     expect(exposures, ['paywall-variant=trial']);
   });
 

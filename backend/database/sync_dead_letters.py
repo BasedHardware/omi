@@ -1,3 +1,8 @@
+# LIFECYCLE: one-time
+# DELETE-AFTER: https://github.com/BasedHardware/omi/issues/25578
+# RETIRING: legacy sync is dark in production (rollout_cohorts/_ramp legacy_sync=dark);
+# the batch pipeline serves every sync upload. Do not add behaviour or route work here.
+# Deletion is tracked in SCA-2965; tests/unit/test_sync_legacy_import_ratchet.py freezes it.
 """Durable dead-letter ledger for terminal backfill sync failures.
 
 One document per job in ``sync_dead_letters/{job_id}`` carrying only bounded
@@ -7,13 +12,8 @@ operational fields — uid, job_id, an optional assigned conversation_id,
 ``dead_lettered_at`` once confirmed. No raw error strings, file paths,
 transcript, or audio bytes may ever land here.
 
-The Redis sync job is the client-visible truth and keeps its existing
-``failed``/``partial_failure`` contract; this ledger is the durable diagnosis
-that survives the 24h Redis TTL. A terminal publisher must write the pending
-record *before* the Redis terminal transition and confirm it afterwards, so a
-crash anywhere in the sequence leaves at most a pending doc — durable enough
-for the terminal-delivery path to confirm before ACK/cleanup, and never a
-double client-visible status.
+Write pending before publishing the client-visible Redis failure and confirm afterwards.
+Delivery confirms pending rows before ACK/cleanup, preserving diagnosis beyond Redis's 24h TTL.
 """
 
 from __future__ import annotations
@@ -26,6 +26,8 @@ from typing import Any, Optional
 from google.cloud import firestore
 
 from database._client import get_firestore_client
+from utils.observability.queue_flow import record_queue_rows
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from utils.sync import stage as sync_stage
 
 DEAD_LETTERS_COLLECTION = 'sync_dead_letters'
@@ -64,6 +66,7 @@ def _doc_ref(client: Any, job_id: str) -> Any:
 
 
 def _emit_confirmed(doc: dict[str, Any]) -> None:
+    record_queue_rows(DEAD_LETTERS_COLLECTION, 'done', accepted_at=doc.get('created_at'), disposition='dead_letter')
     sys.stdout.write(
         json.dumps(
             {
@@ -115,10 +118,12 @@ def record_dead_letter_pending(
         }
         if conversation_id or existing.get('conversation_id'):
             record['conversation_id'] = conversation_id or existing.get('conversation_id')
+        if not existing:
+            stage_queue_rows(transaction, DEAD_LETTERS_COLLECTION, 'in')
         transaction.set(doc_ref, record, merge=True)
         return record
 
-    return firestore.transactional(_txn)(client.transaction())
+    return track_queue_transaction(firestore.transactional)(_txn)(client.transaction())
 
 
 def get_dead_letter(job_id: str, *, firestore_client: Any = None) -> Optional[dict[str, Any]]:

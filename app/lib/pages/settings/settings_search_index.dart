@@ -168,12 +168,6 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
     _groups,
   ),
   SettingsSearchEntry(
-    'transcribeLaterTitle',
-    (l) => l.transcribeLaterTitle,
-    SettingsDestination.recordingGroup,
-    _groups,
-  ),
-  SettingsSearchEntry(
     'backgroundModeTitle',
     (l) => l.backgroundModeTitle,
     SettingsDestination.recordingGroup,

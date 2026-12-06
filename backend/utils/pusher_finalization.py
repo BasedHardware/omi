@@ -8,9 +8,11 @@ from typing import Any, Dict, Literal, Optional
 from fastapi.websockets import WebSocket
 
 from database import conversation_finalization_jobs as finalization_jobs_db
+from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
 from services.conversation_finalization import final_attempt_failed
 from utils.byok import set_validated_byok_keys
 from utils.cloud_tasks import get_listen_finalization_tasks_max_attempts
+from utils.llm.finalization_notes_operation import finalization_notes_operation
 from utils.llm.gateway_error_contract import byok_failure_class_of
 from utils.metrics import LISTEN_FINALIZATION_RETRIES_TOTAL
 from config.conversation_processing_retry import (
@@ -214,7 +216,8 @@ async def process_conversation_task(
                     'error': f'job_{claim_status}',
                     # A dead-lettered job is never actionable again; telling the
                     # live session it is terminal stops it from re-requesting.
-                    'terminal': claim_status in finalization_jobs_db.TERMINAL_JOB_STATUSES,
+                    'terminal': claim_status == FINALIZATION_OWNER_REFUSAL
+                    or claim_status in finalization_jobs_db.TERMINAL_JOB_STATUSES,
                 }
             )
             return
@@ -227,15 +230,16 @@ async def process_conversation_task(
             await send_result({'conversation_id': conversation_id, 'error': 'processing_failed'})
             return
 
-        disposition = await finalize_persisted_conversation(
-            uid,
-            conversation_id,
-            language,
-            finalization_job_id=job_id,
-            dispatch_generation=generation,
-            lease_epoch=lease_epoch,
-            final_attempt=_finalization_attempt_decision(attempt_count, reason='finalization_preflight').terminal,
-        )
+        with finalization_notes_operation(job_id, claim.get('notes_gateway_protocol'), claim.get('created_at')):
+            disposition = await finalize_persisted_conversation(
+                uid,
+                conversation_id,
+                language,
+                finalization_job_id=job_id,
+                dispatch_generation=generation,
+                lease_epoch=lease_epoch,
+                final_attempt=_finalization_attempt_decision(attempt_count, reason='finalization_preflight').terminal,
+            )
 
         if disposition == ConversationFinalizationDisposition.deferred:
             await send_result({'conversation_id': conversation_id, 'error': 'job_queued', 'terminal': False})

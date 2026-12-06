@@ -30,7 +30,7 @@ from utils.observability.reasons import VendorAttemptOutcome, VendorHealthReason
 
 OWNER = 'synthetic-owner'
 JA = SttRoute('provider', 'unsupported_language', 'modulate', 'ja')
-SPEECH = (b'\0\0' * 16000 * 5, 5.0, [{'start': 0.5, 'end': 1.0}])
+SPEECH = (b'\0\0' * 16000 * 5, 5.0, [{'start': 0.5, 'end': 3.0}])
 SILENCE = (b'\0\0' * 16000 * 5, 5.0, [])
 BOTH = lambda language: ('modulate', 'soniox')  # noqa: E731  # a configured table listing Soniox
 
@@ -244,7 +244,7 @@ def test_terminal_failed_held_carries_its_measured_vad_speech_for_t2(store):
     assert 'measured_held_vad_speech_seconds' not in job(store)  # failed over: not terminal yet
     stage(store, artifacts, vendors, now=201.0).run('p1')
     assert job(store)['recovery_state'] == 'failed_held'
-    assert job(store)['measured_held_vad_speech_seconds'] == 0.5  # SPEECH spans 0.5-1.0 s
+    assert job(store)['measured_held_vad_speech_seconds'] == 2.5  # SPEECH spans 0.5-1.0 s
 
 
 def test_an_unmeasured_failure_never_invents_vad_speech(store):
@@ -277,7 +277,7 @@ def test_guarded_validated_empty_exhaustion_and_kill_switch(store, monkeypatch, 
         stage(store, artifacts, vendors, routes=lambda _: ('modulate',)).run('p1')
     assert job(store)['state'] == 'quarantined'
     assert job(store)['recovery_state'] == ('held' if enabled else 'failed_held')
-    assert job(store)['measured_held_vad_speech_seconds'] == 0.5
+    assert job(store)['measured_held_vad_speech_seconds'] == 2.5
     assert job(store)['attempt'] == 0
     assert vendors.calls == ['modulate']
 
@@ -401,6 +401,7 @@ def test_a_credit_refusal_moves_to_the_other_vendor_without_charging_the_first(s
     stage(store, artifacts, vendors).run('p1')
     stage(store, artifacts, vendors, now=201.0).run('p1')
     assert attempts(store) == [('modulate', 'credit_refusal', 0.0), ('soniox', 'ok', 5.0)]
+    assert [attempt['eligible_at'] for attempt in job(store)['provider_attempts']] == [100.0, 100.0]
 
 
 # --- vendor_held ----------------------------------------------------------------------------------
@@ -419,6 +420,7 @@ def test_no_healthy_vendor_parks_the_unit_with_custody_and_owner_order(store):
     hold = VendorHold.from_dict(row[HOLD_FIELD])
     assert hold.reason.value == 'no_healthy_vendor' and hold.waiting_for == ('modulate', 'soniox')
     assert (hold.held_at, hold.redrive_at, hold.redrives) == (200.0, 500.0, 0)
+    assert 'provider_eligible_at' not in row
     assert vendors.calls == [] and 'provider_attempts' not in row and artifacts.deleted == []
     # Guards exclude a live hold (T3, age proxy, 2h backstop) like an allowance hold.
     assert is_vendor_policy_hold(row, 400.0, redrive_seconds=300.0, stale_grace_seconds=900.0)
@@ -444,7 +446,11 @@ def test_recovery_redrives_early_and_returns_to_the_admitted_vendor(store):
     stage(store, artifacts, vendors, health=all_down()).run('p1')
     done = stage(store, artifacts, vendors, now=300.0, health=Health()).run('p1')
     assert done.reason == 'processed' and vendors.calls == ['modulate']
-    assert job(store)['state'] == 'result_ready'
+    row = job(store)
+    assert row['state'] == 'result_ready'
+    assert row['provider_intent']['eligible_at'] == 300.0
+    assert row['provider_intent']['eligibility_source'] == 'vendor_held_redrive'
+    assert row['provider_attempts'][0]['started_at'] == row['provider_attempts'][0]['eligible_at'] == 300.0
 
 
 def test_redrive_kill_switch_parks_without_redrive_and_the_hold_goes_stale(store, monkeypatch):
@@ -482,7 +488,7 @@ class MeteredHealth(Health):
             return False, VendorHealthReason.DAILY_CAP_REACHED
         return True, VendorHealthReason.HEALTHY
 
-    def record_attempt(self, service, outcome, *, latency_seconds=None):
+    def record_attempt(self, service, outcome, *, latency_seconds=None, audio_seconds=None):
         self.recorded.append((service, outcome, latency_seconds is not None))
 
 

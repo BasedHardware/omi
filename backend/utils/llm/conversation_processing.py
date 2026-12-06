@@ -1,13 +1,17 @@
+from utils.conversations.v3 import models as v3_models
 from dataclasses import replace
 from types import SimpleNamespace
 import asyncio
 import json
 import logging
+import math
 import os
 from datetime import datetime, timezone
 from importlib import import_module
 from zoneinfo import ZoneInfo
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, TYPE_CHECKING, cast
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, cast
+
+from google.api_core.exceptions import DeadlineExceeded
 
 try:
     from langchain_core.exceptions import OutputParserException
@@ -38,9 +42,7 @@ from .discard_parser import DiscardConversation, LenientDiscardParser
 from .gateway_error_contract import is_byok_rate_limit_gateway_error
 from utils.byok import has_byok_keys
 from utils.conversations.meeting_participants import MeetingRoster
-
-if TYPE_CHECKING:
-    from utils.conversations.episode_evidence import EvidenceItem
+from utils.conversations.reprocess_contract import EmptyAppResult
 
 from utils.llm.conversation_notes_prompts import (
     ACTION_ITEM_EXTRACTION_RULES,
@@ -72,16 +74,28 @@ from config.refactor_modes import serving_for
 from config.open_loops import open_loops_enabled
 from utils.llm.notes_packet import PACKET_RULES, select_notes_packet, _local_started_at_iso
 from utils.llm.notes_output_contract import finish_notes_contract, OUTPUT_RULES
+from utils.other.request_deadline import (
+    RequestDeadlineExceeded,
+    capped_deadline_seconds,
+    request_deadline_absolute,
+    request_deadline_exceeded,
+)
 from utils.llm.notes_identity import notes_identity, screen_speaker_bindings
 from utils.llm.notes_output import NotesOutput, OpenLoopNotesOutput
-from utils.llm.notes_observability import current_run, observe_notes
+from utils.llm.notes_observability import current_run, mark_notes_stage, notes_observation, observe_notes_output
+from utils.conversations.processing_steps import AsyncStep, Steps, run_inline
 from utils.llm.notes_effort import bind_notes_effort
 
 try:
-    from utils.llm.notes_agent_serving import agentic_notes_payload as _serve_agentic_notes
+    from utils.llm.notes_agent_serving import (
+        agentic_notes_payload as _serve_agentic_notes,
+        agentic_notes_steps as _serve_agentic_notes_steps,
+    )
 except ImportError:  # pragma: no cover - file-loading harnesses exec this module with stubbed packages
     _serve_agentic_notes = None
+    _serve_agentic_notes_steps = None
 from utils.llm.shaped_agent import Budget, Mount, Turn, route_for_uid, run_loop
+from utils.llm.finalization_notes_operation import notes_operation_active, recovered_notes_content
 from utils.llm.shaped_notes_transport import isolated_notes_model
 from utils.llm.model_config import FOREGROUND_REQUEST_TIMEOUT_SECONDS
 from utils.llm.prompt_cache import (
@@ -318,6 +332,11 @@ CONVERSATION_STRUCTURE_TIMEOUT_SECONDS = FOREGROUND_REQUEST_TIMEOUT_SECONDS
 # deadline cancelled the viable retry in its final stretch, so the mount sizes
 # at two attempts plus one inter-attempt delay bound (3x).
 NOTES_LOOP_DEADLINE_SECONDS = 3 * CONVERSATION_STRUCTURE_TIMEOUT_SECONDS
+# One route caps this per request: the synchronous from-segments ingest sets a
+# request deadline (utils.other.request_deadline) so a failing notes step answers
+# a retryable 503 inside the client's own 30 s pool deadline instead of holding
+# the request for the full recovery budget. Every other caller keeps the constant
+# above unchanged; the cap is a request-scoped ceiling, not a smaller default.
 # Screen-OCR rows already parsed from the context are a follow-up; this gate counts frames only.
 # The gate counts approved frames available (`screen_frame_count` from the wiring),
 # never the attached-image budget: MAX_NOTES_FRAME_IMAGES caps attached images at
@@ -431,8 +450,22 @@ person. Attribute speech only from the original speaker map or direct evidence.
 Do not infer attendance, absence, or a no-show from either listing.
 """ + '\n\n' + ACTION_ITEM_EXTRACTION_RULES,
         schema=StructuredExtraction,
-        budget=Budget(turns=1, tool_calls=0, deadline_seconds=NOTES_LOOP_DEADLINE_SECONDS),
+        budget=Budget(turns=1, tool_calls=0, deadline_seconds=capped_deadline_seconds(NOTES_LOOP_DEADLINE_SECONDS)),
     )
+
+
+def _bounded_notes_mount(mount: Mount) -> Mount:
+    """Re-derive the notes budget from the one absolute request deadline.
+
+    ``notes_mount()`` snapshots the remaining budget when it is built. The
+    agentic attempt may run for most of it before falling back, so the one-shot
+    path must recompute from the same absolute deadline instead of reusing the
+    snapshot — otherwise the two paths can each spend the full budget.
+    """
+    deadline = capped_deadline_seconds(mount.budget.deadline_seconds)
+    if deadline == mount.budget.deadline_seconds:
+        return mount
+    return replace(mount, budget=replace(mount.budget, deadline_seconds=deadline))
 
 
 def _notes_output_schema(uid: Optional[str], *, agent: bool = False) -> type[Any]:
@@ -463,30 +496,37 @@ def get_conversation_notes(
     return _get_shaped_conversation_notes(prefix, uid=uid, open_loop_out=open_loop_out, **kwargs)
 
 
-@observe_notes
-def _get_shaped_conversation_notes(
-    prefix: ConversationPromptPrefix,
-    *,
-    uid: Optional[str] = None,
-    open_loop_out: Optional[dict[str, Any]] = None,
-    **kwargs: Any,
-) -> Structured:
-    frames = kwargs.get('screen_frames') or ()
-    # Never reuse the old prefix metadata: it may already have bound a roster.
-    context = prefix.shaped_context or ('FULL TRANSCRIPT\n' + prefix.context.split('FULL TRANSCRIPT\n', 1)[-1])
-    words = _word_count(context)
-    rich_mode = kwargs.get('rich_context_enabled', False)
-    # Approved-frame volume, not attached images: reads can fail or hit the budget
-    # cap, and the escalation gate must still see the screen-heavy meeting.
-    screen_count = max(kwargs.get('screen_frame_count') or 0, len(frames))
-    escalated, escalation_reason = _shaped_notes_tier(words, screen_count)
-    _record_shaped_notes_tier(escalated, escalation_reason, words, screen_count)
-    if not prefix.has_usable_content and not frames:
-        return Structured()
-    mount = notes_mount()
-    from utils.llm.action_item_v2 import instructions_for
+def _get_shaped_conversation_notes(prefix: ConversationPromptPrefix, **kwargs: Any) -> Structured:
+    return run_inline(_observed_notes_steps(prefix, **kwargs))
 
-    mount = replace(mount, instructions=instructions_for(uid, mount.instructions))
+
+def conversation_notes_steps(prefix: ConversationPromptPrefix, *, uid: Optional[str] = None, **kwargs: Any):
+    if route_for_uid(uid) != 'new':
+        raise RuntimeError('Shaped notes disabled; restore the previous image for legacy serving')
+    return (yield from _observed_notes_steps(prefix, uid=uid, async_agent=True, **kwargs))
+
+
+def _observed_notes_steps(prefix: ConversationPromptPrefix, **kwargs: Any) -> Steps[Structured]:
+    with notes_observation() as run:
+        try:
+            result = yield from _shaped_conversation_notes_steps(prefix, **kwargs)
+        except DeadlineExceeded as error:
+            if request_deadline_absolute() is None:
+                raise
+            # The notes chain can raise a dependency RPC's deadline. Keep the
+            # synchronous HTTP retry policy scoped to from-segments.
+            raise TimeoutError('notes dependency timed out') from error
+        except TimeoutError as error:
+            if not isinstance(error, RequestDeadlineExceeded) and request_deadline_exceeded():
+                raise RequestDeadlineExceeded('notes exhausted its processing budget') from error
+            raise
+        observe_notes_output(run, result)
+        return result
+
+
+def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwargs):
+    """Assemble the serving packet before selecting agentic or one-shot transport."""
+    mount = notes_mount()
     if kwargs.get('task_intelligence_capture'):
         mount = replace(mount, instructions=reminder_policy.instructions(mount.instructions))
     if open_loops_enabled():
@@ -516,25 +556,110 @@ def _get_shaped_conversation_notes(
         }
     ]
     legacy_packet = json.loads(evidence[0]['content'])
+    # Length varies with this transcript; append after the cacheable task instructions.
+    from utils.llm.conversation_notes_prompts import conversation_note_density
+    from utils.llm.notes_lengths import length_guide, scaled_length_range
+
+    if scaled_length_range(words):
+        legacy_packet.update(density=conversation_note_density(words, rich_mode), LENGTH=length_guide(words))
+        evidence[0]['content'] = json.dumps(legacy_packet, ensure_ascii=False)
+
     packet = select_notes_packet(
         legacy_packet, prefix=prefix, uid=uid, capture_evidence=context, words=words, inputs=kwargs
     )
     kwargs['notes_identity'] = notes_identity(prefix, kwargs, packet)
+    packet_v2 = False
     if serving_for('NOTES_PACKET_V2_MODE', uid):
+        packet_v2 = True
         evidence[0]['content'] = json.dumps(packet, ensure_ascii=False, default=str)
         mount = replace(mount, instructions=mount.instructions + '\n\n' + PACKET_RULES + '\n\n' + OUTPUT_RULES)
     if frames:
         evidence.append(screen_frames_message(frames))
+    return mount, evidence, packet if packet_v2 else legacy_packet, packet_v2
+
+
+def _one_shot_notes_mount(uid, mount, evidence, packet, packet_v2, rich_mode, kwargs):
+    """Finalize the same serving instructions and parser for one provider turn."""
+    packet['screen_speaker_bindings'] = screen_speaker_bindings(kwargs['notes_identity'])
+    evidence[0]['content'] = json.dumps(packet, ensure_ascii=False, default=str)
+    extraction_parser = PydanticOutputParser(pydantic_object=_notes_output_schema(uid))
+    format_instructions = extraction_parser.get_format_instructions()
+    static_instructions = mount.instructions + '\n\n' + format_instructions
+    if not rich_mode and not packet_v2:
+        static_instructions = general_title_static_instructions(mount.instructions, format_instructions)
+    mount = Mount(
+        instructions=static_instructions,
+        budget=mount.budget,
+    )
+    return mount, extraction_parser
+
+
+def one_shot_notes_plan(prefix: ConversationPromptPrefix, uid: str, **inputs: Any) -> dict[str, Any] | None:
+    """Render the serving text-only notes turn without constructing a provider client."""
+    from utils.llm.notes_agent_policy import plan_notes_agent
+
+    if route_for_uid(uid) != 'new' or not prefix.has_usable_content:
+        return None
+    context = prefix.shaped_context or ('FULL TRANSCRIPT\n' + prefix.context.split('FULL TRANSCRIPT\n', 1)[-1])
+    words = _word_count(context)
+    escalated, _ = _shaped_notes_tier(words, 0)
+    if escalated or plan_notes_agent(uid=uid, conversation_id=prefix.conversation_id, words=words).run:
+        return None
+    mount, evidence, packet, packet_v2 = _shaped_notes_evidence(prefix, uid, context, words, False, (), inputs)
+    mount, _ = _one_shot_notes_mount(uid, mount, evidence, packet, packet_v2, False, inputs)
+    return {
+        'messages': [
+            {'role': 'system', 'text': mount.prefix()},
+            {'role': 'user', 'text': evidence[0]['content']},
+        ],
+        'rich_sections': packet_v2,
+    }
+
+
+def _shaped_conversation_notes_steps(
+    prefix: ConversationPromptPrefix,
+    *,
+    uid: Optional[str] = None,
+    open_loop_out: Optional[dict[str, Any]] = None,
+    async_agent: bool = False,
+    **kwargs: Any,
+) -> Steps[Structured]:
+    frames = kwargs.get('screen_frames') or ()
+    # Never reuse the old prefix metadata: it may already have bound a roster.
+    context = prefix.shaped_context or ('FULL TRANSCRIPT\n' + prefix.context.split('FULL TRANSCRIPT\n', 1)[-1])
+    words = _word_count(context)
+    rich_mode = kwargs.get('rich_context_enabled', False)
+    # Approved-frame volume, not attached images: reads can fail or hit the budget
+    # cap, and the escalation gate must still see the screen-heavy meeting.
+    screen_count = max(kwargs.get('screen_frame_count') or 0, len(frames))
+    escalated, escalation_reason = _shaped_notes_tier(words, screen_count)
+    _record_shaped_notes_tier(escalated, escalation_reason, words, screen_count)
+    if not prefix.has_usable_content and not frames:
+        return Structured()
+    mount, evidence, packet, packet_v2 = _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwargs)
     # The notes lane can be Anthropic (main default); it rejects both
     # response_format and prompt_cache_breakpoint. The shaped notes mount never
     # carries a cache breakpoint; parser-based extraction needs no provider
     # cache hint to work on any lane.
-    model = get_llm('conv_structure', request_timeout=CONVERSATION_STRUCTURE_TIMEOUT_SECONDS)
+    model = (
+        v3_models.notes_client()
+        if v3_models.active()
+        else get_llm('conv_structure', request_timeout=CONVERSATION_STRUCTURE_TIMEOUT_SECONDS)
+    )
     # Long or meeting-like conversations get the agentic writer; it returns None
     # (one-shot below, unchanged) when ineligible, disabled, or on any failure.
-    agent_payload = agentic_notes_payload(
-        uid=uid, prefix=prefix, model=model, capture_evidence=context, words=words, frames=frames, kwargs=kwargs
-    )
+    agent_payload = None
+    managed_one_shot = notes_operation_active() and not v3_models.active()
+    # A pinned job keeps its one-shot lane even if the agent is re-enabled.
+    if not v3_models.active() and not managed_one_shot:
+        agent_inputs = dict(
+            uid=uid, prefix=prefix, model=model, capture_evidence=context, words=words, frames=frames, kwargs=kwargs
+        )
+        mark_notes_stage('agentic_notes')
+        if async_agent and _serve_agentic_notes_steps is not None:
+            agent_payload = yield from _serve_agentic_notes_steps(**agent_inputs)
+        elif not async_agent:
+            agent_payload = agentic_notes_payload(**agent_inputs)
     if agent_payload is not None:
         validated_agent_output = _notes_output_schema(uid, agent=True).model_validate(agent_payload)
         # The agent's submit tool does not request open-loop fields yet: leave the
@@ -550,37 +675,50 @@ def _get_shaped_conversation_notes(
         )
     # An agent may discover screen evidence before falling back. Use the final
     # identity authority for both the prompt and output repair.
-    one_shot_packet = packet if serving_for('NOTES_PACKET_V2_MODE', uid) else legacy_packet
-    one_shot_packet['screen_speaker_bindings'] = screen_speaker_bindings(kwargs['notes_identity'])
-    evidence[0]['content'] = json.dumps(one_shot_packet, ensure_ascii=False, default=str)
-    extraction_parser = PydanticOutputParser(pydantic_object=_notes_output_schema(uid))
-    format_instructions = extraction_parser.get_format_instructions()
-    static_instructions = mount.instructions + '\n\n' + format_instructions
-    if not rich_mode and not serving_for('NOTES_PACKET_V2_MODE', uid):
-        static_instructions = general_title_static_instructions(mount.instructions, format_instructions)
-    mount = Mount(
-        instructions=static_instructions,
-        budget=mount.budget,
-    )
+    if request_deadline_exceeded():
+        # The agentic attempt spent the request budget. Starting the one-shot
+        # fallback now would hold the request past the client's own deadline, so
+        # answer the retryable 503 instead of buying a second stalled call.
+        raise RequestDeadlineExceeded('notes fallback started after the request budget was spent')
+    mark_notes_stage('one_shot_notes')
+    mount, extraction_parser = _one_shot_notes_mount(uid, mount, evidence, packet, packet_v2, rich_mode, kwargs)
 
     async def invoke():
-        async with isolated_notes_model(model) as isolated_model:
+        recovered = recovered_notes_content()
+        if recovered is not None:
+            return Turn(value=_parse_notes_model_output(extraction_parser, recovered))
+        if managed_one_shot:
+            manager = isolated_notes_model(model, finalization_notes=True)
+        else:
+            manager = isolated_notes_model(model)
+        async with manager as isolated_model:
             # Isolate first so the cloner sees the notes model; unsupported models keep their options.
-            if escalated:
+            if v3_models.active():
+                call_model = bind_notes_effort(isolated_model, 'low')
+            elif escalated:
                 call_model = bind_notes_effort(isolated_model, 'xhigh')
             else:
                 call_model = isolated_model
 
             async def model_turn(shape: Mount, messages: list[Any]) -> Turn:
-                response = await call_model.ainvoke(messages)
+                async with v3_models.summary_model_attempt():
+                    response = await call_model.ainvoke(messages)
                 content = getattr(response, 'content', response)
                 if isinstance(content, list):
                     content = ''.join(part.get('text', '') if isinstance(part, dict) else str(part) for part in content)
                 return Turn(value=_parse_notes_model_output(extraction_parser, str(content)))
 
-            return await run_loop(mount, evidence, model_turn)
+            return await run_loop(_bounded_notes_mount(mount), evidence, model_turn)
 
-    result = asyncio.run(invoke())
+    async def invoke_with_admission():
+        return await v3_models.within_notes_admission(invoke)
+
+    result = yield AsyncStep(
+        invoke_with_admission,
+        # The synchronous v3 backfill path starts the model under its
+        # account-deletion transaction. Continued from-segments uses legacy notes.
+        run_sync=lambda: v3_models.dispatch_notes_model(lambda: asyncio.run(invoke_with_admission())),
+    )
     output_schema = _notes_output_schema(uid)
     validated_output = output_schema.model_validate(result.value)
     capture_into_sink(validated_output, open_loop_out)
@@ -639,13 +777,20 @@ def _finish_shaped_notes(
     return structured
 
 
+def _app_result_content(response: Any) -> str | EmptyAppResult:
+    if not response.content:
+        return EmptyAppResult.MODEL_OUTPUT
+    content = strip_speaker_placeholders(_content_str(response).replace('```json', '').replace('```', ''))
+    return content if content.strip() else EmptyAppResult.MODEL_OUTPUT
+
+
 def get_app_result(
     transcript: str,
     photos: List[ConversationPhoto],
     app: App,
     language_code: str = 'en',
     prompt_prefix: Optional[ConversationPromptPrefix] = None,
-) -> str:
+) -> str | EmptyAppResult:
     context_parts: List[str] = []
     if transcript and transcript.strip():
         context_parts.append(f"Transcript: ```{transcript.strip()}```")
@@ -656,7 +801,7 @@ def get_app_result(
             context_parts.append(f"Photo Descriptions from a wearable camera:\n{photo_descriptions}")
 
     if not context_parts:
-        return ""
+        return EmptyAppResult.CONTEXT
 
     full_context = "\n\n".join(context_parts)
 
@@ -677,6 +822,18 @@ def get_app_result(
     '''
     prompt = f'{app_framing}{app_conversation_block}'
 
+    def app_result_request_timeout() -> int:
+        # Provider clients are cached by request_timeout. Keep request-budget
+        # caps in a finite set of whole-second configurations instead of
+        # retaining one client per remaining-time float in the process cache.
+        return math.ceil(capped_deadline_seconds(CONVERSATION_STRUCTURE_TIMEOUT_SECONDS))
+
+    def app_result_max_retries() -> int | None:
+        # Each SDK retry gets a fresh request_timeout. Under an absolute request
+        # deadline that can spend the same remaining budget twice (notably on
+        # direct BYOK routes), so keep this call to one provider attempt.
+        return 0 if request_deadline_absolute() is not None else None
+
     # Both branches run a user-authored prompt over a whole conversation while the user waits, so
     # they need the foreground deadline get_llm gives the conv_app_result feature (see model_config);
     # on the background one they returned `openai.APITimeoutError` and the reprocess lost its summary.
@@ -691,6 +848,10 @@ Task: {app.memory_prompt}'''
             'conv_app_result',
             cache_key=prefix_cache_key(APP_RESULT_CACHE_NAMESPACE, instructions) if cache_enabled else None,
             prompt_cache_options=GPT56_EXPLICIT_CACHE_OPTIONS if explicit_cache_enabled else None,
+            # Bound the app call by the caller's request budget so a slow template cannot
+            # push the answer past the client's own deadline.
+            request_timeout=app_result_request_timeout(),
+            max_retries=app_result_max_retries(),
         )
         response = model.invoke(
             [
@@ -701,7 +862,7 @@ Task: {app.memory_prompt}'''
         )
         # apps_results render on the summary card like notes; strip diarization
         # placeholders the same way (SCA-454) — getSummarizedApp shows this verbatim.
-        return strip_speaker_placeholders(_content_str(response).replace('```json', '').replace('```', ''))
+        return _app_result_content(response)
 
     gateway_mode_enabled = should_route_features_through_gateway()
     explicit_cache_enabled = _gpt56_explicit_cache_enabled()
@@ -720,10 +881,16 @@ Task: {app.memory_prompt}'''
     # gateway-on requests never fall back to a legacy implicit routing key.
     cache_key = marked_key or (None if gateway_mode_enabled else 'omi-app-result')
     cache_options = GPT56_EXPLICIT_CACHE_OPTIONS if explicit_cache_enabled and not has_byok_keys() else None
-    app_result_llm = get_llm('conv_app_result', cache_key=cache_key, prompt_cache_options=cache_options)
+    app_result_llm = get_llm(
+        'conv_app_result',
+        cache_key=cache_key,
+        prompt_cache_options=cache_options,
+        # Same request-budget cap as the explicit-prefix branch above.
+        request_timeout=app_result_request_timeout(),
+        max_retries=app_result_max_retries(),
+    )
     response = app_result_llm.invoke(marked_messages or prompt)
-    content = strip_speaker_placeholders(_content_str(response).replace('```json', '').replace('```', ''))
-    return content
+    return _app_result_content(response)
 
 
 class BestAppSelection(BaseModel):

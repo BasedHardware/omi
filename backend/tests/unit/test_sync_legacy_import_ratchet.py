@@ -45,6 +45,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -89,6 +90,33 @@ RETIRING_MODULES: dict[str, str] = {
     'utils.sync.empty_recovery_intent': 'C11',
     'database.sync_empty_recovery': 'C11',
 }
+
+# Retiring modules are frozen (SCA-2965): each carries the RETIRING banner, and a file
+# may only shrink. Raising a ceiling is a reviewed decision to change dead code; prefer
+# fixing the batch pipeline, which serves every sync upload.
+RETIRING_LINE_CEILINGS: dict[str, int] = {
+    # +9, then +6: SCA-3508 (c') summary pre-call and its dispatch refusal mirrored into the
+    # frozen copy (test_enrichment_callback_parity).
+    'utils.sync.pipeline': 4087,
+    'utils.sync.uid_sequencer': 776,
+    'database.sync_backfill_sequencer': 988,
+    'utils.sync.owner_prefetch': 60,
+    'utils.sync.staged_prefetch': 90,
+    'utils.sync.backfill_cutover': 79,
+    'utils.sync.backfill_order': 54,
+    'database.sync_redrive': 131,
+    'database.sync_dead_letters': 207,
+    'utils.sync.redrive_policy': 20,
+    'utils.sync.completed_status': 164,
+    'utils.sync.wal_audio_coverage': 586,
+    'utils.sync.wal_audio_coverage_metrics': 37,
+    'utils.sync.safety_wal_coverage': 373,
+    'utils.sync.safety_wal_metrics': 36,
+    'utils.sync.empty_recovery': 44,
+    'utils.sync.empty_recovery_intent': 29,
+    'database.sync_empty_recovery': 40,
+}
+RETIRING_BANNER = '# RETIRING: legacy sync is dark in production'
 
 EXCLUDED_TOP_DIRS = SCOPE_EXCLUDED_TOP_DIRS
 # Local environments and caches (``.venv``, ``.openapi-venv``, ...) are not first-party code.
@@ -263,6 +291,28 @@ def write_baseline() -> None:
     BASELINE_PATH.write_text(json.dumps(data, indent=2, sort_keys=False) + '\n', encoding='utf-8')
 
 
+def _without_runtime_env_removals(relative: str, source: str) -> str:
+    service_indent = {
+        'deploy/runtime_env.yaml': 10,
+        'deploy/runtime_env/prod.overlay.yaml': 8,
+    }.get(relative)
+    if service_indent is None:
+        return source
+    # Compose emits indentless service-level removal lists. The prod overlay
+    # can interleave comments with entries, so keep the comments in the scan.
+    indent = ' ' * service_indent
+    removal = re.compile(rf'{indent}- [A-Z0-9_]+')
+    in_removals = False
+    kept = []
+    for line in source.splitlines(keepends=True):
+        if in_removals and removal.fullmatch(line.rstrip()):
+            continue
+        if line.strip() and not line.lstrip().startswith('#'):
+            in_removals = line.rstrip() == f'{indent}forbidden_env:'
+        kept.append(line)
+    return ''.join(kept)
+
+
 @pytest.fixture(scope='module')
 def deleted_artifact_references():
     """Permanent-dark cleanup: keep retired env/config/imports out of the backend.
@@ -289,6 +339,7 @@ def deleted_artifact_references():
             except UnicodeDecodeError:
                 continue
             relative = path.relative_to(BACKEND_DIR).as_posix()
+            source = _without_runtime_env_removals(relative, source)
             if name == module_path.rsplit('/', 1)[1] or any(needle in source for needle in needles):
                 found.append(relative)
             if name.endswith('.py') and module.rsplit('.', 1)[1] in source:
@@ -315,12 +366,45 @@ def test_deleted_legacy_sync_artifacts_stay_absent(deleted_artifact_references):
     assert not deleted_artifact_references, f'Retired legacy sync artifacts reintroduced: {deleted_artifact_references}'
 
 
+@pytest.mark.parametrize(
+    'path, indent, body, remains',
+    [
+        ('deploy/runtime_env.yaml', 10, 'forbidden_env:\n- {key}', False),
+        ('deploy/runtime_env.yaml', 10, 'forbidden_env:\n- OTHER_KEY\nenv:\n- {key}', True),
+        ('deploy/runtime_env.yaml', 10, 'env:\n  {key}: true', True),
+        ('deploy/runtime_env/prod.overlay.yaml', 8, 'forbidden_env:\n# Remove on deploy.\n- {key}', False),
+        ('deploy/runtime_env/prod.overlay.yaml', 8, 'other_list:\n- {key}', True),
+        ('deploy/other.yaml', 10, 'forbidden_env:\n- {key}', True),
+    ],
+)
+def test_only_runtime_manifest_removals_may_name_retired_env(path, indent, body, remains):
+    key = 'SYNC_LEGACY_' + 'FRESH_ENABLED'
+    source = ''.join(f'{" " * indent}{line}\n' for line in body.format(key=key).splitlines())
+    assert (key in _without_runtime_env_removals(path, source)) is remains
+
+
 def test_retiring_modules_exist():
     missing = [m for m in RETIRING_MODULES if not (BACKEND_DIR / _module_path(m)).is_file()]
     assert not missing, (
         f'retired legacy sync modules {missing} no longer exist: remove them from RETIRING_MODULES '
         'and the baseline (their importer lists must already be empty)'
     )
+
+
+def test_retiring_modules_carry_the_retiring_banner():
+    for module in RETIRING_MODULES:
+        head = (BACKEND_DIR / _module_path(module)).read_text(encoding='utf-8').splitlines()[:12]
+        assert RETIRING_BANNER in '\n'.join(head), f'{module}: add the RETIRING banner (SCA-2965)'
+
+
+def test_retiring_modules_only_shrink():
+    assert set(RETIRING_LINE_CEILINGS) == set(RETIRING_MODULES)
+    for module, ceiling in RETIRING_LINE_CEILINGS.items():
+        lines = len((BACKEND_DIR / _module_path(module)).read_text(encoding='utf-8').splitlines())
+        assert lines <= ceiling, (
+            f'{module} grew to {lines} lines (ceiling {ceiling}). Legacy sync is dark in production: '
+            'fix the batch pipeline instead, or raise the ceiling here with a reviewed reason.'
+        )
 
 
 def test_baseline_covers_exactly_the_retiring_modules():

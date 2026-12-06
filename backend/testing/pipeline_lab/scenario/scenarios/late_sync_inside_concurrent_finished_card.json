@@ -1,0 +1,257 @@
+{
+  "name": "late_sync_inside_concurrent_finished_card",
+  "description": "Owner-account shape (2026-12-01, after #26927), synthetic. Another phone P records live (0-600 s) while the owner's device records a talk it syncs later. P's card is published and finished. F1 (0-120 s) lands at 3600 s and joins P's card, spending its one late rewrite. F2 (121-240 s) lands on F1's recording at 3900 s; its turns alternate in time with P's turns. Each of P's lines used to close F2's late run, so every F2 turn became a card of about 10 s (11 cards). With the 10-minute sync window on, F2's turns stay one conversation.",
+  "env": {
+    "CONVERSATIONS_V3_SETTLE_OLDER_OWNERS": "*"
+  },
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    },
+    {
+      "id": "P",
+      "source": "phone"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "Live",
+      "origin": "P",
+      "session": "S1",
+      "audio": [
+        0,
+        600
+      ],
+      "sealed_at": 600,
+      "transcript_at": 615,
+      "speech": [
+        {
+          "fill": [
+            0.5,
+            599
+          ],
+          "every": 10,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "sync": [
+    {
+      "id": "F1",
+      "origin": "O",
+      "audio": [
+        0,
+        120
+      ],
+      "arrives_at": 3600,
+      "speech": [
+        {
+          "at": 5.5,
+          "end": 9.5,
+          "text": "Fennel velvet hazel quarry thistle saffron copper canvas pebble harbor.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 15.5,
+          "end": 19.5,
+          "text": "Harbor fennel velvet hazel quarry thistle saffron copper canvas pebble.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 25.5,
+          "end": 29.5,
+          "text": "Pebble harbor fennel velvet hazel quarry thistle saffron copper canvas.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 35.5,
+          "end": 39.5,
+          "text": "Canvas pebble harbor fennel velvet hazel quarry thistle saffron copper.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 45.5,
+          "end": 49.5,
+          "text": "Copper canvas pebble harbor fennel velvet hazel quarry thistle saffron.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 55.5,
+          "end": 59.5,
+          "text": "Saffron copper canvas pebble harbor fennel velvet hazel quarry thistle.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 65.5,
+          "end": 69.5,
+          "text": "Thistle saffron copper canvas pebble harbor fennel velvet hazel quarry.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 75.5,
+          "end": 79.5,
+          "text": "Quarry thistle saffron copper canvas pebble harbor fennel velvet hazel.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 85.5,
+          "end": 89.5,
+          "text": "Hazel quarry thistle saffron copper canvas pebble harbor fennel velvet.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 95.5,
+          "end": 99.5,
+          "text": "Velvet hazel quarry thistle saffron copper canvas pebble harbor fennel.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 105.5,
+          "end": 109.5,
+          "text": "Fennel velvet hazel quarry thistle saffron copper canvas pebble harbor.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 115.5,
+          "end": 119.5,
+          "text": "Harbor fennel velvet hazel quarry thistle saffron copper canvas pebble.",
+          "speaker": "SPEAKER_02"
+        }
+      ]
+    },
+    {
+      "id": "F2",
+      "origin": "O",
+      "audio": [
+        121,
+        240
+      ],
+      "arrives_at": 3900,
+      "speech": [
+        {
+          "at": 125.5,
+          "end": 129.5,
+          "text": "Canvas pebble harbor fennel velvet hazel quarry thistle saffron copper.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 135.5,
+          "end": 139.5,
+          "text": "Copper canvas pebble harbor fennel velvet hazel quarry thistle saffron.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 145.5,
+          "end": 149.5,
+          "text": "Saffron copper canvas pebble harbor fennel velvet hazel quarry thistle.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 155.5,
+          "end": 159.5,
+          "text": "Thistle saffron copper canvas pebble harbor fennel velvet hazel quarry.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 165.5,
+          "end": 169.5,
+          "text": "Quarry thistle saffron copper canvas pebble harbor fennel velvet hazel.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 175.5,
+          "end": 179.5,
+          "text": "Hazel quarry thistle saffron copper canvas pebble harbor fennel velvet.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 185.5,
+          "end": 189.5,
+          "text": "Velvet hazel quarry thistle saffron copper canvas pebble harbor fennel.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 195.5,
+          "end": 199.5,
+          "text": "Fennel velvet hazel quarry thistle saffron copper canvas pebble harbor.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 205.5,
+          "end": 209.5,
+          "text": "Harbor fennel velvet hazel quarry thistle saffron copper canvas pebble.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 215.5,
+          "end": 219.5,
+          "text": "Pebble harbor fennel velvet hazel quarry thistle saffron copper canvas.",
+          "speaker": "SPEAKER_02"
+        },
+        {
+          "at": 225.5,
+          "end": 229.5,
+          "text": "Canvas pebble harbor fennel velvet hazel quarry thistle saffron copper.",
+          "speaker": "SPEAKER_02"
+        }
+      ],
+      "appends_to": "F1"
+    }
+  ],
+  "expect": [
+    {
+      "at": 3000,
+      "label": "live_card_published",
+      "conversation_of": "Live",
+      "recordings": [
+        "Live"
+      ],
+      "visible": true,
+      "has_notes": true,
+      "holders": 1
+    },
+    {
+      "at": 3899,
+      "label": "first_file_joined_and_spent_the_rewrite",
+      "conversation_of": "F1",
+      "recordings": [
+        "Live",
+        "F1"
+      ],
+      "rewrites": 1,
+      "holders": 1
+    },
+    {
+      "label": "live_card_keeps_only_the_first_file",
+      "conversation_of": "Live",
+      "recordings": [
+        "Live",
+        "F1"
+      ],
+      "lines": 72,
+      "holders": 1
+    },
+    {
+      "label": "second_file_is_one_more_conversation_not_one_per_turn",
+      "conversation_of": "F1",
+      "holders": 2
+    }
+  ],
+  "budget": {
+    "reads": 471,
+    "writes": 118,
+    "deletes": 3,
+    "noop_writes": 10,
+    "vendor_calls": {
+      "stt": 0,
+      "llm": 16
+    },
+    "note": "Measured 2026-12-01 at the head that added it (428 reads, 107 writes, 3 deletes, 9 no-op, 0 STT, 14 LLM; caps about +10%)."
+  }
+}

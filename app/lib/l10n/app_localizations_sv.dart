@@ -9,6 +9,13 @@ class AppLocalizationsSv extends AppLocalizations {
   AppLocalizationsSv([String locale = 'sv']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Dela rapporter om inspelningarnas tillförlitlighet';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Skicka inspelningstider, uppladdningsstatus och enhetens skick till Omi-supporten för att undersöka saknade inspelningar. Rapporterna innehåller varken ljud eller transkriptioner.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Sessionen har gått ut — logga in igen.';
 
   @override
@@ -216,6 +223,36 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get tapSyncToStart => 'Tryck på Synkronisera för att starta';
+
+  @override
+  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+
+  @override
+  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+
+  @override
+  String get pendantStopReasonCharging => 'Charging is a hassle';
+
+  @override
+  String get pendantStopReasonValue => 'Not useful enough';
+
+  @override
+  String get pendantStopReasonDevice => 'A device problem';
+
+  @override
+  String get pendantStopReasonOther => 'Other';
+
+  @override
+  String get pendantStopOptionalNote => 'Add a note (optional)';
+
+  @override
+  String get pendantStopSendNote => 'Send note';
+
+  @override
+  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
 
   @override
   String get pendantNotConnected => 'Hängsmycket är inte anslutet. Anslut för att synkronisera.';
@@ -561,11 +598,11 @@ class AppLocalizationsSv extends AppLocalizations {
   String get hardwareSection => 'Hårdvara';
 
   @override
-  String get v2Undetected => 'V2 ej upptäckt';
+  String get v2Undetected => 'Offlinesynkronisering är inte tillgänglig';
 
   @override
   String get v2UndetectedMessage =>
-      'Vi ser att du antingen har en V1-enhet eller att din enhet inte är ansluten. SD-kortsfunktionalitet är endast tillgänglig för V2-enheter.';
+      'Offlinesynkronisering kräver en ansluten Omi-enhet med SD-kortlagring. Din nuvarande enhet stöder inte det.';
 
   @override
   String get endConversation => 'Avsluta konversation';
@@ -1123,6 +1160,11 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get nameUpdatedSuccessfully => 'Namnet har uppdaterats!';
+
+  @override
+  String calendarReadSelectionHelp(String calendar) {
+    return 'Läs valda kalendrar. Nya händelser använder $calendar.';
+  }
 
   @override
   String get calendarSettings => 'Kalenderinställningar';
@@ -1991,6 +2033,15 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get memoryHistory => 'Historik';
+
+  @override
+  String get recordingWithYourPhone => 'Spelar in med telefonen';
+
+  @override
+  String get wrapUp => 'Avsluta';
+
+  @override
+  String get recordingDiscarded => 'Inspelningen har slängts';
 
   @override
   String get undo => 'Ångra';
@@ -3311,10 +3362,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get recordAudioConversations => 'Spela in ljudsamtal';
 
   @override
-  String get microphoneAccessDescription =>
-      'Omi behöver mikrofonåtkomst för att spela in dina samtal och tillhandahålla transkriptioner.';
-
-  @override
   String get screenRecording => 'Skärminspelning';
 
   @override
@@ -3565,9 +3612,6 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get reconnecting => 'Återansluter…';
-
-  @override
-  String get recordingPaused => 'Inspelning pausad';
 
   @override
   String get recordingActive => 'Inspelning aktiv';
@@ -4674,17 +4718,14 @@ class AppLocalizationsSv extends AppLocalizations {
   String get enable => 'Aktivera';
 
   @override
-  String get storeAudioOnPhone => 'Lagra ljud på telefonen';
+  String get storeAudioOnPhone => 'Spara ljud på telefonen';
 
   @override
   String get on => 'På';
 
   @override
   String get storeAudioDescription =>
-      'Behåll alla ljudinspelningar lagrade lokalt på din telefon. När inaktiverad sparas endast misslyckade uppladdningar för att spara lagringsutrymme.';
-
-  @override
-  String get enableLocalStorage => 'Aktivera lokal lagring';
+      'Nyligen hållna konversationer spelas upp direkt från telefonen. Omi sparar de senaste 7 dagarna, upp till 2 GB, och behåller alltid ljud som inte har laddats upp än. Välj Alltid för att spara allt.';
 
   @override
   String get cloudStorageEnabled => 'Molnlagring aktiverad';
@@ -6953,9 +6994,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get searchTranscriptOrSummary => 'Sök i transkription eller sammanfattning';
 
   @override
-  String get myGoal => 'Mitt mål';
-
-  @override
   String get appNotAvailable => 'Hoppsan! Det verkar som att appen du letar efter inte är tillgänglig.';
 
   @override
@@ -7033,6 +7071,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get authFailedToSignInWithApple => 'Kunde inte logga in med Apple, försök igen.';
 
   @override
+  String get authAppleSignInFailedUseGoogle =>
+      'Det gick inte att logga in med Apple. Försök igen eller fortsätt med Google.';
+
+  @override
   String get authFailedToRetrieveToken => 'Kunde inte hämta Firebase-token, försök igen.';
 
   @override
@@ -7040,6 +7082,26 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get authUnexpectedError => 'Oväntat fel vid inloggning, försök igen';
+
+  @override
+  String get accountSignInMethods => 'Inloggningsmetoder';
+
+  @override
+  String get accountAddSignInMethod => 'Lägg till en inloggningsmetod';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'Lägg till ett sätt att logga in på det här Omi-kontot. Ditt abonnemang, dina inspelningar och dina integrationer finns kvar på det här kontot.';
+
+  @override
+  String get accountSignInConflictTitle => 'Den här inloggningen tillhör ett annat konto';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'Du är fortfarande inloggad på det här kontot. Varje Omi-konto behåller sitt abonnemang, sina inspelningar och sina integrationer.';
+
+  @override
+  String get accountSignInMethodAdded => 'Inloggningsmetoden har lagts till';
 
   @override
   String get authFailedToLinkGoogle => 'Kunde inte koppla till Google, försök igen.';
@@ -7675,7 +7737,8 @@ class AppLocalizationsSv extends AppLocalizations {
   String get pairingTitleOmi => 'Slå på Omi';
 
   @override
-  String get pairingDescOmi => 'Tryck och håll enheten tills den vibrerar för att slå på den.';
+  String get pairingDescOmi =>
+      'Håll knappen intryckt tills Omi vibrerar. Ett rött ljus betyder att den är på och redo att parkopplas.';
 
   @override
   String get pairingTitleOmiDevkit => 'Sätt Omi DevKit i parkopplingsläge';
@@ -8099,40 +8162,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get deleteSynced => 'Ta bort synkroniserade';
 
   @override
-  String get deleteSyncedFiles => 'Radera synkroniserade inspelningar';
-
-  @override
-  String get deleteSyncedFilesMessage =>
-      'Dessa inspelningar har redan synkroniserats med din telefon. Detta kan inte ångras.';
-
-  @override
-  String get syncedFilesDeleted => 'Synkroniserade inspelningar raderade';
-
-  @override
   String get deletePending => 'Ta bort väntande';
 
   @override
-  String get deletePendingFiles => 'Radera väntande inspelningar';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Dessa inspelningar har INTE synkroniserats med din telefon och kommer att förloras permanent. Detta kan inte ångras.';
-
-  @override
-  String get pendingFilesDeleted => 'Väntande inspelningar raderade';
-
-  @override
-  String get deleteAllFiles => 'Radera alla inspelningar';
-
-  @override
   String get deleteAll => 'Ta bort alla';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Detta raderar synkroniserade och väntande inspelningar. Väntande inspelningar har INTE synkroniserats och kommer att förloras permanent.';
-
-  @override
-  String get allFilesDeleted => 'Alla inspelningar raderade';
 
   @override
   String nFiles(int count) {
@@ -8141,15 +8174,6 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get manageStorage => 'Hantera lagring';
-
-  @override
-  String get safelyBackedUp => 'Skapade konversationer';
-
-  @override
-  String get notYetSynced => 'Inte synkroniserat med din telefon ännu';
-
-  @override
-  String get clearAll => 'Rensa allt';
 
   @override
   String get phoneKeypad => 'Knappsats';
@@ -8386,19 +8410,14 @@ class AppLocalizationsSv extends AppLocalizations {
   String get ifYouCancel => 'Om du avbryter:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Ingen obegränsad åtkomst längre vid slutet av din faktureringsperiod.';
+  String get cancelConsequenceNoAccess => 'Transkribering i molnet är begränsad till gratisplanens månadstimmar.';
 
   @override
-  String get cancelConsequenceBattery => '7x mer batteriförbrukning (bearbetning på enheten)';
+  String get cancelConsequenceBattery =>
+      'När dina gratis molntimmar är slut kan du transkribera på en telefon som stöds.';
 
   @override
-  String get cancelConsequenceQuality => '30% lägre transkriptionskvalitet (modeller på enheten)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 sekunders bearbetningsfördröjning (modeller på enheten)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Kan inte identifiera talare.';
+  String get cancelConsequenceSpeakers => 'Kan inte känna igen andra personer på rösten.';
 
   @override
   String get confirmAndCancel => 'Bekräfta och avbryt';
@@ -9070,7 +9089,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get deleteWhileProcessingMessage =>
-      'Den här inspelningen har laddats upp men Omi skapar fortfarande konversationen. Om du tar bort den nu och bearbetningen misslyckas kan den inte återställas. Ta bort ändå?';
+      'Den här inspelningen är redan uppladdad och Omi bearbetar den. Att radera den här tar bort kopian på telefonen. Om bearbetningen misslyckas kan Omi inte försöka igen från den här telefonen.';
 
   @override
   String get syncCardAllBackedUp => 'Alla inspelningar synkroniserade';
@@ -9170,8 +9189,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get syncCardThrottlePaused => 'Synkroniseringen har pausats kort — den återupptas automatiskt';
 
   @override
-  String get syncCardBackendBusy =>
-      'Omis servrar är hårt belastade — dina inspelningar synkroniseras så snart kapacitet frigörs';
+  String get syncCardBackendBusy => 'Uppladdningar pausade tills vidare';
+
+  @override
+  String get syncCardPausedOnPhone => 'Ditt ljud är sparat på den här telefonen.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Det gick inte att fastställa aktuell firmwareversion';
@@ -9293,18 +9314,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get deviceTutorial => 'Så använder du Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Prata in i din Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Säg några ord och se dem visas i realtid';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Bra jobbat!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Börja prata…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Ställ en fråga till Omi';
 
   @override
@@ -9351,7 +9360,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'Avsluta konversation';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Spara och avsluta pågående konversation';
+  String get deviceOnboardingEndConversationDesc => 'Sparar konversationen och startar en ny';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Tysta / Slå på ljud';
@@ -9381,10 +9390,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Lär känna din Omi';
 
   @override
-  String get deviceOnboardingIntroSubtitle => 'Testa liveinspelning, att ställa en fråga och genvägen med dubbeltryck.';
+  String get deviceOnboardingIntroSubtitle => 'En snabb praktisk genomgång.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Cirka 1 minut';
+  String get deviceOnboardingIntroDuration => 'Cirka 2 minuter';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -9917,91 +9926,6 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get memoryGraph => 'Minnesgraf';
-
-  @override
-  String guidedVoiceExperience(String part) {
-    String _temp0 = intl.Intl.selectLogic(
-      part,
-      {
-        'unavailable': 'Voice transcription is unavailable right now. Type your answer instead.',
-        'type': 'Type Your Answer Instead',
-        'typing': 'Your answer',
-        'heard': 'Here\'s what I heard',
-        'transcribing': 'Got it, transcribing…',
-        'confirm': 'Use This Answer',
-        'answer': 'Save Answer',
-        'retry': 'Try Speaking Again',
-        'title': 'Here\'s what I\'ll remember',
-        'question': 'What should I focus on this week?',
-        'fallback': 'I’ll use these to help you.',
-        'thinking': 'Thinking about your answers…',
-        'failed': 'We couldn\'t transcribe that answer. You can type it instead or try speaking again.',
-        'engine': 'The microphone couldn\'t start. Try again or type your answer instead.',
-        'retryTranscription': 'Retry transcription',
-        'namePrompt': 'My name is ___, and I usually ___.',
-        'other': '',
-      },
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String voiceIntroduction(String part) {
-    String _temp0 = intl.Intl.selectLogic(
-      part,
-      {
-        'title': 'Let Omi get to know you',
-        'intro':
-            'Finish four short sentences out loud. This helps Omi recognize your voice and remember what matters to you. Share only what you want.',
-        'hint': 'Say the whole sentence and finish it in your own words.',
-        'name': 'My name is ___, and I spend most of my time ___.',
-        'work': 'Right now, I am working on ___.',
-        'enjoy': 'Outside of that, I really enjoy ___.',
-        'food': 'My favorite food is ___.',
-        'remember': 'Something I would like help remembering is ___.',
-        'day': 'A good day for me includes ___.',
-        'another': 'Try Another Prompt',
-        'start': 'Start Speaking',
-        'skipPrompt': 'Skip Question',
-        'captured': 'Voice sample captured',
-        'silence': 'Take your time. Speak toward your phone microphone.',
-        'audio': 'Audio detected',
-        'review': 'Here is what I heard',
-        'reviewHint': 'Uncheck anything you don\'t want saved.',
-        'saveVoice': 'Save Voice Profile',
-        'savingVoice': 'Saving your voice profile…',
-        'savedVoice': 'Voice profile saved',
-        'voiceLater': 'Set Up My Voice Later',
-        'keep': 'Save Selected Answers',
-        'without': 'Continue Without Saving Answers',
-        'savedMemories': 'Your memories are saved',
-        'short': 'We need a little more audio. Add one more sentence; your earlier answers are safe.',
-        'addSample': 'Add Another Sentence',
-        'uploadError': 'Your voice profile could not be saved. Retry with the same recording, or set it up later.',
-        'memoryError': 'Some answers could not be saved. Saved items are safe; retry to save the rest.',
-        'transcriptionError': 'We could not transcribe that answer. Try again, keep speaking, or skip this question.',
-        'noMemories': 'You can tell Omi more about yourself whenever you like.',
-        'voiceOnlyHint': 'You can skip any personal prompt and talk about something else.',
-        'goalPrompt': 'Right now my number one goal is to ___.',
-        'savedGoal': 'Your goal is saved',
-        'goalError':
-            'Your goal could not be saved. Retry to save the same goal without duplicating it. Any memories already saved are safe.',
-        'goalLong': 'Shorten your goal to 500 characters or fewer, then try again.',
-        'voiceUnavailable':
-            'Voice setup is temporarily unavailable. Saved answers are safe. Retry, or continue and set up your voice later.',
-        'saveFinish': 'Save and Finish',
-        'retryRemaining': 'Retry Remaining',
-        'saveHint': 'Saves your voice profile and checked answers.',
-        'savedAll': 'Your introduction is saved.',
-        'continueSaved': 'Continue With What Is Saved',
-        'reviewAnswers': 'Review Answers',
-        'originalGoal': 'Use Original Wording',
-        'savingAnswers': 'Saving your answers…',
-        'other': '',
-      },
-    );
-    return '$_temp0';
-  }
 
   @override
   String voiceRecognitionStatus(String status) {
@@ -11034,11 +10958,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get speakerTagPromptPlayClip => 'Spela upp klipp';
 
   @override
-  String speakerTagPromptProgress(int current, int total) {
-    return '$current av $total';
-  }
-
-  @override
   String get speakerTagPromptSaveVoicesTitle => 'Kom ihåg röster från personer du namnger';
 
   @override
@@ -11850,12 +11769,6 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Välj personer';
-
-  @override
-  String get cleanUpEllipsis => 'Rensa upp…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -12219,7 +12132,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String diagnosticsSincePairingSummary(int drops, int failed) {
-    return 'Sedan kopplingen: $drops avbrott, $failed misslyckade anslutningar.';
+    return 'Sedan parkoppling: $drops återanslutningar, $failed misslyckade anslutningar.';
   }
 
   @override
@@ -13389,6 +13302,9 @@ class AppLocalizationsSv extends AppLocalizations {
   String get paywallTrialFeatureModels => 'De senaste AI-modellerna';
 
   @override
+  String get paywallTrialProofLabel => 'Det här säger folk';
+
+  @override
   String get paywallTrialFeatureAsk => 'Obegränsad Ask Omi';
 
   @override
@@ -13398,14 +13314,12 @@ class AppLocalizationsSv extends AppLocalizations {
   String get paywallTrialBilledYearly => 'Debiteras årligen';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Spara $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return 'Starta för $price';
   }
+
+  @override
+  String get paywallTrialCodeHint => 'Har du en Omi Pro-kod? Ange den på nästa skärm.';
 
   @override
   String get paywallTrialCancelNote => 'Avbryt när som helst. Inga avgifter, inga påföljder.';
@@ -13454,16 +13368,6 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String syncCardTranscribingAmount(String amount) {
-    return 'Gör om $amount till konversationer';
-  }
-
-  @override
-  String syncCardTranscribedOf(String done, String total) {
-    return '$done av $total klart · du kan lämna den här skärmen';
-  }
-
-  @override
   String syncCardReadyAmount(String amount) {
     return '$amount redo att synkronisera';
   }
@@ -13487,13 +13391,13 @@ class AppLocalizationsSv extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Väntar på den här telefonen';
 
   @override
-  String get syncDetailsTranscribing => 'Transkriberas på Omi';
+  String get syncDetailsTranscribing => 'Transkriberar';
 
   @override
   String get syncDetailsAudioFiles => 'Ljudfiler';
 
   @override
-  String get syncDetailsServerJobs => 'Serverjobb (klara / totalt)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Uppladdade filer som väntar på resultat';
 
   @override
   String get syncDetailsCopy => 'Kopiera information för support';
@@ -13616,12 +13520,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get onboardingPermissionTapToFix => 'Tryck för att åtgärda';
 
   @override
-  String get homePendingTitle => 'Samtal på väg';
-
-  @override
-  String get homePendingCatchingUp => 'Kommer ikapp tidigare ljud';
-
-  @override
   String get onTheWayTitle => 'På väg';
 
   @override
@@ -13699,7 +13597,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get connectAgentComputerAgentsSubtitle =>
-      'Kopiera en prompt. Omi skapar en nyckel bara för den agenten och skickar den säkert.';
+      'Muse loggar in. De andra får en prompt med en nyckel bara för dem, skickad på ett säkert sätt.';
 
   @override
   String get connectAgentOtherAgent => 'Annan agent';
@@ -13946,6 +13844,12 @@ class AppLocalizationsSv extends AppLocalizations {
   String get summaryBusyBody => 'Omi arbetar redan med det här samtalet. Sammanfattningen visas här när den är klar.';
 
   @override
+  String get summaryTranscriptionPendingTitle => 'Inte transkriberad än';
+
+  @override
+  String get summaryTranscriptionPendingBody => 'Sammanfattningen visas när transkriptionen är klar.';
+
+  @override
   String get summaryCheckAgain => 'Kontrollera igen';
 
   @override
@@ -13957,6 +13861,16 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get summaryFailedTitle => 'Det gick inte att sammanfatta';
+
+  @override
+  String get summaryProviderQuota => 'Fyll på saldot hos din AI-leverantör eller kontrollera din kvot.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'Din AI-leverantör begränsar hur ofta du kan skicka förfrågningar. Försök igen senare.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Uppdatera API-nyckeln för din AI-leverantör i inställningarna.';
 
   @override
   String get summaryFailedBody => 'Något gick fel när det här samtalet skulle sammanfattas.';
@@ -14351,6 +14265,9 @@ class AppLocalizationsSv extends AppLocalizations {
   String get processingProgress => 'Bearbetar dina väntande inspelningar…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Väntar på tillgänglig kvot för transkribering';
+
+  @override
   String get processingDeferred => 'Väntar på bearbetning';
 
   @override
@@ -14482,14 +14399,6 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String get deviceRecently => 'Nyligen';
-
-  @override
-  String deviceDisconnectedFor(String duration) {
-    return 'Frånkopplad i $duration';
-  }
-
-  @override
   String get deviceControls => 'Kontroller';
 
   @override
@@ -14514,12 +14423,15 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Du har fått $days dagar gratis';
+    return 'Testa Omi Pro gratis i $days dagar';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days dagar Omi Pro på oss. Vi påminner dig före debitering. Avsluta när som helst.';
+  String get trialUpsellCardNote => 'Lägg till ett kort för att börja. Du betalar inget i dag.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Efter $days dagar startar din betalda plan till priset nedan, om du inte avslutar innan. Avsluta under Inställningar > Plan och användning.';
   }
 
   @override
@@ -14593,11 +14505,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get syncRejectionTooLarge => 'För stor';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '$duration på telefonen';
-  }
-
-  @override
   String get syncCardUploadsPaused => 'Uppladdningar har pausats en stund — de återupptas automatiskt';
 
   @override
@@ -14629,12 +14536,6 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'Aktivera live-text';
-
-  @override
-  String get deviceCatchUpOnItsWay => 'på väg';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'när du är online';
 
   @override
   String get onTheWayUploadsByItself =>
@@ -14779,12 +14680,6 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String get dailyRecapsOnHome => 'Dagliga sammanfattningar på Hem';
-
-  @override
-  String get dailyRecapsOnHomeDescription => 'Visa dina senaste sammanfattningar högst upp på Hem.';
-
-  @override
   String get yearlySwitchTitle => 'Byt till årsvis';
 
   @override
@@ -14852,17 +14747,6 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get homeStepTranscribing => 'Transkriberar…';
-
-  @override
-  String homeRecordingsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count inspelningar',
-      one: '$count inspelning',
-    );
-    return '$_temp0';
-  }
 
   @override
   String get episodeWritingNotesDetail => 'Vi gör först klart transkriptionen. Du kan lämna den här sidan.';
@@ -14993,11 +14877,6 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => 'Spelar in säkert';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return '$duration på väg';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'Detaljer för support';
@@ -15313,9 +15192,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get stopThese => 'Stoppa dessa';
 
   @override
-  String get meetingActionItemsTitle => 'Åtgärdspunkter';
-
-  @override
   String get addToTasks => 'Lägg till i Uppgifter';
 
   @override
@@ -15406,6 +15282,11 @@ class AppLocalizationsSv extends AppLocalizations {
   String get paymentDeclinedTitle => 'Ditt kort nekades';
 
   @override
+  String paymentDeclinedMonthlyMessage(String plan, String price) {
+    return 'Uppdatera kortet, eller få tillbaka $plan för $price i månaden';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Uppdatera kortet för att få tillbaka $plan';
   }
@@ -15422,6 +15303,11 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String firmwareUpdateNotInstalledCv1Message(String version) {
+    return 'Uppdateringen installerades inte. Ditt hänge fungerar fortfarande med den nuvarande firmwaren ($version). Kontakta supporten i stället för att försöka uppdatera igen.';
+  }
+
+  @override
   String get firmwareUpdateUnconfirmedMessage =>
       'Couldn\'t confirm the update. Your pendant hasn\'t reconnected yet. Keep it nearby and check its firmware version before trying again.';
 
@@ -15430,4 +15316,1556 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get firmwareVerifyingInstallation => 'Confirming installation… This may take up to 3 minutes.';
+
+  @override
+  String get monthlySwitchTitle => 'Byt till månadsvis';
+
+  @override
+  String monthlySwitchPlanValue(String plan, String price) {
+    return '$plan, $price i månaden';
+  }
+
+  @override
+  String monthlySwitchNote(String yearly) {
+    return 'Ersätter den obetalda årsavgiften på $yearly. Förnyas varje månad. Avsluta när du vill.';
+  }
+
+  @override
+  String get monthlySwitchDeclined => 'Betalningen nekades. Ditt abonnemang har inte ändrats.';
+
+  @override
+  String get monthlySwitchUnavailable => 'Bytet är inte tillgängligt just nu. Uppdatera kortet i stället.';
+
+  @override
+  String get monthlySwitchDoneTitle => 'Du betalar nu månadsvis';
+
+  @override
+  String monthlySwitchDoneBody(String price) {
+    return '$price betalt i dag. Förnyas varje månad.';
+  }
+
+  @override
+  String get processingDeleteScopeChanged => 'Bearbetningslistan har ändrats. Granska listan och försök igen.';
+
+  @override
+  String get syncTooOldExplanation =>
+      'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
+
+  @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString gratisminuter',
+      one: '$limitString gratisminut',
+    );
+    return '$usedString av $_temp0 använda';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return 'Återställs $date';
+  }
+
+  @override
+  String freeCapTitle(int minutes) {
+    return 'Du har använt månadens $minutes minuter';
+  }
+
+  @override
+  String get freeCapBody => 'Omi spelar fortfarande in. Välj hur du vill fortsätta transkribera.';
+
+  @override
+  String get omiProPlanName => 'Omi Pro';
+
+  @override
+  String get freeCapProUnlimited => 'Obegränsad transkribering i molnet';
+
+  @override
+  String get freeCapProAccuracy => 'Bästa noggrannhet';
+
+  @override
+  String get freeCapProWaiting => 'Transkriberar dina väntande inspelningar';
+
+  @override
+  String get freeCapPhoneSubtitle => 'Gratis. Förblir på tills du byter tillbaka.';
+
+  @override
+  String get transcribingOnThisPhone => 'Transkriberar på den här telefonen';
+
+  @override
+  String get getPro => 'Skaffa Pro';
+
+  @override
+  String get unlock => 'Lås upp';
+
+  @override
+  String get transcribeWith => 'Transkribera med';
+
+  @override
+  String get omiCloud => 'Omi-molnet';
+
+  @override
+  String get thisPhone => 'Den här telefonen';
+
+  @override
+  String get onDeviceReady => 'Klar';
+
+  @override
+  String cloudMinutesLeft(int left, int limit, String date) {
+    return '$left av $limit min kvar · återställs $date';
+  }
+
+  @override
+  String cloudMinutesAvailable(int minutes) {
+    return '$minutes molnminuter tillgängliga';
+  }
+
+  @override
+  String get switchBack => 'Byt tillbaka';
+
+  @override
+  String get setUpThisPhone => 'Konfigurera den här telefonen';
+
+  @override
+  String get speechRecognition => 'Taligenkänning';
+
+  @override
+  String get audioStaysOnPhone => 'Ljudet stannar på telefonen';
+
+  @override
+  String onDeviceModelDownloadSize(int size) {
+    return '$size MB nedladdning';
+  }
+
+  @override
+  String get downloadNow => 'Ladda ned nu';
+
+  @override
+  String get onWifiLater => 'Senare via Wi-Fi';
+
+  @override
+  String get conversationWritingSummary => 'Skriver din sammanfattning…';
+
+  @override
+  String get onTheWayServerWork => 'Arbete rapporterat av servern';
+
+  @override
+  String get finishNothingToProcess => 'Inget att bearbeta än.';
+
+  @override
+  String get finishStillProcessing => 'Bearbetas fortfarande. Den visas på Hem.';
+
+  @override
+  String get finishBackToHome => 'Tillbaka till Hem';
+
+  @override
+  String get conversationSummaryWhenItEnds => 'Sammanfattning när det här samtalet avslutas';
+
+  @override
+  String get deviceUploadsWaitingOnServer => 'Uppladdningar som väntar på servern';
+
+  @override
+  String get deviceUploadsWaitingOnServerSubtitle => 'Ditt ljud är säkert på din enhet eller telefon';
+
+  @override
+  String conversationSummaryThrough(String time) {
+    return 'Sammanfattning till $time';
+  }
+
+  @override
+  String get conversationRecentTranscript => 'Senaste transkription';
+
+  @override
+  String get finishAlreadySaved => 'Redan sparat. Du hittar den under Hem.';
+
+  @override
+  String get finishAudioNotReceived => 'Ljudet är fortfarande på väg.';
+
+  @override
+  String get finishFailedOffline => 'Det gick inte. Ditt ljud är säkert.';
+
+  @override
+  String get finishFailed => 'Det gick inte. Ditt ljud är säkert.';
+
+  @override
+  String get micBlockedCannotRecord => 'Tillåt mikrofonåtkomst för att spela in.';
+
+  @override
+  String get couldNotStartRecording => 'Kunde inte starta inspelningen.';
+
+  @override
+  String get restorePurchasesFailed => 'Kunde inte kontrollera din plan.';
+
+  @override
+  String get firmwareCheckFailed => 'Kunde inte söka efter uppdateringar.';
+
+  @override
+  String get conversationStillPublic => 'Den är fortfarande delad via länk.';
+
+  @override
+  String get goalSaveFailed => 'Kunde inte spara ditt mål.';
+
+  @override
+  String get goalDeleteFailed => 'Kunde inte radera. Målet återställdes.';
+
+  @override
+  String get goalsLoadFailed => 'Kunde inte hämta dina mål.';
+
+  @override
+  String get missingTargetEndedRecording => 'Den inspelningen har avslutats.';
+
+  @override
+  String get missingTargetMemory => 'Det minnet finns inte längre.';
+
+  @override
+  String get missingTargetTask => 'Den uppgiften finns inte längre.';
+
+  @override
+  String get missingTargetConversation => 'Kunde inte öppna den här konversationen.';
+
+  @override
+  String get couldNotRefreshConversations => 'Kunde inte uppdatera.';
+
+  @override
+  String get connectDeviceForOfflineSync => 'Anslut din Omi för att synka.';
+
+  @override
+  String get useDifferentAccountMessage => 'Du blir utloggad och Omi-inställningarna på den här telefonen återställs.';
+
+  @override
+  String get rayBanMetaNotFoundAfterSetup => 'Glasögonen hittades inte. Är de påslagna?';
+
+  @override
+  String get couldNotMoveTask => 'Kunde inte flytta uppgiften.';
+
+  @override
+  String lockedTasksKept(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Borttaget. $count låsta uppgifter behölls.',
+      one: 'Borttaget. 1 låst uppgift behölls.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get settingNotSaved => 'Kunde inte spara ändringen.';
+
+  @override
+  String get couldNotLoadNotificationSettings => 'Kunde inte hämta dina inställningar.';
+
+  @override
+  String get waitForOmiToFinish => 'Vänta tills Omi är klar.';
+
+  @override
+  String get voiceNoteTooShort => 'För kort. Håll in för att spela in.';
+
+  @override
+  String get submitAppMissingFields => 'Lägg till namn, beskrivning, bild, kategori och förmåga för att skicka.';
+
+  @override
+  String get appSetupNotFinished => 'Konfigurationen är inte klar än.';
+
+  @override
+  String get finishNothingKeptTitle => 'Inget att behålla';
+
+  @override
+  String get submitAppFinishDetails => 'Fyll i uppgifterna om förmåga och prissättning ovan för att skicka.';
+
+  @override
+  String get finishNothingNew => 'Inget nytt ännu.';
+
+  @override
+  String get takingLongerThanUsual => 'Tar längre tid än vanligt. Du hittar den under Hem.';
+
+  @override
+  String get couldNotCheckOnIt => 'Kunde inte kontrollera läget. Försök igen.';
+
+  @override
+  String get upgradeToOpenThisOne => 'Uppgradera för att öppna den här.';
+
+  @override
+  String get missingTargetConversationGone => 'Den konversationen har raderats.';
+
+  @override
+  String get cantConnectRightNow => 'Kan inte ansluta just nu.';
+
+  @override
+  String get loadOlderFailed => 'Kunde inte hämta äldre. Tryck för att försöka igen.';
+
+  @override
+  String listeningWithDuration(String duration) {
+    return 'Lyssnar · $duration';
+  }
+
+  @override
+  String get conversationLiveNoEdits => 'Vänta tills den avslutats innan du ändrar den.';
+
+  @override
+  String get finishedSummaryReady => 'Sammanfattning klar';
+
+  @override
+  String get writingSummaryStatus => 'Skriver sammanfattning…';
+
+  @override
+  String get stillWorkingOnIt => 'Jobbar fortfarande på det.';
+
+  @override
+  String get deviceReadyToUse => 'Redo att använda';
+
+  @override
+  String get firmwareUpdateFirmwareTooOld =>
+      'Enhetens firmware är för gammal för den här uppdateringen. Kontakta supporten för att få hjälp med att uppdatera enheten.';
+
+  @override
+  String get firmwareUpdateAppRequired =>
+      'Den här firmwareuppdateringen kräver en nyare Omi-app. Uppdatera appen från din appbutik och kontrollera sedan igen.';
+
+  @override
+  String get quietPayerTitle => 'Inga inspelningar på 5 dagar';
+
+  @override
+  String get quietPayerMessage => 'Kolla din Omi.';
+
+  @override
+  String get quietPayerCheck => 'Kolla';
+
+  @override
+  String get playManageSubscription => 'Hantera prenumeration';
+
+  @override
+  String get playBilledByGoogle => 'Faktureras via Google Play';
+
+  @override
+  String get playPurchasePending => 'Betalningen väntar. Omi Pro startar så fort Google Play bekräftar den.';
+
+  @override
+  String get playPurchaseOtherAccount => 'Det här Google Play-köpet tillhör ett annat Omi-konto.';
+
+  @override
+  String get playPurchaseNotConfirmed => 'Vi kunde inte bekräfta köpet än. Vi försöker igen automatiskt.';
+
+  @override
+  String get playRenewalTerms =>
+      'Förnyas automatiskt till det visade priset tills du säger upp. Hantera eller säg upp när som helst i Google Play.';
+
+  @override
+  String get playPaidAppUnavailable => 'Inte tillgängligt på Android';
+
+  @override
+  String get pageNotAvailableInApp => 'Den här sidan är inte tillgänglig i appen.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'Beställningen är lagd. Bekräftelsen finns i din e-post.';
+
+  @override
+  String get prepaidCodeEntry => 'Har du en kod?';
+
+  @override
+  String get prepaidCodeTitle => 'Lös in en kod';
+
+  @override
+  String get prepaidCodeFieldHint => 'Ange din kod';
+
+  @override
+  String get prepaidCodeRedeem => 'Lös in';
+
+  @override
+  String get prepaidCodeRedeemed => 'Koden har lösts in';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'Den här koden är inte giltig. Kontrollera den och försök igen.',
+        'used': 'Den här koden har redan använts.',
+        'expired': 'Den här koden har gått ut.',
+        'hasPlan': 'Du har redan en plan. Din kod användes inte. Lös in den när din plan tar slut.',
+        'notPrepaid': 'Den här koden kan inte lösas in här. Använd den när du väljer en plan.',
+        'notEligible': 'Den här koden kan inte användas på det här kontot.',
+        'rateLimited': 'För många försök. Försök igen senare.',
+        'other': 'Något gick fel. Försök igen.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'Faktureras via omi.me. Avsluta här när som helst.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'Faktureras via omi.me.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return 'Din $plan-plan är pausad.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice => 'Din enhet har redan den senaste firmwareversionen som stöds';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'Synkronisera dina inspelningar först';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'Vissa inspelningar finns fortfarande på din enhet. Låt dem slutföra synkroniseringen till telefonen och starta sedan uppdateringen.';
+
+  @override
+  String get deleteFromServerTitle => 'Radera överallt?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Den här inspelningen är uppladdad men har inte transkriberats än. Om du raderar den tas även kopian på Omis servrar bort permanent, så den transkriberas aldrig. Detta kan inte ångras.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Redan transkriberad. Radera dess konversation för att ta bort den.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Inspelningen kommer fortfarande att bearbetas. Du kan radera konversationen när den visas.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Om du raderar här tas kopian bort från telefonen. Konversationer från inspelningar som redan har transkriberats finns kvar.';
+
+  @override
+  String get batteryRestartToRefresh => 'Starta om Omi för att uppdatera';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Bearbetas $date när dina minuter förnyas';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Eller bearbeta dem direkt med en planuppgradering';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Bearbetas $date';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'Tryck och håll på en rad för att namnge den som talar.';
+
+  @override
+  String get experimentalDesign => 'Experimentell design';
+
+  @override
+  String get experimentalDesignDescription => 'Testa den nya designen innan den släpps.';
+
+  @override
+  String get endConversationShort => 'Avsluta';
+
+  @override
+  String get storageUploadedTitle => 'Redan uppladdat';
+
+  @override
+  String get storageUploadedSubtitle => 'Transkriberat. Ingenting försvinner om du tar bort kopian på telefonen.';
+
+  @override
+  String get storageFreeUpSpace => 'Frigör utrymme';
+
+  @override
+  String get storageNotUploadedTitle => 'Inte uppladdat än';
+
+  @override
+  String get storageNotUploadedWarning => 'Om du raderar försvinner ljudet för gott.';
+
+  @override
+  String get storageDeleteEverything => 'Radera allt';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Frigöra $duration?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Tar bort telefonens kopia av ljud som redan är transkriberat. Dina konversationer finns kvar.';
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Det här ljudet har inte laddats upp och kan inte återställas. Synkroniseringen pausas medan det raderas.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Ta bort $duration ljud?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Inkluderar $duration som inte har laddats upp och inte kan återställas. Synkroniseringen pausas medan det raderas.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Tar bort alla inspelningar som sparas på den här telefonen. Dina konversationer finns kvar.';
+
+  @override
+  String get storageClearStopping => 'Stoppar synkronisering…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Raderar… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Kontrollerar vad som återstår…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'Raderade $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'Raderade $deleted. $remaining kunde inte raderas.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration finns kvar på din Omi. Anslut den och försök igen.';
+  }
+
+  @override
+  String get storageClearFailed => 'Kunde inte radera. Försök igen.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Säkerhetskopior av sparade konversationer';
+
+  @override
+  String get consentPromisesTitle => 'Dina konversationer förblir dina';
+
+  @override
+  String get consentPromiseEncrypted => 'Krypterat under överföring och lagring.';
+
+  @override
+  String get consentPromiseOpenSource => 'Omi är öppen källkod, så vem som helst kan se vad den gör.';
+
+  @override
+  String get consentPromiseDeleteAnytime => 'Ta bort valfri konversation eller alla dina data när som helst.';
+
+  @override
+  String get consentPromiseNoTraining => 'Våra AI-partner tränar inte sina modeller på dina konversationer.';
+
+  @override
+  String get permissionPrimingBlocked => 'Det här är avstängt i Inställningar. Slå på det där för att använda det.';
+
+  @override
+  String get permissionPrimingNotificationsTitle => 'Få dina uppföljningar så fort de är klara';
+
+  @override
+  String get permissionPrimingNotificationsBody =>
+      'Omi skickar konversationssammanfattningar, uppgiftspåminnelser och svar från dina appar. Du kan ändra detta när som helst i Inställningar.';
+
+  @override
+  String get permissionPrimingNotificationsCta => 'Tillåt notiser';
+
+  @override
+  String get permissionPrimingNotificationsSample => 'Din chatt med Sam: 3 uppföljningar att skicka';
+
+  @override
+  String get permissionPrimingLocationTitle => 'Kom ihåg var saker hände';
+
+  @override
+  String get permissionPrimingLocationBody =>
+      'Omi antecknar var varje konversation ägde rum, så att du kan hitta den senare utifrån platsen. Du kan ändra detta när som helst i Inställningar.';
+
+  @override
+  String get permissionPrimingLocationCta => 'Tillåt platsåtkomst';
+
+  @override
+  String get permissionPrimingLocationSample => 'Kaffe med Sam · Centrum';
+
+  @override
+  String get permissionPrimingBackgroundTitle => 'Låt Omi fortsätta arbeta i bakgrunden';
+
+  @override
+  String get pairingHavingTrouble => 'Problem?';
+
+  @override
+  String get pairingHoldCloseTitle => 'Håll Omi nära telefonen';
+
+  @override
+  String get pairingLookingForOmi => 'Letar efter din Omi…';
+
+  @override
+  String get pairingConnecting => 'Ansluter…';
+
+  @override
+  String get pairingConnected => 'Ansluten';
+
+  @override
+  String get pairingPickerClosed => 'Parkopplingsfönstret stängdes.';
+
+  @override
+  String get pairingReadyTitle => 'Din Omi är klar';
+
+  @override
+  String get firstMemoryListeningDevice => 'Lyssnar via din Omi';
+
+  @override
+  String get firstMemoryListeningPhone => 'Lyssnar via din telefon';
+
+  @override
+  String get firstMemoryMicrophoneNeeded => 'Omi behöver mikrofonen för att höra dig.';
+
+  @override
+  String get firstMemoryAllowMicrophone => 'Tillåt mikrofon';
+
+  @override
+  String get firstMemoryCouldNotStart => 'Omi kunde inte börja lyssna. Du kan hoppa över det här just nu.';
+
+  @override
+  String get firstMemoryFreeTalkTitle => 'Berätta om din vecka för Omi';
+
+  @override
+  String get firstMemoryFreeTalkDevice => 'Bara prata. Din Omi lyssnar redan, du behöver inte trycka på några knappar.';
+
+  @override
+  String get firstMemoryFreeTalkPhone => 'Bara prata. Just nu lyssnar Omi via din telefon.';
+
+  @override
+  String get firstMemoryFreeTalkHints =>
+      'Till exempel: vad du jobbar med, vad du gör på fritiden eller vem du ska träffa i veckan.';
+
+  @override
+  String get firstMemoryTranscriptPlaceholder => 'Det du säger visas här medan du pratar.';
+
+  @override
+  String get pairingAddDevice => 'Lägg till enhet';
+
+  @override
+  String get pairingAddDeviceHint => 'Slå på enheten och håll den nära telefonen. Tryck sedan på Lägg till enhet.';
+
+  @override
+  String get pairingLookingForDevice => 'Letar efter din enhet…';
+
+  @override
+  String get pairingConnectFailed =>
+      'Det gick inte att ansluta. Kontrollera att lampan lyser rött och att enheten är intill telefonen, eller välj en annan enhet.';
+
+  @override
+  String get pairingPickerUnavailable => 'Parkopplingsfönstret kunde inte öppnas. Försök igen om en stund.';
+
+  @override
+  String get pairingSetupFailed => 'Konfigurationen blev inte klar. Håll enheten nära telefonen och försök igen.';
+
+  @override
+  String get deviceOnboardingSkipStep => 'Hoppa över det här steget';
+
+  @override
+  String get voiceProfileNotesOnTheWay => 'Dina anteckningar är på väg till Hem';
+
+  @override
+  String get voiceProfileRecordingInProgress =>
+      'Omi spelar in en konversation just nu. Avsluta den först och kom sedan tillbaka för att lära Omi din röst.';
+
+  @override
+  String playbackSkipBack(String seconds) {
+    return 'Tillbaka $seconds sekunder';
+  }
+
+  @override
+  String playbackSkipForward(String seconds) {
+    return 'Framåt $seconds sekunder';
+  }
+
+  @override
+  String speakerTalkTime(String duration) {
+    return 'Taltid $duration';
+  }
+
+  @override
+  String speakerClipPlay(String time) {
+    return 'Spela upp klipp vid $time';
+  }
+
+  @override
+  String get speakerClipStop => 'Stoppa klipp';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Ändra hastighet till $speed';
+  }
+
+  @override
+  String get deviceCatchUpFromOmi => 'från din Omi';
+
+  @override
+  String get deviceNotUploading => 'Laddas inte upp';
+
+  @override
+  String get deviceSafeOnPhone => 'tryggt sparat på den här telefonen';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '$duration laddas upp';
+  }
+
+  @override
+  String get onTheWayMovingFromOmi =>
+      'Ljud flyttas från din Omi till den här telefonen. Konversationer visas allt eftersom ljudet kommer fram.';
+
+  @override
+  String get uploadsNotGoingThrough => 'Uppladdningen fungerar inte';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count inspelningar är tryggt sparade på den här telefonen. Omi försöker igen automatiskt.',
+      one: '1 inspelning är tryggt sparad på den här telefonen. Omi försöker igen automatiskt.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Kunde inte ladda upp';
+
+  @override
+  String get localAudioKeepRecent => 'Senaste 7 dagarna';
+
+  @override
+  String get localAudioKeepAlways => 'Alltid';
+
+  @override
+  String get localAudioKeepRecentSubtitle => 'Nyliga konversationer spelas upp direkt. Upp till 2 GB.';
+
+  @override
+  String get localAudioKeepAlwaysSubtitle => 'Alla inspelningar sparas på den här telefonen.';
+
+  @override
+  String get syncCardNoNewRecordings => 'Inga nya inspelningar att synka';
+
+  @override
+  String get deviceAlsoCatchingUp => 'hämtar också från din Omi';
+
+  @override
+  String localAudioKeepDays(int days) {
+    return '$days dagar';
+  }
+
+  @override
+  String get localAudioKeepUntilDeleted => 'Tills du tar bort det';
+
+  @override
+  String get localAudioKeepCurrentSubtitle => 'Din nuvarande inställning. Välj ett alternativ nedan för att ändra den.';
+
+  @override
+  String get localAudioKeepRecentConfirmTitle => 'Spara bara de senaste 7 dagarna?';
+
+  @override
+  String get localAudioKeepRecentConfirmMessage =>
+      'Ljud som är äldre än 7 dagar tas bort från den här telefonen. Dina konversationer finns kvar, liksom ljud som Omi sparar i molnet.';
+
+  @override
+  String get localAudioKeepRecentConfirmAction => 'Ta bort äldre ljud';
+
+  @override
+  String homeLockedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count inspelningar väntar',
+      one: '1 inspelning väntar',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeLockedSubtitle => 'Sparas säkert · lås upp för att läsa';
+
+  @override
+  String get homeLockedSubtitleNoPlans => 'Sparas säkert tills din gräns nollställs';
+
+  @override
+  String get homeTakingLonger => 'Tar längre tid än vanligt';
+
+  @override
+  String get homeFinishingOpensWhenReady => 'Öppnas så snart den är klar';
+
+  @override
+  String get activityOnThisPhone => 'På den här telefonen';
+
+  @override
+  String activityOnThisPhoneSummary(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count inspelningar, sparas bara på den här telefonen',
+      one: '1 inspelning, sparas bara på den här telefonen',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get activityTranscribeAll => 'Transkribera alla';
+
+  @override
+  String homeRowCouldNotFinish(String title) {
+    return 'Kunde inte slutföra ”$title”';
+  }
+
+  @override
+  String get homeRowCouldNotFinishUntitled => 'En konversation kunde inte slutföras';
+
+  @override
+  String get homeRecordingCouldNotSend => 'En inspelning kunde inte skickas';
+
+  @override
+  String get cancelCheckMyOmi => 'Kolla min Omi';
+
+  @override
+  String get firstMemoryKeepTalking => 'Fortsätt prata…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Vi känner igen din röst';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/mån';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Spara $percent%';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Sparat. Ny konversation har startat.';
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Tysta / Slå på ljud';
+
+  @override
+  String get pairingWakeStepPress => 'Håll knappen intryckt tills Omi vibrerar.';
+
+  @override
+  String get pairingWakeStepLight =>
+      'Titta efter ett rött ljus, med fast sken eller blinkande. Rött betyder att den är på och redo att parkopplas. Lyser den redan rött? Då är du redo.';
+
+  @override
+  String get pairingWakeStepClose => 'Håll den intill telefonen och tryck sedan på Fortsätt.';
+
+  @override
+  String get pairingChooseDifferentDevice => 'Välj en annan enhet';
+
+  @override
+  String get pairingStillConnecting =>
+      'Ansluter fortfarande… Kontrollera att lampan lyser rött och att enheten är precis intill telefonen.';
+
+  @override
+  String get pairingSwitchingDevice => 'Stoppar den här enheten…';
+
+  @override
+  String get pairingHelpTitle => 'Hjälp med parkoppling';
+
+  @override
+  String get pairingHelpLightTitle => 'Vad lampan betyder';
+
+  @override
+  String get pairingHelpLightRed => 'Rött: på och redo att parkopplas';
+
+  @override
+  String get pairingHelpLightBlinking => 'Blinkande rött: på och väntar på att telefonen ska ställa klockan';
+
+  @override
+  String get pairingHelpLightBlue => 'Blått: ansluten till telefonen';
+
+  @override
+  String get pairingHelpLightOff => 'Inget ljus: avstängd eller batteriet är tomt. Ladda den i några minuter.';
+
+  @override
+  String get pairingHelpPowerTitle => 'Slå på och av';
+
+  @override
+  String get pairingHelpTurnOn => 'Slå på: håll knappen intryckt tills Omi vibrerar.';
+
+  @override
+  String get pairingHelpTurnOff => 'Slå av: håll knappen intryckt i 3 sekunder.';
+
+  @override
+  String get pairingHelpWaitAfterOff => 'Har du precis stängt av den? Vänta några sekunder innan du slår på den igen.';
+
+  @override
+  String get pairingHelpStillTitle => 'Ansluter den fortfarande inte?';
+
+  @override
+  String get pairingHelpKeepClose => 'Håll Omi precis intill telefonen och ha Bluetooth på.';
+
+  @override
+  String get pairingHelpRestart => 'Slå av och på Omi igen och försök sedan på nytt.';
+
+  @override
+  String get pairingHelpOtherDevices => 'Använder du en annan enhet? Se alla enheter som stöds';
+
+  @override
+  String get connectAgentChatApps => 'Chattappar';
+
+  @override
+  String get connectClaudeTitle => 'Anslut Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Det tar ungefär en minut. Lägg till Omi en gång i Claude, så fungerar det på din telefon och dator.';
+
+  @override
+  String get connectClaudeStepCopy => 'Vi kopierar Omis serverlänk';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Länken finns i urklippet när Claude öppnas.';
+
+  @override
+  String get connectClaudeStepAdd => 'Klistra in den i en anpassad anslutning';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Claude öppnas på Lägg till anpassad anslutning. Kalla den Omi och klistra in länken.';
+
+  @override
+  String get connectClaudeStepApprove => 'Tryck på Lägg till, sedan Anslut och logga in på Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Använd samma konto som här och gå sedan tillbaka. Vi kontrollerar anslutningen automatiskt.';
+
+  @override
+  String get connectClaudeOpen => 'Kopiera länk och öppna Claude';
+
+  @override
+  String get disconnectClaude => 'Koppla från Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Koppla från Claude?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude kan inte längre läsa dina Omi-minnen, konversationer eller uppgifter.';
+
+  @override
+  String get connectAiPromptTitle => 'Använd Omi med AI:n du redan använder';
+
+  @override
+  String get connectAiPromptSubtitle => 'Anslut en gång och fråga sedan om dina konversationer, minnen och uppgifter.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Ett tryck';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Ungefär en minut';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Jag använder inte AI-verktyg';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Om Claude ber om ett OAuth Client ID anger du $clientId och lämnar klienthemligheten tom.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Du kan ansluta när som helst i Inställningar › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor med flera';
+
+  @override
+  String get connectAiPromptGearHint => 'Anslut ChatGPT, Claude eller dina agenter när som helst i Inställningar.';
+
+  @override
+  String get recapNotifyTitle => 'Din dagliga sammanfattning är klar';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi sammanfattar din dag: höjdpunkterna, beslut och uppgifter. Slå på notiser för att få varje sammanfattning så snart den är klar.';
+
+  @override
+  String get recapNotifyAllow => 'Aktivera aviseringar';
+
+  @override
+  String get livePreviewLiveTextReason => 'Se dina ord visas medan du pratar.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Börjar du i dag, första debitering runt $date';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'Radera från den här telefonen';
+
+  @override
+  String get storageDeleteFromOmi => 'Radera från din Omi';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Ta bort $duration från den här telefonen?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Ta bort $duration från din Omi?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Dina enheter';
+
+  @override
+  String get pairingYourDevicesHint => 'Tryck på enheten du vill ansluta.';
+
+  @override
+  String get pairingDeviceNearby => 'I närheten';
+
+  @override
+  String get pairingDeviceNotNearby => 'Inte i närheten';
+
+  @override
+  String get pairingDeviceChecking => 'Kontrollerar…';
+
+  @override
+  String get pairingDeviceCurrent => 'Aktuell enhet';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Kunde inte ansluta';
+
+  @override
+  String get pairingDeviceOptions => 'Enhetsalternativ';
+
+  @override
+  String get pairingRemoveDevice => 'Ta bort från Omi';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Det gick inte att ta bort den här enheten. Försök igen eller ta bort den under Inställningar > Omi > Tillbehör.';
+
+  @override
+  String get pairingPairNewDevice => 'Parkoppla en ny enhet';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Finns den inte i listan? Slå på den, håll den nära telefonen och parkoppla den sedan som en ny enhet.';
+
+  @override
+  String get voiceSetupTitle => 'Lär Omi att känna igen röster';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total klara';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Röstigenkänning är på';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Röster som Omi känner igen: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Din röst';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi känner igen din röst';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Så att Omi aldrig misstar dig för någon annan';
+
+  @override
+  String get voiceSetupCloudAudio => 'Ljud i molnet';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Inspelningar sparas så att Omi kan lära sig av dem';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi lär sig röster från sparade inspelningar';
+
+  @override
+  String get voiceSetupRemember => 'Kom ihåg namngivna röster';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi sparar ett kort röstprov på varje person du namnger';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omi sparar ett kort röstprov när du namnger någon';
+
+  @override
+  String get voiceSetupTurnOn => 'Slå på';
+
+  @override
+  String get voiceSetupTeach => 'Lär Omi';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Slå på röstsparande så att Omi kan känna igen $name nästa gång.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Ljud i molnet är av';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi lär sig röster från sparade inspelningar. Slå på ljud i molnet så att Omi kan känna igen $name.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Rösten sparades inte';
+
+  @override
+  String get personVoiceSection => 'Röst';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi känner igen rösten hos $name';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Lär sig rösten hos $name…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Inget röstprov än';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Markera $name i ett samtal så sparar Omi ett kort röstprov.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Ytterligare cirka $seconds s tydligt tal från $name räcker.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi behöver också ett röstprov på $name. Slutför röstinställningen under Personer först.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi behöver också ett röstprov på $name. Markera personen i ett samtal.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Det gick inte att ta bort alla: $deleted/$total borttagna. Försök igen med resten.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi spelar in ett samtal just nu. Avsluta det så sparar Omi det som vanligt och lyssnar sedan efter din röst.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Avsluta samtalet och lär Omi';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Det gick inte att avsluta samtalet. Försök igen.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Nämn någon i ett samtal så lär sig Omi känna igen rösten';
+
+  @override
+  String get storageOnThisPhone => 'På den här telefonen';
+
+  @override
+  String get storageOnYourOmi => 'På din Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'På den här telefonen $phone · På din Omi $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Ta bort $duration ljud?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration på telefonen';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Över den här månadens molnminuter. Telefonen transkriberar inspelningarna gratis medan den laddas.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Transkriberar på den här telefonen…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Förbereder transkribering på telefonen';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Anslut till Wi-Fi för att konfigurera transkribering på telefonen';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Den här telefonen kan inte transkribera inspelningen. Använd månadens minuter eller uppgradera.';
+
+  @override
+  String get processOnPhoneNow => 'Bearbeta nu på telefonen';
+
+  @override
+  String get useThisMonthsMinutes => 'Använd månadens minuter';
+
+  @override
+  String get phoneKeptUploadStarted => 'Laddar upp med månadens minuter';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration väntar';
+  }
+
+  @override
+  String get cloudHeldAudioBody => 'Bearbeta nu använder månadens minuter, med de senaste inspelningarna först.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'Bearbetar';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return 'Bearbetar $duration';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return 'Bearbetar $processed. $left fick inte plats inom månadens minuter.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Inga minuter kvar den här månaden';
+
+  @override
+  String get heldProcessNothingWaiting => 'Inget väntar på att bearbetas';
+
+  @override
+  String get onTheWayCloudHeldTitle => 'Väntar på att dina minuter förnyas';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return 'Bearbetas gratis när dina minuter förnyas den $date';
+  }
+
+  @override
+  String heldProcessesFreeAfter(String date) {
+    return 'Bearbetas gratis efter $date';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return 'Bearbetas gratis när dina minuter förnyas den $date. Bearbeta inspelningen nu med månadens minuter eller uppgradera.';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return 'Bearbetas gratis efter $date, eller uppgradera för att bearbeta nu';
+  }
+
+  @override
+  String get onDeviceChargingOnly => 'Ladda ner endast när telefonen laddas';
+
+  @override
+  String get onDeviceModelChoice => 'Modell';
+
+  @override
+  String get onDeviceModelChoiceBody => 'Varje modell stöder olika språk. Bara modellen du använder laddas ner.';
+
+  @override
+  String get onDeviceModelAuto => 'Auto';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Auto ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Väljer modell för transkriberingsspråket. Du använder $model.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      '25 europeiska språk, däribland engelska, spanska, franska, tyska, italienska, portugisiska, polska, nederländska, ryska och ukrainska.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Kinesiska, kantonesiska, japanska, koreanska och engelska.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Nästan 100 språk. Använd den här modellen när de andra inte stöder ditt språk.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => 'Nästan 100 språk. Mindre och snabbare, men mindre exakt.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Den här telefonen har mindre än 6 GB minne och använder därför Whisper base i stället för de större modellerna.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Byta talmodell?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Den nuvarande modellen tas bort från den här telefonen och $model ($size) laddas ner.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Byt';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Lägg Omi på laddaren för att uppdatera. Batteriavläsningen kan vara inaktuell.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Ansluter fortfarande · håll den nära din telefon';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tryck för att försöka igen';
+
+  @override
+  String get pairingStopConnecting => 'Avbryt anslutningen';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Inte i närheten ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Inspelningstid';
+
+  @override
+  String get recapRecordedExplainer => 'Inspelat tal i den här sammanfattningens konversationer.';
+
+  @override
+  String get recapScreenTimeTitle => 'Skärmtid';
+
+  @override
+  String get recapScreenTimeExplainer => 'Från Omi för Mac. Pausar över 5 minuter räknas inte.';
+
+  @override
+  String get recapNoMemories => 'Inga nya minnen i den här sammanfattningen.';
+
+  @override
+  String get recapNoTasks => 'Inga nya uppgifter i den här sammanfattningen.';
+
+  @override
+  String get newOwnerOfferTitle => 'Innan du går';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Få ditt första år med Omi Pro till ett engångspris för nya ägare.';
+
+  @override
+  String get newOwnerOfferPeriod => 'första året';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Sedan $regular/år. Avsluta när som helst.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Erbjudandet slutar $date';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Ta erbjudandet';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '$price dras i dag. Förnyas till $regular/år om du inte avslutar under Inställningar > Plan och användning.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Första året med Pro för $price fram till $date';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Sista dagen för ditt pris för nya ägare';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Erbjudandet på $price för första året med Pro slutar $date';
+  }
+
+  @override
+  String get connectAgentAdd => 'Lägg till en agent';
+
+  @override
+  String get connectAgentAddTitle => 'Lägg till en agent';
+
+  @override
+  String get connectAgentAddBody =>
+      'Ge agenten du vill ansluta ett namn. Den får en egen nyckel, så att du kan se när den senast använde Omi och återkalla nyckeln separat.';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, min assistent…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Ange ett namn för agenten.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Använd högst $max tecken.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Använd ett namn utan ”(Omi app)”.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Du har redan anslutit en agent som heter $name. Öppna den från listan i stället.';
+  }
+
+  @override
+  String get connectAgentCopyKeyInstead => 'Kan du inte öppna länkar? Kopiera nyckeln i stället';
+
+  @override
+  String get connectAgentCopyKeyHint => 'För agenter som bara förvarar hemligheter i ett valv som du fyller i själv.';
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Nyckel kopierad. Klistra in den bara i agentens hemliga valv och rensa sedan urklipp.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Kopiera själva nyckeln?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Alla som har den här nyckeln kan läsa dina Omi-minnen och konversationer tills du återkallar den. Klistra in den bara i ${name}s hemliga valv, aldrig i en chatt.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Kopiera nyckel';
+
+  @override
+  String get connectAgentKeyWhat => 'Nyckel';
+
+  @override
+  String get connectAgentReconnect => 'Anslut igen med en ny länk';
+
+  @override
+  String get connectAgentSignInSubtitle => 'Ansluter med Omi-inloggning';
+
+  @override
+  String connectAgentUsesConnection(String app) {
+    return 'Använder din $app-anslutning';
+  }
+
+  @override
+  String get connectAgentYourAgents => 'Andra agenter';
+
+  @override
+  String get connectAgentYourAgentsSubtitle =>
+      'Kodagenter och alla agenter som stöder MCP. Lägg till så många du vill.';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Koppla bort $name?';
+  }
+
+  @override
+  String get connectMuseSubtitle => 'Muse loggar in i Omi. Ingen nyckel att kopiera.';
+
+  @override
+  String get connectMuseStepPrompt => 'Klistra in prompten i Muse';
+
+  @override
+  String get connectMuseStepPromptBody => 'Muse konfigurerar Omi-anslutningen och ber om ett klient-ID.';
+
+  @override
+  String get connectMuseStepClientId => 'Ange Omis klient-ID';
+
+  @override
+  String connectMuseStepClientIdBody(String clientId) {
+    return 'Skriv $clientId när Muse frågar och låt klienthemligheten vara tom.';
+  }
+
+  @override
+  String get connectMuseStepApprove => 'Öppna länken och logga in i Omi';
+
+  @override
+  String get connectMuseStepApproveBody =>
+      'Muse skickar en inloggningslänk till dig. Godkänn Omi med samma konto som du använder här och kom tillbaka efteråt.';
+
+  @override
+  String get connectMuseCopyClientId => 'Kopiera klient-ID';
+
+  @override
+  String get connectMuseClientIdWhat => 'Klient-ID';
+
+  @override
+  String get homeAgentCardTitle => 'Anslut de AI-verktyg du redan använder till Omi';
+
+  @override
+  String get homeAgentCardBody =>
+      'Anslut ChatGPT, Claude eller din egen agent så att den kan svara utifrån dina konversationer och minnen.';
+
+  @override
+  String get onboardingAiToolsTitle => 'Vilken AI använder du?';
+
+  @override
+  String get onboardingAiToolsSubtitle => 'Omi kan ge dem dina minnen och konversationer. Välj alla som passar.';
+
+  @override
+  String get onboardingAiToolsCoding => 'Kodagenter';
+
+  @override
+  String get onboardingAiToolsPersonal => 'Personliga agenter';
+
+  @override
+  String get onboardingAiToolsPersonalDetail => 'Grok Bot, Muse, Instinct, Hermes, OpenClaw';
+
+  @override
+  String get onboardingAiToolsOther => 'Annat';
+
+  @override
+  String get onboardingAiToolsConnect => 'Anslut nu';
+
+  @override
+  String get onboardingAiToolsLater => 'Senare';
+
+  @override
+  String get connectAgentAgents => 'Agenter';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Väntar på anslutning';
+
+  @override
+  String get connectAgentLinkOnce => 'Länken fungerar en gång och utgår om 1 timme.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Ny länk';
+
+  @override
+  String get onboardingAiToolsNone => 'Jag använder inte AI-verktyg';
+
+  @override
+  String get onboardingAiToolsPick => 'Välj en för att ansluta den till Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Ej ansluten';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Ej ansluten sedan $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device är inte i närheten';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Flytta den närmare eller kontrollera att den är laddad';
 }

@@ -6,7 +6,7 @@ extension _CaptureUplinkPolicy on CaptureController {
   /// Socket setup/close may have tried to arm before deviceRecord existed.
   void _reconcileTranscriptionKeepAlive() {
     if (_captureControllerDisposed ||
-        _capture.stagedReadModel.phase != CapturePhase.pendantLive ||
+        (_capture.stagedReadModel.phase != CapturePhase.pendantLive && _microphone == null) ||
         !_shouldReconnectTranscriptionSocket ||
         _transcriptServiceReady ||
         (_keepAliveTimer?.isActive ?? false)) {
@@ -14,6 +14,7 @@ extension _CaptureUplinkPolicy on CaptureController {
     }
     _socketReconnectPending = true;
     _startKeepAliveServices();
+    _kickLiveRecovery('capture_started_without_socket');
   }
 
   /// A BLE codec request must not hold the serialized KeepAliveTick forever.
@@ -53,6 +54,14 @@ extension _CaptureUplinkPolicy on CaptureController {
     if (silencePaused) {
       final outcome = await _dispatchWithResumeFence(const ResumeSilencePaused());
       outcome.throwIfFailed();
+    }
+    final uid = _preferences.uid;
+    final previous = _preferences.getString(_microphoneRestoreKey(uid));
+    if (uid.isNotEmpty && (previous == 'open' || previous == 'muted')) {
+      final outcome =
+          await _capture.dispatch(LaunchRecovery(markerPending: true, mutedBefore: previous == 'muted', owner: uid));
+      outcome.throwIfFailed();
+      return;
     }
     final pending = _preferences.getBool(CaptureController._phoneRestorePendingKey);
     if (!pending) return;
@@ -133,6 +142,11 @@ extension _CaptureUplinkPolicy on CaptureController {
         await _ensureDeviceSocketConnection();
         if (!_committedUplinkAdmitted) continue;
         if (_bleBytesStream == null) await _initiateDeviceAudioStreaming();
+        if (_committedUplinkAdmitted &&
+            recordingState == RecordingState.deviceRecord &&
+            (!_usesNativeIngress || _ingressPort?.supportsIngressHealth == false)) {
+          _markCaptureStarted();
+        }
         _fenceUplinkForSync();
       }
     } catch (error, stack) {
@@ -146,6 +160,7 @@ extension _CaptureUplinkPolicy on CaptureController {
   }
 
   Future<void> _cancelUplinkAudio() async {
+    _stopLimitlessCustomLiveWatch();
     final previous = _bleBytesStream;
     _bleBytesStream = null;
     await previous?.cancel();
@@ -199,13 +214,14 @@ extension _CaptureUplinkPolicy on CaptureController {
     _publishCaptureChange();
   }
 
-  Future<void> _abandonTranscriptionSocket({required String reason}) async {
+  Future<void> _abandonTranscriptionSocket({required String reason, bool userStop = false}) async {
     final previousSocket = _socket;
+    _retireEndBarrier();
     _socket = null;
     _transcriptServiceReady = false;
     if (previousSocket != null) _completeWedgeSession(previousSocket, intentional: true);
     try {
-      await previousSocket?.stop(reason: reason);
+      await previousSocket?.stop(reason: reason, userStop: userStop);
     } catch (e, stack) {
       Logger.error('[SttMode] Failed to stop the previous socket after $reason: $e\n$stack');
     }
@@ -213,9 +229,6 @@ extension _CaptureUplinkPolicy on CaptureController {
 
   bool get _shouldReconnectTranscriptionSocket {
     final activeDeviceCapture = _recordingDevice != null && recordingState == RecordingState.deviceRecord && !isPaused;
-    final activePhoneOrSystemCapture = recordingState == RecordingState.record ||
-        recordingState == RecordingState.interrupted ||
-        recordingState == RecordingState.systemAudioRecord;
-    return activeDeviceCapture || activePhoneOrSystemCapture;
+    return _microphone != null || activeDeviceCapture || recordingState == RecordingState.systemAudioRecord;
   }
 }

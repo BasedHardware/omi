@@ -16,6 +16,13 @@ from utils.batch_pipeline.record_seal_budget import SweepBudget
 ROW = ('users', 'u', 'conversations', 'c')
 
 
+@pytest.fixture(autouse=True)
+def v3_wakes(monkeypatch):
+    wakes = []
+    monkeypatch.setattr(consumer, '_wake_v3', lambda uid, cid: wakes.append((uid, cid)))
+    return wakes
+
+
 @pytest.fixture
 def client():
     return StrictFirestore(
@@ -76,9 +83,19 @@ def test_peer_projection_race_is_retained_for_retry(client):
     assert client.rows[ROW]['audio_files'] == [{'id': 'peer'}]
 
 
-@pytest.mark.parametrize('result', [True, False, None, OSError('private path')])
-def test_consumer_clears_only_observed_marker_and_rotates_failed_work(monkeypatch, result):
+def consumer_client(monkeypatch, *, depth=1):
     client = MagicMock()
+    client.collection.return_value.limit.return_value.count.return_value.get.return_value = [
+        [SimpleNamespace(value=depth)]
+    ]
+    monkeypatch.setattr(jobs, 'retire_terminal', MagicMock(return_value=False))
+    monkeypatch.setattr(consumer, 'has_retained_raw_conversation_objects', MagicMock(return_value=False))
+    return client
+
+
+@pytest.mark.parametrize('result', [True, False, None, OSError('private path')])
+def test_consumer_clears_only_observed_marker_and_rotates_failed_work(monkeypatch, result, v3_wakes):
+    client = consumer_client(monkeypatch)
     ref = MagicMock()
     doc = SimpleNamespace(
         id=jobs.marker_id('u', 'c'),
@@ -90,23 +107,39 @@ def test_consumer_clears_only_observed_marker_and_rotates_failed_work(monkeypatc
     rebuild = MagicMock(side_effect=result) if isinstance(result, Exception) else MagicMock(return_value=result)
     monkeypatch.setattr(consumer, 'rebuild', rebuild)
     report = consumer.run(budget=SweepBudget(60), firestore_client=client)
-    client.collection.assert_called_once_with(jobs.COLLECTION)
+    assert client.collection.call_args.args == (jobs.COLLECTION,)
     client.collection.return_value.order_by.assert_called_once_with('requested_at')
-    client.collection.return_value.order_by.return_value.limit.assert_called_once_with(
-        consumer.MAX_COLLECTION_MARKERS + 1
-    )
+    client.collection.return_value.order_by.return_value.limit.assert_called_once_with(consumer.MAX_PER_PASS)
     assert client.write_option.call_args_list[0].kwargs == {'last_update_time': 'observed'}
     if result is True or result is False:
         ref.delete.assert_called_once()
         assert client.write_option.call_args.kwargs == {'last_update_time': ref.update.return_value.update_time}
     else:
         ref.delete.assert_not_called()
+    # Only a repaired row re-arms v3, so its conversation gains the pieces.
+    assert v3_wakes == ([('u', 'c')] if result is True else [])
     ref.update.assert_called_once()
     assert 'private' not in str(report) and 'owner_id' not in str(report)
 
 
+def test_a_failed_v3_wake_keeps_the_repair_marker(monkeypatch):
+    client = consumer_client(monkeypatch)
+    ref = MagicMock()
+    doc = SimpleNamespace(
+        id=jobs.marker_id('u', 'c'),
+        reference=ref,
+        update_time='observed',
+        to_dict=lambda: {'kind': jobs.KIND, 'owner_id': 'u', 'conversation_id': 'c'},
+    )
+    client.collection.return_value.order_by.return_value.limit.return_value.stream.return_value = [doc]
+    monkeypatch.setattr(consumer, 'rebuild', lambda *_: True)
+    monkeypatch.setattr(consumer, '_wake_v3', MagicMock(side_effect=OSError('unavailable')))
+    consumer.run(budget=SweepBudget(60), firestore_client=client)
+    ref.delete.assert_not_called()
+
+
 def test_consumer_never_deletes_concurrently_replaced_debt(monkeypatch):
-    client = MagicMock()
+    client = consumer_client(monkeypatch)
     ref = MagicMock()
     ref.delete.side_effect = FailedPrecondition('newer marker')
     doc = SimpleNamespace(
@@ -121,9 +154,35 @@ def test_consumer_never_deletes_concurrently_replaced_debt(monkeypatch):
     ref.update.assert_called_once()
 
 
+@pytest.mark.parametrize('age_days', [1, 30])
+def test_invalid_raw_is_a_kept_disposition_not_a_pass_error(monkeypatch, age_days, v3_wakes):
+    # Prod 2026-12-05: packs whose capture frames overlap by 10-29 s fail strict validation on
+    # every attempt; counting them as errors failed every scheduled pass. Their stored playback
+    # can still lag the objects, so the debt is kept, rotated, never deleted.
+    from datetime import datetime, timedelta, timezone
+
+    client = consumer_client(monkeypatch)
+    ref = MagicMock()
+    doc = SimpleNamespace(
+        id=jobs.marker_id('u', 'c'),
+        reference=ref,
+        update_time='observed',
+        create_time=datetime.now(timezone.utc) - timedelta(days=age_days),
+        to_dict=lambda: {'kind': jobs.KIND, 'owner_id': 'u', 'conversation_id': 'c'},
+    )
+    client.collection.return_value.order_by.return_value.limit.return_value.stream.return_value = [doc]
+    monkeypatch.setattr(consumer, 'rebuild', MagicMock(side_effect=ValueError('capture frames overlap')))
+    report = consumer.run(budget=SweepBudget(60), firestore_client=client)
+    assert report['outcome'] == 'ok'
+    assert report['dispositions'] == {'raw_invalid': 1}
+    ref.update.assert_called_once()
+    ref.delete.assert_not_called()
+    assert v3_wakes == []
+
+
 @pytest.mark.parametrize('mode', ['off', 'plan'])
 def test_kill_switch_and_preview_never_rebuild_or_write(monkeypatch, mode):
-    client = MagicMock()
+    client = consumer_client(monkeypatch)
     doc = SimpleNamespace(
         id=jobs.marker_id('u', 'c'),
         reference=MagicMock(),
@@ -141,6 +200,15 @@ def test_kill_switch_and_preview_never_rebuild_or_write(monkeypatch, mode):
     doc.reference.update.assert_not_called()
     if mode == 'off':
         client.collection.assert_not_called()
+
+
+@pytest.mark.parametrize('exists', [False, True])
+def test_demand_observation_has_a_bounded_point_read_and_exact_version(exists):
+    client = MagicMock()
+    ref = client.collection.return_value.document.return_value
+    ref.get.return_value = SimpleNamespace(exists=exists, update_time='observed-version')
+    assert jobs.pending_version('u', 'c', firestore_client=client) == ('observed-version' if exists else None)
+    ref.get.assert_called_once_with(field_paths=['kind'], timeout=1, retry=None)
 
 
 def test_marker_is_content_free_and_coalesces_by_owner():
@@ -184,7 +252,7 @@ def test_rebuild_updates_metadata_but_retains_marker_while_producer_is_pending(c
 
 
 def test_invalid_marker_rotates_without_rebuild_or_deletion(monkeypatch):
-    client = MagicMock()
+    client = consumer_client(monkeypatch)
     doc = SimpleNamespace(
         id='wrong',
         reference=MagicMock(),
@@ -231,7 +299,7 @@ def test_temporary_privacy_hold_retains_debt_until_it_clears(client, hold):
 def test_deadline_rotates_before_discovery_and_never_clears_marker(monkeypatch):
     from utils.batch_pipeline.record_seal_budget import BudgetExhausted
 
-    client = MagicMock()
+    client = consumer_client(monkeypatch)
     doc = SimpleNamespace(
         id=jobs.marker_id('u', 'c'),
         reference=MagicMock(),
@@ -250,19 +318,18 @@ def test_deadline_rotates_before_discovery_and_never_clears_marker(monkeypatch):
     doc.reference.delete.assert_not_called()
 
 
-@pytest.mark.parametrize('age_days,over_capacity,retired', [(0, False, False), (8, False, True), (0, True, True)])
-def test_confirmed_empty_markers_retire_by_creation_age_or_collection_pressure(
-    monkeypatch, age_days, over_capacity, retired
-):
+@pytest.mark.parametrize('age_days,over_capacity,retired', [(0, False, False), (8, False, True), (0, True, False)])
+def test_confirmed_empty_markers_retire_by_creation_age(monkeypatch, age_days, over_capacity, retired):
     from datetime import datetime, timedelta, timezone
 
-    client = MagicMock()
+    client = consumer_client(monkeypatch)
+    timestamp = datetime.now(timezone.utc) - timedelta(days=age_days)
     doc = SimpleNamespace(
         id=jobs.marker_id('u', 'c'),
         reference=MagicMock(),
         update_time='observed',
-        create_time=datetime.now(timezone.utc) - timedelta(days=age_days),
-        to_dict=lambda: {'kind': jobs.KIND, 'owner_id': 'u', 'conversation_id': 'c'},
+        create_time=timestamp,
+        to_dict=lambda: {'kind': jobs.KIND, 'owner_id': 'u', 'conversation_id': 'c', 'requested_at': timestamp},
     )
     client.collection.return_value.order_by.return_value.limit.return_value.stream.return_value = [doc]
     monkeypatch.setattr(consumer, 'MAX_COLLECTION_MARKERS', 0 if over_capacity else 10000)
@@ -275,6 +342,7 @@ def test_confirmed_empty_markers_retire_by_creation_age_or_collection_pressure(
     if retired:
         assert retire.call_args.kwargs == {
             'observed_update_time': doc.reference.update.return_value.update_time,
+            'allow_legacy': True,
             'firestore_client': client,
         }
     assert report['dispositions'] == {'retired_no_objects' if retired else 'deferred': 1}
@@ -286,7 +354,7 @@ def test_confirmed_empty_markers_retire_by_creation_age_or_collection_pressure(
 def test_collection_pressure_never_discards_privacy_hold_or_incomplete_discovery(monkeypatch):
     from datetime import datetime, timedelta, timezone
 
-    client = MagicMock()
+    client = consumer_client(monkeypatch)
     doc = SimpleNamespace(
         id=jobs.marker_id('u', 'c'),
         reference=MagicMock(),
@@ -302,7 +370,7 @@ def test_collection_pressure_never_discards_privacy_hold_or_incomplete_discovery
 
 
 def test_consumer_caps_work_independently_of_collection_scan(monkeypatch):
-    client = MagicMock()
+    client = consumer_client(monkeypatch, depth=3)
     docs = [
         SimpleNamespace(
             id=jobs.marker_id('u', str(i)),
@@ -393,7 +461,7 @@ def test_old_empty_marker_keeps_producer_minted_after_discovery(retirement_store
     from datetime import datetime, timedelta, timezone
 
     store, marker, _ = retirement_store
-    client = MagicMock()
+    client = consumer_client(monkeypatch)
     doc = SimpleNamespace(
         id=marker[-1],
         reference=MagicMock(),
@@ -431,7 +499,7 @@ def test_old_empty_marker_keeps_producer_minted_after_discovery(retirement_store
 def test_pressure_alerts_when_all_empty_candidates_are_fenced(monkeypatch, clear_one):
     from datetime import datetime, timedelta, timezone
 
-    client = MagicMock()
+    client = consumer_client(monkeypatch, depth=3)
     docs = [
         SimpleNamespace(
             id=jobs.marker_id('u', str(i)),
@@ -459,3 +527,101 @@ def test_pressure_alerts_when_all_empty_candidates_are_fenced(monkeypatch, clear
     assert consumer.PRESSURE_BLOCKED.collect()[0].samples[0].value == (0 if clear_one else 1)
     for doc in docs:
         doc.reference.delete.assert_not_called()  # Only the fenced transaction may retire empty debt.
+
+
+def test_uploaded_batch_ack_maps_each_marker_to_its_committed_version():
+    client = MagicMock()
+    versions = iter(['first', 'second'])
+    client.batch.return_value.commit.return_value = [SimpleNamespace(update_time=next(versions)) for _ in range(2)]
+    observed = jobs.mark_many('u', ['a', 'b'], firestore_client=client)
+    ordered_cids = [call.args[1]['conversation_id'] for call in client.batch.return_value.set.call_args_list]
+    assert observed == dict(zip(ordered_cids, ['first', 'second']))
+    client.batch.return_value.commit.assert_called_once_with(timeout=1, retry=None)
+
+
+@pytest.mark.parametrize('replacement', [False, True])
+def test_successful_close_retires_only_acknowledged_marker_version(replacement):
+    client = MagicMock()
+    ref = client.collection.return_value.document.return_value
+    state = {'version': 'newer' if replacement else 'acknowledged', 'present': True}
+    client.write_option.side_effect = lambda **kw: kw
+
+    def conditional_delete(*, option, **kwargs):
+        assert option == {'last_update_time': 'acknowledged'}
+        if state['version'] != option['last_update_time']:
+            raise FailedPrecondition('replacement must survive')
+        state['present'] = False
+
+    ref.delete.side_effect = conditional_delete
+    assert jobs.retire_observed('u', 'c', observed_update_time='acknowledged', firestore_client=client) is (
+        not replacement
+    )
+    assert state['present'] is replacement
+    ref.get.assert_not_called()
+    ref.update.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'fence',
+    [
+        'account',
+        'missing',
+        'tombstone',
+        'deleted',
+        'discarded',
+        'e2ee',
+        'migration',
+        'sync',
+        'owner_sync',
+        'generation',
+    ],
+)
+def test_demand_privacy_preflight_refuses_before_encoded_or_raw_discovery(client, monkeypatch, fence):
+    from fastapi import HTTPException
+    from database.batch_pipeline_privacy import privacy_owner_key
+    from utils.other import storage
+    from utils.sync import playback_metadata
+
+    client.rows[ROW]['record_lane_owner'] = 'batch_live_v1'
+    if fence == 'account':
+        client.rows[('account_deletions', 'u')] = {'wipe_status': 'completed'}
+    elif fence == 'missing':
+        client.rows.pop(('users', 'u'))
+    elif fence == 'tombstone':
+        client.rows[('users', 'u', 'deleted_conversations', 'c')] = {}
+    elif fence == 'e2ee':
+        client.rows[('users', 'u')]['data_protection_level'] = 'e2ee'
+    elif fence == 'migration':
+        client.rows[('users', 'u')]['migration_status'] = 'migrating'
+    elif fence == 'sync':
+        client.rows[ROW]['private_cloud_sync_enabled'] = False
+    elif fence == 'owner_sync':
+        client.rows[('users', 'u')]['private_cloud_sync_enabled'] = False
+    elif fence == 'generation':
+        client.rows[('batch_pipeline_privacy', privacy_owner_key('u'))] = {'purging': True}
+    else:
+        client.rows[ROW][fence] = True
+    monkeypatch.setattr(jobs, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(jobs, 'pending_version', lambda *args: 'version')
+    encoded, raw = MagicMock(), MagicMock()
+    monkeypatch.setattr(storage, 'list_audio_chunks', encoded)
+    monkeypatch.setattr(storage, 'list_packs', raw)
+    before = deepcopy(client.rows)
+    with pytest.raises(HTTPException) as error:
+        playback_metadata._refresh('u', 'c')
+    assert error.value.status_code == 404
+    encoded.assert_not_called()
+    raw.assert_not_called()
+    assert client.rows == before
+
+
+def test_demand_preflight_and_transactional_recheck_are_independent(client):
+    assert jobs.preflight_projection('u', 'c', firestore_client=client)
+    client.rows[('users', 'u')]['data_protection_level'] = 'e2ee'
+    assert (
+        jobs.apply_projection(
+            'u', 'c', {'audio_files': [{'id': 'new'}]}, expected_audio_files=[], firestore_client=client
+        )
+        is None
+    )
+    assert client.rows[ROW]['audio_files'] == []

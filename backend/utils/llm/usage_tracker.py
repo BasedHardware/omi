@@ -24,6 +24,9 @@ _usage_context: contextvars.ContextVar[Optional["UsageContext"]] = contextvars.C
     "llm_usage_context", default=None
 )
 
+# Optional per-scope token meter (model, input, output); a list is shared across context copies.
+_token_meter: contextvars.ContextVar[Optional[list]] = contextvars.ContextVar("llm_token_meter", default=None)
+
 # Thread-safe buffer for batching writes
 _buffer_lock = threading.Lock()
 _usage_buffer: Dict[str, Dict[str, int]] = {}
@@ -143,6 +146,10 @@ class LLMUsageCallback(BaseCallbackHandler):
                         model = _string_or_default(generation_info.get("model_name"), model)
                         break
 
+        meter = _token_meter.get()
+        if meter is not None and (input_tokens > 0 or output_tokens > 0):
+            meter.append((model, input_tokens, output_tokens))
+
         if input_tokens > 0 or output_tokens > 0:
             if self._flush_fn:
                 # Write immediately - skip buffering to avoid unbounded growth
@@ -233,6 +240,21 @@ def track_usage(uid: str, feature: str) -> Iterator[UsageContext]:
         _usage_context.reset(token)
 
 
+@contextmanager
+def meter_tokens() -> Iterator[list]:
+    """Collect (model, input_tokens, output_tokens) for LLM calls inside this scope.
+
+    Calls on threads that copy the context (``run_blocking``) are included; work started
+    without a context copy is not, so the meter is a lower bound.
+    """
+    records: list = []
+    token = _token_meter.set(records)
+    try:
+        yield records
+    finally:
+        _token_meter.reset(token)
+
+
 def set_usage_context(
     uid: str, feature: str, *, surface: str | None = None, turn_id: str | None = None
 ) -> UsageContextToken:
@@ -298,6 +320,7 @@ class Features:
     CONVERSATION_ACTION_ITEMS = "conv_action_items"
     WAKE_WORD_ADJUDICATION = "wake_word_adjudication"
     CONVERSATION_FOLDER = "conv_folder"
+    HISTORICAL_SUMMARY = "historical_summary"
     CONVERSATION_APPS = "conv_apps"
     OPEN_LOOP_CARD = "open_loop_card"
     OPEN_LOOP_DAILY = "open_loop_daily"

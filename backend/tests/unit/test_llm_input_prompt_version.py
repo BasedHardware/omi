@@ -23,6 +23,9 @@ BACKEND = Path(__file__).resolve().parents[2]
 # prompt. A change here can change the model's output for the same input.
 PROMPT_SOURCES: dict[str, tuple[str, ...]] = {
     'notes': (
+        'utils/summary_quality.py',
+        'utils/llm/notes_agent_prompt.py',
+        'config/notes_detail.py',
         'utils/llm/conversation_notes_prompts.py',
         'utils/llm/notes_packet.py',
         'utils/llm/notes_output.py',
@@ -39,7 +42,6 @@ PROMPT_SOURCES: dict[str, tuple[str, ...]] = {
         'utils/llm/speaker_evidence_prompt.py',
         'utils/llm/conversation_prompt_context.py',
         'utils/llm/output_language.py',
-        'utils/llm/action_item_v2.py',
         'utils/llm/conversation_processing.py',
         'utils/prompts.py',
         'models/structured.py',
@@ -63,8 +65,37 @@ PINNED: dict[str, dict[str, str]] = {
         'notes-1': '3f46a967f7c9e179f295724f3e9e4678515f87588b98bd62f130e2601a2e24bf',
         'notes-2': 'da38487a9fb7cc52ef0508b6fa3639c6724b42666c5b38600e5235fa9fbc7437',
         'notes-3': '5307871ec67f0f81cafbca8d9aa209dd4fdc3fe9eec9d13139156fd0706ac766',
+        'notes-4': '018b0f5c72af37d0ccb23f8a492ebfd88d8f8c28d30024042ad7ce0114efddc8',
+        'notes-5': '618f083cb5fb222e0982df19e52b2ad7e18b7b9871c839463eb931f3aa636801',
+        'notes-6': '25076427ce2b964154d4e1ccc272b48690e875cc937e65aa4e8d16533f401462',
+        'notes-7': 'e73813a82cc476d83424b516a264368c12708e2532ca259ee5b8d70dcb5e66c8',
+        'notes-8': '4a5a5a90a9a12e62c3cdc2fe2613a404e6d0b9d03aa3bc884a6e3d15a0161359',
+        # notes-9 digest refreshed in place: the from-segments request deadline
+        # only bounds how long the notes step may run. It cannot change the
+        # output for the same input, so the version is not bumped and existing
+        # notes-9 checkpoints stay reusable.
+        'notes-9': 'd150f39c05377979d9f7f42055f44b7abc9f1b548c06f12229d2e9482d25d135',
+        'notes-10': 'f30e589568d4f2050e800e032e2edff2d9c9117d48a2138db22bd48721d37450',
+        # The async notes runner changes scheduling while keeping the same prompt inputs and output schema.
+        # SCA-4146 refreshes the digest for deadline classification only. Keep completed checkpoints reusable.
+        # SCA-5535 refreshes it again for an import-path move in utils/llm/output_language.py (the pin moved
+        # from config.episodes to config.output_language); prompt text and output are unchanged.
+        # SCA-5535 PR4a drops an unused TYPE_CHECKING import of the deleted episode_evidence module from
+        # utils/llm/conversation_processing.py; prompt text and output are unchanged.
+        # SCA-5535 residue removal drops the unused episode_quality from utils/summary_quality.py; no notes
+        # code path called it, so prompt text and output are unchanged.
+        # SCA-5449 adds request-budget handling and notes-lane telemetry; neither changes generated output.
+        # SCA-4388 also changes explicit-template empty handling in a hashed module.
+        # Refreshed in place again (2026-12-01): deleting the ACTION_ITEMS_V2 arm removes utils/llm/action_item_v2.py
+        # from the sources and a prompt swap in conversation_processing.py that never ran for any account (no mode
+        # or cohort was ever bound), so prompt inputs and output are unchanged.
+        'notes-11': 'ad4467431b6707c53ec21fa11e69573834d30a61a12532aa232cf51d998a96c3',
+        # SCA-4852 notes-12, re-pinned on the merge with main (main's ACTION_ITEMS_V2 removal touches the sources).
+        'notes-12': '59b0ae12d0921fffe2bd9582a382519a96acc4baab7f860b2f3988354a1adcc1',
     },
-    'l1': {'l1-1': '0ad51076315481003b05af2a90ce18797539846e35f4970680dff906c00b7d70'},
+    # SCA-6066 changes model dispatch authorization. Admitted calls use the
+    # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
+    'l1': {'l1-1': 'a942e46fd3b975523d8401106347db495b7185d287fb8c3b203e698029283e0d'},
 }
 
 

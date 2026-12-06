@@ -53,6 +53,7 @@ def test_accepted_repair_reaches_exact_owner_check_after_new_upload_lookback(
     monkeypatch.setattr(sync, 'prepare_sync_uploads', lambda files, *args, **kwargs: files)
     monkeypatch.setattr(sync, 'get_sync_ledger_fence_mode', lambda: sync.SyncLedgerFenceMode.ACTIVE)
     monkeypatch.setattr(sync.legacy_dark, 'current_mode', lambda *args: sync.legacy_dark.LegacySyncMode.DARK)
+    monkeypatch.setattr(sync.legacy_dark, 'read_ledger_row', lambda _uid, _content_id: None)
     monkeypatch.setattr(
         sync,
         'classify_sync_lane',
@@ -73,7 +74,8 @@ def test_accepted_repair_reaches_exact_owner_check_after_new_upload_lookback(
     monkeypatch.setattr(sync, 'is_cloud_tasks_dispatch_enabled', lambda: False)
     monkeypatch.setattr(sync, 'has_byok_keys', lambda: False)
     # A staged name with a parseable capture time: admission reads it since #24501.
-    monkeypatch.setattr(sync, '_retrieve_file_paths_v2', lambda *args: ['omi_1792152000.bin'])
+    monkeypatch.setattr(sync, '_retrieve_file_paths_v2', lambda *args, **kwargs: ['omi_1792152000.bin'])
+    monkeypatch.setattr(sync, 'retained_source_offsets', lambda *args, **kwargs: {})
     monkeypatch.setattr(sync, 'compute_sync_content_id', lambda *args: 'original-content')
     checks = []
 

@@ -26,11 +26,14 @@ import logging
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from typing import Any, Callable, Iterable, Iterator
 from uuid import uuid4
 
 from google.cloud import firestore
 
+from config.firestore_read_levers import lever_enabled
+from database.privacy_check_metrics import POST_WINDOW_SWEEPS, PURGE_COMPLETED, observe_post_window_pending
 from database._client import get_firestore_client
 from database import rpc_deadline
 from database import legal_holds
@@ -51,7 +54,8 @@ RUN_BUDGET_SECONDS = 1200
 # Every RPC of the run, inside or outside units, is bounded by budget + this margin (< 1500 s).
 RUN_FINALIZE_SECONDS = 120
 # A dispatched generation that never ran (lost task, old consumer, exhausted
-# retries) is redriven after this, doubling per attempt up to the cap.
+# retries) is redriven after this, doubling per attempt up to the cap. A task
+# still in its queue is re-checked after this instead of redriven.
 REDRIVE_SECONDS = 600
 MAX_REDRIVE_SECONDS = 6 * 60 * 60
 HOLD_RECHECK_SECONDS = 60 * 60
@@ -62,6 +66,8 @@ UNIT_YIELD_SECONDS = 0.6
 GATE_KIND = 'explicit_memory_deletion'
 # An accepted delete's erasure lost the account gate to a same-account erasure: retry soon.
 BUSY_RETRY_SECONDS = 30
+ARTIFACT_RETRY_SECONDS = 240
+POST_WINDOW_DELAY = timedelta(minutes=10)
 
 
 class RunSuperseded(Exception):
@@ -106,11 +112,58 @@ def accept_fields(
 def arm_fields(uid: str, conversation_id: str, now: datetime | None = None) -> dict[str, Any]:
     """Fields a delete writes (merge) next to its tombstone; generation/attempts/progress survive re-arms."""
     current = now or _now()
-    return {'uid': uid, 'conversation_id': conversation_id, 'due_at': current, 'armed_at': current}
+    return {
+        'uid': uid,
+        'conversation_id': conversation_id,
+        'due_at': current,
+        'armed_at': current,
+        'arm_revision': uuid4().hex,
+    }
+
+
+def post_window_job(client: Any, uid: str, conversation_id: str) -> tuple[Any, dict[str, Any]]:
+    """A separate obligation survives completion or rollback of the first pass."""
+    current = _now()
+    fields = arm_fields(uid, conversation_id, current)
+    fields.update(
+        post_window=True,
+        due_at=firestore.DELETE_FIELD,
+        post_window_due_at=current + POST_WINDOW_DELAY,
+        # Old coalescers only enroll jobs without progress, and do not check
+        # due_at when adding siblings. Keep the delayed job out of those scans.
+        progress={'ns': 0},
+        post_window_started_at=firestore.SERVER_TIMESTAMP,
+    )
+    job = hashlib.sha256(f'post-window\x00{uid}\x00{conversation_id}'.encode()).hexdigest()[:40]
+    return client.collection(COLLECTION).document(job), fields
+
+
+def _arm(row: dict[str, Any]) -> dict[str, Any]:
+    # armed_at also detects re-arms from producers predating arm_revision.
+    return {'armed_at': row.get('armed_at'), 'arm_revision': row.get('arm_revision')}
+
+
+def _post_window_due(row: dict) -> datetime | None:
+    started = row.get('post_window_started_at')
+    if row.get('post_window') is True and isinstance(started, datetime):
+        return started + POST_WINDOW_DELAY
+    return None
+
+
+def _schedule(row: dict, at: datetime) -> dict[str, Any]:
+    if row.get('post_window') is True:
+        return {'post_window_due_at': at, 'due_at': firestore.DELETE_FIELD}
+    return {'due_at': at}
+
+
+def _scheduled_at(row: dict) -> datetime | None:
+    if row.get('post_window') is True and 'post_window_due_at' in row:
+        return row.get('post_window_due_at')
+    return row.get('due_at')
 
 
 def _in_transaction(client: Any, body: Callable[[Any], Any]) -> Any:
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def run(transaction):
         return body(transaction)
 
@@ -118,17 +171,22 @@ def _in_transaction(client: Any, body: Callable[[Any], Any]) -> Any:
 
 
 def due_jobs(
-    *, now: datetime | None = None, limit: int = 50, firestore_client: Any = None, collection: str = COLLECTION
+    *,
+    now: datetime | None = None,
+    limit: int = 50,
+    firestore_client: Any = None,
+    collection: str = COLLECTION,
+    post_window: bool = False,
 ) -> list[Any]:
     """Obligations whose next dispatch is due, oldest first (single-field ``due_at`` index)."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    query = (
-        client.collection(collection)
-        .where(filter=firestore.FieldFilter('due_at', '<=', now or _now()))
-        .order_by('due_at')
-        .limit(limit)
-    )
-    return list(query.stream())
+    queue = client.collection(collection)
+    field = 'post_window_due_at' if post_window else 'due_at'
+    query = queue.where(filter=firestore.FieldFilter(field, '<=', now or _now())).order_by(field).limit(limit)
+    rows = list(query.stream())
+    if collection == COLLECTION and not post_window:
+        observe_post_window_pending(queue, 'post_window_due_at', 'conversation_execution')
+    return rows
 
 
 def segment_records(
@@ -147,9 +205,15 @@ def segment_records(
     return [snapshot.to_dict() or {} for snapshot in query.stream()]
 
 
-def _segment_ref(client: Any, job: str, namespace: str, segment_id: str) -> Any:
+def segment_ref(client: Any, job: str, namespace: str, segment_id: str) -> Any:
     digest = hashlib.sha256(f'{namespace}\x00{segment_id}'.encode()).hexdigest()[:40]
     return client.collection(COLLECTION).document(job).collection(SEGMENTS).document(digest)
+
+
+def lease_held(row: dict[str, Any], *, now: datetime | None = None) -> bool:
+    """Whether a run owns this obligation row right now (renewals move ``lease_until``, never ``due_at``)."""
+    lease_until = row.get('lease_until')
+    return lease_until is not None and lease_until > (now or _now())
 
 
 def claim_dispatch(
@@ -165,7 +229,15 @@ def claim_dispatch(
         if not snapshot.exists:
             return None
         row = snapshot.to_dict() or {}
-        due = row.get('due_at')
+        due = _scheduled_at(row)
+        post_window_due = _post_window_due(row)
+        if row.get('post_window') is True and not lever_enabled('bpp_late_erasure_execute'):
+            if 'due_at' in row:
+                transaction.update(ref, _schedule(row, max(due or current, post_window_due or current)))
+            return None
+        if post_window_due is not None and post_window_due > current:
+            transaction.update(ref, _schedule(row, post_window_due))
+            return None
         lease_until = row.get('lease_until')
         if due is None or due > current or (lease_until is not None and lease_until > current):
             return None
@@ -177,7 +249,7 @@ def claim_dispatch(
             {
                 'generation': generation,
                 'attempts': attempts,
-                'due_at': current + timedelta(seconds=delay),
+                **_schedule(row, current + timedelta(seconds=delay)),
                 'dispatched_at': current,
             },
         )
@@ -187,15 +259,29 @@ def claim_dispatch(
 
 
 def defer(
-    job: str, seconds: float, *, now: datetime | None = None, firestore_client: Any = None, collection: str = COLLECTION
+    job: str,
+    seconds: float,
+    *,
+    now: datetime | None = None,
+    firestore_client: Any = None,
+    collection: str = COLLECTION,
+    generation: int | None = None,
 ) -> None:
-    """Make an obligation due again soon (e.g. its dispatch could not be enqueued)."""
+    """Make an obligation due after ``seconds`` (e.g. its dispatch could not be enqueued).
+
+    With ``generation``, only while that is still the obligation's generation.
+    """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection(collection).document(job)
 
     def body(transaction):
-        if ref.get(transaction=transaction).exists:
-            transaction.update(ref, {'due_at': (now or _now()) + timedelta(seconds=seconds)})
+        snapshot = ref.get(transaction=transaction)
+        if not snapshot.exists:
+            return
+        row = snapshot.to_dict() or {}
+        if generation is not None and int(row.get('generation') or 0) != generation:
+            return
+        transaction.update(ref, _schedule(row, (now or _now()) + timedelta(seconds=seconds)))
 
     _in_transaction(client, body)
 
@@ -221,18 +307,33 @@ def begin_run(
         row = snapshot.to_dict() or {}
         if int(row.get('generation') or 0) != generation:
             return 'superseded', row, None
+        if row.get('post_window') is True and not lever_enabled('bpp_late_erasure_execute'):
+            return 'superseded', row, None
+        post_window_due = _post_window_due(row)
+        if post_window_due is not None and post_window_due > current:
+            return 'superseded', row, None
         lease_until = row.get('lease_until')
         if lease_until is not None and lease_until > current:
             return 'in_progress', row, None
         lease_until = current + timedelta(seconds=LEASE_SECONDS)
-        due = row.get('due_at')
+        due = _scheduled_at(row)
+        progress_fields = {}
+        if collection == COLLECTION:
+            arm = _arm(row)
+            # An unversioned legacy cursor cannot prove which arm it covered.
+            # Rewind discovery once; segment journals remain owed and untouched.
+            if row.get('progress_arm') != arm:
+                row['progress'] = {}
+            row['progress_arm'] = arm
+            progress_fields = {'progress': row.get('progress') or {}, 'progress_arm': arm}
         transaction.update(
             ref,
             {
                 'run_token': token,
                 'lease_generation': generation,
                 'lease_until': lease_until,
-                'due_at': lease_until if due is None or due < lease_until else due,
+                **_schedule(row, max(lease_until, due or lease_until)),
+                **progress_fields,
             },
         )
         return 'run', row, token
@@ -249,10 +350,11 @@ def finish_run(
     now: datetime | None = None,
     firestore_client: Any = None,
     collection: str = COLLECTION,
+    erased_audio_source_ids: list[str] | None = None,
 ) -> bool:
     """Record the owning run's outcome; only ``completed`` removes the obligation. False if not owner."""
-    if outcome not in {'completed', 'held', 'failed', 'checkpointed', 'busy'}:
-        raise ValueError('outcome must be completed, held, failed, checkpointed or busy')
+    if outcome not in {'completed', 'held', 'failed', 'checkpointed', 'busy', 'artifact_pending'}:
+        raise ValueError('invalid purge outcome')
     client = firestore_client if firestore_client is not None else get_firestore_client()
     current = now or _now()
     ref = client.collection(collection).document(job)
@@ -264,22 +366,52 @@ def finish_run(
         row = snapshot.to_dict() or {}
         if int(row.get('generation') or 0) != generation or row.get('run_token') != token:
             return False
-        if outcome == 'completed':
-            transaction.delete(ref)
-            return True
-        release = {'run_token': None, 'lease_generation': None, 'lease_until': None, 'last_outcome': outcome}
-        if outcome == 'checkpointed':
-            # Progress was made: hand off at once and restart the lost-task backoff.
-            transaction.update(ref, {**release, 'due_at': current, 'attempts': 0})
-            return False
-        if outcome == 'busy':
-            # A same-account erasure held the gate, so that account is progressing: retry soon.
+        if collection == COLLECTION and row.get('progress_arm') != _arm(row):
+            # The owner still owes the new arm. Never let an obsolete run
+            # complete it or publish a cursor beyond newly added rows.
             transaction.update(
-                ref, {**release, 'due_at': current + timedelta(seconds=BUSY_RETRY_SECONDS), 'attempts': 0}
+                ref,
+                {
+                    'progress': {},
+                    'progress_arm': _arm(row),
+                    'run_token': None,
+                    'lease_generation': None,
+                    'lease_until': None,
+                    **_schedule(row, max(current, _post_window_due(row) or current)),
+                    'attempts': 0,
+                    'last_outcome': 'rearmed',
+                },
             )
             return False
+        release = {'run_token': None, 'lease_generation': None, 'lease_until': None, 'last_outcome': outcome}
+        queue = 'conversation_batch_purge' if collection == COLLECTION else 'conversation_erasure'
+        if outcome == 'completed':
+            if erased_audio_source_ids is not None and (row.get('audio_source_ids') or []) != erased_audio_source_ids:
+                # A late hold recorded more merge donors after this run claimed the job.
+                transaction.update(ref, {**release, 'due_at': current, 'last_outcome': 'rearmed'})
+                return False
+            if not row.get('post_window'):
+                stage_queue_rows(
+                    transaction,
+                    queue,
+                    'done',
+                    accepted_at=getattr(snapshot, 'create_time', None),
+                    disposition='deleted',
+                )
+            transaction.delete(ref)
+            return True
+        if outcome == 'checkpointed':
+            # Progress was made: hand off at once and restart the lost-task backoff.
+            transaction.update(ref, {**release, **_schedule(row, current), 'attempts': 0})
+            return False
+        if not row.get('post_window'):
+            stage_queue_rows(transaction, queue, 'noop')
+        if outcome in {'busy', 'artifact_pending'}:
+            wait = BUSY_RETRY_SECONDS if outcome == 'busy' else ARTIFACT_RETRY_SECONDS
+            transaction.update(ref, {**release, **_schedule(row, current + timedelta(seconds=wait)), 'attempts': 0})
+            return False
         wait = HOLD_RECHECK_SECONDS if outcome == 'held' else REDRIVE_SECONDS
-        transaction.update(ref, {**release, 'due_at': current + timedelta(seconds=wait)})
+        transaction.update(ref, {**release, **_schedule(row, current + timedelta(seconds=wait))})
         return False
 
     return _in_transaction(client, body)
@@ -301,6 +433,7 @@ class RunProgress:
         sleep: Callable[[float], None] = time.sleep,
         budget_seconds: float = RUN_BUDGET_SECONDS,
         started: float | None = None,
+        post_window: bool = False,
     ):
         self.client, self.job, self.generation, self.token, self.uid = client, job, generation, token, uid
         self.position = dict(position or {})
@@ -308,14 +441,22 @@ class RunProgress:
         self._started = clock() if started is None else started  # the run's entry, admission included
         self._budget = budget_seconds
         self._checkpointed = False  # every run saves at least one step before honouring its budget
+        self._post_window = post_window
 
     def _ref(self) -> Any:
         return self.client.collection(COLLECTION).document(self.job)
 
     def _owned(self, transaction: Any) -> None:
+        self._require_execution()
         snapshot = self._ref().get(transaction=transaction)
         row = (snapshot.to_dict() or {}) if snapshot.exists else {}
         if int(row.get('generation') or 0) != self.generation or row.get('run_token') != self.token:
+            raise RunSuperseded()
+        if row.get('progress_arm') != _arm(row):
+            raise RunSuperseded()
+
+    def _require_execution(self) -> None:
+        if self._post_window and not lever_enabled('bpp_late_erasure_execute'):
             raise RunSuperseded()
 
     @staticmethod
@@ -330,7 +471,7 @@ class RunProgress:
             self._owned(transaction)
             for segment_id in segment_ids:
                 transaction.set(
-                    _segment_ref(self.client, self.job, namespace, segment_id),
+                    segment_ref(self.client, self.job, namespace, segment_id),
                     {'namespace': namespace, 'segment_id': segment_id},
                 )
             transaction.update(self._ref(), {**self._renewal(), 'progress': position})
@@ -353,7 +494,7 @@ class RunProgress:
         def body(transaction):
             self._owned(transaction)
             for segment_id in done:
-                transaction.delete(_segment_ref(self.client, self.job, namespace, segment_id))
+                transaction.delete(segment_ref(self.client, self.job, namespace, segment_id))
             transaction.update(self._ref(), self._renewal())
 
         _in_transaction(self.client, body)
@@ -361,6 +502,7 @@ class RunProgress:
     @contextmanager
     def unit(self) -> Iterator[legal_holds.UnitAuthority]:
         # Erasures under the unit are fenced by its authority; see bounded_destructive_unit.
+        self._require_execution()
         with legal_holds.bounded_destructive_unit(
             self.uid, kind=GATE_KIND, wait_seconds=UNIT_GATE_WAIT_SECONDS
         ) as authority:
@@ -375,6 +517,7 @@ class RunProgress:
 
     def settle_stuck(self, resolve: Callable[[str], bool]) -> None:
         """Settle a unit gate left held by an unknown remote outcome, under that gate's own token."""
+        self._require_execution()
         client = legal_holds.account_deletion_firestore_client()
         stuck = legal_holds.stuck_remote_erasure(self.uid, kind=GATE_KIND, firestore_client=client)
         if stuck is None:
@@ -404,7 +547,7 @@ def _drop_segment_records(client: Any, job: str) -> None:
                 break
             batch = client.batch()
             for record in records:
-                batch.delete(_segment_ref(client, job, namespace, str(record.get('segment_id'))))
+                batch.delete(segment_ref(client, job, namespace, str(record.get('segment_id'))))
             batch.commit()
 
 
@@ -418,7 +561,7 @@ def run_job(
     budget_seconds: float = RUN_BUDGET_SECONDS,
 ) -> str:
     """Execute (or resume) one dispatched generation. Raises on a retryable failure."""
-    from database.batch_pipeline_conversation_purge import PurgeCheckpointed, purge_conversation
+    from database.batch_pipeline_conversation_purge import ArtifactUploadPending, PurgeCheckpointed, purge_conversation
 
     # The run's budget and its absolute RPC deadline start at entry: admission is debited too.
     started = clock()
@@ -430,6 +573,7 @@ def run_job(
         if claim != 'run' or row is None or token is None:
             return claim
         uid, conversation_id = str(row['uid']), str(row['conversation_id'])
+        post_window = row.get('post_window') is True
         progress = RunProgress(
             client,
             job,
@@ -441,6 +585,7 @@ def run_job(
             sleep=sleep,
             budget_seconds=budget_seconds,
             started=started,
+            post_window=post_window,
         )
 
         def finish(outcome: str) -> bool:
@@ -454,27 +599,52 @@ def run_job(
                 return 'no_tombstone' if finish('completed') else 'superseded'
             # Cheap preflight so a held obligation does not rescan; every unit re-checks under the gate.
             assert_account_deletion_permitted(uid)
-            purge_conversation(uid, conversation_id, progress, clock=clock)
+            if post_window:
+                purge_conversation(uid, conversation_id, progress, clock=clock, post_window=True)
+            else:
+                purge_conversation(uid, conversation_id, progress, clock=clock)
             if _owes_segments(client, job):
                 raise RuntimeError('batch purge finished with segment erasure still recorded')
         except RunSuperseded:
+            finish('checkpointed')  # re-arms rewind and redrive; another owner remains untouched
             return 'superseded'
         except LegalHoldActive:
             finish('held')
             return 'held'
+        except ArtifactUploadPending:
+            finish('artifact_pending')
+            return 'artifact_pending'
         except PurgeCheckpointed:
             finish('checkpointed')
             return 'checkpointed'
-        except BaseException:
-            try:
-                finish('failed')
-            except Exception:
-                pass  # The lease expires; the original failure is what the queue must see.
+        except Exception as error:
+            # Units acquire before erasing, so a unit that lost its gate wait erased nothing; progress is saved.
+            if lost_gate_to_peer(error, uid):
+                logger.info('conversation batch purge waiting for the account gate job=%s', job)
+                finish('busy')
+                return 'busy'
+            _finish_failed(finish)
             raise
-        return 'purged' if finish('completed') else 'superseded'
+        except BaseException:
+            _finish_failed(finish)
+            raise
+        if not finish('completed'):
+            return 'superseded'
+        if post_window:
+            POST_WINDOW_SWEEPS.labels('conversation_deleted').inc()
+        else:
+            PURGE_COMPLETED.labels('conversation_job').inc()
+        return 'purged'
 
 
-def _lost_gate_to_peer(error: BaseException, uid: str) -> bool:
+def _finish_failed(finish: Callable[[str], bool]) -> None:
+    try:
+        finish('failed')
+    except Exception:
+        pass  # The lease expires; the original failure is what the queue must see.
+
+
+def lost_gate_to_peer(error: BaseException, uid: str) -> bool:
     if type(error).__name__ == 'HTTPException' and getattr(error, 'status_code', None) == 409:
         return True  # the cascade's nested gate mapped a same-account peer to account_gate_busy
     try:
@@ -502,9 +672,18 @@ def run_erasure_job(
     if claim != 'run' or row is None or token is None:
         return claim
     uid, conversation_id = str(row['uid']), str(row['conversation_id'])
+    audio_source_ids = row.get('audio_source_ids') or []
 
-    def finish(outcome: str) -> bool:
-        return finish_run(job, generation, token, outcome, firestore_client=client, collection=ERASURE_COLLECTION)
+    def finish(outcome: str, *, erased_audio_source_ids: list[str] | None = None) -> bool:
+        return finish_run(
+            job,
+            generation,
+            token,
+            outcome,
+            firestore_client=client,
+            collection=ERASURE_COLLECTION,
+            erased_audio_source_ids=erased_audio_source_ids,
+        )
 
     try:
         tombstone = client.collection('users').document(uid).collection(TOMBSTONES).document(conversation_id)
@@ -513,11 +692,11 @@ def run_erasure_job(
             return 'no_tombstone' if finish('completed') else 'superseded'
         assert_account_deletion_permitted(uid)
         try:
-            erase(uid, conversation_id, [str(source) for source in row.get('audio_source_ids') or []])
+            erase(uid, conversation_id, [str(source) for source in audio_source_ids])
         except LegalHoldActive:
             raise
         except Exception as error:
-            if not _lost_gate_to_peer(error, uid):
+            if not lost_gate_to_peer(error, uid):
                 raise
             logger.info('conversation erasure waiting for the account gate job=%s', job)
             finish('busy')
@@ -532,7 +711,7 @@ def run_erasure_job(
         except Exception:
             pass  # The lease expires; the original failure is what the queue must see.
         raise
-    return 'erased' if finish('completed') else 'superseded'
+    return 'erased' if finish('completed', erased_audio_source_ids=audio_source_ids) else 'superseded'
 
 
 __all__ = [
@@ -551,6 +730,8 @@ __all__ = [
     'finish_run',
     'job_id',
     'job_ref',
+    'lease_held',
+    'post_window_job',
     'run_erasure_job',
     'run_job',
     'segment_records',

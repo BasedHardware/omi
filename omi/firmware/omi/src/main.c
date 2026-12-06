@@ -43,12 +43,12 @@ bool is_charging = false;
 bool is_off = false;
 bool blink_toggle = false;
 
-static void codec_handler(uint8_t *data, size_t len)
+static void codec_handler(uint8_t *data, size_t len, uint32_t frame)
 {
 #ifdef CONFIG_OMI_ENABLE_MONITOR
     monitor_inc_broadcast_audio();
 #endif
-    int err = broadcast_audio_packets(data, len);
+    int err = broadcast_audio_packets(data, len, frame);
     if (err) {
 #ifdef CONFIG_OMI_ENABLE_MONITOR
         monitor_inc_broadcast_audio_failed();
@@ -56,7 +56,7 @@ static void codec_handler(uint8_t *data, size_t len)
     }
 }
 
-static void mic_handler(int16_t *buffer)
+static void mic_handler(int16_t *buffer, uint32_t frame)
 {
 #ifdef CONFIG_OMI_ENABLE_MONITOR
     // Track total bytes processed (each sample is 2 bytes)
@@ -65,7 +65,7 @@ static void mic_handler(int16_t *buffer)
 
     // Hardware AAD (T5838) is handled inside mic.c; the mic callback only
     // forwards audio to the codec here.
-    int err = codec_receive_pcm(buffer, MIC_BUFFER_SAMPLES);
+    int err = codec_receive_pcm(buffer, frame);
     if (err) {
         LOG_ERR("Failed to process PCM data: %d", err);
     }

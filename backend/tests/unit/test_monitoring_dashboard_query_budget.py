@@ -86,14 +86,52 @@ def test_timeseries_rate_windows_are_at_most_five_minutes():
     for panel in timeseries_panels(dashboard()):
         for target in panel.get("targets", []):
             expr = target.get("expr") or ""
+            # A wider window is fine when it equals the step: each sample is then read once, never per step.
+            step = parse_duration_seconds(target.get("interval") or panel.get("interval"))
             for match in RATE_WINDOW.finditer(expr):
                 window = int(match.group(1)) * UNIT_SECONDS[match.group(2)]
-                if window > 300:
+                if window > 300 and window != step:
                     wide.append(f"{panel.get('title')!r} uses {match.group(0).split('[')[-1]}")
     assert wide == [], (
         "timeseries rate()/increase() windows wider than 5m pay the lookback at every step and blow the "
         "30s batch budget; instant stats may keep $__range:\n  " + "\n  ".join(wide)
     )
+
+
+def _target_expr(target):
+    return target.get("expr") or (target.get("promQLQuery") or {}).get("expr") or ""
+
+
+def test_day_scale_timeseries_read_each_sample_once_over_a_bounded_range():
+    """A per-day series may use a [1d] window only when the step is also one day and the range is pinned.
+
+    The window then equals the step, so each sample is read once (no per-step lookback overlap), and a fixed
+    relative time keeps the point count bounded whatever range the viewer picks. Cloud Monitoring targets keep
+    their PromQL under promQLQuery with their own step; Prometheus targets step at the panel interval.
+    """
+
+    bad = []
+    seen = 0
+    for panel in timeseries_panels(dashboard()):
+        for target in panel.get("targets", []):
+            expr = _target_expr(target)
+            for match in RATE_WINDOW.finditer(expr):
+                window = int(match.group(1)) * UNIT_SECONDS[match.group(2)]
+                if window < 86400:
+                    continue
+                seen += 1
+                step = parse_duration_seconds((target.get("promQLQuery") or {}).get("step") or panel.get("interval"))
+                span = re.fullmatch(r"now-(\d+)d/d", panel.get("timeFrom") or "")
+                if step != window or span is None or int(span.group(1)) > 31:
+                    bad.append(
+                        f"{panel.get('title')!r} window {match.group(0).split('[')[-1]} step "
+                        f"{(target.get('promQLQuery') or {}).get('step') or panel.get('interval')!r} "
+                        f"timeFrom {panel.get('timeFrom')!r}"
+                    )
+    assert seen >= 3, "expected the per-day capture-to-text, subscriptions and Home rows panels"
+    assert (
+        bad == []
+    ), "day-scale timeseries must step at their window over a pinned range of 31 days or less:\n  " + "\n  ".join(bad)
 
 
 def test_collapsed_rows_nest_their_panels():
@@ -160,4 +198,4 @@ def test_unmeasured_ptt_stats_never_supply_a_success_fallback():
         if panel.get('type') == 'stat':
             stats.append(panel['id'])
             assert panel['fieldConfig']['defaults']['noValue'] == 'not measured', panel['title']
-    assert set(stats) == {36, 37, 38, 39}
+    assert set(stats) == {36, 37, 38}

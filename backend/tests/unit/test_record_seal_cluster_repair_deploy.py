@@ -17,6 +17,29 @@ def documents(*args):
     return {(doc['kind'], doc['metadata']['name']): doc for doc in yaml.safe_load_all(result.stdout) if doc}
 
 
+def test_first_week_flag_is_off_in_every_production_batch_worker_workload():
+    docs = documents()
+    seen = set()
+    worker_deployment_seen = False
+
+    for (kind, name), doc in docs.items():
+        if kind == 'Deployment':
+            pod = doc['spec']['template']['spec']
+        elif kind == 'CronJob':
+            pod = doc['spec']['jobTemplate']['spec']['template']['spec']
+        else:
+            continue
+        if name in {'record-seal-worker', 'record-seal-sweeper', 'record-seal-repair'}:
+            seen.add(name)
+        for container in pod['containers']:
+            env = {entry['name']: entry.get('value') for entry in container.get('env', [])}
+            assert env['FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED'] == 'false', (kind, name, container['name'])
+            worker_deployment_seen |= container['name'] == 'worker'
+
+    assert worker_deployment_seen
+    assert seen == {'record-seal-worker', 'record-seal-sweeper', 'record-seal-repair'}
+
+
 def test_independent_job_uses_worker_identity_and_has_separate_deadline():
     docs = documents()
     repair = docs[('CronJob', 'record-seal-repair')]['spec']
@@ -24,15 +47,17 @@ def test_independent_job_uses_worker_identity_and_has_separate_deadline():
     assert repair['concurrencyPolicy'] == 'Forbid'
     assert sweep['jobTemplate']['spec']['activeDeadlineSeconds'] == 240
     assert repair['jobTemplate']['spec']['activeDeadlineSeconds'] == 1680
-    assert repair['jobTemplate']['spec']['backoffLimit'] == 0
+    assert repair['jobTemplate']['spec']['backoffLimit'] == 5
+    assert repair['jobTemplate']['spec']['backoffLimitPerIndex'] == 0
+    assert repair['jobTemplate']['spec']['maxFailedIndexes'] == 5
     pod = repair['jobTemplate']['spec']['template']['spec']
     worker = next(doc for (kind, _), doc in docs.items() if kind == 'Deployment')['spec']['template']['spec']
     assert pod['serviceAccountName'] == worker['serviceAccountName']
     assert pod['containers'][0]['image'] == worker['containers'][0]['image']
     assert pod['containers'][0]['command'] == ['python', 'scripts/record_seal_repair_job.py']
     env = {e['name']: e.get('value') for e in pod['containers'][0]['env']}
-    # Prod runs repair at 16 workers: 48 saturated per-row I/O (2026-11-05, #24729 rolled back).
-    assert env['RECORD_SEAL_REPAIR_WORKERS'] == '16'
+    # Match the live per-pod worker count; five independent CPU pods supply the extra capacity.
+    assert env['RECORD_SEAL_REPAIR_WORKERS'] == '8'
     assert env['RECORD_SEAL_REPAIR_ROW_SECONDS'] == '270'
     assert env['RECORD_SEAL_REPAIR_ENABLED'] == 'true'
     assert env['RECORD_SEAL_REPAIR_JOBS'] == 'on'
@@ -56,7 +81,7 @@ def test_independent_job_uses_worker_identity_and_has_separate_deadline():
     assert pod['containers'][0]['securityContext']['readOnlyRootFilesystem']
 
 
-def test_repair_pod_runs_on_batch_pipeline_pool_with_four_requested_cores():
+def test_repair_pod_runs_on_cpu_only_pool_with_three_requested_cores():
     pod = documents()[('CronJob', 'record-seal-repair')]['spec']['jobTemplate']['spec']['template']['spec']
     terms = pod['affinity']['nodeAffinity']['requiredDuringSchedulingIgnoredDuringExecution']['nodeSelectorTerms']
     assert terms == [
@@ -65,19 +90,15 @@ def test_repair_pod_runs_on_batch_pipeline_pool_with_four_requested_cores():
                 {
                     'key': 'cloud.google.com/gke-nodepool',
                     'operator': 'In',
-                    'values': ['batch-pipeline-pool'],
+                    'values': ['api-pool'],
                 }
             ]
         }
     ]
-    # The pool is tainted; without these the pod never schedules there.
-    assert {(t['key'], t['value'], t['effect']) for t in pod['tolerations']} == {
-        ('omi.ai/batch-pipeline', 'true', 'NoSchedule'),
-        ('nvidia.com/gpu', 'present', 'NoSchedule'),
-    }
+    assert 'tolerations' not in pod  # The CPU pool has no GPU/batch taint.
     resources = pod['containers'][0]['resources']
-    # Reserve the full CPU limit. Memory still differs, so pod QoS is Burstable.
-    assert resources['requests']['cpu'] == '4'
+    # Leave capacity for node daemons on n2-standard-4; limit stays four CPU.
+    assert resources['requests']['cpu'] == '3'
     assert resources['limits']['cpu'] == '4'
     assert 'nvidia.com/gpu' not in resources['limits']
 
@@ -134,30 +155,47 @@ def test_cpu_admission_switch_is_declared_in_runtime_manifest_and_listen_chart()
         for service in config['cloud_run']['services'].values():
             assert service['env'][key]['value'] == 'true'
         values = backend / f'charts/backend-listen/{stage}_omi_backend_listen_values.yaml'
-        entries = yaml.load(values.read_text(), Loader=yaml.CSafeLoader)['env']
-        assert next(e for e in entries if e['name'] == key)['value'] == 'true'
-        rendered = subprocess.run(
-            [
-                'helm',
-                'template',
-                'sealrules-test',
-                str(backend / 'charts/backend-listen'),
-                '-f',
-                str(values),
-                '--set-string',
-                'image.tag=synthetic',
-                '--set-string',
-                f'privateEnv.{key}=false',
-            ],
-            capture_output=True,
-            text=True,
-        )
-        assert rendered.returncode == 0
-        deployment = next(
-            d for d in yaml.load_all(rendered.stdout, Loader=yaml.CSafeLoader) if d and d['kind'] == 'Deployment'
-        )
-        entries = deployment['spec']['template']['spec']['containers'][0]['env']
-        assert [e['value'] for e in entries if e['name'] == key] == ['false']
+        stage_values = yaml.load(values.read_text(), Loader=yaml.CSafeLoader)
+        assert next(e for e in stage_values['env'] if e['name'] == key)['value'] == 'true'
+
+        def render(*overrides):
+            return subprocess.run(
+                [
+                    'helm',
+                    'template',
+                    'sealrules-test',
+                    str(backend / 'charts/backend-listen'),
+                    '-f',
+                    str(values),
+                    '--set-string',
+                    'image.tag=synthetic',
+                    *overrides,
+                ],
+                capture_output=True,
+                text=True,
+            )
+
+        def listen_env(result):
+            assert result.returncode == 0, result.stderr
+            deployment = next(
+                d for d in yaml.load_all(result.stdout, Loader=yaml.CSafeLoader) if d and d['kind'] == 'Deployment'
+            )
+            return [
+                e.get('value')
+                for e in deployment['spec']['template']['spec']['containers'][0]['env']
+                if e['name'] == key
+            ]
+
+        assert listen_env(render()) == ['true']
+        rendered = render('--set-string', f'privateEnv.{key}=false')
+        if (stage_values.get('privateSecretEnv') or {}).get('keys'):
+            # The chart's guard fires only when privateSecretEnv.keys is non-empty. Such a stage refuses
+            # any literal privateEnv overlay, so this switch changes only by editing the values file
+            # (a reviewed deploy), not by an overlay.
+            assert rendered.returncode != 0
+            assert 'privateEnv is retired once privateSecretEnv is set' in rendered.stderr
+        else:
+            assert listen_env(rendered) == ['false']
         pusher_values = backend / f'charts/pusher/{stage}_omi_pusher_values.yaml'
         pusher_entries = yaml.load(pusher_values.read_text(), Loader=yaml.CSafeLoader)['env']
         assert next(e for e in pusher_entries if e['name'] == key)['value'] == 'true'
@@ -185,7 +223,8 @@ def test_either_job_keeps_shared_narrow_pod_list_role():
     docs = documents('--set', 'recordSealRepair.enabled=false')
     assert ('CronJob', 'record-seal-repair') not in docs and ('Role', 'record-seal-sweeper') in docs
     docs = documents(
-        '--set', 'recordSealSweeper.enabled=false,recordSealRepair.enabled=false,recordSealWorker.enabled=false'
+        '--set',
+        'recordSealSweeper.enabled=false,recordSealRepair.enabled=false,recordSealWorker.enabled=false,recordProjectionRebuild.enabled=false',
     )
     assert not any(kind in {'CronJob', 'Role', 'RoleBinding'} for kind, _ in docs)
 
@@ -270,6 +309,22 @@ def test_projection_debt_kill_switch_reaches_cron_without_disabling_seal_repair(
         assert env['RECORD_SEAL_REPAIR_ENABLED'] == 'true'
 
 
+def test_projection_jobs_pin_customer_project_only_for_named_firestore_database():
+    for database in ('', 'omi-uc1'):
+        docs = documents(
+            '--set', 'recordProjectionRebuild.sweepEnabled=true', '--set-string', f'firestoreDatabaseId={database}'
+        )
+        for name in ('record-projection-consume', 'record-projection-census', 'record-projection-sweep'):
+            pod = docs[('CronJob', name)]['spec']['jobTemplate']['spec']['template']['spec']
+            env = {e['name']: e.get('value') for e in pod['containers'][0]['env']}
+            if database:
+                assert env['FIRESTORE_DATABASE_ID'] == database
+                assert env['OMI_CUSTOMER_DATA_PROJECT'] == env['OMI_FIRESTORE_DATA_PLANE_PROJECT']
+            else:
+                assert 'FIRESTORE_DATABASE_ID' not in env
+                assert 'OMI_CUSTOMER_DATA_PROJECT' not in env
+
+
 def test_pusher_flag_can_arrive_unshadowed_from_existing_runtime_configmap():
     backend = Path(__file__).resolve().parents[2]
     result = subprocess.run(
@@ -308,7 +363,17 @@ def test_worker_deploy_gates_selected_source_before_build_or_helm():
     assert not gate.get('continue-on-error', False)
     assert gate['with']['source_sha'] == '${{ steps.vars.outputs.source_sha }}'
     assert gate['with']['project_id'] == '${{ vars.RUNTIME_GCP_PROJECT_ID }}'
-    controls = steps[gate_index - 1]
+    # The optional worker helper has its own checkout; the Firestore gate owns
+    # this path, not whichever step happens to be immediately before the gate.
+    control_checkouts = [
+        (i, step)
+        for i, step in enumerate(steps)
+        if step.get('uses', '').startswith('actions/checkout@')
+        and step.get('with', {}).get('path') == '.github/firestore-workflow'
+    ]
+    assert len(control_checkouts) == 1
+    controls_index, controls = control_checkouts[0]
+    assert controls_index < gate_index
     assert 'if' not in controls
     assert controls['with']['ref'] == '${{ github.workflow_sha }}'
     assert controls['with']['path'] == '.github/firestore-workflow'
@@ -319,5 +384,20 @@ def test_worker_deploy_gates_selected_source_before_build_or_helm():
         for i, step in enumerate(steps)
         if step.get('name') in {'Build and Push Docker image', 'Verify promoted worker digest'}
         or 'upgrade --install' in step.get('run', '')
+        or 'worker_image_only.py deploy' in step.get('run', '')
     ]
-    assert len(mutations) == 3 and all(i > gate_index for i in mutations)
+    assert len(mutations) == 4 and all(i > gate_index for i in mutations)
+
+
+def test_fresh_lane_has_minute_cadence_and_explicit_rollback():
+    repair = documents()[('CronJob', 'record-seal-repair')]['spec']
+    assert repair['schedule'] == '* * * * *'
+    assert repair['concurrencyPolicy'] == 'Forbid'
+    env = {e['name']: e.get('value') for e in repair['jobTemplate']['spec']['template']['spec']['containers'][0]['env']}
+    assert env['RECORD_SEAL_REPAIR_FRESH_ENABLED'] == 'true'
+    old = documents(
+        '--set', 'recordSealRepair.freshEnabled=false', '--set-string', 'recordSealRepair.schedule=*/5 * * * *'
+    )[('CronJob', 'record-seal-repair')]['spec']
+    assert old['schedule'] == '*/5 * * * *'
+    env = {e['name']: e.get('value') for e in old['jobTemplate']['spec']['template']['spec']['containers'][0]['env']}
+    assert env['RECORD_SEAL_REPAIR_FRESH_ENABLED'] == 'false'

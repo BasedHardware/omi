@@ -12,7 +12,6 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_speakers.dart';
-import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/episode.dart';
 import 'package:omi/backend/schema/folder.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
@@ -27,7 +26,7 @@ import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart'
 import 'package:omi/pages/conversation_detail/page.dart' show ConversationDetailPage;
 import 'package:omi/pages/conversations/conversations_page.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
-import 'package:omi/pages/episodes/live_episode_row.dart';
+import 'package:omi/pages/conversations/home/home_live_rows.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
@@ -45,7 +44,6 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
-import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/wals/wal.dart' show Wal;
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -65,6 +63,10 @@ import 'package:omi/utils/platform/platform_manager.dart';
 /// build per visible row.
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
+  // A paired wearable, so Home's connect-a-device prompt stays out of these layouts.
+  @override
+  bool get hasRememberedDevice => true;
+
   @override
   BtDevice? get connectedDevice => null;
 
@@ -265,13 +267,17 @@ Episode _liveEpisode() => Episode(
 /// and the detail endpoint hydrating an opened one with its full transcript.
 class _Home {
   _Home({this.background = const {}});
+  int homeEpisodeReads = 0;
 
   /// Conversations whose notes call them background (Episodes M3).
   final Set<int> background;
   DateTime now = _seedNow;
   late final _LiveCapture capture = _LiveCapture();
   late final EpisodeProvider episodes = EpisodeProvider(
-    fetchPage: (from, to, {cursor}) async => const ApiSuccess(EpisodePageRead(enabled: true)),
+    fetchPage: (from, to, {cursor}) async {
+      homeEpisodeReads++;
+      return const ApiSuccess(EpisodePageRead(enabled: true));
+    },
     fetchLive: () async => ApiSuccess(EpisodeRead(enabled: true, episode: _liveEpisode())),
     lookup: (_) async => const ApiSuccess(EpisodeRead.disabled),
     wrapUp: (id, {conversationId}) async => const ApiFailure(ApiProblem(ApiProblemKind.transport)),
@@ -290,7 +296,8 @@ class _Home {
   ServerConversation hydrated(int i, {int segmentCount = 1500}) => _conversation(i, segmentCount: segmentCount);
 }
 
-Widget _app(_Home home) {
+Widget _app(_Home home,
+    {bool requestInitialLoad = false, Future<ServerConversation?> Function(String)? detailFetcher}) {
   // Providers wrap the MaterialApp, as lib/main.dart does, so a pushed detail
   // route resolves them too; the detail provider keeps its production proxy.
   return MultiProvider(
@@ -324,9 +331,10 @@ Widget _app(_Home home) {
         ),
       ),
       ChangeNotifierProxyProvider2<AppProvider, ConversationProvider, ConversationDetailProvider>(
-        create: (_) => ConversationDetailProvider(),
+        create: (_) => ConversationDetailProvider(fetchConversation: detailFetcher),
         update: (_, app, conversations, previous) =>
-            (previous?..setProviders(app, conversations)) ?? ConversationDetailProvider(),
+            (previous?..setProviders(app, conversations)) ??
+            ConversationDetailProvider(fetchConversation: detailFetcher),
       ),
     ],
     child: MaterialApp(
@@ -338,8 +346,7 @@ Widget _app(_Home home) {
         // while something animates.
         floatingActionButton: const OmiBreathingDot(live: true),
         body: ConversationsPage(
-          requestInitialLoad: false,
-          loadRecaps: () async => (items: <DailySummary>[], ok: true),
+          requestInitialLoad: requestInitialLoad,
           pendingWork: PendingWorkStore(
             loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
             loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
@@ -359,7 +366,7 @@ Future<_Home> _pumpHome(WidgetTester tester, {Set<int> background = const {}}) a
   await tester.pumpWidget(_app(home));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
-  expect(find.byType(LiveEpisodeRow), findsOneWidget, reason: 'Home must show the live episode row');
+  expect(find.byType(HomeLiveRowView), findsOneWidget, reason: 'Home must show the live row');
   expect(find.byType(ConversationListItem), findsWidgets);
   expect(tester.binding.transientCallbackCount, greaterThan(0), reason: 'Home must be animating');
   return home;
@@ -408,16 +415,12 @@ Future<void> _drainAndUnmount(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 1));
 }
 
-/// Five ticks may rebuild the page shell once (the 30-second episode poll or the midnight rollover
-/// can land in the window), never once per tick, and never a conversation row. A shell rebuild
-/// also rebuilds the clock's element, so only the shell bound, not the clock count, guards the
-/// per-tick amplification.
+/// Five ticks may rebuild the page shell once (the minute deadline ticker or the midnight rollover
+/// can land in the window), never once per tick, and never a conversation row. Home's live row has
+/// no ticking clock of its own (it is status-only), so nothing per-second rebuilds at all.
 void _expectTickStaysInLeaf(Map<String, int> rebuilds, {required String when}) {
-  expect(rebuilds['LiveEpisodeClock'] ?? 0, greaterThanOrEqualTo(5), reason: '$when: the clock must tick each second');
   expect(rebuilds['ConversationListItem'], isNull, reason: '$when: a tick must not rebuild a conversation row');
-  for (final shell in ['ConversationsPage', 'ConversationCaptureWidget']) {
-    expect(rebuilds[shell] ?? 0, lessThanOrEqualTo(1), reason: '$when: a tick must not rebuild $shell');
-  }
+  expect(rebuilds['ConversationsPage'] ?? 0, lessThanOrEqualTo(1), reason: '$when: a tick must not rebuild the page');
 }
 
 void main() {
@@ -437,33 +440,6 @@ void main() {
   tearDown(() {
     AnalyticsManager.resetForTesting();
     VisibilityDetectorController.instance.updateInterval = const Duration(milliseconds: 500);
-  });
-
-  testWidgets('a conversation the person just ended shows as a processing row under the live row', (tester) async {
-    final home = await _pumpHome(tester);
-    home.conversations.addProcessingConversation(OptimisticProcessingPlaceholder.conversation());
-    await tester.pump();
-    final row = find.byKey(const Key('home_processing_row'));
-    expect(row, findsOneWidget);
-    expect(find.descendant(of: row, matching: find.text('Processing…')), findsOneWidget);
-    expect(tester.getTopLeft(row).dy, greaterThan(tester.getTopLeft(find.byType(LiveEpisodeRow)).dy));
-    expect(tester.getTopLeft(row).dy, lessThan(tester.getTopLeft(find.byKey(const ValueKey('conv-0'))).dy));
-    // The server's row replaces it, then the finished conversation takes its own row.
-    home.conversations.removeProcessingConversation(OptimisticProcessingPlaceholder.id);
-    await tester.pump();
-    expect(find.byKey(const Key('home_processing_row')), findsNothing);
-    await _drainAndUnmount(tester);
-  });
-
-  testWidgets('background conversations leave Home for the daily recap, with no line or toggle', (tester) async {
-    // Today holds conv-0 (12:30), conv-1 (09:30), conv-2 (06:30) and conv-3 (03:30).
-    await _pumpHome(tester, background: {1, 2});
-    expect(find.byKey(const ValueKey('conv-1')), findsNothing);
-    expect(find.byKey(const ValueKey('conv-2')), findsNothing);
-    expect(find.byKey(const ValueKey('conv-0')), findsOneWidget);
-    expect(find.byKey(const ValueKey('conv-3')), findsOneWidget);
-    expect(find.textContaining('Also:'), findsNothing);
-    await _drainAndUnmount(tester);
   });
 
   testWidgets('opening a row hands the scheduler no idle task while Home animates, and still reports the open',

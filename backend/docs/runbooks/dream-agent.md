@@ -125,8 +125,8 @@ metadata is informational and cannot exclude Store users.
 A sweep at :00 and :30 (the :30 tick has the kill switch
 `DREAM_HALF_HOUR_SWEEP_ENABLED`) drains a durable `dream_due` queue. Payoff ordering
 ranks the oldest 1,000 due rows by new material, last yield and heavy size, and owners
-more than 30 days overdue go first. Hunts back off after dry hunts when
-`DREAM_HUNT_BACKOFF_MODE` serves the owner. Product writes enqueue immediately. Independent
+more than 30 days overdue go first. Hunts follow the configured interval for the owner’s size bucket.
+Product writes enqueue immediately. Independent
 discovery scans 20 pages of 499 owners (9,980/hour), committing each page in
 100-owner transactions so a fully eligible page stays inside the 3 s RPC
 deadlines, without overwriting dirty work or waiting for model sessions. Each
@@ -280,7 +280,7 @@ The maintenance-host Dream drain is removed. Consolidation tuning reads,
 The mixed maintenance host (`memory-maintenance-job`), its dev hourly schedule and
 its deploy workflows are retired (2026-10-26); the job never served production.
 Required intake runs inline when a memory is extracted, with Dream's scheduled
-sweep as the retry/backlog owner (inline wiring merged with #23710). The host's
+sweep as the retry owner (inline wiring merged with #23710). The host's
 other orphaned duties are tracked in anx (memretire-orphaned-duties). The retired
 host's residual duties — deterministic
 TTL transitions, committed canonical outbox drains and already-enqueued recurrence
@@ -325,27 +325,6 @@ in an isolated operator pod only for an owner listed (as a uid sha256 digest) in
 judges the same projection of their journaled changes, and prints decision-mill
 proposal items to operator stdout (labels directories are never in git). Judge
 scores gate nothing until their agreement with owner labels reaches 0.7.
-
-The state pass (`DREAM_STATE_PASS_MODE`, default off; serve runs as shadow) is a
-weekly whole-corpus review per owner, run after a scheduled pass's effects and
-judge (`DREAM_STATE_PASS_WEEK_DAYS`, stamped as `last_state_pass_at` at finish).
-One planning call sees a byte-stable projection: unprotected people (no voice
-fields), generated tasks, canonical memory facts, and 14 days of conversation
-titles, with slow-moving sections first so the prompt prefix caches across
-weeks. Its people/task cleanup proposals go through ordinary staging and the two
-verifiers and are never applied or offered; at most 2 person merges per pass,
-each citing evidence beyond the name; staging and verification read the full
-records the plan cites, exactly as the loop would. It maintains a ref-grounded profile v2 in
-`users/{uid}.ai_user_profile_v2` (line 1 is always the user-doc name; people
-lines must cite an owner-side record; every new or changed line must pass a
-verifier check that its cited records support it as a fact about the owner),
-plus the planner's notes for next week, that nothing reads yet. A run that does
-not complete leaves the weekly cadence due. It runs on
-reserved capacity only, within `DREAM_STATE_PASS_TOKENS_PER_PASS` (120000),
-`DREAM_STATE_PASS_SECONDS` (480) and `DREAM_STATE_PASS_MAX_PER_SWEEP` (4), and
-reports `levers.state_pass` on `dream_pass` (recall of the loop's applied edits,
-extra verified proposals, tokens, profile counts); sampled shadow proposals are
-judged with stratum `shadow`.
 
 The canary stages a fixed synthetic correction through real tools, calls the
 reserved verifier lane, and checks admission, execution, journal, Undo and report.
@@ -429,34 +408,14 @@ Durable account-deletion/destructive-operation fences precede provider calls,
 including explicit text and retrospective embeddings.
 
 Historical rows captured before **2026-10-26 07:55Z** are excluded from forward
-retries and stay hidden until Dream's retrospective pass resolves them. Enable
-`DREAM_REQUIRED_INTAKE_BACKLOG_ENABLED=true` plus the independent
-`DREAM_REQUIRED_INTAKE_BACKLOG_COHORT` (`uid:<owner>`, `pct:5`, or `all`; empty or
-malformed denies). The default-off switch is intentional for the historical
-behavior change. Per admitted Dream pass, at most three candidates and their
-fully read canonical semantic/lexical neighbors enter the existing planner and
-independent verifier chain. An incomplete search or split vote leaves the
-candidate pending, without offering hidden backlog in owner Review. A verified
-unique submission uses the same required normalizer; a verified full duplicate
-retains the original source/content as a superseded canonical audit row and
-does not rewrite its survivor. Every material detail and subject must match.
-The survivor must already be Long-term; a covering Short-term neighbor leaves
-the submission pending until the neighbor receives its normal disposition.
-The canonical head captured for dedupe is fenced through commit; another write
-defers remaining candidates for a later pass rather than admitting against
-stale neighbors. Normal Dream pass/admission/token budgets still apply.
-Top-k or paginated search never proves uniqueness. A unique admission requires
-an exhaustive canonical inventory within 100 raw rows and the pass read-byte
-budget. A larger or inaccessible inventory permits only a verified positive
-duplicate disposition; possible unique submissions remain pending. The lead
-must measure this coverage tail and choose a bounded recovery plan before
-expanding the backlog cohort; do not label it cleared from a top-k search.
-The shared edit contract permits up to 101 citations only for this bounded
-required-intake capability; other edit kinds retain their ten-ref limit.
+retries and inline intake and stay pending. Dream's retrospective fold-in for them
+(`DREAM_REQUIRED_INTAKE_BACKLOG_ENABLED` / `_COHORT`, the Dream-only
+`resolve_required_memory` edit) was never enabled and was removed on 2026-12-01;
+admitting that backlog now needs a new design.
 
 For the speaker-evidence serving cohort, automatically conversation-derived
 required items must bind every quote to a confident owner segment before paid
-normalization or backlog neighbor search. Explicit text retains its separate
+normalization. Explicit text retains its separate
 authority. The shared positive provenance rule from #23669 applies; bare legacy
 `is_user`, carried labels and missing provenance do not qualify. Original audio,
 transcript and pending memory remain intact. Source document revisions are
@@ -465,21 +424,10 @@ media/keep or source edit defers the result without spending a quality retry.
 Admission attempts reuse `owner_memory_source`/`owner_memory_segments` counters;
 they are attempt counts, not speaker accuracy measurements.
 
-The lead owns the ramp: David-only first, then 5%, 25%, 100% by **2026-10-28**,
-after each full scheduled lookback has zero known duplicate admissions, lost
-details, or source/privacy/owner fence violations, decreasing pending counts and
-oldest age, and observed Flex plus Dream spend within the forecast. An unexpanded
-flag past that date is a blocker for the lead. Normalize spend is approximately
-470 × $0.000245 = **$0.115/day** (~$3.45 per 30 days). The reported 20,681-item
-backlog is **$5.07** of normalization if every row is unique; existing Dream
-search/planning/verification and Firestore reads are additional metered costs,
-not included in that estimate. Measure vendor usage before declaring total cost.
-Rollback either switch to stop its new effects; preserve committed receipts and
-duplicate dispositions. Both switches are checked inside canonical apply,
-including in-flight backlog work. Source merge is not deployed recovery: verify the
-serving release SHA and payload-free `required_intake_inline` /
-`required_intake_retry` log counts, then authorized metadata-only pending-age and
-duplicate/admission receipts after release.
+Rollback `MEMORY_REQUIRED_INTAKE_ENABLED` to stop new effects; committed receipts
+are preserved and the switch is checked inside canonical apply. Source merge is not
+deployed recovery: verify the serving release SHA and payload-free
+`required_intake_inline` / `required_intake_retry` log counts after release.
 
 Ordinary compatibility-mode observations receive a bounded canonical intake
 route after extraction commits, for free and paid owners alike. With the

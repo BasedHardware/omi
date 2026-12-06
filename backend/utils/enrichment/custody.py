@@ -3,10 +3,16 @@
 from typing import Any
 import uuid
 
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 
+from config.record_latency import record_notes_eager_enabled
+from database.firestore_transaction_retry import run_with_transaction_contention_retry
+from database.record_notes_hold import merge_producers
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
+from models.finalization_owner import python_owns_finalization
 from utils.conversations.summary_delivery import EMPTY_BLOCKED_REASONS
+from utils.sync import processing_hold
 
 
 def discard_blocked(document_id: str) -> bool:
@@ -16,10 +22,10 @@ def discard_blocked(document_id: str) -> bool:
     client = outbox.get_firestore_client()
     ref = client.collection(outbox.COLLECTION).document(document_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def discard(transaction):
         row = ref.get(transaction=transaction).to_dict() or {}
-        if not row or row.get('dormant'):
+        if not row or (row.get('dormant') and not outbox.ownership_parked(row)):
             return False
         try:
             assert_batch_write_allowed(client, transaction, row['uid'], conversation_ids=[row['conversation_id']])
@@ -32,11 +38,15 @@ def discard_blocked(document_id: str) -> bool:
                 # Invalid topology is not evidence of user deletion. The real
                 # callback defers unresolved redirects without forgetting debt.
                 return False
+            if not row.get('dormant'):
+                stage_queue_rows(transaction, 'enrichment_outbox', 'done')
             transaction.delete(ref)
             return True
         return False
 
-    return discard(client.transaction())
+    return run_with_transaction_contention_retry(
+        lambda: client.transaction(max_attempts=1), discard, operation_name='enrichment_custody_discard', max_attempts=3
+    )
 
 
 def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, *, now: float) -> dict | None:
@@ -51,7 +61,7 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
     client = reprocess.get_firestore_client()
     source = client.collection(reprocess.COLLECTION).document(document_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def transfer(transaction: Any):
         donor = source.get(transaction=transaction).to_dict() or {}
         if donor.get('owner') != owner or donor.get('task_token') != token or donor.get('dormant'):
@@ -68,6 +78,7 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
                 BatchPrivacyReason.CONVERSATION_FENCE_BUDGET,
             }:
                 raise reprocess.FirstSummaryCallbackPending('redirect topology changed') from None
+            stage_queue_rows(transaction, 'enrichment_outbox', 'done')
             transaction.delete(source)
             return None
         # The callback's resolution may have raced another merge. Never retire
@@ -78,6 +89,18 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
         while isinstance(current, str) and current not in seen:
             seen.add(current)
             data = snapshots.get('conversations', {}).get(current, {})
+            if not data:
+                # A certified memo decision serves no rows; read the redirect
+                # hop this caller needs in the same transaction.
+                data = (
+                    client.collection('users')
+                    .document(donor['uid'])
+                    .collection('conversations')
+                    .document(current)
+                    .get(transaction=transaction)
+                    .to_dict()
+                    or {}
+                )
             if data.get('owner_uid', donor['uid']) != donor['uid'] or data.get('id', current) != current:
                 raise reprocess.FirstSummaryCallbackPending('redirect ownership changed')
             if not data.get('deleted'):
@@ -85,22 +108,28 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
             current = data.get('sync_merged_into')
         if current != canonical or current == donor['conversation_id'] or not data:
             raise reprocess.FirstSummaryCallbackPending('redirect target changed')
+        if not python_owns_finalization(data):
+            raise processing_hold.finalization_owner_deferral()
         target_id = reprocess.key(donor['uid'], canonical)
         target = client.collection(reprocess.COLLECTION).document(target_id)
         previous = target.get(transaction=transaction).to_dict() or {}
+        ownership_parked = reprocess.ownership_parked(previous)
+        dormant_receipt = previous.get('dormant') and not ownership_parked
         if (
             previous
-            and not previous.get('dormant')
+            and not dormant_receipt
             and (previous.get('uid') != donor['uid'] or previous.get('conversation_id') != canonical)
         ):
             raise reprocess.FirstSummaryCallbackPending('canonical custody binding changed')
         pending = dict(previous)
-        if previous.get('dormant'):
+        if ownership_parked:
+            pending.update(finalization_owner_parked=False, deferred_reason=None)
+        if dormant_receipt:
             pending.pop('merge_hold', None)
             pending.pop('sync_hold_requested', None)
         elif previous.get('sync_hold') and not previous.get('merge_hold'):
             pending['sync_hold_requested'] = True
-        prior_due = previous.get('due_at')
+        prior_due = None if ownership_parked else previous.get('due_at')
         pending.update(
             document_id=target_id,
             uid=donor['uid'],
@@ -114,6 +143,11 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
             summary_repair=False,
             summary_expected_revision=None,
         )
+        if record_notes_eager_enabled() and donor.get('record_notes_producers'):
+            pending['record_notes_producers'] = merge_producers(
+                None if dormant_receipt else previous.get('record_notes_producers'),
+                donor['record_notes_producers'],
+            )
         if donor.get('sync_hold'):
             pending['sync_hold'] = True
             if donor.get('sync_hold_requested') or not donor.get('merge_hold'):
@@ -142,8 +176,22 @@ def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, 
             pending.update(task_token=uuid.uuid4().hex, task_due_at=pending['due_at'], lease_until=0, owner=None)
             pending.pop('wake_generation', None)
         pending.pop('wake_check_after', None)
+        pending.pop('expires_at', None)
+        # A redirect carries the donor's obligation forward. Re-keying it
+        # without changing the runnable population is neither admission nor drain.
+        live_rows_before = 2 if reprocess.flow_state(previous or None) == 'live' else 1
+        if pending['dormant']:
+            stage_queue_rows(transaction, 'enrichment_outbox', 'parked', live_rows_before)
+        elif live_rows_before == 2:
+            # Two live rows coalesce into one surviving obligation.
+            stage_queue_rows(transaction, 'enrichment_outbox', 'done')
         transaction.set(target, pending)
         transaction.delete(source)
         return None if pending.get('dormant') else pending
 
-    return transfer(client.transaction())
+    return run_with_transaction_contention_retry(
+        lambda: client.transaction(max_attempts=1),
+        transfer,
+        operation_name='enrichment_custody_transfer',
+        max_attempts=3,
+    )

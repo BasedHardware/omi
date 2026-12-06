@@ -1,5 +1,6 @@
 """Real SDK commit encoding, preconditions, result metadata and bulk atomicity."""
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -17,8 +18,15 @@ from google.cloud.firestore_v1.types import (
     WriteResult,
 )
 from google.rpc.status_pb2 import Status
+from google.protobuf.timestamp_pb2 import Timestamp
 
-from database import _client, batch_privacy_write_fence as fence, memory_change_head
+from database.batch_account_authority_schema import USER_POLICY_FIELDS
+from database import (
+    _client,
+    batch_privacy_write_cache as write_cache,
+    batch_privacy_write_fence as fence,
+    memory_change_head,
+)
 from database.batch_pipeline_privacy import privacy_owner_key
 
 ROOT = 'projects/demo/databases/(default)/documents'
@@ -36,7 +44,10 @@ AUTHORITIES = [
 
 @pytest.mark.parametrize('authority', AUTHORITIES)
 @pytest.mark.parametrize('operation', ['set', 'merge', 'update', 'delete', 'transform'])
-def test_all_authority_shapes_share_one_atomic_commit(authority, operation):
+def test_all_authority_shapes_share_one_atomic_commit(authority, operation, monkeypatch):
+    # The CAS metadata exemption (SCA-3508 step a) has its own tests below; this
+    # one pins the conservative fence that the kill switch restores.
+    monkeypatch.setenv('BPP_FENCE_PRECONDITION_EXEMPT', 'false')
     path = f'{ROOT}/{authority}'
     if operation == 'delete':
         write = Write(delete=path)
@@ -71,8 +82,21 @@ def test_all_authority_shapes_share_one_atomic_commit(authority, operation):
         assert CommitRequest.serialize(request) == before
         return
     prepared, count = fence.augment_commit(request)
-    assert count == 1 and len(prepared.writes) == 2
-    assert prepared.writes[0] == write
+    home_writes = 0
+    if authority == 'users/u' and operation in {'set', 'transform'}:
+        home_writes = 1  # combined policy/coverage control
+    elif authority == 'users/u/conversations/c':
+        home_writes = 3 if operation == 'transform' else 2  # source metadata folds into ordinary writes
+    elif authority == 'users/u/deleted_conversations/c':
+        home_writes = 2
+    assert count == 1 and len(prepared.writes) == 2 + home_writes
+    original = prepared.writes[0]
+    assert original.current_document == write.current_document
+    assert original.delete == write.delete and original.transform == write.transform
+    assert original.update.name == write.update.name
+    assert all(original.update.fields[k] == value for k, value in write.update.fields.items())
+    assert original.update_transforms == write.update_transforms
+    assert set(write.update_mask.field_paths).issubset(original.update_mask.field_paths)
     assert prepared.transaction == b'attempt'
     assert CommitRequest.serialize(request) == before
     assert prepared.writes[-1].update.name == TOKEN
@@ -90,7 +114,7 @@ def test_one_token_per_plane_and_owner_and_random_on_every_retry():
     )
     first, count = fence.augment_commit({'writes': source})
     second, _ = fence.augment_commit({'writes': source})
-    assert count == 12 and len(first.writes) == 15
+    assert count == 12 and len(first.writes) == 26  # ten Home receipts plus one control, three privacy tokens
     assert len({w.update.name for w in first.writes[-3:]}) == 3
     assert first.writes[-1] != second.writes[-1]
 
@@ -103,8 +127,9 @@ def test_metadata_only_conversation_creation_always_rotates(operation):
     elif operation == 'merge_upsert':
         write.update_mask = {'field_paths': ['title']}
     prepared, _ = fence.augment_commit({'writes': [write]})
-    assert prepared.writes[0] == write
-    assert prepared.writes[1].update.name == TOKEN
+    assert prepared.writes[0].current_document == write.current_document
+    assert prepared.writes[0].update.fields['title'] == write.update.fields['title']
+    assert prepared.writes[-1].update.name == TOKEN
 
 
 @pytest.mark.asyncio
@@ -198,7 +223,7 @@ def test_unrelated_writes_are_byte_identical_and_expanded_batches_never_drop_fen
     assert fence.augment_commit(request)[0] is request
     source = [Write(delete=f'{ROOT}/users/u/conversations/{i}') for i in range(500)]
     prepared, count = fence.augment_commit({'writes': source})
-    assert count == 500 and len(prepared.writes) == 501
+    assert count == 500 and len(prepared.writes) == 1002  # source + 500 dirty receipts + control + token
     assert prepared.writes[-1].update.name == TOKEN
     assert len(source) == 500
 
@@ -269,12 +294,14 @@ async def test_bulk_uses_atomic_source_token_pairs_and_preserves_partial_status(
     calls = []
 
     def commit(client, request=None, **kwargs):
-        assert len(request.writes) == 2
+        assert len(request.writes) == 4  # source, Home receipt/control, privacy token
         assert request.writes[-1].update.name == TOKEN
         calls.append(('atomic', request))
         if request.writes[0].delete.endswith('/bad'):
             raise FailedPrecondition('synthetic CAS conflict')
-        return CommitResponse(write_results=[WriteResult(update_time={'seconds': 101}), WriteResult()])
+        return CommitResponse(
+            write_results=[WriteResult(update_time={'seconds': 101}), WriteResult(), WriteResult(), WriteResult()]
+        )
 
     def bulk(client, request=None, **kwargs):
         calls.append(('bulk', request))
@@ -324,10 +351,63 @@ def test_flattened_arguments_idempotent_install_and_failed_transport():
     assert not called
 
 
+@pytest.mark.parametrize('asynchronous', [False, True])
+async def test_committed_write_returns_its_result_when_cache_invalidation_raises(monkeypatch, caplog, asynchronous):
+    monkeypatch.setenv('REDIS_DB_HOST', 'synthetic-redis')
+    committed = []
+    when = datetime(2026, 11, 26, tzinfo=timezone.utc)
+
+    def commit(client, request, **kwargs):
+        committed.append(request)
+        return CommitResponse(commit_time=when, write_results=[WriteResult(update_time=when)] * len(request.writes))
+
+    def broken(paths, commit_time):
+        assert TOKEN in paths and commit_time == when
+        raise RuntimeError('synthetic invalidation failure')
+
+    monkeypatch.setattr(fence, 'invalidate_tokenless', broken)
+    metric = write_cache.TOKENLESS.labels('invalidation_error')._value
+    before = metric.get()
+    request = CommitRequest(writes=[Write(delete=f'{ROOT}/users/u/conversations/c')])
+    if asynchronous:
+
+        async def async_commit(client, request, **kwargs):
+            return commit(client, request, **kwargs)
+
+        result = await fence._wrap_commit(async_commit)(None, request)
+    else:
+        result = fence._wrap_commit(commit)(None, request)
+    assert len(committed) == len(result.write_results) == 1
+    assert result.commit_time == when
+    assert metric.get() == before + 1
+    assert 'RuntimeError' in caplog.text
+
+
+@pytest.mark.parametrize(
+    'timestamp',
+    [
+        Timestamp(seconds=123, nanos=456789123),
+        CommitResponse(commit_time={'seconds': 123, 'nanos': 456789123}).commit_time,
+    ],
+)
+def test_redis_invalidation_keeps_firestore_timestamp_precision(timestamp):
+    assert write_cache._revision(timestamp) == 123_456_789_123
+
+
+def test_redis_invalidation_backoff_counts_skipped_commit(monkeypatch):
+    monkeypatch.setenv('REDIS_DB_HOST', 'synthetic-redis')
+    monkeypatch.delenv('BPP_WRITE_REDIS_HOST', raising=False)
+    monkeypatch.setattr(write_cache, '_redis_retry_at', float('inf'))
+    metric = write_cache.TOKENLESS.labels('invalidation_backoff')._value
+    before = metric.get()
+    write_cache.invalidate_tokenless({TOKEN}, datetime.now(timezone.utc))
+    assert metric.get() == before + 1
+
+
 @pytest.mark.parametrize(
     'family,fields',
     [
-        ('users/u', fence._USER_FIELDS),
+        ('users/u', USER_POLICY_FIELDS),
         ('users/u/conversations/c', fence._CONVERSATION_FIELDS),
     ],
 )
@@ -404,3 +484,114 @@ def test_installer_only_skips_fileless_sdk_stubs_and_propagates_real_import_fail
         _client._install_batch_privacy_write_fence()
     monkeypatch.setattr(_client.firestore, '__file__', None)
     _client._install_batch_privacy_write_fence()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('asynchronous', [False, True])
+async def test_mixed_account_bulk_erasure_never_recreates_erased_subtree(asynchronous):
+    captured = []
+    other_plane = ROOT.replace('projects/demo/', 'projects/demo-other/')
+    sources = [
+        Write(delete=f'{ROOT}/users/u/conversations/erased'),
+        Write(delete=f'{ROOT}/users/u'),
+        Write(delete=f'{ROOT}/users/v/conversations/retained'),
+        Write(delete=f'{other_plane}/users/u/conversations/retained'),
+    ]
+
+    def commit(client, request=None, **kwargs):
+        captured.append(CommitRequest(request))
+        return CommitResponse(
+            write_results=[WriteResult(update_time={'seconds': len(captured)}) for _ in request.writes]
+        )
+
+    def bulk(client, request=None, **kwargs):
+        raise AssertionError('all canonical mutations require atomic Commit')
+
+    client = SimpleNamespace()
+    if asynchronous:
+
+        async def acommit(client, request=None, **kwargs):
+            return commit(client, request, **kwargs)
+
+        async def abulk(client, request=None, **kwargs):
+            return bulk(client, request, **kwargs)
+
+        client.commit = lambda **kwargs: fence._wrap_commit(acommit)(client, **kwargs)
+        result = await fence._wrap_bulk(abulk)(client, request={'database': 'db', 'writes': sources})
+    else:
+        client.commit = lambda **kwargs: fence._wrap_commit(commit)(client, **kwargs)
+        result = fence._wrap_bulk(bulk)(client, request={'database': 'db', 'writes': sources})
+    assert len(result.status) == len(result.write_results) == len(sources)
+    assert [r.update_time.timestamp() for r in result.write_results] == [1, 2, 3, 4]
+    assert all(status.code == 0 for status in result.status)
+    assert all(not w.update.name.startswith(f'{ROOT}/users/u/') for request in captured for w in request.writes)
+    assert any(w.update.name == f'{ROOT}/users/v/episode_links/home_feed_control' for w in captured[2].writes)
+    assert any(w.update.name == f'{other_plane}/users/u/episode_links/home_feed_control' for w in captured[3].writes)
+    # The ContextVar scope must reset after the batch, even for the same uid.
+    restored, _ = fence.augment_commit({'writes': [sources[0]]})
+    assert any(w.update.name == f'{ROOT}/users/u/episode_links/home_feed_control' for w in restored.writes)
+
+
+def _cas_update(family, paths, *, transforms=(), fields=None):
+    return Write(
+        update=Document(name=f'{ROOT}/{family}', fields=fields or {}),
+        update_mask={'field_paths': list(paths)},
+        update_transforms=[{'field_path': path, 'increment': {'integer_value': 1}} for path in transforms],
+        current_document={'update_time': {'seconds': 42}},
+    )
+
+
+@pytest.mark.parametrize(
+    'family,fields',
+    [
+        ('users/u', USER_POLICY_FIELDS),
+        ('users/u/conversations/c', fence._CONVERSATION_FIELDS),
+    ],
+)
+def test_cas_metadata_update_keeps_token_but_cas_privacy_change_rotates(family, fields, monkeypatch):
+    monkeypatch.delenv('BPP_FENCE_PRECONDITION_EXEMPT', raising=False)
+    # A last-update-time precondition fails on a missing document, so a masked
+    # metadata update cannot create the row or change any privacy answer.
+    assert not fence.authority_tokens([_cas_update(family, ['summary_processing_owner', 'structured.title'])])
+    assert not fence.authority_tokens([_cas_update(family, ['title'], transforms=['counter'])])
+    for field in fields:
+        # Set, field removal (path in mask, absent from fields) and nested paths.
+        assert fence.authority_tokens([_cas_update(family, ['title', field])]) == {TOKEN}
+        assert fence.authority_tokens([_cas_update(family, [f'`{field}`.nested'])]) == {TOKEN}
+        assert fence.authority_tokens([_cas_update(family, ['title'], transforms=[field])]) == {TOKEN}
+    # A CAS replacement (no mask) can drop privacy fields; deletes always rotate.
+    replacement = _cas_update(family, ['title'])
+    Write.pb(replacement).ClearField('update_mask')
+    assert fence.authority_tokens([replacement]) == {TOKEN}
+    assert fence.authority_tokens(
+        [Write(delete=f'{ROOT}/{family}', current_document={'update_time': {'seconds': 42}})]
+    ) == {TOKEN}
+
+
+def test_redirect_patch_under_cas_rotates(monkeypatch):
+    monkeypatch.delenv('BPP_FENCE_PRECONDITION_EXEMPT', raising=False)
+    redirect = _cas_update('users/u/conversations/c', ['deleted', 'discarded', 'sync_merged_into'])
+    assert fence.authority_tokens([redirect]) == {TOKEN}
+
+
+@pytest.mark.parametrize('value', ['false', 'FALSE', '0', 'off'])
+def test_kill_switch_restores_conservative_cas_fence(value, monkeypatch):
+    monkeypatch.setenv('BPP_FENCE_PRECONDITION_EXEMPT', value)
+    for family in ('users/u', 'users/u/conversations/c'):
+        assert fence.authority_tokens([_cas_update(family, ['title'])]) == {TOKEN}
+        # exists=True masked metadata was already exempt before SCA-3508 step a.
+        plain = _cas_update(family, ['title'])
+        plain.current_document = {'exists': True}
+        assert not fence.authority_tokens([plain])
+
+
+def test_cas_metadata_update_commits_without_token_write(monkeypatch):
+    monkeypatch.delenv('BPP_FENCE_PRECONDITION_EXEMPT', raising=False)
+    write = _cas_update(
+        'users/u/conversations/c',
+        ['summary_processing_owner'],
+        fields={'summary_processing_owner': {'string_value': 'w'}},
+    )
+    prepared, count = fence.augment_commit({'writes': [write]})
+    assert count == 1
+    assert all(w.update.name != TOKEN for w in prepared.writes)

@@ -11,6 +11,8 @@ import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/hard_secret_detector.dart';
 import 'package:omi/utils/logger.dart';
 
+const customLiveCaptureFixEnabled = bool.fromEnvironment('OMI_CUSTOM_LIVE_CAPTURE_FIX', defaultValue: true);
+
 class CompositeTranscriptionSocket implements IPureSocket {
   final IPureSocket primarySocket;
   final IPureSocket secondarySocket;
@@ -342,17 +344,32 @@ class CompositeTranscriptionSocket implements IPureSocket {
     onError(err, trace);
   }
 
+  bool get _routesOmiControls => customLiveCaptureFixEnabled && sttProvider == SttProvider.customLive.name;
+
   @override
   void send(dynamic message) {
     if (_status != PureSocketStatus.connected) {
       return;
     }
-    primarySocket.send(message);
+    if (!_routesOmiControls || message is List<int>) {
+      primarySocket.send(message);
+    }
     if (_secondaryDegraded) {
       return;
     }
     if (forwardRawAudioToSecondary || message is! List<int>) {
       secondarySocket.send(message);
+    }
+  }
+
+  /// Source evidence describes the next binary frame on the Omi connection.
+  /// Keep the pair together and honor the same raw-audio consent as [send].
+  void sendEvidenceAudioFrame(String evidence, List<int> audio) {
+    if (_status != PureSocketStatus.connected) return;
+    primarySocket.send(audio);
+    if (_status == PureSocketStatus.connected && !_secondaryDegraded && forwardRawAudioToSecondary) {
+      secondarySocket.send(evidence);
+      secondarySocket.send(audio);
     }
   }
 

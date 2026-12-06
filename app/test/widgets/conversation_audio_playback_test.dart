@@ -1,17 +1,15 @@
+import '../helpers/conversation_audio_bar_fixture.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/audio.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/backend/schema/structured.dart';
-import 'package:omi/l10n/app_localizations.dart';
-import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
-import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/utils/audio/audio_timeline_mapper.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/ui/components/omi_button.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart';
 
 final _start = DateTime.utc(2026, 9, 24, 9, 39);
@@ -41,8 +39,9 @@ void _fakeAudioPlatformThatCannotLoad(WidgetTester tester) {
     if (call.method != 'init') return <String, dynamic>{};
     final id = (call.arguments as Map)['id'] as String;
     messenger.setMockMethodCallHandler(MethodChannel('com.ryanheise.just_audio.methods.$id'), (call) async {
-      if (call.method == 'load')
+      if (call.method == 'load') {
         throw PlatformException(code: '-11800', message: 'The operation could not be completed');
+      }
       return <String, dynamic>{};
     });
     for (final stream in ['events', 'data']) {
@@ -153,49 +152,11 @@ void main() {
   group('play button', () {
     setUp(PlatformManager.initializeForLocalHarness);
 
-    Future<ConversationDetailProvider> pumpBar(
-      WidgetTester tester,
-      Future<ApiResult<AudioUrlsResponse>> Function(String) fetch,
-    ) async {
-      final conversation = ServerConversation(
-        id: 'conv-audio',
-        createdAt: _start,
-        startedAt: _start,
-        structured: Structured('A call', ''),
-        audioFiles: [_file('a', duration: 120, startsAfterSeconds: 0)],
-      );
-      final provider = ConversationDetailProvider()
-        ..selectedDate = conversationLocalDayKey(conversation.createdAt)
-        ..setCachedConversation(conversation);
-      addTearDown(provider.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: ChangeNotifierProvider<ConversationDetailProvider>.value(
-            value: provider,
-            child: Scaffold(
-              body: ConversationBottomBar(
-                mode: ConversationBottomBarMode.detail,
-                selectedTab: ConversationTab.transcript,
-                onTabSelected: (_) {},
-                onStopPressed: () {},
-                conversation: conversation,
-                fetchAudioUrls: fetch,
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      return provider;
-    }
-
     testWidgets('a refused or failed request says so at once instead of spinning, and the next tap retries', (
       tester,
     ) async {
       var fetches = 0;
-      await pumpBar(tester, (_) async {
+      await pumpPlaybackBar(tester, (_) async {
         fetches++;
         return ApiSuccess(AudioUrlsResponse(files: []));
       });
@@ -212,14 +173,61 @@ void main() {
       expect(fetches, 2);
     });
 
+    testWidgets('retry has its own filled surface and retries unavailable audio', (tester) async {
+      var requests = 0;
+      await pumpPlaybackBar(tester, (_) async {
+        requests++;
+        return ApiSuccess(AudioUrlsResponse(files: []));
+      });
+      await tester.tap(find.bySemanticsLabel('Play'));
+      await tester.pumpAndSettle();
+      final retry = find.byKey(const Key('detail_audio_retry'));
+      expect(tester.widget<OmiButton>(retry).variant, OmiButtonVariant.secondary);
+      expect(tester.getRect(retry).bottom, lessThan(tester.getRect(find.text('Audio Unavailable')).top));
+      await tester.tap(retry);
+      await tester.pump();
+      expect(requests, 2);
+    });
+
     testWidgets('audio that is gone reads as unavailable', (tester) async {
-      await pumpBar(tester, (_) async => ApiSuccess(AudioUrlsResponse(files: [_url('a', 'unavailable')])));
+      await pumpPlaybackBar(tester, (_) async => ApiSuccess(AudioUrlsResponse(files: [_url('a', 'unavailable')])));
 
       await tester.tap(find.bySemanticsLabel('Play'));
       await tester.pump();
       await tester.pump();
       expect(find.text('Audio Unavailable'), findsOneWidget);
       expect(find.bySemanticsLabel('Play'), findsOneWidget);
+    });
+
+    testWidgets('an empty response with a poll hint stays loading until the next response', (tester) async {
+      var fetches = 0;
+      await pumpPlaybackBar(
+        tester,
+        (_) async {
+          fetches++;
+          return ApiSuccess(
+            AudioUrlsResponse.fromJson(
+              fetches == 1 ? const {'audio_files': [], 'poll_after_ms': 5000} : const {'audio_files': []},
+            ),
+          );
+        },
+        withAudioStart: false,
+      );
+
+      await tester.tap(find.bySemanticsLabel('Play'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Audio Unavailable'), findsNothing);
+      await tester.pump(const Duration(seconds: 4));
+      expect(fetches, 1);
+      expect(find.text('Preparing Audio…'), findsOneWidget);
+      expect(find.text('Audio Unavailable'), findsNothing);
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(fetches, 2);
+      expect(find.text('Preparing Audio…'), findsNothing);
+      expect(find.text('Audio Unavailable'), findsOneWidget);
     });
 
     testWidgets('waits while the audio is built, then reports a file that will not load and leaves Play', (
@@ -231,7 +239,7 @@ void main() {
       ];
       var fetches = 0;
       _fakeAudioPlatformThatCannotLoad(tester);
-      await pumpBar(tester, (_) async => ApiSuccess(responses[(fetches++).clamp(0, 1)]));
+      await pumpPlaybackBar(tester, (_) async => ApiSuccess(responses[(fetches++).clamp(0, 1)]));
 
       await tester.tap(find.bySemanticsLabel('Play'));
       await tester.pump();

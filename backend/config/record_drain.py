@@ -1,6 +1,40 @@
 """Process capacity for record admission; never part of a job's policy snapshot."""
 
 import os
+from datetime import datetime
+import math
+
+from config.batch_pipeline import Priority, FRESH_CAPTURE_LAG_SECONDS
+from config.record_latency import recent_record_end
+from config.refactor_modes import default_on
+
+
+def record_intake_age_priority_enabled() -> bool:
+    return os.getenv('RECORD_INTAKE_AGE_PRIORITY_ENABLED', 'true').strip().lower() not in {'false', 'off', '0'}
+
+
+def record_intake_extended_fresh_enabled() -> bool:
+    return default_on('RECORD_INTAKE_EXTENDED_FRESH_ENABLED')
+
+
+def capture_age_priority(age: float) -> Priority:
+    """FRESH within the fresh bar, RECENT within a week, else DEEP. Unknown ages never fill the fresh ring."""
+    if not math.isfinite(age) or age < 0:
+        return Priority.RECENT
+    if age <= FRESH_CAPTURE_LAG_SECONDS:
+        return Priority.FRESH
+    return Priority.RECENT if age <= 604800 else Priority.DEEP
+
+
+def record_intake_priority(finished_at, now: float, *, gpu: bool = False) -> Priority:
+    """Use the recording's end, so a long recording just ended stays fresh."""
+    if not record_intake_age_priority_enabled():
+        return Priority.FRESH
+    if not isinstance(finished_at, datetime) or finished_at.tzinfo is None:
+        return Priority.RECENT  # Unknown clocks must not fill the fresh ring.
+    if gpu and record_intake_extended_fresh_enabled() and recent_record_end(finished_at, now):
+        return Priority.FRESH
+    return capture_age_priority(now - finished_at.timestamp())
 
 
 def _drain_setting(name: str, default: int, maximum: int) -> int:
@@ -48,9 +82,65 @@ def record_drain_barrier_backoff_enabled() -> bool:
     return os.getenv('RECORD_DRAIN_BARRIER_BACKOFF', 'on').strip().lower() != 'off'
 
 
-def barrier_retry_delay(age_seconds: float) -> int:
-    """Retry delay for a barrier-blocked row by its record_pending age."""
-    for limit, delay in BARRIER_RETRY_STEPS:
+def _retry_delay(steps, maximum: int, age_seconds: float) -> int:
+    for limit, delay in steps:
         if age_seconds < limit:
             return delay
-    return BARRIER_RETRY_MAX_SECONDS
+    return maximum
+
+
+def barrier_retry_delay(age_seconds: float) -> int:
+    """Retry delay for a barrier-blocked row by its record_pending age."""
+    return _retry_delay(BARRIER_RETRY_STEPS, BARRIER_RETRY_MAX_SECONDS, age_seconds)
+
+
+# Admission refusals that a 60 s retry cannot clear: the audio is not durable
+# yet (late tail or finish), or the retained capture is deterministically
+# refused. Each attempt re-lists the conversation and re-downloads every pack's
+# custody manifest; at a flat 60 s a stuck backlog re-read ~1.1k manifests/s
+# fleet-wide (2026-12-03, SCA-6215). Transient store, staging, attest and
+# partial-continuation failures keep the 60 s retry. The ceiling bounds both a
+# late tail that lands without a seal wake and the residual defer after the
+# kill switch is turned off to 15 minutes.
+FAILURE_BACKOFF_REASONS = frozenset(
+    {
+        'retained capture not durable yet',
+        'retained capture tail not durable yet',
+        'retained capture finish missing',
+        'retained capture unit budget exceeded',
+        'retained capture reference budget exceeded',
+        'retained audio source exceeds size budget',
+        'invalid retained audio size',
+        'retained capture checksum mismatch',
+        'invalid encrypted audio frame',
+        'truncated encrypted audio length',
+        'conflicting retained audio overlap',
+        'retained source has no aligned audio',
+        'unit has no capture end',
+    }
+)
+FAILURE_RETRY_STEPS = ((600, 60), (3600, 300))
+FAILURE_RETRY_MAX_SECONDS = 900
+
+
+def failure_backs_off(error: BaseException) -> bool:
+    """Only a ValueError whose exact text is a not-ready or deterministic refusal."""
+    return type(error) is ValueError and str(error) in FAILURE_BACKOFF_REASONS
+
+
+def record_drain_failure_backoff_enabled() -> bool:
+    """Kill switch: RECORD_DRAIN_FAILURE_BACKOFF=false/0/off/no restores the flat 60 s retry for failed admissions."""
+    return default_on('RECORD_DRAIN_FAILURE_BACKOFF')
+
+
+def failure_retry_delay(age_seconds: float) -> int:
+    """Retry delay for a row whose admission failed, by its record_pending age."""
+    return _retry_delay(FAILURE_RETRY_STEPS, FAILURE_RETRY_MAX_SECONDS, age_seconds)
+
+
+def record_drain_idle_without_progress_enabled() -> bool:
+    """A full page that admitted nothing keeps the idle wait instead of rescanning at once.
+
+    Kill switch: RECORD_DRAIN_IDLE_WITHOUT_PROGRESS=off restores "every full page runs again".
+    """
+    return os.getenv('RECORD_DRAIN_IDLE_WITHOUT_PROGRESS', 'on').strip().lower() != 'off'

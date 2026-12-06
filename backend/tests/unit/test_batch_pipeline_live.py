@@ -21,7 +21,7 @@ from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.live import record_identity, register_recording
 from utils.batch_pipeline.live_projection import replace_record
 from utils.batch_pipeline.source_audio import MAGIC, materialize, validate_reference
-from utils.conversations import summary_delivery
+from utils.conversations import lifecycle, summary_delivery
 from utils.enrichment.age_gate import expired
 from utils.sync.assignment_errors import SyncAssignmentConflict
 from tests.unit.test_batch_provider_stt import Outbox, Artifacts, Vendor, stage as provider_stage
@@ -93,6 +93,8 @@ async def test_drain_shuffles_selected_page_before_admission(monkeypatch):
     monkeypatch.setenv('RECORD_DRAIN_BATCH', '3')
     monkeypatch.setenv('RECORD_DRAIN_CONCURRENCY', '1')
     monkeypatch.setattr(live.random, 'shuffle', lambda segments: segments.reverse())
+    # Paging/shuffle test: no-op admissions; pacing is covered in test_record_drain_pacing.
+    monkeypatch.setenv('RECORD_DRAIN_IDLE_WITHOUT_PROGRESS', 'off')
     store = MemoryStore()
     for segment in ('first', 'second', 'third'):
         store.rows['jobs', segment] = {
@@ -229,6 +231,8 @@ async def test_record_drain_uses_configured_page_and_reports_full(monkeypatch, c
     from utils.batch_pipeline import live
 
     monkeypatch.setenv('RECORD_DRAIN_BATCH', '2')
+    # Page-size test: no-op admissions; pacing is covered in test_record_drain_pacing.
+    monkeypatch.setenv('RECORD_DRAIN_IDLE_WITHOUT_PROGRESS', 'off')
     store = MemoryStore()
     for i in range(count):
         store.rows['jobs', str(i)] = {'owner_id': f'synthetic-{i}', 'state': 'record_pending', 'available_at': 0}
@@ -283,6 +287,60 @@ async def test_record_drain_defers_only_still_pending_rows(monkeypatch, outcome,
     lease = 1000 + live.record_drain_lease_seconds()
     expected = lease if outcome == 'admitted' else max(2000 if outcome == 'already_deferred' else 0, 1000 + delay)
     assert row['available_at'] == expected
+    if outcome in {'value_error', 'no_admission'}:
+        assert row['record_intake_retry_at'] == expected
+    else:
+        assert 'record_intake_retry_at' not in row  # Never certify another replica's claim.
+
+
+@pytest.mark.asyncio
+async def test_record_claim_invalidates_retry_marker_before_archive_work(monkeypatch):
+    from utils.batch_pipeline import live
+
+    store = MemoryStore()
+    store.rows['jobs', 'synthetic'] = {
+        'owner_id': 'synthetic',
+        'state': 'record_pending',
+        'available_at': 0,
+        'record_intake_retry_at': 1900,
+    }
+    monkeypatch.setattr(live.time, 'time', lambda: 1000)
+    monkeypatch.setenv('RECORD_DRAIN_LEASE_SECONDS', '900')
+
+    async def admission(store, pending):
+        row = store.rows['jobs', 'synthetic']
+        assert row['available_at'] == 1900
+        assert 'record_intake_retry_at' not in row
+        row['state'] = 'ready'
+
+    monkeypatch.setattr(live, 'admit_recording', admission)
+    await live.drain_recordings(store)
+    assert store.rows['jobs', 'synthetic']['state'] == 'ready'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('previous_marker', [False, True])
+async def test_fresh_repair_rollback_restores_unstamped_retry_rows(monkeypatch, previous_marker):
+    from utils.batch_pipeline import live
+
+    store = MemoryStore()
+    store.rows['jobs', 'synthetic'] = {'owner_id': 'synthetic', 'state': 'record_pending', 'available_at': 0}
+    if previous_marker:
+        store.rows['jobs', 'synthetic']['record_intake_retry_at'] = 900
+    monkeypatch.setattr(live.time, 'time', lambda: 1000)
+    monkeypatch.setenv('RECORD_SEAL_REPAIR_FRESH_ENABLED', 'false')
+
+    async def admission(*args):
+        return None
+
+    monkeypatch.setattr(live, 'admit_recording', admission)
+    await live.drain_recordings(store)
+    assert store.rows['jobs', 'synthetic'] == {
+        'owner_id': 'synthetic',
+        'state': 'record_pending',
+        'available_at': 1060,
+        'record_intake_claimed_at': 1000,
+    }
 
 
 @pytest.mark.asyncio
@@ -447,7 +505,27 @@ def _ledger_documents(monkeypatch, documents):
     """Route ledger writes through the real transition planner over an in-memory store."""
     from database import pipeline_ledger
 
-    def advance(uid, capture_id, stage, *, now=None, firestore_client=None, **fields):
+    class _Ref:
+        def __init__(self, path):
+            self.path = path
+
+        def collection(self, name):
+            return _Ref(f'{self.path}/{name}')
+
+        def document(self, name):
+            return _Ref(f'{self.path}/{name}')
+
+    class _Client:
+        def collection(self, name):
+            return _Ref(name)
+
+    # Admission builds the fence references from the shared client; no test may reach a real one.
+    monkeypatch.setattr('database._client.get_firestore_client', lambda: _Client())
+
+    def advance(uid, capture_id, stage, *, now=None, firestore_client=None, source_ref=None, owner_ref=None, **fields):
+        # Every production ledger writer fences on the account and the source capture.
+        assert owner_ref.path == f'users/{uid}'
+        assert source_ref.path == f'users/{uid}/conversations/{capture_id}'
         plan = pipeline_ledger.plan_advance(documents.get((uid, capture_id)), stage, now=now, **fields)
         if plan.doc is None:
             return False
@@ -699,20 +777,21 @@ def test_projection_stamps_first_summary_debt_on_an_untitled_completed_row():
     assert home_step.classify(listed) == home_step.WRITING_NOTES
 
 
-def test_projection_does_not_stamp_debt_past_the_repair_age_gate():
+def test_projection_past_the_repair_age_gate_stamps_no_debt_and_stays_on_home():
     from utils.conversations import home_step
 
     old = recording(created_at=datetime.fromtimestamp(STAMP_NOW - 4 * 86400, timezone.utc))
     result, new = replace_record(old, incoming(), {'start': 100, 'end': 102})
     assert new
     # Provenance is honest, but no debt means the repair never parks the row
-    # one-way and Home never presents it as Writing notes forever.
+    # one-way and Home never presents it as Writing notes forever. The row has
+    # the projected speech, so Home keeps it as a finished card, never noise.
     assert result['summary_title_provenance'] == 'server_minimum'
     assert 'summary_due_at' not in result
     assert 'summary_first_pending_at' not in result
     assert summary_delivery.refusal(result) is None
     listed = {key: value for key, value in result.items() if key != 'transcript_segments'}
-    assert home_step.classify(listed) == home_step.NOISE
+    assert home_step.classify(listed) == home_step.READY
 
 
 def test_projection_does_not_double_stamp_existing_debt():
@@ -812,7 +891,6 @@ def test_projection_debt_stamp_skips_every_non_empty_summary_block(reason):
         {'summary_completed_at': 90.0},
         {'summary_output_present': True},
         {'summary_due_at': 170.0},
-        {'summary_first_pending_at': 50.0},
         {'structured': {'title': 'Synthetic title'}},
         {'structured': {'overview': 'Synthetic overview'}},
         {'structured': {'sections': [{'body_markdown': 'Synthetic body'}]}},
@@ -916,12 +994,15 @@ def test_reference_scope_and_generation_are_fail_closed(change):
 
 @pytest.mark.parametrize('server_only', [False, True])
 @pytest.mark.parametrize('barrier_change', [None, 'before_read', 'pending', 'failed', 'resealed', 'protocol_closed'])
-@pytest.mark.parametrize('language', ['en', 'multi', 'ca'])
+@pytest.mark.parametrize(
+    'language,profile_proof',
+    [('en', None), ('multi', None), ('ca', None), ('en', 'en'), ('en', 'und')],
+)
 async def test_native_admission_stages_references_and_drains_after_rollback(
-    monkeypatch, server_only, barrier_change, language
+    monkeypatch, server_only, barrier_change, language, profile_proof
 ):
     from types import SimpleNamespace
-    from utils.batch_pipeline import live
+    from utils.batch_pipeline import live, record_language
     from database.batch_pipeline_staging import artifact_id
 
     unit_reads = []
@@ -938,6 +1019,11 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
     store.namespace = 'batch_pipeline_test_live'
     current = recording(record_audio_closed=True, finished_at=datetime.fromtimestamp(101, timezone.utc))
     current['language'] = language
+    monkeypatch.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
+    user = {'live_stt_language_sessions': [{'zh': 30}, {'en': 4, 'zh': 21}]} if profile_proof else {}
+    proof_language = profile_proof or 'en'
+    evidence = 'unavailable' if proof_language == 'und' else 'audio_lid'
     proofs = []
     from unittest.mock import Mock
 
@@ -952,13 +1038,15 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
             from utils.batch_pipeline.record_language import prove_manifest
 
             return await prove_manifest(store, artifacts, item, manifest)
+        if profile_proof:
+            assert manifest['context']['stt_language'] == 'multi'
         return {
             **manifest,
             'context': {
                 **manifest['context'],
-                'stt_language': 'en',
-                'stt_language_evidence': 'audio_lid',
-                'stt_language_confidence': 0.99,
+                'stt_language': proof_language,
+                'stt_language_evidence': evidence,
+                'stt_language_confidence': 0.0 if proof_language == 'und' else 0.99,
             },
         }
 
@@ -973,6 +1061,16 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
     content, segment = record_identity('synthetic', 'record')
     pending = store.rows['jobs', segment]
     store.rows['conversations', 'synthetic/record'] = current
+    # Language routing must use registration's snapshot even if the live row changes.
+    current['language'] = 'de'
+    routed_languages = []
+    original_finish_route = live.native_finish_route
+
+    def finish_route(uid, snapshot):
+        routed_languages.append(snapshot.get('language'))
+        return original_finish_route(uid, snapshot)
+
+    monkeypatch.setattr(live, 'native_finish_route', finish_route)
     if barrier_change == 'before_read':
         # The reservation predates the append. No input was captured yet, so
         # admission must capture the newer revision, never its old snapshot.
@@ -1000,6 +1098,12 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
 
     monkeypatch.setattr(live, 'create_storage_client', Client)
     listings = []
+
+    def authorize_with_snapshots(store, item, *, snapshots):
+        snapshots['user'] = user
+        return SimpleNamespace(level='standard')
+
+    monkeypatch.setattr(record_language, 'batch_artifact_authorize', authorize_with_snapshots)
     monkeypatch.setattr(
         live,
         'list_audio_chunks',
@@ -1016,7 +1120,9 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
     monkeypatch.setattr(live, 'read_reference', lambda *args, **kwargs: b'\x01\x00' * 16000)
     manifests = []
 
-    def stage(item, body):
+    def stage(item, body, *, record_origin, record_lane_owner):
+        assert record_origin is True
+        assert record_lane_owner == 'batch_live_v1'
         manifests.append(json.loads(body[len(MAGIC) :]))
         assert body.startswith(MAGIC) and len(body) < 2000
         uri = 'gs://synthetic-manifest/audio#1'
@@ -1055,9 +1161,12 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
         assert ('content', 'synthetic/' + content) not in store.rows
         return
     result = await live.admit_recording(store, pending, now=1, provider_outbox_factory=lambda: outbox)
+    assert routed_languages == [language]
     assert unit_reads
     assert result == {'outcome': 'batch', 'job_id': 'bp_' + content}
     job = store.rows['jobs', segment]
+    assert job['record_origin'] is True
+    assert job['record_lane_owner'] == 'batch_live_v1'
     if current.get('record_upload_revision') == 9:
         assert job['record_input_upload_revision'] == 9
     else:
@@ -1072,6 +1181,8 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
         outbox.wake.assert_called_once()
         assert not any(key[0] in {'queues', 'control'} for key in store.rows)
         vendor = Vendor()
+        # A 1 s unit cannot carry the 2 s speech minimum; this test is about admission, not the skip.
+        monkeypatch.setenv('BATCH_VENDOR_MIN_SPEECH_SECONDS', '0')
         provider = provider_stage(
             store,
             Artifacts(),
@@ -1086,20 +1197,21 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
         assert provider.run(segment).outcome == 'done'
         assert vendor.calls == 1
     assert manifests[0]['references'][0]['generation'] == 1
-    assert bool(proofs) is server_only
-    assert manifests[0]['context']['stt_language'] == ('en' if server_only and language != 'ca' else language)
+    assert bool(proofs) == (server_only or bool(profile_proof))
+    assert manifests[0]['context']['stt_language'] == (proof_language if proofs and language != 'ca' else language)
     assert store.rows['jobs', segment]['projection_binding']['native_record']
+    assert store.rows['jobs', segment]['projection_binding']['language'] == language
     intake = store.rows['intakes', 'bp_' + content]
     assert (intake.get('server_batch_only') is True) is server_only
     assert store.rows['jobs', segment]['timing_store'] == 'batch'
-    receipt_enabled = server_only and language == 'multi'
+    receipt_enabled = bool(profile_proof) or (server_only and language == 'multi')
     assert ('language_receipts' in intake) is receipt_enabled
     assert (store.rows['jobs', intake['segment_ids'][0]].get('language_receipt_enabled') is True) is receipt_enabled
     if receipt_enabled:
         assert intake['language_receipts'][intake['segment_ids'][0]] == {
             'version': 1,
-            'language': 'en',
-            'evidence': 'audio_lid',
+            'language': proof_language,
+            'evidence': evidence,
         }
     # A slow raw-archive listing must raise and retry, never admit a short capture.
     assert listings == [{'max_count': 4096, 'require_archive': True}]
@@ -1125,8 +1237,6 @@ async def test_protocol_cutover_defers_without_reading_archive_or_expiring_oblig
 
 @pytest.mark.parametrize('language,admitted', [('en', True), ('vi', False), ('multi', False)])
 def test_capture_reservation_preserves_supported_language_route(monkeypatch, language, admitted):
-    from utils.conversations import lifecycle
-
     monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
     monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', 'true')
@@ -1211,3 +1321,15 @@ def test_record_replacement_preserves_discard_until_restore_metadata_commits():
         current, incoming, {'start': 100, 'end': 110}, obligations=({'registration_origin': 'restore'},)
     )
     assert replaced['discarded'] is True, 'record replacement cleared discard without a restore metadata commit'
+
+
+@pytest.mark.parametrize('whole_native_record', [True, False])
+def test_batch_projection_honors_late_v3_finish_only_with_whole_record(whole_native_record, monkeypatch):
+    monkeypatch.delenv('CONVERSATIONS_V3_BATCH_MANUAL_END', raising=False)
+    original = recording(recording=True, v3_manual_end_requested=True, transcript_segments=[])
+    result, _ = replace_record(
+        original, incoming(), {'start': 100, 'end': 102, 'whole_native_record': whole_native_record}
+    )
+    assert result['v3_manual_end_requested'] is True
+    assert result.get('v3_manual_end', False) == whole_native_record
+    assert result.get('v3_pending', False) == whole_native_record

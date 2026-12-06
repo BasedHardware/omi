@@ -3,7 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
-import 'package:omi/ui/omi_tokens.dart';
+import 'package:omi/ui/ui.dart';
 
 import 'package:provider/provider.dart';
 
@@ -93,7 +93,18 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
           title: title,
           subtitle: subtitle,
           content: Column(children: [const Spacer(flex: 1), _buildContent(provider), const Spacer(flex: 2)]),
-          bottomAction: provider.aiResponse != null ? OnboardingContinueButton(onPressed: widget.onComplete) : null,
+          // Answered: Continue. A reply that failed (no connection, a stack without AI) offers "Skip this
+          // step", so the reader is never stuck here; the close X still leaves the whole tour.
+          bottomAction: provider.aiResponse != null
+              ? OnboardingContinueButton(onPressed: widget.onComplete)
+              : provider.questionFailed
+                  ? OmiButton.tertiary(
+                      key: const Key('device_onboarding_skip_step'),
+                      label: context.l10n.deviceOnboardingSkipStep,
+                      size: OmiButtonSize.compact,
+                      onPressed: widget.onComplete,
+                    )
+                  : null,
         );
       },
     );

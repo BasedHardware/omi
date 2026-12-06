@@ -44,6 +44,21 @@ def test_renewal_writes_only_past_half_ttl():
     assert renewed['expires_at'] == clock.now + 30 and renewed['token'] == row['token']
 
 
+def test_current_holder_check_is_local_and_expires_with_the_existing_lease(monkeypatch):
+    store, clock = MemoryStore(), Clock()
+    lease = LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30, clock=clock)
+    assert not lease.is_current_holder()
+    assert lease.acquire() and lease.is_current_holder()
+    row = store.rows[TABLE, PUMP_RECOVERY].copy()
+    assert lease.is_current_holder()
+    assert store.rows[TABLE, PUMP_RECOVERY] == row
+    clock.now += 30
+    assert not lease.is_current_holder()
+
+    monkeypatch.setenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', 'false')
+    assert LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30, clock=clock).is_current_holder()
+
+
 def test_lapsed_holder_hands_over_with_a_new_token_and_old_holder_follows():
     store, clock = MemoryStore(), Clock()
     first, second = pair(store, clock)

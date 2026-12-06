@@ -24,28 +24,24 @@ DECISIONS = {"pending", "graduate", "ship", "kill", "kill_after_readout", "keep"
 TERMINALS = {"on", "off", "keep", "undecided"}
 REVIEW_GRACE_DAYS = 7
 RAMP_REQUIRED_FROM = date(2026, 10, 21)
-# Temporary migration debt; relabel these opt-in controls in the registry sweep.
-OPS_KILL_DEFAULT_OFF_ALLOWLIST_EXPIRES = date(2026, 11, 29)
-OPS_KILL_DEFAULT_OFF_ALLOWLIST = {
-    "BATCH_FINAL_PASS_PERCENT",
-    "BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_ENABLED",
-    "BATCH_PIPELINE_PROJECTION_RESTORABLE_CAP_EXPIRY_ENABLED",
-    "BATCH_PIPELINE_WORKER_ENABLED",
-    "CAP_HOLD_DURABLE_REDRIVE_ENABLED",
-    "CAP_HOLD_FLEET_SNAPSHOT_ENABLED",
-    "CAP_HOLD_LIVE_FRAGMENT_ENABLED",
-    "CAP_HOLD_REDRIVE_PARALLEL_DRAIN_ENABLED",
-    "EPISODE_F_JOIN_ENABLED",
-    "EPISODE_F_JOIN_PERCENT",
-    "FAIR_USE_ENABLED",
-    "MEMORY_ENABLED",
+# Shadow rows (ruling: R-20261128-01, proposed; David 2026-11-28, anx card:prod-shadows-settled-retire-the-dead):
+# a shadow names its readout metric and a readout date at most 21 days after creation, and stops by itself
+# SHADOW_EXPIRY_GRACE_DAYS after that date through the generated backend/config/shadow_expiry.py table.
+SHADOW_REQUIRED_FROM = date(2026, 11, 28)
+SHADOW_READOUT_MAX_DAYS = 21
+SHADOW_EXPIRY_GRACE_DAYS = 7
+# Only refactor_modes families (*_MODE) expire through the table; other shadow readers are
+# covered by the kill-still-serving watchdog (omi-workspace infra/rollout/bin/killed_flags_serving.py).
+SHADOW_KEY = re.compile(r"_MODE$")
+SHADOW_METRIC = re.compile(r"^[A-Za-z_][A-Za-z0-9_:.]*$")
+SHADOW_EXPIRY_PATH = "backend/config/shadow_expiry.py"
+# DEC-BTR-001 keeps these two fail-closed allocation controls as permanent
+# ops_kill flags: production declares 100 explicitly and zero withdraws the leg.
+OPS_KILL_DEFAULT_OFF_ALLOWLIST = frozenset({
     "PARAKEET_STREAM_ALLOCATION_PERCENT",
     "PARAKEET_WINDOW_ALLOCATION_PERCENT",
-    "PLAYBACK_MANIFEST_RECOVERY_ENABLED",
-    "RECORD_GAP_FILL",
-    "STT_GPU_FLEET_OFF",
-    "STT_STREAMING_PARAKEET_SLOT_ENABLED",
-}
+})
+
 
 POSTHOG_ROLES = {"enable", "kill", "exposure", "payload"}
 FLAG_SUFFIX = re.compile(r"(?:_ENABLED|_MODE|_KILL_SWITCH|_COHORT|_PERCENT|_PAUSED|_STOP|_SHADOW(?:_[A-Z0-9]+)?)$")
@@ -53,6 +49,7 @@ SWIFT_FLAG = re.compile(
     r'\bstatic\s+let\s+\w*(?:flagName|FlagName|FlagKey|Flag|enabledFlag|killSwitchFlag|enableFlag)\s*=\s*"([^"\n]+)"'
 )
 SWIFT_LITERAL = re.compile(r'\bisFeatureEnabled\s*\(\s*"([^"\n]+)"')
+SWIFT_RUNTIME_ENV = re.compile(r'\bProcessInfo\.processInfo\.environment\s*\[\s*"([A-Z][A-Z0-9_]*)"\s*\]')
 SWIFT_STRING_CONSTANT = re.compile(r'\bstatic\s+let\s+([A-Za-z_]\w*)\s*=\s*"([^"\n]+)"')
 SWIFT_POSTHOG_CONSTANT_READ = re.compile(r'\bgetFeatureFlag\s*\(\s*(?:Self\.)?([A-Za-z_]\w*)\s*[,)]')
 SWIFT_HEADER = re.compile(
@@ -122,6 +119,68 @@ def due_dates(entry: dict[str, Any]) -> list[tuple[str, date]]:
     if _ramp_applies_to(entry) and "ramp" in entry:
         deadlines.append(("ramp", ramp_due(entry)))
     return deadlines
+
+
+def _validate_shadow(entry: dict[str, Any], label: str, errors: list[str]) -> None:
+    shadow = entry.get("shadow")
+    if shadow is None:
+        try:
+            created = date.fromisoformat(entry["created"])
+        except (KeyError, TypeError, ValueError):
+            return
+        if (
+            created >= SHADOW_REQUIRED_FROM
+            and SHADOW_KEY.search(entry.get("key", ""))
+            and entry.get("lifecycle") in {"rollout", "experiment"}
+            and entry.get("decision") != "kill"
+        ):
+            errors.append(
+                f"{label}: shadow is required for new _MODE rollout rows created on or after "
+                f"{SHADOW_REQUIRED_FROM.isoformat()}: {{readout_by, metric}}"
+            )
+        return
+    if not isinstance(shadow, dict) or set(shadow) != {"readout_by", "metric"}:
+        errors.append(f"{label}: shadow must be an object with exactly readout_by and metric")
+        return
+    if entry.get("lifecycle") not in {"rollout", "experiment"}:
+        errors.append(f"{label}: shadow requires rollout or experiment lifecycle")
+    if not SHADOW_KEY.search(entry.get("key", "")):
+        errors.append(f"{label}: shadow is only for config.refactor_modes *_MODE families, which read the expiry table")
+    if not isinstance(shadow["metric"], str) or not SHADOW_METRIC.match(shadow["metric"]):
+        errors.append(f"{label}: shadow.metric must name the readout metric or log event")
+    try:
+        readout_by = date.fromisoformat(shadow["readout_by"])
+        created = date.fromisoformat(entry["created"])
+    except (KeyError, TypeError, ValueError):
+        errors.append(f"{label}: shadow.readout_by must be an ISO date")
+        return
+    if not 0 <= (readout_by - created).days <= SHADOW_READOUT_MAX_DAYS:
+        errors.append(f"{label}: shadow.readout_by must be 0 to {SHADOW_READOUT_MAX_DAYS} days after created")
+
+
+def shadow_expiry(registry: dict[str, list[dict[str, Any]]]) -> dict[str, str]:
+    """Every key and alias of a shadow row, mapped to the first date its shadow no longer runs."""
+    table: dict[str, str] = {}
+    for entry in registry.get("flags", []):
+        shadow = entry.get("shadow")
+        if not isinstance(shadow, dict) or "readout_by" not in shadow:
+            continue
+        expires = date.fromisoformat(shadow["readout_by"]) + timedelta(days=SHADOW_EXPIRY_GRACE_DAYS)
+        for name in (entry["key"], *entry.get("aliases", [])):
+            table[name] = expires.isoformat()
+    return dict(sorted(table.items()))
+
+
+def render_shadow_expiry(registry: dict[str, list[dict[str, Any]]]) -> str:
+    rows = "".join(f"    {key!r}: {value!r},\n" for key, value in shadow_expiry(registry).items())
+    body = "{\n" + rows + "}" if rows else "{}"
+    return (
+        '"""Generated from config/feature-flags.yaml by scripts/render_shadow_expiry.py; do not edit.\n\n'
+        "A shadow row stops by itself: from the date here, config.refactor_modes.mode() reads a\n"
+        f"``shadow`` binding as ``off`` (readout_by + {SHADOW_EXPIRY_GRACE_DAYS} days; ruling: R-20261128-01, proposed).\n"
+        '"""\n\n'
+        f"SHADOW_EXPIRES: dict[str, str] = {body}\n"
+    )
 
 
 def _validate_extension(entry: dict[str, Any], key: str, errors: list[str], as_of: date) -> None:
@@ -262,16 +321,13 @@ def validate_registry(
                         except (TypeError, ValueError):
                             errors.append(f"{label}: {field} must be an ISO date")
                 _validate_ramp(entry, label, errors)
+                _validate_shadow(entry, label, errors)
                 _validate_extension(entry, key, errors, current_date)
                 if lifecycle == "ops_kill" and entry.get("fail") == "closed":
                     default_off_ops.add(key)
                     if key not in OPS_KILL_DEFAULT_OFF_ALLOWLIST:
                         errors.append(
                             f"{key}: ops_kill must default on (off is the kill); use rollout or config_switch"
-                        )
-                    elif current_date > OPS_KILL_DEFAULT_OFF_ALLOWLIST_EXPIRES:
-                        errors.append(
-                            f"ops_kill default-off exception expired {OPS_KILL_DEFAULT_OFF_ALLOWLIST_EXPIRES}: {key}"
                         )
                 if _ramp_applies_to(entry) and "ramp" not in entry:
                     try:
@@ -408,8 +464,10 @@ def relevant_code(path: str) -> bool:
     )
 
 
-def python_reads(path: str, text: str, known: set[str]) -> list[tuple[str, int]]:
-    if not any(
+def python_reads(path: str, text: str, known: set[str], *, scan_all: bool = False) -> list[tuple[str, int]]:
+    # scan_all skips the cheap token gate; added_read_keys uses it for the base side of a diff so a
+    # file that gains a token does not report its unchanged reads as added.
+    if not scan_all and not any(
         token in text
         for token in ("getenv", "environ", "_FLAG_KEY", "_ENV", "_COHORT", "_HEADER", "enabled_env_var", "kill_switch")
     ):
@@ -506,52 +564,57 @@ def extract_code_reads(root: Path, known: set[str]) -> list[Read]:
         text = source_text(root, path)
         if text is None:
             continue
-        matches: list[tuple[str, int]] = []
-        if path.endswith(".py"):
-            matches = python_reads(path, text, known)
-        else:
-            patterns = (
-                (SWIFT_FLAG, SWIFT_LITERAL, SWIFT_HEADER)
-                if path.endswith(".swift")
-                else (
-                    (DART_DEFINITION, DART_MASTER)
-                    if path.endswith(".dart")
-                    else (BUILD_DEFINE, TS_POSTHOG_FLAG, NODE_RUNTIME_ENV)
-                )
-            )
-            for pattern in patterns:
-                for match in pattern.finditer(text):
-                    if _in_client_comment(text, match.start()):
-                        continue
-                    key = (
-                        ("VITE_ENABLE_" if "import.meta.env.VITE_ENABLE_" in match.group(0) else "NEXT_PUBLIC_ENABLE_")
-                        + match[1]
-                        if pattern is BUILD_DEFINE
-                        else match[1]
-                    )
-                    if pattern is NODE_RUNTIME_ENV and key not in known:
-                        continue
-                    if not key.startswith("--"):
-                        matches.append((key, text.count("\n", 0, match.start()) + 1))
-            if path.endswith(".swift"):
-                constants: dict[str, list[tuple[str, int]]] = {}
-                for match in SWIFT_STRING_CONSTANT.finditer(text):
-                    if not _in_client_comment(text, match.start()):
-                        constants.setdefault(match[1], []).append((match[2], match.start()))
-                for match in SWIFT_POSTHOG_CONSTANT_READ.finditer(text):
-                    definitions = constants.get(match[1], [])
-                    if not _in_client_comment(text, match.start()) and len(definitions) == 1:
-                        key, _ = definitions[0]
-                        matches.append((key, text.count("\n", 0, match.start()) + 1))
-            if path.endswith("ContextBucketsFeature.swift"):
-                for match in SWIFT_HARDCODED.finditer(text):
-                    if _in_client_comment(text, match.start()):
-                        continue
-                    key = "ContextBucketsFeature.isEnabled" if match[1] == "isEnabled" else match[1]
-                    if key in known:
-                        matches.append((key, text.count("\n", 0, match.start()) + 1))
-        reads.extend(Read(key, path, line) for key, line in matches)
+        reads.extend(extract_file_reads(path, text, known))
     return reads
+
+
+def extract_file_reads(path: str, text: str, known: set[str], *, scan_all: bool = False) -> list[Read]:
+    matches: list[tuple[str, int]] = []
+    if path.endswith(".py"):
+        matches = python_reads(path, text, known, scan_all=scan_all)
+    else:
+        patterns = (
+            (SWIFT_FLAG, SWIFT_LITERAL, SWIFT_HEADER, SWIFT_RUNTIME_ENV)
+            if path.endswith(".swift")
+            else (
+                (DART_DEFINITION, DART_MASTER)
+                if path.endswith(".dart")
+                else (BUILD_DEFINE, TS_POSTHOG_FLAG, NODE_RUNTIME_ENV)
+            )
+        )
+        for pattern in patterns:
+            for match in pattern.finditer(text):
+                if _in_client_comment(text, match.start()):
+                    continue
+                key = (
+                    ("VITE_ENABLE_" if "import.meta.env.VITE_ENABLE_" in match.group(0) else "NEXT_PUBLIC_ENABLE_")
+                    + match[1]
+                    if pattern is BUILD_DEFINE
+                    else match[1]
+                )
+                # Only cataloged runtime environment reads are flag paths here.
+                if pattern in (NODE_RUNTIME_ENV, SWIFT_RUNTIME_ENV) and key not in known:
+                    continue
+                if not key.startswith("--"):
+                    matches.append((key, text.count("\n", 0, match.start()) + 1))
+        if path.endswith(".swift"):
+            constants: dict[str, list[tuple[str, int]]] = {}
+            for match in SWIFT_STRING_CONSTANT.finditer(text):
+                if not _in_client_comment(text, match.start()):
+                    constants.setdefault(match[1], []).append((match[2], match.start()))
+            for match in SWIFT_POSTHOG_CONSTANT_READ.finditer(text):
+                definitions = constants.get(match[1], [])
+                if not _in_client_comment(text, match.start()) and len(definitions) == 1:
+                    key, _ = definitions[0]
+                    matches.append((key, text.count("\n", 0, match.start()) + 1))
+        if path.endswith("ContextBucketsFeature.swift"):
+            for match in SWIFT_HARDCODED.finditer(text):
+                if _in_client_comment(text, match.start()):
+                    continue
+                key = "ContextBucketsFeature.isEnabled" if match[1] == "isEnabled" else match[1]
+                if key in known:
+                    matches.append((key, text.count("\n", 0, match.start()) + 1))
+    return [Read(key, path, line) for key, line in matches]
 
 
 def _manifest_workload(parents: tuple[str, ...]) -> tuple[str, str] | None:

@@ -90,6 +90,19 @@ class JudgeTests(unittest.TestCase):
         self.assertTrue(health.judge({}, "iOS", "1417").hold)
         self.assertTrue(health.judge({("iOS", "1417"): S(3, 0, None)}, "iOS", "1417").hold)
 
+    def test_single_2pct_sampled_user_stays_thin_sample_proceed(self):
+        # 5-column rows carry (os, build, version, weighted_users, observed_users).
+        # 1 observed user at 2% sampling weights to 50, which must NOT satisfy
+        # the 20-user sample floor or trigger a HOLD.
+        posthog = FakePostHog(
+            pendant=[["Android", "1700", "1.0.606", 50.0, 1], ["Android", "1500", "1.0.573", 1000.0, 20]],
+            wedges=[["Android", "1700", 50.0, 1]],
+        )
+        stats = health.build_stats(posthog)
+        verdict = health.judge(stats, "Android", "1700")
+        self.assertFalse(verdict.hold)
+        self.assertIn("thin sample", verdict.reason)
+
 
 class StatsTests(unittest.TestCase):
     PENDANT = [["iOS", "1417", "1.0.566", 600], ["iOS", "1416", "1.0.566", 3], ["iOS", "1409", "1.0.565", 1200],

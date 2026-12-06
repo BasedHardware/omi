@@ -120,6 +120,7 @@ echo "Backend Python dependencies installed"
 bash scripts/install-git-hooks.sh
 
 echo ""
-echo "Next: add your four API keys to backend/.env.local-dev, then run:"
+echo "Next: for real AI, set OPENAI_API_KEY in backend/.env.local-dev and export PROVIDER_MODE=real"
+echo "plus OMI_LOCAL_STT=parakeet (or set SONIOX_API_KEY). The default offline mode needs no keys. Then run:"
 echo "  make dev-up        # start the harness for mobile/iOS testing"
 echo "  make dev-desktop   # start the harness and the desktop app"

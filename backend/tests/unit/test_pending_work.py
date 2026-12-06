@@ -81,7 +81,7 @@ def test_resolution_predicate(resolved):
 def test_concurrent_retry_one_paid_call(database, http_client, monkeypatch):
     item_id = create_item(database)
     paid = Mock()
-    monkeypatch.setattr(routes, '_run', paid)
+    monkeypatch.setattr(routes, 'run_claimed_retry', paid)
     with ThreadPoolExecutor(max_workers=2) as pool:
         responses = list(pool.map(lambda _: http_client.post(f'/v1/attention-items/{item_id}/retry'), range(2)))
     assert [r.status_code for r in responses] == [200, 200]
@@ -101,13 +101,13 @@ def test_retry_all_replay_is_exact_and_read_before_write(database, http_client, 
     monkeypatch.setattr(
         store,
         'list_items',
-        lambda uid: [
+        lambda uid, **kwargs: [
             {'id': item_id, 'conversation_id': 'c1', 'retryable': True},
             {'id': second, 'conversation_id': 'c2', 'retryable': True},
         ],
     )
     paid = Mock()
-    monkeypatch.setattr(routes, '_run', paid)
+    monkeypatch.setattr(routes, 'run_claimed_retry', paid)
     first = http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'batch-key'})
     replay = http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'batch-key'})
     assert first.status_code == replay.status_code == 200
@@ -369,6 +369,7 @@ def test_expiry_refuses_changed_snapshot(database, monkeypatch, change):
 
 
 def test_attention_limit_is_after_expiry_filter(database, http_client, monkeypatch):
+    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')  # ROW's fixed clock is past the cutoff.
     ids = []
     for index in range(5):
         cid = f'c{index}'
@@ -606,7 +607,7 @@ def test_not_retryable_and_completed_claim_replay(database, http_client, monkeyp
     database.rows[claim_path]['state'] = 'succeeded'
     database.rows[item_path]['active'] = False
     paid = Mock()
-    monkeypatch.setattr(routes, '_run', paid)
+    monkeypatch.setattr(routes, 'run_claimed_retry', paid)
     response = http_client.post(f'/v1/attention-items/{item_id}/retry')
     assert response.status_code == 200
     assert response.json() == {'operation_id': operation['operation_id'], 'state': 'succeeded'}
@@ -623,7 +624,7 @@ def test_retry_after_failure_new_key_and_original_key_replay(database, http_clie
         assert store.finish(uid, operation, state, item_id)
         operation['state'] = state
 
-    monkeypatch.setattr(routes, '_run', paid)
+    monkeypatch.setattr(routes, 'run_claimed_retry', paid)
     url = f'/v1/attention-items/{item_id}/retry'
     first = http_client.post(url, headers={'Idempotency-Key': 'first'}).json()
     assert first['state'] == 'failed'
@@ -676,7 +677,7 @@ def test_concurrent_reclaim_after_failure_starts_one_new_paid_attempt(database, 
     first, _ = store.claim(UID, 'c1', item_id)
     store.finish(UID, first, 'failed', item_id)
     paid = Mock()
-    monkeypatch.setattr(routes, '_run', paid)
+    monkeypatch.setattr(routes, 'run_claimed_retry', paid)
     url = f'/v1/attention-items/{item_id}/retry'
     with ThreadPoolExecutor(max_workers=2) as pool:
         responses = list(pool.map(lambda key: http_client.post(url, headers={'Idempotency-Key': key}), ['a', 'b']))
@@ -687,7 +688,9 @@ def test_concurrent_reclaim_after_failure_starts_one_new_paid_attempt(database, 
 
 def test_retry_all_failed_attempt_replay_and_new_batch_key(database, http_client, monkeypatch):
     item_id = create_item(database)
-    monkeypatch.setattr(store, 'list_items', lambda uid: [{'id': item_id, 'conversation_id': 'c1', 'retryable': True}])
+    monkeypatch.setattr(
+        store, 'list_items', lambda uid, **kwargs: [{'id': item_id, 'conversation_id': 'c1', 'retryable': True}]
+    )
     calls = []
 
     def paid(uid, item_id, operation, background_tasks):
@@ -695,7 +698,7 @@ def test_retry_all_failed_attempt_replay_and_new_batch_key(database, http_client
         store.finish(uid, operation, 'failed', item_id)
         operation['state'] = 'failed'
 
-    monkeypatch.setattr(routes, '_run', paid)
+    monkeypatch.setattr(routes, 'run_claimed_retry', paid)
     url = '/v1/attention-items/retry-all'
     first = http_client.post(url, json={'idempotency_key': 'batch-a'}).json()
     assert http_client.post(url, json={'idempotency_key': 'batch-a'}).json() == first
@@ -791,9 +794,7 @@ def test_pending_sync_dedupes_only_fully_listed_recordings(monkeypatch, enabled)
     else:
         monkeypatch.setenv('HOME_PROCESSING_OWNERSHIP_ENABLED', str(enabled).lower())
     redis = Mock()
-    from utils.episodes import home_processing
 
-    monkeypatch.setattr(home_processing, 'live_owner', lambda uid: None)
     redis.zrevrange.return_value = ['covered', 'partial', 'unknown', 'outside']
     monkeypatch.setattr(sync_jobs, 'r', redis)
 
@@ -819,61 +820,11 @@ def test_pending_sync_dedupes_only_fully_listed_recordings(monkeypatch, enabled)
     redis.zrem.assert_not_called()
 
 
-@pytest.mark.parametrize('attached', [False, True])
-def test_live_owner_hides_recordings_and_observes_attach_gap(caplog, attached):
-    caplog.set_level('INFO')
-    from utils.episodes import home_processing, metrics
-
-    owner = {
-        'id': 'e',
-        'status': 'live',
-        'started_at': NOW,
-        'last_activity_at': NOW + timedelta(minutes=10),
-        'conversation_ids': ['c1'] if attached else [],
-    }
-    row = {'id': 'c1', 'recorded_start': NOW + timedelta(minutes=1), 'recorded_end': NOW + timedelta(minutes=2)}
-    before = metrics.EPISODE_HOME_ATTACH_GAP_TOTAL._value.get()
-    assert home_processing.owns_recording(owner, row)
-    assert metrics.EPISODE_HOME_ATTACH_GAP_TOTAL._value.get() - before == (0 if attached else 1)
-    assert ('event=episode_attach_gap' in caplog.text) is not attached
-    if not attached:
-        assert not home_processing.owns_recording(owner, dict(row, episode_id='closed-owner'))
-    assert not home_processing.owns_recording(None, row)
-    assert not home_processing.owns_recording(owner, dict(row, id='outside', recorded_start=NOW - timedelta(days=1)))
-
-
-def test_live_owner_flag_off_does_not_read_episode(monkeypatch):
-    from utils.episodes import home_processing
-
-    monkeypatch.setenv('HOME_PROCESSING_OWNERSHIP_ENABLED', 'false')
-    read = Mock(side_effect=AssertionError('flag off must not read Firestore'))
-    monkeypatch.setattr(home_processing.episodes, 'get_current_episode', read)
-    assert home_processing.live_owner(UID) is None
-    read.assert_not_called()
-
-
-def test_live_owner_enabled_by_default(monkeypatch):
-    from utils.episodes import home_processing
-
-    monkeypatch.delenv('HOME_PROCESSING_OWNERSHIP_ENABLED', raising=False)
-    monkeypatch.delenv('HOME_PROCESSING_OWNERSHIP_UIDS', raising=False)
-    monkeypatch.setattr(home_processing, 'episodes_enabled_for', lambda uid: True)
-    monkeypatch.setattr(home_processing.client_gate, 'client_seen_cached', lambda uid: True)
-    owner = {'id': 'live', 'status': 'live', 'conversation_ids': ['c1']}
-    read = Mock(return_value=owner)
-    monkeypatch.setattr(home_processing.episodes, 'get_current_episode', read)
-    assert home_processing.live_owner(UID) == owner
-    read.assert_called_once_with(UID, firestore_client=None)
-
-
-@pytest.mark.parametrize('flag', ['HOME_PROCESSING_OWNERSHIP_ENABLED', 'HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED'])
+@pytest.mark.parametrize('flag', ['HOME_PROCESSING_OWNERSHIP_ENABLED'])
 def test_home_kill_switches_are_independent_and_keep_optional_cohort(monkeypatch, flag):
-    from config.home_processing import ownership_enabled, live_member_notes_enabled
+    from config.home_processing import ownership_enabled
 
-    readers = {
-        'HOME_PROCESSING_OWNERSHIP_ENABLED': ownership_enabled,
-        'HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED': live_member_notes_enabled,
-    }
+    readers = {'HOME_PROCESSING_OWNERSHIP_ENABLED': ownership_enabled}
     for key in readers:
         monkeypatch.delenv(key, raising=False)
     monkeypatch.delenv('HOME_PROCESSING_OWNERSHIP_UIDS', raising=False)
@@ -887,62 +838,13 @@ def test_home_kill_switches_are_independent_and_keep_optional_cohort(monkeypatch
     assert not any(read('outside') for read in readers.values())
 
 
-def test_pending_work_endpoint_dedupes_live_and_listed_owners(http_client, monkeypatch):
-    monkeypatch.setenv('HOME_STEP_PROJECTION', 'off')
-    from database import sync_jobs
-    from utils.episodes import home_processing
-
-    monkeypatch.setattr(home_processing.conversations, 'get_conversations_by_id_without_photos', lambda *a: [])
-    monkeypatch.setenv('HOME_PROCESSING_OWNERSHIP_ENABLED', 'true')
-    monkeypatch.setattr(store, 'list_items', lambda *args, **kwargs: [])
-    monkeypatch.setattr(
-        home_processing,
-        'live_owner',
-        lambda *args, **kwargs: {
-            'id': 'live',
-            'status': 'live',
-            'conversation_ids': ['c1'],
-        },
-    )
-    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
-    query = Mock()
-    query.where.return_value = query
-    query.limit.return_value = query
-    query.stream.return_value = [
-        SimpleNamespace(id=cid, to_dict=lambda: dict(ROW, status='processing', finalization_status='queued'))
-        for cid in ['c1', 'outside']
-    ]
-    client = Mock()
-    client.collection.return_value.document.return_value.collection.return_value = query
-    monkeypatch.setattr(store, 'db', client)
-    redis = Mock()
-    redis.zrevrange.return_value = ['live', 'listed', 'unowned']
-    monkeypatch.setattr(sync_jobs, 'r', redis)
-    monkeypatch.setattr(
-        sync_jobs,
-        'get_sync_job',
-        lambda jid: {
-            'uid': UID,
-            'status': 'processing',
-            'created_at': NOW.timestamp(),
-            'updated_at': NOW.timestamp(),
-            'result': {'new_memories': {'live': ['c1'], 'listed': ['outside'], 'unowned': ['new']}[jid]},
-        },
-    )
-    response = http_client.get('/v1/pending-work', headers={'X-Omi-App-Channel': 'beta', 'X-Omi-Home-Ownership': '1'})
-    assert response.status_code == 200
-    assert [item['id'] for item in response.json()['items']] == ['conv:outside', 'sync:unowned']
-
-
 @pytest.mark.parametrize('enabled', [False, True])
 @pytest.mark.parametrize('metadata', ['present', 'empty', 'missing'])
 def test_inflight_sync_uses_admission_target_and_recording_count(monkeypatch, enabled, metadata):
     from database import sync_jobs
-    from utils.episodes import home_processing
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setenv('HOME_PROCESSING_OWNERSHIP_ENABLED', str(enabled).lower())
-    monkeypatch.setattr(home_processing, 'live_owner', lambda uid: None)
     redis = Mock()
     redis.zrevrange.return_value = ['job']
     monkeypatch.setattr(sync_jobs, 'r', redis)
@@ -971,6 +873,7 @@ def test_inflight_sync_uses_admission_target_and_recording_count(monkeypatch, en
 
 @pytest.mark.parametrize('mode', ['on', 'off'])
 def test_pending_conversations_fills_visible_page_after_owned_page(monkeypatch, mode):
+    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')  # ROW's fixed clock is past the cutoff.
     monkeypatch.setenv('HOME_STEP_PROJECTION', mode)
     query = Mock()
     query.where.return_value = query
@@ -1010,18 +913,6 @@ def test_pending_sync_default_reader_retains_live_writer_jobs(monkeypatch):
     )
     assert len(sync_jobs.pending_sync_jobs(UID)) == 1  # Rehome lease probes must see writers.
     assert sync_jobs.pending_sync_jobs(UID, listed_conversation_ids={'c1'}) == []
-
-
-def test_unlinked_sync_target_inside_live_window_never_reappears_as_a_job(monkeypatch, caplog):
-    from utils.episodes import home_processing
-
-    caplog.set_level('INFO')
-    owner = {'id': 'e', 'started_at': NOW, 'last_activity_at': NOW + timedelta(minutes=10), 'conversation_ids': []}
-    row = {'id': 'gap', 'recorded_start': NOW + timedelta(minutes=1), 'recorded_end': NOW + timedelta(minutes=2)}
-    monkeypatch.setattr(home_processing.conversations, 'get_conversations_by_id_without_photos', lambda *a: [row])
-    item = {'id': 'sync:job', 'conversation_ids': ['gap']}
-    assert home_processing.suppress_owned_syncs(UID, [item], owner, set()) == []
-    assert 'event=episode_attach_gap' in caplog.text
 
 
 @pytest.mark.parametrize('enabled', [False, True])
@@ -1137,6 +1028,7 @@ def test_pending_exposes_existing_home_kill_switch(http_client, monkeypatch, set
 
 
 def test_pending_keeps_unfinished_jobs_past_home_deadline_and_bounds_stale_candidates(monkeypatch):
+    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')  # ROW's fixed clock is past the cutoff.
     monkeypatch.setenv('HOME_STEP_PROJECTION', 'on')
     old = dict(ROW, status='processing', summary_retryable=False)
     queued = SimpleNamespace(id='queued', to_dict=lambda: old)
@@ -1160,6 +1052,7 @@ def test_pending_keeps_unfinished_jobs_past_home_deadline_and_bounds_stale_candi
 
 
 def test_pending_on_fills_after_stored_terminal_page(monkeypatch):
+    monkeypatch.setenv('HOME_FAILURE_AGE_CUTOFF_ENABLED', 'false')  # ROW's fixed clock is past the cutoff.
     monkeypatch.setenv('HOME_STEP_PROJECTION', 'on')
     query = Mock()
     query.where.return_value = query

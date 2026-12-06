@@ -14,13 +14,30 @@ import copy
 import json
 import math
 import stat
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.provision_monitoring_alerts import comparable, load_rules  # noqa: E402
+from scripts.redis_pager_route import (  # noqa: E402
+    CONTACT_POINTS_PATH,
+    POLICIES_PATH,
+    REDIS_PAGER_UID,
+    TELEGRAM_RECEIVER,
+    redis_contact_error,
+    redis_receiver_scope_error,
+    rule_route_error,
+    validate_publisher_url,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 RULES = ROOT / "backend/charts/monitoring/alerts/resilience.json"
@@ -37,24 +54,17 @@ RULE_UIDS = (
 )
 LIVE_STT_IMPORT_UIDS = (
     "omi-stt-account-state",
-    "omi-stt-window-overflow",
     "omi-stt-window-saturated",
-    "omi-stt-window-post-errors",
     "omi-stt-leg-error-rate",
     "omi-live-transcription-success-low",
     "omi-soniox-rate-limited",
     "omi-stt-single-leg-risk",
     "omi-soniox-budget-exhausted",
     "omi-modulate-failing-soniox",
-    "omi-stt-window-no-text",
     "omi-stt-window-first-text",
-    "omi-stt-batch-queue-depth",
-    "omi-stt-batch-queue-latency",
-    "omi-stt-sync-prerecorded-errors",
     "omi-stt-terminal-after-text",
     "omi-stt-mid-session-terminal",
     "omi-stt-paid-capacity",
-    "omi-stt-combined-pressure",
     "omi-stt-window-post-latency",
     "omi-stt-replay-continuity",
     "omi-stt-evidence-loss",
@@ -75,9 +85,19 @@ DATASOURCE_CANARY_UIDS = ("omi-datasource-prometheus", "omi-datasource-cloud-mon
 # These native Cloud Monitoring queries explicitly select the production
 # project and datasource. The automatic development import must not install
 # production pages there or assume an equivalent native datasource exists.
-PRODUCTION_ONLY_IMPORT_UIDS = ("omi-enrichment-queue-depth-page", "omi-incluster-guard-unsafe-page")
-REDIS_CACHE_IMPORT_UIDS = ("omi-redis-cache-conn-warn", "omi-redis-cache-conn-page")
-TELEGRAM_RECEIVER = "Omi - Services Alerting (Telegram)"
+# omi-firestore-unattributed-reads reads the gmp-cloud-run shadow datasource,
+# which only the production overlay creates; development has no equivalent.
+PRODUCTION_ONLY_IMPORT_UIDS = (
+    "omi-enrichment-queue-depth-page",
+    "omi-incluster-guard-unsafe-page",
+    "omi-firestore-unattributed-reads",
+    "omi-firestore-unattributed-reads-blind",
+    "omi-firestore-unattributed-absolute",
+    "omi-firestore-batch-reads-audio-hour",
+    "omi-firestore-batch-reads-no-output",
+    "omi-firestore-billed-reads-step",
+)
+REDIS_CACHE_IMPORT_UIDS = ("omi-redis-cache-conn-warn",)
 REQUIRED_METRICS = {
     "omi_capture_finalization_failures_total",
     "omi_journey_accepted_total",
@@ -131,6 +151,16 @@ GRAFANA_ASSIGNED_MODEL_DEFAULTS = {"intervalMs": 1000, "maxDataPoints": 43200}
 SINGLE_RULE_SIZE_LIMIT = 1_000_000
 FLEET_LIST_SIZE_LIMIT = 4_000_000
 ALERT_RULE_LIST_PATH = "/api/v1/provisioning/alert-rules"
+BATCH_RUNTIME_PATH = "/api/prometheus/grafana/api/v1/rules"
+BATCH_PAGER_UIDS = (
+    "omi-batch-unit-unpublished-2h",
+    "omi-batch-timeliness-sample-stale",
+    "omi-batch-timeliness-scan-blind",
+    "omi-batch-queue-safety-blind",
+    "omi-batch-held-backlog-growing",
+    "omi-firestore-batch-reads-audio-hour",
+    "omi-firestore-batch-reads-no-output",
+)
 MUTE_TIMING_PATH = "/api/v1/provisioning/mute-timings"
 MUTE_TIMINGS_FILE = ROOT / "backend/charts/monitoring/mute-timings.json"
 
@@ -378,6 +408,11 @@ def load_live_stt_import_rules(*, production: bool = True) -> dict[str, dict[str
         raise AlertRouteError("committed live-STT rules do not match the import allowlist")
     rules = {uid: by_uid[uid] for uid in LIVE_STT_IMPORT_UIDS}
     committed = load_all_committed_rules()
+    pilot = committed.get(REDIS_PAGER_UID)
+    if pilot is None:
+        raise AlertRouteError("committed Redis pilot rule is missing")
+    if error := rule_route_error(REDIS_PAGER_UID, pilot):
+        raise AlertRouteError(error)
     canary_uids = DATASOURCE_CANARY_UIDS if production else ()
     for uid in (*canary_uids, *REDIS_CACHE_IMPORT_UIDS):
         if uid not in committed:
@@ -386,7 +421,9 @@ def load_live_stt_import_rules(*, production: bool = True) -> dict[str, dict[str
     # Gate-file UIDs, including the resilience finalization set, share this
     # import. Canaries stay first so their read-back still precedes KeepLast.
     for uid in load_gated_uids(committed):
-        if uid not in rules:
+        # The dedicated production contact must never be installed by an
+        # ordinary metrics-egress run in either environment.
+        if uid != REDIS_PAGER_UID and uid not in rules:
             rules[uid] = committed[uid]
     if not production:
         rules = _development_rules(rules)
@@ -399,11 +436,8 @@ def load_live_stt_import_rules(*, production: bool = True) -> dict[str, dict[str
         ):
             raise AlertRouteError(f"datasource canary {uid} must be active and page on errors and no data")
     for uid, rule in rules.items():
-        labels = rule.get("labels")
-        if not isinstance(labels, dict) or labels.get("alert_identity") != uid:
-            raise AlertRouteError(f"live-STT alert {uid} has an invalid alert_identity label")
-        if _receiver(rule) != TELEGRAM_RECEIVER:
-            raise AlertRouteError(f"live-STT alert {uid} does not route to the verified Telegram receiver")
+        if error := rule_route_error(uid, rule):
+            raise AlertRouteError(error)
     return rules
 
 
@@ -424,7 +458,7 @@ def _run_live_stt_import(grafana_url: str, token: str) -> list[str]:
         _request_json(grafana_url, ALERT_RULE_LIST_PATH, token, size_limit=FLEET_LIST_SIZE_LIMIT),
         path=ALERT_RULE_LIST_PATH,
     )
-    contacts = _request_json(grafana_url, "/api/v1/provisioning/contact-points", token)
+    contacts = _request_json(grafana_url, CONTACT_POINTS_PATH, token)
     if not _has_telegram_receiver(contacts, TELEGRAM_RECEIVER):
         return ["verified Telegram alert receiver is missing or resolve notifications are disabled"]
     _ensure_mute_timings(grafana_url, rules, token)
@@ -447,6 +481,27 @@ def _run_live_stt_import(grafana_url: str, token: str) -> list[str]:
             continue
         _write_rule(grafana_url, uid, rule, token, exists=uid in live)
         print(f"UPSERTED live-STT alert {uid}")
+    return []
+
+
+def _run_redis_pilot_readback(
+    grafana_url: str, token: str, publisher_url: str, alias_hosts: tuple[str, ...] = ()
+) -> list[str]:
+    if grafana_url != "https://monitor.omi.me":
+        raise AlertRouteError("Redis pilot requires the production Grafana origin")
+    validate_publisher_url(publisher_url)
+    expected = load_rules(ALERT_SOURCES.parent / "alert-rules.json")[REDIS_PAGER_UID]
+    contacts = _request_json(grafana_url, CONTACT_POINTS_PATH, token)
+    if error := redis_contact_error(contacts, publisher_url, alias_hosts):
+        return [error]
+    live = index_live_rules(
+        _request_json(grafana_url, ALERT_RULE_LIST_PATH, token, size_limit=FLEET_LIST_SIZE_LIMIT),
+        path=ALERT_RULE_LIST_PATH,
+    )
+    if error := redis_receiver_scope_error(live, _request_json(grafana_url, POLICIES_PATH, token)):
+        return [error]
+    if comparable(live.get(REDIS_PAGER_UID, {})) != comparable(expected):
+        return [f"live Redis pilot rule {REDIS_PAGER_UID} differs from the committed definition"]
     return []
 
 
@@ -925,8 +980,109 @@ def _run_pusher_gate(grafana_url: str, token: str, phase: str, attempts: int) ->
     return failures
 
 
+def batch_evaluated_states(payload: Any, now: datetime) -> dict[str, str]:
+    """Use Grafana's evaluated rule status, joined by UID, never by title."""
+    data = payload.get("data") if isinstance(payload, dict) and payload.get("status") == "success" else None
+    groups = data.get("groups") if isinstance(data, dict) else None
+    states: dict[str, str] = {}
+    if not isinstance(groups, list):
+        return states
+    for group in groups:
+        rules = group.get("rules") if isinstance(group, dict) else None
+        if not isinstance(rules, list):
+            continue
+        for rule in rules:
+            uid = rule.get("uid") if isinstance(rule, dict) else None
+            if uid not in BATCH_PAGER_UIDS:
+                continue
+            states[uid] = (
+                "NoData/UNKNOWN" if uid in states else _batch_evaluated_state(rule, group.get("interval"), now)
+            )
+    return states
+
+
+def _batch_evaluated_state(rule: dict[str, Any], interval: Any, now: datetime) -> str:
+    unknown = "NoData/UNKNOWN"
+    if rule.get("isPaused") is not False or type(interval) not in (int, float) or not 0 < interval < math.inf:
+        return unknown
+    try:
+        last = datetime.fromisoformat(rule["lastEvaluation"].replace("Z", "+00:00"))
+        age = (now - last).total_seconds()
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return unknown
+    # Grafana can report health=ok and inactive before the first evaluation.
+    # Require a current evaluation within three group intervals, with clock skew.
+    if not -30 <= age <= max(60, 3 * interval):
+        return unknown
+    totals = rule.get("totals")
+    totals = totals if isinstance(totals, dict) else {}
+    # A no-data/error policy can keep the last state or map it to Normal or
+    # Alerting. Grafana includes the originating reason on the alert instance.
+    alerts = rule.get("alerts")
+    reasons = set()
+    if isinstance(alerts, list):
+        for alert in alerts:
+            state = alert.get("state") if isinstance(alert, dict) else None
+            if isinstance(state, str) and state.endswith(")") and " (" in state:
+                reasons.update(state.partition(" (")[2][:-1].split(", "))
+    if rule.get("health") == "error" or totals.get("error", 0) or "Error" in reasons:
+        return "Error"
+    if rule.get("health") != "ok" or totals.get("nodata", 0) or "NoData" in reasons:
+        return unknown
+    states = {"inactive": "Normal", "firing": "Alerting", "pending": "Pending", "recovering": "Recovering"}
+    state = rule.get("state")
+    return states.get(state, unknown) if isinstance(state, str) else unknown
+
+
+def _batch_pager_receipt(
+    grafana_url: str,
+    token: str,
+    committed: dict[str, dict[str, Any]],
+    live_by_uid: dict[str, dict[str, Any]],
+    coverage: FleetCoverage,
+    gated_uids: tuple[str, ...],
+) -> tuple[list[str], bool]:
+    try:
+        groups = sorted({committed[uid]["ruleGroup"] for uid in BATCH_PAGER_UIDS if uid in committed})
+        query = urllib.parse.urlencode({"rule_group": groups}, doseq=True)
+        payload = _request_json(grafana_url, f"{BATCH_RUNTIME_PATH}?{query}", token, size_limit=FLEET_LIST_SIZE_LIMIT)
+        states = batch_evaluated_states(payload, datetime.now(timezone.utc))
+    except AlertRouteError:
+        states = {}
+    try:
+        contacts = _request_json(grafana_url, CONTACT_POINTS_PATH, token)
+        receiver_ready = _has_telegram_receiver(contacts, TELEGRAM_RECEIVER)
+    except AlertRouteError:
+        receiver_ready = False
+    lines = []
+    passed = True
+    for uid in BATCH_PAGER_UIDS:
+        live = live_by_uid.get(uid)
+        if uid not in committed or uid not in gated_uids:
+            definition = "ungated-or-uncommitted"
+        elif live is None:
+            definition = "absent"
+        elif live.get("isPaused") is not False:
+            definition = "paused"
+        elif uid not in coverage.live_and_matching:
+            definition = "divergent"
+        else:
+            definition = "matching"
+        routed = live is not None and rule_route_error(uid, live) is None and receiver_ready
+        state = states.get(uid, "NoData/UNKNOWN")
+        lines.append(f"{uid} definition={definition} route={'verified' if routed else 'unverified'} state={state}")
+        passed &= definition == "matching" and routed and state not in {"NoData/UNKNOWN", "Error"}
+    return lines, passed
+
+
 def _run_fleet_coverage(
-    grafana_url: str, token: str, attempts: int, fail_on: str, *, alert_set: str = "all"
+    grafana_url: str,
+    token: str,
+    attempts: int,
+    fail_on: str,
+    *,
+    alert_set: str = "all",
+    batch_pager_receipt: bool = False,
 ) -> tuple[list[str], list[str]]:
     committed = load_all_committed_rules()
     gated_uids = load_gated_uids(committed)
@@ -934,6 +1090,7 @@ def _run_fleet_coverage(
         committed = load_live_stt_import_rules(production=grafana_url == "https://monitor.omi.me")
         canary_uids = tuple(uid for uid in DATASOURCE_CANARY_UIDS if uid in committed)
         gated_uids = tuple(dict.fromkeys((*canary_uids, *(uid for uid in gated_uids if uid in committed))))
+    live_by_uid: dict[str, dict[str, Any]] = {}
     coverage: FleetCoverage | None = None
     last_error: str | None = None
     for attempt in range(attempts):
@@ -950,6 +1107,18 @@ def _run_fleet_coverage(
             if attempt + 1 == attempts:
                 break
             time.sleep(5)
+    if batch_pager_receipt:
+        if coverage is None:
+            return ["Grafana fleet definition read failed"], [
+                f"{uid} definition=unverified route=unverified state=NoData/UNKNOWN" for uid in BATCH_PAGER_UIDS
+            ]
+        report, batch_passed = _batch_pager_receipt(grafana_url, token, committed, live_by_uid, coverage, gated_uids)
+        failures = []
+        if fleet_gate_failures(coverage, gated_uids, fail_on):
+            failures.append("Gated Grafana fleet definitions differ from the committed rules")
+        if not batch_passed:
+            failures.append("Batch pager receipt is incomplete or has an evaluation error")
+        return failures, report
     if coverage is None:
         return [last_error or "fleet coverage request failed"], []
     report = format_fleet_report(coverage, committed_count=len(committed), gated_uids=gated_uids)
@@ -967,8 +1136,11 @@ def main() -> int:
     parser.add_argument("--grafana-url", required=True)
     parser.add_argument("--token-file", type=Path, required=True)
     parser.add_argument("--phase", choices=("prepublish", "postrollout"))
-    parser.add_argument("--mode", choices=("pusher", "fleet", "import"), default="pusher")
+    parser.add_argument("--mode", choices=("pusher", "fleet", "import", "redis-pilot"), default="pusher")
     parser.add_argument("--alert-set", choices=("all", "live-stt"), default="all")
+    parser.add_argument(
+        "--batch-pager-receipt", action="store_true", help="report only the nine production batch rules"
+    )
     parser.add_argument("--fail-on", choices=("none", "gated", "all"))
     parser.add_argument(
         "--attempts",
@@ -976,7 +1148,16 @@ def main() -> int:
         default=None,
         help=f"default {PREPUBLISH_DEFAULT_ATTEMPTS} for --phase prepublish, otherwise 1",
     )
+    parser.add_argument("--redis-pilot-url", help="reviewed relay publisher URL for read-only pilot verification")
+    parser.add_argument("--redis-pilot-alias-host", action="append", default=[], help="reviewed relay ingress alias")
     args = parser.parse_args()
+    if args.batch_pager_receipt and (
+        args.mode != "fleet"
+        or args.fail_on != "gated"
+        or args.alert_set != "all"
+        or args.grafana_url != "https://monitor.omi.me"
+    ):
+        parser.error("--batch-pager-receipt requires the production Grafana URL and --mode fleet --fail-on gated")
     if not _approved_grafana_url(args.grafana_url):
         print("FAIL: Grafana URL must be an approved HTTPS monitoring origin")
         return 1
@@ -989,7 +1170,13 @@ def main() -> int:
     if args.mode != "fleet" and args.alert_set != "all":
         print("FAIL: --alert-set is only valid with --mode fleet")
         return 1
-    if args.mode == "import" and args.fail_on is not None:
+    if (args.mode == "redis-pilot") != (args.redis_pilot_url is not None):
+        print("FAIL: --mode redis-pilot requires --redis-pilot-url, and the URL is only valid in that mode")
+        return 1
+    if args.redis_pilot_alias_host and args.mode != "redis-pilot":
+        print("FAIL: --redis-pilot-alias-host is only valid with --mode redis-pilot")
+        return 1
+    if args.mode in ("import", "redis-pilot") and args.fail_on is not None:
         print("FAIL: --fail-on is only valid with --mode fleet")
         return 1
     fail_on = "none" if args.mode == "fleet" and args.fail_on is None else args.fail_on
@@ -1006,14 +1193,23 @@ def main() -> int:
             failures = _run_pusher_gate(args.grafana_url, token, phase, attempts)
         elif args.mode == "import":
             failures = _run_live_stt_import(args.grafana_url, token)
+        elif args.mode == "redis-pilot":
+            failures = _run_redis_pilot_readback(
+                args.grafana_url, token, args.redis_pilot_url, tuple(args.redis_pilot_alias_host)
+            )
         else:
             if fail_on is None:
                 raise AlertRouteError("fleet mode requires --fail-on none, gated, or all")
             failures, report_lines = _run_fleet_coverage(
-                args.grafana_url, token, attempts, fail_on, alert_set=args.alert_set
+                args.grafana_url,
+                token,
+                attempts,
+                fail_on,
+                alert_set=args.alert_set,
+                batch_pager_receipt=args.batch_pager_receipt,
             )
-    except (AlertRouteError, OSError, json.JSONDecodeError) as exc:
-        failures = [str(exc)]
+    except (ValueError, OSError) as exc:
+        failures = ["Batch pager receipt could not be produced"] if args.batch_pager_receipt else [str(exc)]
     for line in report_lines:
         print(line)
     if failures:
@@ -1026,6 +1222,8 @@ def main() -> int:
         )
     elif args.mode == "import":
         print("OK: allowlisted live-STT alert rules were upserted and Telegram routing was verified.")
+    elif args.mode == "redis-pilot":
+        print("OK: live Redis pilot rule and dedicated webhook match the contract.")
     else:
         print("OK: fleet Grafana coverage report completed.")
     return 0

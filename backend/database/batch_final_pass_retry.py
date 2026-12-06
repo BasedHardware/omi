@@ -4,6 +4,7 @@ import hashlib
 import random
 import uuid
 
+from utils.observability.queue_flow import record_queue_rows
 from database.outbox_cas import mutate
 
 MAX_ATTEMPTS = 4
@@ -112,6 +113,8 @@ class FinalPassRetries:
             return row, (row, True)
 
         row, created = self._mutate(key, create)
+        if created:
+            record_queue_rows('speaker_final_pass', 'in')
         return key, row, created
 
     def start_direct(self, uid, conversation_id, scope_key, dispatch, *, now):
@@ -119,7 +122,8 @@ class FinalPassRetries:
 
         def start(old):
             if old:
-                return claim_plan(old, old['token'], now=now, direct=True)
+                updated, claim = claim_plan(old, old['token'], now=now, direct=True)
+                return updated, (*claim, False)
             # The first synchronous attempt does not spend one of the four
             # subsequent claims. Hold custody through canonical persistence.
             row = dict(
@@ -135,13 +139,20 @@ class FinalPassRetries:
                 lease=uuid.uuid4().hex,
                 outcome=None,
             )
-            return row, ('claimed', row)
+            return row, ('claimed', row, True)
 
-        state, row = self._mutate(key, start)
+        state, row, created = self._mutate(key, start)
+        if created:
+            record_queue_rows('speaker_final_pass', 'in')
+        elif state in ('stale', 'early'):
+            record_queue_rows('speaker_final_pass', 'noop')
         return key, state, row
 
     def claim(self, key, token, *, now):
-        return self._mutate(key, lambda old: claim_plan(old, token, now=now))
+        state, row = self._mutate(key, lambda old: claim_plan(old, token, now=now))
+        if state in ('stale', 'early'):
+            record_queue_rows('speaker_final_pass', 'noop')
+        return state, row
 
     def settle(self, key, claim, outcome, *, now):
         def finish(old):
@@ -179,19 +190,23 @@ class FinalPassRetries:
 
         @firestore.transactional
         def report(transaction):
-            old = receipt.get(transaction=transaction, retry=None, timeout=3).to_dict()
+            snapshot = receipt.get(transaction=transaction, retry=None, timeout=3)
+            old = snapshot.to_dict()
             if not old or old['token'] != token or not old.get('terminal_pending'):
-                return False
+                return False, None
             counts = counter.get(transaction=transaction, retry=None, timeout=3).to_dict() or {}
             plan = terminal_plan(old, counts, token)
             if plan is None:
-                return False
+                return False, None
             row, counts = plan
             transaction.set(receipt, row)
             transaction.set(counter, counts)
-            return True
+            return True, getattr(snapshot, 'create_time', None)
 
-        return report(self._client().transaction(max_attempts=1))
+        reported, accepted_at = report(self._client().transaction(max_attempts=1))
+        if reported:
+            record_queue_rows('speaker_final_pass', 'done', accepted_at=accepted_at)
+        return reported
 
     def terminal_counts(self):
         # Fixed-size read, even after all completed receipts leave the repair

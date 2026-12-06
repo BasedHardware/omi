@@ -11,15 +11,18 @@ import logging
 import threading
 import time
 
-from prometheus_client import Counter
+from prometheus_client import Counter, Gauge, Histogram
+from google.api_core.exceptions import NotFound
 
-from utils.batch_pipeline.admission import admitted_as_byok
+from utils.batch_pipeline.admission import LegacyWaiver, admitted_as_byok
 from utils.stt_cap_dispatch import sync_allowed, funded_allowance
 from config.stt_cap_dispatch import offline_admission_enabled as cap_enabled
 from utils.observability.stt_cap_dispatch import record_audio
 from utils.observability.fallback import record_fallback
 from config.batch_pipeline import (
+    recovery_catchup_window_seconds,
     recovery_dispatch_batch_size,
+    recovery_fresh_window_seconds,
     recovery_wake_lease_seconds,
     empty_asr_disposition_enabled,
     recovery_policy_refresh_enabled,
@@ -28,7 +31,17 @@ from config.batch_pipeline import (
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_policy import load_stage_policy, refresh_disabled_recovery
 from config.policy import kill_switch
-from config.batch_pipeline_empty_asr import safety_net_enabled, terminal_empty_allowed
+from config.reliability_experiments import (
+    RECOVERY_FRESH_DISPATCH_FLAG_KEY,
+    SPEECH_FIRST_LID_FLAG_KEY,
+    enabled as experiment_enabled,
+    warm as experiment_warm,
+)
+from config.batch_pipeline_empty_asr import (
+    language_guarded_empty_close_enabled,
+    safety_net_enabled,
+    terminal_empty_allowed,
+)
 from config.stt_provider_policy import HELD_RECOVERY_SECOND_PROVIDER
 from config.batch_language_recovery import (
     MAX_AUDIO_SECONDS,
@@ -37,14 +50,20 @@ from config.batch_language_recovery import (
     enabled as independent_enabled,
     language_guarded,
     below_silence_threshold,
+    below_speech_floor,
 )
 from database.batch_pipeline_recognizer_receipts import record_recognizer
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.batch_pipeline_quarantine_recovery import (
     RecoveryStore,
     recovery_candidates,
+    checkpoint_recovery_walk,
+    RECOVERY_PARK_CURSOR,
+    fresh_recovery_candidates,
+    recovery_walk_cursor,
     cancel_fenced_recovery,
     has_words_receipt,
+    has_speech_floor_intent,
     MISSING_RESULT_DWELL_SECONDS,
 )
 from utils.batch_pipeline.contracts import (
@@ -62,7 +81,7 @@ from utils.batch_pipeline.recovery_recognizers import (
     independent_ready,
 )
 from utils.batch_pipeline.recovery_steps import ProviderStep, run_sync, run_async
-from utils.batch_pipeline.source_audio import InvalidRetainedManifest
+from utils.batch_pipeline.source_audio import InvalidRetainedManifest, RetainedPcmDigestChanged
 from utils.batch_pipeline.recovery_disposition import (
     inspect_audio,
     silence_payload,
@@ -76,10 +95,16 @@ from utils.batch_pipeline.recovery_disposition import (
     terminal_empty_payload,
     TWO_PROVIDER_EMPTY_EVIDENCE,
     SECOND_CHANCE_EMPTY_EVIDENCE,
+    LANGUAGE_GUARD_EMPTY_EVIDENCE,
     independent_silence_payload,
     log_result_held,
+    speech_floor_payload,
+    speech_floor_seconds,
+    speech_floor_limit_seconds,
+    SPEECH_FLOOR_PROVIDER,
 )
 
+from utils.observability.queue_flow import record_queue_rows
 from utils.cloud_tasks import enqueue_named_task, named_task_exists
 from utils.sync.stage import current_stage
 
@@ -98,6 +123,63 @@ SECOND_PROVIDER_CALLS = Counter(
     'Second multilingual recovery calls after an empty or failed Modulate response',
     ['provider', 'outcome'],
 )
+
+# The catch-up page takes this share of a window pass.
+CATCHUP_SHARE_DIVISOR = 8
+# Window pages read in one pass while rows of owners the rule does not admit fill them.
+WINDOW_PAGES_PER_PASS = 4
+# Window units the pass could not hand over (recovery off for the unit, fenced, an error) are left
+# to the sweep for this long instead of being tried again on every pass. Bounded; oldest leave first.
+FRESH_SKIP_LIMIT = 4096
+FRESH_SKIP_SECONDS = 1800
+HANDED_OVER = frozenset({'queued', 'pending', 'recovered', 'reconciled'})
+DISPATCH_OUTCOMES = HANDED_OVER | {'held', 'disabled', 'cancelled', 'failed_held', 'result_held', 'parked'}
+# Prefix omi_batch_pipeline_ so the sync-fleet keep-list already retains both series.
+DISPATCHES = Counter(
+    'omi_batch_pipeline_recovery_dispatch_total',
+    'Quarantine recovery sweep candidates by discovery lane and dispatch outcome',
+    ['lane', 'outcome'],
+)
+REFUSED_TO_DISPATCH = Histogram(
+    'omi_batch_pipeline_recovery_refused_to_dispatch_seconds',
+    'Worker refusal to the first recovery task of a unit, by whether the fresh pass is on for the owner',
+    ['fresh'],
+    buckets=(5, 15, 30, 60, 120, 300, 900, 1800, 3600, 10800, 21600, 43200, 86400),
+)
+
+
+WINDOW_OLDEST_WAIT = Gauge(
+    'omi_batch_pipeline_recovery_window_oldest_wait_seconds',
+    'Admission age of the oldest refused unit the last window pass found waiting, 0 when none (leader only)',
+    ['lane'],
+)
+
+
+def count_dispatch(lane, outcome) -> None:
+    # Telemetry only: it must never change a dispatch outcome.
+    try:
+        if outcome in ('disabled', 'held', 'result_held'):
+            record_queue_rows('batch_quarantine', 'noop')
+            record_queue_rows('batch_recovery', 'noop')
+        DISPATCHES.labels(lane, outcome if outcome in DISPATCH_OUTCOMES else 'other').inc()
+    except Exception:
+        pass
+
+
+def fresh_dispatch_on(owner_id) -> bool:
+    return bool(recovery_fresh_window_seconds()) and experiment_enabled(RECOVERY_FRESH_DISPATCH_FLAG_KEY, owner_id)
+
+
+def observe_first_dispatch(job, owner_id, now) -> None:
+    # Telemetry only: it must never change a dispatch outcome.
+    try:
+        refused_at = job.get('quarantined_at')
+        if isinstance(refused_at, (int, float)) and not isinstance(refused_at, bool):
+            REFUSED_TO_DISPATCH.labels('on' if fresh_dispatch_on(owner_id) else 'off').observe(
+                max(0.0, now - refused_at)
+            )
+    except Exception:
+        pass
 
 
 def log_failure(failure):
@@ -141,12 +223,60 @@ def second_provider_eligible(job, empty):
     return second_multilingual_enabled()
 
 
+def speech_floor_close(job, owner_id, spans, measured, worker):
+    """True when a unit with some measured speech, all of it below the floor, closes without a vendor call.
+
+    Some VAD heard something (strict CPU spans, or a bound worker GPU VAD receipt when the CPU VAD heard
+    nothing), and the strict CPU VAD, the worker receipt and the job's cumulative census are all below the floor.
+    A unit no VAD heard keeps the existing silence rules. Behind ``speech_first_lid``; a cold flag read keeps
+    today's route.
+    """
+    return (
+        (bool(spans) or worker is not None)
+        and below_speech_floor(measured)
+        and below_speech_floor(held_vad_census(job, measured))
+        and (worker is None or below_speech_floor(worker))
+        and experiment_enabled(SPEECH_FIRST_LID_FLAG_KEY, owner_id)
+    )
+
+
+def local_close_payload(job, owner_id, duration, spans, measured, worker):
+    """The result recovery may write without a vendor call, else None."""
+    if not spans and not language_guarded(job) and worker is None:
+        if not held_silence_allowed(job, measured):
+            raise RecoveryFailure('payload_validation', 'invalid_payload')
+        return silence_payload(duration)
+    if speech_floor_close(job, owner_id, spans, measured, worker):
+        return speech_floor_payload(duration, spans, worker)
+    return None
+
+
+def local_close_intent(local_payload) -> tuple[bool, float | None, float | None]:
+    """(local silence, VAD measure, saved floor): token-bound no-vendor evidence for a local close."""
+    if local_payload is None:
+        return False, None, None
+    if local_payload['outcome'] == 'silence':
+        return True, None, None
+    return False, speech_floor_seconds(local_payload), speech_floor_limit_seconds(local_payload)
+
+
+def vendor_answered(payload):
+    """A recognizer answered (metered and receipted); local silence and speech-floor closes did not."""
+    return payload.get('outcome') != 'silence' and payload.get('words_provider') != SPEECH_FLOOR_PROVIDER
+
+
 class QuarantineRecovery:
     def __init__(self, store, artifacts, *, stt=transcribe, second_stt=second_transcribe, clock=time.time):
         self.store, self.artifacts, self.stt, self.clock = store, artifacts, stt, clock
         self.second_stt = second_stt
         self.protocol = RecoveryStore(store)
-        self._candidate_after: str | None = None
+        self._window_after: dict[str, dict | None] = {'fresh': None, 'catchup': None}
+        self._fresh_skip: dict[str, float] = {}
+        # Candidates of one window pass are handed over side by side (Serving.dispatch_fresh_recovery).
+        self._fresh_lock = threading.Lock()
+        # The window pass has its own lock: it runs beside the sweep, and the fences of dispatch
+        # (prepare, the wake claim's compare-and-set) already keep two dispatchers of one unit apart.
+        self._window_sweeping = threading.Lock()
         # The serving pass and the dispatch loop share this instance.
         self._sweeping = threading.Lock()
 
@@ -161,9 +291,21 @@ class QuarantineRecovery:
         return second_provider_eligible(job, empty)
 
     def _second_multilingual(
-        self, item, owner_id, audio, empty, policy, *, guarded=False, token=None, first_empty=True, job=None
+        self,
+        item,
+        owner_id,
+        audio,
+        empty,
+        policy,
+        *,
+        guarded=False,
+        token=None,
+        first_empty=True,
+        job=None,
+        waiver=None,
     ):
         """At most one independent call inside the running intent; None leaves custody held."""
+        waiver = waiver if waiver is not None else LegacyWaiver(job, DispatchPath.QUARANTINE)
         payload, outcome, word_count = None, 'refused', None
         provider = 'soniox' if guarded else SECOND_PROVIDER
         if provider is None:
@@ -172,8 +314,9 @@ class QuarantineRecovery:
         try:
             # The allowance and consent are rechecked before spending the extra call.
             ready = self.second_stt is not second_transcribe or independent_ready()
-            if ready and sync_allowed(
-                owner_id, item.duration_seconds, provider, lane='batch', path=DispatchPath.QUARANTINE
+            if ready and (
+                waiver()
+                or sync_allowed(owner_id, item.duration_seconds, provider, lane='batch', path=DispatchPath.QUARANTINE)
             ):
                 if not record_recognizer(
                     self.store, item.segment_id, token, 'recovery', provider, 'started', None, measured, claim=True
@@ -217,6 +360,11 @@ class QuarantineRecovery:
             pass
         if outcome in ('words', 'empty'):
             metered(record_accepted, owner_id, provider, item.duration_seconds)
+        # Both recognizers answered and both answers were validated empty.
+        both_empty = {
+            name: {'provider': name, 'outcome': 'empty', 'word_count': 0, 'vad_speech_seconds': measured}
+            for name in ('modulate', provider)
+        }
         if guarded:
             if (
                 outcome == 'empty'
@@ -226,28 +374,37 @@ class QuarantineRecovery:
                 )
             ):
                 return independent_silence_payload(empty.duration, empty.spans)
+            if (
+                language_guarded_empty_close_enabled()
+                and outcome == 'empty'
+                and first_empty
+                and bool(empty.spans)
+                and policy.terminal_empty_disposition
+                and terminal_empty_allowed(empty.spans, recognizer_receipts=both_empty, language_guarded=True)
+            ):
+                # Parakeet never ran on a guarded unit; the evidence names the
+                # language guard and the two recognizers that did answer.
+                return terminal_empty_payload(
+                    empty.duration,
+                    empty.spans,
+                    LANGUAGE_GUARD_EMPTY_EVIDENCE,
+                    recognizer_receipts=both_empty,
+                    language_guarded=True,
+                )
             return payload
         if (
             outcome == 'empty'
             and first_empty
             and bool(empty.spans)
             and policy.terminal_empty_disposition
-            and terminal_empty_allowed(empty.spans)
+            and terminal_empty_allowed(empty.spans, recognizer_receipts=both_empty)
         ):
             evidence = (
                 TWO_PROVIDER_EMPTY_EVIDENCE
                 if (job or {}).get('worker_empty_evidence') == {'padded_retry': 'skipped_long_speech', 'version': 1}
                 else SECOND_CHANCE_EMPTY_EVIDENCE
             )
-            return terminal_empty_payload(
-                empty.duration,
-                empty.spans,
-                evidence,
-                recognizer_receipts={
-                    name: {'provider': name, 'outcome': 'empty', 'word_count': 0, 'vad_speech_seconds': measured}
-                    for name in ('modulate', provider)
-                },
-            )
+            return terminal_empty_payload(empty.duration, empty.spans, evidence, recognizer_receipts=both_empty)
         return payload
 
     def recover(self, segment_id, owner_id):
@@ -255,6 +412,7 @@ class QuarantineRecovery:
         return run_sync(self._recover_steps(segment_id, owner_id))
 
     async def recover_async(self, segment_id, owner_id):
+        await experiment_warm(owner_id, SPEECH_FIRST_LID_FLAG_KEY)
         return await run_async(self._recover_steps(segment_id, owner_id))
 
     def _previous_result(self, job, item, token):
@@ -266,8 +424,11 @@ class QuarantineRecovery:
                 payload = self.artifacts.load_result(item, uri)
                 outcome = result_outcome(payload)
                 measured = result_vad_evidence(payload)
+                floor_limit = speech_floor_limit_seconds(payload)
                 independent = payload.get('words_provider') == 'independent_empty_strict_vad'
-                if not held_result_allowed(job, outcome, measured, independent=independent):
+                if not held_result_allowed(
+                    job, outcome, measured, independent=independent, floor_limit_seconds=floor_limit
+                ):
                     continue
                 changed = self.protocol.settle(
                     item.segment_id,
@@ -277,10 +438,60 @@ class QuarantineRecovery:
                     outcome=outcome,
                     measured_held_vad_speech_seconds=measured,
                     independent_silence=independent,
+                    speech_floor_limit_seconds=floor_limit,
                     previous_token=previous,
                 )
                 return 'reconciled' if changed else 'held'
         return None
+
+    def _fetch_recovery_audio(self, segment_id: str, token: str, item: WorkItem) -> tuple[bytes, str | None]:
+        confirm_digest = kill_switch('BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED', log=False)
+        try:
+            return (
+                (
+                    self.artifacts.fetch_audio(item, confirm_retained_digest=True)
+                    if confirm_digest
+                    else self.artifacts.fetch_audio(item)
+                ),
+                None,
+            )
+        except NotFound:
+            # Only an authoritative missing object is terminal; outages still retry.
+            if not self.protocol.hold_input_missing(segment_id, token, self.clock(), audio_uri=item.audio_uri):
+                return b'', 'held'
+            record_fallback(
+                component='stt_selection',
+                from_mode='batch',
+                to_mode='none',
+                reason='input_missing',
+                outcome='degraded',
+            )
+            return b'', 'failed_held'
+        except InvalidRetainedManifest:
+            # Deterministic on the stored bytes: hold once instead of a 500 retry loop.
+            if not self.protocol.hold_invalid_manifest(segment_id, token, self.clock(), audio_uri=item.audio_uri):
+                return b'', 'held'
+            logger.info('event=batch_quarantine_recovery outcome=failed_held reason=invalid_retained_manifest')
+            return b'', 'failed_held'
+        except RetainedPcmDigestChanged:
+            if not confirm_digest:
+                # Confirmation is off on this delivery: keep the 500.
+                raise
+            # Two reads of the same pinned ref disagree with the manifest
+            # digest: no retry can satisfy it. Hold once, like a missing
+            # input; nothing is deleted or re-read.
+            if not self.protocol.hold_retained_digest_changed(
+                segment_id, token, self.clock(), audio_uri=item.audio_uri
+            ):
+                return b'', 'held'
+            record_fallback(
+                component='stt_selection',
+                from_mode='batch',
+                to_mode='none',
+                reason='retained_digest_changed',
+                outcome='degraded',
+            )
+            return b'', 'failed_held'
 
     def _recover_steps(self, segment_id, owner_id):
         try:
@@ -302,8 +513,11 @@ class QuarantineRecovery:
                     payload = self.artifacts.load_result(item, uri)
                     outcome = result_outcome(payload)
                     measured = result_vad_evidence(payload)
+                    floor_limit = speech_floor_limit_seconds(payload)
                     independent = payload.get('words_provider') == 'independent_empty_strict_vad'
-                    if not held_result_allowed(job, outcome, measured, independent=independent):
+                    if not held_result_allowed(
+                        job, outcome, measured, independent=independent, floor_limit_seconds=floor_limit
+                    ):
                         failure = {'stage': 'payload_validation', 'reason': 'invalid_payload'}
                         return (
                             'failed_held'
@@ -326,6 +540,7 @@ class QuarantineRecovery:
                             outcome=outcome,
                             measured_held_vad_speech_seconds=measured,
                             independent_silence=independent,
+                            speech_floor_limit_seconds=floor_limit,
                         )
                         else 'held'
                     )
@@ -333,7 +548,7 @@ class QuarantineRecovery:
                 # under a new token; the normal task path rechecks funding and
                 # privacy before another call. Never run STT in this scan.
                 if self.clock() - job['recovery']['started_at'] > MISSING_RESULT_DWELL_SECONDS:
-                    if has_words_receipt(job['recovery']):
+                    if has_words_receipt(job['recovery']) or has_speech_floor_intent(job['recovery']):
                         retry = self.protocol.retry_missing_result(segment_id, token, self.clock())
                         logger.warning('event=batch_recovery_missing_result outcome=%s', retry)
                         return 'held'
@@ -346,6 +561,8 @@ class QuarantineRecovery:
             if previous is not None:
                 return previous
             byok = admitted_as_byok(job)
+            # One legacy waiver per pass: its decision counts once across every check below.
+            waiver = LegacyWaiver(job, DispatchPath.QUARANTINE)
             if byok and not language_guarded(job):
                 record_decision(DispatchPath.QUARANTINE, True, DispatchReason.BYOK)
             disposition = (
@@ -356,17 +573,13 @@ class QuarantineRecovery:
             if (
                 not disposition
                 and (not byok or language_guarded(job))
+                and not waiver()
                 and not sync_allowed(owner_id, item.duration_seconds, lane='batch', path=DispatchPath.QUARANTINE)
             ):
                 return 'held'
-            try:
-                audio = self.artifacts.fetch_audio(item)
-            except InvalidRetainedManifest:
-                # Deterministic on the stored bytes: hold once instead of a 500 retry loop.
-                if not self.protocol.hold_invalid_manifest(segment_id, token, self.clock(), audio_uri=item.audio_uri):
-                    return 'held'
-                logger.info('event=batch_quarantine_recovery outcome=failed_held reason=invalid_retained_manifest')
-                return 'failed_held'
+            audio, fetch_outcome = self._fetch_recovery_audio(segment_id, token, item)
+            if fetch_outcome is not None:
+                return fetch_outcome
             duration = item.duration_seconds
             # The input-bound worker VAD is acoustic evidence for ordinary
             # empty/ownership failures too. A later zero CPU VAD cannot turn
@@ -378,10 +591,7 @@ class QuarantineRecovery:
                     _, duration, spans = inspect_audio(item, audio)
                     inspected_spans = spans
                     measured_vad = sum(span['end'] - span['start'] for span in spans)
-                    if not spans and not language_guarded(job) and worker is None:
-                        if not held_silence_allowed(job, measured_vad):
-                            raise RecoveryFailure('payload_validation', 'invalid_payload')
-                        local_payload = silence_payload(duration)
+                    local_payload = local_close_payload(job, owner_id, duration, spans, measured_vad, worker)
                 except RecoveryFailure as error:
                     inspection_failure = error
             if (
@@ -405,6 +615,7 @@ class QuarantineRecovery:
                 local_payload is None
                 and inspection_failure is None
                 and (not byok or language_guarded(job))
+                and not waiver()
                 and not sync_allowed(owner_id, item.duration_seconds, lane='batch', path=DispatchPath.QUARANTINE)
             ):
                 if measured_vad is not None:
@@ -420,12 +631,16 @@ class QuarantineRecovery:
             previous = self._previous_result(job, item, token)
             if previous is not None:
                 return previous
+            local_silence, floor_measure, floor_limit = local_close_intent(local_payload)
             if not self.protocol.start(
                 segment_id,
                 token,
                 self.clock(),
                 provider='modulate' if multilingual else 'legacy_sync',
-                local_silence=local_payload is not None,
+                local_silence=local_silence,
+                speech_floor_seconds=floor_measure,
+                speech_floor_limit_seconds=floor_limit,
+                legacy_usage_period=waiver.period,
             ):
                 return 'held'
             from database.batch_pipeline_projection_protocol import normalized_binding
@@ -459,7 +674,7 @@ class QuarantineRecovery:
                     )
                 )
                 result_outcome(payload)
-                if payload.get('outcome') != 'silence':
+                if vendor_answered(payload):
                     metered(record_accepted, owner_id, 'modulate' if multilingual else 'unknown', item.duration_seconds)
                     if language_guarded(job) or (multilingual and self.stt is transcribe):
                         raw_words = payload['words']
@@ -564,6 +779,7 @@ class QuarantineRecovery:
                         token=token,
                         first_empty=first_empty,
                         job=job,
+                        waiver=waiver,
                     )
                     if payload is not None:
                         failure = None
@@ -596,6 +812,7 @@ class QuarantineRecovery:
                     outcome=outcome,
                     measured_held_vad_speech_seconds=result_vad_evidence(payload),
                     independent_silence=payload.get('words_provider') == 'independent_empty_strict_vad',
+                    speech_floor_limit_seconds=speech_floor_limit_seconds(payload),
                 )
                 if not changed:
                     log_result_held('quarantine', 'settle', reason='refused')
@@ -729,6 +946,8 @@ class QuarantineRecovery:
                 except Exception:
                     pass
             raise
+        if seq == 1:
+            observe_first_dispatch(job, owner_id, self.clock())
         return 'queued'
 
     def delivered(self, segment_id, outcome, task_name=None):
@@ -751,21 +970,32 @@ class QuarantineRecovery:
         budget = recovery_dispatch_batch_size()
         # Discovery is independent of today's admission/recovery cohort. Every
         # candidate is authorized by its recorded policy; rollback must drain it.
+        cursor = recovery_walk_cursor(self.store)
         candidates = recovery_candidates(
-            self.store.client, self.store.namespace, None, limit=budget, after_id=self._candidate_after
+            self.store.client, self.store.namespace, None, limit=budget, after_id=cursor.get('after')
         )
-        if not candidates:
-            self._candidate_after = None
+        now = self.clock()
+        horizon = recovery_catchup_window_seconds(recovery_fresh_window_seconds())
+        cutoff = now - horizon if horizon else None
         for segment_id, owner_id in candidates[:budget]:
-            self._candidate_after = segment_id
             try:
-                _, policy = load_stage_policy(self.store, segment_id, 'recovery')
+                job, policy = load_stage_policy(self.store, segment_id, 'recovery')
                 task = (
                     kill_switch('BATCH_PIPELINE_RECOVERY_TASKS_ENABLED', policy_id=policy.policy_id)
                     if policy
                     else False
                 )
-                outcome = (self.dispatch if task else self.recover)(segment_id, owner_id)
+                quarantined_at = (job or {}).get('quarantined_at')
+                if (
+                    cutoff is not None
+                    and isinstance(quarantined_at, (int, float))
+                    and not isinstance(quarantined_at, bool)
+                    and 0 < quarantined_at < cutoff
+                    and job.get('recovery_state') == 'held'
+                ):
+                    outcome = 'parked' if self.protocol.park_quarantined(segment_id, now, before=cutoff) else 'held'
+                else:
+                    outcome = (self.dispatch if task else self.recover)(segment_id, owner_id)
             except Exception as error:
                 logger.warning(
                     'event=batch_quarantine_recovery action=dispatch outcome=retry exception_type=%s',
@@ -773,13 +1003,168 @@ class QuarantineRecovery:
                 )
                 outcome = 'held'
             counts[outcome] = counts.get(outcome, 0) + 1
+            count_dispatch('walk', outcome)
             try:
                 logger.info('event=batch_quarantine_recovery outcome=%s', outcome)
             except Exception:
                 pass
-        if len(candidates) < budget:
-            # A short page reached the end of the scan. Resuming after its last
-            # ID would skip every earlier candidate, including new quarantines,
-            # for a whole pass.
-            self._candidate_after = None
+        # Checkpoint only after the page has been handled. A crash before
+        # checkpoint replays the page through the existing intent fences.
+        after_id = candidates[budget - 1][0] if len(candidates) >= budget else None
+        if after_id != cursor.get('after'):
+            checkpoint_recovery_walk(self.store, cursor, after_id)
+        if cutoff is not None:
+            self._park_failed_holds(now, cutoff, budget)
         return counts
+
+    def _park_failed_holds(self, now, cutoff, budget):
+        cursor = recovery_walk_cursor(self.store, RECOVERY_PARK_CURSOR)
+        rows = fresh_recovery_candidates(
+            self.store.client,
+            self.store.namespace,
+            0,
+            limit=budget,
+            after=cursor.get('after'),
+            before=cutoff,
+            recovery_state='failed_held',
+        )
+        for segment_id, _, _, _ in rows:
+            try:
+                self.protocol.park_quarantined(segment_id, now, before=cutoff)
+            except (BatchPrivacyBlocked, ProjectionBlocked):
+                continue
+        after = {'at': rows[-1][2], 'id': rows[-1][0]} if len(rows) == budget else None
+        if after != cursor.get('after'):
+            checkpoint_recovery_walk(self.store, cursor, after, RECOVERY_PARK_CURSOR)
+
+    # -- Window pass: lately refused units first. Runs beside the sweep above, never inside it. --
+
+    def begin_window_pass(self) -> bool:
+        """False while another window pass of this instance is dispatching."""
+        return self._window_sweeping.acquire(blocking=False)
+
+    def end_window_pass(self) -> None:
+        self._window_sweeping.release()
+
+    @staticmethod
+    def tally(outcomes):
+        counts = {}
+        for outcome in outcomes:
+            counts[outcome] = counts.get(outcome, 0) + 1
+        return counts
+
+    def _window_candidates(self, lane, window, budget):
+        """Refused units of admitted owners inside ``window`` that no recovery intent was prepared for.
+
+        A hint beside the sweep: any failure here leaves every unit to the sweep.
+        """
+        if not window:
+            self._window_after[lane] = None
+            WINDOW_OLDEST_WAIT.labels(lane).set(0)
+            return []
+        now = self.clock()
+        with self._fresh_lock:
+            for segment_id in [key for key, until in self._fresh_skip.items() if until <= now]:
+                self._fresh_skip.pop(segment_id, None)
+            skipped = set(self._fresh_skip)
+        admitted, oldest = [], None
+        # Rows of owners the rule does not admit stay in the window; read on past them, bounded.
+        for _ in range(WINDOW_PAGES_PER_PASS):
+            try:
+                rows = fresh_recovery_candidates(
+                    self.store.client,
+                    self.store.namespace,
+                    now - window,
+                    limit=budget,
+                    after=self._window_after[lane],
+                    catchup=lane == 'catchup',
+                )
+            except Exception as error:
+                self._window_after[lane] = None
+                logger.warning(
+                    'event=batch_quarantine_recovery action=%s_page outcome=retry exception_type=%s',
+                    lane,
+                    type(error).__name__,
+                )
+                break
+            full = len(rows) >= min(budget, 64)
+            for index, (segment_id, owner_id, _, enqueued_at) in enumerate(rows):
+                if len(admitted) >= budget:
+                    # The pass is full: the next one continues right after the last row taken.
+                    rows, full = rows[:index], True
+                    break
+                if (
+                    owner_id
+                    and segment_id not in skipped
+                    and (lane == 'catchup' or experiment_enabled(RECOVERY_FRESH_DISPATCH_FLAG_KEY, owner_id))
+                ):
+                    admitted.append((segment_id, owner_id))
+                    if isinstance(enqueued_at, (float, int)):
+                        oldest = enqueued_at if oldest is None else min(oldest, enqueued_at)
+            # A full page continues from its last row; a short one reached the newest unit, so the
+            # next pass starts again at the window's oldest edge and finds what was refused since.
+            self._window_after[lane] = {'at': rows[-1][2], 'id': rows[-1][0]} if full and rows else None
+            if not full or len(admitted) >= budget:
+                break
+        try:
+            # How long the oldest unit this pass found has been on the server; 0 when it found none.
+            WINDOW_OLDEST_WAIT.labels(lane).set(max(0.0, now - oldest) if oldest is not None else 0)
+        except Exception:
+            pass
+        return admitted
+
+    def plan_windows(self):
+        """One window pass's candidates as ``(segment_id, owner_id, lane)``; advances the window cursors.
+
+        Empty unless the fresh window is set. The catch-up page takes an eighth of a pass, so old
+        stock cannot fill the recovery queue ahead of new units.
+        """
+        budget = recovery_dispatch_batch_size()
+        window = recovery_fresh_window_seconds()
+        fresh = self._window_candidates('fresh', window, budget)
+        catchup = self._window_candidates(
+            'catchup',
+            recovery_catchup_window_seconds(window) if window else 0,
+            max(1, budget // CATCHUP_SHARE_DIVISOR),
+        )
+        planned, taken = [], set()
+        for lane, rows in (('fresh', fresh), ('catchup', catchup)):
+            for segment_id, owner_id in rows:
+                if segment_id not in taken:
+                    taken.add(segment_id)
+                    planned.append((segment_id, owner_id, lane))
+        return planned
+
+    def dispatch_candidate(self, candidate):
+        """Hand one window candidate to recovery, as the sweep would. Never raises: an error leaves the unit held."""
+        segment_id, owner_id, lane = candidate
+        try:
+            _, policy = load_stage_policy(self.store, segment_id, 'recovery')
+            task = kill_switch('BATCH_PIPELINE_RECOVERY_TASKS_ENABLED', policy_id=policy.policy_id) if policy else False
+            outcome = (self.dispatch if task else self.recover)(segment_id, owner_id)
+        except Exception as error:
+            logger.warning(
+                'event=batch_quarantine_recovery action=dispatch outcome=retry exception_type=%s',
+                type(error).__name__,
+            )
+            outcome = 'held'
+        try:
+            logger.info('event=batch_quarantine_recovery outcome=%s', outcome)
+        except Exception:
+            pass
+        count_dispatch(lane, outcome)
+        if outcome not in HANDED_OVER:
+            with self._fresh_lock:
+                while len(self._fresh_skip) >= FRESH_SKIP_LIMIT:
+                    self._fresh_skip.pop(next(iter(self._fresh_skip)), None)
+                self._fresh_skip[segment_id] = self.clock() + FRESH_SKIP_SECONDS
+        return outcome
+
+    def window_pass(self):
+        """Sequential window pass (tests, tools); serving hands the candidates over side by side."""
+        if not self.begin_window_pass():
+            return {}
+        try:
+            return self.tally([self.dispatch_candidate(candidate) for candidate in self.plan_windows()])
+        finally:
+            self.end_window_pass()

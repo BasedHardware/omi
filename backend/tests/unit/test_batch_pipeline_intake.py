@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import datetime, timezone
 
 import pytest
 
@@ -213,16 +214,61 @@ def test_lost_admission_ack_retries_without_duplicate_queue_or_binding(cohort):
     assert sum(table == 'jobs' for table, _ in store.rows) == 1
 
 
+def test_state_only_poll_skips_privacy_but_upload_and_rollback_keep_it(cohort, monkeypatch):
+    from fastapi import HTTPException
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
+
+    store = MemoryStore()
+    submit(store, *proposal())
+
+    def reject(*args, **kwargs):
+        raise BatchPrivacyBlocked('account_deleted')
+
+    monkeypatch.setattr(MemoryTransaction, 'check_privacy', reject)
+    answer = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert answer['status'] == 'queued' and answer['result'] is None
+    with pytest.raises(HTTPException) as foreign_owner:
+        durable_status(store, 'other-owner', 'bp_first', poll=True)
+    assert foreign_owner.value.status_code == 403
+    with pytest.raises(BatchPrivacyBlocked, match='account_deleted'):
+        durable_status(store, 'synthetic-owner', 'bp_first')
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_status_skip":0}')
+    with pytest.raises(BatchPrivacyBlocked, match='account_deleted'):
+        durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+
+
+def test_state_poll_keeps_fence_when_it_may_redrive(cohort, monkeypatch):
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+    from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
+
+    store = MemoryStore()
+    submit(store, *proposal())
+    store.rows['jobs', 'segment'].update(state='dead', merge_pending=True)
+
+    def reject(*args, **kwargs):
+        raise BatchPrivacyBlocked('account_deleted')
+
+    monkeypatch.setattr(MemoryTransaction, 'check_privacy', reject)
+    with pytest.raises(BatchPrivacyBlocked, match='account_deleted'):
+        durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert store.rows['jobs', 'segment']['state'] == 'dead'
+
+
 def test_status_is_durable_and_completed_result_is_authoritative(cohort):
     store = MemoryStore()
     submit(store, *proposal())
     assert durable_status(store, 'synthetic-owner', 'bp_first')['status'] == 'queued'
     ledger = store.rows['content', 'synthetic-owner/content']
+    completed_at = datetime(2026, 11, 22, 1, 0, tzinfo=timezone.utc)
     ledger.update(
         status='completed',
+        completed_at=completed_at,
         result={'new_memories': [], 'updated_memories': [], 'failed_segments': 0, 'total_segments': 1, 'errors': []},
     )
-    assert durable_status(store, 'synthetic-owner', 'bp_first')['status'] == 'completed'
+    status = durable_status(store, 'synthetic-owner', 'bp_first')
+    assert status['status'] == 'completed'
+    assert status['completed_at'] == completed_at
     with pytest.raises(Exception) as error:
         durable_status(store, 'foreign-owner', 'bp_first')
     assert error.value.status_code == 403
@@ -563,7 +609,7 @@ def test_other_privacy_denials_still_raise(cohort, monkeypatch, reason):
     }
     deleting_privacy(monkeypatch, reason)
     with pytest.raises(BatchPrivacyBlocked):
-        durable_status(store, 'synthetic-owner', 'bp_cached')
+        durable_status(store, 'synthetic-owner', 'bp_cached', poll=True)
 
 
 def test_deletion_beside_another_denial_never_acks(cohort, monkeypatch):
@@ -661,3 +707,60 @@ async def test_reupload_of_held_batch_upload_keeps_original_owner_and_custody(co
     assert response is not None and response.status_code == 202
     body = json.loads(response.body)
     assert body['status'] == 'processing' and body['job_id'] == 'bp_first' and body['poll_after_ms'] == 300000
+
+
+def allowance_upload(store, sibling_state='allowance_held'):
+    works, binding = proposal()
+    sibling = replace(works[0], segment_id='sibling', capture_at=works[0].capture_at + 30)
+    submit(store, [works[0], sibling], replace(binding, segment_ids=('segment', 'sibling')))
+    store.rows['jobs', 'segment'].update(state='allowance_held')
+    store.rows['jobs', 'sibling'].update(state=sibling_state)
+
+
+@pytest.mark.parametrize('sibling_state', ['allowance_held', 'committed'])
+def test_an_upload_parked_on_the_allowance_says_when_without_writes(cohort, monkeypatch, sibling_state):
+    from utils.sync import held_audio_summary
+
+    store = MemoryStore()
+    allowance_upload(store, sibling_state)
+    before = dict(store.rows)
+    from utils.batch_pipeline import intake as intake_module
+
+    monkeypatch.setattr(intake_module.time, 'time', lambda: 1_764_400_000)
+    monkeypatch.setattr(held_audio_summary, 'next_utc_month_start', lambda now=None: 1_764_547_200)
+    status = durable_status(store, 'synthetic-owner', 'bp_first')
+    assert status['status'] == ('queued' if sibling_state == 'allowance_held' else 'processing')
+    assert status['reason_code'] == 'allowance_held'
+    assert status['retry_after'] == 147_200 and status['poll_after_ms'] == 300000
+    assert store.rows == before
+
+
+@pytest.mark.parametrize('sibling_state', ['ready', 'retry'])
+def test_an_upload_with_other_waiting_work_keeps_the_plain_queued_answer(cohort, sibling_state):
+    store = MemoryStore()
+    allowance_upload(store, sibling_state)
+    status = durable_status(store, 'synthetic-owner', 'bp_first')
+    assert status['status'] == 'queued' and 'reason_code' not in status and status['poll_after_ms'] == 3000
+
+
+def test_batch_owned_upload_with_unsupported_language_uses_provider_even_with_legacy_on(cohort):
+    from config.policy import resolve_batch_policy
+    from utils.batch_pipeline.intake import _select_intake_route
+    from utils.sync.legacy_dark import LegacySyncMode
+
+    route, provider, overflow = _select_intake_route(
+        'ja',
+        uid='synthetic-owner',
+        byok=False,
+        policy=resolve_batch_policy('synthetic-owner'),
+        mode=LegacySyncMode.ON,
+        vendor_table=False,
+        store=MemoryStore(),
+        priority=0,
+        sync_predecessor=False,
+        batch_owned=True,
+    )
+    assert provider
+    assert route.stt_route == 'provider'
+    assert route.provider_reason == 'unsupported_language'
+    assert overflow is None

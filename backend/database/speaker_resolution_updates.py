@@ -3,9 +3,10 @@
 import copy
 import logging
 from typing import Callable, Optional
+from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
 import config.speaker_match_scores as match_scores
-from database import conversations, transcript_pointer
+from database import conversations, transcript_multipart, transcript_part_retirement, transcript_pointer
 from database._client import get_data_plane_firestore_client as get_firestore_client
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
@@ -46,7 +47,7 @@ def persist_speaker_resolution_if_current(
         .document(conversation_data['id'])
     )
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def persist(transaction):
         snapshot = ref.get(transaction=transaction)
         deleting = account_deletion_document(uid, firestore_client=client).get(transaction=transaction)
@@ -80,6 +81,7 @@ def persist_speaker_resolution_if_current(
             dict(patch, id=conversation_data['id']),
             current.get('data_protection_level') or 'standard',
             conversation_state=current,
+            allow_offload=not transcript_multipart.is_multipart(current.get('transcript_segments')),
         )
         identities = None
         if on_committed_identity is not None:
@@ -96,12 +98,31 @@ def persist_speaker_resolution_if_current(
                 }
 
             identities = (readable(current), readable(prepared))
-        transaction.update(ref, {key: prepared[key] for key in fields if key in prepared})
+        payload = {key: prepared[key] for key in fields if key in prepared}
+        try:
+            replacement = transcript_part_retirement.plan_replacement(
+                transaction,
+                ref,
+                uid,
+                current,
+                patch['transcript_segments'],
+                payload,
+                firestore_client=client,
+                deletion=deleting,
+            )
+        except transcript_multipart.InvalidMultipartTranscript:
+            return False, 'multipart_unavailable', None
+        if replacement is not None:
+            replacement.stage(transaction, ref)
+        transaction.update(ref, payload)
         return True, 'done', identities
 
     written, reason, identities = transcript_pointer.run_preloaded_transactional(client, persist)
     observe('cas_committed' if written else 'cas_refused', reason)
     if written:
+        from database.owner_identity_availability import observe_safely
+
+        observe_safely(uid, conversation_data['id'])
         if on_committed_identity is not None:
             try:
                 on_committed_identity(*identities)

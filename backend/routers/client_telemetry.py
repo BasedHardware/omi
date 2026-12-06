@@ -10,10 +10,8 @@ turn this collector on or off; parent activation is separate.
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import logging
-import os
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -27,6 +25,7 @@ from database.client_telemetry_ops import (
     purge_expired_observations,
     seal_settled_day,
 )
+from utils.admin_key import has_valid_admin_key
 from utils.client_telemetry_metrics import record_ingest
 from utils.executors import db_executor, run_blocking
 from utils.home_rows_metric import observe_home_rows
@@ -49,8 +48,7 @@ def _error(error: TelemetryContractError) -> HTTPException:
 
 
 def _verify_admin(presented: str | None) -> None:
-    expected = os.environ.get("ADMIN_KEY", "")
-    if not expected or presented is None or not hmac.compare_digest(presented, expected):
+    if not has_valid_admin_key(presented):
         record_ingest("forbidden")
         raise HTTPException(
             status_code=403,

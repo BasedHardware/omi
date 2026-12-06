@@ -76,7 +76,6 @@ def _ensure_process_conversation_importable():
         "database.apps",
         "database.goals",
         "database.notifications",
-        "database.tasks",
         "database.trends",
         "database.calendar_meetings",
         "database.auth",
@@ -101,11 +100,9 @@ def _ensure_process_conversation_importable():
         "typesense",
         "modal",
         "utils.other.storage",
-        "utils.other.hume",
         "utils.webhooks",
         "utils.task_sync",
         "utils.analytics",
-        "utils.retrieval.rag",
         "utils.llm.memories",
         "utils.llm.conversation_processing",
         "utils.llm.external_integrations",
@@ -195,7 +192,7 @@ class TestExtractionSeamFanOut:
         source = PROCESS_CONVERSATION_PATH.read_text(encoding="utf-8")
         # Memory source replacement is synchronous/fail-closed; task and goal
         # projections remain independent postprocess destinations.
-        assert "_extract_memories(uid, conversation)" in source
+        assert "_extract_memories(uid, conversation, **effect_kwargs)" in source
         assert "submit_with_context(postprocess_executor, _extract_memories" not in source
         assert "submit_with_context(postprocess_executor, _save_action_items" in source
         assert "_save_action_items(uid, conversation, people, trigger)" in source
@@ -391,6 +388,7 @@ class TestNoConversationAsMemory:
             content_date="2026-06-01",
             strict=True,
             known_spellings='',
+            before_model_call=None,
         )
 
         text_arg = mock_text_extractor.call_args[0][1]

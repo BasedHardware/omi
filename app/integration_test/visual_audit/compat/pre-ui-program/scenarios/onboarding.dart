@@ -7,7 +7,6 @@ import 'package:omi/pages/onboarding/ai_consent_widget.dart';
 import 'package:omi/pages/onboarding/find_device/page.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/name/name_widget.dart';
-import 'package:omi/pages/onboarding/permissions/permissions_widget.dart';
 import 'package:omi/pages/onboarding/primary_language/primary_language_widget.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
@@ -21,7 +20,7 @@ final onboardingScenarios = <AuditScenario>[
     page: 'lib/pages/onboarding/ai_consent_widget.dart (AiConsentWidget)',
     state: 'Signed-in fixture account that has not yet agreed',
     run: (a) async {
-      await a.pump(AiConsentWidget(onAgree: () {}));
+      await a.pump(AiConsentWidget(onAgree: () {}, onUseDifferentAccount: () {}));
       await a.shot('AI consent: Agree & Continue (no Use a Different Account yet)');
     },
   ),
@@ -53,19 +52,6 @@ final onboardingScenarios = <AuditScenario>[
     run: (a) async {
       await a.pump(PrimaryLanguageWidget(goNext: () {}));
       await a.shot('Onboarding primary-language step');
-    },
-  ),
-  AuditScenario(
-    id: 'onboarding-permissions',
-    title: 'Permissions step, one checkbox per permission',
-    page: 'lib/pages/onboarding/permissions/permissions_widget.dart (PermissionsWidget)',
-    state: 'OnboardingProvider with no permission granted yet (this revision reads no permission source)',
-    run: (a) async {
-      // .value: OnboardingProvider.dispose reaches the uninitialised ServiceManager.
-      await a.pump(PermissionsWidget(goNext: () {}), providers: [
-        ChangeNotifierProvider<OnboardingProvider>.value(value: OnboardingProvider()),
-      ]);
-      await a.shot('Onboarding permissions step');
     },
   ),
   AuditScenario(

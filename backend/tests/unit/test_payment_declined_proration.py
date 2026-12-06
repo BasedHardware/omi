@@ -90,12 +90,14 @@ def _install_stub_modules() -> None:
     db_mod = sys.modules["database"]
     db_mod.__path__ = [str(PAYMENT_SOURCE.parents[1] / "database")]
     db_mod.users = _shared_mock()
+    db_mod.apps = _shared_mock()
     db_mod.conversations = _shared_mock()
     db_mod.memories = _shared_mock()
     db_mod.action_items = _shared_mock()
 
     redis_mod = sys.modules["database.redis_db"]
     redis_mod.claim_payment_recovery_notification = _shared_mock()
+    redis_mod.claim_trial_ending_notification = _shared_mock()
     redis_mod.set_credits_invalidation_signal = _shared_mock()
 
     locked_content_mod = sys.modules["database.locked_content"]

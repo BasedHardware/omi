@@ -2,19 +2,23 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, cast
 
 from google.cloud.firestore_v1.base_query import BaseCompositeFilter, FieldFilter
+from google.cloud.firestore_v1.field_path import FieldPath
 from google.cloud.firestore import ArrayUnion, ArrayRemove, transactional
 
 
-from models.app import App, UsageHistoryType
-from .redis_db import get_generic_cache, set_generic_cache
+from pydantic import TypeAdapter, ValidationError
+
+from models.app import App, ChatTool, UsageHistoryType, has_mcp_integration, redact_app_credentials
+from .redis_db import (
+    PUBLIC_APPROVED_APPS_CACHE_KEY as PUBLIC_APPROVED_APPS_CACHE_KEY,
+    get_generic_cache,
+    set_generic_cache,
+)
 from ._client import db, get_firestore_client
+import json
 import logging
 
 logger = logging.getLogger(__name__)
-
-# Shared with utils.apps (list + invalidation). Keep every reader and the invalidation path on this
-# one constant: a second literal is how a cache ends up populated but never cleared.
-PUBLIC_APPROVED_APPS_CACHE_KEY = 'get_public_approved_apps_data'
 
 # BaseCompositeFilter expects Operator enum but accepts 'AND' string at runtime.
 # Typed as Any to satisfy pyright without importing StructuredQuery (which fails
@@ -34,6 +38,20 @@ def _typed_doc(doc: Any) -> Dict[str, Any]:
 apps_collection = 'plugins_data'
 app_analytics_collection = 'plugins'
 testers_collection = 'testers'
+APP_SUBSCRIPTION_IDS_FIELD = 'paid_app_subscription_ids'
+
+
+def record_paid_app_subscription_id(uid: str, app_id: str, subscription_id: str) -> None:
+    """Persist each acknowledged checkout without overwriting earlier purchases or recreating a deleted user."""
+    field = FieldPath(APP_SUBSCRIPTION_IDS_FIELD, app_id).to_api_repr()
+    get_firestore_client().collection('users').document(uid).update({field: ArrayUnion([subscription_id])})
+
+
+def get_paid_app_subscription_ids(uid: str, app_id: str) -> list[str]:
+    field = FieldPath(APP_SUBSCRIPTION_IDS_FIELD, app_id).to_api_repr()
+    snapshot = get_firestore_client().collection('users').document(uid).get(field_paths=[field])
+    app_ids = (_typed_doc(snapshot).get(APP_SUBSCRIPTION_IDS_FIELD) or {}).get(app_id) or []
+    return [subscription_id for subscription_id in app_ids if isinstance(subscription_id, str) and subscription_id]
 
 
 def get_app_by_id_db(app_id: str) -> Optional[Dict[str, Any]]:
@@ -56,8 +74,7 @@ def get_audio_apps_count(app_ids: List[str]) -> int:
 def get_private_apps_db(uid: str) -> List[Dict[str, Any]]:
     filters = [FieldFilter('uid', '==', uid), FieldFilter('private', '==', True)]
     private_apps = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).stream()
-    data = [_typed_doc(doc) for doc in private_apps]
-    return data
+    return [_typed_doc(doc) for doc in private_apps]
 
 
 # This returns public unapproved apps of all users
@@ -81,7 +98,7 @@ def get_public_approved_apps_cached_db() -> List[Dict[str, Any]]:
     """
     cached = get_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY)
     if cached:
-        return cast(List[Dict[str, Any]], cached)
+        return [redact_app_credentials(app) for app in cast(List[Dict[str, Any]], cached)]
     reduced = [App.reduce_dict(app) for app in get_public_approved_apps_db()]
     set_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY, reduced, 60 * 10)  # 10 minutes cached
     return reduced
@@ -193,6 +210,12 @@ def search_apps_db(
         if capability:
             apps = [app for app in apps if capability in (app.get('capabilities') or [])]
 
+    if installed_apps and not my_apps:
+        apps = [
+            app
+            for app in apps
+            if app.get('uid') == uid or not has_mcp_integration(app) or (app.get('approved') and not app.get('private'))
+        ]
     return apps
 
 
@@ -244,6 +267,35 @@ def set_mcp_code_verifier(app_id: str, code_verifier: str, *, firestore_client: 
     )
 
 
+_CHAT_TOOL_LIST = TypeAdapter(List[ChatTool])
+
+
+def _tool_list_key(chat_tools: Any) -> str:
+    try:
+        normalized = _CHAT_TOOL_LIST.dump_python(_CHAT_TOOL_LIST.validate_python(chat_tools or []), mode='json')
+    except ValidationError:
+        normalized = chat_tools
+    return json.dumps(normalized, sort_keys=True, default=str)
+
+
+def _oauth_completion_status(current: Dict[str, Any], chat_tools: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Status fields an OAuth completion writes alongside the discovered tools."""
+    if (
+        current.get('private') is False
+        and current.get('approved')
+        and _tool_list_key(current.get('chat_tools')) != _tool_list_key(chat_tools)
+    ):
+        # A reconnect replaced the reviewed tool surface of a public app.
+        return {'approved': False, 'status': 'under-review'}
+    if current.get('status') == 'pending_mcp_auth':
+        # Released clients use this status to detect that a private connection is ready.
+        # Marketplace approval is tracked separately by the approved flag.
+        return {
+            'status': 'under-review' if current.get('private') is False and not current.get('approved') else 'approved'
+        }
+    return {}
+
+
 def complete_mcp_oauth_authorization(
     app_id: str,
     uid: str,
@@ -273,18 +325,16 @@ def complete_mcp_oauth_authorization(
         tokens = integration.get('mcp_oauth_tokens') or {}
         if current.get('uid') != uid or tokens.get('code_verifier') != oauth_tokens.get('code_verifier'):
             return False
-        transaction.update(
-            app_ref,
-            {
-                'status': 'approved',
-                'external_integration': {
-                    **integration,
-                    'mcp_server_url': server_url,
-                    'mcp_oauth_tokens': oauth_tokens,
-                },
-                'chat_tools': chat_tools,
+        updates: Dict[str, Any] = {
+            'external_integration': {
+                **integration,
+                'mcp_server_url': server_url,
+                'mcp_oauth_tokens': oauth_tokens,
             },
-        )
+            'chat_tools': chat_tools,
+        }
+        updates.update(_oauth_completion_status(current, chat_tools))
+        transaction.update(app_ref, updates)
         return True
 
     return _complete(client.transaction())
@@ -553,8 +603,7 @@ def get_omi_personas_by_uid_db(uid: str) -> List[Dict[str, Any]]:
     if not docs:
         return []
     typed_docs = [_typed_doc(doc) for doc in docs]
-    docs_out = [d for d in typed_docs if 'omi' in d.get('connected_accounts', [])]
-    return docs_out
+    return [d for d in typed_docs if 'omi' in d.get('connected_accounts', [])]
 
 
 def get_omi_persona_apps_by_uid_db(uid: str) -> List[Dict[str, Any]]:
@@ -563,8 +612,7 @@ def get_omi_persona_apps_by_uid_db(uid: str) -> List[Dict[str, Any]]:
     docs = persona_ref.get()
     if not docs:
         return []
-    docs_out = [_typed_doc(doc) for doc in docs]
-    return docs_out
+    return [_typed_doc(doc) for doc in docs]
 
 
 def update_persona_in_db(persona_data: Dict[str, Any]) -> None:

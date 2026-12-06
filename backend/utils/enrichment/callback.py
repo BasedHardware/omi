@@ -8,14 +8,11 @@ direct path until pipeline.py is unfrozen (#21932/#20662) or deleted (C11);
 
 from __future__ import annotations
 
-from utils.conversations.episode_attach_key import process_snapshot, should_schedule
-from config.episodes import episodes_enabled_for
-from config.episode_attach import noop_schedule_enabled
-from utils.sync.repeat_work_metrics import record_feature
 from utils.observability.delivery import observe_sync_failures, sync_result, sync_refreshed, sync_defer, sync_done
 
 from utils.enrichment.admission import SyncConversationPersistenceFenced
 from utils.enrichment.admission import require_current_persistence as _require_current_conversation_persistence
+from utils.enrichment.admission import require_transcript_decoded
 from utils.enrichment.admission import run_created_webhook as _run_conversation_created_webhook
 
 import logging
@@ -30,10 +27,10 @@ from utils.conversations.factory import deserialize_conversation
 from utils.conversations.fragment_visibility import is_user_curated
 from utils.conversations.process_conversation import process_conversation
 from utils.sync import processing_hold, bridge_pending, bridge
+from database import capture_end as capture_end_db
 from utils.enrichment.smart_refresh import settle_survivor
 from utils.conversations.smart_merge_policy import refresh_owed
 from utils.enrichment.admission import ConversationAbsorbed
-from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.silent_redrive import is_silent_redrive
 from utils.conversations.relevance import sync_intake_decision
 from utils.conversations.summary_delivery import (
@@ -44,7 +41,6 @@ from utils.conversations.summary_delivery import (
     refusal as summary_repair_refusal,
     repair_fenced,
 )
-from utils.episodes.finalize import schedule_after_finalization
 from utils.executors import postprocess_executor, submit_with_context
 from utils.journey_metrics_contract import resolve_client_kind
 from utils.metrics import record_conversation_relevance
@@ -58,10 +54,18 @@ _LINEAGE_RETRY_LANGUAGE = '__stored_conversation_language__'
 
 
 @observe_sync_failures
-def enrich_conversation(uid: str, conversation_id: str, language: str, *, user_selected: bool = False):
+def enrich_conversation(
+    uid: str, conversation_id: str, language: str, *, user_selected: bool = False, first_week_forced: bool = False
+):
     """Reassess relevance and regenerate notes after sync appends."""
-    conversation_data = conversations_db.get_conversation(uid, conversation_id)
+    from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
+    from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
+    from utils.conversations.processing_trigger import REPROCESS_TRIGGERS, reprocess_trigger
+
+    conversation_data = conversations_db.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
     context = PROCESS_CONTEXT.get()
+    if conversation_data is not None and not python_owns_finalization(conversation_data):
+        raise processing_hold.finalization_owner_deferral()
     if conversation_data and conversation_data.get('deleted') and conversation_data.get('sync_merged_into'):
         if context is not None:
             try:
@@ -80,8 +84,12 @@ def enrich_conversation(uid: str, conversation_id: str, language: str, *, user_s
             # The outbox transfers custody atomically before acknowledging this donor.
             context['redirect_to' if canonical else 'defer_reason'] = canonical or 'redirect_unresolved'
             return sync_result('deferred')
-        conversation_data = conversations_db.get_sync_redirected_conversation(uid, conversation_id)
+        conversation_data = conversations_db.get_sync_redirected_conversation(
+            uid, conversation_id, include_transcript_decode_status=True
+        )
         if conversation_data:
+            if not python_owns_finalization(conversation_data):
+                raise processing_hold.finalization_owner_deferral()
             conversation_id = conversation_data['id']
     if not conversation_data or conversation_data.get('deleted'):
         if context is not None:
@@ -92,10 +100,15 @@ def enrich_conversation(uid: str, conversation_id: str, language: str, *, user_s
         logger.info('event=sync_reprocess_callback outcome=unavailable')
         return sync_result('no_op' if conversation_data and conversation_data.get('deleted') else 'deferred')
 
+    require_transcript_decoded(conversation_data)
     if conversation_data.get(bridge_pending.FIELD):
         conversation_id, conversation_data = bridge.resume_pending(uid, conversation_id, conversation_data, context)
         if conversation_data is None:
             return sync_result('deferred')
+        if not python_owns_finalization(conversation_data):
+            raise processing_hold.finalization_owner_deferral()
+
+        require_transcript_decoded(conversation_data)
 
     if repair_fenced(conversation_data):
         raise SummaryRepairSuperseded(
@@ -117,7 +130,12 @@ def enrich_conversation(uid: str, conversation_id: str, language: str, *, user_s
         # Rollback bypasses admission, but still settles stored hold metadata
         # after success so lazy effects do not remain fenced indefinitely.
         outcome, due = (
-            processing_hold.admission(conversation_data, context, now=time.time())
+            processing_hold.admission(
+                conversation_data,
+                context,
+                now=time.time(),
+                end_proven=lambda: capture_end_db.proven(uid, conversation_data),
+            )
             if processing_hold.enabled_for(context)
             else ('ready', None)
         )
@@ -158,6 +176,8 @@ def enrich_conversation(uid: str, conversation_id: str, language: str, *, user_s
                 sync_intake_decision(rule),
                 expected_sync_content_revision=conversation_data.get('sync_content_revision'),
             )
+            if outcome == FINALIZATION_OWNER_REFUSAL:
+                raise processing_hold.finalization_owner_deferral()
             if outcome == 'discarded':
                 record_conversation_relevance(trigger='sync_intake', verdict='discard', decided_by='rule', reason=rule)
             if outcome in ('discarded', 'already_discarded'):
@@ -206,9 +226,6 @@ def enrich_conversation(uid: str, conversation_id: str, language: str, *, user_s
     # Convert to Conversation object
     conversation = deserialize_conversation(conversation_data)
     # Use the same model defaults on both sides; retain fields the wire model omits.
-    episode_cohort = episodes_enabled_for(uid)
-    compare_episode = episode_cohort and noop_schedule_enabled()
-    episode_before = process_snapshot(conversation_data, conversation) if compare_episode else None
     if language == _LINEAGE_RETRY_LANGUAGE:
         language = conversation.language or 'en'
 
@@ -218,32 +235,55 @@ def enrich_conversation(uid: str, conversation_id: str, language: str, *, user_s
     # process_conversation persists relevance_decision.trigger == 'sync_update'.
     # Intake only writes 'sync_intake' (or nothing). A later WAL segment re-enters
     # this function; that stored trigger is the already-processed signal.
-    already_sync_processed = isinstance(prior_decision, dict) and prior_decision.get('trigger') in {
-        ProcessingTrigger.SYNC_UPDATE.value,
-        ProcessingTrigger.BACKLOG_CHOICE.value,
-    }
+    already_sync_processed = isinstance(prior_decision, dict) and prior_decision.get('trigger') in REPROCESS_TRIGGERS
     # Visible rows must not accept again. A prior discard is not a visible
     # finalization, so discarded -> visible still accepts once.
     already_visible_finalized = already_sync_processed and not was_discarded
+    # SCA-3508 (c'): privacy pre-call check right before the summary LLM work
+    # (BPP_CERT_MODE off: no read, unchanged). A refusal sends nothing to the model.
+    from database import batch_privacy_cert
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+
+    try:
+        # The client factory is called only when BPP_CERT_MODE is not off.
+        permit = batch_privacy_cert.authorize_precall(get_firestore_client, uid, (conversation_id,), 'summary_precall')
+    except BatchPrivacyBlocked as error:
+        if context is not None:
+            context['defer_reason'] = 'privacy_blocked'
+        logger.info('event=sync_reprocess_callback outcome=privacy_blocked reason=%s', error.reason.value)
+        return sync_result('deferred')
     started = time.monotonic()
     try:
-        processed_conversation = process_conversation(
-            uid=uid,
-            language_code=language or 'en',
-            conversation=conversation,
-            trigger=ProcessingTrigger.BACKLOG_CHOICE if user_selected else ProcessingTrigger.SYNC_UPDATE,
-            defer_derived_effects=silent_redrive,
-            user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
-            persistence_observer=_require_current_conversation_persistence,
-            # Deserialize drops relevance_decision. The raw row still has it:
-            # sync_update means a previous enrichment, sync_intake or absence does not.
-            prior_relevance_decision=prior_decision if isinstance(prior_decision, dict) else None,
-        )
+        # Each model request rechecks once the permit is 5 s old; the drain count covers the calls and writes.
+        with permit:
+            processed_conversation = process_conversation(
+                uid=uid,
+                language_code=language or 'en',
+                conversation=conversation,
+                trigger=reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced),
+                defer_derived_effects=silent_redrive or first_week_forced,
+                first_party_only=first_week_forced,
+                user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
+                persistence_observer=_require_current_conversation_persistence,
+                # Deserialize drops relevance_decision. The raw row still has it:
+                # sync_update means a previous enrichment, sync_intake or absence does not.
+                prior_relevance_decision=prior_decision if isinstance(prior_decision, dict) else None,
+            )
+    except BatchPrivacyBlocked as error:
+        if error is not permit.denied:
+            raise
+        if context is not None:  # refused at a model request: that request was never sent
+            context['defer_reason'] = 'privacy_blocked'
+        return sync_result('deferred')
+    except FinalizationOwnedElsewhere as error:
+        raise processing_hold.finalization_owner_deferral() from error
     except ConversationAbsorbed as absorbed:
         if context is not None:
             context['redirect_to'] = absorbed.canonical_id
             return sync_result('deferred')
         canonical = conversations_db.get_sync_redirected_conversation(uid, conversation_id)
+        if canonical is not None and not python_owns_finalization(canonical):
+            raise processing_hold.finalization_owner_deferral()
         return sync_result('deferred', deserialize_conversation(canonical) if canonical else None)
 
     if context is not None and context.get('hold_budget_denied_at_max'):
@@ -285,19 +325,6 @@ def enrich_conversation(uid: str, conversation_id: str, language: str, *, user_s
     # without duplicating events on ordinary later reprocessing.
     if not silent_redrive and was_discarded and not processed_conversation.discarded:
         submit_with_context(postprocess_executor, _run_conversation_created_webhook, uid, processed_conversation)
-
-    # Episodes: the WAL row joins the live episode covering it, so Home folds it under the
-    # live row instead of a second capture's fragment. Off this lane, fail-open; a later
-    # WAL append re-runs it and is a no-op once joined.
-    schedule_episode = schedule_after_finalization(
-        uid,
-        conversation_id,
-        ProcessingTrigger.SYNC_UPDATE,
-        row=process_snapshot(conversation_data, processed_conversation) if compare_episode else None,
-        inputs_changed=should_schedule(episode_before, processed_conversation) if compare_episode else True,
-    )
-    if episode_cohort:
-        record_feature(uid, processed_conversation, 'episode_attach', 'scheduled' if schedule_episode else 'unchanged')
 
     logger.info('event=sync_reprocess_callback outcome=processed')
     return sync_done(processed_conversation)

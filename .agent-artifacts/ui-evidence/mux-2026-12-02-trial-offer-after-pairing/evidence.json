@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-trial-offer-order-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Top row, main: trial paywall and 30-day downsell right after sign-up, then name, Connect, first memory. Bottom row, new arm: name, Connect (Not Now), the same paywall and downsell, first memory.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-trial-offer-pair-and-skip.png",
+      "platform": "mobile-ios",
+      "description": "New arm, both ways out of the Connect step. Top: Not Now. Bottom: an Omi connected (SYNTHETIC debug device hook, no Bluetooth on a simulator). Both show the paywall, then the downsell, then the next step.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-trial-offer-flag-off-unchanged.png",
+      "platform": "mobile-ios",
+      "description": "Top: main. Middle: this branch with the build gate off (the shipped default). Same six screens in the same order; screens 1 to 5 are byte-identical files and Home differs only by a banner that changed on main since the baseline. Bottom: the onboarding offer keys on disk after both offers were closed, read from the simulator preferences file: identical on both, and the placement key is absent.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-trial-offer-relaunch.png",
+      "platform": "mobile-ios",
+      "description": "New arm (debug define), re-shot on this head, app killed and relaunched. Not Now on Connect, the paywall shows, the app is killed: the relaunch opens on the same paywall and does not replay Connect. The paywall is closed, the downsell shows, the app is killed: the relaunch opens on the same downsell, with no second paywall. Killed after No thanks: the next step, no offer. The dark pill in the first frame's status bar is the simulator's Dynamic Island, not the app.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-trial-offer-light-dark-largest-text.png",
+      "platform": "mobile-ios",
+      "description": "Paywall and downsell in light, dark and the largest text size. Top: main, at sign-up. Bottom: new arm, after the Connect step. Paywall files are byte-identical; the downsell differs only in the screen behind it.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

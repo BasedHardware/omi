@@ -31,10 +31,16 @@ if str(ROOT / "backend") not in sys.path:
 # exactly what the production promotion recomputes.
 from scripts.verify_pusher_promotion_evidence import contract_fingerprint  # noqa: E402
 
+# SCA-4763: the isolated image-only canary is derived from the live workload, not
+# rendered from the dispatching main, so its receipt must derive the expected
+# template the same way rather than compare against a chart render.
+from scripts.pusher_canary_from_live import DeriveError, derive_deployment  # noqa: E402
+
 DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
 SHA_RE = re.compile(r"^[a-f0-9]{40}$")
 RECEIPT_SCHEMA_VERSION = 1
 QUALIFICATION_SCHEMA_VERSION = 2
+PUSHER_HELD_ENV = {"BATCH_READY_COUNT_CAP_ENABLED", "DELETION_MARKER_FOUND_CACHE"}
 
 
 class ReceiptError(ValueError):
@@ -210,6 +216,17 @@ def pod_template_semantic_projection(template: dict[str, Any]) -> dict[str, Any]
         )
         for item in projected_container["env"]
     ]
+    # The API server also defaults downward-API references: fieldRef.apiVersion
+    # to v1 and resourceFieldRef.divisor to 1. A chart that omits them must
+    # still hash equal to the stored template.
+    for item in projected_container["env"]:
+        value_from = item.get("valueFrom") if isinstance(item, dict) else None
+        if not isinstance(value_from, dict):
+            continue
+        if isinstance(value_from.get("fieldRef"), dict):
+            value_from["fieldRef"].setdefault("apiVersion", "v1")
+        if isinstance(value_from.get("resourceFieldRef"), dict):
+            value_from["resourceFieldRef"].setdefault("divisor", "1")
     resources = projected_container.get("resources")
     if isinstance(resources, dict):
         for scope in ("requests", "limits"):
@@ -225,6 +242,52 @@ def pod_template_semantic_projection(template: dict[str, Any]) -> dict[str, Any]
         "container": projected_container,
         "pod": pod,
     }
+
+
+def pod_template_semantic_difference(expected: dict[str, Any], live: dict[str, Any]) -> str:
+    """Name the differing projection fields without printing any value.
+
+    The receipt log is public, so this names env variables and field paths only.
+    A live-only env name usually means an out-of-band ``kubectl set env`` or
+    patch that Helm's three-way merge preserves because no release manifest owns it.
+    """
+
+    def env_by_name(projection: dict[str, Any]) -> dict[str, Any]:
+        return {str(item.get("name", "")): item for item in projection.get("container", {}).get("env", [])}
+
+    expected_env, live_env = env_by_name(expected), env_by_name(live)
+    parts = []
+    for label, names in (
+        ("live-only env", sorted(set(live_env) - set(expected_env))),
+        ("rendered-only env", sorted(set(expected_env) - set(live_env))),
+        (
+            "differing env",
+            sorted(name for name in set(expected_env) & set(live_env) if expected_env[name] != live_env[name]),
+        ),
+    ):
+        if names:
+            parts.append(f"{label}: {', '.join(names)}")
+    for scope in ("container", "pod"):
+        left, right = expected.get(scope, {}), live.get(scope, {})
+        fields = sorted(key for key in set(left) | set(right) if key != "env" and left.get(key) != right.get(key))
+        if fields:
+            parts.append(f"differing {scope} fields: {', '.join(fields)}")
+    return "; ".join(parts) or "no named difference"
+
+
+def scope_live_helm_env(expected: dict[str, Any], live: dict[str, Any], config_map: dict[str, Any]) -> None:
+    """Keep Helm-managed bindings and reject overrides of the shared ConfigMap."""
+    expected_names = {item["name"] for item in expected["container"]["env"]}
+    live_env = live["container"]["env"]
+    config_names = set(config_map.get("data") or {})
+    bound_names = config_names | {item["name"] for item in live_env}
+    held_names = (PUSHER_HELD_ENV - expected_names) & bound_names
+    if held_names:
+        raise ReceiptError("live Pusher binds held env required to be absent: " + ", ".join(sorted(held_names)))
+    # A live explicit entry takes precedence over envFrom, so keep it in the
+    # comparison when it overrides a key provided by the chart's ConfigMap.
+    owned_names = expected_names | config_names
+    live["container"]["env"] = [item for item in live_env if item["name"] in owned_names]
 
 
 def _normalize_resource_quantity(resource_name: str, raw: Any) -> str:
@@ -379,6 +442,9 @@ def record_live_receipt(
     release_name: str | None = None,
     isolated_canary: bool = False,
     config_map_name: str | None = None,
+    derived_from_live: bool = False,
+    live_release_name: str | None = None,
+    live_config_map_name: str | None = None,
 ) -> dict[str, Any]:
     if not SHA_RE.fullmatch(source_sha):
         raise ReceiptError("Pusher receipt requires a full lowercase source SHA")
@@ -397,14 +463,33 @@ def record_live_receipt(
         digest=digest,
         expected_deployment_name=release,
     )
-    rendered_documents = rendered_chart_documents(
-        environment,
-        repository,
-        digest,
-        release_name=release,
-        isolated_canary=isolated_canary,
-        config_map_name=config_name,
-    )
+    if derived_from_live:
+        # The canary copies the live Pusher template; "expected" is the live
+        # baseline at receipt time with only the candidate image and the isolated
+        # names applied, using the same derivation the creation step ran.
+        baseline_release = live_release_name or f"{environment}-omi-pusher"
+        baseline = _run_json(["kubectl", "-n", namespace, "get", "deployment", baseline_release, "-o", "json"])
+        try:
+            expected = derive_deployment(
+                baseline,
+                name=release,
+                namespace=namespace,
+                image=f"{repository}@{digest}",
+                canary_config_map=config_name,
+                live_config_map=live_config_map_name or f"{environment}-omi-backend-config",
+            )
+        except DeriveError as exc:
+            raise ReceiptError(str(exc)) from exc
+        rendered_documents = [expected]
+    else:
+        rendered_documents = rendered_chart_documents(
+            environment,
+            repository,
+            digest,
+            release_name=release,
+            isolated_canary=isolated_canary,
+            config_map_name=config_name,
+        )
     expected_deployments = [
         document
         for document in rendered_documents
@@ -412,14 +497,21 @@ def record_live_receipt(
     ]
     if len(expected_deployments) != 1:
         raise ReceiptError("rendered Pusher chart must contain exactly one expected Deployment")
-    expected_template_sha = _canonical_sha256(
-        pod_template_semantic_projection(expected_deployments[0].get("spec", {}).get("template", {}))
-    )
-    live_template_sha = _canonical_sha256(
-        pod_template_semantic_projection(deployment.get("spec", {}).get("template", {}))
-    )
+    expected_projection = pod_template_semantic_projection(expected_deployments[0].get("spec", {}).get("template", {}))
+    live_projection = pod_template_semantic_projection(deployment.get("spec", {}).get("template", {}))
+    # Only the shared production Helm release can retain live-only env via a
+    # three-way merge. Keep this decision in the receipt script: the current
+    # workflow can also invoke an older script from a pinned rollback source.
+    if environment == "prod" and not (isolated_canary or derived_from_live):
+        scope_live_helm_env(expected_projection, live_projection, config_map)
+    expected_template_sha = _canonical_sha256(expected_projection)
+    live_template_sha = _canonical_sha256(live_projection)
     if live_template_sha != expected_template_sha:
-        raise ReceiptError("live Pusher PodTemplate semantics do not match the rendered candidate")
+        raise ReceiptError(
+            "live Pusher PodTemplate semantics do not match the rendered candidate ("
+            + pod_template_semantic_difference(expected_projection, live_projection)
+            + ")"
+        )
     return {
         "schema_version": RECEIPT_SCHEMA_VERSION,
         "environment": "development" if environment == "dev" else "prod",
@@ -489,6 +581,13 @@ def main() -> int:
     live.add_argument("--release-name")
     live.add_argument("--isolated-canary", action="store_true")
     live.add_argument("--config-map-name")
+    live.add_argument(
+        "--derived-from-live",
+        action="store_true",
+        help="The workload is a copy of the live Pusher template; derive the expected template from it",
+    )
+    live.add_argument("--live-release-name")
+    live.add_argument("--live-config-map-name")
     live.add_argument("--output", type=Path, required=True)
     qualification = subparsers.add_parser("record-qualification")
     qualification.add_argument("--deployment-receipt", type=Path, required=True)
@@ -508,6 +607,9 @@ def main() -> int:
                 release_name=args.release_name,
                 isolated_canary=args.isolated_canary,
                 config_map_name=args.config_map_name,
+                derived_from_live=args.derived_from_live,
+                live_release_name=args.live_release_name,
+                live_config_map_name=args.live_config_map_name,
             )
         else:
             raw = json.loads(args.deployment_receipt.read_text(encoding="utf-8"))

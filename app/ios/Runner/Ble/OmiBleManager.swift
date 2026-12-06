@@ -11,6 +11,7 @@ import UIKit
 final class OmiBleManager: NSObject {
     static let shared = OmiBleManager()
     private let healthStore = OmiDeviceHealthStore()
+    private let ringReadDiagnostics = OmiRingReadDiagnostics()
     func setDeviceHealthPolicy(enabled: Bool, epoch: Int64, retire: Bool) {
         let changed = healthStore.epoch != epoch
         healthStore.setPolicy(enabled: enabled, epoch: epoch, retire: retire)
@@ -22,6 +23,7 @@ final class OmiBleManager: NSObject {
             audioExpected.removeAll()
             for uuid in connectionStartTimes.keys { connectionStartTimes[uuid] = CheckedIntegerConversion.epochMs() }
             reconnectDiagnostics.removeAll()
+            everConnected.removeAll()
             chargingState.removeAll()
             // Battery throttling must not reuse the previous account's baseline.
             batteryBaselineRehydrated.removeAll()
@@ -40,8 +42,13 @@ final class OmiBleManager: NSObject {
 
     // MARK: - Properties
 
-    private var centralManager: CBCentralManager!
+    private var centralManager: CBCentralManager?
     private(set) var flutterApi: BleFlutterApi?
+    // A registered messenger or persisted pairing does not own a live uplink.
+    private var dartConnectionTargets: Set<String> = []
+    private var headlessRetiringLinks: Set<String> = []
+    private var adoptionHold = OmiHeadlessAdoptionHold()
+    private var adoptionHoldTask: UIBackgroundTaskIdentifier = .invalid
 
     /// Connected/connecting peripherals keyed by UUID string.
     private var peripherals: [String: CBPeripheral] = [:]
@@ -102,6 +109,9 @@ final class OmiBleManager: NSObject {
     private var connectionStartTimes: [String: Int64] = [:]
 
     /// Tracks peripherals that have connected at least once (for reconnection counting).
+    private func hasEverConnected(_ uuid: String) -> Bool {
+        everConnected.contains(uuid) || healthStore.connectedBefore(uuid)
+    }
     private var everConnected: Set<String> = []
     // Authorized by Dart's persisted pairing, never by scan discovery.
     private var reconnectIntent = OmiSavedReconnectIntent()
@@ -161,7 +171,7 @@ final class OmiBleManager: NSObject {
             guard let self, let peripheral else { return }
             self.savedRetryTasks.removeValue(forKey: uuid)
             guard self.savedReconnect.contains(uuid), self.shouldAutoReconnect(uuid: uuid, pairingLost: false),
-                  self.centralManager.state == .poweredOn, self.peripherals[uuid] === peripheral,
+                  self.centralManager?.state == .poweredOn, self.peripherals[uuid] === peripheral,
                   peripheral.state != .connected else { return }
             self.endSavedScan(uuid, reason: "retry_connect")
             self.issueConnect(peripheral, uuid: uuid, source: "saved_retry")
@@ -169,7 +179,7 @@ final class OmiBleManager: NSObject {
         savedRetryTasks[uuid] = task
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
         // Submit now, before suspension. CoreBluetooth owns any setup cooldown.
-        if centralManager.state == .poweredOn,
+        if centralManager?.state == .poweredOn,
            peripherals[uuid] === peripheral, peripheral.state != .connected {
             issueConnect(peripheral, uuid: uuid, source: "saved_retry_pending")
         }
@@ -179,7 +189,13 @@ final class OmiBleManager: NSObject {
         max(0, (savedSetupRetryAfter[uuid] ?? 0) - ProcessInfo.processInfo.systemUptime)
     }
 
+    private func canConnect(_ uuid: String) -> Bool {
+        dartConnectionTargets.contains(uuid) ||
+            (savedReconnect.contains(uuid) && LimitlessFlashDrainEngine.shared.canDrainAfterRelaunch(uuid))
+    }
+
     private func issueConnect(_ peripheral: CBPeripheral, uuid: String, source: String) {
+        guard canConnect(uuid), !headlessRetiringLinks.contains(uuid) else { return }
         if savedReconnect.contains(uuid), connectPendingSince[uuid] == nil {
             // Native scan/restoration/retry paths need the same bounded GATT
             // readiness recovery as an explicit Flutter manageDevice request.
@@ -199,7 +215,7 @@ final class OmiBleManager: NSObject {
         logBle(uuid: uuid, event: "connect_requested", detail: "source=\(source),state=\(peripheral.state.rawValue),pending_since_ms=\(since),start_delay_s=\(startDelay)")
         // The OS owns this delay too: a suspended app timer cannot strand GATT
         // recovery, and repeated foreground/scan requests cannot skip its deadline.
-        centralManager.connect(peripheral, options: startDelay > 0
+        centralManager?.connect(peripheral, options: startDelay > 0
             ? [CBConnectPeripheralOptionStartDelayKey: NSNumber(value: startDelay)] : nil)
         // One five-second observation window per outage, never a connect timeout.
         if savedReconnect.contains(uuid), diagnosticScanStarted.insert(uuid).inserted {
@@ -220,11 +236,15 @@ final class OmiBleManager: NSObject {
     }
 
     private func reconcileSavedReconnect(_ uuid: String, source: String) {
-        guard centralManager.state == .poweredOn else { return }
-        let found = peripherals[uuid] ?? UUID(uuidString: uuid).flatMap {
-            centralManager.retrievePeripherals(withIdentifiers: [$0]).first
+        guard centralManager?.state == .poweredOn else { return }
+        guard canConnect(uuid) else {
+            logBle(uuid: uuid, event: "reconnect_deferred", detail: "headless_audio_custody")
+            return
         }
-        switch reconnectIntent.action(uuid, poweredOn: centralManager.state == .poweredOn, state: found?.state) {
+        let found = peripherals[uuid] ?? UUID(uuidString: uuid).flatMap {
+            centralManager?.retrievePeripherals(withIdentifiers: [$0]).first
+        }
+        switch reconnectIntent.action(uuid, poweredOn: centralManager?.state == .poweredOn, state: found?.state) {
         case .suppressed, .waitForAdapter: return
         case .connected:
             endSavedScan(uuid, reason: "connected")
@@ -272,11 +292,13 @@ final class OmiBleManager: NSObject {
     }
 
     private func updateReconnectScan() {
-        guard centralManager.state == .poweredOn, !isScanning else { return }
+        // A presence probe owns the scan until it ends; it scans the same services, so saved
+        // reconnects still see their targets meanwhile.
+        guard centralManager?.state == .poweredOn, !isScanning, presenceProbe == nil else { return }
         if savedScanTargets.subtracting(pausedSavedScanTargets).isEmpty && diagnosticScanTargets.isEmpty {
-            centralManager.stopScan()
+            centralManager?.stopScan()
         } else {
-            centralManager.scanForPeripherals(withServices: Self.reconnectServices.map { CBUUID(string: $0) },
+            centralManager?.scanForPeripherals(withServices: Self.reconnectServices.map { CBUUID(string: $0) },
                 options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
         }
     }
@@ -327,6 +349,10 @@ final class OmiBleManager: NSObject {
     /// Queued scan request if Bluetooth wasn't ready when startScan was called.
     private var pendingScan: (timeout: Int, serviceUuids: [String])?
 
+    /// A running [probePresence]: the identifiers asked about and the RSSI each was seen at.
+    private var presenceProbe: (ids: Set<String>, seen: [String: Int])?
+    private var presenceProbeWaiters: [([String: Int]) -> Void] = []
+
     /// Last battery point written during this process, used to avoid rewriting
     /// the complete UserDefaults history for every notification.
     private var lastPersistedBatteryLevel: [String: Int] = [:]
@@ -359,6 +385,15 @@ final class OmiBleManager: NSObject {
         NotificationCenter.default.addObserver(self, selector: #selector(permissionStateChanged), name: UIApplication.didBecomeActiveNotification, object: nil)
         permissionStateChanged()
         NSLog("[OmiBle] Initializing OmiBleManager with restore ID: \(OmiBleManager.restoreIdentifier)")
+        // iOS 18+ AccessorySetupKit: the accessory session activates, and saved devices migrate,
+        // before any CBCentralManager exists. Everywhere else this runs synchronously, as before.
+        OmiAccessorySession.shared.whenCentralAllowed { [weak self] in
+            self?.createCentralManager()
+        }
+    }
+
+    private func createCentralManager() {
+        guard centralManager == nil else { return }
         centralManager = CBCentralManager(
             delegate: self,
             queue: nil,
@@ -369,6 +404,10 @@ final class OmiBleManager: NSObject {
         )
         NSLog("[OmiBle] CBCentralManager created")
     }
+
+    /// Dart connect requests made while the central waits for AccessorySetupKit migration; replayed
+    /// on the first powered-on state.
+    private var deferredConnects: [String] = []
 
     func markBackgroundTelemetryStart() {
         guard !isBackgroundTelemetryWindowActive else { return }
@@ -397,7 +436,7 @@ final class OmiBleManager: NSObject {
         NSLog("[OmiBle] startScan called, state=\(getBluetoothState()), timeout=\(timeout), serviceUuids=\(serviceUuids)")
 
         // Queue the scan if Bluetooth isn't ready yet — it will fire once poweredOn
-        guard centralManager.state == .poweredOn else {
+        guard centralManager?.state == .poweredOn else {
             NSLog("[OmiBle] BT not ready, queuing scan")
             pendingScan = (timeout: timeout, serviceUuids: serviceUuids)
             return
@@ -407,7 +446,7 @@ final class OmiBleManager: NSObject {
         let cbuuids: [CBUUID]? = serviceUuids.isEmpty ? nil : serviceUuids.map { CBUUID(string: $0) }
         isScanning = true
         NSLog("[OmiBle] Starting BLE scan with services=\(String(describing: cbuuids))")
-        centralManager.scanForPeripherals(withServices: cbuuids, options: [
+        centralManager?.scanForPeripherals(withServices: cbuuids, options: [
             CBCentralManagerScanOptionAllowDuplicatesKey: false,
         ])
 
@@ -419,25 +458,85 @@ final class OmiBleManager: NSObject {
         }
     }
 
+    /// Which of [ids] are near the phone now, with their RSSI: a peripheral the system already holds a
+    /// link to counts at once (it does not advertise while connected), the rest must advertise during a
+    /// scan of [duration] seconds. On iOS 18+ the scan only returns accessories this app was authorized
+    /// for, which is exactly what the pairing chooser lists. Calls [completion] on the main queue with
+    /// an empty map when Bluetooth is not on. Concurrent probes share one scan.
+    func probePresence(ids: Set<String>, duration: TimeInterval, completion: @escaping ([String: Int]) -> Void) {
+        let wanted = Set(ids.map { $0.uppercased() })
+        guard let central = centralManager, central.state == .poweredOn, !wanted.isEmpty else {
+            NSLog("[OmiBle] presence probe skipped: state=\(getBluetoothState()) ids=\(wanted.count)")
+            completion([:])
+            return
+        }
+        var seen: [String: Int] = [:]
+        let services = Self.reconnectServices.map { CBUUID(string: $0) }
+        for peripheral in central.retrieveConnectedPeripherals(withServices: services) {
+            let uuid = peripheralUuidString(peripheral)
+            if wanted.contains(uuid) { seen[uuid] = 0 }
+        }
+        if var probe = presenceProbe {
+            probe.ids.formUnion(wanted)
+            probe.seen.merge(seen) { max($0, $1) }
+            presenceProbe = probe
+            presenceProbeWaiters.append { all in completion(all.filter { wanted.contains($0.key) }) }
+            return
+        }
+        presenceProbe = (wanted, seen)
+        presenceProbeWaiters = [{ all in completion(all.filter { wanted.contains($0.key) }) }]
+        NSLog("[OmiBle] presence probe start: ids=\(wanted.count) connected=\(seen.count) duration=\(duration)")
+        if !isScanning {
+            central.scanForPeripherals(withServices: services, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+            guard let self, let probe = self.presenceProbe else { return }
+            self.presenceProbe = nil
+            let waiters = self.presenceProbeWaiters
+            self.presenceProbeWaiters = []
+            NSLog("[OmiBle] presence probe end: seen=\(probe.seen.count)/\(probe.ids.count)")
+            if !self.isScanning {
+                self.centralManager?.stopScan()
+                self.updateReconnectScan()
+            }
+            waiters.forEach { $0(probe.seen) }
+        }
+    }
+
     func stopScan() {
         pendingScan = nil
         guard isScanning else { return }
         isScanning = false
         scanTimer?.invalidate()
         scanTimer = nil
-        centralManager.stopScan()
+        if presenceProbe != nil {
+            // A presence probe is still listening; keep its scan (same services) running.
+            centralManager?.scanForPeripherals(withServices: Self.reconnectServices.map { CBUUID(string: $0) },
+                options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            return
+        }
+        centralManager?.stopScan()
         updateReconnectScan() // UI timeout cannot revoke a saved cache-miss scan.
     }
 
     // MARK: - Connection
 
     func connectPeripheral(uuid: String) {
+        dartConnectionTargets.insert(uuid)
+        endAdoptionHold(adopted: uuid)
         // A reset owns this peripheral until a native disconnect and fresh discovery.
         manuallyDisconnected.remove(uuid)
         reconnectIntent.resume(uuid)
         pairingLostBlocked.remove(uuid)
 
-        if savedReconnect.contains(uuid), centralManager.state != .poweredOn {
+        // A restored link already being cancelled must settle before Dart adopts it.
+        guard !headlessRetiringLinks.contains(uuid) else { return }
+        guard centralManager != nil else {
+            logBle(uuid: uuid, event: "connect_deferred", detail: "accessory_setup_migration")
+            if !deferredConnects.contains(uuid) { deferredConnects.append(uuid) }
+            return
+        }
+        if savedReconnect.contains(uuid), centralManager?.state != .poweredOn {
             logBle(uuid: uuid, event: "saved_connect_queued", detail: getBluetoothState())
             return // savedReconnect is drained when the adapter powers on.
         }
@@ -446,7 +545,7 @@ final class OmiBleManager: NSObject {
         if let knownPeripheral = peripherals[uuid] {
             peripheral = knownPeripheral
         } else if let cbUuid = UUID(uuidString: uuid) {
-            peripheral = centralManager.retrievePeripherals(withIdentifiers: [cbUuid]).first
+            peripheral = centralManager?.retrievePeripherals(withIdentifiers: [cbUuid]).first
         } else {
             peripheral = nil
         }
@@ -479,7 +578,7 @@ final class OmiBleManager: NSObject {
                     recovery.requestResume(settled: peripheral.state == .disconnected,
                         schedule: { delay, task in
                             self.logBle(uuid: uuid, event: "connect_cancelled", detail: "capture_resume_settlement")
-                            self.centralManager.cancelPeripheralConnection(peripheral)
+                            self.centralManager?.cancelPeripheralConnection(peripheral)
                             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
                         }
                     ) { [weak self, weak recovery] settled in
@@ -593,7 +692,7 @@ final class OmiBleManager: NSObject {
             // while the app is still allowed to run in the background.
             if peripheral.state == .connected, shouldAutoReconnect(uuid: uuid, pairingLost: false) {
                 logBle(uuid: uuid, event: "reconnect_discovery_reset", detail: reason)
-                centralManager.cancelPeripheralConnection(peripheral)
+                centralManager?.cancelPeripheralConnection(peripheral)
             }
         }
         finishReadyRequest(uuid: uuid)
@@ -676,6 +775,7 @@ final class OmiBleManager: NSObject {
         if keepReconnect {
             logBle(uuid: uuid, event: "transport_released", detail: "saved_reconnect_retained")
         } else {
+            dartConnectionTargets.remove(uuid)
             endSavedScan(uuid, reason: "manual_disconnect_or_retirement")
             connectPendingSince.removeValue(forKey: uuid)
             diagnosticScanStarted.remove(uuid)
@@ -697,7 +797,7 @@ final class OmiBleManager: NSObject {
             return
         }
         logBle(uuid: uuid, event: "connect_cancelled", detail: keepReconnect ? "transport_recovery" : "manual_disconnect_or_retirement")
-        centralManager.cancelPeripheralConnection(peripheral)
+        centralManager?.cancelPeripheralConnection(peripheral)
     }
 
     /// Called only by applicationWillTerminate. Saved requests remain owned by
@@ -708,7 +808,7 @@ final class OmiBleManager: NSObject {
             manuallyDisconnected.insert(uuid) // Process-local callback fence only.
             finishReadyRequest(uuid: uuid)
             logBle(uuid: uuid, event: "connect_cancelled", detail: "process_termination_unsaved")
-            centralManager.cancelPeripheralConnection(peripheral)
+            centralManager?.cancelPeripheralConnection(peripheral)
         }
     }
 
@@ -724,10 +824,10 @@ final class OmiBleManager: NSObject {
     /// foreground — `centralManager.connect` is idempotent and pending connects
     /// cost nothing while iOS waits at the chipset level.
     func reconnectStalePeripherals() {
-        guard centralManager.state == .poweredOn else { return }
+        guard centralManager?.state == .poweredOn else { return }
         for (uuid, peripheral) in peripherals {
             guard OmiBleConnectionPolicy.savedRetryAllowed(
-                saved: savedReconnect.contains(uuid), everConnected: everConnected.contains(uuid),
+                saved: savedReconnect.contains(uuid), everConnected: hasEverConnected(uuid),
                 manual: manuallyDisconnected.contains(uuid), pairingLost: pairingLostBlocked.contains(uuid)
             ) else { continue }
             // Only skip if already connected. For peripherals in .connecting state,
@@ -826,14 +926,21 @@ final class OmiBleManager: NSObject {
             writeCompletions[key, default: []].append(PendingGattOperation(
                 id: nextGattOperationId,
                 issue: { [weak self] in
+                    self?.ringReadDiagnostics.requested(peripheralUuid, characteristic: characteristicUuid, data: payload)
                     self?.peripherals[peripheralUuid]?.writeValue(payload, for: characteristic, type: .withResponse)
                 },
-                completion: completion
+                completion: { [weak self] result in
+                    if case .failure = result {
+                        self?.ringReadDiagnostics.rejected(peripheralUuid, characteristic: characteristicUuid, data: payload)
+                    }
+                    completion(result)
+                }
             ))
             if wasIdle { issueNextWrite(key) }
             return
         }
 
+        ringReadDiagnostics.requested(peripheralUuid, characteristic: characteristicUuid, data: data.data)
         peripherals[peripheralUuid]?.writeValue(data.data, for: characteristic, type: writeType)
         completion(.success(()))
     }
@@ -971,7 +1078,7 @@ final class OmiBleManager: NSObject {
         captureReconnects[uuid] = recovery
         logBle(uuid: uuid, event: "capture_reconnect_requested", detail: "")
         logBle(uuid: uuid, event: "connect_cancelled", detail: "capture_recovery_reset")
-        centralManager.cancelPeripheralConnection(peripheral)
+        centralManager?.cancelPeripheralConnection(peripheral)
         DispatchQueue.main.asyncAfter(deadline: .now() + OmiCaptureHealth.Policy.reconnectTimeout) { [weak self, weak recovery] in
             guard let self, let recovery, self.captureReconnects[uuid] === recovery,
                   recovery.stage != .finished else { return }
@@ -996,7 +1103,7 @@ final class OmiBleManager: NSObject {
     // MARK: - Bluetooth State
 
     func getBluetoothState() -> String {
-        switch centralManager.state {
+        switch centralManager?.state ?? .unknown {
         case .poweredOn: return "on"
         case .poweredOff: return "off"
         case .unauthorized: return "unauthorized"
@@ -1095,7 +1202,9 @@ final class OmiBleManager: NSObject {
     private static let diagnosticsKeyPrefix = "ble_diagnostics_disconnect_history_"
     private static let reconnectCountKeyPrefix = "ble_diagnostics_reconnect_count_"
     private static let failToConnectCountKeyPrefix = "ble_diagnostics_fail_to_connect_count_"
-    private static let maxDisconnectHistory = 500
+    // One week at about p90 fleet drop rates (~140/day) while keeping each synchronous
+    // per-disconnect rewrite well under the 4096-row cost measured in the PR evidence.
+    private static let maxDisconnectHistory = 1024
     private static let disconnectRetentionMs: Int64 = 7 * 24 * 3600 * 1000
     private static let rssiHistoryLimit = 120
 
@@ -1428,13 +1537,19 @@ final class OmiBleManager: NSObject {
         isManual: Bool,
         eventType: String
     ) {
+        let ringRead = eventType == "disconnect"
+            ? ringReadDiagnostics.disconnected(uuid, now: OmiRingReadDiagnostics.now()) : [:]
         guard healthStore.enabled else { return }
-        if eventType == "disconnect" { healthStore.end(uuid, at: CheckedIntegerConversion.epochMs()) }
+        let now = CheckedIntegerConversion.epochMs()
+        if eventType == "disconnect" {
+            healthStore.end(uuid, at: now)
+            // A manual disconnect never seeds a reconnect-latency marker.
+            if !isManual { healthStore.recordDisconnect(uuid, at: now) }
+        }
         let defaults = UserDefaults.standard
         let key = OmiBleManager.historyKey(uuid)
         var history = defaults.array(forKey: key) as? [[String: Any]] ?? []
 
-        let now = CheckedIntegerConversion.epochMs()
         let startedAt = connectionStartTimes[uuid] ?? 0
         let durationMs: Int64 = (eventType == "disconnect" && startedAt > 0) ? (now - startedAt) : 0
 
@@ -1454,6 +1569,7 @@ final class OmiBleManager: NSObject {
             "timeToReconnectMs": 0,
             "rssiTrend": trend,
         ]
+        event.merge(ringRead) { _, observed in observed }
         event["identity_epoch"] = healthStore.epoch
         event["app_build"] = OmiDeviceHealthStore.build
         event["firmware"] = defaults.string(forKey: "ble_observed_firmware_\(uuid)")
@@ -1484,13 +1600,13 @@ final class OmiBleManager: NSObject {
     private func backfillTimeToReconnect(uuid: String) {
         let defaults = UserDefaults.standard
         var pending = reconnectDiagnostics.removeValue(forKey: uuid) ?? OmiBleReconnectDiagnostics()
-        if let start = defaults.object(forKey: "ble_audio_outage_\(uuid)") as? Int64 {
+        if let start = healthStore.reconnectEvent(uuid) ?? (defaults.object(forKey: "ble_audio_outage_\(uuid)") as? Int64) {
             pending.recordEvent(timestampMs: start, eventType: "disconnect", isManual: false)
         }
         let key = OmiBleManager.historyKey(uuid)
         let history = defaults.array(forKey: key) as? [[String: Any]] ?? []
         if let updated = pending.backfilledHistory(
-            history, nowMs: CheckedIntegerConversion.epochMs(), hadConnection: everConnected.contains(uuid) || defaults.object(forKey: "ble_audio_outage_\(uuid)") != nil,
+            history, nowMs: CheckedIntegerConversion.epochMs(), hadConnection: hasEverConnected(uuid) || defaults.object(forKey: "ble_audio_outage_\(uuid)") != nil,
             timestampOf: OmiBleReconnectDiagnostics.eventTimestamp,
             resolvedAtOf: { $0["lostAudioResolvedAt"] as? Int64 },
             onLookupMiss: { start in
@@ -1530,7 +1646,7 @@ final class OmiBleManager: NSObject {
                 reason: obj["reason"] as? String ?? "unknown",
                 reasonCode: Int64(obj["reasonCode"] as? Int ?? -1),
                 isManual: obj["isManual"] as? Bool ?? false,
-                eventType: obj["eventType"] as? String ?? "disconnect",
+                eventType: OmiBleReconnectDiagnostics.eventType(obj),
                 lastRssi: obj["lastRssi"] as? Int64 ?? 0,
                 connectionDurationMs: obj["connectionDurationMs"] as? Int64 ?? 0,
                 appState: obj["appState"] as? String ?? "",
@@ -1637,6 +1753,7 @@ final class OmiBleManager: NSObject {
     // MARK: - Audio Batch Helpers
 
     private func cleanupPeripheral(_ peripheralUuid: String) {
+        headlessRetiringLinks.remove(peripheralUuid)
         timedOutNotifications = timedOutNotifications.filter { !$0.hasPrefix(peripheralUuid.lowercased() + ":") }
         freshConnections.remove(peripheralUuid)
         for key in notificationRequests.keys.filter({ $0.hasPrefix(peripheralUuid.lowercased() + ":") }) {
@@ -1673,6 +1790,42 @@ final class OmiBleManager: NSObject {
 
 extension OmiBleManager: CBCentralManagerDelegate {
 
+    private func cancelConnectionWithoutCapture(_ peripheral: CBPeripheral, uuid: String) {
+        if peripheral.state == .disconnected {
+            headlessRetiringLinks.remove(uuid)
+            return
+        }
+        headlessRetiringLinks.insert(uuid)
+        // willRestoreState can arrive before the first powered-on callback.
+        guard centralManager?.state == .poweredOn,
+              peripheral.state == .connected || peripheral.state == .connecting else { return }
+        logBle(uuid: uuid, event: "connect_cancelled", detail: "headless_audio_custody")
+        centralManager?.cancelPeripheralConnection(peripheral)
+    }
+
+    /// Keeps a headless relaunch running until Dart manages the pendant; see OmiHeadlessAdoptionHold.
+    private func holdUntilDartAdopts(_ uuid: String) {
+        guard adoptionHold.wait(uuid) else { return }
+        logBle(uuid: uuid, event: "headless_hold", detail: "started")
+        adoptionHoldTask = UIApplication.shared.beginBackgroundTask(withName: "omi.ble.adopt") { [weak self] in
+            self?.endAdoptionHold(adopted: nil)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + OmiHeadlessAdoptionHold.limit) { [weak self] in
+            self?.endAdoptionHold(adopted: nil)
+        }
+    }
+
+    private func endAdoptionHold(adopted uuid: String?) {
+        let ended = uuid.map { adoptionHold.adopted($0) ? [$0] : [] } ?? adoptionHold.expire()
+        guard !ended.isEmpty else { return }
+        for pendant in ended {
+            logBle(uuid: pendant, event: "headless_hold", detail: uuid == nil ? "expired" : "adopted")
+        }
+        let task = adoptionHoldTask
+        adoptionHoldTask = .invalid
+        if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+    }
+
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         let state = getBluetoothState()
         if state == "on" || state == "off" { appendLifecycleEvent("bluetooth_\(state)") }
@@ -1681,6 +1834,11 @@ extension OmiBleManager: CBCentralManagerDelegate {
         flutterApi?.onBluetoothStateChanged(state: state) { _ in }
 
         if central.state == .poweredOn {
+            for uuid in headlessRetiringLinks {
+                if let peripheral = peripherals[uuid] {
+                    cancelConnectionWithoutCapture(peripheral, uuid: uuid)
+                }
+            }
             for uuid in savedReconnect where shouldAutoReconnect(uuid: uuid, pairingLost: false) {
                 reconcileSavedReconnect(uuid, source: "adapter_on")
             }
@@ -1697,6 +1855,12 @@ extension OmiBleManager: CBCentralManagerDelegate {
             }
         }
 
+        if central.state == .poweredOn, !deferredConnects.isEmpty {
+            let deferred = deferredConnects
+            deferredConnects.removeAll()
+            for uuid in deferred where dartConnectionTargets.contains(uuid) { connectPeripheral(uuid: uuid) }
+        }
+
         // Execute queued scan if Bluetooth just became ready
         if central.state == .poweredOn, let pending = pendingScan {
             NSLog("[OmiBle] Executing queued scan (timeout=\(pending.timeout))")
@@ -1705,6 +1869,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        OmiBluetoothLaunchDiagnostics.record("restore_launch")
         appendLifecycleEvent("corebluetooth_restored")
         // CoreBluetooth can relaunch the process directly into the background;
         // applicationDidEnterBackground is not delivered for that lifecycle.
@@ -1729,6 +1894,13 @@ extension OmiBleManager: CBCentralManagerDelegate {
                     central.cancelPeripheralConnection(peripheral)
                     continue
                 }
+                // An inherited link can still be in its prior live mode. Even
+                // Limitless flash drain starts headlessly only on a fresh link.
+                guard canConnect(uuid), peripheral.state != .connected || dartConnectionTargets.contains(uuid) else {
+                    cancelConnectionWithoutCapture(peripheral, uuid: uuid)
+                    if !dartConnectionTargets.contains(uuid) { holdUntilDartAdopts(uuid) }
+                    continue
+                }
                 // State-restored peripherals have already connected in a prior
                 // process lifetime; count a later connection as a reconnect.
                 everConnected.insert(uuid)
@@ -1743,10 +1915,8 @@ extension OmiBleManager: CBCentralManagerDelegate {
                     } else {
                         discoverServices(for: peripheral, uuid: uuid)
                     }
-                } else if shouldAutoReconnect(uuid: uuid, pairingLost: false) {
-                    if central.state == .poweredOn { issueConnect(peripheral, uuid: uuid, source: "state_restoration") }
-                } else {
-                    logBle(uuid: uuid, event: "reconnect_suppressed", detail: "restored_user_or_pairing_block")
+                } else if central.state == .poweredOn {
+                    issueConnect(peripheral, uuid: uuid, source: "state_restoration")
                 }
             }
             flutterApi?.onStateRestored(peripheralUuids: uuids) { _ in }
@@ -1760,6 +1930,10 @@ extension OmiBleManager: CBCentralManagerDelegate {
         let uuid = peripheralUuidString(peripheral)
         peripheral.delegate = self
         peripherals[uuid] = peripheral
+        if var probe = presenceProbe, probe.ids.contains(uuid) {
+            probe.seen[uuid] = max(probe.seen[uuid] ?? Int.min, RSSI.intValue)
+            presenceProbe = probe
+        }
         for target in savedScanTargets.union(diagnosticScanTargets) {
             scanObservations[target, default: 0] += 1
             if scanObservations[target] == 1 || target == uuid {
@@ -1792,19 +1966,26 @@ extension OmiBleManager: CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         let uuid = peripheralUuidString(peripheral)
         guard peripherals[uuid] === peripheral else { return }
+        // An OS-owned pending connect can complete as restoration cancels it.
+        guard canConnect(uuid), !headlessRetiringLinks.contains(uuid) else {
+            cancelConnectionWithoutCapture(peripheral, uuid: uuid)
+            return
+        }
         logBle(uuid: uuid, event: "connect_completed", detail: "pending_since_ms=\(connectPendingSince.removeValue(forKey: uuid) ?? 0)")
         endSavedScan(uuid, reason: "connected")
         diagnosticScanStarted.remove(uuid)
+        ringReadDiagnostics.connected(uuid)
         NSLog("[OmiBle] didConnect: \(peripheral.name ?? "<nil>"), uuid=\(uuid)")
 
         // Track reconnections (not first connect)
-        if everConnected.contains(uuid) {
+        if hasEverConnected(uuid) {
             incrementReconnectionCount(uuid: uuid)
         }
         // Consume first-time failure markers too, without recording those
         // initial connections as reconnections.
         backfillTimeToReconnect(uuid: uuid)
         everConnected.insert(uuid)
+        healthStore.recordConnected(uuid)
         freshConnections.insert(uuid)
         readyNotified.remove(uuid)
         discoveryStartedAt.removeValue(forKey: uuid)
@@ -1884,10 +2065,10 @@ extension OmiBleManager: CBCentralManagerDelegate {
 
         // Retry previously-connected peripherals — otherwise a failed connect silently
         // drops the user. iOS queues this at the chipset level; it's free while waiting.
-        if !isManual, shouldAutoReconnect(uuid: uuid, pairingLost: pairingLost), everConnected.contains(uuid) {
+        if !isManual, shouldAutoReconnect(uuid: uuid, pairingLost: pairingLost), hasEverConnected(uuid) {
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) { [weak self] in
                 guard let self = self, self.shouldAutoReconnect(uuid: uuid, pairingLost: false),
-                      self.centralManager.state == .poweredOn else { return }
+                      self.centralManager?.state == .poweredOn else { return }
                 self.issueConnect(peripheral, uuid: uuid, source: "native_recovery")
             }
         }
@@ -1932,7 +2113,10 @@ extension OmiBleManager: CBCentralManagerDelegate {
 
         connectionStartTimes.removeValue(forKey: uuid)
 
-        flutterApi?.onPeripheralDisconnected(peripheralUuid: uuid, error: pairingLost ? "pairing_lost" : error?.localizedDescription) { _ in }
+        // Capture policy must not classify localized OS error prose. Manual
+        // cancellation wins even if CoreBluetooth also reports a timeout.
+        let captureDisconnectReason = pairingLost ? "pairing_lost" : (isManual ? "manual" : Self.bleReasonString(from: error))
+        flutterApi?.onPeripheralDisconnected(peripheralUuid: uuid, error: captureDisconnectReason) { _ in }
         if savedReconnect.contains(uuid) {
             reportSavedReconnect(uuid, result: pairingLost ? "failed:pairing_lost" : "failed:disconnected")
             if shouldAutoReconnect(uuid: uuid, pairingLost: pairingLost), central.state == .poweredOn {
@@ -1947,7 +2131,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
         if !isManual, shouldAutoReconnect(uuid: uuid, pairingLost: pairingLost) {
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) { [weak self] in
                 guard let self = self, self.shouldAutoReconnect(uuid: uuid, pairingLost: false),
-                      self.centralManager.state == .poweredOn else { return }
+                      self.centralManager?.state == .poweredOn else { return }
                 // iOS handles this at the BLE chipset level — zero CPU/radio cost while waiting
                 self.issueConnect(peripheral, uuid: uuid, source: "native_recovery")
             }
@@ -2066,10 +2250,11 @@ extension OmiBleManager: CBPeripheralDelegate {
 
         // Handle notification
         guard error == nil, peripheral.state == .connected,
-              captureReconnects[uuid]?.disconnected != false,
               let data = characteristic.value, !data.isEmpty else { return }
 
         guard peripherals[uuid] === peripheral else { return }
+        ringReadDiagnostics.received(uuid, characteristic: charUuid, data: data, now: OmiRingReadDiagnostics.now())
+        guard captureReconnects[uuid]?.disconnected != false else { return }
         let wasTransferring = captureStorageProgress.isActive(uuid, now: ProcessInfo.processInfo.systemUptime)
         captureStorageProgress.received(uuid, characteristic: charUuid, now: ProcessInfo.processInfo.systemUptime)
         if !wasTransferring && captureStorageProgress.isActive(uuid, now: ProcessInfo.processInfo.systemUptime) {
@@ -2114,8 +2299,14 @@ extension OmiBleManager: CBPeripheralDelegate {
             return
         }
 
+        guard let flutterApi else {
+            if characteristic.uuid == Self.audioCharUuid {
+                OmiBluetoothLaunchDiagnostics.recordAudioDropBeforeFlutter()
+            }
+            return
+        }
         let typedData = FlutterStandardTypedData(bytes: data)
-        flutterApi?.onCharacteristicValueUpdated(
+        flutterApi.onCharacteristicValueUpdated(
             peripheralUuid: uuid,
             serviceUuid: serviceUuid,
             characteristicUuid: charUuid,
@@ -2171,6 +2362,6 @@ extension OmiBleManager: CBPeripheralDelegate {
         NSLog("[OmiBle] GATT authentication failed for \(uuid); pairing recovery required")
         markPairingLost(uuid: uuid)
         flutterApi?.onPeripheralDisconnected(peripheralUuid: uuid, error: "pairing_lost") { _ in }
-        centralManager.cancelPeripheralConnection(peripheral)
+        centralManager?.cancelPeripheralConnection(peripheral)
     }
 }

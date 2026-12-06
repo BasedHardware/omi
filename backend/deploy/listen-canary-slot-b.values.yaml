@@ -1,0 +1,13 @@
+# Dark resources for the separate Listen Helm release. Use with the production
+# values and a pinned image. The rollout controller owns any future scale-up.
+replicaCount: 0
+serviceAccount:
+  create: false
+  name: prod-omi-backend-listen
+podLabels:
+  listen_rollout_slot: b
+service:
+  annotations:
+    cloud.google.com/neg: '{"exposed_ports": {"8080":{"name": "prod-backend-listen-slot-b-neg"}}}'
+autoscaling:
+  enabled: false
