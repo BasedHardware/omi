@@ -33,6 +33,7 @@ from utils.http_client import UnsafeWebhookURLError, get_webhook_circuit_breaker
 from utils.executors import db_executor, run_blocking
 from utils.model_text import UNTRUSTED_LEGEND, truncation_note, untrusted_block
 from utils.notifications import send_notification
+from utils.plugin_transport import plugin_transport
 import logging
 
 logger = logging.getLogger(__name__)
@@ -346,12 +347,20 @@ async def _call_tool_endpoint(
         'Content-Type': 'application/json',
     }
 
-    # Add authentication if required
-    if app_tool.auth_required:
-        # Get user's API key or auth token for this app
-        # For now, we'll pass the uid and let the app handle auth
-        # In the future, you might want to store app-specific tokens
-        pass
+    # A registered plugin receives a call signed for this account, path, method and body
+    # (backend/docs/plugin-transport.md). Unregistered apps keep their existing contract.
+    try:
+        transport = plugin_transport(app_id)
+        if transport is not None:
+            headers.update(transport.delivery_headers(uid, app_tool.endpoint, payload, app_tool.method))
+    except ValueError:
+        logger.warning(
+            'Chat tool %s for app %s does not match its plugin transport registration', app_tool.name, app_id
+        )
+        return (
+            f"The {app_tool.name} tool is temporarily unavailable due to a "
+            f"configuration issue on the app's side. Please try again later "
+        )
 
     if await run_blocking(db_executor, is_app_webhook_disabled, app_id):
         return f"The {app_tool.name} tool is temporarily disabled due to sustained failures. The app developer has been notified."

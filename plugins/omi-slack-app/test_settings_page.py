@@ -55,7 +55,7 @@ def _make_module(name, **attributes):
 # Construct doubles for external imports
 stubs = {
     "dotenv": _make_module("dotenv", load_dotenv=lambda: None),
-    "fastapi": _make_module("fastapi", FastAPI=Framework, Request=Framework, Query=lambda default=None, **k: default, HTTPException=Exception),
+    "fastapi": _make_module("fastapi", FastAPI=Framework, Request=Framework, Query=lambda default=None, **k: default, Depends=lambda *a, **k: None, HTTPException=Exception),
     "fastapi.responses": _make_module("fastapi.responses", HTMLResponse=Response, RedirectResponse=Response, JSONResponse=Response),
     "simple_storage": _make_module("simple_storage", SimpleUserStorage=Mock(), SimpleSessionStorage=Mock()),
     "slack_client": _make_module("slack_client", SlackClient=Mock),

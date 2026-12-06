@@ -107,7 +107,8 @@ When creating/updating the Omi app, use these URLs:
 |----------|-------------|----------|
 | `TWITTER_CLIENT_ID` | Twitter OAuth2 Client ID | Yes |
 | `TWITTER_CLIENT_SECRET` | Twitter OAuth2 Client Secret | Yes |
-| `TWITTER_TOOLS_SECRET` | HMAC secret for the disconnect link. Unset, disconnect fails closed | Yes |
+| `OMI_PLUGIN_APP_ID` | This app's Omi app ID, as registered in the backend's `OMI_PLUGIN_TRANSPORT_JSON` | Yes |
+| `OMI_PLUGIN_SIGNING_KEY` | The 32+ byte key registered for this app in `OMI_PLUGIN_TRANSPORT_JSON`. Unset, chat tools and settings fail closed (`omi_plugin_auth.py`) | Yes |
 | `TWITTER_REDIRECT_URI` | OAuth callback URL | Yes |
 | `PORT` | Server port (default: 8080) | No |
 | `REDIS_URL` | Redis connection URL | No (uses file storage if not set) |

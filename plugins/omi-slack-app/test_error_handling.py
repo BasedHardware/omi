@@ -67,6 +67,7 @@ class SlackErrorHandlingTests(unittest.TestCase):
         framework.Request = object
         framework.HTTPException = HTTPException
         framework.Query = lambda *a, **k: None
+        framework.Depends = lambda *a, **k: None
 
         responses = types.ModuleType("fastapi.responses")
         responses.HTMLResponse = HTMLResponse
