@@ -69,7 +69,17 @@ def _python_sync(state):
 def _seed_pending_sync_owner(state):
     # Model the stored creation-time decision. Workerd owns the transition
     # from this pending fence to folded custody and the durable SQL job.
-    state.conversation.update({ENGINE_FIELD: 'pending', EPOCH_FIELD: 1})
+    state.conversation.update(
+        {
+            ENGINE_FIELD: 'pending',
+            EPOCH_FIELD: 1,
+            'go_finalization_pin_authority': {
+                'generation': 0,
+                'protection': state.case['document'].get('data_protection_level', 'enhanced'),
+                'expires_at': datetime.now(timezone.utc) + timedelta(minutes=5),
+            },
+        }
+    )
 
 
 class UnexpectedGoOutcome(RuntimeError):

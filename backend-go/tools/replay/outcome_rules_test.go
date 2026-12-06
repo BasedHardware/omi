@@ -34,7 +34,7 @@ func TestServingOutcomeGate(t *testing.T) {
 	}
 	for _, path := range []string{
 		"/before_erasure/conversation/home_display", "/conversation/structured/overview", "/conversation/status",
-		"/go/conversation/finalization_job_id", "/provider_outcome", "/go/webhooks", "/go/post_erasure/writes",
+		"/go/conversation/finalization_job_id", "/provider_outcome", "/go/webhooks/integration", "/go/post_erasure/writes",
 	} {
 		if !blocking[path] {
 			t.Errorf("outcome gate did not block %s", path)

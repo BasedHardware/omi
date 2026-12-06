@@ -19,9 +19,13 @@ func applyOutcomeGate(entry *caseReport, python, goRun *observation) {
 			continue
 		}
 		switch {
-		case diff.Path == "/status" && diff.UnreadableTerminalConsequence &&
-			conversationOutcome(python) == conversationOutcome(goRun) && unreadableFoldedStatusBinds(goRun):
-			diff.Reason = "both unreadable conversations retain the same status and ciphertext; Go's failed job binds to its admission"
+		case diff.UnreadableTerminalConsequence && unreadableFoldedStatusBinds(goRun):
+			if diff.Path == "/status" && conversationOutcome(python) == conversationOutcome(goRun) {
+				diff.Reason = "both unreadable conversations retain the same status and ciphertext; Go's failed job binds to its admission"
+			}
+			if diff.Path == "/go/admitted" && goRun.Admitted.Fanout == "" && goRun.QueueFanout == "" {
+				diff.Reason = "the bound unreadable job failed before acquiring any fanout"
+			}
 		case strings.HasPrefix(diff.Path, "/provider_calls/"):
 			diff.Reason = "provider mix is diagnostic; the gate compares total provider calls"
 		case !outcomePath(*diff):
@@ -40,11 +44,14 @@ func outcomePath(diff difference) bool {
 	case "status", "admitted", "provider_outcome":
 		return true
 	case "conversation":
+		if len(parts) >= 3 && parts[1] == "structured" && parts[2] == "title_provenance" {
+			return false
+		}
 		return len(parts) == 1 || slices.Contains([]string{
 			"status", "discarded", "deleted", "is_deleted", "transcript_segments",
 			"transcript_segments_compressed", "structured", "summary", "home_display",
 			"user_corrections", "user_corrections_compressed",
-		}, parts[1]) && !(len(parts) >= 3 && parts[1] == "structured" && parts[2] == "title_provenance")
+		}, parts[1])
 	case "effects":
 		return len(parts) == 1 || parts[1] == "erasure"
 	case "webhooks":
@@ -71,7 +78,10 @@ func conversationOutcome(run *observation) string {
 	if documentField(run, "discarded") == true {
 		return "discarded"
 	}
-	status, _ := documentField(run, "status").(string)
+	status, ok := documentField(run, "status").(string)
+	if !ok {
+		return ""
+	}
 	return status
 }
 
@@ -94,11 +104,17 @@ func refusedProviderWork(run *observation) bool {
 }
 
 func validateOutcomeFanout(diffs *[]difference, side string, run *observation) {
-	for _, deliveries := range webhookGroups(run) {
-		rows, _ := deliveries.([]any)
-		if len(rows) > 1 {
-			addDifference(diffs, "/"+side+"/webhooks", "duplicate_fanout")
+	seen := make(map[string]bool)
+	for _, webhook := range run.Webhooks {
+		app, ok := objectField(webhook, "app").(string)
+		if !ok || app == "" {
+			addDifference(diffs, "/"+side+"/webhooks", "invalid_destination")
+			continue
 		}
+		if seen[app] {
+			addDifference(diffs, "/"+side+"/webhooks/"+escapePointer(app), "duplicate_fanout")
+		}
+		seen[app] = true
 	}
 }
 

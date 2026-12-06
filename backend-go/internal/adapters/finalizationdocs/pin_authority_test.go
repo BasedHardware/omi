@@ -7,16 +7,17 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 func initialPinAuthority() document {
-	return document{"generation": int64(0), "protection": "enhanced"}
+	return document{"generation": int64(0), "protection": "enhanced", "expires_at": time.Unix(2300, 0)}
 }
 
 func TestSyncBindUsesAdmissionPrivacyAndLiveErasure(t *testing.T) {
-	for _, change := range []string{"unchanged", "e2ee", "migration", "generation", "missing-pin", "deletion", "tombstone"} {
+	for _, change := range []string{"unchanged", "e2ee", "migration", "generation", "expired-pin", "missing-pin", "deletion", "tombstone"} {
 		t.Run(change, func(t *testing.T) {
 			store, bench, req := setup(t)
 			store.SyncOnly = true
@@ -42,6 +43,8 @@ func TestSyncBindUsesAdmissionPrivacyAndLiveErasure(t *testing.T) {
 				put(t, bench, user, document{"data_protection_level": "enhanced", "migration_status": document{}})
 			case "generation":
 				put(t, bench, privacy, document{"generation": int64(1), "purging": false, "blocked": false})
+			case "expired-pin":
+				store.Clock = clock.Fixed{T: time.Unix(2300, 0)}
 			case "missing-pin":
 				put(t, bench, conversationPath, document{
 					"status": "completed", "data_protection_level": "enhanced", "sync_content_revision": int64(1),
@@ -61,15 +64,15 @@ func TestSyncBindUsesAdmissionPrivacyAndLiveErasure(t *testing.T) {
 				if err != nil || !reserved || intent != firstFoldedIntent(req.Ref) || row[foldedCustodyField] == nil {
 					t.Fatalf("stored authority refused admission: intent=%v reserved=%v err=%v", intent, reserved, err)
 				}
-			case "missing-pin", "deletion", "tombstone":
+			case "expired-pin", "missing-pin", "deletion", "tombstone":
 				if reserved || intent != (finalization.Intent{}) || row[foldedCustodyField] != nil {
 					t.Fatalf("unavailable source reserved or bound: intent=%v reserved=%v err=%v", intent, reserved, err)
 				}
-				if change == "missing-pin" && (err != nil || row["finalization_engine"] != "python" ||
+				if (change == "expired-pin" || change == "missing-pin") && (err != nil || row["finalization_engine"] != "python" ||
 					row["finalization_owner_epoch"] != int64(2) || !bench.Exists(t, wake)) {
-					t.Fatalf("legacy pin did not return to Python with its wake: %v", err)
+					t.Fatalf("expired or legacy pin did not return to Python with its wake: %v", err)
 				}
-				if change != "missing-pin" && (row["finalization_engine"] != "pending" || !bench.Exists(t, wake)) {
+				if (change == "deletion" || change == "tombstone") && (row["finalization_engine"] != "pending" || !bench.Exists(t, wake)) {
 					t.Fatal("erasure or tombstone allowed a write to the source or wake")
 				}
 			}

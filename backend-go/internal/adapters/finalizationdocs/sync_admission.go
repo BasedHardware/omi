@@ -93,7 +93,7 @@ func (s Store) checkPendingBind(tx *docstore.Tx, req finalization.AdmissionReque
 	if req.ExpectedSourceRevision > 0 && req.ExpectedSourceRevision != intent.SourceRevision {
 		return nil, finalization.ErrSourceChanged
 	}
-	if !hasSyncPinAuthority(row) {
+	if !hasSyncPinAuthority(row, s.Clock.Now()) {
 		return nil, releaseSyncPin(tx, intent, path)
 	}
 	return s.prepareSyncBind(tx, intent, path, row, version, req)

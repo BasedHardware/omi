@@ -52,7 +52,8 @@ response, re-delivers the same wake to verify the obligation is parked, and
 repeats the POST to verify the same Workerd binding. After terminal success, the regular
 sweep rotates the wake token and the new delivery acknowledges the same
 obligation. The missing-row and unreadable-ciphertext cases inject their
-faults after admission. The two erase cases capture the settled, pre-wipe
+faults after admission. Case 040 verifies the same readable business row in
+both lanes before applying the archived unreadable-ciphertext fault. The two erase cases capture the settled, pre-wipe
 state before the Go queue erase endpoint and the approved Firestore purge
 tail. The queued callback checks the live stored BYOK heartbeat without
 request keys. Active BYOK refuses Go and acknowledges on the Python path
@@ -73,7 +74,12 @@ admission or refusal.
   It captures keys and ordered entries immediately after assignment, outside the
   Firestore meter, and reports differing keys for each case.
 - `gateway-r7.json` records per-case operations, request statuses, upstream
-  calls, entrypoints and deltas. Serving totals add the frozen Python
+  calls, entrypoints and deltas. The Firestore gate compares the aggregate
+  reads, writes and deletes per unit across completed and discarded normal
+  paths. Refusals, fault cases and erasure exercise their own gates. Provider
+  calls match on completed cases, stay at or below Python on other paths,
+  and stay at zero on refusals and after the erasure marker. The erasure
+  witness also checks Workerd and gateway writes after the marker. Serving totals add the frozen Python
   assignment control to its separately measured frozen lifecycle and
   gateway. Go totals include assignment, outbox, settlement and gateway
   from one continuous case. The Go test build overlay adds Firestore RPC
@@ -100,8 +106,11 @@ report. Fixture runs have `qualifying: false`.
 The frozen harness calls its local serving gateway the “real gateway”
 (`ordinary_sync_diag.py` at `b6f42614`). Its `gateway_bridge.py` substitutes
 an upstream at `127.0.0.1` and uses fixture credentials. The SCA-6042
-qualification gate additionally requires approved pinned gateway evidence
-and closure of every stock comparator row. The issue and harness specify
+qualification gate requires one 42-case run with approved pinned real-gateway
+evidence, a passing `make check` with the race detector, and no unexplained
+outcome differences. The serving comparator gates on transcript, structured
+summary, Home display, corrections, terminal status, custody, provider calls,
+and fanout. Internal metadata remains visible in the comparison report. The issue and harness specify
 no external non-production gateway URL or credential contract. Obtain
 Platform approval for that evidence before assigning R7 credit.
 
