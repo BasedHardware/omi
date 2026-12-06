@@ -149,21 +149,7 @@ func (a Reference) send(ctx context.Context, g queue.Guarded, claim finalization
 	if fault == nil {
 		return nil
 	}
-	// Uncertain submissions keep their original reservation and must never be
-	// started again based on a transport timeout or an expired queue lease.
-	if fault.Status == http.StatusConflict && fault.Code == "operation_unsettled" {
-		return queue.Classify(errors.New("sync finalization: unsettled reference operation"), queue.Yield(finalization.CauseStore, time.Minute))
-	}
-	if fault.Status == http.StatusConflict && fault.Code == "unsupported_row" {
-		return queue.Classify(finalization.ErrInvalid, queue.Yield(finalization.CauseStore, time.Minute))
-	}
-	if fault.Status == http.StatusConflict && fault.Code == "source_changed" {
-		return queue.Classify(finalization.ErrSourceChanged, queue.Retry(finalization.CauseChanged, 0))
-	}
-	if fault.Status == http.StatusConflict && fault.Code == "ownership_changed" {
-		return finalization.ErrStale
-	}
-	return errors.New("sync finalization: reference call failed")
+	return referenceConflict(fault)
 }
 
 // OrdinaryCustody refuses batch operations. The serving worker admits only
@@ -185,7 +171,29 @@ func (OrdinaryCustody) DeleteEmpty(context.Context, queue.Guarded, finalization.
 	return errUnexpectedBatch
 }
 
+// errUnexpectedBatch fences a row this worker cannot serve. Yielding refunds
+// the attempt and leaves the conversation processing forever.
 var errUnexpectedBatch = queue.Classify(
 	errors.New("sync finalization: batch custody belongs to the batch producer"),
-	queue.Yield(finalization.CauseArchiveOpen, time.Minute),
+	queue.Fence(finalization.CauseInvalid),
 )
+
+// referenceConflict classifies one sync-reference HTTP fault.
+// operation_unsettled still yields: the reservation may be in flight, and a
+// 30-minute cap needs a durable clock that this adapter does not own.
+// unsupported_row will never become servable here, so it fences.
+func referenceConflict(fault *httpx.Fault) error {
+	if fault.Status == http.StatusConflict && fault.Code == "operation_unsettled" {
+		return queue.Classify(errors.New("sync finalization: unsettled reference operation"), queue.Yield(finalization.CauseStore, time.Minute))
+	}
+	if fault.Status == http.StatusConflict && fault.Code == "unsupported_row" {
+		return queue.Classify(finalization.ErrInvalid, queue.Fence(finalization.CauseInvalid))
+	}
+	if fault.Status == http.StatusConflict && fault.Code == "source_changed" {
+		return queue.Classify(finalization.ErrSourceChanged, queue.Retry(finalization.CauseChanged, 0))
+	}
+	if fault.Status == http.StatusConflict && fault.Code == "ownership_changed" {
+		return finalization.ErrStale
+	}
+	return errors.New("sync finalization: reference call failed")
+}
