@@ -12575,5 +12575,8 @@
     "connectAgentExampleNotifications": "सूचनांची उदाहरणे",
     "connectAgentPricingExample": "कॉलवर ॲलेक्सने किमतींबद्दल विचारलं होतं. त्याला याबद्दल संदेश पाठवू का?",
     "connectAgentGiftExample": "तुम्ही सॅमसाठी Steam Deck चा उल्लेख केला होता. मॉडेल्सची तुलना करू का?",
-    "connectAgentChoose": "एजंट निवडा"
+    "connectAgentChoose": "एजंट निवडा",
+    "updateOmi": "Omi अपडेट करा",
+    "updateVersionReady": "{version} आवृत्ती तयार आहे",
+    "updateReadyToast": "Omi {version} तयार आहे"
 }

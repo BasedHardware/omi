@@ -16918,4 +16918,17 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'Выбраць агента';
+
+  @override
+  String get updateOmi => 'Абнавіць Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Версія $version гатовая';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version гатовы';
+  }
 }

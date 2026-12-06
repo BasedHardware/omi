@@ -12575,5 +12575,8 @@
     "connectAgentExampleNotifications": "Mga halimbawang notification",
     "connectAgentPricingExample": "Nagtanong si Alex tungkol sa presyo noong magkausap kayo. Gusto mo bang padalhan ko siya ng follow-up?",
     "connectAgentGiftExample": "Nabanggit mo ang Steam Deck para kay Sam. Gusto mo bang ihambing ko ang mga modelo?",
-    "connectAgentChoose": "Pumili ng agent"
+    "connectAgentChoose": "Pumili ng agent",
+    "updateOmi": "I-update ang Omi",
+    "updateVersionReady": "Handa na ang bersyon {version}",
+    "updateReadyToast": "Handa na ang Omi {version}"
 }

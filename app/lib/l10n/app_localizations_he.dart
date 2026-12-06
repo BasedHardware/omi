@@ -16743,4 +16743,17 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'בחר סוכן';
+
+  @override
+  String get updateOmi => 'עדכון Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'גרסה $version מוכנה';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version מוכן';
+  }
 }

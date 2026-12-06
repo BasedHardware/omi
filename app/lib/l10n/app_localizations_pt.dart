@@ -16915,4 +16915,17 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'Escolha um agente';
+
+  @override
+  String get updateOmi => 'Atualizar Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'A versão $version está pronta';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version está pronto';
+  }
 }

@@ -16880,4 +16880,17 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'Valitse agentti';
+
+  @override
+  String get updateOmi => 'Päivitä Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Versio $version on valmis';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version on valmis';
+  }
 }

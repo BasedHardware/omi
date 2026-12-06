@@ -5069,5 +5069,8 @@
     "connectAgentExampleNotifications": "通知示例",
     "connectAgentPricingExample": "Alex 在通话中问到了价格。要我给他发条消息跟进吗？",
     "connectAgentGiftExample": "你提到想送 Sam 一台 Steam Deck。要我比较一下各款机型吗？",
-    "connectAgentChoose": "选择智能体"
+    "connectAgentChoose": "选择智能体",
+    "updateOmi": "更新 Omi",
+    "updateVersionReady": "版本 {version} 已就绪",
+    "updateReadyToast": "Omi {version} 已就绪"
 }

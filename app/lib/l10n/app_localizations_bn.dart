@@ -16867,4 +16867,17 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'একজন এজেন্ট বেছে নিন';
+
+  @override
+  String get updateOmi => 'Omi আপডেট করুন';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'ভার্সন $version প্রস্তুত';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version প্রস্তুত';
+  }
 }

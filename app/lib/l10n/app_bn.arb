@@ -12575,5 +12575,8 @@
     "connectAgentExampleNotifications": "বিজ্ঞপ্তির উদাহরণ",
     "connectAgentPricingExample": "কলে অ্যালেক্স দাম জানতে চেয়েছিলেন। আমি কি তাঁকে এ নিয়ে একটি বার্তা পাঠাব?",
     "connectAgentGiftExample": "আপনি স্যামের জন্য Steam Deck-এর কথা বলেছিলেন। আমি কি মডেলগুলোর তুলনা করব?",
-    "connectAgentChoose": "একজন এজেন্ট বেছে নিন"
+    "connectAgentChoose": "একজন এজেন্ট বেছে নিন",
+    "updateOmi": "Omi আপডেট করুন",
+    "updateVersionReady": "ভার্সন {version} প্রস্তুত",
+    "updateReadyToast": "Omi {version} প্রস্তুত"
 }

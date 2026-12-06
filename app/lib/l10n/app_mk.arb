@@ -12575,5 +12575,8 @@
     "connectAgentExampleNotifications": "Примери за известувања",
     "connectAgentPricingExample": "Алекс праша за цените за време на разговорот. Да му пишам за тоа?",
     "connectAgentGiftExample": "Споменавте Steam Deck за Сем. Да ги споредам моделите?",
-    "connectAgentChoose": "Изберете агент"
+    "connectAgentChoose": "Изберете агент",
+    "updateOmi": "Ажурирај го Omi",
+    "updateVersionReady": "Верзијата {version} е подготвена",
+    "updateReadyToast": "Omi {version} е подготвен"
 }

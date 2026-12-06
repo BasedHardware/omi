@@ -5069,5 +5069,8 @@
     "connectAgentExampleNotifications": "Exemples de notificacions",
     "connectAgentPricingExample": "L’Alex t’ha preguntat pels preus durant la trucada. Vols que li escrigui per fer-ne el seguiment?",
     "connectAgentGiftExample": "Has parlat d’una Steam Deck per a en Sam. Vols que en compari els models?",
-    "connectAgentChoose": "Tria un agent"
+    "connectAgentChoose": "Tria un agent",
+    "updateOmi": "Actualitza Omi",
+    "updateVersionReady": "La versió {version} està llesta",
+    "updateReadyToast": "Omi {version} està llest"
 }

@@ -5104,5 +5104,8 @@
     "connectAgentExampleNotifications": "Örnek bildirimler",
     "connectAgentPricingExample": "Alex görüşmenizde fiyatları sordu. Ona bu konuda bir mesaj göndermemi ister misin?",
     "connectAgentGiftExample": "Sam için bir Steam Deck’ten bahsetmiştin. Modelleri karşılaştırmamı ister misin?",
-    "connectAgentChoose": "Bir ajan seç"
+    "connectAgentChoose": "Bir ajan seç",
+    "updateOmi": "Omi'yi Güncelle",
+    "updateVersionReady": "{version} sürümü hazır",
+    "updateReadyToast": "Omi {version} hazır"
 }

@@ -12575,5 +12575,8 @@
     "connectAgentExampleNotifications": "Прыклады апавяшчэнняў",
     "connectAgentPricingExample": "Падчас размовы Алекс спытаў пра цэны. Напісаць яму наконт гэтага?",
     "connectAgentGiftExample": "Вы згадвалі Steam Deck для Сэма. Параўнаць мадэлі?",
-    "connectAgentChoose": "Выбраць агента"
+    "connectAgentChoose": "Выбраць агента",
+    "updateOmi": "Абнавіць Omi",
+    "updateVersionReady": "Версія {version} гатовая",
+    "updateReadyToast": "Omi {version} гатовы"
 }

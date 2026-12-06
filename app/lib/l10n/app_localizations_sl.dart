@@ -16903,4 +16903,17 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'Izberite agenta';
+
+  @override
+  String get updateOmi => 'Posodobi Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Različica $version je pripravljena';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version je pripravljen';
+  }
 }

@@ -5069,5 +5069,8 @@
     "connectAgentExampleNotifications": "Príklady upozornení",
     "connectAgentPricingExample": "Alex sa počas hovoru pýtal na ceny. Mám mu o tom napísať?",
     "connectAgentGiftExample": "Spomínali ste Steam Deck pre Sama. Mám porovnať modely?",
-    "connectAgentChoose": "Vybrať agenta"
+    "connectAgentChoose": "Vybrať agenta",
+    "updateOmi": "Aktualizovať Omi",
+    "updateVersionReady": "Verzia {version} je pripravená",
+    "updateReadyToast": "Omi {version} je pripravený"
 }

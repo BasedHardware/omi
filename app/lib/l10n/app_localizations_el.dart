@@ -16997,4 +16997,17 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'Επιλέξτε πράκτορα';
+
+  @override
+  String get updateOmi => 'Ενημέρωση Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Η έκδοση $version είναι έτοιμη';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Το Omi $version είναι έτοιμο';
+  }
 }

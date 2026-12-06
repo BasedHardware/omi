@@ -16623,4 +16623,17 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get connectAgentChoose => '에이전트 선택';
+
+  @override
+  String get updateOmi => 'Omi 업데이트';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version 버전이 준비되었습니다';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version 준비 완료';
+  }
 }

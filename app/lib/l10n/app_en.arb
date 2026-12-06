@@ -20958,5 +20958,27 @@
     "connectAgentChoose": "Choose an agent",
     "@connectAgentChoose": {
         "description": "Button opening the agent selection page in onboarding."
+    },
+    "updateOmi": "Update Omi",
+    "@updateOmi": {
+        "description": "Title of a row at the top of the Settings screen, shown only when a newer version of the Omi app is in the App Store or Play Store. Tapping it opens the store. Imperative verb + app name; keep 'Omi' untranslated."
+    },
+    "updateVersionReady": "Version {version} is ready",
+    "@updateVersionReady": {
+        "description": "Subtitle under the 'Update Omi' Settings row: a newer app version is available in the store. {version} is a version number like '1.0.605'.",
+        "placeholders": {
+            "version": {
+                "type": "String"
+            }
+        }
+    },
+    "updateReadyToast": "Omi {version} is ready",
+    "@updateReadyToast": {
+        "description": "Short toast at the bottom of the home screen, next to an 'Update' button, when the user has been on an old app version for a few days. {version} is a version number like '1.0.605'. Keep 'Omi' untranslated; keep it short.",
+        "placeholders": {
+            "version": {
+                "type": "String"
+            }
+        }
     }
 }

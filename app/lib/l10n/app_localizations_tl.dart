@@ -17017,4 +17017,17 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'Pumili ng agent';
+
+  @override
+  String get updateOmi => 'I-update ang Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Handa na ang bersyon $version';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Handa na ang Omi $version';
+  }
 }

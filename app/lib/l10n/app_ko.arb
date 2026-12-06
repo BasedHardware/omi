@@ -5069,5 +5069,8 @@
     "connectAgentExampleNotifications": "알림 예시",
     "connectAgentPricingExample": "통화 중에 알렉스가 가격을 물어봤어요. 관련 내용을 메시지로 보내 드릴까요?",
     "connectAgentGiftExample": "샘에게 줄 Steam Deck을 말씀하셨죠. 모델별로 비교해 드릴까요?",
-    "connectAgentChoose": "에이전트 선택"
+    "connectAgentChoose": "에이전트 선택",
+    "updateOmi": "Omi 업데이트",
+    "updateVersionReady": "{version} 버전이 준비되었습니다",
+    "updateReadyToast": "Omi {version} 준비 완료"
 }

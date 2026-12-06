@@ -16891,4 +16891,17 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'ایک ایجنٹ منتخب کریں';
+
+  @override
+  String get updateOmi => 'Omi اپڈیٹ کریں';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'ورژن $version تیار ہے';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version تیار ہے';
+  }
 }

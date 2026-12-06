@@ -16964,4 +16964,17 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'Tria un agent';
+
+  @override
+  String get updateOmi => 'Actualitza Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'La versió $version està llesta';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version està llest';
+  }
 }

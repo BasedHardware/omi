@@ -5069,5 +5069,8 @@
     "connectAgentExampleNotifications": "Exemple de notificări",
     "connectAgentPricingExample": "Alex a întrebat despre prețuri în timpul apelului. Vrei să-i trimit un mesaj pe tema asta?",
     "connectAgentGiftExample": "Ai menționat un Steam Deck pentru Sam. Vrei să compar modelele?",
-    "connectAgentChoose": "Alege un agent"
+    "connectAgentChoose": "Alege un agent",
+    "updateOmi": "Actualizați Omi",
+    "updateVersionReady": "Versiunea {version} este gata",
+    "updateReadyToast": "Omi {version} este gata"
 }

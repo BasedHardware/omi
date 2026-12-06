@@ -5069,5 +5069,8 @@
     "connectAgentExampleNotifications": "Exempel på notiser",
     "connectAgentPricingExample": "Alex frågade om priser under ditt samtal. Ska jag följa upp med ett meddelande?",
     "connectAgentGiftExample": "Du nämnde en Steam Deck till Sam. Ska jag jämföra modellerna?",
-    "connectAgentChoose": "Välj en agent"
+    "connectAgentChoose": "Välj en agent",
+    "updateOmi": "Uppdatera Omi",
+    "updateVersionReady": "Version {version} är klar",
+    "updateReadyToast": "Omi {version} är klar"
 }

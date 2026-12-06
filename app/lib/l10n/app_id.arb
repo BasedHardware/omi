@@ -5104,5 +5104,8 @@
     "connectAgentExampleNotifications": "Contoh notifikasi",
     "connectAgentPricingExample": "Alex menanyakan harga saat Anda menelepon. Mau saya kirimi dia pesan tindak lanjut?",
     "connectAgentGiftExample": "Anda sempat menyebut Steam Deck untuk Sam. Mau saya bandingkan modelnya?",
-    "connectAgentChoose": "Pilih agen"
+    "connectAgentChoose": "Pilih agen",
+    "updateOmi": "Perbarui Omi",
+    "updateVersionReady": "Versi {version} siap",
+    "updateReadyToast": "Omi {version} siap"
 }

@@ -12575,5 +12575,8 @@
     "connectAgentExampleNotifications": "اطلاعات کی مثالیں",
     "connectAgentPricingExample": "ایلکس نے کال پر قیمتوں کے بارے میں پوچھا تھا۔ کیا میں اس بارے میں انہیں پیغام بھیج دوں؟",
     "connectAgentGiftExample": "آپ نے سیم کے لیے Steam Deck کا ذکر کیا تھا۔ کیا میں ماڈلز کا موازنہ کروں؟",
-    "connectAgentChoose": "ایک ایجنٹ منتخب کریں"
+    "connectAgentChoose": "ایک ایجنٹ منتخب کریں",
+    "updateOmi": "Omi اپڈیٹ کریں",
+    "updateVersionReady": "ورژن {version} تیار ہے",
+    "updateReadyToast": "Omi {version} تیار ہے"
 }

@@ -12575,5 +12575,8 @@
     "connectAgentExampleNotifications": "نمونه اعلان‌ها",
     "connectAgentPricingExample": "الکس در تماس دربارهٔ قیمت‌ها پرسید. برای پیگیری به او پیام بدهم؟",
     "connectAgentGiftExample": "برای سم از Steam Deck صحبت کردید. مدل‌ها را مقایسه کنم؟",
-    "connectAgentChoose": "یک عامل انتخاب کنید"
+    "connectAgentChoose": "یک عامل انتخاب کنید",
+    "updateOmi": "بروزرسانی Omi",
+    "updateVersionReady": "نسخه {version} آماده است",
+    "updateReadyToast": "Omi {version} آماده است"
 }

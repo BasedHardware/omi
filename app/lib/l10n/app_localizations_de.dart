@@ -17008,4 +17008,17 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'Agenten auswählen';
+
+  @override
+  String get updateOmi => 'Omi aktualisieren';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Version $version ist bereit';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version ist bereit';
+  }
 }

@@ -16954,4 +16954,17 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'Alege un agent';
+
+  @override
+  String get updateOmi => 'Actualizați Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Versiunea $version este gata';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version este gata';
+  }
 }

@@ -16586,4 +16586,17 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get connectAgentChoose => '选择智能体';
+
+  @override
+  String get updateOmi => '更新 Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return '版本 $version 已就绪';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version 已就绪';
+  }
 }

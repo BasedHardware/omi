@@ -5069,5 +5069,8 @@
     "connectAgentExampleNotifications": "通知の例",
     "connectAgentPricingExample": "通話でアレックスが料金について尋ねていました。フォローアップのメッセージを送りましょうか？",
     "connectAgentGiftExample": "サムにSteam Deckを贈る話をしていましたね。モデルを比較しましょうか？",
-    "connectAgentChoose": "エージェントを選ぶ"
+    "connectAgentChoose": "エージェントを選ぶ",
+    "updateOmi": "Omiを更新",
+    "updateVersionReady": "バージョン{version}の準備ができました",
+    "updateReadyToast": "Omi {version}の準備ができました"
 }

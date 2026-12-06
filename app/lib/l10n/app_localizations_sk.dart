@@ -16875,4 +16875,17 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'Vybrať agenta';
+
+  @override
+  String get updateOmi => 'Aktualizovať Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Verzia $version je pripravená';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version je pripravený';
+  }
 }

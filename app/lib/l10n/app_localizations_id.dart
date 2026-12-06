@@ -16896,4 +16896,17 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'Pilih agen';
+
+  @override
+  String get updateOmi => 'Perbarui Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Versi $version siap';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version siap';
+  }
 }

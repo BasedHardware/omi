@@ -12575,5 +12575,8 @@
     "connectAgentExampleNotifications": "התראות לדוגמה",
     "connectAgentPricingExample": "אלכס שאל על המחירים בשיחה שלך. לשלוח לו הודעת המשך?",
     "connectAgentGiftExample": "הזכרת Steam Deck בשביל סם. להשוות בין הדגמים?",
-    "connectAgentChoose": "בחר סוכן"
+    "connectAgentChoose": "בחר סוכן",
+    "updateOmi": "עדכון Omi",
+    "updateVersionReady": "גרסה {version} מוכנה",
+    "updateReadyToast": "Omi {version} מוכן"
 }

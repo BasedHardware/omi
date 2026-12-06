@@ -5069,5 +5069,8 @@
     "connectAgentExampleNotifications": "Pranešimų pavyzdžiai",
     "connectAgentPricingExample": "Per pokalbį Aleksas klausė apie kainas. Ar parašyti jam apie tai?",
     "connectAgentGiftExample": "Minėjote Steam Deck dovaną Semui. Ar palyginti modelius?",
-    "connectAgentChoose": "Pasirinkti agentą"
+    "connectAgentChoose": "Pasirinkti agentą",
+    "updateOmi": "Atnaujinti Omi",
+    "updateVersionReady": "{version} versija paruošta",
+    "updateReadyToast": "Omi {version} paruošta"
 }

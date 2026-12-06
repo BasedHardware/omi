@@ -5104,5 +5104,8 @@
     "connectAgentExampleNotifications": "Przykładowe powiadomienia",
     "connectAgentPricingExample": "Alex pytał o ceny podczas rozmowy. Napisać do niego w tej sprawie?",
     "connectAgentGiftExample": "W rozmowie padł pomysł na Steam Deck dla Sama. Porównać modele?",
-    "connectAgentChoose": "Wybierz agenta"
+    "connectAgentChoose": "Wybierz agenta",
+    "updateOmi": "Aktualizuj Omi",
+    "updateVersionReady": "Wersja {version} jest gotowa",
+    "updateReadyToast": "Omi {version} jest gotowa"
 }

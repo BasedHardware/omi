@@ -16913,4 +16913,17 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'Izvēlēties aģentu';
+
+  @override
+  String get updateOmi => 'Atjaunināt Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version versija ir gatava';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version ir gatavs';
+  }
 }

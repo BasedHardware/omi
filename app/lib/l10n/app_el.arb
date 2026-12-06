@@ -5069,5 +5069,8 @@
     "connectAgentExampleNotifications": "Παραδείγματα ειδοποιήσεων",
     "connectAgentPricingExample": "Ο Άλεξ ρώτησε για τις τιμές στην κλήση σας. Να του στείλω μήνυμα σχετικά με αυτό;",
     "connectAgentGiftExample": "Αναφέρατε ένα Steam Deck για τον Σαμ. Να συγκρίνω τα μοντέλα;",
-    "connectAgentChoose": "Επιλέξτε πράκτορα"
+    "connectAgentChoose": "Επιλέξτε πράκτορα",
+    "updateOmi": "Ενημέρωση Omi",
+    "updateVersionReady": "Η έκδοση {version} είναι έτοιμη",
+    "updateReadyToast": "Το Omi {version} είναι έτοιμο"
 }

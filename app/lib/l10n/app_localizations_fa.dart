@@ -16873,4 +16873,17 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'یک عامل انتخاب کنید';
+
+  @override
+  String get updateOmi => 'بروزرسانی Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'نسخه $version آماده است';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version آماده است';
+  }
 }

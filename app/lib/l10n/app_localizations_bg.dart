@@ -16934,4 +16934,17 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'Изберете агент';
+
+  @override
+  String get updateOmi => 'Актуализирай Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Версия $version е готова';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version е готов';
+  }
 }

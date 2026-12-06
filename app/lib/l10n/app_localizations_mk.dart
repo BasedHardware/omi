@@ -16947,4 +16947,17 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'Изберете агент';
+
+  @override
+  String get updateOmi => 'Ажурирај го Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Верзијата $version е подготвена';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version е подготвен';
+  }
 }

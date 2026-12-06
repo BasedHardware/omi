@@ -16932,4 +16932,17 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'Выбрать агента';
+
+  @override
+  String get updateOmi => 'Обновить Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Версия $version готова';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version готов';
+  }
 }

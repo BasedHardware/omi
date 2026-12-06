@@ -16891,4 +16891,17 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'Bir ajan seç';
+
+  @override
+  String get updateOmi => 'Omi\'yi Güncelle';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version sürümü hazır';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version hazır';
+  }
 }

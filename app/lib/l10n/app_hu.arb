@@ -5165,5 +5165,8 @@
     "connectAgentExampleNotifications": "Példák értesítésekre",
     "connectAgentPricingExample": "Alex az árakról kérdezett a hívásotok során. Írjak neki erről?",
     "connectAgentGiftExample": "Említetted, hogy Samnek Steam Decket vennél. Összehasonlítsam a modelleket?",
-    "connectAgentChoose": "Válassz ügynököt"
+    "connectAgentChoose": "Válassz ügynököt",
+    "updateOmi": "Omi frissítése",
+    "updateVersionReady": "{version} verzió készen áll",
+    "updateReadyToast": "Omi {version} készen áll"
 }

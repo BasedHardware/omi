@@ -16881,4 +16881,17 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'एजंट निवडा';
+
+  @override
+  String get updateOmi => 'Omi अपडेट करा';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version आवृत्ती तयार आहे';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version तयार आहे';
+  }
 }

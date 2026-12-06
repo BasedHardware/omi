@@ -17009,4 +17009,17 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get connectAgentChoose => 'ஓர் ஏஜென்ட்டைத் தேர்ந்தெடுக்கவும்';
+
+  @override
+  String get updateOmi => 'Omiயை புதுப்பிக்க';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version பதிப்பு தயாராக உள்ளது';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version தயாராக உள்ளது';
+  }
 }

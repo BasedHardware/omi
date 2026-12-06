@@ -5069,5 +5069,8 @@
     "connectAgentExampleNotifications": "सूचनाओं के उदाहरण",
     "connectAgentPricingExample": "कॉल पर एलेक्स ने कीमतों के बारे में पूछा था। क्या मैं उन्हें इस बारे में एक संदेश भेजूँ?",
     "connectAgentGiftExample": "आपने सैम के लिए Steam Deck का ज़िक्र किया था। क्या मैं अलग-अलग मॉडल की तुलना करूँ?",
-    "connectAgentChoose": "एक एजेंट चुनें"
+    "connectAgentChoose": "एक एजेंट चुनें",
+    "updateOmi": "Omi अपडेट करें",
+    "updateVersionReady": "वर्शन {version} तैयार है",
+    "updateReadyToast": "Omi {version} तैयार है"
 }
