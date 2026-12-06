@@ -1661,7 +1661,8 @@ async def _end_unpaid_cancel_grace(event: dict) -> dict:
     Acts only when the invoice is the latest invoice of a canceled subscription
     and that subscription is the user's stored paid subscription, so a voided
     invoice that a live subscription superseded (e.g. the monthly switch voiding
-    the old yearly invoice) never changes entitlement.
+    the old yearly invoice) never changes entitlement. The transaction checks
+    both the stored entitlement and deletion authority again before writing.
     """
     invoice = event['data']['object']
     invoice_id = invoice.get('id')
@@ -1696,21 +1697,29 @@ async def _end_unpaid_cancel_grace(event: dict) -> dict:
     if (
         current is None
         or current.stripe_subscription_id != subscription_id
+        or current.provider is not None
         or current.status != SubscriptionStatus.active
         or not is_paid_plan(current.plan)
     ):
         return {"status": "success"}
     basic = project_subscription(subscription_obj, None, get_basic_plan_limits())
     try:
-        await run_blocking(db_executor, users_db.update_user_subscription, uid, basic.model_dump())
+        outcome = await run_blocking(
+            db_executor, users_db.update_user_subscription, uid, basic.model_dump(), expected_stripe_grace=current
+        )
     except FirestoreNotFound:
         logger.warning(f"Stripe webhook: user {uid} not found in Firestore, skipping {event['type']} grace end")
         return {"status": "success"}
-    await run_blocking(db_executor, set_credits_invalidation_signal, uid)
-    logger.info(
-        f"Ended paid-through grace for user {uid}: {event['type']} for invoice {invoice_id} "
-        f"of canceled sub {subscription_id}."
-    )
+    if outcome == 'deleting':
+        return {"status": "success", "message": "Account deletion is in progress."}
+    if outcome == 'changed':
+        raise HTTPException(status_code=503, detail='Subscription term changed while ending invoice grace')
+    if outcome == 'applied':
+        await run_blocking(db_executor, set_credits_invalidation_signal, uid)
+        logger.info(
+            f"Ended paid-through grace for user {uid}: {event['type']} for invoice {invoice_id} "
+            f"of canceled sub {subscription_id}."
+        )
     return {"status": "success"}
 
 
