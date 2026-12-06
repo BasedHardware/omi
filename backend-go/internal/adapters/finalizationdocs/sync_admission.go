@@ -52,6 +52,10 @@ func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
 	existing := matchesFoldedJob(bound, row, job)
 	lane := field[string](row, "record_lane_owner")
 	protection := field[string](row, "data_protection_level")
+	_, protectionSet := row["data_protection_level"]
+	// Python data_protection_denies defaults a missing level to enhanced.
+	// Refuse only an explicit level that is neither standard nor enhanced.
+	explicitRestricted := protectionSet && protection != "standard" && protection != "enhanced"
 	// Python owns the processing-hold lifecycle. Recheck at bind time because
 	// a hold can arrive after the outbox callback reads the source.
 	_, hasProcessingHold := row["sync_processing_hold"]
@@ -65,7 +69,7 @@ func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
 		Status:    rules.Status(field[string](row, "status")),
 		Deleted:   field[bool](row, "deleted") || field[bool](row, "is_deleted"),
 		Discarded: field[bool](row, "discarded"), Deferred: field[bool](row, "deferred"),
-		Protected: field[bool](row, "is_locked") || (protection != "standard" && protection != "enhanced"),
+		Protected: field[bool](row, "is_locked") || explicitRestricted,
 	}
 	switch rules.Admission(rules.SyncUpdate, time.Time{}, false, facts) {
 	case rules.Refuse:

@@ -22,7 +22,16 @@ Harness-only additions, none of them in the product's path:
   ``stall_followups`` keeps follow-ups this process started from running, ``pause_passes`` holds the next
   serving pass (the HTTP route still answers), ``fail_first_close`` makes the closing step of each planned
   upload fail the first time anything in the world tries it; and ``wake_settle`` lengthens the wake's
-  settle delay so accepted wakes stay in memory.
+  settle delay so accepted wakes stay in memory;
+- ``stall_in_claim`` (a file that lists unit ids as JSON): a follow-up attempt of this process on a listed
+  unit stops right after it has taken the unit's claim, at its first read, and stays there holding the
+  claim, so that a kill finds the process inside the attempt;
+- ``claim_lease``: the life of the advisory claim and, with it, the wait before a row that met a claim is
+  offered again by the read of recent commits (half the lease), when a test compresses time (300 s and
+  150 s in the product, constants);
+- observation only: the claims this process holds (Redis key and token, ``ClaimLedger``) in
+  ``/harness/state``, and ``GET /harness/attempts``: every follow-up attempt of a planned unit this
+  process started, with its source and outcome.
 
 The scan pace of a world (rule batch_scan_pace) is not set here: ``common.connect`` answers it as the
 rule's payload, the way the flag store would.
@@ -47,6 +56,7 @@ import uvicorn
 
 from config import reliability_experiments
 from routers import batch_pipeline as routes
+from database import batch_pipeline_projection_claim as claims
 from testing.batch_push_chain.common import PAYLOAD, connect, metrics_snapshot, write_json
 from utils.batch_pipeline import (
     commit_wake,
@@ -58,6 +68,7 @@ from utils.batch_pipeline import (
 from utils.batch_pipeline.leader import QUEUE_METRICS, SERVING_LEGACY_METRICS, SERVING_MAINTENANCE, LeaderLease
 from utils.batch_pipeline.projection import Projector
 from utils.batch_pipeline.projection_followup import ProjectionFollowups
+from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.serving import Serving, start_serving_from_env, stop_serving
 from utils.sync.stage import require_http_stage
 
@@ -115,6 +126,89 @@ def _stall_followups(config: dict) -> dict:
 
     ProjectionFollowups._run = stalled
     return held
+
+
+class ClaimLedger:
+    """The world's Redis, unchanged, with a note of every claim this process holds: key -> token.
+
+    The product's claim is ``SET key token NX EX lease`` and its release a script that deletes the key
+    only while it still holds that token; both pass through as they are. The token is made inside the
+    product and exists nowhere else, so this note is the only way to say afterwards whose claim a key
+    left in Redis is."""
+
+    def __init__(self, client):
+        self._client = client
+        self.held: dict[str, str] = {}
+
+    def set(self, key, token, *args, **options):
+        made = self._client.set(key, token, *args, **options)
+        if made and options.get('nx'):
+            self.held[str(key)] = str(token)
+        return made
+
+    def eval(self, script, keys, *args):
+        result = self._client.eval(script, keys, *args)
+        if keys == 1 and len(args) == 2 and self.held.get(str(args[0])) == str(args[1]):
+            self.held.pop(str(args[0]), None)
+        return result
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+
+def _stall_in_claim(config: dict, ledger: ClaimLedger) -> dict:
+    """While the fault file lists a unit, an attempt of this process on it stops at its first read.
+
+    ``read_persisted`` is the first thing an attempt does once it holds the unit's claim (a worker
+    thread, so the event loop and every other attempt go on). Nothing of the attempt has been written
+    yet: the row is as the walk that wrote its text left it."""
+    real = ProjectionFollowups.read_persisted
+    path = (config.get('faults') or {}).get('stall_in_claim')
+    stalled: dict[str, dict] = {}
+
+    def listed(segment: str) -> bool:
+        try:
+            with open(path) as handle:
+                return segment in json.load(handle)
+        except (OSError, ValueError, TypeError):
+            return False
+
+    def read_persisted(self, segment, **options):
+        if path and segment.startswith('u-') and listed(segment):
+            key = f'batch_projection:{self.projector.store.store.namespace}:followup:{owner_key(segment)}'
+            stalled[segment] = {'key': key, 'token': ledger.held.get(key), 'since': time.time()}
+            while listed(segment):
+                time.sleep(0.1)
+            stalled.pop(segment, None)
+        return real(self, segment, **options)
+
+    ProjectionFollowups.read_persisted = read_persisted
+    return stalled
+
+
+def _log_attempts() -> dict:
+    """Every follow-up attempt this process starts on a planned unit: source, outcome, wall times."""
+    real = ProjectionFollowups.run_attempt
+    log = {'running': {}, 'ended': []}
+
+    async def run_attempt(self, segment, *, track_backoff, source=None):
+        if not segment.startswith('u-'):
+            return await real(self, segment, track_backoff=track_backoff, source=source)
+        label = source or ('discovered' if track_backoff else 'targeted')
+        began = time.time()
+        log['running'][segment] = {'source': label, 'began': began}
+        outcome = 'cancelled'
+        try:
+            outcome = await real(self, segment, track_backoff=track_backoff, source=source)
+            return outcome
+        finally:
+            log['running'].pop(segment, None)
+            log['ended'].append(
+                {'sid': segment, 'source': label, 'outcome': outcome, 'began': began, 'ended': time.time()}
+            )
+
+    ProjectionFollowups.run_attempt = run_attempt
+    return log
 
 
 def _fail_first_close(config: dict, projector) -> dict:
@@ -175,6 +269,8 @@ def _fail_first_close(config: dict, projector) -> dict:
 def build(config: dict):
     env = connect(config['world'])
     faults = config.get('faults') or {}
+    env.claims = ClaimLedger(env.redis)
+    claims._redis_client = lambda: env.claims  # the same shared Redis, with this process's claims noted
     projector = Projector(env.store, lambda item, uri: PAYLOAD)
     metrics = serving_module._metrics()
     metrics.oldest_leader = LeaderLease(env.store, QUEUE_METRICS, ttl_seconds=20)
@@ -196,6 +292,12 @@ def build(config: dict):
     if faults.get('backoff_base'):
         # Compressed time: the follow-up scan's first backoff step (60 s) has no setting, so it is set here.
         projection_followup.BACKOFF_BASE_SECONDS = float(faults['backoff_base'])
+    if faults.get('claim_lease'):
+        # Compressed time: the advisory claim's lease (300 s) and the re-offer of a row that met a claim
+        # (half of it) are constants in the product. Redis takes the lease as whole seconds.
+        lease = max(1, int(float(faults['claim_lease'])))
+        claims.LEASE_SECONDS = lease
+        projection_followup_recent.CLAIM_BUSY_REOFFER_SECONDS = lease / 2
     if faults.get('time_scale'):
         # Compressed time: the recent-commits read and the follow-up pushes keep their proportions.
         scale = float(faults['time_scale'])
@@ -217,8 +319,9 @@ def build(config: dict):
     return env, service, projector
 
 
-def state(service, projector, passes: dict, newest: dict, held: dict, closings: dict) -> dict:
+def state(service, projector, passes: dict, newest: dict, held: dict, closings: dict, claimed=None) -> dict:
     followups = projector.followups
+    ledger, stalled = claimed or (None, {})
     retries = None if followups is None else followups.retries
     outcomes = {name: int(commit_wake.COMMIT_WAKE.labels(name)._value.get()) for name in commit_wake.OUTCOMES}
     coalescer = commit_wake._wakes
@@ -235,6 +338,13 @@ def state(service, projector, passes: dict, newest: dict, held: dict, closings: 
         'followups_owed_by_walks': len(projector.chain_followups),
         'followups_stalled': len(held),
         'stalled_rows': list(held),
+        # This process, the follow-up claims it holds now (key -> token), and the attempts stopped
+        # inside their claim (``stall_in_claim``).
+        'pid': os.getpid(),
+        'claims_held': (
+            {} if ledger is None else {key: token for key, token in dict(ledger.held).items() if ':followup:' in key}
+        ),
+        'stalled_in_claim': {sid: dict(entry) for sid, entry in dict(stalled).items()},
         # The follow-up scan's read of recent commits: does this process lead, and what it holds.
         'leads': service.recent_lead.current(),
         'recent_queued': 0 if followups is None else len(followups.recent_pending),
@@ -263,6 +373,8 @@ async def serve(config: dict) -> None:
     env, service, projector = build(config)
     newest = _inject_newest_failure(config, projector.assignment_discovery)
     held = _stall_followups(config)
+    attempts = _log_attempts()
+    claimed = (env.claims, _stall_in_claim(config, env.claims))
     closings = _fail_first_close(config, projector)
     passes = {'count': 0, 'errors': 0, 'seconds': 0.0, 'running': False}
     reconcile = service.reconcile_async
@@ -292,11 +404,15 @@ async def serve(config: dict) -> None:
 
     @app.get('/harness/state')
     async def harness_state():
-        return state(service, projector, passes, newest, held, closings)
+        return state(service, projector, passes, newest, held, closings, claimed)
 
     @app.get('/harness/metrics')
     async def harness_metrics():
-        return metrics_snapshot({'state': state(service, projector, passes, newest, held, closings)})
+        return metrics_snapshot({'state': state(service, projector, passes, newest, held, closings, claimed)})
+
+    @app.get('/harness/attempts')
+    async def harness_attempts():
+        return {'running': dict(attempts['running']), 'ended': list(attempts['ended'])}
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -323,7 +439,7 @@ async def serve(config: dict) -> None:
     server.should_exit = True
     await asyncio.gather(serving, return_exceptions=True)
     await asyncio.sleep(0.1)
-    final = state(service, projector, passes, newest, held, closings)
+    final = state(service, projector, passes, newest, held, closings, claimed)
     final['resolver_intact'] = env.resolver is reliability_experiments._resolver
     write_json(config['out'], metrics_snapshot({'state': final, 'name': config.get('name')}))
 

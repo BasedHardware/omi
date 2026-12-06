@@ -192,10 +192,14 @@ def test_each_standalone_writer_fences_its_actual_commit(redis, monkeypatch, sur
     # its commit boundary to isolate fence placement from domain fixture data.
     if surface == 'account-wipe':
         monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
-        monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: loose_client())
+        data_plane = MagicMock()
+        outbox_query = data_plane.collection.return_value.where.return_value.select.return_value.limit.return_value
+        outbox_query.stream.return_value = []
+        monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: data_plane)
         monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda *a, **k: [])
         monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda *a: None)
         client.collections.return_value = [SimpleNamespace(id='action_items')]
+        client.list_documents.return_value = []
         client.get.return_value = SimpleNamespace(exists=False)
     if surface == 'unlock':
         monkeypatch.setattr(action_items, 'db', client)

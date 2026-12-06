@@ -10,7 +10,7 @@ from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 
-from config.conversations_v3 import sitdown_at_default_enabled
+from config.conversations_v3 import sitdown_at_default_enabled, surgical_cohesion_enabled
 from utils.conversations.v3 import policy, receipt_copy, sync_repeats
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
 from utils.speakers.display import outline_speaker_labels
@@ -153,6 +153,32 @@ SITDOWN_RULE = (
     'only for a stretch in which the wearer takes no part from start to finish. '
     'Set resumes_previous only to continue the same activity with the same people.'
 )
+
+
+# CONVERSATIONS_V3_SURGICAL_COHESION (default on): one wear stretch is one conversation, and room media or other
+# people's talk is classified passive. Off restores the prompt above byte for byte.
+CHANGE_STARTS_CONVERSATION = 'A change of people, place or activity starts a conversation.'
+STRETCH_RULE = (
+    'One continuous wear stretch is ONE conversation: a change of topic, people or activity inside it becomes a new '
+    'section of that conversation, not a new conversation. Start a new conversation only for dictation to software, '
+    'or where the audio turns into media or background.'
+)
+PASSIVE_RULE = (
+    'Classify television, film, video, podcast, game audio and foreign-language broadcast heard in the room as '
+    '"media" even when nothing shows a screen, and other people\'s room talk that the wearer takes no part in as '
+    '"background".'
+)
+COHESION_OVERRIDE = (
+    'This overrides any earlier rule that a change of people, place or activity starts a conversation. '
+    + STRETCH_RULE
+    + ' '
+    + PASSIVE_RULE
+)
+
+
+def cohesion_prompt(prompt):
+    """The outline system prompt with the one-stretch-one-conversation and passive-audio rules."""
+    return prompt.replace(CHANGE_STARTS_CONVERSATION, STRETCH_RULE) + '\n' + PASSIVE_RULE
 
 
 def sitdown(silence_gap):
@@ -1064,6 +1090,9 @@ def messages(group, tz, *, cohesion=False, silence_gap=SILENCE, cache_prefix=Fal
     silence = 'Five minutes' if silence_gap == SILENCE else f'{int(silence_gap.total_seconds())} seconds'
     if cache_prefix:
         boundary = SITDOWN_RULE if sitdown(silence_gap) else HARD_BOUNDARY_RULE.replace('{silence_boundary}', silence)
+        if surgical_cohesion_enabled():
+            # The shared cacheable prefix stays byte-identical; the cohesion rules ride in the volatile message.
+            boundary = boundary + ' ' + COHESION_OVERRIDE
         return [
             ('system', OUTLINE_CACHE_PREFIX),
             ('system', boundary + correction),
@@ -1075,6 +1104,8 @@ def messages(group, tz, *, cohesion=False, silence_gap=SILENCE, cache_prefix=Fal
         ]
     template = SYSTEM_PROMPT.replace(HARD_BOUNDARY_RULE, SITDOWN_RULE) if sitdown(silence_gap) else SYSTEM_PROMPT
     prompt = template.replace('{silence_boundary}', silence)
+    if surgical_cohesion_enabled():
+        prompt = cohesion_prompt(prompt)
     return [
         ('system', prompt + correction),
         (

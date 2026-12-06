@@ -225,34 +225,34 @@ class AppLocalizationsSk extends AppLocalizations {
   String get tapSyncToStart => 'Ťuknite na Synchronizovať pre spustenie';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => 'Prečo ste prestali nosiť prívesok?';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => 'Nepohodlné na nosenie';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => 'Zabúdam alebo sa mi návyk nikdy nevytvoril';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => 'Nabíjanie je otravné';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => 'Nie je dostatočne užitočný';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => 'Problém so zariadením';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => 'Iné';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => 'Pridať poznámku (nepovinné)';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => 'Odoslať poznámku';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => 'Ďakujeme za vašu spätnú väzbu';
 
   @override
   String get pendantNotConnected => 'Prívesok nie je pripojený. Pripojte ho pre synchronizáciu.';
@@ -1465,9 +1465,6 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'V Omi je to zadarmo. Platíte priamo svojmu poskytovateľovi prepisu.';
-
-  @override
-  String get freeMinutesMonth => '300 bezplatných minút/mesiac je zahrnutých. Neobmedzené s ';
 
   @override
   String get omiUnlimited => 'Omi Unlimited';
@@ -11953,6 +11950,19 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Aktualizovať Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Verzia $version je pripravená';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version je pripravený';
+  }
+
+  @override
   String get updateAvailableTitle => 'K dispozícii je aktualizácia';
 
   @override
@@ -13337,9 +13347,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get connectAnAgent => 'Pripojiť agenta';
 
   @override
-  String get connectAnAgentSubtitle => 'Získajte pokyny na nastavenie pre Claude, ChatGPT, Codex alebo iného agenta';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return 'Synchronizácia $amount zvuku';
   }
@@ -13574,28 +13581,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get activityAttentionSemantics => 'Aktivita, vyžaduje pozornosť';
 
   @override
-  String get connectAgentHeadline => 'Používajte svoju pamäť Omi v ChatGPT a svojich AI agentoch';
-
-  @override
-  String get connectAgentIntro => 'Pripojte sa raz. Potom sa ich pýtajte na svoje konverzácie, spomienky a úlohy.';
-
-  @override
-  String get connectAgentOneTap => 'Jedným ťuknutím';
-
-  @override
-  String get connectAgentComputerAgents => 'Agenti s vlastným počítačom';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Skopírujte jeden prompt. Omi vytvorí kľúč len pre tohto agenta a bezpečne ho odošle.';
-
-  @override
-  String get connectAgentOtherAgent => 'Iný agent';
-
-  @override
-  String get connectAgentKeyActive => 'Kľúč je aktívny';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Naposledy použité $time';
   }
@@ -13613,26 +13598,13 @@ class AppLocalizationsSk extends AppLocalizations {
   String get connectChatGptTitle => 'Pripojiť ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Trvá to asi 30 sekúnd. Schválite to priamo v ChatGPT a funguje to v telefóne aj počítači.';
-
-  @override
   String get connectChatGptStepOpen => 'Otvoríme Omi v ChatGPT';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT sa otvorí priamo na stránke aplikácie Omi.';
 
   @override
   String get connectChatGptStepApprove => 'Ťuknite na „Pripojiť“ a prihláste sa do Omi';
 
   @override
-  String get connectChatGptStepApproveBody => 'Použite rovnaký účet ako tu.';
-
-  @override
   String get connectChatGptStepReturn => 'Vráťte sa do Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Pripojenie skontrolujeme automaticky.';
 
   @override
   String get openChatGpt => 'Otvoriť ChatGPT';
@@ -13670,24 +13642,9 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Vložte jeden prompt. $name si Omi nastaví na svojom počítači.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle => 'Vložte jeden prompt. Váš agent si Omi nastaví na svojom počítači.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'Kľúč „$name“ bol vytvorený';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'Prompt obsahuje jednorazový odkaz, nie samotný kľúč. Otvorí sa len raz a vyprší o 1 hodinu. Kľúč tu môžete kedykoľvek odvolať.';
-
-  @override
-  String get connectAgentPreparing => 'Vytvárame kľúč a zabezpečený odkaz…';
 
   @override
   String get connectAgentPrepareFailed => 'Kľúč sa nepodarilo vytvoriť. Skontrolujte pripojenie a skúste to znova.';
@@ -13696,16 +13653,8 @@ class AppLocalizationsSk extends AppLocalizations {
   String get copyPrompt => 'Kopírovať prompt';
 
   @override
-  String get connectAgentNewLink => 'Odkaz vypršal? Vytvorte nový';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name je pripojený';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name má kľúč Omi. Odvolajte ho, ak chcete zrušiť prístup. Znova sa môžete pripojiť kedykoľvek.';
   }
 
   @override
@@ -13719,41 +13668,10 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Opýtať sa na túto konverzáciu';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Otvorí ChatGPT s pripravenou otázkou. Konverzáciu si vyhľadá cez Omi, takže nemusíte vkladať prepis.';
-
-  @override
-  String get askYourQuestion => 'Vaša otázka';
-
-  @override
-  String get askSuggestFollowUp => 'Napíš návrh nadväzujúceho e-mailu z tejto konverzácie.';
-
-  @override
-  String get askSuggestCommitments => 'K čomu som sa v tejto konverzácii zaviazal?';
-
-  @override
-  String get askSuggestDoc => 'Sprav z tejto konverzácie krátky dokument.';
-
-  @override
-  String get askInChatGpt => 'Opýtať sa ChatGPT';
-
-  @override
-  String get copyForAnyApp => 'Kopírovať pre ľubovoľnú aplikáciu';
-
-  @override
-  String get askConnectChatGptFirst => 'Raz pripojte ChatGPT a pýtajte sa ho na svoje konverzácie.';
-
-  @override
   String get reconnect => 'Znova pripojiť';
 
   @override
   String get chatGptNeedsReconnect => 'Potrebuje viac prístupu. Pripojte znova a opravte.';
-
-  @override
-  String get connectAgentWaiting => 'Čaká sa, kým agent použije svoj kľúč';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -16206,28 +16124,13 @@ class AppLocalizationsSk extends AppLocalizations {
   String get connectClaudeTitle => 'Pripojiť Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Zaberie to asi minútu. Omi pridáte do Claude raz a bude fungovať v telefóne aj počítači.';
-
-  @override
   String get connectClaudeStepCopy => 'Skopírujeme odkaz na server Omi';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Odkaz bude v schránke, keď sa otvorí Claude.';
 
   @override
   String get connectClaudeStepAdd => 'Vložte ho do vlastného konektora';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Claude otvorí formulár „Pridať vlastný konektor“. Pomenujte ho Omi a vložte odkaz.';
-
-  @override
   String get connectClaudeStepApprove => 'Ťuknite na Pridať, potom na Pripojiť a prihláste sa do Omi';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Použite rovnaký účet ako tu a potom sa vráťte. Pripojenie skontrolujeme automaticky.';
 
   @override
   String get connectClaudeOpen => 'Kopírovať odkaz a otvoriť Claude';
@@ -16242,32 +16145,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get disconnectClaudeMessage => 'Claude už nebude môcť čítať vaše spomienky, konverzácie ani úlohy v Omi.';
 
   @override
-  String get connectAiPromptTitle => 'Používajte Omi s AI, ktorú už poznáte';
-
-  @override
-  String get connectAiPromptSubtitle => 'Pripojte sa raz a potom sa pýtajte na svoje konverzácie, spomienky a úlohy.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Jedno ťuknutie';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Približne minúta';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Nepoužívam nástroje AI';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Ak Claude požiada o OAuth Client ID, zadajte $clientId a pole tajného kľúča klienta nechajte prázdne.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Pripojiť sa môžete kedykoľvek v Nastaveniach › $destination.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor a ďalšie';
 
   @override
   String get connectAiPromptGearHint =>
@@ -16688,4 +16568,261 @@ class AppLocalizationsSk extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Cena $price za prvý rok Pro končí $date';
   }
+
+  @override
+  String get connectAgentAdd => 'Pridať agenta';
+
+  @override
+  String get connectAgentAddTitle => 'Pridať agenta';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, môj asistent…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Zadajte názov agenta.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Použite najviac $max znakov.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Použite názov bez „(Omi app)“.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Agent s názvom $name je už pripojený. Otvorte ho radšej zo zoznamu.';
+  }
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Kľúč bol skopírovaný. Vložte ho iba do tajného trezora vášho agenta a potom vymažte schránku.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Skopírovať samotný kľúč?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Ktokoľvek s týmto kľúčom môže čítať vaše spomienky a konverzácie v Omi, kým ho neodvoláte. Vložte ho iba do tajného trezora agenta $name, nikdy do čatu.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Kopírovať kľúč';
+
+  @override
+  String get connectAgentKeyWhat => 'Kľúč';
+
+  @override
+  String get connectAgentYourAgents => 'Iní agenti';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Odpojiť $name?';
+  }
+
+  @override
+  String get connectMuseStepPrompt => 'Vložte výzvu do Muse';
+
+  @override
+  String get connectMuseStepClientId => 'Zadajte ID klienta Omi';
+
+  @override
+  String get connectMuseStepApprove => 'Otvorte odkaz a prihláste sa do Omi';
+
+  @override
+  String get connectMuseCopyClientId => 'Kopírovať ID klienta';
+
+  @override
+  String get connectMuseClientIdWhat => 'ID klienta';
+
+  @override
+  String get homeAgentCardTitle => 'Pripojte k Omi AI nástroje, ktoré už používate';
+
+  @override
+  String get onboardingAiToolsTitle => 'Ktoré AI používate?';
+
+  @override
+  String get onboardingAiToolsOther => 'Iné';
+
+  @override
+  String get connectAgentAgents => 'Agenti';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Čaká sa na pripojenie';
+
+  @override
+  String get connectAgentLinkOnce => 'Odkaz funguje iba raz a vyprší o 1 hodinu.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Nový odkaz';
+
+  @override
+  String get onboardingAiToolsNone => 'Nepoužívam nástroje AI';
+
+  @override
+  String get onboardingAiToolsPick => 'Vyberte jeden a pripojte ho k Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Nepripojené';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Nepripojené od $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device nie je v blízkosti';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Priblížte ho alebo skontrolujte, či je nabitý';
+
+  @override
+  String get connectAgentIntroTitle => 'Prepojte Omi so svojimi AI agentmi';
+
+  @override
+  String get onboardingAiToolsMemoryTitle => 'Dajte svojej AI pamäť';
+
+  @override
+  String get onboardingAgentExample1 => 'Priya chce faktúru pre Halvorsena do štvrtka. Pripraviť návrh?';
+
+  @override
+  String get onboardingAgentExample2 => 'Marcus chce prebrať ceny v utorok o 10:00. Poslať pozvánku?';
+
+  @override
+  String get onboardingAgentExample3 => 'Podľa Dany závisí predĺženie od opravy onboardingu. Pripraviť odpoveď?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena vraví, že výjazd presunuli do Asheville. Zmeniť rezerváciu hotela?';
+
+  @override
+  String get onboardingAgentExample5 => 'Joon chce bezpečnostný dotazník pred hovorom s Acme. Začať ho vypĺňať?';
+
+  @override
+  String get onboardingAgentExample6 => 'Ines vraví, že rada chce údaje o odchode zákazníkov, nie tržby. Prepracovať?';
+
+  @override
+  String get onboardingAgentExample7 => 'Tom presunul stretnutie 1:1 na stredu a vopred chce návrh plánu rozvoja.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kenji chce do 14. zúžiť zoznam na päť uchádzačov. Vybrať ich?';
+
+  @override
+  String get onboardingAgentExample9 => 'Ben po hovore čaká na sľúbenú odpoveď o cene pilotu. Pripraviť návrh?';
+
+  @override
+  String get onboardingAgentExample10 => 'Rosin tím chce písomný plán migrácie pred pondelkovou kontrolou.';
+
+  @override
+  String get onboardingAgentExample11 => 'Mia má v sobotu narodeniny. Spomínala modrú bundu. Pohľadať ju?';
+
+  @override
+  String get onboardingAgentExample12 => 'Babka má v júni 90. Pripomenúť vám, aby ste jej v tom týždni zavolali?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonah chce na narodeniny stavebnicu červeného robota. Pohľadať ju?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko vystupuje vo štvrtok o 18:00. Presunúť váš hovor v tom čase?';
+
+  @override
+  String get onboardingAgentExample15 => 'Raviho sestra príde v piatok. Chcete tipy na večeru pre štyroch?';
+
+  @override
+  String get onboardingAgentExample16 => 'Výročie máte 14. a vraveli ste, že Maren chce gramofón.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana si vypýtala váš recept na chlebový kvások. Poslať jej ho?';
+
+  @override
+  String get onboardingAgentExample18 => 'Vaša mama má v apríli 60. Začať plánovať výlet do Kjóta?';
+
+  @override
+  String get onboardingAgentExample19 => 'Sľúbili ste Noor fotky zo sviatku Eid. Zdieľať ich teraz?';
+
+  @override
+  String get onboardingAgentExample20 =>
+      'Dev pristane v piatok o 9:40. Sľúbili ste, že ho vyzdvihnete. Pridať do kalendára?';
+
+  @override
+  String get onboardingAgentExample21 => 'Inštalatér príde v utorok medzi 8:00 a 12:00. Vyhradiť dopoludnie?';
+
+  @override
+  String get onboardingAgentExample22 => 'Podľa mechanika treba brzdy opraviť do marca za 640 USD. Pripomenúť?';
+
+  @override
+  String get onboardingAgentExample23 => 'Pani Okaforová chce formulár na výlet do pondelka. Pripomenúť?';
+
+  @override
+  String get onboardingAgentExample24 => 'Od 1. februára stúpne nájom na 1 850 USD. Skontrolovať dátum oznámenia?';
+
+  @override
+  String get onboardingAgentExample25 => 'Minuli sa vám vajcia a ovsené mlieko. Pridať oboje na nákupný zoznam?';
+
+  @override
+  String get onboardingAgentExample26 => 'Na úrade vraveli, že vám v máji vyprší pas. Začať vybavovať nový?';
+
+  @override
+  String get onboardingAgentExample27 => 'Klavír bude vo štvrtky o 16:15. Posunúť čas vyzdvihnutia Maye?';
+
+  @override
+  String get onboardingAgentExample28 => 'Podľa veterinára má Biscuit ísť na očkovanie 3. marca. Objednať ho?';
+
+  @override
+  String get onboardingAgentExample29 => 'Úrad pre povolenia v piatok zatvára o 16:00. Ísť vo štvrtok?';
+
+  @override
+  String get onboardingAgentExample30 => 'Účtovníctvo chce bločky do 31. januára. Vytvoriť priečinok?';
+
+  @override
+  String get onboardingAgentExample31 => 'Spomínali ste, že sa chcete učiť po portugalsky. Vyhradiť 10 minút denne?';
+
+  @override
+  String get onboardingAgentExample32 => 'Podnik na Piatej avenue s podľa vás najlepším ramenom v meste je uložený.';
+
+  @override
+  String get onboardingAgentExample33 => 'Maratón ste tento týždeň spomenuli trikrát. Pripraviť tréningový plán?';
+
+  @override
+  String get onboardingAgentExample34 => 'Traja odporučili tú istú knihu o Kjóte. Máte ju v zozname na čítanie.';
+
+  @override
+  String get onboardingAgentExample35 => 'Chceli ste otcovi zavolať späť. Vyhradiť na to v nedeľu 20 minút?';
+
+  @override
+  String get onboardingAgentExample36 => 'Váš nápad z cesty domov na malú knižnicu vo vestibule je uložený.';
+
+  @override
+  String get onboardingAgentExample37 => 'Vo štvrtok sa chcete Maye spýtať na prácu. Pripraviť poznámky na rozhovor?';
+
+  @override
+  String get onboardingAgentExample38 => 'V zhrnutí prednášky sú tri hlavné myšlienky aj vaša otázka. Zobraziť ho?';
+
+  @override
+  String get onboardingAgentExample39 => 'Pri večeri ste vraveli, že Lisabon bol v roku 2019, nie 2018. Overiť to?';
+
+  @override
+  String get onboardingAgentExample40 => 'Na prechádzke ste Jen sľúbili recept. Poslať jej ho teraz?';
+
+  @override
+  String get onboardingAgentExample41 => 'Dcéra sa trikrát pýtala na Mesiac. Pripraviť odpoveď, ktorej porozumie?';
+
+  @override
+  String get onboardingAgentExample42 => 'Majstra ste nazvali „chlapík s dodávkou“. Chcete jeho číslo?';
+
+  @override
+  String get onboardingAgentExample43 => 'Na chodbe ste vraveli „vráťme sa vo štvrtok k rozpočtu“. Dať do kalendára?';
+
+  @override
+  String get onboardingAgentExample44 => 'Stále platí sobotný beh na 5 km? Pripomenúť vám ho o 6:30?';
+
+  @override
+  String get onboardingAgentExample45 => 'Ane ste povedali, že cesta do Berlína padla. Zrušiť rezerváciu hotela?';
+
+  @override
+  String get onboardingAgentExample46 => 'Vraveli ste, že thajská reštaurácia zatvára o 22:00. Je 21:40. Zavolať tam?';
+
+  @override
+  String get onboardingAgentExample47 => 'Vraveli ste, že bazalka vädne. Pripomenúť vám, aby ste ju poliali?';
 }

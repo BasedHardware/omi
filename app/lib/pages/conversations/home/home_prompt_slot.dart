@@ -1,8 +1,6 @@
-// Home's one prompt slot (SCA-5226): at most one card above the list, chosen by a pure order
-// (payment, then firmware, then voice profile, then free minutes running out, then Review), so
-// prompts never stack on Home. When none of those wants the slot, the quiet-payer row may take it;
-// it decides for itself. Pairing a device is offered by the header's Connect pill, not by a prompt
-// here.
+// Home shows one prompt. After payment and firmware come voice setup, the device guide,
+// the new-owner offer, free minutes, a locked row in Today and Review. Connect an Agent and the quiet-payer
+// row fill an empty slot.
 
 import 'dart:async';
 
@@ -12,8 +10,18 @@ import 'package:flutter/scheduler.dart';
 import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/conversations/home/home_setup_reminder.dart';
+import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
+import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
+import 'package:omi/pages/settings/settings_destinations.dart';
+import 'package:omi/pages/voice_profile/voice_profile_page.dart';
+import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/other/temp.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/home/widgets/free_minutes_row.dart';
+import 'package:omi/pages/home/widgets/home_agent_card.dart';
 import 'package:omi/pages/home/widgets/new_owner_offer_row.dart';
 import 'package:omi/pages/home/widgets/payment_issue_row.dart';
 import 'package:omi/pages/home/widgets/quiet_payer_row.dart';
@@ -25,40 +33,50 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/review_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 
-/// What can ask for the reader's attention above Home's list, most important first.
-enum HomePrompt { payment, firmware, voiceProfile, newOwnerOffer, freeMinutes, review }
+/// What can ask for the reader's attention in Today, most important first.
+/// [lockedRow] leaves the slot empty: the locked row in Today's list is the prompt.
+enum HomePrompt { payment, firmware, voiceProfile, deviceGuide, newOwnerOffer, freeMinutes, lockedRow, review }
 
 /// The one prompt Home shows, or null. Pure, so the order is tested without widgets.
 HomePrompt? homePrompt({
   required bool paymentIssue,
   required bool firmwareUpdate,
   required bool voiceProfileMissing,
+  bool deviceGuideDue = false,
   bool freeMinutesWarning = false,
   bool newOwnerReminder = false,
+  bool lockedToday = false,
   required bool reviewWaiting,
 }) {
   if (paymentIssue) return HomePrompt.payment;
   if (firmwareUpdate) return HomePrompt.firmware;
   if (voiceProfileMissing) return HomePrompt.voiceProfile;
+  if (deviceGuideDue) return HomePrompt.deviceGuide;
   // A dated, one-time price at the moment it matters (minutes used up, or its last day).
   if (newOwnerReminder) return HomePrompt.newOwnerOffer;
   // Dated and answered with one tap, so it goes before Review's standing queue.
   if (freeMinutesWarning) return HomePrompt.freeMinutes;
+  // Recordings over the limit today: their Unlock row comes first under Today, nothing above it.
+  if (lockedToday) return HomePrompt.lockedRow;
   if (reviewWaiting) return HomePrompt.review;
   return null;
 }
 
-/// One slot above Home's list holding at most one prompt, chosen by [homePrompt]. The others wait
-/// their turn instead of stacking. With none of them, the slot holds [QuietPayerRow], which shows
+/// One slot in Today holding at most one prompt, chosen by [homePrompt]. The others wait
+/// their turn instead of stacking. With none of them, the slot holds [HomeAgentCard] (Connect an
+/// Agent, until the person connects or dismisses it) and, when that does not show, [QuietPayerRow], which shows
 /// only for a paying monthly reader whose Omi is offline and has recorded nothing for 5 days (it
 /// reads the plan asynchronously, so it cannot be one of the pure answers; firmware and voice
 /// profile need a connected Omi, so they never compete with it). Review questions are still fetched while another prompt shows,
 /// so they appear as soon as the slot frees up.
 class HomePromptSlot extends StatefulWidget {
-  const HomePromptSlot({super.key, this.openFreeMinutesPlans});
+  const HomePromptSlot({super.key, this.openFreeMinutesPlans, this.lockedToday = false});
 
   /// What the free-minutes row's Upgrade opens; tests swap in a fake. Defaults to the paywall.
   final Future<void> Function(BuildContext context)? openFreeMinutesPlans;
+
+  /// Today lists a locked row (recordings over the plan's limit).
+  final bool lockedToday;
 
   @override
   State<HomePromptSlot> createState() => _HomePromptSlotState();
@@ -71,6 +89,8 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
   DateTime _lastLoad = DateTime.now();
 
   /// Fires when the usage month of the free-minutes row ends: its numbers are last month's then.
+  HomeSetupReminder? _setup;
+  bool _wasBackgrounded = false;
   Timer? _monthEnd;
   DateTime? _monthEndAt;
 
@@ -91,7 +111,10 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) _wasBackgrounded = true;
     if (state != AppLifecycleState.resumed || !mounted) return;
+    if (_wasBackgrounded) _setup?.endPresentation();
+    _wasBackgrounded = false;
     // The month may have ended while the app was away (no timer runs then): look again.
     setState(() {});
     unawaited(context.read<UsageProvider?>()?.loadNewOwnerOffer());
@@ -146,19 +169,30 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
   Widget build(BuildContext context) {
     final payment = context
         .select<UsageProvider?, bool>((u) => u?.showSubscriptionUI == true && u?.subscription?.paymentIssue != null);
-    final (firmware, deviceReady) = context.select<DeviceProvider?, (bool, bool)>((d) => (
+    final (firmware, deviceReady, tutorialReady) = context.select<DeviceProvider?, (bool, bool, bool)>((d) => (
           d?.havingNewFirmware == true,
           d != null && d.pairedDevice != null && d.isConnected && d.pairedDevice?.firmwareRevision != '1.0.2',
+          d?.pairedDevice != null && d!.isConnected && d.supportsInteractiveTutorial,
         ));
-    final voiceMissing =
-        deviceReady && context.select<HomeProvider?, bool>((h) => h != null && !h.isLoading && !h.hasSpeakerProfile);
+    final uid = SharedPreferencesUtil().uid;
+    if (_setup?.uid != uid) _setup = uid.isEmpty ? null : HomeSetupReminder(uid);
+    final setup = _setup;
+    final voice = context.select<HomeProvider?, bool?>((h) {
+      if (!deviceReady || h == null || h.isLoading || !h.speakerProfileKnown) return null;
+      return h.hasSpeakerProfile;
+    });
+    final answered = setup?.voiceAnswered ?? false;
+    final voiceMissing = deviceReady && voice == false && !answered;
+    final trial = context
+        .select<UsageProvider?, DateTime?>((u) => u?.subscription?.subscription.homeGuideTrialStartedAtOn(clock.now()));
+    final guide = tutorialReady && (answered || voice == true) ? setup?.guideFor(clock.now(), trial) : null;
     final review = context.select<ReviewProvider?, bool>((r) => r != null && r.isOn && r.items.isNotEmpty);
     final minutes = context.select<UsageProvider?, FreeMinutesWarning?>(FreeMinutesWarning.of);
     final newOwner = context.select<UsageProvider?, NewOwnerReminder?>(newOwnerReminderOf);
     _watchMonthEnd(minutes?.expiresAt);
     // Coming back from another page rebuilds the slot, so a setting changed there (Custom STT, the
     // phone choice) is read again.
-    ModalRoute.of(context);
+    final onTop = ModalRoute.of(context)?.isCurrent ?? true;
     final ownsOmi = minutes != null &&
         context.select<ConversationProvider?, bool>((c) => FreeMinutesWarning.ownsOmi(c?.conversations));
     final homeActive = context.select<HomeProvider?, bool>((h) => h == null || h.selectedIndex == HomeProvider.homeTab);
@@ -166,14 +200,54 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
       paymentIssue: payment,
       firmwareUpdate: firmware,
       voiceProfileMissing: voiceMissing,
+      deviceGuideDue: guide != null,
       freeMinutesWarning: minutes != null && minutes.due(ownsOmi: ownsOmi),
       newOwnerReminder: newOwner != null,
+      lockedToday: widget.lockedToday,
       reviewWaiting: review,
     );
+    void answerVoice() {
+      if (!mounted || setup == null || SharedPreferencesUtil().uid != setup.uid) return;
+      setState(setup.answerVoice);
+    }
+
+    void answerGuide() {
+      if (!mounted || setup == null || guide == null || SharedPreferencesUtil().uid != setup.uid) return;
+      setState(() => setup.answerGuide(guide));
+    }
+
     return switch (prompt) {
       HomePrompt.payment => const PaymentIssueRow(),
       HomePrompt.firmware => const UpdateFirmwareCardWidget(),
-      HomePrompt.voiceProfile => const SpeechProfileCardWidget(),
+      HomePrompt.voiceProfile => HomePromptCardRow(
+          key: const ValueKey('home-voice-setup'),
+          label: context.l10n.teachOmiYourVoice,
+          icon: Icons.multitrack_audio,
+          badge: true,
+          onDismiss: setup == null ? null : answerVoice,
+          onTap: () async {
+            PlatformManager.instance.analytics.pageOpened('Speech Profile Memories');
+            if (await openVoiceProfile(context, entry: VoiceProfileEntry.home) != null) answerVoice();
+          },
+        ),
+      HomePrompt.deviceGuide => HomeRowRenderObserver(
+          shouldObserve: () => homeActive && onTop && !setup!.isShowing(guide!, clock.now()),
+          onComposited: () => WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && identical(setup, _setup) && (ModalRoute.of(context)?.isCurrent ?? true)) {
+              setup!.shown(guide!, clock.now());
+            }
+          }),
+          child: HomePromptCardRow(
+            key: const ValueKey('home-device-guide'),
+            label: context.l10n.deviceTutorial,
+            icon: Icons.school_outlined,
+            onDismiss: answerGuide,
+            onTap: () {
+              answerGuide();
+              routeToPage(context, const InteractiveDeviceOnboardingWrapper(allowExit: true, source: 'home'));
+            },
+          ),
+        ),
       HomePrompt.newOwnerOffer => NewOwnerOfferRow(
           reminder: newOwner!,
           offer: context.read<UsageProvider>().newOwnerOffer!,
@@ -186,8 +260,9 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
           onAnswered: () => setState(() {}),
           openPlans: widget.openFreeMinutesPlans,
         ),
+      HomePrompt.lockedRow => const SizedBox.shrink(),
       HomePrompt.review => const ReviewEntryCard(),
-      null => const QuietPayerRow(),
+      null => const HomeAgentCard(fallback: QuietPayerRow()),
     };
   }
 }

@@ -14,19 +14,11 @@ from database.batch_pipeline_quarantine_recovery import RecoveryStore
 from utils.batch_pipeline.scheduler import owner_key
 from database.sync_ledger import LEDGER_RETENTION_DAYS
 from database.sync_ledger_ownership import batch_projection_ledger_owner_matches
+from utils.batch_pipeline.input_retention import artifact_missing as artifact_missing
 from utils.batch_pipeline.input_retention import input_expiring
 
 REASON_CODE = 'batch_artifact_missing'
 PROOF_MAX_AGE_SECONDS = 30
-
-
-def artifact_missing(job: dict) -> bool:
-    # Fail closed even if a later writer changes the state around this marker.
-    # An expiring GPU input uses the SAME exact-bundle repair protocol. This
-    # marker authorizes replacement, never a claim that GCS confirmed absence.
-    return (job.get('artifact_disposition') or {}).get('state') == 'missing' or (
-        input_expiring(job) and job.get('input_expiring_leg') == 'gpu'
-    )
 
 
 def fingerprint(job: dict) -> str:

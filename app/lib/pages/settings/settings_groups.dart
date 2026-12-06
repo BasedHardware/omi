@@ -7,6 +7,7 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/activity/activity_settings_row.dart';
 import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/stt_provider.dart';
@@ -297,6 +298,7 @@ class _NotificationsDisplayGroupPageState extends State<NotificationsDisplayGrou
       children: [
         OmiSettingsGroup(
           children: [
+            const ActivitySettingsRow(),
             row(SettingsDestination.notifications, icon: FontAwesomeIcons.solidBell, title: l10n.notifications),
             row(SettingsDestination.conversationDisplay, icon: FontAwesomeIcons.list, title: l10n.conversationDisplay),
             OmiSettingsRow(

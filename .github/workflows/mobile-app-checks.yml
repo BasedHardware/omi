@@ -313,6 +313,7 @@ jobs:
         run: dart run build_runner build --delete-conflicting-outputs
 
       - name: Exercise live WAL receipt kill switch
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
         run: |
           set -o pipefail

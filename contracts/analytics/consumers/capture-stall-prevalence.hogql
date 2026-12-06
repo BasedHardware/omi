@@ -1,0 +1,84 @@
+-- Capture-stall prevalence (SCA-6567). Substitute one app namespace, one build number and a UTC
+-- window [start, end). Restrict to builds that carry the event.
+-- The event is sampled at 2% by the keep-list default (contracts/analytics/posthog.json), so
+-- sampled_* columns are raw stored counts and *_est reweights by 100 / omi_sample_pct, an estimate.
+-- Do not report a cell with fewer than 10 sampled rows.
+-- Entry and clear are each sent at most once per user per local day per condition, so a
+-- (person, day, condition, transition) group has at most one stored row and a sampled user stands
+-- for 100 / omi_sample_pct users. A user who clears on a later day is one entered user on that
+-- day and one cleared user on the clear day.
+-- Every clear row belongs to an episode that has an entry row, the same day or an earlier one: an
+-- episode entered while the flag was unresolved, or past that day's entry cap, sends no clear.
+-- The denominator (pendant users per day) is not in this event: divide users_est by the pendant
+-- DAU for the same UTC day, namespace and build.
+
+-- 1. Users per UTC day entering or clearing each condition.
+SELECT
+    toDate(toTimeZone(timestamp, 'UTC')) AS day_utc,
+    toString(properties.transition) AS transition,
+    toString(properties.condition) AS condition,
+    uniqExact(person_id) AS sampled_users,
+    round(uniqExact(person_id) * 100 / max(toFloat(properties.omi_sample_pct))) AS users_est
+FROM events
+WHERE event = 'Capture Stall Episode'
+    AND properties['$app_namespace'] = '{app_namespace}'
+    AND toString(properties.build_number) = '{build_number}'
+    AND timestamp >= toDateTime('{start_utc}', 'UTC')
+    AND timestamp < toDateTime('{end_utc}', 'UTC')
+GROUP BY day_utc, transition, condition
+ORDER BY day_utc, transition, condition;
+
+-- 2. Entries per UTC day and condition by pending-audio bucket (upper bound exclusive:
+-- to_15_min is under 15 min, over_480_min is 8 h or more).
+SELECT
+    toDate(toTimeZone(timestamp, 'UTC')) AS day_utc,
+    toString(properties.condition) AS condition,
+    toString(properties.pending_seconds_bucket) AS pending_seconds_bucket,
+    count() AS sampled_rows,
+    sum(100 / coalesce(toFloat(properties.omi_sample_pct), 100)) AS rendered_est
+FROM events
+WHERE event = 'Capture Stall Episode'
+    AND properties.transition = 'entered'
+    AND properties['$app_namespace'] = '{app_namespace}'
+    AND toString(properties.build_number) = '{build_number}'
+    AND timestamp >= toDateTime('{start_utc}', 'UTC')
+    AND timestamp < toDateTime('{end_utc}', 'UTC')
+GROUP BY day_utc, condition, pending_seconds_bucket
+ORDER BY day_utc, condition, pending_seconds_bucket;
+
+-- 3. Entries per UTC day and condition by whole hours without progress (6 h is the floor).
+SELECT
+    toDate(toTimeZone(timestamp, 'UTC')) AS day_utc,
+    toString(properties.condition) AS condition,
+    toInt(properties.stalled_hours) AS stalled_hours,
+    count() AS sampled_rows,
+    sum(100 / coalesce(toFloat(properties.omi_sample_pct), 100)) AS rendered_est
+FROM events
+WHERE event = 'Capture Stall Episode'
+    AND properties.transition = 'entered'
+    AND properties['$app_namespace'] = '{app_namespace}'
+    AND toString(properties.build_number) = '{build_number}'
+    AND timestamp >= toDateTime('{start_utc}', 'UTC')
+    AND timestamp < toDateTime('{end_utc}', 'UTC')
+GROUP BY day_utc, condition, stalled_hours
+ORDER BY day_utc, condition, stalled_hours;
+
+-- 4. Episodes per UTC day, condition and transition by network path and device connection. Each
+-- condition includes its own flag (A fires only with a network, B only with the device connected);
+-- the other flag says whether both queues were stuck at once.
+SELECT
+    toDate(toTimeZone(timestamp, 'UTC')) AS day_utc,
+    toString(properties.transition) AS transition,
+    toString(properties.condition) AS condition,
+    toString(properties.network_up) AS network_up,
+    toString(properties.device_connected) AS device_connected,
+    count() AS sampled_rows,
+    sum(100 / coalesce(toFloat(properties.omi_sample_pct), 100)) AS rendered_est
+FROM events
+WHERE event = 'Capture Stall Episode'
+    AND properties['$app_namespace'] = '{app_namespace}'
+    AND toString(properties.build_number) = '{build_number}'
+    AND timestamp >= toDateTime('{start_utc}', 'UTC')
+    AND timestamp < toDateTime('{end_utc}', 'UTC')
+GROUP BY day_utc, transition, condition, network_up, device_connected
+ORDER BY day_utc, transition, condition, network_up, device_connected;

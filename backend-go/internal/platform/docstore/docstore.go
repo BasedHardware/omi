@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 
 	"cloud.google.com/go/firestore"
@@ -54,9 +55,20 @@ type CallError struct {
 	Kind ErrorKind
 	// Code is the gRPC status code name, for example "Unavailable".
 	Code string
+	// cause lets errors.Is see a context sentinel when the SDK surfaces cancel
+	// as codes.Canceled. Error() never includes it.
+	cause error
 }
 
 func (f *CallError) Error() string { return "docstore: " + f.Code }
+
+// Unwrap returns the context sentinel for a canceled or deadline status, or nil.
+func (f *CallError) Unwrap() error {
+	if f == nil {
+		return nil
+	}
+	return f.cause
+}
 
 // Config says which database to open.
 type Config struct {
@@ -95,6 +107,9 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 	}
 	var opts []option.ClientOption
 	if cfg.Emulator != "" {
+		if !emulatorLoopback(cfg.Emulator) {
+			return nil, errors.New("docstore: emulator host must be a literal loopback IP")
+		}
 		opts = append(opts, option.WithEndpoint(cfg.Emulator), option.WithoutAuthentication(),
 			option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
 	}
@@ -294,11 +309,10 @@ func classify(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, context.Canceled) {
-		return &CallError{Kind: KindTransient, Code: codes.Canceled.String()}
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return &CallError{Kind: KindTransient, Code: codes.DeadlineExceeded.String()}
+	// queue.FromError Aborts only on errors.Is(..., context.Canceled). Wrapping
+	// these in CallError makes a deploy or a deadline look like a store retry.
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
 	}
 	state, ok := status.FromError(err)
 	if !ok {
@@ -309,8 +323,11 @@ func classify(err error) error {
 		return ErrExists
 	case codes.NotFound:
 		return ErrMissing
-	case codes.Unavailable, codes.DeadlineExceeded, codes.Aborted, codes.ResourceExhausted, codes.Internal,
-		codes.Canceled, codes.Unknown:
+	case codes.Canceled:
+		return &CallError{Kind: KindTransient, Code: state.Code().String(), cause: context.Canceled}
+	case codes.DeadlineExceeded:
+		return &CallError{Kind: KindTransient, Code: state.Code().String(), cause: context.DeadlineExceeded}
+	case codes.Unavailable, codes.Aborted, codes.ResourceExhausted, codes.Internal, codes.Unknown:
 		return &CallError{Kind: KindTransient, Code: state.Code().String()}
 	case codes.InvalidArgument:
 		if limit := sizeRejection(state.Message()); limit != nil {
@@ -322,4 +339,15 @@ func classify(err error) error {
 		return &CallError{Kind: KindRejected, Code: state.Code().String()}
 	}
 	return &CallError{Kind: KindRejected, Code: state.Code().String()}
+}
+
+// emulatorLoopback accepts only a literal loopback IP, optionally with a port.
+// A name such as localhost is refused so an emulator setting cannot dial in the clear.
+func emulatorLoopback(addr string) bool {
+	host := addr
+	if split, _, err := net.SplitHostPort(addr); err == nil {
+		host = split
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

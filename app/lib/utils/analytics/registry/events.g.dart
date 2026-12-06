@@ -4513,3 +4513,142 @@ final class PendantStopQuestionDismissed extends RegisteredEvent {
   @override
   Map<String, Object> get properties => {};
 }
+
+enum CaptureStallEpisodeTransition {
+  entered("entered"),
+  cleared("cleared");
+  const CaptureStallEpisodeTransition(this.wireName);
+  final String wireName;
+}
+
+enum CaptureStallEpisodeCondition {
+  phoneQueue("phone_queue"),
+  deviceAudio("device_audio");
+  const CaptureStallEpisodeCondition(this.wireName);
+  final String wireName;
+}
+
+enum CaptureStallEpisodePendingSecondsBucket {
+  to15Min("to_15_min"),
+  to30Min("to_30_min"),
+  to60Min("to_60_min"),
+  to120Min("to_120_min"),
+  to240Min("to_240_min"),
+  to480Min("to_480_min"),
+  over480Min("over_480_min");
+  const CaptureStallEpisodePendingSecondsBucket(this.wireName);
+  final String wireName;
+}
+
+final class CaptureStallEpisode extends RegisteredEvent {
+  const CaptureStallEpisode({required this.transition, required this.condition, required this.pendingSecondsBucket, required this.stalledHours, required this.networkUp, required this.deviceConnected});
+  final CaptureStallEpisodeTransition transition;
+  final CaptureStallEpisodeCondition condition;
+  final CaptureStallEpisodePendingSecondsBucket pendingSecondsBucket;
+  final int stalledHours;
+  final bool networkUp;
+  final bool deviceConnected;
+  @override
+  String get wireName => "Capture Stall Episode";
+  @override
+  Map<String, Object> get properties => {"transition": transition.wireName, "condition": condition.wireName, "pending_seconds_bucket": pendingSecondsBucket.wireName, "stalled_hours": stalledHours, "network_up": networkUp, "device_connected": deviceConnected};
+}
+
+enum AgentConnectOptionTappedSurface {
+  settings("settings"),
+  homeCard("home_card"),
+  onboarding("onboarding");
+  const AgentConnectOptionTappedSurface(this.wireName);
+  final String wireName;
+}
+
+enum AgentConnectOptionTappedOption {
+  chatgpt("chatgpt"),
+  claude("claude"),
+  dot("dot"),
+  duet("duet"),
+  muse("muse"),
+  grokBot("grok_bot"),
+  instinct("instinct"),
+  hermes("hermes"),
+  openclaw("openclaw"),
+  custom("custom"),
+  addAgent("add_agent");
+  const AgentConnectOptionTappedOption(this.wireName);
+  final String wireName;
+}
+
+final class AgentConnectOptionTapped extends RegisteredEvent {
+  const AgentConnectOptionTapped({required this.surface, required this.option});
+  final AgentConnectOptionTappedSurface surface;
+  final AgentConnectOptionTappedOption option;
+  @override
+  String get wireName => "Agent Connect Option Tapped";
+  @override
+  Map<String, Object> get properties => {"surface": surface.wireName, "option": option.wireName};
+}
+
+enum AgentKeyCreatedAgent {
+  grokBot("grok_bot"),
+  instinct("instinct"),
+  hermes("hermes"),
+  openclaw("openclaw"),
+  custom("custom");
+  const AgentKeyCreatedAgent(this.wireName);
+  final String wireName;
+}
+
+enum AgentKeyCreatedMethod {
+  prompt("prompt"),
+  key("key");
+  const AgentKeyCreatedMethod(this.wireName);
+  final String wireName;
+}
+
+final class AgentKeyCreated extends RegisteredEvent {
+  const AgentKeyCreated({required this.agent, required this.method});
+  final AgentKeyCreatedAgent agent;
+  final AgentKeyCreatedMethod method;
+  @override
+  String get wireName => "Agent Key Created";
+  @override
+  Map<String, Object> get properties => {"agent": agent.wireName, "method": method.wireName};
+}
+
+final class OnboardingAiToolsAnswered extends RegisteredEvent {
+  const OnboardingAiToolsAnswered({required this.chatgpt, required this.claude, required this.codingAgents, required this.personalAgents, required this.other, required this.none});
+  final bool chatgpt;
+  final bool claude;
+  final bool codingAgents;
+  final bool personalAgents;
+  final bool other;
+  final bool none;
+  @override
+  String get wireName => "Onboarding AI Tools Answered";
+  @override
+  Map<String, Object> get properties => {"chatgpt": chatgpt, "claude": claude, "coding_agents": codingAgents, "personal_agents": personalAgents, "other": other, "none": none};
+}
+
+final class HomeAgentCardShown extends RegisteredEvent {
+  const HomeAgentCardShown();
+  @override
+  String get wireName => "Home Agent Card Shown";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeAgentCardTapped extends RegisteredEvent {
+  const HomeAgentCardTapped();
+  @override
+  String get wireName => "Home Agent Card Tapped";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeAgentCardDismissed extends RegisteredEvent {
+  const HomeAgentCardDismissed();
+  @override
+  String get wireName => "Home Agent Card Dismissed";
+  @override
+  Map<String, Object> get properties => {};
+}

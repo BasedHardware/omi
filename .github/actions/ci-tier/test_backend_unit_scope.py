@@ -12,10 +12,12 @@ from subprocess import CompletedProcess
 
 HERE = Path(__file__).resolve().parent
 WORKFLOW = HERE.parents[1] / "workflows" / "backend-unit-tests.yml"
+SHARD_PLANNER = HERE.parents[2] / "backend" / "scripts" / "prepare_backend_unit_shards.sh"
 SPEC = importlib.util.spec_from_file_location("backend_unit_scope", HERE / "backend_unit_scope.py")
 scope = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(scope)
 TEXT = WORKFLOW.read_text(encoding="utf-8")
+EMULATOR = WORKFLOW.with_name("backend-emulator-proofs.yml").read_text(encoding="utf-8")
 
 
 def gh(files, code=0):
@@ -23,11 +25,11 @@ def gh(files, code=0):
 
 
 class Scope(unittest.TestCase):
-    def decide(self, files, event="pull_request", text=TEXT, pr="7", code=0):
-        return scope.decide(event, text, "BasedHardware/omi", pr, gh(files, code))
+    def decide(self, files, event="pull_request", text=TEXT, pr="7", code=0, group_files=None):
+        return scope.decide(event, text, "BasedHardware/omi", pr, gh(files, code), merge_group_files=group_files)
 
     def test_reads_the_workflows_own_push_paths(self):
-        paths = scope.push_paths(TEXT)
+        paths = scope.workflow_paths(TEXT, "push")
         self.assertIn("backend/**", paths)
         self.assertIn(".github/workflows/**", paths)
         self.assertGreater(len(paths), 30)
@@ -57,6 +59,70 @@ class Scope(unittest.TestCase):
         for event in ("push", "workflow_dispatch", "workflow_call", "merge_group", ""):
             self.assertTrue(self.decide(["README.md"], event=event)[0], event)
 
+    def test_merge_group_scope_uses_changed_paths_and_cleanly_skips_noops(self):
+        self.assertTrue(self.decide([], event="merge_group", group_files=["backend/routers/sync.py"])[0])
+        self.assertFalse(self.decide([], event="merge_group", group_files=[".github/workflows/new.yml"])[0])
+        applies, reason = self.decide([], event="merge_group", group_files=["README.md"])
+        self.assertFalse(applies)
+        self.assertIn("none of 1", reason)
+        applies, reason = self.decide([], event="merge_group", group_files=[])
+        self.assertFalse(applies)
+        self.assertIn("no changed paths", reason)
+        self.assertTrue(self.decide([], event="merge_group", group_files=None)[0])  # missing diff fails closed
+        self.assertFalse(self.decide([], event="merge_group", group_files=["README.md"] * scope.FILE_LIMIT)[0])
+
+    def test_emulator_group_uses_existing_paths(self):
+        for paths, expected in (
+            (["firebase.json"], True),
+            (["backend/database/users.py", "archive/users.py"], True),
+            (["backend/utils/new_module.py"], True),
+            (["backend/unrelated/data.txt", "README.md"], False),
+            ([], False),
+            (None, True),
+        ):
+            with self.subTest(paths=paths):
+                applies, _ = scope.decide("merge_group", EMULATOR, "", "", merge_group_files=paths,
+                                          merge_group_filter="pull_request")
+                self.assertEqual(applies, expected)
+
+    def test_merge_group_file_reader_preserves_unicode_and_newline_paths(self):
+        with tempfile.TemporaryDirectory() as temp:
+            changed_files = Path(temp) / "changed.nul"
+            changed_files.write_bytes(b"README.md\0backend/tests/unit/caf\xc3\xa9\ncontract.py\0")
+            output = Path(temp) / "output"
+            env = dict(os.environ, EVENT_NAME="merge_group", CHANGED_FILES_FILE=str(changed_files),
+                       GITHUB_OUTPUT=str(output))
+            done = subprocess.run(
+                [os.sys.executable, str(HERE / "backend_unit_scope.py"), "--workflow", str(WORKFLOW)],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(len(output.read_text().splitlines()), 2)
+            self.assertIn("applies=true\n", output.read_text())
+
+    def test_changed_files_null_mode_preserves_special_names(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp) / "repo"
+            repo.mkdir()
+            env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1")
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, env=env)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "Workflow test"], check=True, env=env)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "workflow-test@example.invalid"], check=True, env=env)
+            (repo / "README.md").write_text("base\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True, env=env)
+            subprocess.run(["git", "-C", str(repo), "commit", "-qm", "base"], check=True, env=env)
+            special_name = "backend/tests/unit/caf\u00e9\ncontract.py"
+            special_path = repo / special_name
+            special_path.parent.mkdir(parents=True)
+            special_path.write_text("test\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "--", special_name], check=True, env=env)
+            subprocess.run(["git", "-C", str(repo), "commit", "-qm", "special path"], check=True, env=env)
+            done = subprocess.run(
+                ["bash", str(WORKFLOW.parents[2] / "scripts" / "changed-files"), "--null", "HEAD^", "HEAD"],
+                cwd=repo, env=env, capture_output=True, check=True,
+            )
+            self.assertEqual(done.stdout.split(b"\0"), [special_name.encode(), b""])
+
     def test_any_doubt_applies(self):
         self.assertTrue(self.decide(["README.md"], code=1)[0])                      # gh failed
         self.assertTrue(self.decide([])[0])                                         # empty listing
@@ -84,12 +150,14 @@ class Scope(unittest.TestCase):
             done = subprocess.run(["python3", str(HERE / "backend_unit_scope.py"), "--workflow", str(WORKFLOW)],
                                   env=env, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(len(output.read_text().splitlines()), 2)
             self.assertIn("applies=true\n", output.read_text())
             output.unlink()
             env.update(EVENT_NAME="pull_request", REPO="o/r", PR_NUMBER="1", PATH=temp)   # no gh on PATH
             done = subprocess.run([os.sys.executable, str(HERE / "backend_unit_scope.py"), "--workflow", "/nonexistent"],
                                   env=env, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(len(output.read_text().splitlines()), 2)
             self.assertIn("applies=true\n", output.read_text())
 
 
@@ -99,6 +167,18 @@ class Workflow(unittest.TestCase):
     def test_every_pull_request_starts_the_workflow(self):
         block = TEXT[TEXT.index("\n  pull_request:"):TEXT.index("\n  workflow_dispatch:")]
         self.assertNotIn("paths", block.replace("push paths", ""))
+
+    def test_merge_group_trigger_full_ci_and_base_diff_are_pinned(self):
+        block = TEXT[TEXT.index("\n  merge_group:"):TEXT.index("\n  workflow_dispatch:")]
+        self.assertIn("types: [checks_requested]", block)
+        self.assertIn("github.event_name == 'merge_group' && steps.unit-plan.outputs.group_full_ci", TEXT)
+        self.assertIn('scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA"', TEXT)
+        self.assertIn("UNIT_GROUP_BASE:", TEXT)
+        self.assertIn("UNIT_GROUP_HEAD:", TEXT)
+        self.assertIn("github.event_name == 'merge_group' && 'false' || steps.resolve.outputs.full_ci", TEXT)
+        planner = SHARD_PLANNER.read_text(encoding="utf-8")
+        self.assertIn('scripts/changed-files "$base" "$head"', planner)
+        self.assertIn('git rev-parse HEAD', planner)
 
     def test_the_scope_step_may_read_pull_request_files(self):
         permissions = TEXT[TEXT.index("\npermissions:"):TEXT.index("\nconcurrency:")]

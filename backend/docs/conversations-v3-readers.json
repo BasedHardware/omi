@@ -343,6 +343,10 @@
     "policy": "storage",
     "reason": "Producer-side first-week scheduling reads only creation, stored-window, and processing-tier metadata; it does not expose conversation content."
   },
+  "backend/database/summary_auto_retry.py:collection": {
+    "policy": "storage",
+    "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
+  },
   "backend/database/summary_debt_queries.py:collection_group": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
@@ -814,6 +818,10 @@
   "backend/utils/conversations/speaker_resolution.py:get_conversation": {
     "policy": "both",
     "reason": "Explicit recording-layer pipeline/finalization/recovery exception. Reads persisted ownership; recording processing exits before model calls."
+  },
+  "backend/utils/conversations/summary_auto_retry.py:get_conversation": {
+    "policy": "conversations",
+    "reason": "Automatic summary retry reads the product row through read_product (recording rows excluded), the same by-id boundary as the attention Retry runner."
   },
   "backend/utils/conversations/sync_hold_completion.py:get_conversation": {
     "policy": "both",

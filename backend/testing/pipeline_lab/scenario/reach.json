@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "measured_at": "2026-12-05",
- "ref": "9211f32fc3127221cb6f96577e0f6630f0f81270",
+ "ref": "6a48982c66947c72f8df9bb396e08e2216c277cf",
  "dirty": false,
  "how": "scenario run --trace-calls, then scenario reach (scenario/reach.py)",
  "common": [
@@ -134,6 +134,7 @@
   "backend/utils/conversations/v3/client_capability.py",
   "backend/utils/conversations/v3/context.py",
   "backend/utils/conversations/v3/created.py",
+  "backend/utils/conversations/v3/end_priority.py",
   "backend/utils/conversations/v3/end_record.py",
   "backend/utils/conversations/v3/end_requests.py",
   "backend/utils/conversations/v3/finish_landing.py",

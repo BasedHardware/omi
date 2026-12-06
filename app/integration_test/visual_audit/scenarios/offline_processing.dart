@@ -1,5 +1,5 @@
 // Recordings that are not conversations yet, and what Omi did on its own: Home's pending row in
-// Today, the On the Way page it opens, the Activity bell in the header and the Activity page.
+// Today, the On the Way page it opens, and the Activity page in Notifications & Display.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -563,7 +563,7 @@ final offlineProcessingScenarios = <AuditScenario>[
       );
       expect(find.text('Activity'), findsOneWidget);
       expect(find.byKey(const Key('activity_new_dot')), findsOneWidget);
-      await a.shot('Open the bell');
+      await a.shot('Open Activity');
     },
   ),
   AuditScenario(
@@ -586,7 +586,7 @@ final offlineProcessingScenarios = <AuditScenario>[
         providers: [ChangeNotifierProvider<SyncProvider>.value(value: sync)],
       );
       expect(find.text("Uploads aren't going through"), findsOneWidget);
-      await a.shot('Failing uploads reach the bell, not Home');
+      await a.shot('Activity lists failing uploads');
     },
   ),
   AuditScenario(

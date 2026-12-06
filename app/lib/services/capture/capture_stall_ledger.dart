@@ -3,9 +3,11 @@
 // `device_health_*` rows (DeviceHealthTelemetry.syncPolicy):
 //
 // - one progress-clock row, so the 6 h window survives process death;
-// - one row per local day (pruned to 8 days), read by `Mobile Device Health Daily` at rollup.
+// - one row per local day (pruned to 8 days), read by `Mobile Device Health Daily` at rollup; it
+//   also remembers which capture-stall episodes were sent (capture_stall_episode.dart).
 //
-// Nothing here leaves the device except through that existing daily event.
+// Nothing here leaves the device except through that existing daily event, and only whether a
+// condition held or cleared that day: the sent marks never do.
 
 import 'dart:convert';
 
@@ -29,6 +31,10 @@ class CaptureStallDay {
     this.deviceFired = false,
     this.phoneCleared24h = false,
     this.deviceCleared24h = false,
+    this.phoneEntrySent = false,
+    this.deviceEntrySent = false,
+    this.phoneClearSent = false,
+    this.deviceClearSent = false,
   });
 
   final CaptureStallDayVariant variant;
@@ -47,6 +53,13 @@ class CaptureStallDay {
   /// A disconnect is never a clearance.
   final bool deviceCleared24h;
 
+  /// Whether this day already sent each condition's entry and its clear (`Capture Stall Episode`),
+  /// each at most once a day. Local only: never part of the daily event.
+  final bool phoneEntrySent;
+  final bool deviceEntrySent;
+  final bool phoneClearSent;
+  final bool deviceClearSent;
+
   CaptureStallDay merge(CaptureStallDay other) => CaptureStallDay(
         // The strongest resolution seen wins, so one fallback evaluation does not hide a shadow day.
         variant: variant.index <= other.variant.index ? variant : other.variant,
@@ -54,6 +67,10 @@ class CaptureStallDay {
         deviceFired: deviceFired || other.deviceFired,
         phoneCleared24h: phoneCleared24h || other.phoneCleared24h,
         deviceCleared24h: deviceCleared24h || other.deviceCleared24h,
+        phoneEntrySent: phoneEntrySent || other.phoneEntrySent,
+        deviceEntrySent: deviceEntrySent || other.deviceEntrySent,
+        phoneClearSent: phoneClearSent || other.phoneClearSent,
+        deviceClearSent: deviceClearSent || other.deviceClearSent,
       );
 
   Map<String, Object> toJson() => {
@@ -62,6 +79,10 @@ class CaptureStallDay {
         'device': deviceFired,
         'phone_cleared_24h': phoneCleared24h,
         'device_cleared_24h': deviceCleared24h,
+        'phone_entry_sent': phoneEntrySent,
+        'device_entry_sent': deviceEntrySent,
+        'phone_clear_sent': phoneClearSent,
+        'device_clear_sent': deviceClearSent,
       };
 
   static CaptureStallDay? fromJson(Map<dynamic, dynamic> json) {
@@ -73,6 +94,10 @@ class CaptureStallDay {
       deviceFired: json['device'] == true,
       phoneCleared24h: json['phone_cleared_24h'] == true,
       deviceCleared24h: json['device_cleared_24h'] == true,
+      phoneEntrySent: json['phone_entry_sent'] == true,
+      deviceEntrySent: json['device_entry_sent'] == true,
+      phoneClearSent: json['phone_clear_sent'] == true,
+      deviceClearSent: json['device_clear_sent'] == true,
     );
   }
 
@@ -93,10 +118,15 @@ class CaptureStallDay {
       other.phoneFired == phoneFired &&
       other.deviceFired == deviceFired &&
       other.phoneCleared24h == phoneCleared24h &&
-      other.deviceCleared24h == deviceCleared24h;
+      other.deviceCleared24h == deviceCleared24h &&
+      other.phoneEntrySent == phoneEntrySent &&
+      other.deviceEntrySent == deviceEntrySent &&
+      other.phoneClearSent == phoneClearSent &&
+      other.deviceClearSent == deviceClearSent;
 
   @override
-  int get hashCode => Object.hash(variant, phoneFired, deviceFired, phoneCleared24h, deviceCleared24h);
+  int get hashCode => Object.hash(variant, phoneFired, deviceFired, phoneCleared24h, deviceCleared24h, phoneEntrySent,
+      deviceEntrySent, phoneClearSent, deviceClearSent);
 }
 
 /// The detector's persistence. [memory] for tests and platforms without preferences.

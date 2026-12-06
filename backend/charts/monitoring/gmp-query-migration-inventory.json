@@ -1001,6 +1001,134 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "(max(omi_client_device_signal_hourly_owners{signal=\"local_wal_stuck\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool 10) * (max(omi_client_device_signal_hourly_owners{signal=\"local_wal_stuck\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{signal=\"local_wal_stuck\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0)))))",
+      "file": "alerts/device-signals-prometheus.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_device_signal_baseline_owners",
+        "omi_client_device_signal_hour_start_seconds",
+        "omi_client_device_signal_hourly_owners",
+        "omi_client_device_signal_reporting_owners"
+      ],
+      "owner_title": "omi-device-local-wal-stuck-prom",
+      "owner_uid": "omi-device-local-wal-stuck-prom",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(max(omi_client_device_signal_hourly_owners{signal=\"recording_start_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool 10) * (max(omi_client_device_signal_hourly_owners{signal=\"recording_start_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{signal=\"recording_start_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0)))))",
+      "file": "alerts/device-signals-prometheus.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_device_signal_baseline_owners",
+        "omi_client_device_signal_hour_start_seconds",
+        "omi_client_device_signal_hourly_owners",
+        "omi_client_device_signal_reporting_owners"
+      ],
+      "owner_title": "omi-device-recording-start-failed-prom",
+      "owner_uid": "omi-device-recording-start-failed-prom",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(max(omi_client_device_signal_hourly_owners{signal=\"upload_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool 10) * (max(omi_client_device_signal_hourly_owners{signal=\"upload_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{signal=\"upload_failed\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0)))))",
+      "file": "alerts/device-signals-prometheus.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_device_signal_baseline_owners",
+        "omi_client_device_signal_hour_start_seconds",
+        "omi_client_device_signal_hourly_owners",
+        "omi_client_device_signal_reporting_owners"
+      ],
+      "owner_title": "omi-device-upload-failed-prom",
+      "owner_uid": "omi-device-upload-failed-prom",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(max(omi_client_device_signal_hourly_owners{signal=\"wal_backlog_age_24h\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool 5) * (max(omi_client_device_signal_hourly_owners{signal=\"wal_backlog_age_24h\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{signal=\"wal_backlog_age_24h\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0)))))",
+      "file": "alerts/device-signals-prometheus.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_device_signal_baseline_owners",
+        "omi_client_device_signal_hour_start_seconds",
+        "omi_client_device_signal_hourly_owners",
+        "omi_client_device_signal_reporting_owners"
+      ],
+      "owner_title": "omi-device-wal-backlog-age-24h-prom",
+      "owner_uid": "omi-device-wal-backlog-age-24h-prom",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(max(omi_client_device_signal_hourly_owners{signal=\"wal_backlog_over_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool 5) * (max(omi_client_device_signal_hourly_owners{signal=\"wal_backlog_over_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{signal=\"wal_backlog_over_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0)))))",
+      "file": "alerts/device-signals-prometheus.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_device_signal_baseline_owners",
+        "omi_client_device_signal_hour_start_seconds",
+        "omi_client_device_signal_hourly_owners",
+        "omi_client_device_signal_reporting_owners"
+      ],
+      "owner_title": "omi-device-wal-backlog-over-cap-prom",
+      "owner_uid": "omi-device-wal-backlog-over-cap-prom",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(max(omi_client_device_signal_hourly_owners{signal=\"wedge_count_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool 10) * (max(omi_client_device_signal_hourly_owners{signal=\"wedge_count_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{signal=\"wedge_count_cap\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0)))))",
+      "file": "alerts/device-signals-prometheus.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_device_signal_baseline_owners",
+        "omi_client_device_signal_hour_start_seconds",
+        "omi_client_device_signal_hourly_owners",
+        "omi_client_device_signal_reporting_owners"
+      ],
+      "owner_title": "omi-device-wedge-count-cap-prom",
+      "owner_uid": "omi-device-wedge-count-cap-prom",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(max(omi_client_device_signal_hourly_owners{signal=\"wedge_disk_reserve\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool 5) * (max(omi_client_device_signal_hourly_owners{signal=\"wedge_disk_reserve\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{signal=\"wedge_disk_reserve\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0)))))",
+      "file": "alerts/device-signals-prometheus.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_device_signal_baseline_owners",
+        "omi_client_device_signal_hour_start_seconds",
+        "omi_client_device_signal_hourly_owners",
+        "omi_client_device_signal_reporting_owners"
+      ],
+      "owner_title": "omi-device-wedge-disk-reserve-prom",
+      "owner_uid": "omi-device-wedge-disk-reserve-prom",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(max(omi_client_device_signal_hourly_owners{signal=\"wedge_other\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool 10) * (max(omi_client_device_signal_hourly_owners{signal=\"wedge_other\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0))) > bool (2 * max(omi_client_device_signal_baseline_owners{signal=\"wedge_other\"} and ignoring(signal) ((omi_client_device_signal_hour_start_seconds == scalar(max(omi_client_device_signal_hour_start_seconds))) and ((time() - omi_client_device_signal_hour_start_seconds) < 8100) and (omi_client_device_signal_reporting_owners > 0)))))",
+      "file": "alerts/device-signals-prometheus.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_device_signal_baseline_owners",
+        "omi_client_device_signal_hour_start_seconds",
+        "omi_client_device_signal_hourly_owners",
+        "omi_client_device_signal_reporting_owners"
+      ],
+      "owner_title": "omi-device-wedge-other-prom",
+      "owner_uid": "omi-device-wedge-other-prom",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "time() - max(omi_error_class_last_fired_timestamp_seconds) < 900",
       "file": "alerts/error-classes.json",
       "issues": [],
@@ -7016,7 +7144,7 @@
   ],
   "counts": {
     "explicit_bridge": 22,
-    "query_consumers": 454
+    "query_consumers": 462
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

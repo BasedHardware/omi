@@ -226,34 +226,34 @@ class AppLocalizationsRo extends AppLocalizations {
   String get tapSyncToStart => 'Apasă Sincronizează pentru a începe';
 
   @override
-  String get pendantStopQuestionTitle => 'Why did you stop wearing your pendant?';
+  String get pendantStopQuestionTitle => 'De ce ai renunțat să porți pandantivul?';
 
   @override
-  String get pendantStopReasonUncomfortable => 'Uncomfortable to wear';
+  String get pendantStopReasonUncomfortable => 'Inconfortabil de purtat';
 
   @override
-  String get pendantStopReasonHabit => 'I forgot or never got into the habit';
+  String get pendantStopReasonHabit => 'Am uitat de el sau nu m-am obișnuit niciodată cu el';
 
   @override
-  String get pendantStopReasonCharging => 'Charging is a hassle';
+  String get pendantStopReasonCharging => 'Încărcarea este deranjantă';
 
   @override
-  String get pendantStopReasonValue => 'Not useful enough';
+  String get pendantStopReasonValue => 'Nu este suficient de util';
 
   @override
-  String get pendantStopReasonDevice => 'A device problem';
+  String get pendantStopReasonDevice => 'O problemă cu dispozitivul';
 
   @override
-  String get pendantStopReasonOther => 'Other';
+  String get pendantStopReasonOther => 'Alt motiv';
 
   @override
-  String get pendantStopOptionalNote => 'Add a note (optional)';
+  String get pendantStopOptionalNote => 'Adaugă o notă (opțional)';
 
   @override
-  String get pendantStopSendNote => 'Send note';
+  String get pendantStopSendNote => 'Trimite nota';
 
   @override
-  String get pendantStopQuestionThanks => 'Thanks for sharing your feedback';
+  String get pendantStopQuestionThanks => 'Mulțumim pentru feedback';
 
   @override
   String get pendantNotConnected => 'Pandantivul nu este conectat. Conectează pentru a sincroniza.';
@@ -1469,9 +1469,6 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Gratuit în Omi. Plătești direct furnizorului de transcriere.';
-
-  @override
-  String get freeMinutesMonth => '300 de minute gratuite/lună incluse. Nelimitat cu ';
 
   @override
   String get omiUnlimited => 'Omi Nelimitat';
@@ -12014,6 +12011,19 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Actualizați Omi';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'Versiunea $version este gata';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version este gata';
+  }
+
+  @override
   String get updateAvailableTitle => 'Actualizare disponibilă';
 
   @override
@@ -13396,9 +13406,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get connectAnAgent => 'Conectează un agent';
 
   @override
-  String get connectAnAgentSubtitle => 'Obține un prompt de configurare pentru Claude, ChatGPT, Codex sau orice agent';
-
-  @override
   String syncCardSyncingAmount(String amount) {
     return 'Se sincronizează $amount de audio';
   }
@@ -13633,29 +13640,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get activityAttentionSemantics => 'Activitate, necesită atenție';
 
   @override
-  String get connectAgentHeadline => 'Folosește memoria Omi în ChatGPT și în agenții tăi AI';
-
-  @override
-  String get connectAgentIntro =>
-      'Conectează-te o singură dată. Apoi întreabă-i despre conversațiile, amintirile și sarcinile tale.';
-
-  @override
-  String get connectAgentOneTap => 'Cu o singură atingere';
-
-  @override
-  String get connectAgentComputerAgents => 'Agenți cu propriul computer';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Copiază un singur prompt. Omi creează o cheie doar pentru acel agent și o trimite în siguranță.';
-
-  @override
-  String get connectAgentOtherAgent => 'Alt agent';
-
-  @override
-  String get connectAgentKeyActive => 'Cheie activă';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Folosită ultima dată: $time';
   }
@@ -13673,26 +13657,13 @@ class AppLocalizationsRo extends AppLocalizations {
   String get connectChatGptTitle => 'Conectează ChatGPT';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Durează aproximativ 30 de secunde. Aprobi în ChatGPT și funcționează pe telefon și pe computer.';
-
-  @override
   String get connectChatGptStepOpen => 'Deschidem Omi în ChatGPT';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT se deschide direct pe pagina aplicației Omi.';
 
   @override
   String get connectChatGptStepApprove => 'Atinge „Conectare”, apoi conectează-te la Omi';
 
   @override
-  String get connectChatGptStepApproveBody => 'Folosește același cont pe care îl folosești aici.';
-
-  @override
   String get connectChatGptStepReturn => 'Revino în Omi';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Verificăm conexiunea automat.';
 
   @override
   String get openChatGpt => 'Deschide ChatGPT';
@@ -13731,25 +13702,9 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Lipește un singur prompt. $name configurează Omi pe propriul computer.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle =>
-      'Lipește un singur prompt. Agentul tău configurează Omi pe propriul computer.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'Cheia „$name” a fost creată';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'Promptul conține un link de unică folosință, nu cheia propriu-zisă. Se deschide o singură dată și expiră într-o oră. Poți revoca cheia de aici oricând.';
-
-  @override
-  String get connectAgentPreparing => 'Se creează o cheie și un link securizat…';
 
   @override
   String get connectAgentPrepareFailed => 'Cheia nu a putut fi creată. Verifică-ți conexiunea și încearcă din nou.';
@@ -13758,16 +13713,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get copyPrompt => 'Copiază promptul';
 
   @override
-  String get connectAgentNewLink => 'Linkul a expirat? Creează unul nou';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$name este conectat';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name deține o cheie Omi. Revoc-o pentru a opri accesul. Te poți conecta din nou oricând.';
   }
 
   @override
@@ -13781,41 +13728,10 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Întreabă despre această conversație';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'Deschide ChatGPT cu întrebarea pregătită. Găsește conversația prin Omi, deci nu trebuie să lipești transcrierea.';
-
-  @override
-  String get askYourQuestion => 'Întrebarea ta';
-
-  @override
-  String get askSuggestFollowUp => 'Redactează un e-mail de follow-up pe baza acestei conversații.';
-
-  @override
-  String get askSuggestCommitments => 'La ce m-am angajat în această conversație?';
-
-  @override
-  String get askSuggestDoc => 'Transformă această conversație într-un document scurt.';
-
-  @override
-  String get askInChatGpt => 'Întreabă ChatGPT';
-
-  @override
-  String get copyForAnyApp => 'Copiază pentru orice aplicație';
-
-  @override
-  String get askConnectChatGptFirst => 'Conectează ChatGPT o singură dată ca să-l întrebi despre conversațiile tale.';
-
-  @override
   String get reconnect => 'Reconectează';
 
   @override
   String get chatGptNeedsReconnect => 'Are nevoie de mai mult acces. Reconectează pentru a remedia.';
-
-  @override
-  String get connectAgentWaiting => 'Se așteaptă ca agentul să-și folosească cheia';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -16279,28 +16195,13 @@ class AppLocalizationsRo extends AppLocalizations {
   String get connectClaudeTitle => 'Conectează Claude';
 
   @override
-  String get connectClaudeSubtitle =>
-      'Durează aproximativ un minut. Adaugi Omi o singură dată în Claude și îl poți folosi pe telefon și pe computer.';
-
-  @override
   String get connectClaudeStepCopy => 'Copiem linkul serverului Omi';
-
-  @override
-  String get connectClaudeStepCopyBody => 'Linkul va fi în clipboard când se deschide Claude.';
 
   @override
   String get connectClaudeStepAdd => 'Lipește-l într-un conector personalizat';
 
   @override
-  String get connectClaudeStepAddBody =>
-      'Claude se deschide la „Adaugă un conector personalizat”. Dă-i numele Omi și lipește linkul.';
-
-  @override
   String get connectClaudeStepApprove => 'Atinge Adaugă, apoi Conectează și autentifică-te în Omi';
-
-  @override
-  String get connectClaudeStepApproveBody =>
-      'Folosește același cont ca aici, apoi revino. Verificăm automat conexiunea.';
 
   @override
   String get connectClaudeOpen => 'Copiază linkul și deschide Claude';
@@ -16316,33 +16217,9 @@ class AppLocalizationsRo extends AppLocalizations {
       'Claude nu va mai putea accesa amintirile, conversațiile sau sarcinile tale din Omi.';
 
   @override
-  String get connectAiPromptTitle => 'Folosește Omi cu AI-ul pe care îl folosești deja';
-
-  @override
-  String get connectAiPromptSubtitle =>
-      'Conectează-l o singură dată, apoi întreabă despre conversațiile, amintirile și sarcinile tale.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'O atingere';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Aproximativ un minut';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Nu folosesc instrumente AI';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Dacă Claude solicită un OAuth Client ID, introdu $clientId și lasă secretul clientului necompletat.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'Te poți conecta oricând din Setări › $destination.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor și altele';
 
   @override
   String get connectAiPromptGearHint => 'Conectează ChatGPT, Claude sau agenții tăi oricând din Setări.';
@@ -16765,4 +16642,265 @@ class AppLocalizationsRo extends AppLocalizations {
   String newOwnerOfferLastDayMeta(String price, String date) {
     return 'Oferta de $price pentru primul an de Pro se încheie pe $date';
   }
+
+  @override
+  String get connectAgentAdd => 'Adaugă un agent';
+
+  @override
+  String get connectAgentAddTitle => 'Adaugă un agent';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, asistentul meu…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Introdu un nume pentru agent.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return 'Folosește cel mult $max de caractere.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => 'Folosește un nume fără „(Omi app)”.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return 'Ai conectat deja un agent pe nume $name. Deschide-l în schimb din listă.';
+  }
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Cheie copiată. Lipește-o doar în seiful de secrete al agentului tău, apoi golește clipboardul.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Copiezi chiar cheia?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Oricine are această cheie poate citi amintirile și conversațiile tale din Omi până când o revoci. Lipește-o doar în seiful de secrete al lui $name, niciodată într-un chat.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Copiază cheia';
+
+  @override
+  String get connectAgentKeyWhat => 'Cheie';
+
+  @override
+  String get connectAgentYourAgents => 'Alți agenți';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return 'Deconectezi $name?';
+  }
+
+  @override
+  String get connectMuseStepPrompt => 'Lipește promptul în Muse';
+
+  @override
+  String get connectMuseStepClientId => 'Introdu ID-ul de client Omi';
+
+  @override
+  String get connectMuseStepApprove => 'Deschide linkul și autentifică-te în Omi';
+
+  @override
+  String get connectMuseCopyClientId => 'Copiază ID-ul clientului';
+
+  @override
+  String get connectMuseClientIdWhat => 'ID-ul clientului';
+
+  @override
+  String get homeAgentCardTitle => 'Conectează la Omi instrumentele AI pe care le folosești deja';
+
+  @override
+  String get onboardingAiToolsTitle => 'Ce AI folosești?';
+
+  @override
+  String get onboardingAiToolsOther => 'Altele';
+
+  @override
+  String get connectAgentAgents => 'Agenți';
+
+  @override
+  String get connectAgentWaitingToConnect => 'În așteptarea conexiunii';
+
+  @override
+  String get connectAgentLinkOnce => 'Linkul funcționează o singură dată și expiră în 1 oră.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Link nou';
+
+  @override
+  String get onboardingAiToolsNone => 'Nu folosesc instrumente AI';
+
+  @override
+  String get onboardingAiToolsPick => 'Alege unul pentru a-l conecta la Omi.';
+
+  @override
+  String get deviceLinkNotConnected => 'Neconectat';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return 'Neconectat de la $time';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device nu este în apropiere';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Adu-l mai aproape sau verifică dacă este încărcat';
+
+  @override
+  String get connectAgentIntroTitle => 'Conectează Omi la agenții tăi AI';
+
+  @override
+  String get onboardingAiToolsMemoryTitle => 'Dă-i asistentului tău AI o memorie';
+
+  @override
+  String get onboardingAgentExample1 => 'Priya vrea factura pentru Halvorsen până joi. O pregătesc?';
+
+  @override
+  String get onboardingAgentExample2 => 'Marcus vrea să discutați prețurile marți la 10. Trimit invitația?';
+
+  @override
+  String get onboardingAgentExample3 =>
+      'Dana zice că reînnoirea depinde de remedierea onboardingului. Compun un răspuns?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena zice că întâlnirea s-a mutat la Asheville. Schimb rezervarea la hotel?';
+
+  @override
+  String get onboardingAgentExample5 => 'Joon vrea chestionarul de securitate înainte de apelul cu Acme. Îl încep?';
+
+  @override
+  String get onboardingAgentExample6 => 'Ines zice că boardul vrea date despre clienții pierduți, nu venituri. Refac?';
+
+  @override
+  String get onboardingAgentExample7 => 'Tom a mutat întâlnirea 1:1 pe miercuri. Vrea întâi o schiță a planului.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kenji vrea doar 5 pe lista de interviuri până pe 14. Îi selectez?';
+
+  @override
+  String get onboardingAgentExample9 => 'I-ai promis lui Ben un răspuns despre prețul pilotului după apel. Îl schițez?';
+
+  @override
+  String get onboardingAgentExample10 => 'Echipa Rosei vrea planul de migrare în scris înainte de evaluarea de luni.';
+
+  @override
+  String get onboardingAgentExample11 => 'Ziua Miei e sâmbătă. A pomenit de o geacă albastră. O caut?';
+
+  @override
+  String get onboardingAgentExample12 => 'Bunica face 90 de ani în iunie. Îți amintesc s-o suni în săptămâna aceea?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonah vrea de ziua lui kitul de construit robotul roșu. Îl caut?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko are recital joi la 18:00. Mut apelul tău de la aceeași oră?';
+
+  @override
+  String get onboardingAgentExample15 => 'Sora lui Ravi vine vineri. Vrei idei de cină pentru patru?';
+
+  @override
+  String get onboardingAgentExample16 => 'Aniversarea voastră e pe 14 și ai zis că Maren vrea un pick-up.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana ți-a cerut rețeta de maia. Vrei să i-o trimit?';
+
+  @override
+  String get onboardingAgentExample18 => 'Mama ta face 60 de ani în aprilie. Încep să planific o excursie la Kyoto?';
+
+  @override
+  String get onboardingAgentExample19 => 'I-ai promis lui Noor pozele de Eid. Le trimit acum?';
+
+  @override
+  String get onboardingAgentExample20 =>
+      'Dev aterizează vineri la 9:40 și ai zis că-l iei de la aeroport. Adaug în calendar?';
+
+  @override
+  String get onboardingAgentExample21 => 'Instalatorul vine marți între 8 și 12. Îți blochez dimineața în calendar?';
+
+  @override
+  String get onboardingAgentExample22 => 'Frânele costă 640 USD și trebuie reparate până în martie. Pun un memento?';
+
+  @override
+  String get onboardingAgentExample23 => 'Dna Okafor a cerut formularul pentru excursie până luni. Îți amintesc?';
+
+  @override
+  String get onboardingAgentExample24 => 'Chiria crește la 1.850 USD de la 1 feb. Verific data notificării?';
+
+  @override
+  String get onboardingAgentExample25 => 'Nu mai ai ouă și lapte de ovăz. Le adaug pe amândouă pe listă?';
+
+  @override
+  String get onboardingAgentExample26 => 'Ți s-a spus că pașaportul expiră în mai. Încep demersurile pentru unul nou?';
+
+  @override
+  String get onboardingAgentExample27 => 'Pianul se mută joia la 16:15. Schimb ora la care o iei pe Maya?';
+
+  @override
+  String get onboardingAgentExample28 => 'Veterinarul zice că Biscuit trebuie vaccinat pe 3 martie. Fac programarea?';
+
+  @override
+  String get onboardingAgentExample29 => 'Biroul de autorizații închide vinerea la 16:00. Mergi joi?';
+
+  @override
+  String get onboardingAgentExample30 => 'Contabilul vrea chitanțele până pe 31 ianuarie. Creez un dosar?';
+
+  @override
+  String get onboardingAgentExample31 => 'Ai zis că vrei să înveți portugheză. Rezerv 10 minute pe zi?';
+
+  @override
+  String get onboardingAgentExample32 => 'Am salvat localul de pe Fifth Avenue cu cel mai bun ramen, după tine.';
+
+  @override
+  String get onboardingAgentExample33 =>
+      'Ai pomenit maratonul de trei ori săptămâna asta. Vrei un plan de antrenament?';
+
+  @override
+  String get onboardingAgentExample34 =>
+      'Trei persoane au recomandat aceeași carte despre Kyoto. E pe lista ta de lectură.';
+
+  @override
+  String get onboardingAgentExample35 => 'Ai zis că-l suni înapoi pe tata. Îți rezerv 20 de minute duminică?';
+
+  @override
+  String get onboardingAgentExample36 => 'Am salvat ideea de pe drumul spre casă cu mica bibliotecă din hol.';
+
+  @override
+  String get onboardingAgentExample37 => 'Joi vrei s-o întrebi pe Maya de job. Îți pregătesc câteva notițe?';
+
+  @override
+  String get onboardingAgentExample38 => 'Am rezumat cursul în trei idei și am inclus întrebarea ta. Vrei să-l vezi?';
+
+  @override
+  String get onboardingAgentExample39 => 'La cină ai zis că ați fost la Lisabona în 2019, nu în 2018. Verific?';
+
+  @override
+  String get onboardingAgentExample40 => 'La plimbare, i-ai promis lui Jen rețeta. O trimit acum?';
+
+  @override
+  String get onboardingAgentExample41 =>
+      'Fiica ta a întrebat de trei ori despre Lună. Îi pregătesc un răspuns pe înțelesul ei?';
+
+  @override
+  String get onboardingAgentExample42 => 'I-ai zis meșterului „tipul cu duba”. Vrei numărul lui?';
+
+  @override
+  String get onboardingAgentExample43 => 'Pe hol ai zis „hai să reluăm discuția despre buget joi”. Pun în calendar?';
+
+  @override
+  String get onboardingAgentExample44 => 'Mai alergi cei 5 km sâmbătă? Îți pun un memento la 6:30?';
+
+  @override
+  String get onboardingAgentExample45 => 'I-ai zis Anei că nu mai mergeți la Berlin. Anulez rezervarea la hotel?';
+
+  @override
+  String get onboardingAgentExample46 => 'Ai zis că localul thailandez închide la 22:00. E 21:40. Sun în avans?';
+
+  @override
+  String get onboardingAgentExample47 => 'Ai zis că busuiocul se ofilește. Îți amintesc să-l uzi?';
 }

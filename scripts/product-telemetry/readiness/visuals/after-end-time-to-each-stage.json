@@ -1,0 +1,76 @@
+{
+  "display": "ActionsLineGraph",
+  "chartSettings": {
+    "xAxis": {
+      "column": "period"
+    },
+    "yAxis": [
+      {
+        "column": "ready_minutes",
+        "settings": {
+          "display": {
+            "color": "#19825f",
+            "label": "Conversation ready (card and transcript)",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " min",
+            "decimalPlaces": 2
+          }
+        }
+      },
+      {
+        "column": "title_minutes",
+        "settings": {
+          "display": {
+            "color": "#a47731",
+            "label": "Title",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " min",
+            "decimalPlaces": 2
+          }
+        }
+      },
+      {
+        "column": "summary_minutes",
+        "settings": {
+          "display": {
+            "color": "#8064b8",
+            "label": "Summary",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " min",
+            "decimalPlaces": 2
+          }
+        }
+      },
+      {
+        "column": "delivered_minutes",
+        "settings": {
+          "display": {
+            "color": "#438eb8",
+            "label": "Post-processing",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": " min",
+            "decimalPlaces": 2
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "legendPosition": "top",
+    "leftYAxisSettings": {
+      "label": "Minutes after End",
+      "startAtZero": true
+    }
+  }
+}

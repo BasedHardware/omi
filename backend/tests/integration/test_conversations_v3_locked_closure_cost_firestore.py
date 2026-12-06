@@ -206,11 +206,14 @@ def outline_entries(group, every):
                     'first_line': f,
                     'title': 'Synthetic plan',
                     'line': 'You planned the day.',
-                    'kind': 'conversation',
-                    # Different people per topic keep sit-down joining from merging the topics back together.
-                    **({'people': [f'Person {f}']} if every else {}),
+                    # Under CONVERSATIONS_V3_SURGICAL_COHESION (default on) sit-down joining merges neighbouring
+                    # conversation topics of one stretch even across people, which would fold the four-line topics
+                    # into one window past refinement's eight-donor cap. A long (>= MIN_HOME_WORDS) voice_work topic
+                    # between each pair never joins, so every conversation window stays four lines and refinement
+                    # still has a bounded 2-8 donor merge to offer.
+                    'kind': 'conversation' if not every or index % 2 == 0 else 'voice_work',
                 }
-                for f in firsts
+                for index, f in enumerate(firsts)
             ]
         }
     )

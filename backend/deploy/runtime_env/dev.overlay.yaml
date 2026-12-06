@@ -6,6 +6,8 @@ overlay:
   llm_gateway:
     static_address_name: dev-llm-gateway-ilb-ip-address
     env:
+      # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
+      OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
       # Dev still reads proactivity_v2 from PostHog; prod reads the Omi flag store.
       PROACTIVITY_V2_POSTHOG_TOKEN:
         value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
@@ -16,6 +18,8 @@ overlay:
   gke:
     backend-listen:
       env:
+        # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
+        OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
         STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
         STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
         PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
@@ -121,6 +125,8 @@ overlay:
           value: '0'
     pusher:
       env:
+        # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
+        OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
         DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
         BATCH_READY_COUNT_CAP_ENABLED: {value: 'true', category: ops_kill}
         PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
@@ -353,6 +359,8 @@ overlay:
       name: dev-omi-backend-config
   desktop_backend:
     env:
+      # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
+      OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
       OMI_FIRESTORE_DATA_PLANE_PROJECT:
         value: based-hardware
     secrets:
@@ -381,6 +389,8 @@ overlay:
             secret: POSTHOG_PROJECT_API_KEY
             version: latest
         env:
+          # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
+          OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           PREPAID_CODE_REDEEM: {value: 'off', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
@@ -473,6 +483,8 @@ overlay:
             secret: POSTHOG_PROJECT_API_KEY
             version: latest
         env:
+          # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
+          OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
@@ -577,6 +589,8 @@ overlay:
             secret: POSTHOG_PROJECT_API_KEY
             version: latest
         env:
+          # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
+          OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
@@ -659,6 +673,8 @@ overlay:
             secret: POSTHOG_PROJECT_API_KEY
             version: latest
         env:
+          # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
+          OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
@@ -733,6 +749,8 @@ overlay:
         flags:
           --service-account: dev-backend-runtime@based-hardware-dev.iam.gserviceaccount.com
         env:
+          # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
+          OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           PINECONE_INDEX_NAME:
             value: memories-backend-dev
           OMI_CUSTOMER_DATA_PROJECT:
@@ -746,6 +764,8 @@ overlay:
           --service-account: dev-backend-runtime@based-hardware-dev.iam.gserviceaccount.com
           --remove-env-vars: HOSTED_PUSHER_API_URL
         env:
+          # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
+          OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           PINECONE_INDEX_NAME:
             value: memories-backend-dev
           REDIS_DB_HOST:
@@ -760,6 +780,8 @@ overlay:
         - HOSTED_PUSHER_API_URL
       frame-request-retention-job:
         env:
+          # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
+          OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
           GOOGLE_CLOUD_PROJECT:
@@ -770,6 +792,8 @@ overlay:
         flags:
           --service-account: dev-backend-runtime@based-hardware-dev.iam.gserviceaccount.com
         env:
+          # SCA-6184 cutover: prod-project clients only; dev-local clients stay on their own (default). Rollback: set (default).
+          OMI_FIRESTORE_DATA_PLANE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           DAY3_REENGAGEMENT_EMAIL_ENABLED:
             value: 'false'
           OMI_CUSTOMER_DATA_PROJECT:
