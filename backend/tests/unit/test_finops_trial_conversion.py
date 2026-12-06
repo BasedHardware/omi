@@ -250,3 +250,35 @@ def test_update_plan_revenue_trials_loads_stage_and_updates(tmp_path, monkeypatc
     assert 'UPDATE `based-hardware.omi_finops.plan_revenue_daily` AS t' in bq_calls[1][1]
     assert 'SET standard_trialing_subs = s.standard_trialing_subs' in bq_calls[1][1]
     assert removed  # temp stage table cleaned up
+
+
+def test_preserve_existing_plan_trials_keeps_prior_values_on_skipped_pull():
+    loader = load('load_bigquery')
+    plan_rows = [
+        {
+            'date': '2026-11-10',
+            'plan': 'unlimited_v2',
+            'mrr_usd': 50000.0,
+            'standard_trialing_subs': None,
+            'long_trialing_subs': None,
+            'trial_conversion_rate': None,
+            'trial_credit_usd_day': None,
+        }
+    ]
+    prior = json.dumps(
+        [
+            {
+                'date': '2026-11-10',
+                'standard_trialing_subs': '610',
+                'long_trialing_subs': '85',
+                'trial_conversion_rate': '0.53',
+                'trial_credit_usd_day': '275.25',
+            }
+        ]
+    )
+    merged = loader.preserve_existing_plan_trials(plan_rows, ['2026-11-10'], lambda args, stdin=None: prior)
+    assert merged[0]['standard_trialing_subs'] == 610
+    assert merged[0]['long_trialing_subs'] == 85
+    assert merged[0]['trial_conversion_rate'] == pytest.approx(0.53)
+    assert merged[0]['trial_credit_usd_day'] == pytest.approx(275.25)
+    assert merged[0]['mrr_usd'] == 50000.0

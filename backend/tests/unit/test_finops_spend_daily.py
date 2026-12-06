@@ -828,8 +828,10 @@ def test_margin_daily_never_sums_a_mixed_basis_day_and_needs_the_stripe_split(mo
     modules.loader.ensure_table('margin_daily')
     sql = queries[0]
     assert "IF(LOGICAL_AND(basis_version = '2026-11-28.1'), SUM(IF(in_margin_basis, usd, 0)), NULL)" in sql
+    assert "COUNTIF(source = 'mercury') > 0" in sql
     assert "COUNTIF(line = 'stripe_fees_subscription') > 0 AS complete" in sql
     assert "saas_product_runtime" not in sql
+    assert "SUM(IF(in_all_in AND NOT STARTS_WITH(line, 'saas_'), usd, 0))" in sql
     assert "AS fixed_cloud_usd" in sql
     assert "AS fixed_cloud_usd_7d" in sql
     assert "AS trial_adjusted_variable_margin_pct" in sql

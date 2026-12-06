@@ -254,10 +254,15 @@ WITH spend AS (
          STRING_AGG(DISTINCT basis_version, ', ' ORDER BY basis_version) AS basis_version,
          LOGICAL_AND(basis_version = '{v}') AS current_basis,
          COUNTIF(source = 'billing_export') > 0 AND COUNTIF(line = 'llm_openai') > 0
+           AND COUNTIF(source = 'mercury') > 0
            AND COUNTIF(line = 'stripe_fees_subscription') > 0 AS complete,
          -- A day mixing basis versions is never summed: old and new rows mean different things.
+         -- Option A excludes saas_* from all_in_usd and fixed_cloud_usd even across any
+         -- unbackfilled pre-Option-A rows so 7-day sums never mix old/new SaaS classifications.
          IF(LOGICAL_AND(basis_version = '{v}'), SUM(IF(in_margin_basis, usd, 0)), NULL) AS variable_usd,
-         IF(LOGICAL_AND(basis_version = '{v}'), SUM(IF(in_all_in, usd, 0)), NULL) AS all_in_usd,
+         IF(LOGICAL_AND(basis_version = '{v}'),
+            SUM(IF(in_all_in AND NOT STARTS_WITH(line, 'saas_'), usd, 0)),
+            NULL) AS all_in_usd,
          IF(LOGICAL_AND(basis_version = '{v}'),
             SUM(IF(in_all_in AND NOT in_margin_basis AND NOT STARTS_WITH(line, 'saas_'), usd, 0)),
             NULL) AS fixed_cloud_usd,
@@ -900,6 +905,61 @@ def build_rows(
     return out, dates
 
 
+TRIAL_COLUMNS = (
+    "standard_trialing_subs",
+    "long_trialing_subs",
+    "trial_conversion_rate",
+    "trial_credit_usd_day",
+)
+
+
+def preserve_existing_plan_trials(plan_rows: list[dict], dates: list[str], bq_fn) -> list[dict]:
+    """Preserve prior non-NULL trial columns on dates where this run had no ready trial artifact.
+
+    Prevents a skipped/403 trial-conversion pull from wiping previously populated trial fields
+    when plan_revenue_daily is replaced during a regular run (panel F2).
+    """
+    missing_dates = sorted(
+        {r["date"] for r in plan_rows if r.get("date") in dates and all(r.get(c) is None for c in TRIAL_COLUMNS)}
+    )
+    if not missing_dates:
+        return plan_rows
+    in_list = ", ".join("DATE('%s')" % dt.date.fromisoformat(d).isoformat() for d in missing_dates)
+    sql = (
+        "SELECT FORMAT_DATE('%F', date) AS date, "
+        "MAX(standard_trialing_subs) AS standard_trialing_subs, "
+        "MAX(long_trialing_subs) AS long_trialing_subs, "
+        "MAX(trial_conversion_rate) AS trial_conversion_rate, "
+        "MAX(trial_credit_usd_day) AS trial_credit_usd_day "
+        "FROM `{p}.{ds}.plan_revenue_daily` "
+        "WHERE date IN ({in_list}) "
+        "GROUP BY date"
+    ).format(p=PROJECT, ds=DATASET, in_list=in_list)
+    try:
+        raw_json = bq_fn(["query", "--use_legacy_sql=false", "--format=json"], stdin=sql)
+        prior = {row["date"]: row for row in json.loads(raw_json or "[]") if row.get("date")}
+    except (SystemExit, ValueError):
+        return plan_rows
+    if not prior:
+        return plan_rows
+    out = []
+    for row in plan_rows:
+        d = row.get("date")
+        if d in prior and all(row.get(c) is None for c in TRIAL_COLUMNS):
+            prev = prior[d]
+            merged = dict(row)
+            for col in ("standard_trialing_subs", "long_trialing_subs"):
+                if prev.get(col) is not None:
+                    merged[col] = int(prev[col])
+            for col in ("trial_conversion_rate", "trial_credit_usd_day"):
+                if prev.get(col) is not None:
+                    merged[col] = float(prev[col])
+            out.append(merged)
+        else:
+            out.append(row)
+    return out
+
+
 def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dict[str, int]:
     """Backfill/refresh only the 4 nullable trial columns on existing plan_revenue_daily rows.
 
@@ -1001,11 +1061,11 @@ def main() -> None:
     if not a.spend_only:
         loaded.update(load_vendor_balance(pathlib.Path(a.raw), a.run_id, computed_at, ensure_table, load_replace, bq))
     loaded.update(load_modulate_modelled(pathlib.Path(a.raw), a.run_id, computed_at, ensure_table, load_replace))
-    # Reconcile plan_revenue_daily trial columns before replacing the margin_daily view.
+    # Always reconcile plan_revenue_daily schema before load_spend_daily replaces margin_daily,
+    # even in --spend-only mode when the optional trial artifact is missing or skipped.
+    ensure_table("plan_revenue_daily")
     if a.spend_only:
         loaded.update(update_plan_revenue_trials(pathlib.Path(a.raw), ensure_table, bq))
-    else:
-        ensure_table("plan_revenue_daily")
     loaded.update(
         load_spend_daily(
             pathlib.Path(a.raw), pathlib.Path(a.derived), a.run_id, computed_at, ensure_table, load_replace
@@ -1018,6 +1078,8 @@ def main() -> None:
             break
         ensure_table(name)
         rows = tables[name]
+        if name == "plan_revenue_daily":
+            rows = preserve_existing_plan_trials(rows, dates, bq)
         if name == "unit_cost_daily":
             rows = rows + load_allocations(bq, PROJECT, DATASET, rows, a.run_id, computed_at)
         loaded[name] = load_replace(name, rows, dates)
