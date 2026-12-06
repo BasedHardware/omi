@@ -257,12 +257,11 @@ WITH spend AS (
            AND COUNTIF(source = 'mercury') > 0
            AND COUNTIF(line = 'stripe_fees_subscription') > 0 AS complete,
          -- A day mixing basis versions is never summed: old and new rows mean different things.
-         -- Option A excludes saas_* from all_in_usd and fixed_cloud_usd even across any
-         -- unbackfilled pre-Option-A rows so 7-day sums never mix old/new SaaS classifications.
+         -- Keep all_in_usd equal to SUM(IF(in_all_in, usd, 0)) so spend_daily, margin_daily,
+         -- settled_plan_costs, and the TV wall stack-vs-totals gate always agree on every date;
+         -- fixed_cloud_usd isolates Prod Fixed Cloud (excluding any legacy saas_* fixed rows).
          IF(LOGICAL_AND(basis_version = '{v}'), SUM(IF(in_margin_basis, usd, 0)), NULL) AS variable_usd,
-         IF(LOGICAL_AND(basis_version = '{v}'),
-            SUM(IF(in_all_in AND NOT STARTS_WITH(line, 'saas_'), usd, 0)),
-            NULL) AS all_in_usd,
+         IF(LOGICAL_AND(basis_version = '{v}'), SUM(IF(in_all_in, usd, 0)), NULL) AS all_in_usd,
          IF(LOGICAL_AND(basis_version = '{v}'),
             SUM(IF(in_all_in AND NOT in_margin_basis AND NOT STARTS_WITH(line, 'saas_'), usd, 0)),
             NULL) AS fixed_cloud_usd,
@@ -1012,6 +1011,89 @@ def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dic
         )
 
 
+def refresh_settled_plan_allocations(dates: list[str], bq_fn, load_replace_fn) -> dict[str, int]:
+    """Re-pin unit_cost_daily ledger_*_total plan allocations for restated spend-only dates.
+
+    Spend-only restatements change spend_daily classifications (and thus settlement_revision)
+    without running the full unit-cost job. Recomputing ONLY ledger_variable_total and
+    ledger_all_in_total under each date's existing (run_id, computed_at) keeps Margin by plan
+    reconciled without modifying base unit-cost driver rows or historical MRR rows.
+    """
+    from collections import defaultdict
+    from settled_plan_costs import (
+        ALL_IN_COMPONENT,
+        MAX_BYTES,
+        MAX_DATES,
+        VARIABLE_COMPONENT,
+        allocate,
+        settlement_query,
+    )
+
+    norm_dates = sorted({dt.date.fromisoformat(d).isoformat() for d in dates})
+    if not norm_dates:
+        return {}
+    in_list = ", ".join("DATE('%s')" % d for d in norm_dates)
+    fetch_sql = (
+        "SELECT FORMAT_DATE('%F', date) AS date, segment_type, segment, component, usd, users, "
+        "run_id, FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%E6SZ', computed_at) AS computed_at, inputs_settled "
+        "FROM `{p}.{ds}.unit_cost_daily` "
+        "WHERE date IN ({in_list}) AND segment_type = 'plan' "
+        "QUALIFY DENSE_RANK() OVER (PARTITION BY date ORDER BY computed_at DESC, run_id DESC) = 1"
+    ).format(p=PROJECT, ds=DATASET, in_list=in_list)
+    raw = json.loads(
+        bq_fn(["query", "--use_legacy_sql=false", "--format=json", "--max_rows=50000"], stdin=fetch_sql) or "[]"
+    )
+    by_day: dict[str, list[dict]] = defaultdict(list)
+    meta_by_day: dict[str, tuple[str, str]] = {}
+    for row in raw:
+        if row.get("component") in (VARIABLE_COMPONENT, ALL_IN_COMPONENT):
+            continue
+        settled_val = row.get("inputs_settled")
+        if not (settled_val is True or str(settled_val).lower() == "true"):
+            continue
+        day = row["date"]
+        normalized = dict(row)
+        normalized["usd"] = float(row["usd"]) if row.get("usd") is not None else 0.0
+        normalized["users"] = int(row["users"]) if row.get("users") is not None else 0
+        normalized["inputs_settled"] = True
+        by_day[day].append(normalized)
+        meta_by_day[day] = (row["run_id"], row["computed_at"])
+    days = sorted(by_day)
+    if not days:
+        return {}
+    alloc_rows: list[dict] = []
+    alloc_days: list[str] = []
+    for i in range(0, len(days), MAX_DATES):
+        chunk = days[i : i + MAX_DATES]
+        sql = settlement_query(PROJECT, DATASET, chunk)
+        res = json.loads(
+            bq_fn(
+                [
+                    "query",
+                    "--use_legacy_sql=false",
+                    "--format=json",
+                    f"--maximum_bytes_billed={MAX_BYTES}",
+                    "--job_timeout_ms=30000",
+                ],
+                stdin=sql,
+            )
+            or "[]"
+        )
+        for item in sorted((json.loads(r["settlement"]) for r in res), key=lambda s: s["day"]):
+            day = item["day"]
+            run_id, computed_at = meta_by_day[day]
+            alloc_rows.extend(allocate(by_day[day], item, run_id, computed_at))
+            alloc_days.append(day)
+    if not alloc_rows:
+        return {}
+    extra_delete = " AND segment_type = 'plan' AND component IN ('%s', '%s')" % (VARIABLE_COMPONENT, ALL_IN_COMPONENT)
+    count = load_replace_fn("unit_cost_daily", alloc_rows, alloc_days, extra_delete=extra_delete)
+    sys.stderr.write(
+        "  unit_cost_daily: refreshed %d ledger plan allocation rows for %d days\n" % (count, len(alloc_days))
+    )
+    return {"unit_cost_daily_ledger_allocations": count}
+
+
 def main() -> None:
     from settled_plan_costs import check_date_bound, load_allocations, plan_dates
 
@@ -1024,8 +1106,9 @@ def main() -> None:
     ap.add_argument(
         "--spend-only",
         action="store_true",
-        help="load only the spend tables (Mercury, Stripe fees, Modulate modelled, spend_daily, margin_daily); "
-        "never unit-cost or plan-revenue rows (a backfill must not restate MRR with today's book)",
+        help="load only the spend tables (Mercury, Stripe fees, Modulate modelled, spend_daily, margin_daily), "
+        "refresh only the 4 nullable trial columns on existing plan_revenue_daily rows, and re-pin existing "
+        "unit_cost_daily ledger_*_total plan allocations (never restating historical MRR or base unit-cost rows)",
     )
     a = ap.parse_args()
     acct = assert_writer_identity()
@@ -1068,6 +1151,8 @@ def main() -> None:
             pathlib.Path(a.raw), pathlib.Path(a.derived), a.run_id, computed_at, ensure_table, load_replace
         )
     )
+    if a.spend_only:
+        loaded.update(refresh_settled_plan_allocations(dates, bq, load_replace))
     # Publish the discoverable unit-cost total last. Gap-fill checks its run_id
     # against spend's billing rows, so a failed spend load cannot hide a hole.
     for name in ("unit_cost_reconciliation", "plan_revenue_daily", "unit_cost_user_day", "unit_cost_daily"):

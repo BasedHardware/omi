@@ -303,3 +303,85 @@ def test_preserve_existing_plan_trials_fails_closed_on_query_error():
 
     with pytest.raises(SystemExit, match='bq query failed'):
         loader.preserve_existing_plan_trials(plan_rows, ['2026-11-10'], boom)
+
+
+def test_pull_trial_conversion_emits_fallback_telemetry_on_skip(tmp_path, monkeypatch):
+    ps = load('pull_stripe')
+    events = []
+    monkeypatch.setattr(ps, '_record_trial_fallback', lambda reason: events.append(reason))
+
+    def err_403(path, **params):
+        raise urllib.error.HTTPError('https://api.stripe.com/v1/invoices', 403, 'Forbidden', {}, None)
+
+    def err_500(path, **params):
+        raise urllib.error.HTTPError('https://api.stripe.com/v1/invoices', 500, 'Server Error', {}, None)
+
+    def err_page(path, **params):
+        raise ps.FeeUnavailable('pagination failed')
+
+    ps.pull_trial_conversion(err_403, tmp_path, [], '2026-11-08', '2026-11-10')
+    ps.pull_trial_conversion(err_500, tmp_path, [], '2026-11-08', '2026-11-10')
+    ps.pull_trial_conversion(err_page, tmp_path, [], '2026-11-08', '2026-11-10')
+    assert events == ['permission_unavailable', 'http_error', 'error']
+
+
+def test_refresh_settled_plan_allocations_repins_ledger_rows_only():
+    loader = load('load_bigquery')
+    unit_rows = [
+        {
+            'date': '2026-12-04',
+            'segment_type': 'plan',
+            'segment': 'unlimited_v2',
+            'component': comp,
+            'usd': val,
+            'users': 100,
+            'run_id': 'run_dec4',
+            'computed_at': '2026-12-06T16:09:09.000000Z',
+            'inputs_settled': 'true',
+        }
+        for comp, val in (
+            ('variable_total', '50.0'),
+            ('llm_openai_measured', '30.0'),
+            ('llm_gemini_list_memo', '10.0'),
+            ('audio_pipeline_gcp', '10.0'),
+            ('ledger_variable_total', '999.0'),  # stale prior allocation ignored
+        )
+    ]
+    settlement = {
+        'day': '2026-12-04',
+        'basis_version': '2026-11-28.1',
+        'revision': 'rev_opt_a',
+        'variable_cents': 5000,
+        'all_in_cents': 7000,
+        'pools': [
+            {'line': 'llm_openai', 'usd': '50.00', 'in_margin_basis': True, 'in_all_in': True},
+            {'line': 'gcp:compute_engine', 'usd': '20.00', 'in_margin_basis': False, 'in_all_in': True},
+        ],
+        'book': [{'plan': 'unlimited_v2', 'mrr_usd': '200.00'}],
+    }
+    bq_calls = []
+
+    def fake_bq(args, stdin=None):
+        bq_calls.append(stdin)
+        if len(bq_calls) == 1:
+            return json.dumps(unit_rows)
+        return json.dumps([{'settlement': json.dumps(settlement)}])
+
+    replaced = []
+
+    def fake_load_replace(name, rows, dates, extra_delete=''):
+        replaced.append((name, rows, dates, extra_delete))
+        return len(rows)
+
+    res = loader.refresh_settled_plan_allocations(['2026-12-04'], fake_bq, fake_load_replace)
+    assert res == {'unit_cost_daily_ledger_allocations': 4}
+    assert len(replaced) == 1
+    name, rows, dates, extra_delete = replaced[0]
+    assert name == 'unit_cost_daily'
+    assert dates == ['2026-12-04']
+    assert "component IN ('ledger_variable_total', 'ledger_all_in_total')" in extra_delete
+    assert all(r['run_id'] == 'run_dec4' and r['computed_at'] == '2026-12-06T16:09:09.000000Z' for r in rows)
+    assert all(r['settlement_revision'] == 'rev_opt_a' for r in rows)
+    by_key = {(r['segment'], r['component']): r['usd'] for r in rows}
+    assert by_key[('unlimited_v2', 'ledger_variable_total')] == pytest.approx(50.0)
+    assert by_key[('unlimited_v2', 'ledger_all_in_total')] == pytest.approx(70.0)

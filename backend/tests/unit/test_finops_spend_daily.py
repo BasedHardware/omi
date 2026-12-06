@@ -552,6 +552,9 @@ def test_spend_only_load_never_writes_unit_cost_or_plan_revenue(modules, monkeyp
     for name in ('load_stripe_fees', 'load_modulate_modelled'):
         monkeypatch.setattr(loader, name, lambda *a, n=name, **kw: order.append(n) or {})
     monkeypatch.setattr(loader, 'load_spend_daily', lambda *a: order.append('spend') or {})
+    monkeypatch.setattr(
+        loader, 'refresh_settled_plan_allocations', lambda *a, **kw: order.append('plan_allocations') or {}
+    )
     monkeypatch.setattr(loader, 'load_replace', lambda name, *a, **kw: pytest.fail('wrote %s' % name))
     write(tmp_path / 'spend_daily.json', {'modelled_window': [DAY], 'rows': []})
     import sys
@@ -559,7 +562,7 @@ def test_spend_only_load_never_writes_unit_cost_or_plan_revenue(modules, monkeyp
     argv = ['load_bigquery.py', '--raw', str(tmp_path), '--derived', str(tmp_path), '--run-id', 'r', '--spend-only']
     monkeypatch.setattr(sys, 'argv', argv)
     loader.main()
-    assert order == ['mercury', 'load_stripe_fees', 'load_modulate_modelled', 'spend']
+    assert order == ['mercury', 'load_stripe_fees', 'load_modulate_modelled', 'spend', 'plan_allocations']
 
 
 def test_margin_daily_view_is_replaced_after_every_spend_load(modules, monkeypatch, tmp_path):
@@ -831,7 +834,8 @@ def test_margin_daily_never_sums_a_mixed_basis_day_and_needs_the_stripe_split(mo
     assert "COUNTIF(source = 'mercury') > 0" in sql
     assert "COUNTIF(line = 'stripe_fees_subscription') > 0 AS complete" in sql
     assert "saas_product_runtime" not in sql
-    assert "SUM(IF(in_all_in AND NOT STARTS_WITH(line, 'saas_'), usd, 0))" in sql
+    assert "SUM(IF(in_all_in, usd, 0))" in sql
+    assert "SUM(IF(in_all_in AND NOT in_margin_basis AND NOT STARTS_WITH(line, 'saas_'), usd, 0))" in sql
     assert "AS fixed_cloud_usd" in sql
     assert "AS fixed_cloud_usd_7d" in sql
     assert "AS trial_adjusted_variable_margin_pct" in sql

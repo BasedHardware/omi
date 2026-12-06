@@ -722,6 +722,21 @@ def compute_trial_conversion_daily(
     return rows
 
 
+def _record_trial_fallback(reason: str) -> None:
+    """Emit shared fallback telemetry when trial conversion reconstruction is skipped."""
+    try:
+        from utils.observability.fallback import record_fallback
+    except ImportError:
+        return
+    record_fallback(
+        component="other",
+        from_mode="stripe_trial_conversion",
+        to_mode="skipped",
+        reason=reason,
+        outcome="degraded",
+    )
+
+
 def pull_trial_conversion(get, raw: pathlib.Path, subscriptions: list[dict], start: str, end: str) -> None:
     """Pull paid invoices once and emit aggregate daily trial conversion + credit rows."""
     path = raw / TRIAL_FILE
@@ -765,13 +780,16 @@ def pull_trial_conversion(get, raw: pathlib.Path, subscriptions: list[dict], sta
     except urllib.error.HTTPError as error:
         if error.code in (401, 403):
             sys.stderr.write("WARNING: Stripe trial conversion skipped: invoice read permission unavailable\n")
+            _record_trial_fallback("permission_unavailable")
             path.write_text(json.dumps({"status": "skipped", "reason": "permission_unavailable"}))
             return
         sys.stderr.write("WARNING: Stripe trial conversion skipped: HTTP %d\n" % error.code)
+        _record_trial_fallback("http_error")
         path.write_text(json.dumps({"status": "skipped", "reason": "error"}))
         return
     except (FeeUnavailable, OSError, ValueError, SystemExit) as error:
         sys.stderr.write("WARNING: Stripe trial conversion skipped: %s\n" % error)
+        _record_trial_fallback("error")
         path.write_text(json.dumps({"status": "skipped", "reason": "error"}))
         return
 

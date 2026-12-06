@@ -811,7 +811,8 @@ projection version; readers must not mix versions within a day.
 | `stt_modulate_run_rate` | mercury / estimate (30-day cash ÷ 30) | yes | yes | variable (f) |
 | `stripe_fees_subscription` | stripe_api / measured | yes | yes | variable (g) |
 | `pinecone` | mercury / estimate (invoice ÷ days) | yes | yes | variable (i) |
-| `saas_product_runtime`, `saas_posthog` | mercury / PostHog (David 2026-12-06 Option A: monthly P&L memo) | no | no | memo |
+| `saas_product_runtime` | mercury / run rate × class share (David 2026-12-06 Option A: monthly P&L memo) | no | no | memo |
+| `saas_posthog` | mercury / PostHog bank rate (David 2026-12-06 Option A: monthly P&L memo) | no | no | memo |
 | `saas_engineering_tooling`, `saas_unknown` | mercury / run rate × class share (David 2026-12-06 Split A cleanup / Option A) | no | no | memo |
 | `infra_non_gcp` | mercury / measured run rate | yes | no | fixed |
 | `saas_coding_plans` | Mercury named recurring coding plans at their vendor cadence, transferred from engineering tooling | no | no | memo |
@@ -891,12 +892,13 @@ deploy and backfill fails loudly instead of double-counting; the backfill then
 restates the gap and the next run passes.
 
 **margin_daily.** Every spend load replaces the view `omi_finops.margin_daily`
-(`load_bigquery.MARGIN_DAILY_VIEW`): per settled date the variable, prod fixed cloud
-(`fixed_cloud_usd`), cloud all-in (`all_in_usd`, excluding all `saas_*` lines under
-Option A) and memo totals of the newest run per source (NULL for a day mixing basis
-versions), `complete` (billing export, OpenAI, Mercury and the Stripe subscription line
-present), `current_basis`, MRR from `plan_revenue_daily` and revenue =
-MRR ÷ 30.44 (reported cash MRR, ruling h), daily margins, 7-day means and margins
+(`load_bigquery.MARGIN_DAILY_VIEW`): per settled date the variable (`in_margin_basis`),
+prod fixed cloud (`fixed_cloud_usd`: `in_all_in` non-variable non-SaaS), all-in (`all_in_usd`:
+`in_all_in`, matching `spend_daily` flags on every date — Option A sets all `saas_*` lines
+to `in_all_in=false` in `spend_basis.json`) and memo totals of the newest run per source
+(NULL for a day mixing basis versions), `complete` (billing export, OpenAI, Mercury and the
+Stripe subscription line present), `current_basis`, MRR from `plan_revenue_daily` and
+revenue = MRR ÷ 30.44 (reported cash MRR, ruling h), daily margins, 7-day means and margins
 (NULL unless all 7 days are complete and current), and Option A trial-adjusted fields
 (`trial_credit_usd_day`, `trial_adjusted_variable_margin_pct`,
 `trial_adjusted_variable_margin_pct_7d` from `2026-11-08` onward). The TV wall, the KB
@@ -923,9 +925,13 @@ collection-group scan) — assembles the spend
 ledger, and loads only Mercury, Stripe fee, Modulate modelled, `spend_daily`,
 `spend_daily_gcp_sku`, the 4 nullable Option A trial columns on existing
 `plan_revenue_daily` rows (`update_plan_revenue_trials`, leaving historical MRR/plan
-columns untouched), and the `margin_daily` view. It never pulls the users
-snapshot, the gateway ledger, Firestore or PostHog, and never writes
-`unit_cost_*` or replaces historical MRR rows. Remove the override after the run.
+columns untouched), the `margin_daily` view, and refreshed `ledger_variable_total` /
+`ledger_all_in_total` plan allocations in `unit_cost_daily` (`refresh_settled_plan_allocations`)
+for restated dates that already have settled plan rows (reusing each date's existing
+`(run_id, computed_at)` so `Margin by plan` stays pinned to the new `settlement_revision`
+without restating MRR or base unit-cost rows). It never pulls the users snapshot, the
+gateway ledger, Firestore or PostHog, and never replaces base `unit_cost_*` driver rows or
+historical MRR rows. Remove the override after the run.
 
 ### Deploy-owner checklist (not executed by this PR)
 
