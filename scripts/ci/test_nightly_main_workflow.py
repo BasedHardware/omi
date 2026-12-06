@@ -24,6 +24,13 @@ def jobs(text):
 # test suite. Calling it from the nightly graph would cross the no-writes
 # boundary. Its behavioral tests still run via backend-unit-tests.yml.
 PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
+# PR Metadata is event-only: it reads the live PR body and labels on edited,
+# labeled, and unlabeled events. The immutable nightly main snapshot has no PR
+# body or label context; Repo Checks still covers its code and hygiene lanes.
+PR_EVENT_ONLY_WORKFLOWS = {"pr-metadata.yml"}
+# Repo Checks' metadata job moved to the event-only workflow above; it must not
+# run from the pinned nightly reusable call that has no PR body or labels.
+REMOVED_NIGHTLY_JOBS = {"repo-checks.yml": {"metadata-preflight"}}
 
 MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
 
@@ -110,6 +117,14 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "25",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "25",
+    # Failure-only coordinators cancel merge-group runs after one paired work
+    # job fails; they do not run in the pinned nightly workflow.
+    ("backend-hermetic-e2e.yml", "cancel-failed-hermetic-e2e-merge-group", "runs-on"): "ubuntu-latest",
+    ("backend-hermetic-e2e.yml", "cancel-failed-hermetic-e2e-merge-group", "timeout-minutes"): "1",
+    ("backend-hermetic-e2e.yml", "cancel-failed-listen-pusher-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
+    ("backend-hermetic-e2e.yml", "cancel-failed-listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "1",
+    ("backend-hermetic-e2e.yml", "cancel-failed-sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
+    ("backend-hermetic-e2e.yml", "cancel-failed-sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "1",
     # Mobile merge-group lanes use their own scope resolution after checkout.
     ("mobile-app-checks.yml", "generated-files-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "generated-files-merge-group", "timeout-minutes"): "20",
@@ -134,6 +149,20 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "timeout-minutes"): "35",
     ("mobile-app-checks.yml", "ios-compile-check-merge-group", "runs-on"): "macos-26",
     ("mobile-app-checks.yml", "ios-compile-check-merge-group", "timeout-minutes"): "50",
+    ("mobile-app-checks.yml", "cancel-failed-generated-files-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "cancel-failed-generated-files-merge-group", "timeout-minutes"): "1",
+    ("mobile-app-checks.yml", "cancel-failed-analyze-and-test-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "cancel-failed-analyze-and-test-merge-group", "timeout-minutes"): "1",
+    ("mobile-app-checks.yml", "cancel-failed-journeys-hermetic-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "cancel-failed-journeys-hermetic-merge-group", "timeout-minutes"): "1",
+    ("mobile-app-checks.yml", "cancel-failed-android-compile-smoke-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "cancel-failed-android-compile-smoke-merge-group", "timeout-minutes"): "1",
+    ("mobile-app-checks.yml", "cancel-failed-android-unit-tests-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "cancel-failed-android-unit-tests-merge-group", "timeout-minutes"): "1",
+    ("mobile-app-checks.yml", "cancel-failed-android-emulator-checks-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "cancel-failed-android-emulator-checks-merge-group", "timeout-minutes"): "1",
+    ("mobile-app-checks.yml", "cancel-failed-ios-compile-check-merge-group", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "cancel-failed-ios-compile-check-merge-group", "timeout-minutes"): "1",
     # Linux package smoke: the apt runtime-deps step budget is 20m (cold
     # cache on a degraded mirror measured ~40-45 KB/s pool throughput in
     # jobs 120062237675 and 120074210159 — ~14.4 min of pure download), and
@@ -156,7 +185,7 @@ class WorkflowTests(unittest.TestCase):
         for path in WORKFLOWS.glob("*.yml"):
             text = path.read_text()
             triggers = text.split("\njobs:\n", 1)[0]
-            if re.search(r"(?m)^  pull_request:", triggers) and path.name not in PR_SCHEMA_WRITERS:
+            if re.search(r"(?m)^  pull_request:", triggers) and path.name not in PR_SCHEMA_WRITERS | PR_EVENT_ONLY_WORKFLOWS:
                 if path.name == "mobile-pr-checks.yml":
                     self.assertIn("uses: ./.github/workflows/mobile-app-checks.yml", text)
                     expected.add("mobile-app-checks.yml")
@@ -243,7 +272,7 @@ class WorkflowTests(unittest.TestCase):
                 name for workflow, name, field in INTENTIONAL_BUDGET_CHANGES
                 if workflow == filename and field == "runs-on"
             }
-            self.assertEqual(set(before) | approved_jobs, set(after), filename)
+            self.assertEqual(set(before) - REMOVED_NIGHTLY_JOBS.get(filename, set()) | approved_jobs, set(after), filename)
             for name in after:
                 for field in ("runs-on", "timeout-minutes"):
                     pattern = rf"(?m)^    {field}:.*$"

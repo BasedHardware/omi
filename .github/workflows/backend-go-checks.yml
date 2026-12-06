@@ -4,6 +4,15 @@ name: Backend Go Checks
 # with the race detector against Postgres 16 and the Firestore emulator. Also
 # refuses edits to migrations already applied on the base branch.
 on:
+  push:
+    branches: [main]
+    paths:
+      - "backend-go/**"
+      - "backend/**/*.py"
+      - "backend/testing/finalization_replay/**"
+      - ".github/scripts/go_port_tasks.py"
+      - ".github/scripts/test_go_port_tasks.py"
+      - ".github/workflows/backend-go-checks.yml"
   # Nightly calls run the same check job against one immutable main snapshot.
   workflow_call:
     inputs:
@@ -13,6 +22,7 @@ on:
         required: false
         default: ''
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "backend-go/**"
       - "backend/**/*.py"
@@ -20,15 +30,11 @@ on:
       - ".github/scripts/go_port_tasks.py"
       - ".github/scripts/test_go_port_tasks.py"
       - ".github/workflows/backend-go-checks.yml"
-  # Inspect every main push so a path filter cannot hide large Python PRs.
-  push:
-    branches: [main]
-
 permissions:
   contents: read
 
 concurrency:
-  # Main pushes each own a distinct range of PRs and must not cancel one another.
+  # Each main push owns a distinct PR range; do not let one publisher cancel another.
   group: backend-go-checks-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'push' && format('push-{0}', github.run_id) || (inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal') }}
   cancel-in-progress: true
 
@@ -63,7 +69,8 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     outputs:
-      go_changed: ${{ steps.scope.outputs.go_changed }}
+      # Main pushes publish tasks; keep their Go-check gate closed.
+      go_changed: ${{ github.event_name == 'push' && 'false' || steps.scope.outputs.go_changed }}
       has_candidates: ${{ steps.scope.outputs.has_candidates }}
     steps:
       - uses: actions/checkout@v7
@@ -228,7 +235,10 @@ jobs:
             < "$RUNNER_TEMP/go-port-tasks.json"
 
   port-task-tests:
-    if: github.event_name == 'pull_request'
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (github.event_name == 'pull_request')
+      }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -269,11 +279,12 @@ jobs:
   check:
     needs: [port-tasks, port-task-tests]
     if: >-
-      ${{ !cancelled() && (
-        github.event_name == 'workflow_call' ||
-        (github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true') ||
-        (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true')
-      ) }}
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          !cancelled() && (
+            github.event_name == 'workflow_call' ||
+            (github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true') ||
+            (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true')
+          ) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:

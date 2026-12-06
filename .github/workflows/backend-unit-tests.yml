@@ -64,10 +64,11 @@ on:
       - 'scripts/pre-push'
       - 'scripts/pre-push-singleflight'
       - 'scripts/voice-provider-probe.sh'
-  # Every pull request starts this workflow, so `Backend unit suite` always reports and can be a required
-  # check. The ci-tier job decides from the push paths above whether the suite applies; when it does not, the
-  # shards are skipped and the gate reports success (.github/actions/ci-tier/backend_unit_scope.py).
+  # Draft pull requests defer the heavy jobs until `ready_for_review`; non-draft pull requests publish this
+  # check and can require it. The ci-tier job decides from the push paths above whether the suite applies; when
+  # it does not, the shards are skipped and the gate reports success (.github/actions/ci-tier/backend_unit_scope.py).
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
@@ -100,6 +101,8 @@ env:
 
 jobs:
   ci-tier:
+    if: >-
+      ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Resolve CI Tier
     runs-on: ubuntu-latest
     outputs:
@@ -225,7 +228,10 @@ jobs:
   backend-unit-shard:
     name: Backend unit shard ${{ matrix.shard }}/${{ needs.ci-tier.outputs.unit_shard_count }}
     needs: ci-tier
-    if: needs.ci-tier.outputs.applies == 'true'
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (needs.ci-tier.outputs.applies == 'true')
+      }}
     runs-on: ubuntu-latest
     # This ceiling covers runner SETUP plus the step regression budget, unlike
     # the step budget it must leave room for: setup measured 73-92s typical but
@@ -461,7 +467,10 @@ jobs:
     name: Backend unit guardrails
     needs: ci-tier
     runs-on: ubuntu-latest
-    if: needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.full_ci == 'true'
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.full_ci == 'true')
+      }}
     # #21780: all 2040 assertions passed in 535s; setup exhausted the old 10m job ceiling.
     timeout-minutes: 15
     steps:
@@ -503,7 +512,10 @@ jobs:
   backend-unit-suite:
     name: Backend unit suite
     needs: [ci-tier, backend-unit-shard, backend-unit-guardrails]
-    if: ${{ always() && !cancelled() }}
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (always() && !cancelled())
+      }}
     runs-on: ubuntu-latest
     steps:
       - name: Require every shard and the guardrails to pass

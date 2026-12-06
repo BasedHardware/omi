@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Decide whether the backend unit suite applies to this run.
 
-The workflow now starts on every pull request, so its `Backend unit suite` check always reports and can be a
-required check. On a pull request that changes nothing the suite covers, the shards are skipped and the gate
-job reports success.
+The workflow starts for every pull request, but draft pull requests defer the heavy `Backend unit suite`
+check until `ready_for_review`. Non-draft pull requests publish this check and can require it. On a non-draft
+pull request that changes nothing the suite covers, the shards are skipped and the gate job reports success.
 
 Pull requests use the unit workflow's push paths. Merge groups use backend/** for the unit suite and
 the workflow's pull-request paths for emulator proofs. Missing or unreadable changed files fail closed.
