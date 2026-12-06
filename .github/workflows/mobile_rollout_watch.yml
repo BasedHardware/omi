@@ -39,7 +39,7 @@ on:
         default: ""
 
 concurrency:
-  group: mobile-rollout-watch
+  group: mobile-release-control-plane
   cancel-in-progress: false
 
 permissions:
@@ -53,6 +53,7 @@ env:
 
 jobs:
   dispatch:
+    if: ${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA != 'true' }}
     # Schedule and dispatch both run the main copy; CODEMAGIC_API_TOKEN lives
     # in the release environment, not at repo level.
     environment: release
@@ -87,3 +88,51 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+
+  run-direct:
+    if: ${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' && github.ref == 'refs/heads/main' }}
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install Google Play API client
+        if: ${{ inputs.platform != 'ios' }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mobile-python"
+          "$RUNNER_TEMP/mobile-python/bin/python3" -m pip install 'google-api-python-client==2.139.0'
+          echo "$RUNNER_TEMP/mobile-python/bin" >> "$GITHUB_PATH"
+      - name: Run the mobile rollout advance
+        env:
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          GCLOUD_SERVICE_ACCOUNT_CREDENTIALS: ${{ secrets.GCLOUD_SERVICE_ACCOUNT_CREDENTIALS }}
+          POSTHOG_PERSONAL_API_KEY: ${{ secrets.POSTHOG_PERSONAL_API_KEY }}
+          CRASHLYTICS_BQ_PROJECT: ${{ vars.CRASHLYTICS_BQ_PROJECT }}
+          TRAIN_ANDROID_AUTO_SUBMIT: ${{ vars.TRAIN_ANDROID_AUTO_SUBMIT || 'true' }}
+          TRAIN_DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+          TRAIN_CAPTURE_HEALTH_OVERRIDE: ${{ inputs.capture_health_override }}
+          TRAIN_PLATFORM: ${{ inputs.platform || 'both' }}
+        run: |
+          set -euo pipefail
+          args=(--advance-rollouts)
+          if [[ "$TRAIN_DRY_RUN" == true ]]; then args+=(--dry-run); fi
+          python3 app/scripts/mobile_daily_train.py "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/mobile-train.log"
+      - name: Write the release summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo '### Mobile rollout advance'
+            echo
+            if [[ -f "$RUNNER_TEMP/mobile-train.log" ]]; then
+              echo '~~~text'
+              tail -n 120 "$RUNNER_TEMP/mobile-train.log"
+              echo '~~~'
+            else
+              echo 'The release script did not start. See the failed step.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

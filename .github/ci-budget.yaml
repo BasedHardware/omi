@@ -3514,16 +3514,34 @@
       "runs_on": null
     },
     "mobile_daily_train.yml/dispatch": {
-      "budget_p50_minutes": 8,
+      "budget_p50_minutes": 9,
       "display_name": "dispatch",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 3,
-      "if": null,
+      "if": "${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA != 'true' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: daily TestFlight promotion, Tue/Thu production train and occasional manual runs. The Linux job now waits for Codemagic completion (35-minute poll limit); 8-minute p50 budget allows checkout, queue and store checks.",
+      "rationale": "SCA-6956: daily beta, Tue/Thu production and manual runs continue on this fallback when direct execution is disabled. Nine minutes cover checkout and Codemagic queue and store checks. The direct job is mutually exclusive.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "mobile_daily_train.yml/run-direct": {
+      "budget_p50_minutes": 2,
+      "display_name": "run-direct",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 3,
+      "if": "${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' && github.ref == 'refs/heads/main' }}",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "SCA-6956: daily beta promotion, two weekly production trains and manual runs when direct execution is enabled. Two minutes allow checkout, Play client setup and REST health and store checks. The Codemagic job is mutually exclusive.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3550,16 +3568,34 @@
       "runs_on": "ubuntu-latest"
     },
     "mobile_rollout_watch.yml/dispatch": {
-      "budget_p50_minutes": 8,
+      "budget_p50_minutes": 9,
       "display_name": "dispatch",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 7,
-      "if": null,
+      "if": "${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA != 'true' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: six scheduled rollout advances per day and occasional manual runs. The Linux job waits for Codemagic completion (25-minute poll limit); 8-minute p50 budget allows checkout, queue and store checks.",
+      "rationale": "SCA-6956: six scheduled advances and occasional manual runs continue on this fallback when direct execution is disabled. Nine minutes cover checkout and Codemagic queue and store checks. The direct job is mutually exclusive.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "mobile_rollout_watch.yml/run-direct": {
+      "budget_p50_minutes": 2,
+      "display_name": "run-direct",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 7,
+      "if": "${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' && github.ref == 'refs/heads/main' }}",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "SCA-6956: six four-hourly advances and occasional manual runs when direct execution is enabled. Two minutes allow checkout, Play client setup and REST health and store checks. The Codemagic job is mutually exclusive.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -7296,7 +7332,7 @@
     "mobile_daily_train.yml": {
       "name": "Mobile daily train",
       "owner": "CI maintainers",
-      "rationale": "2026-12-05 (SCA-6956 + SCA-6858): linear mobile release conveyor. Tue/Thu 13:30 UTC schedule runs the self-gated production train BEFORE daily 14:00 UTC promote-beta (TestFlight Everyone + PostHog canaryBuilds sync) so unpinned iOS candidates soak >=20h in external beta before prod submission. Manual workflow_dispatch supports mode, platform, dry_run, optional pins, ios_replacement_reason, and capture_health_override.",
+      "rationale": "2026-12-05 (SCA-6956 + SCA-6858): linear mobile release conveyor. Tue/Thu 13:30 UTC schedule runs the self-gated production train BEFORE daily 14:00 UTC promote-beta (TestFlight Everyone + PostHog canaryBuilds sync) so production admission evaluates the prior day's beta first. Manual workflow_dispatch supports mode, platform, dry_run, optional pins, ios_replacement_reason, and capture_health_override.",
       "triggers": {
         "schedule": [
           {
@@ -7325,7 +7361,7 @@
             },
             "mode": {
               "default": "train",
-              "description": "train (prod release) or promote-beta (daily iOS TestFlight Discord Folks)",
+              "description": "train (prod release) or promote-beta (daily iOS TestFlight Everyone)",
               "options": [
                 "train",
                 "promote-beta"
