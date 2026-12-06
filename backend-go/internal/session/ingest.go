@@ -1,0 +1,147 @@
+package session
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"math"
+	"slices"
+
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+)
+
+// Audio contains one captured chunk and the information needed to admit it.
+type Audio struct {
+	Bytes        []byte
+	CaptureStart float64
+	Duration     float64
+	Silent       bool
+	Route        Route
+	Metadata     json.RawMessage
+}
+
+// UploadStore atomically admits the chunks of an upload.
+type UploadStore interface {
+	Store
+	AdmitUpload(context.Context, queue.Admitting, string, []Chunk, UploadDetails) ([]Chunk, bool, error)
+}
+
+// Intake validates chunks, stages audio, and records admission.
+type Intake struct {
+	Queue   *queue.Store
+	Store   UploadStore
+	Objects ObjectStore
+}
+
+// UploadDetails holds upload metadata used for status polling.
+type UploadDetails struct {
+	Files int
+	Lane  string
+	// Keys is the complete manifest when an upload arrives in several requests.
+	Keys []IdempotencyKey
+}
+
+// UploadReceipt identifies an admitted upload and reports whether it inserted a chunk.
+type UploadReceipt struct {
+	Handle   string
+	Chunks   []Chunk
+	Inserted bool
+}
+
+// Admit admits the supplied audio and returns its chunks.
+func (s Intake) Admit(ctx context.Context, uid string, in Audio) (Chunk, bool, error) {
+	receipt, err := s.AdmitUpload(ctx, uid, []Audio{in}, UploadDetails{Files: 1, Lane: "fresh"})
+	if err != nil {
+		return Chunk{}, false, err
+	}
+	return receipt.Chunks[0], receipt.Inserted, nil
+}
+
+// AdmitUpload stages speech at deterministic, create-only keys and commits
+// all resulting chunks in one transaction under the tenant's erasure barrier.
+func (s Intake) AdmitUpload(ctx context.Context, uid string, input []Audio, details UploadDetails) (UploadReceipt, error) {
+	chunks, keys, err := prepareUpload(uid, input, details.Keys)
+	if err != nil {
+		return UploadReceipt{}, err
+	}
+	handle := uploadHandle(keys)
+	receipt := UploadReceipt{Handle: handle}
+	err = s.Queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		return sc.Subject(ctx, "session.upload", handle, func() error {
+			a := sc.Admitting()
+			for i := range chunks {
+				if stageErr := s.stage(ctx, a, &chunks[i], input[i].Bytes); stageErr != nil {
+					return stageErr
+				}
+			}
+			var admitErr error
+			receipt.Chunks, receipt.Inserted, admitErr = s.Store.AdmitUpload(ctx, a, handle, chunks, details)
+			return admitErr
+		})
+	})
+	return receipt, err
+}
+
+func prepareUpload(uid string, input []Audio, manifest []IdempotencyKey) ([]Chunk, []IdempotencyKey, error) {
+	if uid == "" || len(input) == 0 || len(input) > 128 {
+		return nil, nil, ErrInvalid
+	}
+	chunks := make([]Chunk, len(input))
+	keys := make([]IdempotencyKey, len(input))
+	for i, in := range input {
+		if len(in.Bytes) == 0 || !(in.Duration > 0 && in.Duration <= 7200) ||
+			math.Abs(in.CaptureStart) >= 1e11 || math.IsNaN(in.CaptureStart) ||
+			(!in.Silent && in.Route != GPU && in.Route != Modulate && in.Route != Soniox) {
+			return nil, nil, ErrInvalid
+		}
+		key := Key(uid, in.CaptureStart, sha256.Sum256(in.Bytes))
+		keys[i] = key
+		chunks[i] = Chunk{UID: uid, Key: key, CaptureStart: in.CaptureStart, CaptureEnd: in.CaptureStart + in.Duration,
+			Metadata: in.Metadata, State: Silent}
+		if !in.Silent {
+			chunks[i].State, chunks[i].Route = Pending, in.Route
+		}
+	}
+	if len(manifest) > 0 {
+		for _, key := range keys {
+			if !slices.Contains(manifest, key) {
+				return nil, nil, ErrInvalid
+			}
+		}
+		keys = manifest
+	}
+	return chunks, keys, nil
+}
+
+func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audio []byte) error {
+	prior, err := s.Store.Lookup(ctx, a, chunk.Key)
+	if err == nil {
+		*chunk = prior
+		return nil
+	}
+	if !errors.Is(err, ErrAbsent) {
+		return err
+	}
+	if chunk.State == Silent {
+		return nil
+	}
+	if s.Objects == nil {
+		return ErrInvalid
+	}
+	chunk.Object, err = s.Objects.Stage(ctx, a, chunk.Key, audio)
+	return err
+}
+
+func uploadHandle(keys []IdempotencyKey) string {
+	keys = slices.Compact(slices.Sorted(slices.Values(keys)))
+	if len(keys) == 1 {
+		return keys[0].UploadID()
+	}
+	h := sha256.New()
+	for _, key := range keys {
+		h.Write([]byte(key))
+	}
+	return IdempotencyKey(hex.EncodeToString(h.Sum(nil))).UploadID()
+}
