@@ -3026,39 +3026,43 @@ def get_conversations_without_photos(
             }
         )
         hydrate_fields = sorted(fields)
+    page_filters = []
     if not include_discarded:
-        conversations_ref = conversations_ref.where(filter=FieldFilter('discarded', '==', False))
+        page_filters.append(FieldFilter('discarded', '==', False))
     if indexed_home or home_branch == 'recent':
-        conversations_ref = conversations_ref.where(filter=FieldFilter(home_visibility_index.FIELD, '==', True))
+        page_filters.append(FieldFilter(home_visibility_index.FIELD, '==', True))
     if home_branch == 'recent':
-        conversations_ref = conversations_ref.where(filter=FieldFilter('created_at', '>', home_cutoff))
+        page_filters.append(FieldFilter('created_at', '>', home_cutoff))
     if sources:
         # Keep the paginated list semantically identical to the count query;
         # see `get_conversations_count` for why a singleton is equality.
         if len(sources) == 1:
-            conversations_ref = conversations_ref.where(filter=FieldFilter('source', '==', sources[0]))
+            page_filters.append(FieldFilter('source', '==', sources[0]))
         else:
-            conversations_ref = conversations_ref.where(filter=FieldFilter('source', 'in', sources))
+            page_filters.append(FieldFilter('source', 'in', sources))
     if len(statuses) > 0:
         if len(statuses) == 1:
-            conversations_ref = conversations_ref.where(filter=FieldFilter('status', '==', statuses[0]))
+            page_filters.append(FieldFilter('status', '==', statuses[0]))
         else:
-            conversations_ref = conversations_ref.where(filter=FieldFilter('status', 'in', statuses))
+            page_filters.append(FieldFilter('status', 'in', statuses))
 
     if categories:
-        conversations_ref = conversations_ref.where(filter=FieldFilter('structured.category', 'in', categories))
+        page_filters.append(FieldFilter('structured.category', 'in', categories))
 
     if folder_id:
-        conversations_ref = conversations_ref.where(filter=FieldFilter('folder_id', '==', folder_id))
+        page_filters.append(FieldFilter('folder_id', '==', folder_id))
 
     if starred is not None:
-        conversations_ref = conversations_ref.where(filter=FieldFilter('starred', '==', starred))
+        page_filters.append(FieldFilter('starred', '==', starred))
 
     # Apply date range filters if provided
     if start_date:
-        conversations_ref = conversations_ref.where(filter=FieldFilter('created_at', '>=', start_date))
+        page_filters.append(FieldFilter('created_at', '>=', start_date))
     if end_date:
-        conversations_ref = conversations_ref.where(filter=FieldFilter('created_at', '<=', end_date))
+        page_filters.append(FieldFilter('created_at', '<=', end_date))
+
+    for page_filter in page_filters:
+        conversations_ref = conversations_ref.where(filter=page_filter)
 
     # Sort
     conversations_ref = conversations_ref.order_by('created_at', direction=firestore.Query.DESCENDING)
@@ -3130,7 +3134,8 @@ def get_conversations_without_photos(
     missing = [row for row, value in zip(rows, compact) if value is None]
     if missing:
         # A certified account can still have stale or ineligible rows. Hydrate
-        # only those rows and require the revision we paged over.
+        # only those rows. A newer snapshot may use the original checkpoint
+        # if neither its ordering nor the fields used by the query changed.
         try:
             snapshots = budgeted_get_all(
                 db, [collection.document(row['_home_list_snapshot_id']) for row in missing], budget
@@ -3146,11 +3151,21 @@ def get_conversations_without_photos(
             capture_only=capture_only,
             show_held=show_held,
         )
+        # Compare the containing map for a nested filter, since the projection
+        # already reads that map. This conservatively replays category-filtered
+        # pages if any part of their structured notes changed.
+        page_keys = {'id', 'created_at', *(item.field_path.split('.')[0] for item in page_filters)}
         for row in missing:
             full = full_rows.get(row['_home_list_snapshot_id'])
-            if not full or not row.get('updated_at'):
+            if not full or not row.get('updated_at') or not full.get('updated_at'):
                 return full_page_fallback('input_missing')
-            if full.get('updated_at') != row['updated_at']:
+            if any(type(row.get(key)) is not type(full.get(key)) or row.get(key) != full.get(key) for key in page_keys):
+                return full_page_fallback('revision_changed')
+            # datetime equality ignores Firestore timestamp precision below a microsecond.
+            if (
+                getattr(row.get('created_at'), 'nanosecond', 0) % 1000
+                != getattr(full.get('created_at'), 'nanosecond', 0) % 1000
+            ):
                 return full_page_fallback('revision_changed')
             if not visible(full):
                 return full_page_fallback('policy')

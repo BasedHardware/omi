@@ -9,6 +9,7 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 from utils.other import request_deadline as request_deadline_real
@@ -552,7 +553,10 @@ def test_hosted_mcp_list_uses_transcript_and_photo_free_projection(conversations
         ('deadline', 'timeout'),
         ('documents', 'capacity_full'),
         ('missing', 'input_missing'),
-        ('revision', 'revision_changed'),
+        ('revision_metadata', None),
+        ('revision_order', 'revision_changed'),
+        ('revision_order_nanos', 'revision_changed'),
+        ('revision_filter', 'revision_changed'),
         ('hidden', 'policy'),
     ],
 )
@@ -617,7 +621,7 @@ def test_home_list_evidence_only_replaces_transcripts_for_compatible_pages(
         row('deferred', 2, deferred=True),
         row('older', 3, compact=False),
     ]
-    request = dict(uid='user-1', include_discarded=True, limit=2)
+    request = dict(uid='user-1', include_discarded=True, limit=2, statuses=['completed'])
 
     monkeypatch.setenv(list_transcript.CERTIFIED_OWNERS_ENV, sha256(b'user-1').hexdigest())
     monkeypatch.setenv('OMI_INDEXED_LIST_READS_ENABLED', 'false')
@@ -642,27 +646,64 @@ def test_home_list_evidence_only_replaces_transcripts_for_compatible_pages(
 
     fallback = MagicMock()
     monkeypatch.setattr(module, 'record_fallback', fallback)
+    firestore.queries.clear()
+    budget = list_budget_real.ListReadBudget.for_request(None, route='conversations', seconds=30, max_documents=100)
 
-    if failure is not None:
+    if failure in {'deadline', 'documents'}:
 
         def hydrate(*args, **kwargs):
-            if failure in {'deadline', 'documents'}:
-                raise list_budget_real.ListReadBudgetExhausted(failure)
-            if failure == 'missing':
-                return []
-            older = dict(firestore.rows[-1])
-            if failure == 'revision':
-                older['updated_at'] = at + timedelta(seconds=1)
-            if failure == 'hidden':
-                older['deleted'] = True
-            return [_Snapshot(older)]
+            raise list_budget_real.ListReadBudgetExhausted(failure)
 
         monkeypatch.setattr(module, 'budgeted_get_all', hydrate)
+    elif failure is not None:
+        original_get_all = firestore.get_all
 
-    second = module.get_conversations_without_photos(list_fields_only=True, offset=2, cursor_page=page, **request)
-    assert [r['id'] for r in second] == ['deferred', 'older']
-    assert page['storage_rows'] == 2
+        def raced_get_all(refs, **kwargs):
+            older = firestore.rows[-1]
+            if failure.startswith('revision'):
+                older['updated_at'] = at + timedelta(seconds=1)
+            if failure == 'revision_metadata':
+                older['structured'] = dict(older['structured'], title='New title')
+            if failure == 'revision_order':
+                older['created_at'] = at + timedelta(minutes=1)
+            if failure == 'revision_order_nanos':
+                older['created_at'] = DatetimeWithNanoseconds.from_rfc3339('2026-11-21T23:57:00.000000001Z')
+            if failure == 'revision_filter':
+                older['status'] = 'in_progress'
+            if failure == 'hidden':
+                older['deleted'] = True
+            if failure == 'missing':
+                firestore.rows.pop()
+            return original_get_all(refs)
+
+        monkeypatch.setattr(firestore, 'get_all', raced_get_all)
+
+    second = module.get_conversations_without_photos(
+        list_fields_only=True, offset=2, cursor_page=page, budget=budget, **request
+    )
+    expected_ids = {
+        'missing': ['deferred'],
+        'hidden': ['deferred'],
+        'revision_order': ['discarded', 'deferred'],
+        'revision_filter': ['deferred'],
+    }.get(failure, ['deferred', 'older'])
+    assert [r['id'] for r in second] == expected_ids
+    assert page['storage_rows'] == len(expected_ids)
+    if failure and failure.startswith('revision'):
+        assert firestore.bulk_reads == [['older']]
+        assert (
+            budget.docs_scanned
+            == {
+                'revision_metadata': 5,  # Four projected rows and one point read.
+                'revision_order': 9,  # Also four rows from the full replay.
+                'revision_order_nanos': 9,
+                'revision_filter': 8,  # Three rows still match the full replay.
+            }[failure]
+        )
     if reason is not None:
+        assert len(firestore.queries) == 2
+        assert firestore.queries[0].selected_fields is not None
+        assert firestore.queries[1].selected_fields is None
         assert all(r['transcript_segments'] == segments for r in second)
         fallback.assert_called_once_with(
             component='firestore_read',
@@ -679,7 +720,10 @@ def test_home_list_evidence_only_replaces_transcripts_for_compatible_pages(
     assert 'home_list_transcript_evidence' not in second[1]
     assert second[1]['transcript_segments'] == segments
     assert firestore.bulk_reads == [['older']]
+    assert len(firestore.queries) == 1
     assert page['storage_rows'] == 2
+    if failure == 'revision_metadata':
+        assert second[1]['structured']['title'] == 'New title'
 
     for existing in firestore.rows:
         existing.pop(list_transcript.FIELD, None)

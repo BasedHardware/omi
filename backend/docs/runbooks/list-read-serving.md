@@ -106,8 +106,9 @@ overview. The conversation list's discarded and deferred previews show the
 spoken words. The Home list uses the same encrypted display codec for a separate
 revision-bound receipt with owner speech, speech span, and a preview prefix
 when needed. The list formatter continues to apply the existing 160-character
-preview rule. Home requires explicit negative owner-speech evidence before moving
-a background row to Daily Recap. Missing segments or evidence leave it visible.
+preview rule. The Daily Recap background section also opts in and requires
+explicit negative owner-speech evidence to include a row. The day drill-in
+continues to request full rows.
 
 Projection requires the serving switch, the client header
 `X-Omi-Home-List-Transcript: 1`, and Release certification for that account in
@@ -119,10 +120,13 @@ visibility-index cutoff.
 
 A compact row omits `transcript_segments` and includes `home_list_transcript_evidence`.
 For a certified account, missing, stale, or ineligible rows use full-document
-hydration by ID. The hydration must match the same Firestore revision and pass
-visibility again. A missing or changed snapshot can fall back to the full page
-query. Storage advances and cursor scope use the existing list scan. Detail
-fetches still hydrate the transcript. Receipt construction is limited to inline
+hydration by ID. A newer snapshot can keep its place if its ordering and query
+fields match and it still passes visibility. If that cannot be established,
+the reader replays the full scan for that page (or the affected branch of a
+hybrid page) under the same request budget. The list meter's `docs` includes
+the projected scan, hydration reads, and full replay work including charged
+offsets. `storage_rows` reports pagination advances from the resulting scan.
+Detail fetches still hydrate the transcript. Receipt construction is limited to inline
 private transcripts, and locked rows keep the existing redaction.
 
 Published builds without this capability send the legacy wire:

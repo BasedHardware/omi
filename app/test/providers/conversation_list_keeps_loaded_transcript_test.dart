@@ -5,6 +5,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/providers/conversation_provider.dart';
 
 /// List responses omit transcript_segments (backend/routers/conversations.py: "Clients should treat
@@ -72,8 +73,15 @@ void main() {
     expect(provider.conversations.single.transcriptSegments.map((s) => s.text), ['hello']);
   });
 
-  test('a carried transcript stays loaded in the persisted cache', () async {
-    final slimJson = _row('a').toJson()..remove('transcript_segments');
+  test('a cold-start row uses compact preview evidence after the cache strips its carried transcript', () async {
+    final slimJson = _row('a').toJson()
+      ..remove('transcript_segments')
+      ..['processing_deferred'] = true
+      ..['home_list_transcript_evidence'] = {
+        'has_owner_speech': true,
+        'duration_seconds': 8,
+        'preview_prefix': 'Compact preview',
+      };
     final slim = ServerConversation.fromJson(slimJson);
     expect(slim.transcriptSegmentsLoaded, isFalse);
 
@@ -82,8 +90,12 @@ void main() {
 
     await SharedPreferencesUtil().cacheConversations([carried]);
     final cached = await SharedPreferencesUtil().loadCachedConversations();
-    expect(cached.single.transcriptSegmentsLoaded, isTrue);
-    expect(cached.single.transcriptSegments.map((s) => s.text), ['hello']);
+    expect(cached.single.transcriptSegmentsLoaded, isFalse);
+    expect(cached.single.transcriptSegments, isEmpty);
+    expect(cached.single.processingDeferred, isTrue);
+    expect(cached.single.hasOwnerSpeech, isTrue);
+    expect(cached.single.getDurationInSeconds(), 8);
+    expect(conversationSnippet(cached.single), 'Compact preview');
   });
 
   test('a fresh row that carries its own transcript replaces the loaded one', () async {
