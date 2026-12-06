@@ -174,6 +174,14 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
     }
   }
 
+  Future<void> _cancelJob(ImportJobResponse job) async {
+    // A refused cancel means the job already finished; the refresh shows where it ended.
+    await cancelImportJob(job.jobId);
+    if (!mounted) return;
+    await _refreshJobs();
+    if (mounted) _startPollingIfNeeded();
+  }
+
   Future<void> _startLimitlessImport() => _startImport(
         analyticsSource: 'limitless',
         allowedExtensions: const ['zip'],
@@ -494,6 +502,11 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
         statusColor = OmiColors.danger;
         statusText = context.l10n.statusFailed;
         break;
+      case ImportJobStatus.cancelled:
+        statusIcon = FontAwesomeIcons.ban;
+        statusColor = OmiColors.textTertiary;
+        statusText = context.l10n.cancelled;
+        break;
     }
 
     final createdAt = job.createdAt;
@@ -546,6 +559,7 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
                   ],
                 ),
               ),
+              if (job.isProcessing) TextButton(onPressed: () => _cancelJob(job), child: Text(context.l10n.cancel)),
               for (final chip in importJobCountChips(
                 created: job.conversationsCreated,
                 skipped: job.conversationsSkipped,
