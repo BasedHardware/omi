@@ -282,6 +282,29 @@ parking/release state transactions; the existing funded-allowance usage-ledger
 read once per changed generation and subsequent normal admission/projection
 work remain separate measured workloads, not zero-cost operations.
 
+## Month rollover does not release held audio (SCA-6157)
+
+David, 2026-12-01: over-allowance audio stays parked until the owner chooses
+to process it. `BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED` (on unless `off`,
+backend controller) makes a generation change whose period-free `authority`
+digest is unchanged, i.e. only the UTC usage month rolled over, an
+acknowledgement without a release pass. Plan, grant, paid-coverage and
+support-credit changes alter `authority` and still release. The generation
+digest itself is unchanged, so deploying this causes no re-offer wave. An
+owner acknowledged before this shipped has no stored `authority` and keeps the
+legacy release once; every active owner is rechecked within minutes, so all
+held owners carry it well before 2027-01-01T00:00Z. Rollback: set the switch
+`off` on backend-integration; the next rollover then re-offers as before.
+
+Accumulation and expiry (panel F1/F3): with the switch on, held stock is no
+longer drained monthly; until the manual Process path (SCA-6157 C) ships it
+leaves only through an authority change. David's policy (2026-12-01) is warn,
+then expire: staged audio is deleted by the 60-day bucket lifecycle. This PR
+must not merge before the bounded exit for `allowance_held` staged input
+(#26512: age alert at 51 days and a reasoned dead-letter before deletion) and
+its `retention_contract.json` hold declaration. Watch
+`omi_batch_allowance_held_units`; it is expected to grow between rollovers.
+
 ## Legacy (pre-December) stock (SCA-6157, December 2026)
 
 At 2026-12-01T00:00Z the month rollover changed every owner's generation and the
