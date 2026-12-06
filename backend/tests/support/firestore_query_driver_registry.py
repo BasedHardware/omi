@@ -271,7 +271,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-11-04: atomic blocked_byok_at metadata only; query ownership is unchanged.
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
-    'database.user_data_deletion.purge_user_subtree': '3731e13d20d7403a2e5c19f276e08dd0ec42c1109bfbf949db2989925276a362',
+    'database.user_data_deletion.purge_user_subtree': 'ce2ced5966285c84d98dba77dbe9e0973869288f452eabb6d213073687c1989e',
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
