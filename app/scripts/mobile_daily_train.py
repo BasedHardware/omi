@@ -905,9 +905,7 @@ def ios_beta_group_sampling_builds(rest_call, group_id: str) -> list[str]:
 # Apple answers 422 (e.g. INVALID_QC_STATE) because the build is already
 # approved, in review or installable (later builds of an approved version are
 # often auto-approved).
-_BETA_REVIEW_SETTLED_STATES = frozenset(
-    {"WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW", "BETA_APPROVED", "IN_BETA_TESTING"}
-)
+_BETA_REVIEW_SETTLED_STATES = frozenset({"WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW"}) | frozenset(testflight.APPROVED)
 
 
 def _beta_review_already_settled(rest_call, status: int, build_id: str) -> str | None:
@@ -919,7 +917,9 @@ def _beta_review_already_settled(rest_call, status: int, build_id: str) -> str |
     )
     if detail_status != 200 or not isinstance(payload, dict):
         return None
-    state = _attributes(payload.get("data") or {}).get("externalBuildState")
+    detail = payload.get("data")
+    attrs = detail.get("attributes") if isinstance(detail, dict) else None
+    state = attrs.get("externalBuildState") if isinstance(attrs, dict) else None
     return state if state in _BETA_REVIEW_SETTLED_STATES else None
 
 

@@ -2517,8 +2517,11 @@ class CaptureHealthWiringTests(unittest.TestCase):
             ):
                 return train.promote_ios_beta(dry_run=False, asc=Mock(side_effect=fake_asc), rest_call=fake_rest)
 
-        self.assertEqual(run(False), "ios-beta=promoted 1.0.606 (1710) -> Everyone (already in/past Beta App Review)")
-        self.assertEqual(run(True), "ios-beta=already-assigned 1.0.606 (1710) -> Everyone")
+        for settled in ("WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW", "BETA_APPROVED", "READY_FOR_BETA_TESTING", "IN_BETA_TESTING"):
+            with self.subTest(settled=settled):
+                state["value"] = settled
+                self.assertEqual(run(False), "ios-beta=promoted 1.0.606 (1710) -> Everyone (already in/past Beta App Review)")
+                self.assertEqual(run(True), "ios-beta=already-assigned 1.0.606 (1710) -> Everyone")
         # A 422 for a build that is not in a settled beta state still fails.
         state["value"] = "READY_FOR_BETA_SUBMISSION"
         for already in (False, True):
