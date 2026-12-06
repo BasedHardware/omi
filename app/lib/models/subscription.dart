@@ -767,8 +767,15 @@ class UserSubscriptionResponse {
       );
 
   /// The same response with [cloudHeldAudio] replaced (null clears it).
-  UserSubscriptionResponse withCloudHeldAudio(CloudHeldAudio? value) => UserSubscriptionResponse(
-        subscription: subscription,
+  UserSubscriptionResponse withCloudHeldAudio(CloudHeldAudio? value) => _copy(subscription, value);
+
+  UserSubscriptionResponse withCancellationConfirmed() => _copy(
+        Subscription.fromJson({...subscription.toJson(), 'cancel_at_period_end': true}),
+        cloudHeldAudio,
+      );
+
+  UserSubscriptionResponse _copy(Subscription currentSubscription, CloudHeldAudio? value) => UserSubscriptionResponse(
+        subscription: currentSubscription,
         transcriptionSecondsUsed: transcriptionSecondsUsed,
         transcriptionSecondsLimit: transcriptionSecondsLimit,
         wordsTranscribedUsed: wordsTranscribedUsed,

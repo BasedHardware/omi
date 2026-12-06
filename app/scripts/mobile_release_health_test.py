@@ -169,7 +169,7 @@ class PlayVitalsTests(unittest.TestCase):
         )
         admit_clean = health.check_play_vitals("1696", stage="admit", client=clean_client)
         self.assertEqual(admit_clean.action, "proceed")
-        self.assertIn("admitted for 1% rollout", admit_clean.reason)
+        self.assertIn("admitted for initial rollout", admit_clean.reason)
         # Thin sample ALREADY crashing above floor must HALT even on stage="admit" (F10)!
         bad_client = FakePlayVitalsClient(
             daily_crash_rows=[_vitals_row("1500", "userPerceivedCrashRate", 0.012, 500)],

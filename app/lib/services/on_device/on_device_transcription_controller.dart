@@ -10,6 +10,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/experiments/on_device_overflow_gate.dart';
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
+import 'package:omi/services/on_device/on_device_overflow_intake.dart';
 import 'package:omi/services/on_device/on_device_provenance.dart';
 import 'package:omi/services/on_device/on_device_schedule_policy.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
@@ -126,6 +127,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
 
   bool _atCap = false;
   bool _paid = false;
+  bool _overflowActive = false;
   void updateEntitlement({required bool atCap, required bool paid}) {
     if (_atCap == atCap && _paid == paid) return;
     _atCap = atCap;
@@ -143,8 +145,13 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
         'onDeviceOverflowConfigured',
         _runnerOn &&
             ((_storefront && _settings.enabled) || SharedPreferencesUtil().onDeviceSttSelected || _phoneFirst));
-    await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', shouldKeepAudioLocal);
-    if (shouldKeepAudioLocal) await SharedPreferencesUtil().saveBool('nativeBleStreamingEnabled', false);
+    final active = shouldKeepAudioLocal;
+    await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', active);
+    if (active && !_overflowActive) {
+      invalidateOnDeviceOverflowIntake();
+    }
+    _overflowActive = active;
+    if (active) await SharedPreferencesUtil().saveBool('nativeBleStreamingEnabled', false);
     if (Platform.isAndroid) {
       try {
         await AppleBatchEngine.channel.invokeMethod<void>('scheduleBackground', {

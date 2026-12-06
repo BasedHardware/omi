@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/widgets/shimmer_with_timeout.dart';
 import 'package:omi/widgets/top_bar_glass.dart';
 import 'package:omi/widgets/footer_glass.dart';
 import 'package:flutter/rendering.dart';
@@ -31,9 +32,8 @@ import 'package:omi/backend/schema/folder.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/review.dart' show ReviewChangesPage;
-import 'package:omi/pages/activity/activity_page.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
-import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
@@ -395,10 +395,12 @@ ServerConversation _conversation(String id, DateTime start, String title,
         ConversationStatus status = ConversationStatus.completed,
         Duration length = const Duration(minutes: 25),
         DateTime? lastSpeech,
-        List<TranscriptSegment> segments = const []}) =>
+        List<TranscriptSegment> segments = const [],
+        bool summaryRetryable = false}) =>
     ServerConversation(
       id: id,
       status: status,
+      summaryRetryable: summaryRetryable,
       speakerResolution: const ConversationSpeakers(status: 'resolved', participantSpeakerIds: [0]),
       createdAt: start,
       startedAt: start,
@@ -433,7 +435,10 @@ const _done = ConversationV3Fields(kind: 'conversation', tileState: Conversation
 /// from Home, one yesterday, and the conversation in progress from the live read.
 class _Home {
   final device = _StubDeviceProvider();
-  _Home({required this.v3, this.remembered = true});
+  _Home({required this.v3, this.remembered = true, this.page, this.cache});
+
+  final _PageGate? page;
+  final ConversationCacheLoader? cache;
 
   final bool v3;
 
@@ -565,28 +570,49 @@ class _Home {
     capture.onDrainFailed = (row) => conversationsV3.settleManualFinish(row, null);
   }
 
-  late final _Conversations conversations = _Conversations()
-    ..conversations = [
-      // A phone call that started after the conversation in progress: still sorts below it.
-      _conversation('c-call', DateTime(2026, 11, 16, 12, 20), 'Call from the printer', v3: null),
-      // The capture socket delivered a recording: never a row.
-      _conversation('rec-1', DateTime(2026, 11, 16, 12, 15), 'Recording',
-          v3: const ConversationV3Fields(recording: true)),
-      _conversation('c-transcribing', DateTime(2026, 11, 16, 11, 20), 'Call with the venue',
-          v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.transcribing)),
-      _conversation('c-writing', DateTime(2026, 11, 16, 10, 30), 'Hiring plan',
-          v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.writing)),
-      _conversation('c-hidden', DateTime(2026, 11, 16, 9, 45), 'Television in the kitchen',
-          v3: const ConversationV3Fields(kind: 'media', homeHidden: true, tileState: ConversationTileState.done)),
-      _conversation('c-today', DateTime(2026, 11, 16, 9, 0), 'Standup', v3: _done),
-      _conversation('c-yesterday', DateTime(2026, 11, 15, 15, 0), 'Design review', v3: _done),
-      _conversation('c-yesterday-2', DateTime(2026, 11, 15, 11, 10), 'Lunch with Sam',
-          v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.done)),
-      // Its summary failed for good: it is in Activity with its Try Again, not on Home (SCA-5226).
-      _conversation('c-failed', DateTime(2026, 11, 15, 9, 30), 'Vendor call',
-          v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.failed)),
-    ]
+  late final _Conversations conversations = _Conversations(gate: page, cache: cache)
+    ..conversations = page != null
+        ? []
+        : [
+            // A phone call that started after the conversation in progress: still sorts below it.
+            _conversation('c-call', DateTime(2026, 11, 16, 12, 20), 'Call from the printer', v3: null),
+            // The capture socket delivered a recording: never a row.
+            _conversation('rec-1', DateTime(2026, 11, 16, 12, 15), 'Recording',
+                v3: const ConversationV3Fields(recording: true)),
+            _conversation('c-transcribing', DateTime(2026, 11, 16, 11, 20), 'Call with the venue',
+                v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.transcribing)),
+            _conversation('c-writing', DateTime(2026, 11, 16, 10, 30), 'Hiring plan',
+                v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.writing)),
+            _conversation('c-hidden', DateTime(2026, 11, 16, 9, 45), 'Television in the kitchen',
+                v3: const ConversationV3Fields(kind: 'media', homeHidden: true, tileState: ConversationTileState.done)),
+            _conversation('c-today', DateTime(2026, 11, 16, 9, 0), 'Standup', v3: _done),
+            _conversation('c-yesterday', DateTime(2026, 11, 15, 15, 0), 'Design review', v3: _done),
+            _conversation('c-yesterday-2', DateTime(2026, 11, 15, 11, 10), 'Lunch with Sam',
+                v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.done)),
+            // Its summary failed for good: it is in Activity with its Try Again, not on Home (SCA-5226).
+            _conversation('c-failed', DateTime(2026, 11, 15, 9, 30), 'Vendor call',
+                v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.failed)),
+          ]
     ..groupConversationsByDate();
+}
+
+/// The first page of a cold-start Home: held until released, then answered with [answer].
+class _PageGate {
+  Completer<void>? held;
+  ({List<ServerConversation> items, bool ok}) answer = (items: <ServerConversation>[], ok: true);
+  int reads = 0;
+
+  /// Rows on the list when the page was last asked for.
+  int rowsWhenAsked = -1;
+
+  _Conversations? _list;
+
+  Future<({List<ServerConversation> items, bool ok})> read() async {
+    reads++;
+    rowsWhenAsked = _list?.conversations.length ?? -1;
+    await held?.future;
+    return answer;
+  }
 }
 
 Widget _app(_Home home,
@@ -638,7 +664,7 @@ Widget _app(_Home home,
           supportedLocales: const [Locale('en')],
           home: Scaffold(
             body: ConversationsPage(
-              requestInitialLoad: false,
+              requestInitialLoad: home.page != null,
               openDaySummary: (_) async => const ApiFailure(ApiProblem(ApiProblemKind.transport)),
               pendingWork: PendingWorkStore(
                 loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
@@ -658,12 +684,15 @@ Future<_Home> _pumpHome(WidgetTester tester,
     Size? size,
     List<LocalRecording> recordings = const [],
     UsageProvider? usage,
-    void Function(_Home home)? prepare}) async {
+    void Function(_Home home)? prepare,
+    _PageGate? page,
+    ConversationCacheLoader? cache,
+    bool liveOpen = true}) async {
   tester.view.physicalSize = size ?? const Size(800, 1600);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final home = _Home(v3: v3, remembered: remembered);
+  final home = _Home(v3: v3, remembered: remembered, page: page, cache: cache)..liveOpen = liveOpen;
   prepare?.call(home);
   await tester.pumpWidget(_app(home, boundary: boundary, theme: theme, recordings: recordings, usage: usage));
   await tester.pump();
@@ -683,7 +712,18 @@ Future<void> _dispose(WidgetTester tester, _Home home) async {
 }
 
 class _Conversations extends ConversationProvider {
-  _Conversations() : super(isSignedIn: () => false);
+  _Conversations({_PageGate? gate, ConversationCacheLoader? cache})
+      : _gate = gate,
+        super(
+          isSignedIn: () => gate != null,
+          conversationListFetcher: gate?.read,
+          conversationCacheLoader: cache,
+          dailySummariesChecker: () async => false,
+        ) {
+    gate?._list = this;
+  }
+
+  final _PageGate? _gate;
 
   void ping() => notifyListeners();
 
@@ -707,7 +747,8 @@ class _Conversations extends ConversationProvider {
   @override
   Future<bool> fetchConversations({bool restoreMergeWatches = true}) async {
     listReads++;
-    return true;
+    if (_gate == null) return true;
+    return super.fetchConversations(restoreMergeWatches: restoreMergeWatches);
   }
 
   // v3 Home's periodic and capture-event re-reads ask only for recent rows.
@@ -781,6 +822,8 @@ void _galleryRows(_Home home) {
       _conversation('g-failed', DateTime(2026, 11, 16, 10, 0), 'Vendor call',
           v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.failed)),
       _conversation('g-done', DateTime(2026, 11, 16, 9, 0), 'Standup', v3: _done),
+      // Its summary failed: a plain row on Home; Try Again is in the Activity log (David, 2026-12-06).
+      _conversation('g-summary-failed', DateTime(2026, 11, 16, 8, 45), 'Weekly 1:1', v3: _done, summaryRetryable: true),
       locked('g-locked-1', DateTime(2026, 11, 16, 8, 10)),
       locked('g-locked-2', DateTime(2026, 11, 16, 7, 30)),
       _conversation('g-yesterday', DateTime(2026, 11, 15, 15, 0), 'Design review', v3: _done),
@@ -2068,6 +2111,44 @@ void main() {
       });
     });
 
+    testWidgets("a cold start opens on last session's rows, with no skeleton (SCA-5606)", (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        final palette = OmiColors.active;
+        addTearDown(() => OmiColors.active = palette);
+        OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+
+        // Without a cache this account wrote, the skeleton stays up until the page lands.
+        var page = _PageGate()..held = Completer<void>();
+        var home = await _pumpHome(tester,
+            v3: true, page: page, liveOpen: false, boundary: boundary, theme: theme(), size: const Size(393, 852));
+        expect(find.byType(ShimmerWithTimeout), findsWidgets);
+        await shoot(tester, '002-mobile-ios-home-cold-start-skeleton-no-cache');
+        await _dispose(tester, home);
+
+        // With last session's rows cached: they are up while the page is still out.
+        await SharedPreferencesUtil().cacheConversations([
+          _conversation('c-today', DateTime(2026, 11, 16, 9, 0), 'Standup', v3: _done),
+          _conversation('c-yesterday', DateTime(2026, 11, 15, 15, 0), 'Design review', v3: _done),
+          _conversation('c-yesterday-2', DateTime(2026, 11, 15, 11, 10), 'Lunch with Sam',
+              v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.done)),
+          _conversation('c-writing', DateTime(2026, 11, 15, 10, 30), 'Hiring plan',
+              v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.writing)),
+          _conversation('c-call', DateTime(2026, 11, 14, 12, 20), 'Call from the printer', v3: null),
+        ]);
+        page = _PageGate()..held = Completer<void>();
+        home = await _pumpHome(tester,
+            v3: true, page: page, liveOpen: false, boundary: boundary, theme: theme(), size: const Size(393, 852));
+        expect(page.rowsWhenAsked, 5, reason: 'the rows were up before the page was asked for');
+        expect(find.text('Standup'), findsOneWidget);
+        expect(find.text('Call from the printer'), findsOneWidget);
+        expect(find.byType(ShimmerWithTimeout), findsNothing);
+        await shoot(tester, '001-mobile-ios-home-cold-start-last-session-rows');
+        await _dispose(tester, home);
+        debugDefaultTargetPlatformOverride = null;
+      });
+    });
+
     testWidgets('End from a deep link stays on detail when a Home filter would hide Processing', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         final home = await _pumpHome(tester, v3: true, boundary: boundary, theme: theme(), size: const Size(393, 852));
@@ -3180,6 +3261,8 @@ void main() {
           expect(find.text('2 recordings waiting'), findsOneWidget);
           // Anything that needs the reader is in Activity (SCA-5226).
           expect(find.text('Vendor call'), findsNothing);
+          expect(find.text('Weekly 1:1'), findsOneWidget, reason: 'a failed summary stays on Home as a plain row');
+          expect(find.text('Summary failed'), findsNothing, reason: 'its Try Again is in the Activity log');
           expect(
               find.byWidgetPredicate((w) => w is RecordingListItem && w.recording.id != 's-processing'), findsNothing);
           expect(find.byWidgetPredicate((w) => w is RecordingListItem && w.recording.id == 's-processing'),
@@ -3202,8 +3285,7 @@ void main() {
       });
     }
 
-    testWidgets('Activity holds what needs the reader: the failed conversation and recordings on this phone',
-        (tester) async {
+    testWidgets('the Activity log holds the failed conversation and recordings on this phone', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         final home = await pumpGallery(tester, Brightness.dark, size: const Size(393, 852));
         final store = PendingWorkStore(
@@ -3211,10 +3293,9 @@ void main() {
           loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
         );
         unawaited(Navigator.of(tester.element(find.byType(ConversationsPage))).push(MaterialPageRoute<void>(
-            builder: (_) => ActivityPage(
+            builder: (_) => ActivityLogPage(
                   pendingWork: store,
                   probeDreamReport: () async => false,
-                  loadRecaps: () async => (items: <DailySummary>[], ok: true),
                   loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: [])),
                 ))));
         for (var i = 0; i < 6; i++) {
@@ -3255,29 +3336,70 @@ void main() {
       });
     });
 
-    testWidgets('Finishing up opens its conversation when only the processing rows know it yet', (tester) async {
+    // SCA-6169: Finishing up claims no step of its own. The server's row for it takes its place as soon
+    // as Home shows it, from the processing rows before the list catches up, and says its own step.
+    testWidgets('Finishing up claims no step and hands off to its own processing row', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         final home = await pumpGallery(tester, Brightness.dark, size: const Size(393, 852));
         final v3 = home.conversationsV3;
-        final pending = OptimisticProcessingPlaceholder.conversation(targetConversationId: 'p-1');
-        v3.startManualFinish(pending, 'rec-9', liveConversationId: 'p-1', captureId: home.capture.activeRecordingId);
+        final pending = OptimisticProcessingPlaceholder.conversation(targetConversationId: 'live-1');
+        v3.startManualFinish(pending, 'rec-1', liveConversationId: 'live-1', captureId: home.capture.activeRecordingId);
         home.liveOpen = false;
         await v3.refresh();
-        home.conversations.processingConversations = [
-          _conversation('p-1', home.liveStart, 'Launch checklist',
-              status: ConversationStatus.processing,
-              v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.transcribing)),
-        ];
-        home.conversations.ping();
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         final finishing = find.byKey(const Key('home_finishing'));
+        final own = find.byKey(const ValueKey('live-1'));
+        Finder inFinish(String text) => find.descendant(of: finishing, matching: find.textContaining(text));
+        ServerConversation server(String id, String title, ConversationTileState state) =>
+            _conversation(id, home.liveStart, title,
+                status: ConversationStatus.processing,
+                v3: ConversationV3Fields(kind: 'conversation', tileState: state));
+        Future<void> show({List<ServerConversation> processing = const [], List<ServerConversation>? listed}) async {
+          home.conversations.processingConversations = processing;
+          if (listed != null) {
+            for (final c in listed) {
+              home.conversations.upsertConversation(c, preserveHomeStep: false);
+            }
+          }
+          home.conversations.ping();
+          await tester.pump();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+
+        // Local only: its length and no step, since the transcript may still be queued.
         expect(finishing, findsOneWidget);
-        final navigator = Navigator.of(tester.element(finishing));
-        await tester.tap(finishing);
+        expect(inFinish('Writing summary'), findsNothing);
+        expect(inFinish('Transcribing'), findsNothing);
+        await shoot(tester, '013-mobile-ios-finish-local-no-step');
+
+        // Another conversation's progress is not this Finish's: it stays, and claims nothing.
+        await show(processing: [server('other-1', 'Vendor call', ConversationTileState.writing)]);
+        expect(finishing, findsOneWidget);
+        expect(inFinish('Writing summary'), findsNothing);
+        expect(own, findsNothing);
+
+        // Its own conversation reaches the processing rows: that row takes its place and says its step.
+        await show(processing: [server('live-1', 'Launch checklist', ConversationTileState.transcribing)]);
+        expect(finishing, findsNothing, reason: 'the server row replaced it');
+        expect(own, findsOneWidget, reason: 'one row for this conversation');
+        expect(find.descendant(of: own, matching: find.textContaining('Transcribing')), findsOneWidget);
+        await shoot(tester, '014-mobile-ios-finish-handed-to-processing-row');
+
+        // The list catches up while it writes its notes: still one row, still no Finishing up.
+        final writing = server('live-1', 'Launch checklist', ConversationTileState.writing);
+        await show(processing: [writing], listed: [writing]);
+        expect(finishing, findsNothing);
+        expect(own, findsOneWidget);
+        expect(find.descendant(of: own, matching: find.textContaining('Writing summary')), findsOneWidget);
+        await shoot(tester, '015-mobile-ios-finish-handed-row-writing');
+
+        // Tapping that row opens the conversation.
+        final navigator = Navigator.of(tester.element(own));
+        await tester.tap(own);
         await tester.pump();
-        expect(find.text('Opens as soon as it\'s ready'), findsNothing);
-        expect(navigator.canPop(), isTrue, reason: 'it opened the conversation the processing rows hold');
+        expect(navigator.canPop(), isTrue);
         await _dispose(tester, home);
         debugDefaultTargetPlatformOverride = null;
       });
@@ -3324,6 +3446,129 @@ void main() {
         await tester.pump(const Duration(milliseconds: 400));
         await _dispose(tester, home);
         debugDefaultTargetPlatformOverride = null;
+      });
+    });
+  });
+
+  group('cold start: last session\'s rows stand in for the skeleton (SCA-5606)', () {
+    final standup = DateTime(2026, 11, 16, 9, 0);
+    final review = DateTime(2026, 11, 15, 15, 0);
+
+    testWidgets('v3: Home opens on last session\'s rows, and the first page replaces them in place', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        // What last session left, as the app writes it.
+        await SharedPreferencesUtil().cacheConversations([
+          _conversation('c-today', standup, 'Standup', v3: _done),
+          _conversation('c-yesterday', review, 'Design review', v3: _done),
+        ]);
+        final page = _PageGate()..held = Completer<void>();
+
+        final home = await _pumpHome(tester, v3: true, page: page, liveOpen: false);
+
+        expect(page.reads, 1, reason: 'the first page is out');
+        expect(page.rowsWhenAsked, 2, reason: 'and it was asked for only once the rows were up');
+        expect(_rowIds(tester), ['c-today', 'c-yesterday']);
+        expect(find.text('Standup'), findsOneWidget);
+        expect(find.text('Design review'), findsOneWidget);
+        expect(find.byType(ShimmerWithTimeout), findsNothing, reason: 'no skeleton, and no loader under the rows');
+
+        page.answer = (
+          items: [
+            _conversation('c-new', DateTime(2026, 11, 16, 11, 0), 'Hiring plan', v3: _done),
+            _conversation('c-today', standup, 'Standup, renamed since', v3: _done),
+            _conversation('c-yesterday', review, 'Design review', v3: _done),
+          ],
+          ok: true
+        );
+        page.held!.complete();
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(find.byType(ShimmerWithTimeout), findsNothing, reason: 'never a flash back to the skeleton');
+        }
+        expect(_rowIds(tester), ['c-new', 'c-today', 'c-yesterday']);
+        expect(find.text('Standup, renamed since'), findsOneWidget);
+        expect(find.text('Standup'), findsNothing);
+
+        await _dispose(tester, home);
+      });
+    });
+
+    for (final fromBeforeStamps in [false, true]) {
+      testWidgets(
+          'v3: without a cache this account wrote, the skeleton stays until the page lands (older cache: $fromBeforeStamps)',
+          (tester) async {
+        await withClock(Clock.fixed(_now), () async {
+          if (fromBeforeStamps) {
+            // Written before accounts were stamped: not known whose rows these are.
+            await SharedPreferencesUtil().saveStringList('cachedConversations', [
+              jsonEncode(_conversation('c-today', standup, 'Standup', v3: _done).toJson()),
+            ]);
+          }
+          final page = _PageGate()..held = Completer<void>();
+
+          final home = await _pumpHome(tester, v3: true, page: page, liveOpen: false);
+
+          expect(page.reads, 1);
+          expect(_rowIds(tester), isEmpty);
+          expect(find.byType(ShimmerWithTimeout), findsWidgets, reason: "the skeleton is Home's loading state");
+
+          page.answer = (items: [_conversation('c-today', standup, 'Standup', v3: _done)], ok: true);
+          page.held!.complete();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 600));
+          expect(_rowIds(tester), ['c-today']);
+          expect(find.byType(ShimmerWithTimeout), findsNothing);
+
+          await _dispose(tester, home);
+        });
+      });
+    }
+
+    testWidgets('v3: a cache read that throws leaves the skeleton, and the first page still loads', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        await SharedPreferencesUtil().cacheConversations([_conversation('c-today', standup, 'Standup', v3: _done)]);
+        final page = _PageGate()
+          ..held = Completer<void>()
+          ..answer = (items: [_conversation('c-fresh', standup, 'Fresh from the page', v3: _done)], ok: true);
+
+        final home = await _pumpHome(tester,
+            v3: true, page: page, liveOpen: false, cache: () async => throw StateError('cache unreadable'));
+        await tester.pump();
+
+        expect(_rowIds(tester), isEmpty);
+        expect(find.byType(ShimmerWithTimeout), findsWidgets, reason: 'nothing could be painted');
+        expect(page.reads, 1, reason: 'and the first page is still asked for');
+        expect(tester.takeException(), isNull);
+
+        page.held!.complete();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(_rowIds(tester), ['c-fresh']);
+        expect(find.byType(ShimmerWithTimeout), findsNothing);
+
+        await _dispose(tester, home);
+      });
+    });
+
+    testWidgets('v3: a first page that fails leaves the rows up, under one quiet line', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        await SharedPreferencesUtil().cacheConversations([
+          _conversation('c-today', standup, 'Standup', v3: _done),
+        ]);
+        final page = _PageGate()..answer = (items: <ServerConversation>[], ok: false);
+
+        final home = await _pumpHome(tester, v3: true, page: page, liveOpen: false);
+
+        expect(page.reads, 1);
+        expect(_rowIds(tester), ['c-today']);
+        expect(find.text('Standup'), findsOneWidget);
+        expect(find.byType(ShimmerWithTimeout), findsNothing);
+        expect(find.text("Couldn't refresh."), findsOneWidget);
+        expect(find.text('Try Again'), findsOneWidget);
+
+        await tester.pump(OmiFeedbackTiming.error);
+        await tester.pump();
+        await _dispose(tester, home);
       });
     });
   });

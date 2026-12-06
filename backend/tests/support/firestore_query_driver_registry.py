@@ -271,7 +271,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-11-04: atomic blocked_byok_at metadata only; query ownership is unchanged.
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
-    'database.user_data_deletion.purge_user_subtree': 'c2b6e3855780fcd38056ddcce688246a3020c6f44f84ba3769a05f5d69bd3001',
+    'database.user_data_deletion.purge_user_subtree': 'ce2ced5966285c84d98dba77dbe9e0973869288f452eabb6d213073687c1989e',
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
@@ -649,6 +649,14 @@ _add(
 
 _add(
     DriverEntry(
+        'database.user_data_deletion._purge_outbox_matches',
+        base={'collection': ref_collection('sync_reprocess_outbox'), 'value': UID},
+        domains={'field': ['uid', 'receipt_owner_key']},
+    )
+)
+
+_add(
+    DriverEntry(
         'database.user_data_deletion.purge_keyed_notes_attempts',
         base={'uid': UID},
     )
@@ -659,9 +667,10 @@ _add(
         'database.user_data_deletion.purge_user_subtree',
         covered_by=(
             'database.user_data_deletion.purge_finalization_jobs',
+            'database.user_data_deletion._purge_outbox_matches',
             'database.user_data_deletion.purge_keyed_notes_attempts',
         ),
-        reason='delegates the finalization jobs and keyed notes queries to the account sweep functions',
+        reason='delegates the finalization jobs, enrichment outbox, and keyed notes queries to the account sweep functions',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.user_data_deletion.purge_user_subtree'],
     )

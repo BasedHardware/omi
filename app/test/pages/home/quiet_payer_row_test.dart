@@ -69,6 +69,9 @@ ServerConversation _conversation(String id, Duration age) => ServerConversation(
 /// Only what the row reads; the real provider needs the BLE service stack.
 class _FakeDevice extends ChangeNotifier implements DeviceProvider {
   @override
+  bool get havingNewFirmware => false;
+
+  @override
   BtDevice? connectedDevice;
   @override
   BtDevice? pairedDevice;

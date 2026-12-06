@@ -100,12 +100,15 @@ func (r *Run) budget() rules.Budget {
 
 func (r *Run) backoff() time.Duration { return rules.Backoff(r.store.cfg.Backoff, r.job.Attempts) }
 
-// transition applies set to the job only while this claim still holds an unexpired lease.
-// Every write a worker makes goes through here, which is what makes the token a fence.
+// transition applies set to the job only while this claim still holds it: the token was
+// never superseded. The deadline does not fence it. A lapsed lease may still be this
+// holder's if nobody took the job over, and only a takeover can change the token, so the
+// token — not the clock — is what proves the claim. Every write a worker makes goes
+// through here, which is what makes the token the fence.
 func (r *Run) transition(ctx context.Context, set string, args ...any) error {
 	params := append([]any{r.lease.key, r.lease.token}, args...)
 	tag, err := r.store.pool.Exec(ctx, "UPDATE queue_jobs SET "+set+`, updated_at=clock_timestamp()
-WHERE job_key=$1 AND lease_token=$2 AND state='leased' AND lease_until > clock_timestamp()`, params...)
+WHERE job_key=$1 AND lease_token=$2 AND state='leased'`, params...)
 	if err != nil {
 		return fmt.Errorf("transition: %w", err)
 	}

@@ -72,6 +72,139 @@ class OmiBleEnergyPolicyTest < Minitest::Test
     end
   end
 
+  def test_background_batch_cap_deadline_resume_and_control_flush
+    Dir.mktmpdir('omi-ble-background-audio-batches') do |directory|
+      harness = File.join(directory, 'main.swift')
+      binary = File.join(directory, 'audio-batch-test')
+      File.write(harness, <<~SWIFT)
+        import Foundation
+
+        final class Link {}
+        typealias Batches = OmiBleAudioBatches<Link>
+        var timers: [(delay: TimeInterval, fire: () -> Void)] = []
+        var events: [(uuid: String, frames: [UInt8])] = []
+        let batches = Batches(schedule: { delay, task in
+            timers.append((delay, task))
+            return {}
+        }, send: { uuid, _, frames in
+            events.append((uuid, frames.map { $0.first! }))
+        })
+        let suite = "omi-ble-background-window-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let stream = Batches.Stream(service: "service", characteristic: "audio")
+        let secondStream = Batches.Stream(service: "service", characteristic: "other-audio")
+        let link = Link()
+        let otherLink = Link()
+        batches.begin("device", link: link)
+        batches.begin("other", link: otherLink)
+
+        batches.setBackground(OmiBleEnergyPolicy.audioBackgroundWindowEnabled(in: defaults))
+        for i in 0..<63 {
+            batches.append("device", link: link, stream: stream, value: Data([UInt8(i)]))
+        }
+        precondition(timers.count == 1 && timers[0].delay == 1.0 && events.isEmpty)
+        batches.append("device", link: link, stream: stream, value: Data([63]))
+        precondition(events.last?.frames == (0..<64).map(UInt8.init))
+
+        batches.append("device", link: link, stream: stream, value: Data([64]))
+        timers[0].fire() // Cancelled cap timer cannot deliver the next batch.
+        precondition(events.count == 1)
+        timers[1].fire()
+        precondition(events.last?.frames == [64])
+
+        batches.append("device", link: link, stream: stream, value: Data([65]))
+        batches.append("device", link: link, stream: secondStream, value: Data([66]))
+        batches.append("other", link: otherLink, stream: stream, value: Data([67]))
+        batches.flush("device") // Immediately before delivering a control notification.
+        events.append(("control", []))
+        precondition(events.count == 5 && events.last?.uuid == "control")
+        precondition(events[2..<4].allSatisfy { $0.uuid == "device" })
+        precondition(Set(events[2..<4].flatMap { $0.frames }) == [65, 66])
+
+        batches.setBackground(false)
+        precondition(events.count == 6 && events.last?.uuid == "other" && events.last?.frames == [67])
+        batches.append("other", link: otherLink, stream: stream, value: Data([68]))
+        precondition(timers.last?.delay == 0.2)
+        timers[4].fire() // Foreground transition invalidated the background deadline.
+        precondition(events.count == 6)
+        timers.last?.fire()
+        precondition(events.last?.frames == [68])
+
+        defaults.set(false, forKey: "bleAudioBackgroundWindowEnabled")
+        batches.setBackground(OmiBleEnergyPolicy.audioBackgroundWindowEnabled(in: defaults))
+        for i in 0..<12 {
+            batches.append("device", link: link, stream: stream, value: Data([UInt8(i)]))
+        }
+        precondition(timers.last?.delay == 0.2 && events.last?.frames == (0..<12).map(UInt8.init))
+      SWIFT
+
+      output, status = Open3.capture2e('swiftc', POLICY_SOURCE, harness, '-o', binary)
+      assert status.success?, output
+      output, status = Open3.capture2e(binary)
+      assert status.success?, output
+    end
+  end
+
+  def test_packet_days_update_the_legacy_records_in_place
+    Dir.mktmpdir('omi-ble-packet-days') do |directory|
+      harness = File.join(directory, 'main.swift')
+      binary = File.join(directory, 'packet-days-test')
+      File.write(harness, <<~SWIFT)
+        import Foundation
+
+        final class Recorder {
+            var days: [String: [[String: Any]]] = [:]
+            var loads = 0
+            var metadataReads = 0
+
+            func load() -> [[String: Any]] {
+                loads += 1
+                return (1...8).map { ["ts": Int64($0), "received": Int64(3), "expected": Int64(5), "firmware": "old"] }
+            }
+
+            func record(day: Int64, expected: Int64, now: Int64) {
+                OmiBleEnergyPolicy.recordPacketDay(&days["a", default: load()], day: day, expected: expected, now: now) {
+                    metadataReads += 1
+                    return ["firmware": "new", "identity_epoch": Int64(2), "app_build": "test"]
+                }
+            }
+        }
+
+        let recorder = Recorder()
+        recorder.record(day: 8, expected: 2, now: 10)
+        recorder.record(day: 8, expected: 1, now: 11)
+        let previous = recorder.days["a"]!.last!
+        precondition(previous["received"] as? Int64 == 5 && previous["expected"] as? Int64 == 8)
+        precondition(previous["last_at"] as? Int64 == 11 && previous["firmware"] as? String == "old")
+        recorder.record(day: 9, expected: 4, now: 12)
+        let days = recorder.days["a"]!
+        precondition(recorder.loads == 1 && recorder.metadataReads == 1)
+        precondition(days.count == 8 && days.first?["ts"] as? Int64 == 2)
+        let current = days.last!
+        precondition(current["ts"] as? Int64 == 9 && current["last_at"] as? Int64 == 12)
+        precondition(current["received"] as? Int64 == 1 && current["expected"] as? Int64 == 4)
+        precondition(current["firmware"] as? String == "new" && current["identity_epoch"] as? Int64 == 2)
+        precondition(current["app_build"] as? String == "test")
+      SWIFT
+
+      output, status = Open3.capture2e('swiftc', POLICY_SOURCE, harness, '-o', binary)
+      assert status.success?, output
+      output, status = Open3.capture2e(binary)
+      assert status.success?, output
+    end
+  end
+
+  def test_manager_switches_windows_and_flushes_before_forwarding_control
+    manager = File.read(File.join(IOS_ROOT, 'Runner/Ble/OmiBleManager.swift'))
+    assert_match(/bleAudioBatchingEnabled = UserDefaults.*?"bleAudioBatchingEnabled"/, manager)
+    assert_match(/bleAudioBackgroundWindowEnabled = OmiBleEnergyPolicy\.audioBackgroundWindowEnabled\(\)/, manager)
+    assert_match(/func markBackgroundTelemetryStart\(\) \{\s+audioBatches\.setBackground\(bleAudioBackgroundWindowEnabled\)/, manager)
+    assert_match(/func markBackgroundTelemetryEnd\(\) \{\s+audioBatches\.setBackground\(false\)/, manager)
+    assert_match(/let isAudio = route\.isAudio \|\| \(charUuid == Self\.plaudNotify && data\.first == 2\)/, manager)
+    assert_match(/if !isAudio \{ audioBatches\.flush\(uuid\) \}\s+let typedData = [^\n]+\s+flutterApi\.onCharacteristicValueUpdated/, manager)
+  end
+
   def test_recovery_backfills_retained_history_after_retry_storms
     Dir.mktmpdir('omi-ble-recovery-history') do |directory|
       harness = File.join(directory, 'main.swift')

@@ -130,6 +130,18 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   List<Wal>? _sortedSource;
   List<(Wal, int)>? _sortedInput;
   ({List<(Wal, String, WalStorage, int, int)> input, int count})? _backlogGroupCache;
+  final _stallSnapshotBuilder = CaptureStallSnapshotBuilder<Wal>(
+    idOf: (w) => w.id,
+    statusOf: (w) => w.status,
+    statusNameOf: (w) => w.status.name,
+    retryCountOf: (w) => w.retryCount,
+    isOnConnectedDevice: (w, id) =>
+        (w.storage == WalStorage.sdcard || w.storage == WalStorage.flashPage) && w.device == id,
+    secondsOf: (w) => w.seconds,
+    deviceSlotOf: captureStallDeviceSlot,
+    storageOffsetOf: (w) => w.storageOffset,
+    downloadFractionOf: (w) => w.deviceDownloadFraction,
+  );
 
   // Transfer callbacks can arrive once per flash page/chunk. Keep the state
   // current, but bound background inventory reads and scalar UI publications.
@@ -467,6 +479,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _sortedSource = null;
     _sortedInput = null;
     _backlogGroupCache = null;
+    _stallSnapshotBuilder.clear();
     _totalWalsToProcess = 0;
     _walsProcessedCount = 0;
     notifyListeners();
@@ -798,22 +811,14 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   /// SCA-6567: the in-memory slice the capture-stall detector judges, built from the inventory this
   /// refresh already loaded. No BLE read, no request: device state is what the drains last listed.
-  CaptureStallSnapshot _captureStallSnapshot(List<Wal> uploadEligible, int pendingSeconds) {
-    final deviceId = _deviceSyncs?.attachedDeviceId;
-    final onDevice = deviceId == null ? const <Wal>[] : missingWalsOnDevice.where((w) => w.device == deviceId);
-    return CaptureStallSnapshot(
-      phonePendingSeconds: pendingSeconds,
-      phoneWalStates: {for (final wal in uploadEligible) wal.id: '${wal.status.name}:${wal.retryCount}'},
-      hasNetwork: ConnectivityService().isConnected,
-      connectedDeviceId: deviceId,
-      devicePendingSeconds: onDevice.fold<int>(0, (sum, wal) => sum + (wal.seconds > 0 ? wal.seconds : 0)),
-      deviceOffsets: {for (final wal in onDevice) captureStallDeviceSlot(wal): wal.storageOffset},
-      deviceDownloadFractions: {
-        for (final wal in onDevice)
-          if (wal.deviceDownloadFraction != null) captureStallDeviceSlot(wal): wal.deviceDownloadFraction!,
-      },
-    );
-  }
+  CaptureStallSnapshot _captureStallSnapshot(List<Wal> uploadEligible, int pendingSeconds) =>
+      _stallSnapshotBuilder.build(
+        phoneItems: uploadEligible,
+        phonePendingSeconds: pendingSeconds,
+        hasNetwork: ConnectivityService().isConnected,
+        connectedDeviceId: _deviceSyncs?.attachedDeviceId,
+        missingItems: derivedWals.missing,
+      );
 
   Future<void> _refreshWals(int generation) async {
     if (!_isCurrent(generation)) return;

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -221,6 +224,24 @@ func TestRunMaintenanceRecoversTickPanic(t *testing.T) {
 	case <-continued:
 	case <-time.After(time.Second):
 		t.Fatal("a panicked maintenance tick killed the loop")
+	}
+}
+
+func TestRunMaintenanceTickDoesNotLogPanicValue(t *testing.T) {
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	const panicValue = "private provider payload"
+	runMaintenanceTick(func() { panic(panicValue) })
+
+	logged := output.String()
+	if !strings.Contains(logged, `level=ERROR msg="maintenance tick panicked"`) {
+		t.Fatalf("missing maintenance error: %q", logged)
+	}
+	if strings.Contains(logged, panicValue) {
+		t.Fatal("maintenance error logged the recovered panic value")
 	}
 }
 

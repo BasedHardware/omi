@@ -1,0 +1,3 @@
+{
+  "change": "Limit the Plus transcription meter warning to once per subscription period, including across capture-session resets and page rebuilds"
+}
