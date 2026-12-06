@@ -277,8 +277,8 @@ func runMaintenance(ctx context.Context, interval time.Duration, tick func()) {
 
 func runMaintenanceTick(tick func()) {
 	defer func() {
-		if recovered := recover(); recovered != nil {
-			slog.Error("maintenance tick panicked", "panic", recovered)
+		if recover() != nil {
+			slog.Error("maintenance tick panicked")
 		}
 	}()
 	tick()
