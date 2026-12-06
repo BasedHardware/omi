@@ -8,7 +8,7 @@ os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
 from models.users import PlanType, Subscription  # noqa: E402
-from utils.subscription import with_served_cancel_flag  # noqa: E402
+from utils.served_cancel_flag import with_served_cancel_flag  # noqa: E402
 
 NOW = 1_800_000_000
 
