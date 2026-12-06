@@ -54,12 +54,8 @@ final class MeetingDetector {
   private let calendarScreenConfirmationEnabled: () -> Bool
   private struct CalendarCall {
     var meeting: ActiveCalendarMeeting
-    var browserFamilies: Set<String>
-    var calendarEventIsActive: Bool
-    var audioContinuity = true
   }
-  /// Calendar calls seen on screen with browser audio. Retained only to bridge a continuous call
-  /// while its tab is hidden; a fresh screen match is required after browser audio goes quiet.
+  /// Calendar calls matched on screen. Hiding the call window does not keep capture open.
   private var calendarCalls: [CalendarCall] = []
   private var calendarTask: Task<Void, Never>?
   private var calendarProbeStartedAt: Date?
@@ -337,7 +333,8 @@ final class MeetingDetector {
     let signalDetected = MeetingCallObservation.isDetected(
       snapshot: snapshot, mode: mode, processInputAPIAvailable: processInputAPIAvailable,
       sustainingApps: sustainingApps)
-    let calendarResult = calendarScreenDetection(snapshot: snapshot, meetings: calendarMeetings, at: timestamp)
+    let calendarResult = calendarScreenDetection(
+      snapshot: snapshot, meetings: calendarMeetings, at: timestamp)
     let calendarDetected = calendarResult.detected
     let detected = signalDetected || calendarDetected
     var callIDs =
@@ -357,9 +354,12 @@ final class MeetingDetector {
         }
         return (call.meeting.calendarEventID, code)
       }
-    callIDs.subtract(calendarCallIdentities.map { "meet:\($0.meetCode)" })
-    callIDs.formUnion(
-      calendarCallIdentities.map { "calendar-meet:\($0.eventID):\($0.meetCode)" })
+    // Keep meet:<code> when the live title already produced it. Replacing that identity with
+    // calendar-meet:<event>:<code> makes MeetingCallIdentityTracker treat the same call as a new
+    // one and finalizes the conversation mid-call. A named tab has no code identity, so only
+    // then does the calendar identity stand in.
+    let namesOnly = calendarCallIdentities.filter { !callIDs.contains("meet:\($0.meetCode)") }
+    callIDs.formUnion(namesOnly.map { "calendar-meet:\($0.eventID):\($0.meetCode)" })
     latestEvidence = MeetingDetectionEvidence(
       snapshot: snapshot, mode: mode, processInputAPIAvailable: processInputAPIAvailable,
       calendarScreenMatched: calendarDetected)
@@ -378,10 +378,10 @@ final class MeetingDetector {
       calendarEventIDs: calendarEventIDs.union(calendarResult.eventIDs))
   }
 
-  /// Only Meetings: an in-progress calendar meeting whose call is on screen, in a browser that is
-  /// playing or capturing audio, counts as detected (see `MeetingCalendarScreenConfirmation`).
-  /// A hidden call can sustain uninterrupted capture while its browser keeps playing audio and its
-  /// event remains active. After browser audio goes quiet, a fresh on-screen match is required.
+  /// Only Meetings: an in-progress calendar meeting confirms when its call window is on screen and
+  /// that window is a joined call (microphone capture, or a recording/share marker on the title).
+  /// Another tab's playback does not confirm it. Once confirmed, the call stays detected only
+  /// while that window remains on screen.
   private func calendarScreenDetection(
     snapshot: CallAudioSnapshot, meetings: [ActiveCalendarMeeting], at timestamp: Date
   ) -> (detected: Bool, eventIDs: Set<String>) {
@@ -391,64 +391,40 @@ final class MeetingDetector {
       return (false, [])
     }
     let audible = MeetingCalendarScreenConfirmation.audioActiveBrowserFamilies(snapshot)
-    let outputAudio = MeetingCalendarScreenConfirmation.audioOutputBrowserFamilies(snapshot)
-    for index in calendarCalls.indices {
-      if let current = meetings.first(where: {
-        $0.calendarEventID == calendarCalls[index].meeting.calendarEventID
-          && MeetingCalendarScreenConfirmation.isInProgress($0, at: timestamp)
-      }) {
-        calendarCalls[index].meeting = current
-        calendarCalls[index].calendarEventIsActive = true
-      } else {
-        calendarCalls[index].calendarEventIsActive = false
-      }
-    }
+    let inputFamilies = MeetingCalendarScreenConfirmation.audioInputBrowserFamilies(snapshot)
 
     var matchedEventIDs = Set<String>()
     for meeting in meetings where MeetingCalendarScreenConfirmation.isInProgress(meeting, at: timestamp) {
-      let families = Set(
-        MeetingCalendarScreenConfirmation.callWindows(meeting, windows: snapshot.browserWindows)
-          .compactMap { MeetingCallObservation.browserFamily($0.bundleID) }
-      ).intersection(audible)
-      guard !families.isEmpty else { continue }
+      let windows = MeetingCalendarScreenConfirmation.callWindows(meeting, windows: snapshot.browserWindows)
+      let joined = windows.contains { window in
+        guard let family = MeetingCallObservation.browserFamily(window.bundleID) else { return false }
+        return inputFamilies.contains(family) || MeetingCalendarScreenConfirmation.showsJoinedCall(window.title)
+      }
+      guard joined else { continue }
       matchedEventIDs.insert(meeting.calendarEventID)
       if let index = calendarCalls.firstIndex(where: { $0.meeting.calendarEventID == meeting.calendarEventID }) {
-        calendarCalls[index] = CalendarCall(
-          meeting: meeting, browserFamilies: calendarCalls[index].browserFamilies.union(families),
-          calendarEventIsActive: true)
+        calendarCalls[index].meeting = meeting
       } else {
-        calendarCalls.append(
-          CalendarCall(meeting: meeting, browserFamilies: families, calendarEventIsActive: true))
+        calendarCalls.append(CalendarCall(meeting: meeting))
       }
     }
 
-    var sustainingEventIDs = Set<String>()
-    for index in calendarCalls.indices {
-      let call = calendarCalls[index]
-      let visibleFamilies = Set(
-        MeetingCalendarScreenConfirmation.callWindows(call.meeting, windows: snapshot.browserWindows)
-          .compactMap { MeetingCallObservation.browserFamily($0.bundleID) }
-      ).intersection(audible)
-      if !visibleFamilies.isEmpty {
-        calendarCalls[index].browserFamilies.formUnion(visibleFamilies)
-        calendarCalls[index].audioContinuity = true
+    // A call already matched stays detected while its window is still on screen, including after
+    // the user mutes or the event ends. A hidden window does not: family-wide output would keep
+    // recording a podcast in the same browser until the event ended, and would keep the previous
+    // call's identity alive after a different call replaced it.
+    for call in calendarCalls {
+      let stillVisible = MeetingCalendarScreenConfirmation.callWindows(
+        call.meeting, windows: snapshot.browserWindows
+      ).contains { window in
+        guard let family = MeetingCallObservation.browserFamily(window.bundleID) else { return false }
+        return audible.contains(family) || MeetingCalendarScreenConfirmation.showsJoinedCall(window.title)
+      }
+      if stillVisible {
         matchedEventIDs.insert(call.meeting.calendarEventID)
-        continue
       }
-
-      guard !call.browserFamilies.isDisjoint(with: outputAudio) else {
-        calendarCalls[index].audioContinuity = false
-        continue
-      }
-      guard call.audioContinuity, call.calendarEventIsActive, isMeetingConfirmed,
-        isMeetingActive, resumeOffAt == nil
-      else {
-        continue
-      }
-      sustainingEventIDs.insert(call.meeting.calendarEventID)
     }
-    let eventIDs = matchedEventIDs.union(sustainingEventIDs)
-    return (!eventIDs.isEmpty, eventIDs)
+    return (!matchedEventIDs.isEmpty, matchedEventIDs)
   }
 
   /// Apply a boolean detection result, honoring the off-hysteresis. Exposed for tests; normally

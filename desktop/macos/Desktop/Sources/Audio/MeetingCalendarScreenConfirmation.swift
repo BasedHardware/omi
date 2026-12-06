@@ -2,20 +2,24 @@ import Foundation
 
 /// Only Meetings confirmation from calendar + screen evidence (SCA-6159).
 ///
-/// An in-progress Google Meet calendar event whose call is visible in an on-screen browser window
-/// is a meeting, even when the call-title catalog and the browser microphone do not fire (a muted
-/// user, or a title shape the catalog misses). The window's browser must also be playing or
-/// capturing audio, so an unjoined lobby, a "You left the meeting" page or a stale tab never opens
-/// capture; on macOS 14.0-14.3, which cannot read process audio, the rule is off. Once confirmed,
-/// the call stays detected while that browser keeps its call audio and the event is in progress or
-/// the call is still on screen; when that ends the detector's ordinary off grace and resume window
-/// apply.
+/// An in-progress Google Meet calendar event confirms when its call window is on screen and that
+/// window is a joined call: the browser is capturing the microphone, or the window title itself
+/// says the tab is recording or sharing. Playback from another tab in the same browser does not
+/// confirm a visible Meet tab. On macOS 14.0-14.3, which cannot read process audio, the rule is
+/// off. After confirmation, the call stays detected only while that call window remains on screen
+/// (output from the same browser is enough to hold a visible call, including a muted user). Hiding
+/// the window starts the ordinary off grace; unrelated browser audio cannot keep or reopen capture.
 ///
-/// On by default. Arming `meeting_calendar_screen_confirmation_kill` in the Omi flag store
-/// (`/v1/flags`, read through `PostHogManager.isFeatureEnabled`) restores title/microphone-only
-/// detection on the first detector poll after the desktop's next flag refresh.
-/// A PostHog feature-flag row alone does nothing here; arm it with
-/// `backend/scripts/omi_flags.py set meeting_calendar_screen_confirmation_kill --rollout 100`.
+/// On by default. Arm the kill switch in the Omi flag store (`/v1/flags`, read through
+/// `PostHogManager.isFeatureEnabled`). A PostHog row alone does nothing, and a new store row
+/// written without `--active` stays inactive so `/v1/flags` serves `enabled=false`. Preview, set
+/// it active, then preview again and confirm the row is active:
+/// `backend/scripts/omi_flags.py preview meeting_calendar_screen_confirmation_kill --active --rollout 100`
+/// `backend/scripts/omi_flags.py set meeting_calendar_screen_confirmation_kill --active --rollout 100 --reason "<incident>"`
+/// This key is client-only, so live preflight may return `key_unread`; the Release owner handles
+/// that exception through the audited procedure in `backend/docs/runbooks/omi-flags.md`. It takes
+/// effect on the first detector poll after the desktop's next `/v1/flags` refresh (identify or the
+/// 30-minute refresh) and restores title/microphone-only detection.
 enum MeetingCalendarScreenConfirmation {
   static let killSwitchFlagName = "meeting_calendar_screen_confirmation_kill"
 
@@ -58,12 +62,27 @@ enum MeetingCalendarScreenConfirmation {
         .compactMap { MeetingCallObservation.browserFamily($0.bundleID) })
   }
 
-  /// Output continuity is required to sustain a hidden call. Browser microphone activity alone
-  /// can continue after a user leaves the meeting.
-  static func audioOutputBrowserFamilies(_ snapshot: CallAudioSnapshot) -> Set<String> {
+  /// Browser families capturing the microphone. Playback in another tab is output-only and is not
+  /// evidence that a visible Meet tab is a joined call.
+  static func audioInputBrowserFamilies(_ snapshot: CallAudioSnapshot) -> Set<String> {
     Set(
-      snapshot.processes.filter(\.isRunningOutput)
+      snapshot.processes.filter(\.isRunningInput)
         .compactMap { MeetingCallObservation.browserFamily($0.bundleID) })
+  }
+
+  /// Chrome writes these onto the tab that owns the capture or share, so they are evidence about
+  /// that window rather than about whichever tab happens to be playing audio.
+  static func showsJoinedCall(_ title: String) -> Bool {
+    let lower = title.lowercased()
+    let markers = [
+      "camera and microphone recording",
+      "microphone recording",
+      "camera recording",
+      "is sharing your screen",
+      "is sharing a tab",
+      "is sharing a window",
+    ]
+    return markers.contains { lower.contains($0) }
   }
 
   /// `abc-defg-hij` from `https://meet.google.com/abc-defg-hij`, lowercased.
