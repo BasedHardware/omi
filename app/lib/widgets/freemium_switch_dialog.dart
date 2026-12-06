@@ -135,7 +135,10 @@ class FreemiumSwitchHandler {
     PaywallPacing.markShown();
     PlatformManager.instance.analytics
         .paywallOpened(source, currentPlan: usage.subscription?.subscription.plan.wireName ?? 'unknown');
-    final choice = await showFreeCapSheet(context, capMinutes: (limit / 60).round(), subscription: usage.subscription);
+    // The offer under Upgrade comes from the same prices the paywall it opens reads.
+    loadFreeCapPrices(usage);
+    final choice = await showFreeCapSheet(context,
+        capMinutes: (limit / 60).round(), subscription: usage.subscription, usage: usage);
     const TypedEvents().emit(FreeCapSheetChoice(
       choice: switch (choice) {
         FreeCapChoice.upgrade => FreeCapSheetChoiceChoice.upgrade,
