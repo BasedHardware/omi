@@ -86375,9 +86375,19 @@
         ]
       },
       "post": {
-        "description": "Opt-in for training data program. User's request will be reviewed.",
+        "description": "Opt-in for training data program. User's request will be reviewed.\n\nPrivate cloud sync is only turned on when the client passes enable_cloud_sync=true after the user agreed to it.",
         "operationId": "set_training_data_opt_in_status_v1_users_training_data_opt_in_post",
         "parameters": [
+          {
+            "in": "query",
+            "name": "enable_cloud_sync",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Enable Cloud Sync",
+              "type": "boolean"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
