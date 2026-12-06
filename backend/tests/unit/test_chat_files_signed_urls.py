@@ -6,7 +6,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from models.chat import FileChat
 from utils.other import chat_file_thumbnails, storage
 
 
@@ -162,6 +161,8 @@ class TestSignChatFileThumbnail:
             'https://storage.googleapis.com/39o4cj6tj7rcgcoy_chat_files/user-1/..%2Fother-user/secret_thumb.jpg',
             'user-1/',
             'only-one-segment.jpg',
+            'http://[',
+            'https://[::1:bad',
         ],
     )
     def test_owner_fence_rejects_cross_tenant_and_traversal_inputs(self, monkeypatch, malicious_input):
@@ -204,6 +205,8 @@ class TestSignChatFileThumbnail:
 
     def test_redis_failure_fails_open_to_signing(self, monkeypatch):
         blob, _, _, _, _, _ = _setup_signing_mocks(monkeypatch, signed_url='https://fresh.example/v4')
+        fallback_spy = MagicMock()
+        monkeypatch.setattr(chat_file_thumbnails, 'record_fallback', fallback_spy)
         monkeypatch.setattr(
             chat_file_thumbnails, 'get_cached_signed_url', MagicMock(side_effect=RuntimeError('redis down'))
         )
@@ -213,12 +216,16 @@ class TestSignChatFileThumbnail:
 
         assert url == 'https://fresh.example/v4'
         blob.generate_signed_url.assert_called_once()
+        assert fallback_spy.call_count == 2
 
     def test_signing_failure_fails_safe_to_empty_string(self, monkeypatch):
         blob, _, _, _, _, _ = _setup_signing_mocks(monkeypatch)
+        fallback_spy = MagicMock()
+        monkeypatch.setattr(chat_file_thumbnails, 'record_fallback', fallback_spy)
         blob.generate_signed_url.side_effect = RuntimeError('iam signBlob 503')
 
         assert chat_file_thumbnails.sign_chat_file_thumbnail('user-1', 'user-1/a_thumb.jpg') == ''
+        fallback_spy.assert_called_once()
 
 
 class TestSignMessageChatThumbnails:
@@ -269,23 +276,47 @@ class TestSignMessageChatThumbnails:
 
         assert signed[1] is original_messages[1]
 
-    def test_handles_filechat_model_instances_and_malformed_metadata(self, monkeypatch):
+    def test_preserves_poisoned_non_dict_rows_and_malformed_metadata(self, monkeypatch):
         _setup_signing_mocks(monkeypatch, signed_url='https://signed.example/v4')
-        fc = FileChat(
-            id='f1',
-            name='pic.png',
-            mime_type='image/png',
-            openai_file_id='file-1',
-            thumbnail='user-1/pic_thumb.png',
-            created_at=datetime.datetime.now(datetime.timezone.utc),
-        )
-        messages = [{'id': 'm1', 'files': [fc], 'metadata': '{not valid json attachments'}]
+        malformed_bracket_meta = json.dumps({'attachments': [{'id': 'f1', 'thumbnail': 'http://['}]})
+        messages = [
+            'not-a-dict',
+            None,
+            {'id': 'm1', 'metadata': '{not valid json attachments'},
+            {'id': 'm2', 'metadata': malformed_bracket_meta},
+        ]
 
         signed = chat_file_thumbnails.sign_message_chat_thumbnails('user-1', messages)
 
-        assert signed[0]['files'][0].thumbnail == 'https://signed.example/v4'
-        assert fc.thumbnail == 'user-1/pic_thumb.png'
-        assert signed[0]['metadata'] == '{not valid json attachments'
+        assert signed[0] == 'not-a-dict'
+        assert signed[1] is None
+        assert signed[2]['metadata'] == '{not valid json attachments'
+        parsed = json.loads(signed[3]['metadata'])
+        assert 'thumbnail' not in parsed['attachments'][0]
+
+    def test_signs_and_fences_desktop_resource_card_thumbnails(self, monkeypatch):
+        _setup_signing_mocks(monkeypatch, signed_url='https://signed.example/resource-v4')
+        raw_metadata = json.dumps(
+            {
+                'resources': [
+                    {
+                        'id': 'attachment:1',
+                        'origin': 'userAttachment',
+                        'thumbnailURL': 'https://storage.googleapis.com/39o4cj6tj7rcgcoy_chat_files/user-1/card_thumb.png?X-Goog-Signature=old',
+                    },
+                    {
+                        'id': 'attachment:2',
+                        'origin': 'userAttachment',
+                        'thumbnailURL': 'https://storage.googleapis.com/39o4cj6tj7rcgcoy_chat_files/victim/secret.png',
+                    },
+                ]
+            }
+        )
+        signed = chat_file_thumbnails.sign_message_chat_thumbnails('user-1', [{'id': 'm1', 'metadata': raw_metadata}])
+
+        parsed = json.loads(signed[0]['metadata'])
+        assert parsed['resources'][0]['thumbnailURL'] == 'https://signed.example/resource-v4'
+        assert 'thumbnailURL' not in parsed['resources'][1]
 
 
 class TestRouterResponseSigning:

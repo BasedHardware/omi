@@ -11,7 +11,7 @@ import datetime
 import json
 import logging
 import os
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import quote, unquote, urlsplit
 
 from database.redis_db import (
@@ -19,6 +19,7 @@ from database.redis_db import (
     get_cached_signed_url,
     get_cached_signed_url_ttl,
 )
+from utils.observability.fallback import record_fallback
 from utils.other import storage
 from utils.other.local_storage import iam_signing_kwargs, local_public_url
 
@@ -75,7 +76,10 @@ def _classify_chat_file_thumbnail(uid: str, raw_thumbnail: str) -> Tuple[str, Op
             return 'sign', blob_path
         return 'strip', None
 
-    parsed = urlsplit(value)
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return 'strip', None
     if parsed.scheme.lower() not in {'http', 'https'}:
         return 'passthrough', value
 
@@ -132,6 +136,14 @@ def sign_chat_file_thumbnail(uid: str, raw_thumbnail: Optional[str]) -> str:
             return cached
     except Exception as e:
         logger.warning('chat_files signed URL cache read failed: %s', type(e).__name__)
+        record_fallback(
+            component='other',
+            from_mode='chat_files_url_cache',
+            to_mode='sign',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
 
     try:
         bucket = storage.get_chat_files_bucket(bucket_name)
@@ -141,12 +153,28 @@ def sign_chat_file_thumbnail(uid: str, raw_thumbnail: Optional[str]) -> str:
         signed_url: str = blob.generate_signed_url(version='v4', expiration=lifetime, method='GET', **signer)
     except Exception as e:
         logger.warning('chat_files signed URL generation failed: %s', type(e).__name__)
+        record_fallback(
+            component='other',
+            from_mode='chat_files_signed_url',
+            to_mode='empty',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
         return ''
 
     try:
         cache_signed_url(cache_key, signed_url, CHAT_FILES_SIGNED_URL_MINUTES * 60)
     except Exception as e:
         logger.warning('chat_files signed URL cache write failed: %s', type(e).__name__)
+        record_fallback(
+            component='other',
+            from_mode='chat_files_url_cache_write',
+            to_mode='skip',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
 
     return signed_url
 
@@ -164,9 +192,30 @@ def sign_chat_file_dict(uid: str, file_data: Dict[str, Any]) -> Dict[str, Any]:
     return updated
 
 
+def _sign_metadata_entries(uid: str, entries: Any, thumb_keys: Tuple[str, ...]) -> bool:
+    if not isinstance(entries, list):
+        return False
+    changed = False
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        for key in thumb_keys:
+            raw_thumb = entry.get(key)
+            if not raw_thumb or not isinstance(raw_thumb, str):
+                continue
+            signed_thumb = sign_chat_file_thumbnail(uid, raw_thumb)
+            if signed_thumb != raw_thumb:
+                if signed_thumb:
+                    entry[key] = signed_thumb
+                else:
+                    entry.pop(key, None)
+                changed = True
+    return changed
+
+
 def sign_message_metadata_thumbnails(uid: str, metadata: Optional[str]) -> Optional[str]:
-    """Re-sign any `attachments[*].thumbnail` values inside a desktop message's metadata JSON."""
-    if not metadata or 'attachments' not in metadata:
+    """Re-sign attachment and resource-card thumbnails inside a desktop message's metadata JSON."""
+    if not metadata or ('attachments' not in metadata and 'resources' not in metadata):
         return metadata
     try:
         root = json.loads(metadata)
@@ -174,37 +223,31 @@ def sign_message_metadata_thumbnails(uid: str, metadata: Optional[str]) -> Optio
         return metadata
     if not isinstance(root, dict):
         return metadata
-    attachments = root.get('attachments')
-    if not isinstance(attachments, list):
-        return metadata
 
-    changed = False
-    for att in attachments:
-        if not isinstance(att, dict):
-            continue
-        raw_thumb = att.get('thumbnail')
-        if not raw_thumb or not isinstance(raw_thumb, str):
-            continue
-        signed_thumb = sign_chat_file_thumbnail(uid, raw_thumb)
-        if signed_thumb != raw_thumb:
-            if signed_thumb:
-                att['thumbnail'] = signed_thumb
-            else:
-                att.pop('thumbnail', None)
-            changed = True
-
+    changed = _sign_metadata_entries(uid, root.get('attachments'), ('thumbnail',))
+    changed = _sign_metadata_entries(uid, root.get('resources'), ('thumbnailURL', 'thumbnailUrl')) or changed
     return json.dumps(root) if changed else metadata
 
 
-def sign_message_chat_thumbnails(uid: str, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Sign chat file thumbnails on serialized messages (`files` and desktop `metadata.attachments`)."""
-    signed_messages: List[Dict[str, Any]] = []
+def sign_message_chat_thumbnails(uid: str, messages: Sequence[Any]) -> List[Any]:
+    """Sign chat file thumbnails on serialized messages (`files` and desktop `metadata`).
+
+    Non-dict rows pass through unchanged so `Message.deserialize_many_safe` can
+    skip poisoned legacy rows without turning the whole page into a 500.
+    """
+    signed_messages: List[Any] = []
     for message in messages:
+        if not isinstance(message, dict):
+            signed_messages.append(message)
+            continue
+
         raw_files = message.get('files')
         raw_metadata = message.get('metadata')
         files_list: Optional[List[Any]] = raw_files if isinstance(raw_files, list) and raw_files else None
         meta_str: Optional[str] = (
-            raw_metadata if isinstance(raw_metadata, str) and 'attachments' in raw_metadata else None
+            raw_metadata
+            if isinstance(raw_metadata, str) and ('attachments' in raw_metadata or 'resources' in raw_metadata)
+            else None
         )
         if files_list is None and meta_str is None:
             signed_messages.append(message)
@@ -220,14 +263,6 @@ def sign_message_chat_thumbnails(uid: str, messages: List[Dict[str, Any]]) -> Li
                     if signed_item is not item:
                         files_changed = True
                     new_files.append(signed_item)
-                elif hasattr(item, 'thumbnail') and hasattr(item, 'model_copy'):
-                    raw_thumb = getattr(item, 'thumbnail', None)
-                    if isinstance(raw_thumb, str) and raw_thumb:
-                        signed_thumb = sign_chat_file_thumbnail(uid, raw_thumb)
-                        if signed_thumb != raw_thumb:
-                            files_changed = True
-                            item = item.model_copy(update={'thumbnail': signed_thumb})
-                    new_files.append(item)
                 else:
                     new_files.append(item)
             if files_changed:
