@@ -46,6 +46,7 @@ import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
 import 'package:omi/pages/home/widgets/pendant_stop_question.dart';
 import 'package:omi/pages/home/home_widgets_publisher.dart';
 import 'package:omi/pages/home/plan_refresh_on_resume.dart';
+import 'package:omi/pages/home/shortcut_refresh.dart';
 import 'package:omi/pages/phone_calls/active_call_banner.dart';
 import 'package:omi/pages/home/widgets/recap_notification_sheet.dart';
 import 'package:omi/pages/settings/connect_agent/settings_gear_hint.dart';
@@ -240,8 +241,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   );
 
   CaptureProvider? _captureProvider;
-  DeviceProvider? _deviceProviderForQuickActions;
-  CaptureProvider? _captureProviderForQuickActions;
   late final VoidCallback _releaseFeedbackClearance;
   Timer? _announcementTimer;
 
@@ -860,16 +859,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       QuickActionsService.instance.initialize(context);
-      _deviceProviderForQuickActions = Provider.of<DeviceProvider>(context, listen: false);
-      _deviceProviderForQuickActions!.addListener(_onDeviceStateChangedForQuickActions);
-      _captureProviderForQuickActions = Provider.of<CaptureProvider>(context, listen: false);
-      _captureProviderForQuickActions!.addListener(_onDeviceStateChangedForQuickActions);
     });
-  }
-
-  void _onDeviceStateChangedForQuickActions() {
-    if (!mounted) return;
-    QuickActionsService.instance.updateShortcuts(context);
   }
 
   void _onDeviceConnectedForAnnouncements(BtDevice device) {
@@ -1108,7 +1098,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     // success. A later Home then truthfully classifies as cold_start.
     BackgroundInterruptProcessLaunch.mark();
     // One group for the page's frosted controls, top bar and footer: one read of the page for all.
-    return PlanRefreshOnResume(child: FooterGlassGroup(child: content));
+    return HomeShortcutListener(child: PlanRefreshOnResume(child: FooterGlassGroup(child: content)));
   }
 
   /// Chat opens as a sheet that rises over Home (see chat_route.dart); the mic opens it listening.
@@ -1284,10 +1274,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       deviceProvider.onDeviceConnected = null;
       deviceProvider.onOfflineDataDetected = null;
     } catch (_) {}
-    _deviceProviderForQuickActions?.removeListener(_onDeviceStateChangedForQuickActions);
-    _deviceProviderForQuickActions = null;
-    _captureProviderForQuickActions?.removeListener(_onDeviceStateChangedForQuickActions);
-    _captureProviderForQuickActions = null;
     QuickActionsService.instance.reset();
     _homeWidgets?.dispose();
     // Clean up freemium handler

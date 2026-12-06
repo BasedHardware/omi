@@ -7,6 +7,7 @@ import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home/home_swipe_delete.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/pages/conversations/recording_detail/recording_detail_sheet.dart';
+import 'package:omi/pages/conversations/widgets/quiet_status_marks.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/app_review_service.dart';
@@ -109,7 +110,7 @@ class _RecordingListItemState extends State<RecordingListItem> {
             tile: HomeRowTile(
               child: busy
                   // The same spinner and failure mark a conversation's tile shows.
-                  ? const OmiSpinner(size: OmiSpinnerSize.small)
+                  ? const QuietSpinner(size: OmiSpinnerSize.small)
                   : failed
                       ? Icon(Icons.error_outline_rounded, size: 20, color: OmiColors.danger)
                       : Icon(Icons.graphic_eq, color: OmiColors.textTertiary, size: 20),
