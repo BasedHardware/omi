@@ -389,9 +389,9 @@ def get_byok_state(uid: str, *, firestore_client: Any | None = None) -> dict:
     )
 
 
-def is_byok_active(uid: str, *, firestore_client: Any | None = None) -> bool:
-    """True if user has a live BYOK activation (heartbeat within TTL)."""
-    state = get_byok_state(uid, firestore_client=firestore_client)
+def is_byok_active(uid: str, *, firestore_client: Any | None = None, user_data: dict | None = None) -> bool:
+    """Check the heartbeat's TTL, reusing a supplied live user row when available."""
+    state = get_byok_state(uid, firestore_client=firestore_client) if user_data is None else user_data.get('byok', {})
     if not state.get('active'):
         return False
     last_seen = state.get('last_seen_at')

@@ -391,6 +391,7 @@ def test_empty_failure_never_clears_a_previously_committed_good_overview(debt_st
 
 
 def test_claim_defers_and_worker_parks_emit_distinct_visits(debt_store, monkeypatch):
+    from utils.enrichment import row_cas
     from utils.sync import processing_hold
 
     client, uid, _, _, _ = debt_store
@@ -398,7 +399,12 @@ def test_claim_defers_and_worker_parks_emit_distinct_visits(debt_store, monkeypa
     key = reprocess.key(uid, 'c')
     ref = client.collection(reprocess.COLLECTION).document(key)
     events = []
-    monkeypatch.setattr(reprocess, 'record_queue_rows', lambda *args: events.append(args))
+
+    def record(*args):
+        events.append(args)
+
+    monkeypatch.setattr(reprocess, 'record_queue_rows', record)
+    monkeypatch.setattr(row_cas, 'record_queue_rows', record)
 
     def fenced(*_):
         raise processing_hold.finalization_owner_deferral()

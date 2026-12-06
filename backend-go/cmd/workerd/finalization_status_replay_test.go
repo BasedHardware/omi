@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -51,7 +52,7 @@ func reportReplayStatus(t *testing.T, family *finalization.Service, intent final
 func TestStatusOnlyFinalizationUsesTheQueue(t *testing.T) {
 	h := queuetest.Open(t, queuetest.Policy(), workerdKinds()...)
 	cfg := config{statusAudience: "fixture", statusCaller: "fixture@example.invalid"}
-	runtime, err := openFinalizationRuntime(t.Context(), t.Context(), cfg, h.Store)
+	runtime, err := openFinalizationRuntime(t.Context(), t.Context(), cfg, h.Store, slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}

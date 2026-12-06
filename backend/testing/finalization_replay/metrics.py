@@ -11,6 +11,8 @@ from threading import Lock
 
 import grpc
 
+from testing.finalization_replay.read_sources import python_read_site
+
 _ACTIVE_STATE = None
 _ACTIVE_LOCK = Lock()
 _METER_SUSPENDED = ContextVar('finalization_replay_meter_suspended', default=False)
@@ -323,12 +325,19 @@ def _is_read_result(method, item):
     return False
 
 
-def _wrap_stream(result, method, state):
+def _wrap_stream(result, method, state, read_sources=None, call_site=''):
     def counted():
         for item in result:
             if _is_read_result(method, item):
                 bucket = 'query_documents' if method in {'run_query', 'list_documents'} else 'document_reads'
                 state.add_firestore_operations(**{bucket: 1})
+                if read_sources is not None:
+                    name = (
+                        query_document_name(item)
+                        if method == 'run_query'
+                        else _field(_field(item, 'found'), 'name') or _field(item, 'missing') or _field(item, 'name')
+                    )
+                    read_sources.record(name, call_site)
             yield item
 
     return counted()
@@ -371,6 +380,10 @@ def install_firestore_meter():
             def wrapped(self, *args, **kwargs):
                 state = _active_state()
                 request = _request(args, kwargs)
+                read_sources = getattr(state, 'read_sources', None)
+                call_site = python_read_site() if read_sources is not None and name in reads | streams else ''
+                if read_sources is not None and name in reads:
+                    read_sources.record(_field(request, 'name'), call_site)
                 result = _invoke_rpc(state, name, reads, call, self, *args, **kwargs)
                 if state is None:
                     return result
@@ -405,7 +418,7 @@ def install_firestore_meter():
                 elif name in batched_writes:
                     _count_write_request(state, request, result, partial=name == 'batch_write')
                 if name in streams:
-                    return _wrap_stream(result, name, state)
+                    return _wrap_stream(result, name, state, read_sources, call_site)
                 return result
 
             return wrapped

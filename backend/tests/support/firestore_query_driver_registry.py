@@ -271,7 +271,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-11-04: atomic blocked_byok_at metadata only; query ownership is unchanged.
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
-    'database.user_data_deletion.purge_user_subtree': 'c2b6e3855780fcd38056ddcce688246a3020c6f44f84ba3769a05f5d69bd3001',
+    'database.user_data_deletion.purge_user_subtree': 'be754e77df4a6ed2c5df8dc4c183a27f1b6b597b1fa7824f6df309a8f72cd92f',
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
@@ -655,13 +655,21 @@ _add(
 )
 
 _add(
+    DriverEntry(
+        'database.user_data_deletion.purge_enrichment_outbox',
+        base={'uid': UID},
+    )
+)
+
+_add(
     CoveredByEntry(
         'database.user_data_deletion.purge_user_subtree',
         covered_by=(
             'database.user_data_deletion.purge_finalization_jobs',
             'database.user_data_deletion.purge_keyed_notes_attempts',
+            'database.user_data_deletion.purge_enrichment_outbox',
         ),
-        reason='delegates the finalization jobs and keyed notes queries to the account sweep functions',
+        reason='delegates root-level finalization jobs, keyed notes, and enrichment debt to the account sweeps',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.user_data_deletion.purge_user_subtree'],
     )
@@ -4393,6 +4401,7 @@ _add(
             'discard': (None, 'privacy callback runs per row after the query'),
             'client': (None, 'defaults to the shared Firestore client'),
             'wake': (None, 'task creator runs per row after the query'),
+            'settle_parked': (None, 'settlement callback runs per row after the query'),
         },
         patchers=(
             _stub('utils.enrichment.outbox._mutate', None),

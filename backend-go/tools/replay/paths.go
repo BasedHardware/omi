@@ -45,12 +45,8 @@ func prepareReplay(backend, corpus, output, testKey string, includeValues bool) 
 	if err != nil {
 		return replayInput{}, err
 	}
-	hostname, err := os.Hostname()
-	if err != nil {
-		return replayInput{}, fmt.Errorf("check replay corpus host: %w", err)
-	}
 	trustedFixture := filepath.Dir(canonical) == fixtureDir && ciReplayCorpusAllowed(filepath.Base(canonical))
-	if pathErr := validateCorpusPath(backend, canonical, testKey, includeValues, hostname, isCI()); pathErr != nil {
+	if pathErr := validateCorpusPath(backend, canonical, testKey, includeValues, tailscaleSelfName, isCI()); pathErr != nil {
 		return replayInput{}, pathErr
 	}
 	var data []byte
@@ -145,7 +141,7 @@ func loadCorpus(path string) (data []byte, err error) {
 	return data, err
 }
 
-func loadObservationFile(path string) (data []byte, resultErr error) {
+func loadObservationFile(path string, private bool) (data []byte, resultErr error) {
 	canonical, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve diagnostic observations: %w", err)
@@ -169,6 +165,9 @@ func loadObservationFile(path string) (data []byte, resultErr error) {
 	if !info.Mode().IsRegular() || info.Size() > maxObservationBytes {
 		return nil, errors.New("diagnostic observations must be a regular file of at most 128 MiB")
 	}
+	if private && info.Mode().Perm() != 0o600 {
+		return nil, errors.New("private observations must have mode 0600")
+	}
 	data, err = io.ReadAll(io.LimitReader(file, maxObservationBytes+1))
 	if len(data) > maxObservationBytes {
 		return nil, errors.New("diagnostic observations exceed 128 MiB")
@@ -177,11 +176,7 @@ func loadObservationFile(path string) (data []byte, resultErr error) {
 }
 
 func validateCorpusLocation(backend, corpus, testKey string, includeValues bool, data []byte) error {
-	hostname, err := os.Hostname()
-	if err != nil {
-		return fmt.Errorf("check replay corpus host: %w", err)
-	}
-	if err = validateCorpusPath(backend, corpus, testKey, includeValues, hostname, isCI()); err != nil {
+	if err := validateCorpusPath(backend, corpus, testKey, includeValues, tailscaleSelfName, isCI()); err != nil {
 		return err
 	}
 	fixtureDir, err := replayFixtureDir(backend)
@@ -195,7 +190,7 @@ func validateCorpusLocation(backend, corpus, testKey string, includeValues bool,
 	return nil
 }
 
-func validateCorpusPath(backend, corpus, testKey string, includeValues bool, hostname string, ci bool) error {
+func validateCorpusPath(backend, corpus, testKey string, includeValues bool, selfName func() string, ci bool) error {
 	fixtureDir, err := replayFixtureDir(backend)
 	if err != nil {
 		return err
@@ -213,7 +208,7 @@ func validateCorpusPath(backend, corpus, testKey string, includeValues bool, hos
 	if _, pathErr := outsideWorktree(corpus); pathErr != nil {
 		return errors.New("only reviewed synthetic corpora may be replayed from Git")
 	}
-	if hostErr := ownerCorpusHostAllowed(hostname, false); hostErr != nil {
+	if hostErr := ownerCorpusHostAllowed(selfName, false); hostErr != nil {
 		return hostErr
 	}
 	if includeValues || testKey == "" {
@@ -228,17 +223,10 @@ func validateCorpusPath(backend, corpus, testKey string, includeValues bool, hos
 }
 
 func ownerCorpusPath(dir string) (string, error) {
-	if isCI() {
-		return "", errors.New("owner corpora are disabled in CI")
-	}
-	hostname, err := os.Hostname()
-	if err != nil {
-		return "", fmt.Errorf("check owner corpus host: %w", err)
-	}
-	if policyErr := ownerCorpusHostAllowed(hostname, isCI()); policyErr != nil {
+	if policyErr := ownerCorpusHostAllowed(tailscaleSelfName, isCI()); policyErr != nil {
 		return "", policyErr
 	}
-	dir, err = filepath.EvalSymlinks(dir)
+	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return "", fmt.Errorf("resolve owner corpus directory: %w", err)
 	}
@@ -280,16 +268,6 @@ func isCIWith(getenv func(string) string) bool {
 
 func ciReplayCorpusAllowed(name string) bool {
 	return name == "admission-parity.json" || name == "conformance-gaps.json"
-}
-
-func ownerCorpusHostAllowed(hostname string, ci bool) error {
-	if ci {
-		return errors.New("owner corpora are disabled in CI")
-	}
-	if strings.Split(hostname, ".")[0] != "m5-mbp" {
-		return errors.New("owner corpora may only be opened on m5-mbp")
-	}
-	return nil
 }
 
 func validateOwnerCorpus(data []byte, testKey string) error {

@@ -90,8 +90,8 @@ PINNED: dict[str, dict[str, str]] = {
         # from the sources and a prompt swap in conversation_processing.py that never ran for any account (no mode
         # or cohort was ever bound), so prompt inputs and output are unchanged.
         'notes-11': 'ad4467431b6707c53ec21fa11e69573834d30a61a12532aa232cf51d998a96c3',
-        # SCA-4852 notes-12, re-pinned on the merge with main (main's ACTION_ITEMS_V2 removal touches the sources).
-        'notes-12': '59b0ae12d0921fffe2bd9582a382519a96acc4baab7f860b2f3988354a1adcc1',
+        # The pinned finalizer uses the merged prompt sources with its frozen clock.
+        'notes-12': '0a08635ad11f650542e0404290687dd7a4d60b715719c3cf8136c2e591914999',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
