@@ -36,18 +36,22 @@ def periods(finish):
         yield "last7d"
 
 
+def checkpoint_elapsed(conv, pieces):
+    """Seconds from last speech until enough of its speech passed each batch checkpoint, and when its text was saved."""
+    spans, target, tolerance = report.speech_coverage(conv, pieces)
+    elapsed, stamp = [], None
+    for attr in ATTRS:
+        timed = [(getattr(p, attr), p) for p in pieces if getattr(p, attr) is not None]
+        stamp = report.first_cover(timed, spans, target, tolerance)[0]
+        elapsed.append(None if stamp is None else max(0.0, stamp - conv.finished_at))
+    return elapsed, stamp
+
+
 def latency_samples(counts, conv, record_seconds, outcome, local):
     pieces = report.conversation_pieces(conv, local)
     saved_at = conv.text_landed_at
     if pieces:
-        spans, target, tolerance = report.speech_coverage(conv, pieces)
-        elapsed = []
-        for attr in ATTRS:
-            timed = [(getattr(p, attr), p) for p in pieces if getattr(p, attr) is not None]
-            stamp = report.first_cover(timed, spans, target, tolerance)[0]
-            elapsed.append(None if stamp is None else max(0.0, stamp - conv.finished_at))
-            if attr == "written_at":
-                saved_at = stamp
+        elapsed, saved_at = checkpoint_elapsed(conv, pieces)
         text_seconds = elapsed[-1]
     else:
         elapsed = []

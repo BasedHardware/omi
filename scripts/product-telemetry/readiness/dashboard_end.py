@@ -86,14 +86,14 @@ def day_start(instant):
     return int(datetime.fromtimestamp(instant, NY).replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
 
 
-def stage_rows(key, ended, cells, cutoff):
-    for order, (name, _) in enumerate(STAGES, 1):
+def stage_rows(key, ended, cells, cutoff, names):
+    for order, name in enumerate(names, 1):
         stats = distribution([cell[name] for cell in cells if name in cell], len(cells))
         values = [round(stats[k], 3) if stats[k] is not None else None for k in ("mean", "p50", "p90", "p95", "p99")]
         yield [*key, order, name, ended, stats["eligible"], stats["observed"], *values, cutoff]
 
 
-def summarize(days, last7d, cutoff):
+def summarize(days, last7d, cutoff, names=tuple(name for name, _ in STAGES)):
     """View rows per day, per calendar week and month pooled from their days, and for the trailing week."""
     pooled = {}
     for start, day in days.items():
@@ -105,8 +105,8 @@ def summarize(days, last7d, cutoff):
             cell["cells"] += day["cells"]
     rows = []
     for key in sorted(pooled):
-        rows += stage_rows(key, pooled[key]["ended"], pooled[key]["cells"], cutoff)
-    return rows + list(stage_rows(("last7d", cutoff - 7 * 86400), last7d["ended"], last7d["cells"], cutoff))
+        rows += stage_rows(key, pooled[key]["ended"], pooled[key]["cells"], cutoff, names)
+    return rows + list(stage_rows(("last7d", cutoff - 7 * 86400), last7d["ended"], last7d["cells"], cutoff, names))
 
 
 def merged_days(previous, days, start):

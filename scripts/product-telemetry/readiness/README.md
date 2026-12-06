@@ -82,7 +82,7 @@ The two integer properties ride on the existing event under its existing samplin
 
 ### After End
 
-The **After End** charts time conversations a person closed with End, from stamps the server already keeps on the conversation row. Three charts named **time to each stage** (median, P90, P99) draw one line per result, in the form of the batch checkpoint charts. Four more show one result each with the same five lines as the readiness time charts. The batch checkpoints themselves are not computed for these conversations, because the readiness collectors leave user-ended conversations out. Refresh their view with the same snapshot minute as the readiness run and save the SQL as the view `conversation_user_end_latency`.
+The **After End** charts time conversations a person closed with End, from stamps the server already keeps on the conversation row. Three charts named **time to each stage** (median, P90, P99) draw one line per result, in the form of the batch checkpoint charts. Four more show one result each with the same five lines as the readiness time charts. The batch checkpoints for these conversations have their own charts, described under **Manually ended conversations** below. Refresh their view with the same snapshot minute as the readiness run and save the SQL as the view `conversation_user_end_latency`.
 
 ```sh
 python3 dashboard_end.py "$OUT/end.json" --sql "$OUT/user_end_view.sql" --project "$FIRESTORE_PROJECT" \
@@ -93,6 +93,21 @@ cp "$OUT/end.json" "$HISTORY/end.json"
 - The clock starts when the End request reached the server (`v3_end_requested_at`). The summary pass writes that stamp, so an End without it is counted in `ended` only: the row predates the stamp, its request was not matched, or its summary pass has not settled. The slowest Ends of the latest day therefore appear at a later refresh, and its mean and P99 read low until then.
 - **Conversation ready** is the later of document creation and the row's speech-landed stamp. **Title** is the first valid title, **Summary** the summary completion stamp and **Post-processing** the conversation-created delivery to apps and integrations, the last step the row records. Memory extraction stores no completion time. A result already stored at the request counts as zero seconds; the charts draw it at 0.001 minutes because their scale is logarithmic.
 - Ends are placed in New York days by request time. Desktop captures, hidden, discarded and deleted rows are left out. A run reads seven days and re-reads them at the next refresh; `--previous` keeps the stored days before that window (omit it on the first run). The private output holds each day's elapsed seconds, so weeks from Monday and months are pooled again from individual Ends at every run. A few Ends whose audio reached the server hours later dominate the mean and P99.
+
+### Manually ended conversations
+
+The readiness collectors time only conversations that ended by themselves. Three charts named **Manually ended · time to each batch checkpoint** (median, P90, P99) apply the same checkpoint calculation to the conversations a person closed with End, with the same five lines and colours as the batch checkpoint charts beside them. Save the SQL as the view `conversation_user_end_checkpoint_times`.
+
+```sh
+python3 dashboard_end_checkpoints.py "$OUT/end_checkpoints.json" --sql "$OUT/user_end_checkpoints_view.sql" \
+  --project "$FIRESTORE_PROJECT" --snapshot "$SNAPSHOT" --previous "$HISTORY/end_checkpoints.json"
+cp "$OUT/end_checkpoints.json" "$HISTORY/end_checkpoints.json"
+```
+
+- Every v3 conversation row says whether a person ended it (`manual_end`), so these charts reach back as far as the readiness history. The time of the End request is stored only since December 3, 2026, so the clock here is the last recorded speech (`finished_at`), as on every readiness chart, not the request. The run prints the median distance between the two for the rows that carry both.
+- A checkpoint is passed when enough of the conversation's speech has passed it, by the same coverage rule as the readiness collectors. **Record and transcript** is the later of the written transcript and the creation of the conversation document. Each line counts the conversations that have matched batch audio and a timestamp for that checkpoint; `ended` in the view is every user-ended conversation of the period, timed or not. There is no upper time limit.
+- The scope is the After End scope (Home-listed rows with `manual_end`, without desktop captures, discarded and deleted rows), less media imports, which the readiness collectors also leave out. Conversations are placed in New York days by last speech. `--days` and `--previous` behave as for the After End run, and the private output keeps each day's seconds so weeks and months are pooled again from individual conversations.
+- The After End charts and these charts answer different questions: After End starts at the tap and follows the title and summary; these start at the last speech and follow the audio through the batch pipeline.
 
 ### Automatic card creation and builder decisions
 

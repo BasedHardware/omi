@@ -89,5 +89,5 @@ class TimelineTest(unittest.TestCase):
             if payload["name"].startswith("Home live transcript"):
                 self.assertIn("{filters.interval}", source["query"])
                 self.assertEqual(payload["query"]["tableSettings"]["columns"][0]["column"], "Period")
-        self.assertEqual(len(timelines), 39)
-        self.assertEqual(sum(t["query"]["chartSettings"]["xAxis"]["column"] == "period" for t in timelines), 36)
+        self.assertEqual(len(timelines), 42)
+        self.assertEqual(sum(t["query"]["chartSettings"]["xAxis"]["column"] == "period" for t in timelines), 39)
