@@ -149,7 +149,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     final uid = SharedPreferencesUtil().uid;
     await walReady;
     if (!_isCurrent(generation) || uid != SharedPreferencesUtil().uid) return;
-    await intakeOnDeviceOverflow(this);
+    await intakeOnDeviceOverflow(this, now: _now);
     if (!_isCurrent(generation) || uid != SharedPreferencesUtil().uid) return;
     await nativeIntake.scan();
     if (!_isCurrent(generation) || uid != SharedPreferencesUtil().uid) return;
@@ -167,7 +167,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     });
   }
 
-  void _onNativeRecordingFinalized(String _) => _runNativeIntake();
+  void _onNativeRecordingFinalized(String _) {
+    invalidateOnDeviceOverflowIntake(this);
+    _runNativeIntake();
+  }
+
   void _runNativeIntake() {
     unawaited(
       intakeNativeRecordings().then((_) async {
@@ -922,6 +926,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      invalidateOnDeviceOverflowIntake(this);
       _runNativeIntake();
       _maybeRecoverOrphanAudio();
       final generation = _sessionGeneration;
