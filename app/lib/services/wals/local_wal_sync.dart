@@ -209,6 +209,17 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   Timer? _chunkingTimer;
   Timer? _flushingTimer;
   Timer? _pendantTimer;
+
+  /// The pendant/phone-mic drain timer's period.
+  static const pendantDrainInterval = Duration(seconds: 10);
+
+  /// In the background, while the pendant's firmware ring holds every live frame until ADVANCE
+  /// ([PendantRingCustody.livePersistActive]), the pendant tail is drained this often instead. A
+  /// process death loses nothing still in memory: the ring replays it on the next read.
+  static const backgroundRingCustodyDrainInterval = Duration(seconds: 30);
+
+  bool _appBackground = false;
+  int _pendantTicksSinceDrain = 0;
   DateTime? _lastOrphanRecoveryWake;
 
   /// When the last live audio frame was buffered; the orphan census backs off while audio streams.
@@ -902,12 +913,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         );
       },
     );
-    _pendantTimer = _periodic(const Duration(seconds: 10), (t) async {
+    _pendantTimer = _periodic(pendantDrainInterval, (t) async {
       final generation = _sessionGeneration;
       if (_walReady.isCompleted && !_initialIndexAdmissionPending) {
         _heldWalSignal.hourly(_wals, _now());
       }
-      await _logTickFailure('pendant drain', _drainPendantTail(generation));
+      if (_pendantTailDrainDue()) await _logTickFailure('pendant drain', _drainPendantTail(generation));
       await _logTickFailure('phone-mic drain', _drainPhoneTail(generation));
       _maybeRecoverOrphanAudio();
     });
@@ -923,6 +934,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _appBackground = false;
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden || state == AppLifecycleState.detached) {
+      _appBackground = true;
+    }
     if (state == AppLifecycleState.resumed) {
       invalidateOnDeviceOverflowIntake(this);
       _runNativeIntake();
@@ -934,6 +949,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
       final generation = _sessionGeneration;
+      _pendantTicksSinceDrain = 0;
       unawaited(
         _drainPendantTail(
           generation,
@@ -952,6 +968,26 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         }),
       );
     }
+  }
+
+  /// The pendant-tail drain period right now: [backgroundRingCustodyDrainInterval] only in the
+  /// background while firmware ring custody covers the live stream, else [pendantDrainInterval]
+  /// (legacy firmware, phone mic, watch and the foreground).
+  @visibleForTesting
+  Duration get pendantTailDrainInterval {
+    final deviceId = _deviceId;
+    final ringCustody =
+        _appBackground && deviceId != null && deviceId.isNotEmpty && _custody.livePersistActive(deviceId);
+    return ringCustody ? backgroundRingCustodyDrainInterval : pendantDrainInterval;
+  }
+
+  /// Counts drain-timer ticks; true when this tick should drain the pendant tail.
+  bool _pendantTailDrainDue() {
+    final every = pendantTailDrainInterval.inMilliseconds ~/ pendantDrainInterval.inMilliseconds;
+    _pendantTicksSinceDrain++;
+    if (_pendantTicksSinceDrain < every) return false;
+    _pendantTicksSinceDrain = 0;
+    return true;
   }
 
   Future<void> _reportStaleWalsWhenReady(int generation) async {
@@ -3656,15 +3692,21 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   }) =>
       _syncAll(progress: progress, liveCaptureOnly: false);
 
+  /// Uploads live-capture phone audio only. [maxCaptureAge] narrows that further to audio captured
+  /// within the age (thermal/unplugged backlog pacing, backlog_pacing.dart).
   Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({
     IWalSyncProgressListener? progress,
+    Duration? maxCaptureAge,
   }) =>
-      _syncAll(progress: progress, liveCaptureOnly: true);
+      _syncAll(progress: progress, liveCaptureOnly: true, maxCaptureAge: maxCaptureAge);
 
   Future<SyncLocalFilesResponse?> _syncAll({
     IWalSyncProgressListener? progress,
     required bool liveCaptureOnly,
+    Duration? maxCaptureAge,
   }) async {
+    bool withinAge(Wal wal, int nowSeconds) =>
+        maxCaptureAge == null || nowSeconds - wal.timerStart <= maxCaptureAge.inSeconds;
     final generation = _sessionGeneration;
     final cancellationEpoch = _syncCancellationEpoch;
     bool passCancelled() => cancellationEpoch != _syncCancellationEpoch;
@@ -3707,7 +3749,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           (wal) =>
               isAutoUploadEligible(wal, nowSeconds: initialNowSeconds) &&
               !_isDiscardedRecording(wal) &&
-              (!liveCaptureOnly || isLiveCaptureWal(wal, initialNowSeconds)),
+              (!liveCaptureOnly || isLiveCaptureWal(wal, initialNowSeconds)) &&
+              withinAge(wal, initialNowSeconds),
         )
         .toList();
     final wals = eligibleWals.where((wal) => !(batchHold?.isHeld(wal) ?? false)).toList();
@@ -3794,6 +3837,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       final pending = [
         for (final wal in _autoUploadCandidateWals())
           if ((!liveCaptureOnly || isLiveCaptureWal(wal, batchNowSeconds)) &&
+              withinAge(wal, batchNowSeconds) &&
               isAutoUploadEligible(wal, nowSeconds: batchNowSeconds) &&
               !(batchHold?.isHeld(wal) ?? false) &&
               !_isDiscardedRecording(wal) &&

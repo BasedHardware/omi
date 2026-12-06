@@ -32,6 +32,7 @@ class LockedUplinkParkInputs {
     required this.batchMode,
     required this.keepAudioLocal,
     required this.endPending,
+    required this.autoSyncOn,
   });
 
   final bool experimentEnabled;
@@ -55,6 +56,10 @@ class LockedUplinkParkInputs {
   final bool batchMode;
   final bool keepAudioLocal;
   final bool endPending;
+
+  /// Settings > Offline recordings > auto-sync. Parking defers the uplink to the WAL upload, so a user
+  /// who turned that upload off would see nothing until they tapped sync: never park for them.
+  final bool autoSyncOn;
 }
 
 /// The first reason the uplink may not park (or must unpark), in check order.
@@ -78,6 +83,7 @@ enum LockedUplinkParkBlocker {
   batchMode,
   keepAudioLocal,
   endPending,
+  autoSyncOff,
 }
 
 /// The pure park rule, apart from the app lifecycle and its debounce. Null means park.
@@ -99,6 +105,7 @@ LockedUplinkParkBlocker? lockedUplinkParkBlocker(LockedUplinkParkInputs i) {
   if (i.batchMode) return LockedUplinkParkBlocker.batchMode;
   if (i.keepAudioLocal) return LockedUplinkParkBlocker.keepAudioLocal;
   if (i.endPending) return LockedUplinkParkBlocker.endPending;
+  if (!i.autoSyncOn) return LockedUplinkParkBlocker.autoSyncOff;
   return null;
 }
 
