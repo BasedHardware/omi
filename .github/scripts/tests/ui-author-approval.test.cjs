@@ -1187,15 +1187,20 @@ test('Swift comments and plain non-UI data structs do not trigger UI gating', ()
     'import SwiftUI\n/// View model for managing Sparkle auto-updates\nfinal class UpdaterViewModel: ObservableObject {}',
   ]) assert.equal(swiftUI(source), false, source);
 
-  // Real UI extensions, AppKit panels/menus, SwiftUI views and malformed comments stay gated.
+  // Real UI extensions, AppKit panels/menus, SwiftUI views/factories and malformed comments stay gated.
   for (const source of [
     'import AppKit\nextension FloatingControlBarWindow { func refresh() {} }',
     'import SwiftUI\nextension SettingsContentView { func update() {} }',
     'import AppKit\nfunc pick() { let p = NSOpenPanel(); _ = p }',
     'import AppKit\nfunc make() -> NSMenuItem { NSMenuItem() }',
     'import SwiftUI\nextension View { func tagId(_ s: String) -> some View { self } }',
+    'import SwiftUI\nfunc make() -> AnyView { AnyView(CustomPreview()) }',
+    'import SwiftUI\nlet list = ForEach(items, id: \\.self) { item in CustomRow(item) }',
     'import AppKit\n/* unclosed comment\nstruct Broken { let x = NSOpenPanel() }',
     'import SwiftUI\nlet s = "/* not a comment */\n"; extension View { func x() -> some View { self } }',
+    // Nested quotes inside string interpolation containing "//" must not swallow trailing UI code (panel F3).
+    'import SwiftUI\nlet u = "\\(ok ? "https://a" : "https://b")"; let t = Text("hi")',
+    'import SwiftUI\nlet u = #"\\#(ok ? "https://a" : "https://b")"#; let t = Text("hi")',
   ]) assert.equal(swiftUI(source), true, source);
 
   // Raw and multiline strings preserve comment-like tokens inside literals.

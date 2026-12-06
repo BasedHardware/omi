@@ -26,45 +26,76 @@ const TEST_SOURCE = /(^|\/)__tests__\/|\.(test|spec)\.(tsx|jsx|ts|js)$|^desktop\
 function stripSwiftComments(source) {
   let out = '';
   const n = source.length;
+  // Stack of active string-interpolation contexts: {hashes, multi, parens}.
+  const interp = [];
+  const scanString = (i, hashes, multi) => {
+    const close = (multi ? '"""' : '"') + '#'.repeat(hashes);
+    const interpPrefix = '\\' + '#'.repeat(hashes) + '(';
+    while (i < n) {
+      if (source.startsWith(close, i)) {
+        out += close;
+        return i + close.length;
+      }
+      if (source.startsWith(interpPrefix, i)) {
+        out += interpPrefix;
+        interp.push({hashes, multi, parens: 1});
+        return i + interpPrefix.length;
+      }
+      if (!multi && source[i] === '\n') return -1;
+      if (hashes === 0 && source[i] === '\\') {
+        if (i + 1 >= n) return -1;
+        out += source[i] + source[i + 1];
+        i += 2;
+        continue;
+      }
+      out += source[i];
+      i++;
+    }
+    return -1;
+  };
   for (let i = 0; i < n;) {
     const ch = source[i];
+    // Closing parenthesis that ends an active string interpolation resumes the outer string.
+    if (interp.length > 0) {
+      if (ch === '(') {
+        interp[interp.length - 1].parens++;
+        out += ch;
+        i++;
+        continue;
+      }
+      if (ch === ')') {
+        const top = interp[interp.length - 1];
+        top.parens--;
+        out += ch;
+        i++;
+        if (top.parens === 0) {
+          interp.pop();
+          i = scanString(i, top.hashes, top.multi);
+          if (i < 0) return source;
+        }
+        continue;
+      }
+    }
     // Raw string literals: #"..."#, #"""..."""#, ##"..."##, etc.
     if (ch === '#') {
       let hashes = 0;
       while (i + hashes < n && source[i + hashes] === '#') hashes++;
       if (source[i + hashes] === '"') {
         const multi = source.startsWith('"""', i + hashes);
-        const close = (multi ? '"""' : '"') + '#'.repeat(hashes);
-        const start = i;
-        i += hashes + (multi ? 3 : 1);
-        const end = source.indexOf(close, i);
-        if (end < 0) return source;
-        i = end + close.length;
-        out += source.slice(start, i);
+        const openLen = hashes + (multi ? 3 : 1);
+        out += source.slice(i, i + openLen);
+        i = scanString(i + openLen, hashes, multi);
+        if (i < 0) return source;
         continue;
       }
     }
     // Standard single-line and multi-line string literals.
     if (ch === '"') {
-      const start = i;
-      if (source.startsWith('"""', i)) {
-        i += 3;
-        while (i < n && !source.startsWith('"""', i)) {
-          i += source[i] === '\\' ? 2 : 1;
-        }
-        if (i >= n) return source;
-        i += 3;
-        out += source.slice(start, i);
-        continue;
-      }
-      i++;
-      while (i < n && source[i] !== '"') {
-        if (source[i] === '\n') return source;
-        i += source[i] === '\\' ? 2 : 1;
-      }
-      if (i >= n) return source;
-      i++;
-      out += source.slice(start, i);
+      const multi = source.startsWith('"""', i);
+      const openLen = multi ? 3 : 1;
+      out += source.slice(i, i + openLen);
+      i = scanString(i + openLen, 0, multi);
+      if (i < 0) return source;
       continue;
     }
     // Line comment.
@@ -90,7 +121,7 @@ function stripSwiftComments(source) {
     out += ch;
     i++;
   }
-  return out;
+  return interp.length === 0 ? out : source;
 }
 // A macOS Swift file is UI when it declares an AppKit or UIKit view type, or
 // imports a UI framework and uses anything from it that can draw. Importing
@@ -104,10 +135,10 @@ const SWIFT_UI_USE = new RegExp([
   // SwiftUI protocol conformances, return types, and view/window extensions.
   '(?::|->)\\s*(?:some\\s+|any\\s+)?(?:[\\w.]+\\s*,\\s*)*(?:View|ViewModifier|Shape|InsettableShape|ShapeStyle|ButtonStyle|PrimitiveButtonStyle|ToggleStyle|LabelStyle|TextFieldStyle|PickerStyle|ProgressViewStyle|MenuStyle|Scene|App|NSViewRepresentable|NSViewControllerRepresentable|UIViewRepresentable|UIViewControllerRepresentable)\\b',
   '\\bextension\\s+(?:View|Scene|Shape|ViewModifier|[A-Z]\\w*(?:View|Window|Panel|ViewController|WindowController|Sheet|Popover|Toolbar|HostingController|HostingView))\\b',
-  '\\b(?:ViewModifier|ButtonStyle|PrimitiveButtonStyle|ToggleStyle|LabelStyle|TextFieldStyle|PickerStyle|ProgressViewStyle|MenuStyle|NSViewRepresentable|NSViewControllerRepresentable|UIViewRepresentable|UIViewControllerRepresentable|NSHostingView|NSHostingController|UIHostingController|WindowGroup|MenuBarExtra|ProgressView|ScrollView|TabView|EmptyView|NavigationView|NavigationSplitView|DisclosureGroup|ColorPicker|DatePicker|ShareLink|PhotosPicker)\\b',
+  '\\b(?:AnyView|ForEach|TupleView|ModifiedContent|EquatableView|SubscriptionView|TimelineView|AsyncImage|ContentUnavailableView|LabeledContent|Gauge|ViewModifier|ButtonStyle|PrimitiveButtonStyle|ToggleStyle|LabelStyle|TextFieldStyle|PickerStyle|ProgressViewStyle|MenuStyle|NSViewRepresentable|NSViewControllerRepresentable|UIViewRepresentable|UIViewControllerRepresentable|NSHostingView|NSHostingController|UIHostingController|WindowGroup|MenuBarExtra|ProgressView|ScrollView|TabView|EmptyView|NavigationView|NavigationSplitView|DisclosureGroup|ColorPicker|DatePicker|ShareLink|PhotosPicker)\\b',
   // SwiftUI value types, used as a call, a member access or a type.
   '\\b(?:Text|Image|Color|Font|Label|Button|Toggle|Menu|Picker|Slider|Stepper|TextField|SecureField|TextEditor|Alert|NavigationStack|NavigationLink|Animation|AnyTransition|Canvas|Path|LinearGradient|RadialGradient|Material|Divider|Spacer|Group|Form|List|LazyVStack|LazyHStack|VStack|HStack|ZStack|Grid|Table|Section|Link|GeometryReader|GeometryProxy|ScrollViewReader)\\s*[(.<{]',
-  '(?::|->)\\s*(?:some\\s+|any\\s+)?(?:\\[?)(?:(?:Text|Image|Color|Font|Label|Animation|App|Shape|InsettableShape|ShapeStyle)\\b|Binding<)',
+  '(?::|->)\\s*(?:some\\s+|any\\s+)?(?:\\[?)(?:(?:AnyView|Text|Image|Color|Font|Label|Animation|App|Shape|InsettableShape|ShapeStyle)\\b|Binding<)',
   // AppKit and UIKit drawing/control types.
   '\\bNS(?:App|Application|View|ViewController|Window|WindowController|Panel|OpenPanel|SavePanel|Alert|Menu|MenuItem|Popover|Toolbar|Button|SegmentedControl|ComboBox|PopUpButton|Slider|Stepper|ProgressIndicator|TabView|SplitView|CollectionView|Box|ClipView|Color|Font|Image|Cursor|Screen|Event|Responder|Text\\w*|Control|Table\\w*|Outline\\w*|Scroll\\w*|Stack\\w*|Visual\\w*|Hosting\\w*|Animation\\w*|Appearance|StatusBar|StatusItem|Graphics\\w*|Bezier\\w*|Attributed\\w*|Dock\\w*|Drag\\w*)\\b',
   '\\bUI(?:Application|View|ViewController|Window|Button|Label|Image|Color|Font|Control|AlertController|HostingController|HostingView|Screen|Event|Responder|NavigationController|TabBarController|Sheet\\w*)\\b',
@@ -164,7 +195,7 @@ function inertChange(f) {
     const changes = patchChanges(f);
     return changes.length > 0 && changes.every(line => /^\+\s*process\.env\.NEXT_PUBLIC_[A-Z0-9_]+,\s*$/.test(line));
   }
-  if (f.pureAnalytics === true && !f.previous_filename && DART_ANALYTICS_PATH.test(f.filename)) return true;
+  if (f.pureAnalytics === true) return true;
   return f.commentsOnly === true && commentOnlyPatch(f);
 }
 const uiFiles = files => files
