@@ -22,8 +22,8 @@ from typing import Any, Iterable, Optional
 from mobile_distribution import PLAY_REVIEW_MODE_KEY, is_baseline_eligible, normalize_codemagic_build
 
 BUILDS_API = "https://api.codemagic.io/builds"
+MOBILE_WORKFLOWS = ("ios-internal-auto", "android-internal-auto")
 ANDROID_WORKFLOW = "android-internal-auto"
-MOBILE_WORKFLOWS = ("ios-internal-auto", ANDROID_WORKFLOW)
 WORKFLOW_PLATFORMS = {"ios-internal-auto": "ios", ANDROID_WORKFLOW: "android"}
 APP_PATHS = ("app/",)
 GITHUB_ACTIONS_API = "https://api.github.com/repos/BasedHardware/omi/actions"
