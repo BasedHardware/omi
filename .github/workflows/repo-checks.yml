@@ -11,7 +11,7 @@ on:
         default: ''
   pull_request:
     branches: main
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
@@ -38,7 +38,6 @@ env:
 jobs:
   changes:
     name: Detect Changes
-    if: github.event_name != 'pull_request' || !contains(fromJSON('["edited", "labeled", "unlabeled"]'), github.event.action)
     runs-on: ubuntu-latest
     outputs:
       diff_base: ${{ steps.changes.outputs.diff_base }}
@@ -76,7 +75,7 @@ jobs:
 
   hygiene:
     name: Hygiene
-    if: github.event_name != 'pull_request' || !contains(fromJSON('["edited", "labeled", "unlabeled"]'), github.event.action)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     needs: changes
     steps:
@@ -182,7 +181,7 @@ jobs:
     name: Formatting
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.has_format == 'true'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.has_format == 'true'
     steps:
       - name: Checkout code
         uses: actions/checkout@v7

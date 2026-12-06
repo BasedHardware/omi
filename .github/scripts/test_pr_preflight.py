@@ -923,7 +923,7 @@ class SelectionTests(unittest.TestCase):
         self.assertNotIn("--metadata-only", hygiene_job)
         # Repo Checks itself excludes metadata actions at the workflow trigger,
         # so its legacy job-level action guard is inert and cannot rerun here.
-        self.assertIn("types: [opened, synchronize, reopened]", workflow.split("jobs:", 1)[0])
+        self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", workflow.split("jobs:", 1)[0])
         # #12935: metadata checks took 0.70s; code checks consumed the remaining
         # 140s. Only Hygiene needs the code suites' dependency toolchains.
         for tool in ("astral-sh/setup-uv@", "actions/setup-java@", "oven-sh/setup-bun@"):

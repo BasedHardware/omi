@@ -575,6 +575,28 @@ jobs:
         self.save(data)
         self.assertEqual(validate(self.root, self.base), [])
 
+    def test_draft_deferral_rejects_widened_remainder_condition(self):
+        before = MERGE_GROUP_WORKFLOW.replace(
+            "  test:\n    runs-on: ubuntu-latest\n",
+            "  test:\n    if: github.event_name == 'merge_group'\n    runs-on: ubuntu-latest\n",
+        )
+        after = MERGE_GROUP_WORKFLOW.replace(
+            "  pull_request:\n",
+            "  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n",
+        ).replace(
+            "  test:\n    runs-on: ubuntu-latest\n",
+            "  test:\n    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && "
+            "(github.event_name == 'merge_group' || github.event_name == 'pull_request') }}\n"
+            "    runs-on: ubuntu-latest\n",
+        )
+        self.path.write_text(before)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        self.path.write_text(after)
+        refresh(self.root)
+        errors = " ".join(validate(self.root, self.base))
+        self.assertIn("expanded job needs explicit budget or expected-runs change", errors)
+
 
 if __name__ == "__main__":
     unittest.main()

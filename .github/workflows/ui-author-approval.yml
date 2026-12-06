@@ -26,7 +26,7 @@ jobs:
       && github.workflow_ref == 'BasedHardware/omi/.github/workflows/ui-author-approval.yml@refs/heads/main'
       && github.repository_id == '776121034'
       && (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)
-          || github.event.issue.pull_request && github.event.comment.user.type != 'Bot'
+          || github.event.issue.pull_request && (github.event.comment.user.id == 43514161 || github.event.comment.user.id == 9387252) && github.event.comment.user.type != 'Bot'
              && (github.event.action != 'edited' || contains(github.event.comment.body, '-ui ') || contains(github.event.changes.body.from, '-ui ')))
       && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id || github.event.issue.user.id)
     runs-on: ubuntu-slim

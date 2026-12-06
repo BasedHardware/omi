@@ -302,7 +302,7 @@
         "sync-cloud-tasks-stack-gauntlet-merge-group"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group. 2026-12-04: the merge gate consumes the flattened local-scope evidence instead of the shared scope job.",
+      "rationale": "Defers draft PR runs until ready_for_review and fails closed on cancelled merge_group siblings.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4064,13 +4064,13 @@
       "display_name": "Detect Changes",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 212,
-      "if": "github.event_name != 'pull_request' || !contains(fromJSON('[\"edited\", \"labeled\", \"unlabeled\"]'), github.event.action)",
+      "expected_runs_per_day": 200,
+      "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "PR Metadata now owns body/label edits; Repo Checks runs only on code PR actions and ready_for_review.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4083,13 +4083,13 @@
       "display_name": "Formatting",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 128,
-      "if": "needs.changes.outputs.has_format == 'true'",
+      "expected_runs_per_day": 110,
+      "if": "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.has_format == 'true'",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "Skips draft PRs until ready_for_review while keeping path-filtered formatting on ready PRs.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4102,13 +4102,13 @@
       "display_name": "Hygiene",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 211,
-      "if": "github.event_name != 'pull_request' || !contains(fromJSON('[\"edited\", \"labeled\", \"unlabeled\"]'), github.event.action)",
+      "expected_runs_per_day": 180,
+      "if": "github.event_name != 'pull_request' || !github.event.pull_request.draft",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "CI maintainers",
-      "rationale": "Firestore index guard adds a diff-scoped cold environment plus seven hermetic test files (local cold setup 16s + tests 52s; reserve 2 minutes). Reuses pinned uv and OpenAPI import dependencies; no whole backend suite. 2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "Skips draft PRs until ready_for_review; PR Metadata owns body/label edits.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4362,13 +4362,13 @@
       "display_name": "Select UI approval runner",
       "expected_merge_group_runs_per_day": 0,
       "expected_runs_class": "priority-routing-forecast",
-      "expected_runs_per_day": 150,
-      "if": "vars.OMI_PR_PRIORITY_DISABLED != 'true' && github.run_attempt == '1' && github.workflow_ref == 'BasedHardware/omi/.github/workflows/ui-author-approval.yml@refs/heads/main' && github.repository_id == '776121034' && (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)\n    || github.event.issue.pull_request && github.event.comment.user.type != 'Bot'\n       && (github.event.action != 'edited' || contains(github.event.comment.body, '-ui ') || contains(github.event.changes.body.from, '-ui ')))\n&& contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id || github.event.issue.user.id)",
+      "expected_runs_per_day": 120,
+      "if": "vars.OMI_PR_PRIORITY_DISABLED != 'true' && github.run_attempt == '1' && github.workflow_ref == 'BasedHardware/omi/.github/workflows/ui-author-approval.yml@refs/heads/main' && github.repository_id == '776121034' && (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)\n    || github.event.issue.pull_request && (github.event.comment.user.id == 43514161 || github.event.comment.user.id == 9387252) && github.event.comment.user.type != 'Bot'\n       && (github.event.action != 'edited' || contains(github.event.comment.body, '-ui ') || contains(github.event.changes.body.from, '-ui ')))\n&& contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id || github.event.issue.user.id)",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Resolve the source repository on slim for up to 150 priority UI requests per day.",
+      "rationale": "Restricts issue_comment priority runner selection to approver IDs (43514161, 9387252) matching resolve.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -7810,7 +7810,8 @@
           "types": [
             "opened",
             "synchronize",
-            "reopened"
+            "reopened",
+            "ready_for_review"
           ]
         },
         "workflow_call": {

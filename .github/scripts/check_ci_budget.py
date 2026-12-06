@@ -322,11 +322,47 @@ def normalize_narrowed_inventory(section: str, previous: dict, row: dict, genera
     return previous
 
 
+def _normalize_if(expr: str) -> str:
+    text = " ".join((expr or "").split())
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2].strip()
+    while text.startswith("(") and text.endswith(")"):
+        depth = 0
+        balanced = True
+        for idx, ch in enumerate(text):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and idx < len(text) - 1:
+                    balanced = False
+                    break
+        if balanced and depth == 0:
+            text = text[1:-1].strip()
+        else:
+            break
+    return text
+
+
+def _strip_draft_skip_prefix(expr: str) -> str | None:
+    text = _normalize_if(expr)
+    guard = _normalize_if(DRAFT_SKIP_CONDITION)
+    if text == guard:
+        return ""
+    for prefix in (f"({guard}) && ", f"{guard} && "):
+        if text.startswith(prefix):
+            return _normalize_if(text[len(prefix):])
+    return None
+
+
 def is_draft_deferral(before_workflow: dict, after_workflow: dict, before_job: dict, after_job: dict) -> bool:
     """Draft skips plus ready_for_review defer the same PR checks to a real head."""
     before_if = before_job.get("if") or ""
     after_if = after_job.get("if") or ""
     if DRAFT_SKIP_CONDITION not in after_if or DRAFT_SKIP_CONDITION in before_if:
+        return False
+    remainder = _strip_draft_skip_prefix(after_if)
+    if remainder is None or remainder != _normalize_if(before_if):
         return False
     changed_fields = {
         key for key in set(before_job) | set(after_job)
