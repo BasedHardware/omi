@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 from google.cloud import firestore
+from google.cloud.firestore_v1.field_path import FieldPath
 import pytest
 
 import database.mcp_api_key as mcp_api_key_db
@@ -61,8 +62,10 @@ class _DocReference:
         self._collection.update_count += 1
         doc = self._collection._docs.setdefault(self.id, {})
         for key, value in data.items():
-            if "." in key:
-                parts = key.split(".")
+            # Parse update keys the way the SDK does, so an unquoted segment like
+            # "mcp-api" fails here the same way it fails against Firestore.
+            parts = list(FieldPath.from_string(key).parts)
+            if len(parts) > 1:
                 target = doc
                 for part in parts[:-1]:
                     target = target.setdefault(part, {})
@@ -71,9 +74,9 @@ class _DocReference:
                 else:
                     target[parts[-1]] = value
             elif value is firestore.DELETE_FIELD:
-                doc.pop(key, None)
+                doc.pop(parts[0], None)
             else:
-                doc[key] = value
+                doc[parts[0]] = value
 
     def delete(self):
         self._collection._docs.pop(self.id, None)
@@ -395,6 +398,42 @@ def test_delete_mcp_key_removes_memory_grant(monkeypatch):
     )
     keys = grants_doc["grants"]["mcp"]["apps"][mcp_api_key_db.MCP_DEFAULT_APP_ID]["keys"]
     assert "key-1" not in keys
+
+
+def test_delete_mcp_key_removes_uuid_grant_without_warning(monkeypatch, caplog):
+    # Real key ids are UUIDs and the default app id is "mcp-api". Both need quoting
+    # in a Firestore field path, otherwise the update raises and the grant stays.
+    key_id = "0f6a4d1c-9b2e-4a77-8c31-2f5c9a8d7e10"
+    other_key_id = "5d2b7e90-1c3a-4f68-9e21-7a4b8c6d0f13"
+    db = _DB()
+    for kid in (key_id, other_key_id):
+        db.collection("mcp_api_keys").document(kid).set(
+            {
+                "id": kid,
+                "user_id": "user-1",
+                "hashed_key": ("a" if kid == key_id else "b") * 64,
+                "app_id": mcp_api_key_db.MCP_DEFAULT_APP_ID,
+            }
+        )
+        mcp_api_key_db._seed_mcp_memory_grant("user-1", kid, firestore_client=db)
+    monkeypatch.setattr(mcp_api_key_db, "get_firestore_client", lambda: db)
+    monkeypatch.setattr(mcp_api_key_db, "redis_db", _Redis())
+
+    with caplog.at_level("WARNING", logger=mcp_api_key_db.logger.name):
+        mcp_api_key_db.delete_mcp_key("user-1", key_id)
+
+    assert "Failed to delete MCP memory grant" not in caplog.text
+    grants_doc = (
+        db.collection("users")
+        .document("user-1")
+        .collection(mcp_api_key_db.MCP_MEMORY_CONTROL_COLLECTION)
+        .document(mcp_api_key_db.MCP_APP_KEY_MEMORY_GRANTS_DOC_ID)
+        .get()
+        .to_dict()
+    )
+    keys = grants_doc["grants"]["mcp"]["apps"][mcp_api_key_db.MCP_DEFAULT_APP_ID]["keys"]
+    assert key_id not in keys
+    assert other_key_id in keys
 
 
 def test_backfill_normalized_scopes_treats_invalid_scope_shape_as_empty():
