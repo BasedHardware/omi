@@ -2,6 +2,7 @@
 """Fixture tests for scripts/posthog/apply.py diff and patch logic. No network."""
 import contextlib
 import copy
+import hashlib
 import io
 import json
 import os
@@ -12,7 +13,9 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import apply  # noqa: E402
+import check_posthog_config as contract  # noqa: E402
 
 CONFIG = {
     'project_id': 302298,
@@ -132,6 +135,30 @@ class ApplyDiff(unittest.TestCase):
                 self.assertNotEqual(functions[fid]['kind'], 'unmanaged')
                 hog = (apply.ROOT / functions[fid]['hog_file']).read_text()
                 self.assertRegex(hog, r"let osBuild := [^\n]*event\.properties\['\$os'\] \?\? event\.properties\['\$os_name'\] \?\? ''")
+
+    def test_hog_source_changes_need_updated_digest_and_cost_basis(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'sampler.hog'
+            source.write_bytes(b'return event')
+            prior = {'functions': [{
+                'id': 'test',
+                'hog_file': source.name,
+                'hog_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
+                'hog_cost_basis': 'Initial live readback',
+            }]}
+            config = copy.deepcopy(prior)
+            self.assertEqual(contract.hog_source_errors(config, prior, root=root), [])
+
+            source.write_bytes(b'return null')
+            errors = contract.hog_source_errors(config, prior, root=root)
+            self.assertTrue(any('hog_sha256 differs' in error for error in errors))
+
+            config['functions'][0]['hog_sha256'] = hashlib.sha256(source.read_bytes()).hexdigest()
+            self.assertEqual(contract.hog_source_errors(config, prior, root=root), ['test: update hog_cost_basis for the new Hog source'])
+
+            config['functions'][0]['hog_cost_basis'] = 'Reviewed the drop and updated the affected event estimates'
+            self.assertEqual(contract.hog_source_errors(config, prior, root=root), [])
 
     def test_apply_refreshes_dynamic_canary_builds_before_patching_inputs(self):
         config = copy.deepcopy(CONFIG)

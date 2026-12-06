@@ -15,6 +15,8 @@ sampling and warehouse syncs. This check fails when:
   - a warehouse schema full-refreshes more than 1M rows per run;
   - a later sampling stage would overwrite omi_sample_pct with a looser rate
     than an earlier stage applied, so reweighting readers would read wrong.
+  - a managed Hog source differs from the digest recorded with its coverage and
+    cost assessment, or a source revision reuses the previous assessment.
 It prints `PostHog estimate: $X/mo (base $Y/mo, delta $Z)` against the
 merge-base copy of the file, so every PR's cost is visible in its CI log.
 When the diff does not touch the config or this guard, findings are printed as
@@ -22,6 +24,7 @@ warnings: an expiring waiver must not block unrelated mobile PRs.
 """
 import argparse
 import datetime as dt
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -30,7 +33,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = 'contracts/analytics/posthog.json'
 EVENT_REGISTRY = 'contracts/analytics/events.json'
-OWNED_PATHS = (SOURCE, 'scripts/check_posthog_config.py', 'scripts/test_check_posthog_config.py', 'scripts/posthog')
+OWNED_PATHS = (SOURCE, 'contracts/analytics/posthog', 'scripts/check_posthog_config.py',
+               'scripts/test_check_posthog_config.py', 'scripts/posthog')
 SAMPLE_CEILING = 2.0
 WAIVER_SIGNER = 'David Zhang'
 FULL_REFRESH_ROW_LIMIT = 1_000_000
@@ -260,6 +264,31 @@ def protected_coverage_errors(prior, doc):
     return errors
 
 
+def hog_source_errors(doc, prior, *, root=ROOT):
+    errors = []
+    previous = {fn['id']: fn for fn in (prior or {}).get('functions', [])}
+    for fn in doc['functions']:
+        if 'hog_file' not in fn:
+            continue
+        fn_id = fn['id']
+        source = Path(fn['hog_file'])
+        path = (root / source).resolve()
+        if source.is_absolute() or not path.is_relative_to(root.resolve()) or not path.is_file():
+            errors.append(f'{fn_id}: hog_file must name an existing file relative to the repository')
+            continue
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        if fn.get('hog_sha256') != digest:
+            errors.append(f'{fn_id}: hog_sha256 differs from {source}; review coverage and cost before updating the digest')
+        basis = fn.get('hog_cost_basis')
+        if not isinstance(basis, str) or not basis.strip():
+            errors.append(f'{fn_id}: hog_cost_basis must record the measured coverage and cost impact or explain why there is no change')
+            continue
+        old = previous.get(fn_id, {})
+        if old.get('hog_sha256') != digest and str(old.get('hog_cost_basis', '')).strip() == basis.strip():
+            errors.append(f'{fn_id}: update hog_cost_basis for the new Hog source')
+    return errors
+
+
 def owned_change(ref):
     diff = subprocess.run(['git', 'diff', '--name-only', ref, '--', *OWNED_PATHS], cwd=ROOT, capture_output=True, text=True)
     new = subprocess.run(['git', 'ls-files', '--others', '--exclude-standard', '--', *OWNED_PATHS], cwd=ROOT, capture_output=True, text=True)
@@ -272,6 +301,7 @@ def run(path, base, today, enforce=None):
     ref = merge_base(base) if base else None
     prior = base_doc(ref) if ref else None
     errors = validate(doc, today)
+    errors.extend(hog_source_errors(doc, prior))
     if prior:
         errors.extend(protected_coverage_errors(prior, doc))
     cost = estimate(doc)

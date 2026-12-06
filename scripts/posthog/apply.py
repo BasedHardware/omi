@@ -239,6 +239,8 @@ def main(argv=None):
     for change in after:
         if change['field'] in ('enabled', 'execution_order', 'untracked', 'exists'):
             print(f'not applied by this tool, fix in PostHog or in the file: {describe(change)}')
+        elif change['field'] == 'hog':
+            print(describe(change))
     return 1 if after else 0
 
 
