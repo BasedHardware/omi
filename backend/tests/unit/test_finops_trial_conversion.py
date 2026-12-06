@@ -1,0 +1,252 @@
+"""Unit tests for Option A Stripe trial-conversion reconstruction and BigQuery updates."""
+
+from __future__ import annotations
+
+import datetime as dt
+import importlib.util
+import json
+import pathlib
+import sys
+import urllib.error
+
+import pytest
+
+FINOPS_DIR = pathlib.Path(__file__).resolve().parents[2] / 'scripts' / 'finops'
+
+
+def load(name: str):
+    if str(FINOPS_DIR) not in sys.path:
+        sys.path.insert(0, str(FINOPS_DIR))
+    spec = importlib.util.spec_from_file_location(f'test_trial_{name}', FINOPS_DIR / f'{name}.py')
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def utc_ts(day: str, hour: int = 12) -> int:
+    d = dt.date.fromisoformat(day)
+    return int(dt.datetime(d.year, d.month, d.day, hour, 0, 0, tzinfo=dt.timezone.utc).timestamp())
+
+
+def make_sub(
+    sub_id: str,
+    *,
+    created: str,
+    trial_start: str,
+    trial_end: str,
+    interval: str = 'month',
+    unit_amount: int = 1999,
+    currency: str = 'usd',
+    status: str = 'trialing',
+    canceled_at: str | None = None,
+    ended_at: str | None = None,
+    app_id: str | None = None,
+    percent_off: float | None = None,
+) -> dict:
+    sub = {
+        'id': sub_id,
+        'status': status,
+        'created': utc_ts(created),
+        'trial_start': utc_ts(trial_start),
+        'trial_end': utc_ts(trial_end),
+        'canceled_at': utc_ts(canceled_at) if canceled_at else None,
+        'ended_at': utc_ts(ended_at) if ended_at else None,
+        'metadata': {'app_id': app_id} if app_id else {},
+        'items': {
+            'has_more': False,
+            'data': [
+                {
+                    'quantity': 1,
+                    'price': {
+                        'currency': currency,
+                        'unit_amount': unit_amount,
+                        'recurring': {'interval': interval, 'interval_count': 1},
+                    },
+                }
+            ],
+        },
+    }
+    if percent_off is not None:
+        sub['discount'] = {'coupon': {'percent_off': percent_off}}
+    return sub
+
+
+def make_invoice(sub_id: str, paid_day: str, amount_paid: int = 1999, status: str = 'paid') -> dict:
+    ts = utc_ts(paid_day, hour=15)
+    return {
+        'id': f'in_{sub_id}_{paid_day}',
+        'subscription': sub_id,
+        'status': status,
+        'amount_paid': amount_paid,
+        'created': ts,
+        'status_transitions': {'paid_at': ts},
+    }
+
+
+def test_compute_trial_conversion_daily_filters_long_canceled_and_marketplace():
+    ps = load('pull_stripe')
+    subs = [
+        # Cohort (trial ended 2026-10-20, 14d standard trial): 1 of 2 monthly converts -> 50%
+        make_sub(
+            'c_m1',
+            created='2026-10-06',
+            trial_start='2026-10-06',
+            trial_end='2026-10-20',
+            interval='month',
+            status='active',
+        ),
+        make_sub(
+            'c_m2',
+            created='2026-10-06',
+            trial_start='2026-10-06',
+            trial_end='2026-10-20',
+            interval='month',
+            status='canceled',
+        ),
+        # Cohort annual (trial ended 2026-10-25, 14d standard trial): 1 of 4 annual converts -> 25%
+        make_sub(
+            'c_y1',
+            created='2026-10-11',
+            trial_start='2026-10-11',
+            trial_end='2026-10-25',
+            interval='year',
+            unit_amount=19999,
+            status='active',
+        ),
+        make_sub(
+            'c_y2',
+            created='2026-10-11',
+            trial_start='2026-10-11',
+            trial_end='2026-10-25',
+            interval='year',
+            unit_amount=19999,
+            status='canceled',
+        ),
+        make_sub(
+            'c_y3',
+            created='2026-10-11',
+            trial_start='2026-10-11',
+            trial_end='2026-10-25',
+            interval='year',
+            unit_amount=19999,
+            status='canceled',
+        ),
+        make_sub(
+            'c_y4',
+            created='2026-10-11',
+            trial_start='2026-10-11',
+            trial_end='2026-10-25',
+            interval='year',
+            unit_amount=19999,
+            status='canceled',
+        ),
+        # Active standard trials on 2026-11-10: 1 monthly ($20/mo) + 1 annual ($120/yr = $10/mo, 50% off -> $5/mo)
+        make_sub(
+            'a_m1',
+            created='2026-11-05',
+            trial_start='2026-11-05',
+            trial_end='2026-11-19',
+            interval='month',
+            unit_amount=2000,
+        ),
+        make_sub(
+            'a_y1',
+            created='2026-11-05',
+            trial_start='2026-11-05',
+            trial_end='2026-11-19',
+            interval='year',
+            unit_amount=12000,
+            percent_off=50,
+        ),
+        # Long promo trial (>31d): counted in long_trialing_subs, NOT credited
+        make_sub(
+            'a_long',
+            created='2026-10-01',
+            trial_start='2026-10-01',
+            trial_end='2026-12-15',
+            interval='month',
+            unit_amount=2000,
+        ),
+        # Canceled before 2026-11-10: NOT active on 2026-11-10
+        make_sub(
+            'a_canc',
+            created='2026-11-01',
+            trial_start='2026-11-01',
+            trial_end='2026-11-15',
+            canceled_at='2026-11-09',
+            status='canceled',
+        ),
+        # Marketplace app subscription: excluded completely
+        make_sub('a_app', created='2026-11-05', trial_start='2026-11-05', trial_end='2026-11-19', app_id='app_123'),
+    ]
+    invoices = [
+        make_invoice('c_m1', '2026-10-21'),  # within 7d after trial_end -> converts
+        make_invoice('c_m2', '2026-11-05'),  # >7d after trial_end -> does NOT convert
+        make_invoice('c_y1', '2026-10-26'),  # within 7d -> converts
+        make_invoice('c_y2', '2026-10-26', amount_paid=0),  # $0 invoice -> does NOT convert
+    ]
+
+    # Clamps pre-2026-11-08 start to 2026-11-08
+    rows = ps.compute_trial_conversion_daily(subs, invoices, '2026-11-01', '2026-11-10')
+    assert [r['date'] for r in rows] == ['2026-11-08', '2026-11-09', '2026-11-10']
+    r10 = rows[-1]
+    assert r10['standard_trialing_subs'] == 2
+    assert r10['long_trialing_subs'] == 1
+    assert r10['total_trialing_subs'] == 3
+    assert r10['credited_trial_share'] == pytest.approx(2 / 3, abs=1e-5)
+    assert r10['conversion_rate_month'] == pytest.approx(0.5)
+    assert r10['conversion_rate_year'] == pytest.approx(0.25)
+    assert r10['trial_conversion_rate'] == pytest.approx(0.375)
+    # Expected MRR = $20 * 0.5 + $5 * 0.25 = $11.25/mo -> / 30.44 = $0.369579/d
+    assert r10['trial_credit_usd_day'] == pytest.approx(11.25 / 30.44, abs=1e-4)
+    assert r10['cohort_trials'] == 6
+    assert r10['cohort_converted'] == 2
+
+
+def test_pull_trial_conversion_skips_cleanly_on_403(tmp_path):
+    ps = load('pull_stripe')
+
+    def get(path, **params):
+        raise urllib.error.HTTPError('https://api.stripe.com/v1/invoices', 403, 'Forbidden', {}, None)
+
+    ps.pull_trial_conversion(get, tmp_path, [], '2026-11-08', '2026-11-10')
+    art = json.loads((tmp_path / ps.TRIAL_FILE).read_text())
+    assert art == {'status': 'skipped', 'reason': 'permission_unavailable'}
+
+
+def test_update_plan_revenue_trials_loads_stage_and_updates(tmp_path, monkeypatch):
+    loader = load('load_bigquery')
+    (tmp_path / 'trial_conversion_daily.json').write_text(
+        json.dumps(
+            {
+                'status': 'ready',
+                'rows': [
+                    {
+                        'date': '2026-11-08',
+                        'standard_trialing_subs': 600,
+                        'long_trialing_subs': 90,
+                        'trial_conversion_rate': 0.52,
+                        'trial_credit_usd_day': 250.5,
+                    }
+                ],
+            }
+        )
+    )
+    ensured = []
+    bq_calls = []
+    removed = []
+    monkeypatch.setattr(loader.subprocess, 'run', lambda cmd, **kw: removed.append(cmd))
+
+    res = loader.update_plan_revenue_trials(
+        tmp_path,
+        lambda name: ensured.append(name),
+        lambda args, stdin=None: bq_calls.append((args, stdin)) or '',
+    )
+    assert ensured == ['plan_revenue_daily']
+    assert res == {'plan_revenue_daily_trials': 1}
+    assert len(bq_calls) == 2
+    assert bq_calls[0][0][0] == 'load'
+    assert 'UPDATE `based-hardware.omi_finops.plan_revenue_daily` AS t' in bq_calls[1][1]
+    assert 'SET standard_trialing_subs = s.standard_trialing_subs' in bq_calls[1][1]
+    assert removed  # temp stage table cleaned up

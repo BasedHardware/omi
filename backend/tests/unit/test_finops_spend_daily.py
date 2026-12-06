@@ -88,8 +88,10 @@ def test_memo_lines_are_exactly_the_ruled_ones(modules):
         'stripe_fees_other',  # (g)
         'stt_modulate_modelled',  # (f) cross-check
         'saas_company_overhead',  # ruling 18 class memo
-        'saas_engineering_tooling',  # David 2026-12-06 Split A cleanup (R&D OpEx memo)
-        'saas_unknown',  # David 2026-12-06 Split A cleanup (unclassified OpEx memo)
+        'saas_product_runtime',  # David 2026-12-06 Option A (monthly P&L memo)
+        'saas_posthog',  # David 2026-12-06 Option A (monthly P&L memo)
+        'saas_engineering_tooling',  # David 2026-12-06 Split A cleanup / Option A (memo)
+        'saas_unknown',  # David 2026-12-06 Split A cleanup / Option A (memo)
         'saas_one_time',  # ruling 18
     }
     assert {'agent_tooling_claude_code', 'stripe_fees', 'openrouter', 'stt_modulate_cash', 'saas_tooling'}.isdisjoint(
@@ -123,11 +125,6 @@ def test_fixture_replays_the_2026_11_28_basis(modules, tmp_path):
             'gcp:app_engine': 0,
             'gcp:compute_engine': 300.0,
             'infra_non_gcp': 10.0,
-            **{
-                k: v
-                for k, v in saas.items()
-                if k not in ('saas_company_overhead', 'saas_engineering_tooling', 'saas_unknown', 'saas_one_time')
-            },
         }
     )
     memo = {line: r['usd'] for line, r in rows.items() if not r['in_all_in']}
@@ -141,6 +138,8 @@ def test_fixture_replays_the_2026_11_28_basis(modules, tmp_path):
             'xai': 0,
             'replicate': 0,
             'saas_company_overhead': saas['saas_company_overhead'],
+            'saas_product_runtime': saas['saas_product_runtime'],
+            'saas_posthog': saas['saas_posthog'],
             'saas_engineering_tooling': saas['saas_engineering_tooling'],
             'saas_unknown': saas['saas_unknown'],
             'saas_one_time': saas['saas_one_time'],
@@ -830,6 +829,11 @@ def test_margin_daily_never_sums_a_mixed_basis_day_and_needs_the_stripe_split(mo
     sql = queries[0]
     assert "IF(LOGICAL_AND(basis_version = '2026-11-28.1'), SUM(IF(in_margin_basis, usd, 0)), NULL)" in sql
     assert "COUNTIF(line = 'stripe_fees_subscription') > 0 AS complete" in sql
+    assert "saas_product_runtime" not in sql
+    assert "AS fixed_cloud_usd" in sql
+    assert "AS fixed_cloud_usd_7d" in sql
+    assert "AS trial_adjusted_variable_margin_pct" in sql
+    assert "AS trial_adjusted_variable_margin_pct_7d" in sql
 
 
 def test_spend_only_summary_prints_the_loaded_rows_and_keeps_crosschecks_out_of_memo(
