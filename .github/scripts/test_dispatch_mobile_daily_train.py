@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import io
 import os
 import sys
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -100,7 +102,7 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(variables["TRAIN_CAPTURE_HEALTH_OVERRIDE"], "noise, DZ")
         with patch.dict(os.environ, {"CODEMAGIC_API_TOKEN": "t"}), patch.object(
             dispatcher, "_api_post", return_value={"buildId": "b-1"}
-        ) as post:
+        ) as post, patch.object(dispatcher, "wait_for_build", return_value=0):
             self.assertEqual(
                 dispatcher.main(["--app-id", "app-1", "--capture-health-override", "why", "--pin-ios", "1.0.566/1417"]), 0
             )
@@ -122,12 +124,94 @@ class DispatchTests(unittest.TestCase):
         )
         with patch.dict(os.environ, {"CODEMAGIC_API_TOKEN": "t"}), patch.object(
             dispatcher, "_api_post", return_value={"buildId": "b-beta"}
-        ) as post:
+        ) as post, patch.object(dispatcher, "wait_for_build", return_value=0):
             self.assertEqual(dispatcher.main(["--app-id", "app-1", "--mode", "promote-beta"]), 0)
         self.assertEqual(
             post.call_args.args[2]["environment"]["variables"],
             {"TRAIN_DRY_RUN": "false", "TRAIN_PROMOTE_BETA": "true"},
         )
+
+
+class WaitForBuildTests(unittest.TestCase):
+    BUILD_ID = "66c95e6ec76853c447b8bcba"
+    BUILD_URL = f"{dispatcher.BUILDS_API}/{BUILD_ID}"
+    LOG_URL = f"{BUILD_URL}/step/6a774ecd3749c8b7cfa41988"
+    ARGS = ["--app-id", "app-1"]
+
+    def terminal_build(self, status, log_url=LOG_URL):
+        return {
+            "build": {
+                "status": status,
+                "buildActions": [
+                    {"name": dispatcher.TRAIN_STEP, "subactions": [{"logUrl": log_url}]},
+                ],
+            },
+        }
+
+    def test_main_waits_for_exact_build_and_reports_failed_train_from_script_log(self):
+        log = "\n".join(
+            ["TRAIN SUMMARY: android=FAILED", "line too old for tail"]
+            + [f"tail {i}" for i in range(24)]
+            + ["::error::AUTO_HALTED CODEMAGIC_API_TOKEN=secret-value ##[warning]remote log"]
+        )
+        with (
+            patch.dict(os.environ, {"CODEMAGIC_API_TOKEN": "the-token"}),
+            patch.object(dispatcher, "_api_post", return_value={"buildId": self.BUILD_ID}) as post,
+            patch.object(dispatcher, "_api_get", side_effect=[
+                {"build": {"status": "queued"}},
+                self.terminal_build("failed"),
+            ]) as get,
+            patch.object(dispatcher.time, "sleep") as sleep,
+            patch.object(dispatcher.urllib.request, "build_opener") as opener,
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            opener.return_value.open.return_value = io.BytesIO(log.encode())
+            self.assertEqual(dispatcher.main(self.ARGS), 1)
+        post.assert_called_once()
+        self.assertEqual([c.args for c in get.call_args_list], [(self.BUILD_URL, "the-token")] * 2)
+        sleep.assert_called_once_with(15)
+        self.assertEqual(opener.return_value.open.call_args.args[0].full_url, self.LOG_URL)
+        rendered = output.getvalue()
+        self.assertIn("TRAIN SUMMARY: android=FAILED", rendered)
+        self.assertIn("| ::error::AUTO_HALTED", rendered)
+        self.assertIn("tail 0", rendered)
+        self.assertNotIn("line too old", rendered)
+        self.assertNotIn("secret-value", rendered)
+        self.assertNotIn("##[", rendered)
+        self.assertIn("## [warning]remote log", rendered)
+
+    def test_terminal_status_controls_result_even_if_log_is_unavailable(self):
+        for status in ("finished", "failed", "canceled", "timeout", "skipped"):
+            with self.subTest(status=status), patch.object(
+                dispatcher, "_api_get", return_value=self.terminal_build(status)
+            ), patch.object(dispatcher.urllib.request, "build_opener") as opener, redirect_stdout(io.StringIO()):
+                opener.return_value.open.side_effect = OSError("unreachable")
+                self.assertEqual(dispatcher.wait_for_build(
+                    self.BUILD_ID, "token", step_name=dispatcher.TRAIN_STEP, timeout_minutes=1
+                ), 0 if status == "finished" else 1)
+
+    def test_skips_untrusted_log_url(self):
+        other_build = self.LOG_URL.replace(self.BUILD_ID, "0" * 24)
+        for url in ("https://example.org/logs/1", other_build):
+            with self.subTest(url=url), patch.object(
+                dispatcher, "_api_get", return_value=self.terminal_build("finished", log_url=url)
+            ), patch.object(dispatcher.urllib.request, "build_opener") as opener, redirect_stdout(io.StringIO()):
+                self.assertEqual(dispatcher.wait_for_build(
+                    self.BUILD_ID, "token", step_name=dispatcher.TRAIN_STEP, timeout_minutes=1
+                ), 0)
+                opener.assert_not_called()
+
+    def test_timeout_fails_the_dispatch_even_when_codemagic_is_still_queued(self):
+        with (
+            patch.dict(os.environ, {"CODEMAGIC_API_TOKEN": "token"}),
+            patch.object(dispatcher, "_api_post", return_value={"buildId": self.BUILD_ID}),
+            patch.object(dispatcher, "_api_get", return_value={"build": {"status": "queued"}}),
+            patch.object(dispatcher.time, "monotonic", side_effect=[0, 0, 2099, 2100]),
+            patch.object(dispatcher.time, "sleep") as sleep,
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(dispatcher.main(self.ARGS), 1)
+        sleep.assert_called_once_with(1)
 
 
 if __name__ == "__main__":

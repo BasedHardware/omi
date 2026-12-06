@@ -8,6 +8,9 @@ import Speech
 import WidgetKit
 import BackgroundTasks
 import flutter_background_service_ios
+#if canImport(klaviyo_flutter_sdk)
+import klaviyo_flutter_sdk
+#endif
 import Darwin
 
 extension FlutterError: Error {}
@@ -837,7 +840,29 @@ final class QuickActionsIconPatcher: NSObject {
           return
       }
 
+      #if canImport(klaviyo_flutter_sdk)
+      let apsPayload = userInfo["aps"] as? [String: Any]
+      if userInfo["_k"] != nil, apsPayload?["alert"] == nil {
+          KlaviyoFlutterSdkPlugin.shared.handleSilentPush(userInfo: userInfo)
+      }
+      #endif
+
       super.application(application, didReceiveRemoteNotification: userInfo, fetchCompletionHandler: completionHandler)
+  }
+
+  override func userNotificationCenter(
+      _ center: UNUserNotificationCenter,
+      didReceive response: UNNotificationResponse,
+      withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+      #if canImport(klaviyo_flutter_sdk)
+      if response.notification.request.content.userInfo["_k"] != nil {
+          KlaviyoFlutterSdkPlugin.shared.handleNotificationResponse(response)
+          completionHandler()
+          return
+      }
+      #endif
+      super.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
   }
 
   private func handleAppleRemindersSync(

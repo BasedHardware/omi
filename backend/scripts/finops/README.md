@@ -162,19 +162,10 @@ It is excluded from the tolerance gate on purpose.
 
 ## Cost of a run
 
-Measured on the 2026-09-01..09-07 backfill:
-
-| item | cost |
-|---|---|
-| BigQuery billing-export queries | 0.35 GiB billed ≈ **$0.002** per window (4 queries; the last three hit cache on a rerun) |
-| Gateway ledger pull | ~560k document reads/day ≈ **$0.27/day** (field-masked, paged, ~90–140 s/day) |
-| Users snapshot (17.2k users, 4 ordered passes) | ≈ **$0.02** |
-| `hourly_usage` collection-group scan | 85k documents for a 7-day window in one month ≈ **$0.04** |
-| Prometheus, PostHog, OpenAI, Anthropic, Stripe | free |
-| BigQuery storage + load DML | < 10 MB, negligible |
-
-**A daily run costs about $0.30**, dominated by the ledger read. A 7-day backfill costs about $2
-and takes ~20 minutes, almost all of it the ledger.
+The Gateway ledger pull dominates run cost and elapsed time. It uses field masks
+and pagination. Other billable operations include the BigQuery billing-export
+queries, the users snapshot, the hourly usage scan, and BigQuery storage and load
+DML. Use the private billing export to estimate a daily run or backfill.
 
 ## Backfilling
 
@@ -783,8 +774,7 @@ table and load the frontier only; use the explicit backfill below for history.
 
 ### Basis and taxonomy (2026-11-28.1, SCA-5490)
 
-David's margin rulings of 2026-11-28 (a)–(i) (anx `card:goal-margin`; omi-workspace
-`leads/cost/decisions.md`) define basis **2026-11-28.1**. The flags now mean:
+The private margin decisions define basis **2026-11-28.1**. The flags mean:
 
 - `in_margin_basis` = **variable cost** (the variable-margin numerator); it implies `in_all_in`.
 - `in_all_in` = all-in cost.
