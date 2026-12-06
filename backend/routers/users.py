@@ -125,6 +125,7 @@ from utils.apps import get_available_app_by_id
 from database.fsr_read_cache import fresh_cache_reads
 from utils.subscription import (
     DESKTOP_CHAT_BYOK_PROVIDER,
+    with_served_cancel_flag,
     resolve_transcription_allowance,
     request_has_llm_byok_key,
     request_has_byok_provider,
@@ -1834,6 +1835,7 @@ async def _user_subscription_response(
     # Grandfather is read from the true plan before the label is remapped for
     # clients whose enum predates `plus`/`unlimited_v2` (see wire_plan_for_client).
     desktop_grandfather_until = neo_grandfather_until(subscription)
+    subscription = with_served_cancel_flag(subscription)
     subscription.plan = wire_plan_for_client(subscription.plan, x_app_platform, x_app_version, plan_identity_version)
 
     return UserSubscriptionResponse(

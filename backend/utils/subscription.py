@@ -8,6 +8,7 @@ adaptation keeps released apps decoding the catalog as it evolves
 """
 
 from config.stt_cap_dispatch import any_legacy_admission_enabled as stt_cap_dispatch_enabled
+from config.refactor_modes import default_off
 from utils.observability.stt_cap_dispatch import CONFIG_ERRORS
 import os
 from database.fsr_read_cache import fresh_reader
@@ -1212,6 +1213,19 @@ def is_pending_cancellation(subscription: Optional[Subscription], now: Optional[
     if not subscription.current_period_end:
         return True
     return subscription.current_period_end > (now or int(time.time()))
+
+
+def with_served_cancel_flag(subscription: Subscription, now: Optional[int] = None) -> Subscription:
+    """Clear a scheduled cancellation that no longer applies before clients see it (#27543).
+
+    Basic has nothing to cancel, and a period that already ended has nothing pending,
+    yet both clients refuse every price while the stored flag says otherwise.
+    """
+    if not default_off('BILLING_SERVED_CANCEL_FLAG_FIX') or not subscription.cancel_at_period_end:
+        return subscription
+    if subscription.plan != PlanType.basic and is_pending_cancellation(subscription, now):
+        return subscription
+    return subscription.model_copy(update={'cancel_at_period_end': False})
 
 
 NEW_BUYER_SINGLE_PLAN_ERROR = (
