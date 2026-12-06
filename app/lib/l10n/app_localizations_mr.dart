@@ -16686,146 +16686,147 @@ class AppLocalizationsMr extends AppLocalizations {
   String get connectAgentChoose => 'एजंट निवडा';
 
   @override
-  String get onboardingAiToolsMemoryTitle => 'Give your AI a memory';
+  String get onboardingAiToolsMemoryTitle => 'तुमच्या AI ला आठवण ठेवायला शिकवा';
 
   @override
-  String get onboardingAgentExample1 => 'Priya asked for the Halvorsen invoice by Thursday. Want me to draft it?';
+  String get onboardingAgentExample1 => 'प्रियाला गुरुवारपर्यंत हॅल्व्होर्सेनचं बिल हवंय. मसुदा तयार करू?';
 
   @override
-  String get onboardingAgentExample2 => 'Marcus wants the pricing call on Tuesday at 10. Send an invite?';
+  String get onboardingAgentExample2 => 'मार्कसला मंगळवारी १० वाजता किमतीवर बोलायचंय. निमंत्रण पाठवू?';
 
   @override
-  String get onboardingAgentExample3 => 'Dana said the renewal hinges on the onboarding fix. Want a reply drafted?';
+  String get onboardingAgentExample3 => 'डॅना म्हणाली, ऑनबोर्डिंग सुधारलं तरच करार वाढेल. उत्तराचा मसुदा करू?';
 
   @override
-  String get onboardingAgentExample4 => 'Lena said the offsite moved to Asheville. Want me to rebook the hotel?';
+  String get onboardingAgentExample4 => 'लेना म्हणाली, टीमची सहल ॲशव्हिलला हलवली. हॉटेलचं बुकिंग बदलू?';
 
   @override
-  String get onboardingAgentExample5 => 'Joon needs the security questionnaire before the Acme call. Start it?';
+  String get onboardingAgentExample5 => 'ॲक्मीच्या कॉलआधी जूनला सुरक्षा प्रश्नावली हवीय. भरायला सुरुवात करू?';
 
   @override
-  String get onboardingAgentExample6 => 'Ines said the board wants churn numbers, not revenue. Redo the cut?';
+  String get onboardingAgentExample6 => 'बोर्डाला महसूल नको, किती ग्राहक सोडून गेले ते हवंय. अहवाल बदलू?';
 
   @override
-  String get onboardingAgentExample7 => 'Tom moved your 1:1 to Wednesday and asked for the roadmap draft first.';
+  String get onboardingAgentExample7 => 'टॉमने तुमची भेट बुधवारी ठेवली. त्याआधी त्याला योजनेचा मसुदा हवाय.';
 
   @override
-  String get onboardingAgentExample8 => 'Kenji wants the interview list down to five by the 14th. Shortlist it?';
+  String get onboardingAgentExample8 => 'केन्जीला १४ तारखेपर्यंत मुलाखतीसाठी ५ जण हवेत. निवड करू?';
 
   @override
-  String get onboardingAgentExample9 => 'You promised Ben a reply on pilot pricing after the call. Want a draft?';
+  String get onboardingAgentExample9 => 'कॉलनंतर पायलटच्या किमतीवर बेनला उत्तर देणार होतात. मसुदा करू?';
 
   @override
-  String get onboardingAgentExample10 => 'Rosa’s team needs the migration plan in writing before Monday’s review.';
+  String get onboardingAgentExample10 => 'सोमवारच्या आढाव्याआधी रोझाच्या टीमला स्थलांतराची लेखी योजना हवीय.';
 
   @override
-  String get onboardingAgentExample11 => 'Mia’s birthday is Saturday, and she mentioned a blue jacket. Find it?';
+  String get onboardingAgentExample11 => 'मियाचा वाढदिवस शनिवारी आहे. तिने निळ्या जॅकेटचा उल्लेख केला. शोधू?';
 
   @override
-  String get onboardingAgentExample12 => 'Grandma’s 90th is in June. Want a reminder to call her that week?';
+  String get onboardingAgentExample12 => 'जूनमध्ये आजी ९० वर्षांची होईल. त्या आठवड्यात तिला फोन करायला आठवण देऊ?';
 
   @override
-  String get onboardingAgentExample13 => 'Jonah wants the red robot kit for his birthday. Want me to hunt one down?';
+  String get onboardingAgentExample13 => 'जोनाला वाढदिवसाला लाल रोबोट बनवायचं किट हवंय. शोधू?';
 
   @override
-  String get onboardingAgentExample14 => 'Keiko’s recital is Thursday at 6. Should I move your 6 PM call?';
+  String get onboardingAgentExample14 => 'केकोचा कार्यक्रम गुरुवारी संध्याकाळी ६ वाजता आहे. तुमचा कॉल हलवू?';
 
   @override
-  String get onboardingAgentExample15 => 'Ravi’s sister visits Friday. Want dinner ideas for four?';
+  String get onboardingAgentExample15 => 'रवीची बहीण शुक्रवारी येतेय. चौघांच्या जेवणासाठी काही सुचवू?';
 
   @override
-  String get onboardingAgentExample16 => 'Your anniversary is the 14th, and you said Maren wants a record player.';
+  String get onboardingAgentExample16 =>
+      'तुमचा वर्धापनदिन १४ तारखेला आहे. मारेंला रेकॉर्ड प्लेअर हवा आहे, असं तुम्ही सांगितलं होतं.';
 
   @override
-  String get onboardingAgentExample17 => 'Hana asked for your sourdough starter recipe. Want me to send it?';
+  String get onboardingAgentExample17 => 'हानाने तुमची सॉरडो स्टार्टरची रेसिपी मागितली. पाठवू?';
 
   @override
-  String get onboardingAgentExample18 => 'Your mom turns 60 in April. Want me to start a Kyoto trip plan?';
+  String get onboardingAgentExample18 => 'आई एप्रिलमध्ये ६० वर्षांची होईल. क्योटोच्या सहलीची योजना सुरू करू?';
 
   @override
-  String get onboardingAgentExample19 => 'You promised Noor the Eid photos. Want me to share them now?';
+  String get onboardingAgentExample19 => 'तुम्ही नूरला ईदचे फोटो देणार होतात. आता पाठवू?';
 
   @override
-  String get onboardingAgentExample20 => 'Dev lands at 9:40 Friday, and you said you’d pick him up. Add it?';
+  String get onboardingAgentExample20 => 'देवचं विमान शुक्रवारी ९:४० ला उतरेल. त्याला घ्यायला जाणार होतात. नोंद करू?';
 
   @override
-  String get onboardingAgentExample21 => 'The plumber comes Tuesday, 8 to 12. Want that morning blocked?';
+  String get onboardingAgentExample21 => 'प्लंबर मंगळवारी ८ ते १२ दरम्यान येईल. सकाळचा वेळ राखून ठेवू?';
 
   @override
-  String get onboardingAgentExample22 => 'The mechanic said the brakes are \$640 and due by March. Add a reminder?';
+  String get onboardingAgentExample22 => 'मार्चपर्यंत ब्रेक बदलावेत, खर्च \$६४०, असं मेकॅनिक म्हणाला. आठवण देऊ?';
 
   @override
-  String get onboardingAgentExample23 => 'Ms. Okafor said the field trip form is due Monday. Want a reminder?';
+  String get onboardingAgentExample23 => 'ओकाफोर मॅडम म्हणाल्या, सहलीचा फॉर्म सोमवारपर्यंत द्यायचा. आठवण देऊ?';
 
   @override
-  String get onboardingAgentExample24 => 'Your landlord said rent goes to \$1,850 on Feb 1. Check the notice date?';
+  String get onboardingAgentExample24 => '१ फेब्रुवारीपासून भाडं \$१,८५० होईल. नोटीसची तारीख तपासू?';
 
   @override
-  String get onboardingAgentExample25 => 'You said you’re out of eggs and oat milk. Add both to the list?';
+  String get onboardingAgentExample25 => 'अंडी आणि ओटचं दूध संपलंय, असं म्हणालात. दोन्ही यादीत घालू?';
 
   @override
-  String get onboardingAgentExample26 => 'The clerk said your passport expires in May. Start the renewal?';
+  String get onboardingAgentExample26 => 'तुमच्या पासपोर्टची मुदत मेमध्ये संपतेय. नूतनीकरण सुरू करू?';
 
   @override
-  String get onboardingAgentExample27 => 'Piano moves to Thursdays at 4:15. Want me to shift Maya’s pickups?';
+  String get onboardingAgentExample27 => 'पियानोचा वर्ग दर गुरुवारी ४:१५ ला होईल. मायाला आणायची वेळ बदलू?';
 
   @override
-  String get onboardingAgentExample28 => 'The vet said Biscuit’s vaccine is due March 3. Should I book it?';
+  String get onboardingAgentExample28 => 'बिस्किटची लस ३ मार्चला द्यायची, असं पशुवैद्य म्हणाले. वेळ ठरवू?';
 
   @override
-  String get onboardingAgentExample29 => 'The permit office closes at 4 on Fridays. Go Thursday instead?';
+  String get onboardingAgentExample29 => 'परवाना कार्यालय शुक्रवारी ४ वाजता बंद होतं. गुरुवारी जाल?';
 
   @override
-  String get onboardingAgentExample30 => 'Your accountant wants receipts by January 31. Want me to start a folder?';
+  String get onboardingAgentExample30 => 'अकाउंटंटला ३१ जानेवारीपर्यंत पावत्या हव्यात. फोल्डर तयार करू?';
 
   @override
-  String get onboardingAgentExample31 => 'You mentioned wanting to learn Portuguese. Want 10 minutes a day?';
+  String get onboardingAgentExample31 => 'तुम्हाला पोर्तुगीज शिकायचंय. रोज १० मिनिटं ठेवू?';
 
   @override
-  String get onboardingAgentExample32 => 'You said the ramen place on 5th was the best in town. I saved it.';
+  String get onboardingAgentExample32 => '५व्या रस्त्यावरचं रामेन शहरातलं सगळ्यात छान, असं म्हणालात. ठिकाण सेव्ह केलं.';
 
   @override
-  String get onboardingAgentExample33 => 'You’ve mentioned the marathon three times this week. Want a training plan?';
+  String get onboardingAgentExample33 => 'या आठवड्यात मॅरेथॉनचा तीनदा उल्लेख केलात. सरावाची योजना करू?';
 
   @override
-  String get onboardingAgentExample34 => 'Three people recommended the same Kyoto book. It’s on your reading list.';
+  String get onboardingAgentExample34 => 'तिघांनी क्योटोवरचं तेच पुस्तक सुचवलं. तुमच्या वाचनयादीत घातलंय.';
 
   @override
-  String get onboardingAgentExample35 => 'You said you’d call your dad back. Want me to block 20 minutes Sunday?';
+  String get onboardingAgentExample35 => 'बाबांना परत फोन करणार होतात. रविवारी २० मिनिटं राखून ठेवू?';
 
   @override
-  String get onboardingAgentExample36 => 'I saved your idea from the walk home: a tiny library for the lobby.';
+  String get onboardingAgentExample36 => 'घरी चालत येतानाची कल्पना जतन केली. लॉबीमध्ये एक छोटंसं वाचनालय.';
 
   @override
-  String get onboardingAgentExample37 => 'You want to ask Maya about the job on Thursday. Want prep notes?';
+  String get onboardingAgentExample37 => 'गुरुवारी मायाला नोकरीबद्दल विचारायचंय. बोलण्यासाठी मुद्दे तयार करू?';
 
   @override
-  String get onboardingAgentExample38 => 'Your lecture recap: three big ideas, plus the question you asked. Want it?';
+  String get onboardingAgentExample38 => 'व्याख्यानाचा सारांश तयार आहे. तीन मुख्य मुद्दे आणि तुमचा प्रश्न. दाखवू?';
 
   @override
-  String get onboardingAgentExample39 => 'At dinner you said Lisbon was 2019, not 2018. Want me to settle it?';
+  String get onboardingAgentExample39 => 'जेवताना म्हणालात, लिस्बनची सहल २०१८ मध्ये नव्हे, २०१९ मध्ये होती. तपासू?';
 
   @override
-  String get onboardingAgentExample40 => 'On your walk you told Jen you’d send her the recipe. Send it now?';
+  String get onboardingAgentExample40 => 'फिरताना जेनला रेसिपी पाठवणार असं सांगितलंत. आता पाठवू?';
 
   @override
-  String get onboardingAgentExample41 => 'Your daughter asked three times about the moon. Want a kid-sized answer?';
+  String get onboardingAgentExample41 => 'मुलीने चंद्राबद्दल तीनदा विचारलं. तिला समजेल असं उत्तर तयार करू?';
 
   @override
-  String get onboardingAgentExample42 => 'You called the contractor “the guy with the van.” Want his number?';
+  String get onboardingAgentExample42 => 'कंत्राटदाराला तुम्ही “व्हॅनवाला” म्हणालात. त्याचा नंबर शोधू?';
 
   @override
-  String get onboardingAgentExample43 => 'In the hallway you said “let’s revisit the budget Thursday.” Calendar it?';
+  String get onboardingAgentExample43 => 'कॉरिडॉरमध्ये म्हणालात, “गुरुवारी बजेट पुन्हा पाहूया.” कॅलेंडरमध्ये टाकू?';
 
   @override
-  String get onboardingAgentExample44 => 'You said you’d run the 5k Saturday. Still on? Want a 6:30 reminder?';
+  String get onboardingAgentExample44 => 'शनिवारी ५ किमी धावणार होतात. अजून बेत आहे? ६:३० ला आठवण देऊ?';
 
   @override
-  String get onboardingAgentExample45 => 'You told Ana the Berlin trip was off. Want me to release the hotel hold?';
+  String get onboardingAgentExample45 => 'बर्लिनची सहल रद्द झाली, असं आनाला सांगितलंत. हॉटेलचं बुकिंग रद्द करू?';
 
   @override
-  String get onboardingAgentExample46 => 'You said the Thai place closes at ten. It’s 9:40. Want me to call ahead?';
+  String get onboardingAgentExample46 => 'थाई रेस्टॉरंट १० वाजता बंद होतं. आता ९:४० झालेत. आधी फोन करू?';
 
   @override
-  String get onboardingAgentExample47 => 'You said the basil was wilting. Want a watering reminder?';
+  String get onboardingAgentExample47 => 'बेसिल कोमेजतंय, असं म्हणालात. पाणी घालायची आठवण देऊ?';
 }

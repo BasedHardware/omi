@@ -16799,146 +16799,158 @@ class AppLocalizationsEl extends AppLocalizations {
   String get connectAgentChoose => 'Επιλέξτε πράκτορα';
 
   @override
-  String get onboardingAiToolsMemoryTitle => 'Give your AI a memory';
+  String get onboardingAiToolsMemoryTitle => 'Δώστε μνήμη στην τεχνητή νοημοσύνη σας';
 
   @override
-  String get onboardingAgentExample1 => 'Priya asked for the Halvorsen invoice by Thursday. Want me to draft it?';
+  String get onboardingAgentExample1 => 'Η Πρίγια θέλει το τιμολόγιο Χάλβορσεν ως την Πέμπτη. Να το ετοιμάσω;';
 
   @override
-  String get onboardingAgentExample2 => 'Marcus wants the pricing call on Tuesday at 10. Send an invite?';
+  String get onboardingAgentExample2 => 'Ο Μάρκους θέλει κλήση για τις τιμές την Τρίτη στις 10. Να στείλω πρόσκληση;';
 
   @override
-  String get onboardingAgentExample3 => 'Dana said the renewal hinges on the onboarding fix. Want a reply drafted?';
+  String get onboardingAgentExample3 => 'Ντάνα: Η ανανέωση κρίνεται από τη διόρθωση στο onboarding. Να γράψω απάντηση;';
 
   @override
-  String get onboardingAgentExample4 => 'Lena said the offsite moved to Asheville. Want me to rebook the hotel?';
+  String get onboardingAgentExample4 => 'Η Λένα είπε ότι η συνάντηση πάει στο Άσβιλ. Να αλλάξω κράτηση ξενοδοχείου;';
 
   @override
-  String get onboardingAgentExample5 => 'Joon needs the security questionnaire before the Acme call. Start it?';
+  String get onboardingAgentExample5 =>
+      'Ο Τζουν θέλει το ερωτηματολόγιο ασφαλείας πριν την κλήση με την Acme. Να αρχίσω;';
 
   @override
-  String get onboardingAgentExample6 => 'Ines said the board wants churn numbers, not revenue. Redo the cut?';
+  String get onboardingAgentExample6 => 'Ινές: Το συμβούλιο θέλει στοιχεία αποχωρήσεων, όχι εσόδων. Να τα ξαναβγάλω;';
 
   @override
-  String get onboardingAgentExample7 => 'Tom moved your 1:1 to Wednesday and asked for the roadmap draft first.';
+  String get onboardingAgentExample7 => 'Ο Τομ μετέφερε το τετ α τετ για Τετάρτη. Θέλει πρώτα προσχέδιο του πλάνου.';
 
   @override
-  String get onboardingAgentExample8 => 'Kenji wants the interview list down to five by the 14th. Shortlist it?';
+  String get onboardingAgentExample8 => 'Ο Κέντζι θέλει 5 υποψηφίους για συνέντευξη ως τις 14. Να τους επιλέξω;';
 
   @override
-  String get onboardingAgentExample9 => 'You promised Ben a reply on pilot pricing after the call. Want a draft?';
+  String get onboardingAgentExample9 =>
+      'Υποσχεθήκατε στον Μπεν απάντηση για την τιμή του πιλοτικού μετά την κλήση. Προσχέδιο;';
 
   @override
-  String get onboardingAgentExample10 => 'Rosa’s team needs the migration plan in writing before Monday’s review.';
+  String get onboardingAgentExample10 => 'Η ομάδα της Ρόζας θέλει γραπτό πλάνο μετάβασης πριν τον έλεγχο της Δευτέρας.';
 
   @override
-  String get onboardingAgentExample11 => 'Mia’s birthday is Saturday, and she mentioned a blue jacket. Find it?';
+  String get onboardingAgentExample11 => 'Η Μία έχει γενέθλια το Σάββατο και ανέφερε ένα μπλε μπουφάν. Να το βρω;';
 
   @override
-  String get onboardingAgentExample12 => 'Grandma’s 90th is in June. Want a reminder to call her that week?';
+  String get onboardingAgentExample12 =>
+      'Η γιαγιά κλείνει τα 90 τον Ιούνιο. Να σας θυμίσω να την πάρετε τη βδομάδα εκείνη;';
 
   @override
-  String get onboardingAgentExample13 => 'Jonah wants the red robot kit for his birthday. Want me to hunt one down?';
+  String get onboardingAgentExample13 => 'Ο Τζόνα θέλει το κόκκινο κιτ ρομπότ για τα γενέθλιά του. Να το ψάξω;';
 
   @override
-  String get onboardingAgentExample14 => 'Keiko’s recital is Thursday at 6. Should I move your 6 PM call?';
+  String get onboardingAgentExample14 => 'Η Κέικο παίζει την Πέμπτη στις 18:00. Να μεταφέρω την κλήση σας των 18:00;';
 
   @override
-  String get onboardingAgentExample15 => 'Ravi’s sister visits Friday. Want dinner ideas for four?';
+  String get onboardingAgentExample15 => 'Η αδερφή του Ράβι έρχεται Παρασκευή. Θέλετε ιδέες για δείπνο για τέσσερις;';
 
   @override
-  String get onboardingAgentExample16 => 'Your anniversary is the 14th, and you said Maren wants a record player.';
+  String get onboardingAgentExample16 => 'Η επέτειός σας είναι στις 14 και είπατε ότι η Μάρεν θέλει πικάπ.';
 
   @override
-  String get onboardingAgentExample17 => 'Hana asked for your sourdough starter recipe. Want me to send it?';
+  String get onboardingAgentExample17 => 'Η Χάνα ζήτησε τη συνταγή σας για προζύμι. Να της τη στείλω;';
 
   @override
-  String get onboardingAgentExample18 => 'Your mom turns 60 in April. Want me to start a Kyoto trip plan?';
+  String get onboardingAgentExample18 =>
+      'Η μητέρα σας κλείνει τα 60 τον Απρίλιο. Να αρχίσω πλάνο για ταξίδι στο Κιότο;';
 
   @override
-  String get onboardingAgentExample19 => 'You promised Noor the Eid photos. Want me to share them now?';
+  String get onboardingAgentExample19 => 'Υποσχεθήκατε στη Νουρ φωτογραφίες από το Έιντ. Να τις στείλω τώρα;';
 
   @override
-  String get onboardingAgentExample20 => 'Dev lands at 9:40 Friday, and you said you’d pick him up. Add it?';
+  String get onboardingAgentExample20 => 'Ο Ντεβ φτάνει Παρασκευή στις 9:40. Να βάλω την παραλαβή του στο ημερολόγιο;';
 
   @override
-  String get onboardingAgentExample21 => 'The plumber comes Tuesday, 8 to 12. Want that morning blocked?';
+  String get onboardingAgentExample21 => 'Ο υδραυλικός έρχεται Τρίτη, 8 με 12. Να δεσμεύσω το πρωινό σας;';
 
   @override
-  String get onboardingAgentExample22 => 'The mechanic said the brakes are \$640 and due by March. Add a reminder?';
+  String get onboardingAgentExample22 => 'Ο μηχανικός είπε αλλαγή φρένων ως τον Μάρτιο με 640 \$. Να βάλω υπενθύμιση;';
 
   @override
-  String get onboardingAgentExample23 => 'Ms. Okafor said the field trip form is due Monday. Want a reminder?';
+  String get onboardingAgentExample23 => 'Η κα Οκαφόρ θέλει το έντυπο της εκδρομής ως τη Δευτέρα. Να σας το θυμίσω;';
 
   @override
-  String get onboardingAgentExample24 => 'Your landlord said rent goes to \$1,850 on Feb 1. Check the notice date?';
+  String get onboardingAgentExample24 => 'Λέει ο ιδιοκτήτης: ενοίκιο 1.850 \$ από 1/2. Να ελέγξω πότε σας ειδοποίησε;';
 
   @override
-  String get onboardingAgentExample25 => 'You said you’re out of eggs and oat milk. Add both to the list?';
+  String get onboardingAgentExample25 => 'Είπατε ότι τελείωσαν τα αυγά και το γάλα βρώμης. Να τα βάλω στη λίστα;';
 
   @override
-  String get onboardingAgentExample26 => 'The clerk said your passport expires in May. Start the renewal?';
+  String get onboardingAgentExample26 =>
+      'Ο υπάλληλος είπε ότι το διαβατήριό σας λήγει τον Μάιο. Να αρχίσω την ανανέωση;';
 
   @override
-  String get onboardingAgentExample27 => 'Piano moves to Thursdays at 4:15. Want me to shift Maya’s pickups?';
+  String get onboardingAgentExample27 => 'Πιάνο κάθε Πέμπτη στις 16:15. Να αλλάξω τις ώρες που παίρνετε τη Μάγια;';
 
   @override
-  String get onboardingAgentExample28 => 'The vet said Biscuit’s vaccine is due March 3. Should I book it?';
+  String get onboardingAgentExample28 =>
+      'Ο κτηνίατρος είπε ότι το εμβόλιο του Μπίσκιτ είναι στις 3/3. Να κλείσω ραντεβού;';
 
   @override
-  String get onboardingAgentExample29 => 'The permit office closes at 4 on Fridays. Go Thursday instead?';
+  String get onboardingAgentExample29 => 'Το γραφείο αδειών κλείνει στις 16:00 κάθε Παρασκευή. Να πάτε Πέμπτη;';
 
   @override
-  String get onboardingAgentExample30 => 'Your accountant wants receipts by January 31. Want me to start a folder?';
+  String get onboardingAgentExample30 => 'Ο λογιστής σας θέλει τις αποδείξεις ως τις 31/1. Να ανοίξω φάκελο;';
 
   @override
-  String get onboardingAgentExample31 => 'You mentioned wanting to learn Portuguese. Want 10 minutes a day?';
+  String get onboardingAgentExample31 => 'Είπατε ότι θέλετε να μάθετε πορτογαλικά. Τι λέτε για 10 λεπτά τη μέρα;';
 
   @override
-  String get onboardingAgentExample32 => 'You said the ramen place on 5th was the best in town. I saved it.';
+  String get onboardingAgentExample32 => 'Είπατε ότι στην 5η έχουν το καλύτερο ράμεν της πόλης. Το αποθήκευσα.';
 
   @override
-  String get onboardingAgentExample33 => 'You’ve mentioned the marathon three times this week. Want a training plan?';
+  String get onboardingAgentExample33 =>
+      'Αναφέρατε τρεις φορές τον μαραθώνιο αυτή τη βδομάδα. Θέλετε πλάνο προπόνησης;';
 
   @override
-  String get onboardingAgentExample34 => 'Three people recommended the same Kyoto book. It’s on your reading list.';
+  String get onboardingAgentExample34 => 'Τρεις πρότειναν το ίδιο βιβλίο για το Κιότο. Είναι στη λίστα ανάγνωσής σας.';
 
   @override
-  String get onboardingAgentExample35 => 'You said you’d call your dad back. Want me to block 20 minutes Sunday?';
+  String get onboardingAgentExample35 =>
+      'Είπατε ότι θα τηλεφωνήσετε ξανά στον πατέρα σας. Να κρατήσω 20 λεπτά την Κυριακή;';
 
   @override
-  String get onboardingAgentExample36 => 'I saved your idea from the walk home: a tiny library for the lobby.';
+  String get onboardingAgentExample36 => 'Κράτησα την ιδέα σας στον γυρισμό: μια μικρή βιβλιοθήκη στο λόμπι.';
 
   @override
-  String get onboardingAgentExample37 => 'You want to ask Maya about the job on Thursday. Want prep notes?';
+  String get onboardingAgentExample37 =>
+      'Θέλετε να ρωτήσετε τη Μάγια για τη δουλειά την Πέμπτη. Να ετοιμάσω σημειώσεις;';
 
   @override
-  String get onboardingAgentExample38 => 'Your lecture recap: three big ideas, plus the question you asked. Want it?';
+  String get onboardingAgentExample38 =>
+      'Κράτησα τρεις βασικές ιδέες της διάλεξης και την ερώτησή σας. Θέλετε τη σύνοψη;';
 
   @override
-  String get onboardingAgentExample39 => 'At dinner you said Lisbon was 2019, not 2018. Want me to settle it?';
+  String get onboardingAgentExample39 => 'Στο δείπνο είπατε ότι η Λισαβόνα ήταν το 2019, όχι το 2018. Να το ψάξω;';
 
   @override
-  String get onboardingAgentExample40 => 'On your walk you told Jen you’d send her the recipe. Send it now?';
+  String get onboardingAgentExample40 => 'Στη βόλτα υποσχεθήκατε στην Τζεν τη συνταγή. Να τη στείλω τώρα;';
 
   @override
-  String get onboardingAgentExample41 => 'Your daughter asked three times about the moon. Want a kid-sized answer?';
+  String get onboardingAgentExample41 => 'Η κόρη σας ρώτησε τρεις φορές για το φεγγάρι. Να ετοιμάσω μια απλή απάντηση;';
 
   @override
-  String get onboardingAgentExample42 => 'You called the contractor “the guy with the van.” Want his number?';
+  String get onboardingAgentExample42 => 'Είπατε τον εργολάβο «ο τύπος με το βαν». Θέλετε το τηλέφωνό του;';
 
   @override
-  String get onboardingAgentExample43 => 'In the hallway you said “let’s revisit the budget Thursday.” Calendar it?';
+  String get onboardingAgentExample43 =>
+      'Στον διάδρομο είπατε «ξαναβλέπουμε το μπάτζετ την Πέμπτη». Να το βάλω στο ημερολόγιο;';
 
   @override
-  String get onboardingAgentExample44 => 'You said you’d run the 5k Saturday. Still on? Want a 6:30 reminder?';
+  String get onboardingAgentExample44 => 'Ισχύει ο αγώνας 5 χλμ. το Σάββατο; Να σας το θυμίσω στις 6:30;';
 
   @override
-  String get onboardingAgentExample45 => 'You told Ana the Berlin trip was off. Want me to release the hotel hold?';
+  String get onboardingAgentExample45 =>
+      'Είπατε στην Άνα ότι το Βερολίνο ακυρώθηκε. Να ακυρώσω την κράτηση στο ξενοδοχείο;';
 
   @override
-  String get onboardingAgentExample46 => 'You said the Thai place closes at ten. It’s 9:40. Want me to call ahead?';
+  String get onboardingAgentExample46 => 'Το ταϊλανδέζικο κλείνει στις 22:00. Είναι 21:40. Να πάρω πρώτα τηλέφωνο;';
 
   @override
-  String get onboardingAgentExample47 => 'You said the basil was wilting. Want a watering reminder?';
+  String get onboardingAgentExample47 => 'Είπατε ότι ο βασιλικός μαραίνεται. Να σας θυμίσω να τον ποτίσετε;';
 }

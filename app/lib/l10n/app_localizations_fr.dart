@@ -16826,146 +16826,165 @@ class AppLocalizationsFr extends AppLocalizations {
   String get connectAgentChoose => 'Choisir un agent';
 
   @override
-  String get onboardingAiToolsMemoryTitle => 'Give your AI a memory';
+  String get onboardingAiToolsMemoryTitle => 'Donnez de la mémoire à votre IA';
 
   @override
-  String get onboardingAgentExample1 => 'Priya asked for the Halvorsen invoice by Thursday. Want me to draft it?';
+  String get onboardingAgentExample1 => 'Priya veut la facture Halvorsen d’ici jeudi. Je la prépare ?';
 
   @override
-  String get onboardingAgentExample2 => 'Marcus wants the pricing call on Tuesday at 10. Send an invite?';
+  String get onboardingAgentExample2 => 'Marcus veut parler tarifs mardi à 10 h. J’envoie une invitation ?';
 
   @override
-  String get onboardingAgentExample3 => 'Dana said the renewal hinges on the onboarding fix. Want a reply drafted?';
+  String get onboardingAgentExample3 =>
+      'Pour Dana, le renouvellement dépend du correctif d’intégration. Je rédige une réponse ?';
 
   @override
-  String get onboardingAgentExample4 => 'Lena said the offsite moved to Asheville. Want me to rebook the hotel?';
+  String get onboardingAgentExample4 =>
+      'Lena dit que le séminaire aura lieu à Asheville. Je change la réservation d’hôtel ?';
 
   @override
-  String get onboardingAgentExample5 => 'Joon needs the security questionnaire before the Acme call. Start it?';
+  String get onboardingAgentExample5 => 'Joon veut le questionnaire de sécurité avant l’appel avec Acme. Je commence ?';
 
   @override
-  String get onboardingAgentExample6 => 'Ines said the board wants churn numbers, not revenue. Redo the cut?';
+  String get onboardingAgentExample6 =>
+      'Inès dit que le conseil veut le taux d’attrition, pas le CA. Je refais le bilan ?';
 
   @override
-  String get onboardingAgentExample7 => 'Tom moved your 1:1 to Wednesday and asked for the roadmap draft first.';
+  String get onboardingAgentExample7 =>
+      'Tom décale votre tête-à-tête à mercredi et veut une ébauche de la feuille de route avant.';
 
   @override
-  String get onboardingAgentExample8 => 'Kenji wants the interview list down to five by the 14th. Shortlist it?';
+  String get onboardingAgentExample8 => 'Kenji veut cinq candidats à voir d’ici le 14. Je réduis la liste ?';
 
   @override
-  String get onboardingAgentExample9 => 'You promised Ben a reply on pilot pricing after the call. Want a draft?';
+  String get onboardingAgentExample9 =>
+      'Vous avez promis à Ben de lui répondre sur le prix du pilote après l’appel. Je prépare un brouillon ?';
 
   @override
-  String get onboardingAgentExample10 => 'Rosa’s team needs the migration plan in writing before Monday’s review.';
+  String get onboardingAgentExample10 =>
+      'L’équipe de Rosa veut le plan de migration par écrit avant la revue de lundi.';
 
   @override
-  String get onboardingAgentExample11 => 'Mia’s birthday is Saturday, and she mentioned a blue jacket. Find it?';
+  String get onboardingAgentExample11 =>
+      'Mia fête son anniversaire samedi et a parlé d’une veste bleue. Je la cherche ?';
 
   @override
-  String get onboardingAgentExample12 => 'Grandma’s 90th is in June. Want a reminder to call her that week?';
+  String get onboardingAgentExample12 => 'Mamie aura 90 ans en juin. Je vous rappelle de l’appeler cette semaine-là ?';
 
   @override
-  String get onboardingAgentExample13 => 'Jonah wants the red robot kit for his birthday. Want me to hunt one down?';
+  String get onboardingAgentExample13 => 'Jonah veut le kit de robot rouge pour son anniversaire. J’en cherche un ?';
 
   @override
-  String get onboardingAgentExample14 => 'Keiko’s recital is Thursday at 6. Should I move your 6 PM call?';
+  String get onboardingAgentExample14 => 'Keiko joue jeudi à 18 h. Je décale votre appel de 18 h ?';
 
   @override
-  String get onboardingAgentExample15 => 'Ravi’s sister visits Friday. Want dinner ideas for four?';
+  String get onboardingAgentExample15 => 'La sœur de Ravi vient vendredi. Des idées de dîner pour quatre ?';
 
   @override
-  String get onboardingAgentExample16 => 'Your anniversary is the 14th, and you said Maren wants a record player.';
+  String get onboardingAgentExample16 =>
+      'Votre anniversaire de couple est le 14. Vous disiez que Maren veut une platine.';
 
   @override
-  String get onboardingAgentExample17 => 'Hana asked for your sourdough starter recipe. Want me to send it?';
+  String get onboardingAgentExample17 => 'Hana a demandé votre recette de levain. Je la lui envoie ?';
 
   @override
-  String get onboardingAgentExample18 => 'Your mom turns 60 in April. Want me to start a Kyoto trip plan?';
+  String get onboardingAgentExample18 => 'Votre mère aura 60 ans en avril. Je commence à préparer le voyage à Kyoto ?';
 
   @override
-  String get onboardingAgentExample19 => 'You promised Noor the Eid photos. Want me to share them now?';
+  String get onboardingAgentExample19 => 'Vous avez promis les photos de l’Aïd à Noor. Je les envoie maintenant ?';
 
   @override
-  String get onboardingAgentExample20 => 'Dev lands at 9:40 Friday, and you said you’d pick him up. Add it?';
+  String get onboardingAgentExample20 => 'Dev atterrit vendredi à 9 h 40. Vous deviez le chercher. Je le note ?';
 
   @override
-  String get onboardingAgentExample21 => 'The plumber comes Tuesday, 8 to 12. Want that morning blocked?';
+  String get onboardingAgentExample21 => 'Le plombier vient mardi entre 8 h et 12 h. Je bloque la matinée ?';
 
   @override
-  String get onboardingAgentExample22 => 'The mechanic said the brakes are \$640 and due by March. Add a reminder?';
+  String get onboardingAgentExample22 =>
+      'Le garagiste prévoit 640 \$ pour les freins, à refaire d’ici mars. Un rappel ?';
 
   @override
-  String get onboardingAgentExample23 => 'Ms. Okafor said the field trip form is due Monday. Want a reminder?';
+  String get onboardingAgentExample23 => 'Mme Okafor attend la fiche de sortie scolaire lundi. Je mets un rappel ?';
 
   @override
-  String get onboardingAgentExample24 => 'Your landlord said rent goes to \$1,850 on Feb 1. Check the notice date?';
+  String get onboardingAgentExample24 =>
+      'Le propriétaire annonce un loyer de 1 850 \$ au 1er fév. Je vérifie la date de l’avis ?';
 
   @override
-  String get onboardingAgentExample25 => 'You said you’re out of eggs and oat milk. Add both to the list?';
+  String get onboardingAgentExample25 =>
+      'Vous avez dit qu’il n’y avait plus d’œufs ni de lait d’avoine. Je note les deux ?';
 
   @override
-  String get onboardingAgentExample26 => 'The clerk said your passport expires in May. Start the renewal?';
+  String get onboardingAgentExample26 => 'L’agent dit que votre passeport expire en mai. Je lance le renouvellement ?';
 
   @override
-  String get onboardingAgentExample27 => 'Piano moves to Thursdays at 4:15. Want me to shift Maya’s pickups?';
+  String get onboardingAgentExample27 => 'Piano le jeudi à 16 h 15. Je décale l’heure à laquelle vous récupérez Maya ?';
 
   @override
-  String get onboardingAgentExample28 => 'The vet said Biscuit’s vaccine is due March 3. Should I book it?';
+  String get onboardingAgentExample28 =>
+      'Selon le vétérinaire, Biscuit doit être vacciné le 3 mars. Je prends rendez-vous ?';
 
   @override
-  String get onboardingAgentExample29 => 'The permit office closes at 4 on Fridays. Go Thursday instead?';
+  String get onboardingAgentExample29 => 'Le bureau des permis ferme à 16 h le vendredi. Vous y allez jeudi ?';
 
   @override
-  String get onboardingAgentExample30 => 'Your accountant wants receipts by January 31. Want me to start a folder?';
+  String get onboardingAgentExample30 => 'Votre comptable veut les reçus d’ici le 31 janvier. Je crée un dossier ?';
 
   @override
-  String get onboardingAgentExample31 => 'You mentioned wanting to learn Portuguese. Want 10 minutes a day?';
+  String get onboardingAgentExample31 => 'Vous voulez apprendre le portugais. On prévoit 10 minutes par jour ?';
 
   @override
-  String get onboardingAgentExample32 => 'You said the ramen place on 5th was the best in town. I saved it.';
+  String get onboardingAgentExample32 =>
+      'Vous avez dit que le resto de ramen de la 5e Avenue était le meilleur de la ville. Je l’ai enregistré.';
 
   @override
-  String get onboardingAgentExample33 => 'You’ve mentioned the marathon three times this week. Want a training plan?';
+  String get onboardingAgentExample33 =>
+      'Vous avez parlé trois fois du marathon cette semaine. Un plan d’entraînement ?';
 
   @override
-  String get onboardingAgentExample34 => 'Three people recommended the same Kyoto book. It’s on your reading list.';
+  String get onboardingAgentExample34 =>
+      'Trois personnes ont conseillé le même livre sur Kyoto. Il est dans votre liste.';
 
   @override
-  String get onboardingAgentExample35 => 'You said you’d call your dad back. Want me to block 20 minutes Sunday?';
+  String get onboardingAgentExample35 => 'Vous deviez rappeler votre père. Je bloque 20 minutes dimanche ?';
 
   @override
-  String get onboardingAgentExample36 => 'I saved your idea from the walk home: a tiny library for the lobby.';
+  String get onboardingAgentExample36 => 'J’ai noté votre idée du retour à pied : une mini-bibliothèque dans le hall.';
 
   @override
-  String get onboardingAgentExample37 => 'You want to ask Maya about the job on Thursday. Want prep notes?';
+  String get onboardingAgentExample37 => 'Vous voulez parler du poste à Maya jeudi. Je prépare quelques notes ?';
 
   @override
-  String get onboardingAgentExample38 => 'Your lecture recap: three big ideas, plus the question you asked. Want it?';
+  String get onboardingAgentExample38 =>
+      'Le résumé du cours reprend trois idées clés et votre question. Je vous l’envoie ?';
 
   @override
-  String get onboardingAgentExample39 => 'At dinner you said Lisbon was 2019, not 2018. Want me to settle it?';
+  String get onboardingAgentExample39 => 'Au dîner, vous avez dit Lisbonne en 2019, pas en 2018. Je vérifie ?';
 
   @override
-  String get onboardingAgentExample40 => 'On your walk you told Jen you’d send her the recipe. Send it now?';
+  String get onboardingAgentExample40 => 'En marchant, vous avez promis la recette à Jen. Je la lui envoie ?';
 
   @override
-  String get onboardingAgentExample41 => 'Your daughter asked three times about the moon. Want a kid-sized answer?';
+  String get onboardingAgentExample41 =>
+      'Votre fille a posé trois fois une question sur la Lune. Une réponse à son âge ?';
 
   @override
-  String get onboardingAgentExample42 => 'You called the contractor “the guy with the van.” Want his number?';
+  String get onboardingAgentExample42 =>
+      'Vous avez appelé l’artisan « le gars à la camionnette ». Vous voulez son numéro ?';
 
   @override
-  String get onboardingAgentExample43 => 'In the hallway you said “let’s revisit the budget Thursday.” Calendar it?';
+  String get onboardingAgentExample43 => 'Dans le couloir : « On revoit le budget jeudi. » Je le mets à l’agenda ?';
 
   @override
-  String get onboardingAgentExample44 => 'You said you’d run the 5k Saturday. Still on? Want a 6:30 reminder?';
+  String get onboardingAgentExample44 => 'Toujours partant pour les 5 km samedi ? Je mets un rappel à 6 h 30 ?';
 
   @override
-  String get onboardingAgentExample45 => 'You told Ana the Berlin trip was off. Want me to release the hotel hold?';
+  String get onboardingAgentExample45 =>
+      'Vous avez dit à Ana que Berlin était annulé. Je lève l’option sur la chambre ?';
 
   @override
-  String get onboardingAgentExample46 => 'You said the Thai place closes at ten. It’s 9:40. Want me to call ahead?';
+  String get onboardingAgentExample46 => 'Le resto thaï ferme à 22 h, d’après vous. Il est 21 h 40. J’appelle ?';
 
   @override
-  String get onboardingAgentExample47 => 'You said the basil was wilting. Want a watering reminder?';
+  String get onboardingAgentExample47 => 'Vous disiez que le basilic se fanait. Un rappel pour l’arroser ?';
 }
