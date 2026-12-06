@@ -6,11 +6,12 @@ import statistics
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from calendar_view import calendar_windows
+from history import window_start
 from snapshot import Snapshot, connection_args, report
 
 NY = ZoneInfo("America/New_York")
@@ -58,6 +59,9 @@ if __name__ == "__main__":
     ap.add_argument("output", type=Path)
     ap.add_argument("--cohort-dir", required=True, type=Path)
     ap.add_argument("--snapshot")
+    ap.add_argument("--days", type=int, default=7, help="Whole local days to read before the cutoff's day")
+    ap.add_argument("--previous", type=Path, help="Stored history series.json this run will be folded into")
+    ap.add_argument("--cutoff", help="End the window at this earlier whole hour to rebuild a closed range")
     connection_args(ap)
     args = ap.parse_args()
     read_at = report.parse_time(args.snapshot) if args.snapshot else int(time.time() // 60) * 60
@@ -65,11 +69,22 @@ if __name__ == "__main__":
         ap.error("snapshot must be a whole-minute ISO timestamp")
     read_at = int(read_at)
     cutoff = int((read_at - 1200) // 3600) * 3600
+    scan_end = read_at
+    if args.cutoff:
+        chosen = report.parse_time(args.cutoff)
+        if chosen is None or chosen % 3600 or chosen > cutoff:
+            ap.error("cutoff must be a whole-hour ISO timestamp at least 20 minutes before the snapshot")
+        # A conversation row is created before its last speech, so nothing later belongs to the window.
+        cutoff = scan_end = int(chosen)
+    if args.days < 7:
+        ap.error("the trailing-week cards need at least seven days")
     end_midnight = stamp(
         datetime.fromtimestamp(cutoff, NY).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     )
-    start = int((datetime.fromtimestamp(end_midnight, NY) - timedelta(days=7)).timestamp())
-    store = Snapshot(read_at, start, cutoff, project=args.project, configuration=args.gcloud_configuration)
+    previous = json.loads(args.previous.read_text()) if args.previous else None
+    start = window_start(datetime.fromtimestamp(end_midnight, NY), args.days, previous)
+    print("window starts", datetime.fromtimestamp(start, NY).date(), flush=True)
+    store = Snapshot(read_at, start, cutoff, project=args.project, configuration=args.gcloud_configuration, database=args.database)
     cohort_dir = args.cohort_dir
     segments = report.read_segments([f"{name}={cohort_dir / (name + '-ids.txt')}" for name in ("treatment", "control")])
     if segments["treatment"] & segments["control"]:
@@ -77,7 +92,7 @@ if __name__ == "__main__":
     groups = {account: group for group, accounts in segments.items() for account in accounts}
     legacy, by_user = defaultdict(Counter), defaultdict(list)
     first = int(start - report.MAX_CONVERSATION_SECONDS)
-    bounds = [(t, min(t + 600, read_at)) for t in range(first, int(read_at), 600)]
+    bounds = [(t, min(t + 600, scan_end)) for t in range(first, scan_end, 600)]
     with ThreadPoolExecutor(16) as pool:
         for i, (rows, convs) in enumerate(pool.map(partial(store.scan_slice, buckets=windows), bounds)):
             for key, val in rows.items():
@@ -121,5 +136,5 @@ if __name__ == "__main__":
                 **c,
             )
         )
-    args.output.write_text(json.dumps(dict(snapshot=read_at, cutoff=cutoff, window_start=start, rows=rows)))
+    args.output.write_text(json.dumps(dict(snapshot=read_at, cutoff=cutoff, window_start=start, scan_end=scan_end, rows=rows)))
     print("published file rows", len(rows), flush=True)

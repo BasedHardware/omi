@@ -134,7 +134,10 @@ if __name__ == "__main__":
     connection_args(p)
     args = p.parse_args()
     ref = json.loads(args.reference.read_text())
+    if ref.get("merged"):
+        p.error("the reference must be the series.json this run wrote, not the stored history")
     read_at, cutoff = ref["snapshot"], ref["cutoff"]
+    scan_end = ref.get("scan_end", read_at)
     receipts = card_trace.read_receipts(args.card_pass_log, read_at)
     selected = [r for r in ref["rows"] if r["period"] in ("day", "last7d") and r["group"] == r["audio"] == "all"]
     expected = {
@@ -147,9 +150,9 @@ if __name__ == "__main__":
         (r["period"], r["start"]): r for r in ref["rows"]
         if r["period"] in ("week", "month") and r["group"] == r["audio"] == "all"
     })
-    store = Snapshot(read_at, start, cutoff, project=args.project, configuration=args.gcloud_configuration)
+    store = Snapshot(read_at, start, cutoff, project=args.project, configuration=args.gcloud_configuration, database=args.database)
     first = int(start - report.MAX_CONVERSATION_SECONDS)
-    bounds = [(t, min(t + 600, read_at)) for t in range(first, read_at, 600)]
+    bounds = [(t, min(t + 600, scan_end)) for t in range(first, scan_end, 600)]
     legacy, accounts = defaultdict(list), defaultdict(list)
     with ThreadPoolExecutor(16) as pool:
         for i, (old, listed) in enumerate(pool.map(partial(store.scan_slice, buckets=periods, latencies=True), bounds)):
