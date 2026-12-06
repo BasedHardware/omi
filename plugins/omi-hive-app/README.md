@@ -202,8 +202,8 @@ Update your app URLs in the Omi App Store:
 | `/` | GET | Home page / App settings |
 | `/health` | GET | Health check |
 | `/settings/api-key` | POST | Connect API key |
-| `/setup/hive` | GET | Check setup status |
-| `/disconnect` | GET | Disconnect account |
+| `/setup/hive` | GET | Check setup status (needs the status grant Omi sends) |
+| `/disconnect` | POST | Disconnect account (needs the settings session opened from Omi) |
 | `/tools/get_projects` | POST | Chat tool: Get projects |
 | `/tools/get_tasks` | POST | Chat tool: Get tasks |
 | `/tools/create_task` | POST | Chat tool: Create task |

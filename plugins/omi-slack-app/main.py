@@ -19,6 +19,7 @@ if _PLUGIN_DIR not in sys.path:
 from omi_plugin_auth import (
     page_account,
     require_query_delivery,
+    require_status,
     require_tool_call,
     signin_required_page,
     start_session,
@@ -688,8 +689,9 @@ async def auth_callback(
 
 
 @app.get("/setup-completed")
-async def check_setup(uid: str = Query(..., description="User ID from OMI")):
+async def check_setup(request: Request, uid: str = Query(..., description="User ID from OMI")):
     """Check if user has completed setup (authenticated with Slack)."""
+    require_status(request, uid)
     is_authenticated = SimpleUserStorage.is_authenticated(uid)
     
     return {

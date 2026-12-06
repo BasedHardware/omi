@@ -297,8 +297,8 @@ Update your app URLs in the Omi App Store:
 | `/health`                    | GET    | Health check                   |
 | `/auth/linear`               | GET    | Start OAuth flow               |
 | `/auth/linear/callback`      | GET    | OAuth callback                 |
-| `/setup/linear`              | GET    | Check setup status             |
-| `/disconnect`                | GET    | Disconnect account             |
+| `/setup/linear`              | GET    | Check setup status (needs the status grant Omi sends) |
+| `/disconnect`                | POST   | Disconnect account (needs the settings session opened from Omi) |
 | `/tools/create_issue`        | POST   | Chat tool: Create issue        |
 | `/tools/list_my_issues`      | POST   | Chat tool: List my issues      |
 | `/tools/update_issue_status` | POST   | Chat tool: Update status       |

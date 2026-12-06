@@ -45,6 +45,7 @@ from omi_plugin_auth import (
     require_query_delivery,
     require_query_raw_delivery,
     require_session,
+    require_status,
     require_tool_call,
     signin_required_page,
     start_oauth,
@@ -427,8 +428,9 @@ async def health():
 
 
 @app.get("/setup/dropbox")
-async def check_setup(uid: str = Query(...)):
+async def check_setup(request: Request, uid: str = Query(...)):
     """Check if user has completed setup (for Omi)."""
+    require_status(request, uid)
     tokens = get_dropbox_tokens(uid)
     return {"is_setup_completed": tokens is not None}
 

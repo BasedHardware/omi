@@ -344,7 +344,7 @@ slack/
 | `/` | GET | Homepage with channel selection (mobile-first) |
 | `/auth` | GET | Start Slack OAuth flow |
 | `/auth/callback` | GET | OAuth callback handler |
-| `/setup-completed` | GET | Check if user authenticated |
+| `/setup-completed` | GET | Check if user authenticated (needs the status grant Omi sends) |
 | `/webhook` | POST | Real-time transcript processor |
 | `/update-channel` | POST | Update selected default channel |
 | `/refresh-channels` | POST | Refresh channel list |

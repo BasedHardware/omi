@@ -32,6 +32,7 @@ from omi_plugin_auth import (
     finish_oauth,
     page_account,
     require_session,
+    require_status,
     require_tool_call,
     signin_required_page,
     start_oauth,
@@ -553,8 +554,9 @@ async def linear_callback(request: Request, code: str = None, state: str = None,
 
 
 @app.get("/setup/linear", tags=["setup"])
-async def check_setup(uid: str):
+async def check_setup(request: Request, uid: str):
     """Check if the user has completed Linear setup (used by Omi)."""
+    require_status(request, uid)
     tokens = get_linear_tokens(uid)
     return {"is_setup_completed": tokens is not None}
 

@@ -17,7 +17,7 @@ from simple_storage import SimpleUserStorage, SimpleSessionStorage
 _PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 if _PLUGIN_DIR not in sys.path:
     sys.path.insert(0, _PLUGIN_DIR)
-from omi_plugin_auth import page_account, require_query_delivery, signin_required_page, start_session
+from omi_plugin_auth import page_account, require_query_delivery, require_status, signin_required_page, start_session
 from clickup_settings_auth import (
     COOKIE_MAX_AGE_SECONDS,
     COOKIE_NAME,
@@ -727,8 +727,9 @@ async def auth_callback(
 
 
 @app.get("/setup-completed")
-async def check_setup(uid: str = Query(..., description="User ID from OMI")):
+async def check_setup(request: Request, uid: str = Query(..., description="User ID from OMI")):
     """Check if user has completed setup (authenticated with ClickUp)."""
+    require_status(request, uid)
     is_authenticated = SimpleUserStorage.is_authenticated(uid)
 
     return {

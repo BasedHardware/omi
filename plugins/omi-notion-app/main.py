@@ -37,6 +37,7 @@ from omi_plugin_auth import (
     finish_oauth,
     page_account,
     require_session,
+    require_status,
     require_tool_call,
     signin_required_page,
     start_oauth,
@@ -1315,8 +1316,9 @@ async def notion_callback(
 
 
 @app.get("/setup/notion")
-async def check_setup(uid: str = Query(...)):
+async def check_setup(request: Request, uid: str = Query(...)):
     """Check if user has completed Notion setup."""
+    require_status(request, uid)
     clean_uid = _sanitize_uid(uid)
     if not clean_uid:
         return {"is_setup_completed": False}

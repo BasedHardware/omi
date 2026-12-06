@@ -35,6 +35,7 @@ from omi_plugin_auth import (
     finish_oauth,
     page_account,
     require_session,
+    require_status,
     require_tool_call,
     signin_required_page,
     start_oauth,
@@ -1275,8 +1276,9 @@ async def google_callback(
 
 
 @app.get("/setup/google")
-async def check_setup(uid: str = Query(...)):
+async def check_setup(request: Request, uid: str = Query(...)):
     """Check if user has completed Google Calendar setup."""
+    require_status(request, uid)
     tokens = get_google_tokens(uid)
     return {"is_setup_completed": tokens is not None}
 

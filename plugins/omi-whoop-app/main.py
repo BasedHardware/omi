@@ -35,6 +35,7 @@ from omi_plugin_auth import (
     finish_oauth,
     page_account,
     require_session,
+    require_status,
     require_tool_call,
     signin_required_page,
     start_oauth,
@@ -1302,8 +1303,9 @@ async def whoop_callback(
 
 
 @app.get("/setup/whoop")
-async def check_setup(uid: str = Query(...)):
+async def check_setup(request: Request, uid: str = Query(...)):
     """Check if user has completed Whoop setup."""
+    require_status(request, uid)
     tokens = get_whoop_tokens(uid)
     return {"is_setup_completed": tokens is not None}
 

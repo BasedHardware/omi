@@ -130,6 +130,7 @@ def _stub_modules_for(app_main: Path):
     plugin_auth = types.ModuleType('omi_plugin_auth')
     plugin_auth.page_account = lambda request, uid, omi_token=None: uid
     plugin_auth.require_session = lambda request, uid: uid
+    plugin_auth.require_status = lambda request, uid: uid
     plugin_auth.start_session = lambda response, uid: response
     plugin_auth.clear_oauth = lambda response: response
     plugin_auth.start_oauth = lambda response, uid, state=None: state or 'synthetic-state'

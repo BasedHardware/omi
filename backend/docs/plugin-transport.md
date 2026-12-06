@@ -110,23 +110,24 @@ every app's real routes against this signer
 - OAuth `state` is random and held in a signed, account-bound cookie for the
   browser that started the flow (and server-side per account where the app already
   stores state). The callback takes the account from that cookie.
+- The setup-status route (`setup_completed_url`) answers only a `status` grant for
+  the account (`omi_token`, reusable until it expires; the backend's setup checks
+  and the Omi app send one) or that account's session.
 - Fails closed: 503 when unconfigured, 401 on a missing or mismatched credential.
-  `OMI_PLUGIN_AUTH_MODE=transition` accepts unsigned backend calls (logged as
-  `omi_plugin_unsigned_request`) for a rollout window, only on a configured plugin;
-  browser routes never relax.
+  There is no unsigned mode.
 
-Rollout order for these apps, so live plugins keep working:
+Rollout order for these apps, so live plugins keep working. Plugins deploy only by
+manual workflow dispatch, so each step finishes before the next starts:
 
 1. Generate a distinct random key (≥ 32 bytes) per app. Add each app to the
    backend's `OMI_PLUGIN_TRANSPORT_JSON` (`base_url` = the plugin's HTTPS origin)
-   on every service that runs chat tools or realtime/conversation fanout. Old
-   plugins ignore the extra header and `omi_token`.
-2. Deploy the backend that signs chat-tool and realtime calls; confirm the serving
-   revision.
-3. On each plugin service set `OMI_PLUGIN_APP_ID` and `OMI_PLUGIN_SIGNING_KEY`
-   (and `OMI_PLUGIN_AUTH_MODE=transition` only if the plugin can deploy before
-   step 2 is serving), then deploy the plugin.
-4. Remove `transition` once no `omi_plugin_unsigned_request` lines appear.
+   on every service that runs chat tools, realtime/conversation fanout, app setup
+   checks or the OAuth token endpoint. Old plugins ignore the extra header and
+   `omi_token`.
+2. Deploy the backend that signs chat-tool and realtime calls and sends setup and
+   status grants; confirm the serving revision.
+3. On each plugin service set `OMI_PLUGIN_APP_ID` and `OMI_PLUGIN_SIGNING_KEY`,
+   then deploy the plugin.
 
 Users reopen each app's settings from Omi once to get the new session; the
 previous Twitter disconnect secret (`TWITTER_TOOLS_SECRET`) is no longer read.

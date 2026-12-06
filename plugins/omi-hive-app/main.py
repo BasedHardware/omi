@@ -24,7 +24,14 @@ from db import (
     get_default_project,
     get_user_settings,
 )
-from omi_plugin_auth import page_account, require_session, require_tool_call, signin_required_page, start_session
+from omi_plugin_auth import (
+    page_account,
+    require_session,
+    require_status,
+    require_tool_call,
+    signin_required_page,
+    start_session,
+)
 from models import (
     ChatToolResponse,
     HiveProject,
@@ -634,8 +641,9 @@ async def connect_api_key(
 
 
 @app.get("/setup/hive", tags=["setup"])
-async def check_setup(uid: str):
+async def check_setup(request: Request, uid: str):
     """Check if the user has completed Hive setup (used by Omi)."""
+    require_status(request, uid)
     connected = is_connected(uid)
     return {"is_setup_completed": connected}
 

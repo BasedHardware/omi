@@ -8,6 +8,7 @@ drives every bound app's real FastAPI routes:
   accept a call the backend signed for the same account, path, method and body.
 * settings writes and disconnect reject a request without the signed-in session.
 * settings pages and OAuth start need a fresh ``omi_token`` or the session.
+* setup-status routes answer only a ``status`` grant or the session for the account.
 * OAuth callbacks take the account from the browser-bound state, never the query.
 
 Third-party provider libraries and each app's storage module are stubbed; FastAPI,
@@ -68,7 +69,6 @@ auth = _load_by_path("omi_plugin_auth_under_test", REFERENCE)
 def configured(monkeypatch):
     monkeypatch.setenv("OMI_PLUGIN_APP_ID", APP_ID)
     monkeypatch.setenv("OMI_PLUGIN_SIGNING_KEY", KEY)
-    monkeypatch.delenv("OMI_PLUGIN_AUTH_MODE", raising=False)
 
 
 def _signed(path: str, body, uid: str = UID, method: str = "POST", query: str = "") -> dict:
@@ -195,19 +195,13 @@ def test_unconfigured_plugin_fails_closed(monkeypatch):
     assert _post_json(MODULE_CLIENT, "/tools/act", BODY, _signed("/tools/act", BODY)).status_code == 503
 
 
-def test_transition_mode_never_relaxes_an_unconfigured_plugin(monkeypatch):
-    monkeypatch.setenv("OMI_PLUGIN_AUTH_MODE", "transition")
-    monkeypatch.delenv("OMI_PLUGIN_SIGNING_KEY")
-    assert _post_json(MODULE_CLIENT, "/tools/act", BODY).status_code == 503
-
-
-def test_transition_mode_accepts_unsigned_but_still_checks_signatures(monkeypatch):
-    monkeypatch.setenv("OMI_PLUGIN_AUTH_MODE", "transition")
-    assert _post_json(MODULE_CLIENT, "/tools/act", BODY).status_code == 200
-    bad = _signed("/tools/act", BODY, uid=OTHER)
-    assert _post_json(MODULE_CLIENT, "/tools/act", BODY, bad).status_code == 401
-    monkeypatch.setenv("OMI_PLUGIN_AUTH_MODE", "typo")
-    assert _post_json(MODULE_CLIENT, "/tools/act", BODY).status_code == 503
+def test_no_environment_setting_accepts_an_unsigned_call(monkeypatch):
+    # A former rollout setting must stay inert: unsigned or mis-bound calls fail closed.
+    for mode in ("transition", "enforce", "off"):
+        monkeypatch.setenv("OMI_PLUGIN_AUTH_MODE", mode)
+        assert _post_json(MODULE_CLIENT, "/tools/act", BODY).status_code == 401
+        assert _post_json(MODULE_CLIENT, "/tools/act", BODY, _signed("/tools/act", BODY, uid=OTHER)).status_code == 401
+    assert not hasattr(auth, "_transition_mode")
 
 
 def test_query_account_webhook_binds_the_query_uid():
@@ -277,6 +271,35 @@ def test_session_is_required_for_the_same_account():
             auth.require_session(_Req(session), UID)
 
 
+class _StatusReq(_Req):
+    def __init__(self, query=None, cookies=None):
+        super().__init__(cookies)
+        from starlette.datastructures import QueryParams
+
+        self.query_params = QueryParams(query or [])
+
+
+def test_setup_status_needs_a_status_grant_or_the_session():
+    grant = SIGNER.token(UID, "status")
+    assert auth.require_status(_StatusReq([("omi_token", grant)]), UID) == UID
+    assert auth.require_status(_StatusReq([("omi_token", grant)]), UID) == UID, "the app polls the same URL"
+    session = {auth.SESSION_COOKIE: auth.start_session(_Resp(), UID).cookies[auth.SESSION_COOKIE]}
+    assert auth.require_status(_StatusReq(cookies=session), UID) == UID
+    for request, uid in [
+        (_StatusReq(), UID),
+        (_StatusReq([("omi_token", grant)]), OTHER),
+        (_StatusReq([("omi_token", grant)]), None),
+        (_StatusReq([("omi_token", SIGNER.token(UID, "setup"))]), UID),
+        (_StatusReq([("omi_token", SIGNER.token(UID, "status", ttl=-120))]), UID),
+        (_StatusReq([("omi_token", grant), ("omi_token", grant)]), UID),
+        (_StatusReq([("omi_token", "not-a-token")]), UID),
+        (_StatusReq(cookies=session), OTHER),
+    ]:
+        with pytest.raises(auth.HTTPException) as raised:
+            auth.require_status(request, uid)
+        assert raised.value.status_code == 401
+
+
 def test_oauth_state_is_random_and_bound_to_the_starting_browser():
     first, second = _Resp(), _Resp()
     state = auth.start_oauth(first, UID)
@@ -328,6 +351,18 @@ PAGE_ROUTES = {
     "omi-dropbox-app": ["/", "/auth/dropbox"],
     "omi-notion-app": ["/", "/auth/notion"],
     "omi-whoop-app": ["/", "/auth/whoop"],
+}
+# Setup-status routes (the app's setup_completed_url).
+STATUS_ROUTES = {
+    "omi-twitter-chat-tools-app": "/setup/twitter",
+    "omi-slack-app": "/setup-completed",
+    "omi-clickup-app": "/setup-completed",
+    "omi-google-calendar-app": "/setup/google",
+    "omi-hive-app": "/setup/hive",
+    "omi-linear-app": "/setup/linear",
+    "omi-dropbox-app": "/setup/dropbox",
+    "omi-notion-app": "/setup/notion",
+    "omi-whoop-app": "/setup/whoop",
 }
 # OAuth callback paths.
 CALLBACKS = {
@@ -436,9 +471,7 @@ def _dependency_calls(route):
 def test_every_tool_route_requires_a_signed_call(bound_app):
     name, module, app_auth = bound_app
     extra = EXTRA_TOOL_ROUTES.get(name, set())
-    tool_routes = [
-        route for route in _api_routes(module) if route.path.startswith("/tools/") or route.path in extra
-    ]
+    tool_routes = [route for route in _api_routes(module) if route.path.startswith("/tools/") or route.path in extra]
     assert {route.path for route in tool_routes} >= extra, name
     if name != "omi-clickup-app":
         assert tool_routes, name
@@ -467,12 +500,62 @@ def test_backend_webhooks_require_a_signed_call(bound_app):
             assert client.post(path, content=data, headers=headers, params={"uid": OTHER}).status_code == 401
             signed = client.post(path, content=data, headers=headers, params={"uid": UID})
         else:
-            body = {"session_id": UID, "segments": []}
+            body = WEBHOOK_BODIES.get(path, {"session_id": UID, "segments": []})
             assert _post_json(client, path, body, None, {"uid": UID}).status_code == 401
             headers = _signed(path, body, query=f"uid={UID}")
             assert _post_json(client, path, body, headers, {"uid": OTHER}).status_code == 401
-            signed = _post_json(client, path, body, headers, {"uid": UID})
-        assert signed.status_code not in (401, 403, 503), (name, path, signed.status_code)
+            # A not-connected account ends the handler before any provider call.
+            with mock.patch.object(module, "get_valid_access_token", return_value=None, create=True):
+                signed = _post_json(client, path, body, headers, {"uid": UID})
+        assert signed.status_code not in (401, 403, 422, 503), (name, path, signed.status_code)
+
+
+# A minimal valid finalized conversation, as the backend sends it.
+CONVERSATION = {
+    "id": "conversation-1",
+    "created_at": "2026-12-01T10:00:00+00:00",
+    "structured": {"title": "Standup", "overview": "Short sync.", "action_items": []},
+    "transcript_segments": [{"text": "hi", "speaker": "SPEAKER_00", "is_user": True, "start": 0.0, "end": 1.0}],
+}
+WEBHOOK_BODIES = {"/conversation": CONVERSATION}
+
+
+def test_signed_conversation_webhook_is_processed():
+    module, _ = _load_app("omi-dropbox-app")
+    client = TestClient(module.app)
+    seen = []
+    with mock.patch.object(module, "get_valid_access_token", side_effect=lambda uid: seen.append(uid)):
+        headers = _signed("/conversation", CONVERSATION, query=f"uid={UID}")
+        response = _post_json(client, "/conversation", CONVERSATION, headers, {"uid": UID})
+        assert response.status_code == 200, response.text
+        assert seen == [UID]
+        tampered = {**CONVERSATION, "id": "conversation-2"}
+        assert _post_json(client, "/conversation", tampered, headers, {"uid": UID}).status_code == 401
+        moved = _signed("/audio", CONVERSATION, query=f"uid={UID}")
+        assert _post_json(client, "/conversation", CONVERSATION, moved, {"uid": UID}).status_code == 401
+    assert seen == [UID]
+
+
+def test_setup_status_discloses_nothing_without_a_status_grant(bound_app):
+    name, module, app_auth = bound_app
+    path = STATUS_ROUTES[name]
+    route = next(route for route in _api_routes(module) if route.path == path)
+    assert route.methods == {"GET"}, (name, path)
+    client = TestClient(module.app, follow_redirects=False)
+    for params in (
+        {"uid": UID},
+        {"uid": UID, "omi_token": SIGNER.token(OTHER, "status")},
+        {"uid": UID, "omi_token": SIGNER.token(UID, "setup")},
+        {"uid": UID, "omi_token": SIGNER.token(UID, "status", ttl=-120)},
+    ):
+        denied = client.get(path, params=params)
+        assert denied.status_code == 401, (name, path, params, denied.status_code)
+        assert "is_setup_completed" not in denied.text, (name, path)
+    # The backend's setup check: the status URL it builds, then its own uid appended.
+    url = SIGNER.setup_url(BASE + path, UID, "status")
+    allowed = client.get(url.removeprefix(BASE) + f"&uid={UID}")
+    assert allowed.status_code == 200, (name, path, allowed.status_code, allowed.text)
+    assert "is_setup_completed" in allowed.json(), (name, path)
 
 
 def _session_cookie(app_auth) -> dict:

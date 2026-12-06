@@ -36,6 +36,7 @@ from omi_plugin_auth import (
     finish_oauth,
     page_account,
     require_session,
+    require_status,
     require_tool_call,
     signin_required_page,
     start_oauth,
@@ -1292,8 +1293,9 @@ async def twitter_callback(
 
 
 @app.get("/setup/twitter")
-async def check_setup(uid: str = Query(...)):
+async def check_setup(request: Request, uid: str = Query(...)):
     """Check if user has completed Twitter setup."""
+    require_status(request, uid)
     tokens = get_twitter_tokens(uid)
     return {"is_setup_completed": tokens is not None}
 

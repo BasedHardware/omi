@@ -20,10 +20,11 @@ least 32 bytes), the same app ID and key the backend registers for this app in
   browser that started the flow; the callback takes the account from that cookie,
   never from ``state`` or the query.
 
+* Setup-status routes (``setup_completed_url``) answer only a ``status`` grant
+  for the account (sent by the backend and the Omi app) or that account's session.
+
 Fails closed: 503 when the plugin is not configured, 401 when a credential is
-missing or does not match. ``OMI_PLUGIN_AUTH_MODE=transition`` accepts unsigned
-backend calls during rollout and logs each one; a presented signature is always
-checked and browser routes always require the session.
+missing or does not match. There is no unsigned mode.
 """
 
 import base64
@@ -31,7 +32,6 @@ import hashlib
 import hmac
 import html
 import json
-import logging
 import os
 import secrets
 import time
@@ -48,8 +48,6 @@ SESSION_TTL_SECONDS = 24 * 60 * 60
 STATE_TTL_SECONDS = 15 * 60
 CLOCK_SKEW_SECONDS = 60
 
-logger = logging.getLogger(__name__)
-
 # Setup-grant IDs already used in this process, with their expiry. A grant starts
 # at most one session; a reload of the same page is served by that session.
 _used_grants: dict = {}
@@ -65,13 +63,6 @@ def _config() -> Tuple[str, bytes]:
     if not app_id or len(key.encode("utf-8")) < 32:
         raise HTTPException(status_code=503, detail="omi plugin auth is not configured")
     return app_id, key.encode("utf-8")
-
-
-def _transition_mode() -> bool:
-    mode = os.getenv("OMI_PLUGIN_AUTH_MODE", "").strip() or "enforce"
-    if mode not in ("enforce", "transition"):
-        raise HTTPException(status_code=503, detail="omi plugin auth is not configured")
-    return mode == "transition"
 
 
 def _b64decode(value: str) -> bytes:
@@ -145,11 +136,6 @@ async def require_delivery(request: Request, uid: Optional[str], *, raw_body: bo
     """
     _config()
     tokens = request.headers.getlist(DELIVERY_HEADER)
-    if not tokens:
-        if _transition_mode() and uid:
-            logger.warning("omi_plugin_unsigned_request path=%s", request.url.path)
-            return uid
-        raise _unauthorized()
     if len(tokens) != 1 or not uid:
         raise _unauthorized()
     claims = verify_token(tokens[0], "delivery")
@@ -261,6 +247,29 @@ def require_session(request: Request, uid: Optional[str]) -> str:
     if not uid or current is None or not _same(current, uid):
         raise _unauthorized()
     return uid
+
+
+def require_status(request: Request, uid: Optional[str]) -> str:
+    """Authorize a setup-status read for ``uid``: its ``status`` grant or its session.
+
+    The grant arrives as the ``omi_token`` query value and may be reused until it
+    expires, because the Omi app polls the same status URL.
+    """
+    _config()
+    if not uid:
+        raise _unauthorized()
+    tokens = request.query_params.getlist("omi_token")
+    if len(tokens) == 1 and tokens[0]:
+        try:
+            claims = verify_token(tokens[0], "status")
+        except HTTPException:
+            claims = None
+        if claims is not None and _same(claims["sub"], uid):
+            return uid
+    current = session_uid(request)
+    if current is not None and _same(current, uid):
+        return uid
+    raise _unauthorized()
 
 
 def start_session(response, uid: str):
