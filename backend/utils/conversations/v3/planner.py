@@ -4,13 +4,16 @@ from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     absorb_late_speech_enabled,
     home_lists_short,
+    quality_guards_enabled,
+    surgical_cohesion_enabled,
     transcript_size_cap_enabled,
     uncertain_background_min_words,
 )
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
-from utils.conversations.v3 import late_sync, metrics, policy, receipt_copy, sync_repeats, visibility
+from utils.conversations.v3 import late_sync, metrics, policy, pre_filter, receipt_copy, sync_repeats, visibility
 from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
+from utils.conversations.admission import home_hide_reason
 from utils.conversations.v3.word_floor import text_word_count
 
 import json
@@ -362,6 +365,8 @@ def _join_sitdown(lines: list, entries: list[dict[str, Any]]) -> list[dict[str, 
     starts = [entry['first_line'] - 1 for entry in entries]
     counts = {start + 1: word_count(lines[start:end]) for start, end in zip(starts, starts[1:] + [len(lines)])}
     runs: list[list[dict[str, Any]]] = []
+    # CONVERSATIONS_V3_SURGICAL_COHESION: chapters of one stretch join (inside the caller's 2 h cap) across people.
+    across_people = surgical_cohesion_enabled()
     for index, entry in enumerate(entries):
         joinable = entry['kind'] == 'conversation' or (
             entry['kind'] == 'voice_work'
@@ -370,7 +375,8 @@ def _join_sitdown(lines: list, entries: list[dict[str, Any]]) -> list[dict[str, 
             and entries[index - 1]['kind'] == 'conversation'
             and entries[index + 1]['kind'] == 'conversation'
         )
-        if joinable and runs and runs[-1][-1].get('_sitdown_joinable') and not _different_people(runs[-1][-1], entry):
+        split = runs and not across_people and _different_people(runs[-1][-1], entry)
+        if joinable and runs and runs[-1][-1].get('_sitdown_joinable') and not split:
             runs[-1].append({**entry, '_sitdown_joinable': True})
         else:
             runs.append([{**entry, '_sitdown_joinable': joinable}])
@@ -854,6 +860,9 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         )
     )
     outline_kind = window.get('outline_kind', window['kind'])
+    if quality_guards_enabled():
+        # A non-owner repeat loop is stored once on the card; owner speech and the recordings never change.
+        segments, _ = pre_filter.collapse_segments(segments)
     own_words = word_count(segments)
     words = window.get('_stretch_words', own_words)
     if (
@@ -862,6 +871,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         and window.get('_stretch_partition') is not None
         and existing.get('home_hidden') is False
         and existing.get('home_hidden_reason') in {'conversation', 'wearer_recognition_uncertain'}
+        and not surgical_cohesion_enabled()  # a shrunk card is judged on its own words
     ):
         # Finished visible speech already passed the word gate, possibly on its original stretch.
         # Passive, manual and wearer-recognition rules still apply to the current projection.
@@ -877,6 +887,19 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         uncertain_background_min_words=uncertain_background_min_words(),
         list_short=home_lists_short(),
     )
+    quality_hide = (
+        None
+        if hidden or not window['finished'] or window.get('_title_preview')
+        else home_hide_reason(
+            title=title,
+            words=own_words,
+            seconds=(end - start).total_seconds(),
+            # A retained native-Finish card with a valid visibility receipt stays on Home like a manual end.
+            manual_end=manual_end or keeps_native_visibility,
+        )
+    )
+    if quality_hide:  # written once, at build time: a Home list read never decodes a transcript to judge a row
+        hidden, reason = True, quality_hide
     row: dict[str, Any] = {
         **(existing or {}),
         'id': cid,

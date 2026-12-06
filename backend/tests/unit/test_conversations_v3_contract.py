@@ -138,6 +138,7 @@ def test_no_settlement_wake_is_dispatched_for_an_owner_off_the_allowlist(monkeyp
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://test.invalid')
     monkeypatch.setattr(triggers, 'enqueue_named_task', lambda *args, **kwargs: sent.append(args) or True)
     at = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT', 'off')  # the allowlist is under test
     for owners, landing in (('', 'on'), ('*', 'off')):
         monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', owners)
         monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', landing)
@@ -182,6 +183,7 @@ def test_the_task_route_answers_every_payload_as_main_while_the_owner_is_off_the
         return {'outcome': 'committed'}
 
     monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '')
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT', 'off')
     reconcile = AsyncMock(return_value='committed')
     monkeypatch.setattr(service, 'reconcile', reconcile)
     head = FastAPI()

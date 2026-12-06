@@ -26,6 +26,7 @@ from utils.conversations.v3 import metrics, pass_budget
 from utils.conversations.v3.outline import OUTLINE_CACHE_PREFIX
 from utils.llm.prompt_cache import EXPLICIT_CACHE_BREAKPOINT, EXPLICIT_CACHE_OPTIONS, prefix_cache_key
 from utils.summary_quality import valid_title
+from utils.conversations.admission import blocks_personal_extraction
 
 OUTLINE_DEADLINE_SECONDS = 60
 SUMMARY_REQUEST_TIMEOUT_SECONDS = 90
@@ -350,6 +351,9 @@ def short_tasks(uid, conversation):
     from models.structured_extraction import ExtractedActionItem
 
     if foreground():
+        return conversation.structured
+    if blocks_personal_extraction(conversation, 'short_tasks'):
+        # R-20261026-02 or a conclusive zero-owner card: no task call (ruling: R-20261026-02).
         return conversation.structured
     require_current_generated_compute('conv_action_items', uid=uid, provider='openai', allow_byok=False)
     # The short v3 lane's own 30 s window: name it so a refused write can say
