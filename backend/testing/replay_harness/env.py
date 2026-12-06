@@ -158,7 +158,7 @@ def replay_environment(runtime_env=None):
         from utils.other.local_storage import LocalBlob, LocalBucket, LocalStorageClient
         from utils.batch_pipeline import record_wal_erasure
         from utils.other import storage as product_storage, local_storage
-        from database import redis_db
+        from database import redis_db, sync_jobs
 
         scratch = Path(scope['root']) if scope else Path('/Volumes/Ephemeral/scratch')
         root = Path(
@@ -197,6 +197,7 @@ def replay_environment(runtime_env=None):
         # imported storage under different ambient defaults.
         stack.enter_context(patch.object(product_storage, 'private_cloud_sync_bucket', 'replay-chunks'))
         stack.enter_context(patch.object(redis_db, 'r', fake_redis))
+        stack.enter_context(patch.object(sync_jobs, 'r', fake_redis))
         environment = ReplayEnvironment(harness, local, fake_redis, VirtualClock(1_800_000_000), stack)
 
         def cleanup_replay_documents():

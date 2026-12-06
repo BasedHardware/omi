@@ -30,8 +30,6 @@ import logging
 
 from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
-from google.cloud.firestore_v1.base_document import DocumentSnapshot
-from google.cloud.firestore_v1.document import DocumentReference
 
 from database.enrichment_outbox_schema import summary_receipt_fields
 from database.outbox import Claim, EnqueueResult, Outbox, OutboxKind, Outcome, SweepCounts
@@ -45,6 +43,8 @@ from utils.observability.queue_flow import record_queue_rows
 from utils.observability.queue_flow_transaction import stage_queue_rows
 
 if TYPE_CHECKING:
+    from google.cloud.firestore_v1.document import DocumentReference
+    from google.cloud.firestore_v1.base_document import DocumentSnapshot
     from database.outbox_provider_stt import FirestoreProviderSttOutbox
 
 logger = logging.getLogger(__name__)
