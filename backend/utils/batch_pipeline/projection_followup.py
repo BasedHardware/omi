@@ -939,8 +939,8 @@ class ProjectionFollowups:
             logger.warning('event=batch_projection_closing_retry outcome=error exception_type=%s', error_type(error))
         if label in RETRY_SOURCES:
             self.owner_hints.forget(segment)
-        if label == RECENT:
-            self.recent.settle(segment, outcome)
+        # Whatever queue ran the attempt: the read may have met this row while another queue held it.
+        self.recent.settle(segment, outcome)
         # Rule batch_followup_push: a source row a duplicate waits on is ready, or an upload closed.
         followup_push.attempt_ended(
             self.projector, segment, outcome, ready=ready, owner=seen[0] if seen is not None else None

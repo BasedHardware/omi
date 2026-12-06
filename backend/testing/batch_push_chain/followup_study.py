@@ -7,6 +7,8 @@ Arms, each in a world of its own on its own Firestore emulator, with the same ol
   (``BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS``, the way ``push_pace`` reads it).
 - ``C``: the same pace, plus rule ``batch_followup_recent_read`` (the read of recent commits, on the
   serving maintenance leader) and rule ``batch_followup_push`` for the cohort accounts.
+- ``D`` (only when asked for with ``--arms``): arm A's read on every pass with arm C's two rules on, the
+  state between switching the rules on and pacing the read.
 
 Rule ``commit_wake`` is on for the cohort accounts in every arm and rule ``batch_scan_pace`` is off in
 every arm, so the first scan (the projection sweep) reads on every pass everywhere and only the follow-up
@@ -36,6 +38,13 @@ Phases, in every arm, in this order:
    accounts uploads the same audio again (a duplicate unit that must wait for its source row) and one
    more unit behind it.
 5. ``crash_leader``: the same crash with the maintenance leader as the victim.
+6. ``claim``: a process that is not the maintenance leader is killed while it is inside follow-up
+   attempts and holds their rows' claims (``crash_in_claim``). The claim outlives the process by up to
+   its lease, so every other attempt on those rows answers ``claim_busy`` until then. Four attempts are
+   stopped that way (the process's four slots): two on plain uploads and two on source rows that a
+   duplicate upload, admitted after the kill, waits on. The uploads behind them are only queued in the
+   killed process's memory, as in ``crash``; a third source row is left to close before the kill.
+7. ``claim_leader``: the same with the maintenance leader as the victim.
 
 A crash phase ends when every unit of it is closed or at ``crash_cap``; a unit still open then is
 reported as not recovered within the cap, never dropped.
@@ -63,6 +72,9 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
+
+import redis
 
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_emulator_proof_key_32_bytes_ok')  # pragma: allowlist secret
 os.environ.setdefault('OPENAI_API_KEY', 'fake-key-for-hermetic-tests')
@@ -77,7 +89,12 @@ ARMS = {
     'A': {'paced': False, 'recent': False, 'push': False},
     'B': {'paced': True, 'recent': False, 'push': False},
     'C': {'paced': True, 'recent': True, 'push': True},
+    # Today's interval with both rules on: the state between switching the rules on and pacing the read.
+    # Not in the default run; ask for it with ``--arms``.
+    'D': {'paced': False, 'recent': True, 'push': True},
 }
+# The phases that kill a process inside follow-up attempts: phase -> the victim is the maintenance leader.
+CLAIM_PHASES = {'claim': False, 'claim_leader': True}
 DAY = 86400.0
 READS = 'omi_firestore_billed_reads_by_origin_total'
 WRITES = 'omi_firestore_billed_writes_by_origin_total'
@@ -147,7 +164,8 @@ SMOKE = Shape(
     name='smoke',
     timing=COMPRESSED,
     interval=30.0,
-    values={'lease_ttl': 6.0, 'time_scale': 5.0, 'backoff_base': 6.0},
+    # ``claim_lease``: the advisory claim's 300 s by the same five as ``time_scale``.
+    values={'lease_ttl': 6.0, 'time_scale': 5.0, 'backoff_base': 6.0, 'claim_lease': 60.0},
     instances=4,
     seeders=1,
     seed_tick=2.0,
@@ -211,6 +229,33 @@ def study_plan(run: str, shape: Shape) -> dict:
             )
         )
     load(accounts(6), 'crash_leader', 2, shape.crash_spacing, gate='crash_leader')
+    for phase in CLAIM_PHASES:
+        # Source rows first, so that their follow-ups are the first to take the victim's slots, then the
+        # plain uploads. ``stall`` marks the four units (two of each kind) whose attempt the victim is
+        # stopped inside; the third source row runs as usual and closes before the kill.
+        for index, uid in enumerate(accounts(3)):
+            key = hashlib.sha256(f'{uid}:source'.encode()).hexdigest()
+            same = {'phase': f'{phase}_dup', 'fixed_capture': capture, 'source_key': key}
+            units.append(unit(uid, 'clean', 0.0, 0.0, role='canonical', gate=phase, stall=index < 2, **same))
+            units.append(unit(uid, 'clean', 0.0, 0.0, role='racer', gate=f'{phase}_dup', **same))
+            units.append(
+                unit(
+                    uid,
+                    'clean',
+                    shape.fresh_after,
+                    0.0,
+                    role='fresh',
+                    gate=f'{phase}_dup',
+                    phase=f'{phase}_dup',
+                    fixed_capture=capture + 15,
+                )
+            )
+        for slot, uid in enumerate(accounts(3)):
+            start = shape.crash_spacing + 0.3 * slot
+            pair = account(uid, 'clean', shape.timing, units=2, start=start, spacing=shape.crash_spacing)
+            for index, entry in enumerate(pair):
+                entry.update(phase=phase, gate=phase, stall=index == 0 and slot < 2)
+                units.append(entry)
     return {'owners': owners, 'units': units}
 
 
@@ -390,6 +435,170 @@ def crash(world: World, shape: Shape, ledger: Ledger, client, plan: dict, arm: s
     }
 
 
+def crash_in_claim(
+    world: World, shape: Shape, ledger: Ledger, client, plan: dict, arm: str, phase: str, lead: bool
+) -> dict:
+    """One kill inside follow-up attempts: the victim dies holding the claims of the ``stall`` units.
+
+    As ``crash``: wakes go to the victim alone and the other instances' passes are held until the kill,
+    so the victim writes the text and starts every follow-up. Its attempts on the ``stall`` units stop
+    at their first read, after the claim is taken (``instance._stall_in_claim``); they fill its slots,
+    so the follow-ups of the uploads behind them wait in its memory. What Redis holds for each claim is
+    read before and after the kill and then on every poll, until the token of the dead process is gone."""
+    first = [made for made in plan['units'] if made.get('gate') == phase]
+    later = [made for made in plan['units'] if made.get('gate') == f'{phase}_dup']
+    stall = [made['sid'] for made in first if made.get('stall')]
+    wait_for(lambda: leader_of(world) is not None, 6 * shape.timing.pass_period + 90, 'one maintenance leader')
+    leader = leader_of(world)
+    victim = leader if lead else next(item for item in live(world) if item is not leader)
+    log(arm, f'{phase}: victim {victim.name} pid {victim.pid} (leader is {leader.name})')
+    victim.fault('stall_in_claim', True, json.dumps(stall))
+    world.route_wakes('first', [victim.port])
+    others = [item for item in live(world) if item is not victim]
+    for item in others:
+        item.fault('pause_passes', True)
+    rows.own_artifacts(client, [made for made in first + later if made.get('source_key')])
+    before = ledger.total()
+    began, awake = time.time(), Awake()
+    world.go(phase)
+    sids = [made['sid'] for made in first]
+
+    def written() -> bool:
+        found = rows.unit_rows(client, sids)
+        return all(isinstance(found[sid].get('written_at'), (int, float)) for sid in sids)
+
+    def inside() -> bool:
+        return set(stall) <= set(victim.state()['stalled_in_claim'])
+
+    for condition, what in (
+        (written, 'text of every unit written'),
+        (inside, 'the victim inside every chosen attempt'),
+    ):
+        try:
+            wait_for(condition, shape.written_cap, f'{phase}: {what}', every=shape.poll / 2)
+        except TimeoutError:
+            log(arm, f'{phase}: not reached before the kill: {what}')
+    time.sleep(shape.hold_before_kill)
+    held = victim.state()
+    victim_attempts = victim.attempts()
+    ledger.note(victim)
+    at_kill = rows.unit_rows(client, sids)
+    claimed = held['stalled_in_claim']  # unit -> key, token, since: the attempts the victim is inside
+    store = redis.Redis(
+        host='127.0.0.1', port=world.stack.redis_port, db=world.redis_db, socket_timeout=2.0, decode_responses=True
+    )
+
+    def in_redis() -> dict[str, dict]:
+        return {
+            sid: {'value': store.get(entry['key']), 'seconds_left': store.pttl(entry['key']) / 1000.0}
+            for sid, entry in claimed.items()
+        }
+
+    try:
+        claims_before = in_redis()
+        world.kill_instance(victim)
+        killed = time.time()
+        dead = not world.stack.alive(victim.pid)
+        claims_after = in_redis()
+        for item in others:
+            item.fault('pause_passes', False)
+        kinds = {}
+        for sid in sids:
+            row = at_kill[sid]
+            kinds[sid] = (
+                'claim_held'
+                if sid in claimed
+                else (
+                    'closed_before_kill'
+                    if row.get('closed_at')
+                    else 'lost_in_memory' if row.get('written_at') else 'unwritten'
+                )
+            )
+        lost = [sid for sid in sids if at_kill[sid].get('written_at') and not at_kill[sid].get('closed_at')]
+        for sid, entry in claimed.items():
+            log(
+                arm,
+                f'{phase}: claim {entry["key"]} token {entry["token"]} taken by pid {held["pid"]} '
+                f'{killed - entry["since"]:.1f} s before the kill; in Redis after the kill: '
+                f'{claims_after[sid]["value"]}, {claims_after[sid]["seconds_left"]:.0f} s left; '
+                f'pid {victim.pid} alive: {not dead}',
+            )
+        log(
+            arm,
+            f'{phase}: killed {victim.name} inside {len(claimed)} attempts; {len(lost)} of {len(sids)} uploads '
+            f'written and not closed',
+        )
+        ledger.members.append(world.start_instance(faults=dict(shape.values)))
+        world.wait_instances()
+        world.route_wakes('random', [item.port for item in live(world)])
+        if later:
+            time.sleep(shape.settle)
+            world.go(f'{phase}_dup')
+        every = sids + [made['sid'] for made in later]
+        gone: dict[str, float] = {}
+        while True:
+            found = rows.unit_rows(client, every)
+            now = time.time()
+            for sid, entry in claimed.items():
+                if sid not in gone and store.get(entry['key']) != entry['token']:
+                    gone[sid] = now - killed
+            if all(isinstance(found[sid].get('closed_at'), (int, float)) for sid in every):
+                break
+            if now >= killed + shape.crash_cap:
+                break
+            time.sleep(shape.poll)
+        ended = time.time()
+        time.sleep(shape.timing.pass_period)  # the pass that follows the last close, for the counters
+        claims_end = in_redis()
+    finally:
+        store.close()
+    change = delta(before, ledger.total())
+    wanted = set(every)
+    attempts = [dict(entry, instance=victim.name) for entry in victim_attempts['ended'] if entry['sid'] in wanted]
+    for item in live(world):
+        attempts += [dict(entry, instance=item.name) for entry in item.attempts()['ended'] if entry['sid'] in wanted]
+    attempts.sort(key=lambda entry: entry['ended'])
+    open_ = [sid for sid in every if not found[sid].get('closed_at')]
+    now_leads = leader_of(world)
+    log(arm, f'{phase}: {len(every) - len(open_)} of {len(every)} closed {ended - killed:.0f} s after the kill')
+    return {
+        'victim': victim.name,
+        'victim_pid': victim.pid,
+        'victim_led': victim is leader,
+        'victim_dead_after_kill': dead,
+        'leader_at_start': leader.name,
+        'leader_at_end': None if now_leads is None else now_leads.name,
+        'victim_state': {
+            name: held.get(name) for name in ('pid', 'followups_running', 'followups_queued', 'claims_held')
+        },
+        'running_at_kill': {sid: entry for sid, entry in victim_attempts['running'].items() if sid in wanted},
+        'claims': {
+            sid: {
+                **entry,
+                'redis_before_kill': claims_before[sid],
+                'redis_after_kill': claims_after[sid],
+                'redis_at_end': claims_end[sid],
+                'held_by_victim_after_kill': entry['token'] is not None
+                and claims_after[sid]['value'] == entry['token'],
+                'gone_seconds_after_kill': gone.get(sid),
+            }
+            for sid, entry in claimed.items()
+        },
+        'kinds': kinds,
+        'rows_at_kill': at_kill,
+        'rows_at_end': found,
+        'attempts': attempts,
+        'began': began,
+        'killed': killed,
+        'ended': ended,
+        'lost': lost,
+        'not_closed_within_cap': open_,
+        'cap_seconds': shape.crash_cap,
+        'asleep_seconds': awake.asleep(),
+        'counters': digest(change),
+    }
+
+
 def run_arm(arm: str, shape: Shape, root: Path, seed_only: bool = False) -> dict:
     spec = ARMS[arm]
     timing = shape.timing
@@ -515,6 +724,18 @@ def run_arm(arm: str, shape: Shape, root: Path, seed_only: bool = False) -> dict
             keep()
             phases['crash_leader'] = crash(world, shape, ledger, client, plan, arm, 'crash_leader', lead=True)
             keep()
+            for name, lead in CLAIM_PHASES.items():
+                try:
+                    phases[name] = crash_in_claim(world, shape, ledger, client, plan, arm, name, lead)
+                except Exception as error:
+                    # What the arm measured before this phase is still collected and reported.
+                    log(arm, f'{name}: failed: {type(error).__name__}: {error}')
+                    phases[name] = {'error': f'{type(error).__name__}: {error}', 'trace': traceback.format_exc()}
+                    for item in live(world):
+                        item.fault('pause_passes', False)
+                        item.fault('stall_in_claim', False)
+                    world.route_wakes('random', [item.port for item in live(world)])
+                keep()
             totals = digest(ledger.total())
             states = [{'name': item.name, **item.state()} for item in live(world)]
             stock_end = dict(rows.stock(client))
@@ -774,6 +995,136 @@ def report(out: Path) -> str:
                 ] = f'{pushes.get("owner_walk/requested", 0) + pushes.get("owner_walk/delayed", 0):.0f}'
             entries += list(more.items())
         table(f'{phase}', entries)
+    for phase in CLAIM_PHASES:
+        ran = {name: arm['phases'][phase] for name, arm in arms.items() if phase in arm['phases']}
+        if not ran:
+            continue
+        failed = {name: entry['error'] for name, entry in ran.items() if 'error' in entry}
+        if failed:
+            table(f'{phase}: the phase failed', [('error', failed)])
+            ran = {name: entry for name, entry in ran.items() if name not in failed}
+        if not ran:
+            continue
+        labels = (
+            'victim',
+            'attempts the victim was killed inside',
+            'their claims still in Redis under the dead process after the kill',
+            'claim life left at the kill',
+            'the dead process\'s claim gone, after the kill',
+            'kill to closed, uploads whose claim the victim held',
+            'of them: plain uploads',
+            'of them: source rows a duplicate waits on',
+            'closed by an attempt from (source and process)',
+            'attempts that met the dead claim, by source',
+            'text written, relative to the kill (negative: before it)',
+            'units of those uploads whose text is stored exactly once',
+            'kill to closed, uploads only queued in the victim\'s memory',
+            'those closed by an attempt from',
+            'duplicate of a claim-held source: kill to text written as a copy',
+            'unit behind that duplicate: kill to first text',
+            'duplicate of the source closed before the kill: commit to written',
+            'duplicate units stored as a copy of their source',
+            'duplicate text copies (must be 0)',
+            'source follow-ups requested',
+            'owner walks requested or delayed',
+            'not closed within the cap',
+            'phase length',
+        )
+        cells: dict[str, dict] = {label: {} for label in labels}
+        for name, entry in ran.items():
+            arm = arms[name]
+            units = {made['sid']: made for made in arm['units']}
+            killed, kinds, claims = entry['killed'], entry['kinds'], entry['claims']
+            leader = entry['leader_at_end']
+            of_kind = lambda kind: [units[sid] for sid, found in kinds.items() if found == kind and sid in units]
+            held, queued = of_kind('claim_held'), of_kind('lost_in_memory')
+
+            def closers(picked: list[dict]) -> str:
+                found: dict[str, int] = {}
+                for made in picked:
+                    done = [
+                        one for one in entry['attempts'] if one['sid'] == made['sid'] and one['outcome'] == 'completed'
+                    ]
+                    label = 'none'
+                    if done:
+                        role = 'leader' if done[0]['instance'] == leader else 'follower'
+                        label = f'{done[0]["source"]} on the {role}'
+                    found[label] = found.get(label, 0) + 1
+                return ', '.join(f'{label} x{count}' for label, count in sorted(found.items())) or 'none'
+
+            busy: dict[str, int] = {}
+            for one in entry['attempts']:
+                if one['sid'] in claims and one['outcome'] == 'claim_busy':
+                    busy[one['source']] = busy.get(one['source'], 0) + 1
+            pushes = entry['counters']['pushes']
+            owners_held = {made['owner'] for made in held if made.get('role') == 'canonical'}
+            owners_done = {made['owner'] for made in of_kind('closed_before_kill') if made.get('role') == 'canonical'}
+            dups = units_of(arm, f'{phase}_dup')
+            racers = [made for made in dups if made.get('role') == 'racer']
+            pick = lambda role, owners: [made for made in dups if made.get('role') == role and made['owner'] in owners]
+            verified = sum(1 for claim in claims.values() if claim['held_by_victim_after_kill'])
+            left = [claim['redis_after_kill']['seconds_left'] for claim in claims.values()]
+            cells['victim'][name] = (
+                f'{entry["victim"]}' + (' (leader)' if entry['victim_led'] else '')
+                + (', dead' if entry['victim_dead_after_kill'] else ', NOT DEAD')
+            )  # fmt: skip
+            cells['attempts the victim was killed inside'][name] = len(claims)
+            cells['their claims still in Redis under the dead process after the kill'][
+                name
+            ] = f'{verified} of {len(claims)}'
+            cells['claim life left at the kill'][name] = spread(left)
+            cells['the dead process\'s claim gone, after the kill'][name] = spread(
+                [claim['gone_seconds_after_kill'] for claim in claims.values() if claim['gone_seconds_after_kill']]
+            )
+            cells['kill to closed, uploads whose claim the victim held'][name] = spread(
+                spans(held, '', 'closed_at', base=killed)
+            )
+            cells['of them: plain uploads'][name] = spread(
+                spans([made for made in held if made.get('role') != 'canonical'], '', 'closed_at', base=killed)
+            )
+            cells['of them: source rows a duplicate waits on'][name] = spread(
+                spans([made for made in held if made.get('role') == 'canonical'], '', 'closed_at', base=killed)
+            )
+            cells['closed by an attempt from (source and process)'][name] = closers(held)
+            cells['attempts that met the dead claim, by source'][name] = (
+                ', '.join(f'{source} x{count}' for source, count in sorted(busy.items())) or 'none'
+            )
+            cells['text written, relative to the kill (negative: before it)'][name] = spread(
+                spans(held, '', 'written_at', base=killed)
+            )
+            once = sum(1 for made in held if made.get('copies') == 1)
+            cells['units of those uploads whose text is stored exactly once'][name] = f'{once} of {len(held)}'
+            cells['kill to closed, uploads only queued in the victim\'s memory'][name] = spread(
+                spans(queued, '', 'closed_at', base=killed)
+            )
+            cells['those closed by an attempt from'][name] = closers(queued)
+            cells['duplicate of a claim-held source: kill to text written as a copy'][name] = spread(
+                spans(pick('racer', owners_held), '', 'written_at', base=killed)
+            )
+            cells['unit behind that duplicate: kill to first text'][name] = spread(
+                spans(pick('fresh', owners_held), '', 'written_at', base=killed)
+            )
+            cells['duplicate of the source closed before the kill: commit to written'][name] = spread(
+                spans(pick('racer', owners_done), 'committed_at', 'written_at')
+            )
+            copied = sum(1 for made in racers if made.get('disposition') == 'source_alias')
+            cells['duplicate units stored as a copy of their source'][name] = f'{copied} of {len(racers)}'
+            cells['duplicate text copies (must be 0)'][name] = sum(made.get('copies', 0) for made in racers)
+            cells['source follow-ups requested'][name] = f'{pushes.get("source_followup/requested", 0):.0f}'
+            cells['owner walks requested or delayed'][
+                name
+            ] = f'{pushes.get("owner_walk/requested", 0) + pushes.get("owner_walk/delayed", 0):.0f}'
+            cells['not closed within the cap'][
+                name
+            ] = f'{len(entry["not_closed_within_cap"])} (cap {entry["cap_seconds"]:.0f} s)'
+            cells['phase length'][name] = f'{entry["ended"] - entry["killed"]:.0f} s after the kill'
+        entries = list(cells.items())
+        if all(name in ran for name in arms):
+            entries += [
+                ('reads a minute, all origins', per_minute(phase, 'reads')),
+                ('writes a minute, all origins', per_minute(phase, 'writes')),
+            ] + asleep(phase)
+        table(f'{phase}: killed inside follow-up attempts, holding their claims', entries)
     outcomes = sorted(
         {key for arm in arms.values() for key in arm['totals_since_measuring_began']['followup_outcomes_by_source']}
     )
@@ -818,7 +1169,14 @@ def report(out: Path) -> str:
         )
         for name, arm in arms.items()
     }
-    table('integrity', [('closed units whose text is not stored exactly once', wrong)])
+    unclosed = {name: sum(1 for made in arm['units'] if not made.get('closed_at')) for name, arm in arms.items()}
+    table(
+        'integrity',
+        [
+            ('closed units whose text is not stored exactly once', wrong),
+            ('uploads not closed when the arm ended', unclosed),
+        ],
+    )
     return '\n'.join(lines) + '\n'
 
 
