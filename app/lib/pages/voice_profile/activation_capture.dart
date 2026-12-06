@@ -535,11 +535,19 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
     _opus = null;
   }
 
+  /// Whether the dictation's audio is worth a voiceprint: long enough, and either a full voice bar
+  /// (the reader's own loud speech) or enough of the server's words. Live words can fail to come
+  /// back while the Omi's audio is fine (#27519); the server checks the sample for speech itself.
+  @visibleForTesting
+  static bool worthEnrolling({required int pcmBytes, required double voicedSeconds, required int words}) =>
+      pcmBytes >= _minVoiceSeconds * _bytesPerSecond &&
+      (voicedSeconds >= voiceTargetSeconds || words >= _minVoiceWords);
+
   /// Uploads the dictation as the reader's voice profile, in the background: it never holds up the
   /// notes, and a failure only means the Home card or Settings asks for it later.
   Future<void> _enrollVoice(Uint8List pcm, String heard) async {
-    if (pcm.length < _minVoiceSeconds * _bytesPerSecond || !_learnsVoice) return;
-    if (_wordsOf(heard).length < _minVoiceWords) return;
+    if (!_learnsVoice) return;
+    if (!worthEnrolling(pcmBytes: pcm.length, voicedSeconds: _voicedSeconds, words: _wordsOf(heard).length)) return;
     File? file;
     try {
       final directory = await getTemporaryDirectory();
