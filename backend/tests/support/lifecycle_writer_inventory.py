@@ -40,6 +40,40 @@ FIELD_SITES = {
     'utils/batch_pipeline/frame_outcomes.py': [
         ('completed_ranges', 'status', 'status', ('capture_root', 'clock_epoch', 'end', 'start', 'status')),
     ],
+    # Go admission returns the released sync receipt after the workerd accepts the upload.
+    'utils/batch_pipeline/go_session_intake.py': [
+        (
+            'admit_legacy_go',
+            'status',
+            "'queued'",
+            ('job_id', 'lane', 'poll_after_ms', 'status', 'total_files', 'total_segments'),
+        ),
+        (
+            'admit_session_upload',
+            'status',
+            "'queued'",
+            ('job_id', 'lane', 'poll_after_ms', 'status', 'total_files', 'total_segments'),
+        ),
+    ],
+    # Polling overlays cancellation and artifact retry onto the Go ledger response.
+    'utils/sync/go_batch_status.py': [
+        (
+            'read_go_sync_job_status',
+            'status',
+            "'failed'",
+            (
+                'errors',
+                'failed_segments',
+                'poll_after_ms',
+                'processed_segments',
+                'reason_code',
+                'result',
+                'status',
+                'successful_segments',
+            ),
+        ),
+        ('read_go_sync_job_status', 'status', "'processing'", ('poll_after_ms', 'status')),
+    ],
     # Finish projects processing into the HTTP response. Only the v3 builder stores window status.
     'utils/conversations/v3/finish.py': [
         ('_acknowledge', 'status', 'ConversationStatus.completed', ('status',)),

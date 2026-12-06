@@ -53,6 +53,9 @@ from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
 from database.batch_privacy_attempt import with_batch_privacy_attempt
+from utils.batch_pipeline import go_session
+from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX as GO_BATCH_STATUS_PREFIX
+from utils.sync.go_batch_status import read_go_sync_job_status
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.batch_pipeline.intake import (
     accept_upload as accept_batch_upload,
@@ -1384,7 +1387,8 @@ async def sync_local_files_v2(
                 content={'code': 'sync_repair_bundle_changed', 'detail': 'Retain the original complete local upload'},
             )
 
-        ledger = await run_blocking(db_executor, legacy_dark.read_ledger_row, uid, content_id)
+        session_pin = await go_session.admission_pin(uid, byok_enabled)
+        ledger = None if session_pin else await run_blocking(db_executor, legacy_dark.read_ledger_row, uid, content_id)
         if ledger and ledger.get('status') == 'owner_cancelled':
             return owner_cancelled_response(ledger.get('job_id'), total_files=len(files), lane=lane_decision.lane.value)
 
@@ -1417,19 +1421,25 @@ async def sync_local_files_v2(
 
         candidate_policy = resolve_batch_policy(uid)
         intake_evidence = IntakeRouteEvidence()
-        batch_policy = await run_blocking(
-            db_executor,
-            ramp_admission_policy,
-            uid,
-            candidate_policy,
-            content_id=content_id,
-            conversation_id=conversation_id if isinstance(conversation_id, str) else None,
-            incoming_audio_seconds=audio_span(
-                {'audio_start_seconds': audio_start_seconds, 'audio_end_seconds': audio_end_seconds}
-            ),
-            evidence=intake_evidence,
+        batch_policy = (
+            candidate_policy
+            if session_pin is not None
+            else await run_blocking(
+                db_executor,
+                ramp_admission_policy,
+                uid,
+                candidate_policy,
+                content_id=content_id,
+                conversation_id=conversation_id if isinstance(conversation_id, str) else None,
+                incoming_audio_seconds=audio_span(
+                    {'audio_start_seconds': audio_start_seconds, 'audio_end_seconds': audio_end_seconds}
+                ),
+                evidence=intake_evidence,
+            )
         )
-        if repair_identity is not None:
+        if session_pin is not None:
+            record_response = RecordUploadRoute.BATCH
+        elif repair_identity is not None:
             # Exact repair ownership is checked by batch admission before it
             # can accept. Never let a changed repair bundle take a fresh or
             # synchronous record route, even outside today's admission cohort.
@@ -1528,7 +1538,8 @@ async def sync_local_files_v2(
                 )
             return record_response
 
-        await archive_originals()
+        if session_pin is None:
+            await archive_originals()
 
         batch_attempted = False
         if record_response is RecordUploadRoute.BATCH:
@@ -1635,6 +1646,7 @@ async def sync_local_files_v2(
                     'filenames': filenames,
                     'capture_evidence_claims': capture_claims,
                     'raw_capture_paths': archive_paths,
+                    **({'_go_session_pin': session_pin} if session_pin is not None else {}),
                 },
                 record_router=registered_record_response,
                 policy=batch_policy,
@@ -1670,6 +1682,8 @@ async def sync_local_files_v2(
                         audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
                     )
                 return batch_response
+            if session_pin is not None:
+                raise sync_finalization_retrying()
             sequencer_registration_started = False
 
         if future_capture:
@@ -2329,6 +2343,8 @@ def get_sync_job_status(
 
 def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: Optional[str]):
     try:
+        if job_id.startswith(GO_BATCH_STATUS_PREFIX):
+            return read_go_sync_job_status(job_id, uid, artifact_retry=x_omi_custody_repair_protocol == '1')
         durable = (
             get_durable_job_status(job_id, uid, artifact_retry=True)
             if x_omi_custody_repair_protocol == '1'

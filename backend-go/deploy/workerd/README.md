@@ -1,5 +1,35 @@
 # Workerd deployment
 
+## Session log privacy and staging retention
+
+The Python privacy writers send one best-effort HTTPS notice after commit.
+Set `GO_BATCH_WORKERD_URL` to the private workerd origin and
+`GO_BATCH_WORKERD_AUDIENCE` to the same audience as workerd's
+`GO_BATCH_COMPUTE_AUDIENCE`. Set `GO_BATCH_PRIVACY_SUBJECT` to the numeric
+Google service-account subject of the Python privacy writer. Keep the compute
+worker's subject separate because the privacy endpoint can queue deletions.
+`BATCH_GO_PRIVACY_PUSH_ENABLED=false` disables the notices. Workerd still
+refreshes owners with active or unpublished chunks every 10 minutes, using one
+hashed `batch_pipeline_privacy` document per owner. Keep the
+`go_owner_key` single-field index enabled. Run the workerd migration before
+turning on the session listener.
+
+Purge processing targets completion within one hour. In Managed Prometheus,
+alert when the oldest pending purge reaches 24 hours:
+
+```promql
+max(omi_session_privacy_oldest_pending_purge_age_seconds) >= 86400
+```
+
+In `GO_BATCH_SESSION_BUCKET`, set a GCS lifecycle **Delete** rule with
+**Age = 7 days** and
+`matchesPrefix = ["batch-pipeline/<GO_BATCH_SESSION_NAMESPACE>/session-staging/"]`.
+This prefix contains only session audio and results. Apply the rule to all
+object versions. Verify bucket soft delete and retention settings with the
+storage owner so they do not extend the staging deletion deadline. Check the
+effective lifecycle configuration before enabling intake. This rule is the hard
+stop for staged objects, including results written by a late external worker.
+
 ## Development
 
 The chart follows the backend GKE Helm pattern with a digest-pinned image, pod probes

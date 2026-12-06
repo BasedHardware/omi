@@ -41,6 +41,19 @@ def _contains(field_path: str) -> FirestoreIndexField:
 # These explicit requirements preserve the current deployed index set while
 # callers migrate one compound serving query at a time into QUERY_SPECS.
 INDEX_ONLY_REQUIREMENTS = (
+    # Go SessionWriter.findSessionLive uses ScanChildren, which adds document ID ASC.
+    FirestoreIndexRequirement(
+        'go_batch_session_live_overlap',
+        'conversations',
+        'COLLECTION',
+        (_asc('recording'), _desc('started_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'go_batch_session_live_overlap_for_device',
+        'conversations',
+        'COLLECTION',
+        (_asc('recording'), _asc('client_device_id'), _desc('started_at'), _asc('__name__')),
+    ),
     FirestoreIndexRequirement(
         'native_finish_transcript_coverage',
         'conversation_finalization_jobs',
