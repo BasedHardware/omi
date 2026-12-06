@@ -319,6 +319,10 @@ def _add_conversations_fakes(fakes: dict[str, ModuleType]) -> None:
     add('utils.conversations.share_email', AutoMockModule('utils.conversations.share_email'))
     add('utils.conversations.analytics', AutoMockModule('utils.conversations.analytics'))
     add('utils.speaker_identification', AutoMockModule('utils.speaker_identification'))
+    # Evict any cached real copy so the fresh router binds a teaching module that
+    # sees the database.conversations stub above (an earlier file in the same
+    # process may have imported the real one); stub_modules restores it on exit.
+    fakes['utils.speaker_assignment_teaching'] = None
     add('utils.app_integrations', AutoMockModule('utils.app_integrations'))
     add('utils.retrieval.tools.calendar_tools', AutoMockModule('utils.retrieval.tools.calendar_tools'))
     add('utils.retrieval.tools.google_utils', AutoMockModule('utils.retrieval.tools.google_utils'))
