@@ -77,7 +77,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
           await KlaviyoPushService.instance.syncIdentityAndPushToken(
             uid: owner.ownerUid,
             email: prefs.email,
-            name: prefs.givenName,
+            name: prefs.fullName,
             pushToken: klaviyoToken,
           );
         } catch (error) {

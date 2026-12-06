@@ -4,6 +4,7 @@
 // fences so dev builds, qualification runs, and signed-out sessions never write
 // tokens or leak identity across accounts.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -60,6 +61,23 @@ class _LiveKlaviyoSdkAdapter implements KlaviyoSdkAdapter {
   Future<void> resetProfile() => _sdk.resetProfile();
 }
 
+/// Normalized identity and token for one sync, kept so a failed attempt can retry.
+class _SyncRequest {
+  const _SyncRequest({
+    required this.uid,
+    this.email,
+    this.firstName,
+    this.lastName,
+    required this.pushToken,
+  });
+
+  final String uid;
+  final String? email;
+  final String? firstName;
+  final String? lastName;
+  final String pushToken;
+}
+
 /// Manages Klaviyo push notification registration for Omi mobile (iOS APNs & Android FCM).
 ///
 /// Active only on iOS/Android production builds when [Env.klaviyoPublicApiKey] is
@@ -74,7 +92,8 @@ class KlaviyoPushService {
       : _adapter = _LiveKlaviyoSdkAdapter(),
         _isMobilePlatform = _defaultIsMobilePlatform,
         _apiKeyProvider = (() => Env.klaviyoPublicApiKey),
-        _isPhysicalQualificationEnabled = (() => PhysicalQualification.enabled);
+        _isPhysicalQualificationEnabled = (() => PhysicalQualification.enabled),
+        _retryDelays = _defaultRetryDelays;
 
   @visibleForTesting
   KlaviyoPushService.forTesting({
@@ -82,10 +101,12 @@ class KlaviyoPushService {
     bool Function()? isMobilePlatform,
     String? Function()? apiKeyProvider,
     bool Function()? isPhysicalQualificationEnabled,
+    List<Duration> retryDelays = const [],
   })  : _adapter = adapter,
         _isMobilePlatform = isMobilePlatform ?? (() => true),
         _apiKeyProvider = apiKeyProvider ?? (() => 'UF3yF8'),
-        _isPhysicalQualificationEnabled = isPhysicalQualificationEnabled ?? (() => false);
+        _isPhysicalQualificationEnabled = isPhysicalQualificationEnabled ?? (() => false),
+        _retryDelays = retryDelays;
 
   final KlaviyoSdkAdapter _adapter;
   final bool Function() _isMobilePlatform;
@@ -97,6 +118,22 @@ class KlaviyoPushService {
   String? _lastProfileKey;
   String? _lastUid;
   String? _lastPushToken;
+
+  // Bumped on every session reset. Work captured under an older generation is
+  // stale: it must not write, and must not schedule retries.
+  int _generation = 0;
+  // Tail of the serialized SDK write queue, so a reset never interleaves with a
+  // profile or token write for the previous account.
+  Future<void> _writes = Future.value();
+  int _retryIndex = 0;
+  Timer? _retryTimer;
+  final List<Duration> _retryDelays;
+  static const List<Duration> _defaultRetryDelays = [
+    Duration(seconds: 5),
+    Duration(seconds: 30),
+    Duration(minutes: 2),
+    Duration(minutes: 10),
+  ];
 
   static bool _defaultIsMobilePlatform() => !kIsWeb && (Platform.isIOS || Platform.isAndroid);
 
@@ -132,7 +169,9 @@ class KlaviyoPushService {
   }
 
   /// Associates the authenticated Omi user profile with their platform-native push
-  /// token (raw APNs hex token on iOS; FCM token on Android).
+  /// token (raw APNs hex token on iOS; FCM token on Android). A failed write is
+  /// retried here on a bounded backoff, independent of Omi's FCM token dedup, and
+  /// any session reset cancels the pending work.
   Future<void> syncIdentityAndPushToken({
     required String uid,
     String? email,
@@ -143,53 +182,111 @@ class KlaviyoPushService {
     final trimmedToken = pushToken.trim();
     if (!isEnabled || trimmedUid.isEmpty || trimmedToken.isEmpty) return;
 
-    await initialize();
-    if (!_initialized) return;
-
     final trimmedEmail = email?.trim();
     final normalizedEmail = (trimmedEmail != null && trimmedEmail.isNotEmpty) ? trimmedEmail : null;
     final (firstName, lastName) = _splitName(name);
 
-    try {
-      if (_lastUid != null && _lastUid != trimmedUid) {
-        await _adapter.resetProfile();
-        _lastProfileKey = null;
-        _lastPushToken = null;
-      }
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _retryIndex = 0;
+    await _sync(_SyncRequest(
+      uid: trimmedUid,
+      email: normalizedEmail,
+      firstName: firstName,
+      lastName: lastName,
+      pushToken: trimmedToken,
+    ));
+  }
 
-      final profileKey = '$trimmedUid|${normalizedEmail ?? ''}|${firstName ?? ''}|${lastName ?? ''}';
-      if (_lastProfileKey != profileKey) {
-        await _adapter.setProfile(
-          externalId: trimmedUid,
-          email: normalizedEmail,
-          firstName: firstName,
-          lastName: lastName,
-        );
-        _lastUid = trimmedUid;
-        _lastProfileKey = profileKey;
-      }
-
-      if (_lastPushToken != trimmedToken) {
-        await _adapter.setPushToken(trimmedToken);
-        _lastPushToken = trimmedToken;
-      }
-    } catch (error) {
-      Logger.debug('Klaviyo push sync deferred: ${error.runtimeType}');
+  Future<void> _sync(_SyncRequest request) async {
+    // Captured synchronously before the first await, so a reset during
+    // initialization revokes this sync instead of letting it resume for the
+    // previous account.
+    final generation = _generation;
+    await initialize();
+    if (generation != _generation) return;
+    if (_initialized && await _writeIdentityAndToken(request, generation)) {
+      _retryIndex = 0;
+      return;
     }
+    if (generation != _generation) return;
+    _scheduleRetry(request, generation);
+  }
+
+  void _scheduleRetry(_SyncRequest request, int generation) {
+    if (_retryIndex >= _retryDelays.length) return;
+    final delay = _retryDelays[_retryIndex++];
+    _retryTimer?.cancel();
+    _retryTimer = Timer(delay, () {
+      _retryTimer = null;
+      if (generation == _generation) unawaited(_sync(request));
+    });
+  }
+
+  Future<bool> _writeIdentityAndToken(_SyncRequest request, int generation) {
+    return _serialized(() async {
+      // Revoked before this write ran: nothing is left to retry.
+      if (generation != _generation) return true;
+      try {
+        if (_lastUid != null && _lastUid != request.uid) {
+          await _adapter.resetProfile();
+          _lastProfileKey = null;
+          _lastPushToken = null;
+        }
+
+        final profileKey = '${request.uid}|${request.email ?? ''}|${request.firstName ?? ''}|${request.lastName ?? ''}';
+        if (_lastProfileKey != profileKey) {
+          await _adapter.setProfile(
+            externalId: request.uid,
+            email: request.email,
+            firstName: request.firstName,
+            lastName: request.lastName,
+          );
+          _lastUid = request.uid;
+          _lastProfileKey = profileKey;
+        }
+
+        if (_lastPushToken != request.pushToken) {
+          await _adapter.setPushToken(request.pushToken);
+          _lastPushToken = request.pushToken;
+        }
+        return true;
+      } catch (error) {
+        Logger.debug('Klaviyo push sync deferred: ${error.runtimeType}');
+        return false;
+      }
+    });
   }
 
   /// Clears local tracking and resets the native Klaviyo profile on sign-out or
-  /// account change.
-  Future<void> resetProfile() async {
-    _lastUid = null;
-    _lastProfileKey = null;
-    _lastPushToken = null;
-    if (!_initialized) return;
-    try {
-      await _adapter.resetProfile();
-    } catch (error) {
-      Logger.debug('Klaviyo profile reset deferred: ${error.runtimeType}');
-    }
+  /// account change. The generation bump revokes in-flight syncs for the old
+  /// session before the reset is queued behind any write already running.
+  Future<void> resetProfile() {
+    _generation++;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _retryIndex = 0;
+    return _serialized(() async {
+      _lastUid = null;
+      _lastProfileKey = null;
+      _lastPushToken = null;
+      // Initialization may still be pending; wait so the SDK profile is cleared
+      // rather than skipped.
+      final pending = _initializing;
+      if (pending != null) await pending;
+      if (!_initialized) return;
+      try {
+        await _adapter.resetProfile();
+      } catch (error) {
+        Logger.debug('Klaviyo profile reset deferred: ${error.runtimeType}');
+      }
+    });
+  }
+
+  Future<T> _serialized<T>(Future<T> Function() operation) {
+    final next = _writes.then((_) => operation());
+    _writes = next.then<void>((_) {}, onError: (_) {});
+    return next;
   }
 
   static (String?, String?) _splitName(String? rawName) {

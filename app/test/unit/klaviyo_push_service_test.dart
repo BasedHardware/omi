@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/env/env.dart';
@@ -8,6 +10,7 @@ class _FakeKlaviyoSdkAdapter implements KlaviyoSdkAdapter {
   final List<String> calls = <String>[];
   bool failInitialize = false;
   bool failSetPushToken = false;
+  Completer<void>? initializeGate;
 
   @override
   Future<void> setLoggingEnabled(bool enabled) async {
@@ -17,6 +20,7 @@ class _FakeKlaviyoSdkAdapter implements KlaviyoSdkAdapter {
   @override
   Future<void> initialize(String apiKey) async {
     calls.add('initialize($apiKey)');
+    if (initializeGate != null) await initializeGate!.future;
     if (failInitialize) throw StateError('init boom');
   }
 
@@ -171,6 +175,44 @@ void main() {
 
       adapter.failSetPushToken = false;
       await service.syncIdentityAndPushToken(uid: 'uid-1', pushToken: 'tok-1');
+      expect(adapter.calls.last, 'setPushToken(tok-1)');
+    });
+
+    test('a session reset during initialization revokes the in-flight sync for the old account', () async {
+      final adapter = _FakeKlaviyoSdkAdapter()..initializeGate = Completer<void>();
+      final service = KlaviyoPushService.forTesting(adapter: adapter);
+
+      final sync = service.syncIdentityAndPushToken(
+        uid: 'uid-1',
+        email: 'one@omi.me',
+        name: 'Alice',
+        pushToken: 'tok-a',
+      );
+      await Future<void>.delayed(Duration.zero);
+      final reset = service.resetProfile();
+      adapter.initializeGate!.complete();
+      await Future.wait<void>([sync, reset]);
+
+      // The old account's profile and token must never be written after reset.
+      expect(adapter.calls, [
+        'setLoggingEnabled(true)',
+        'initialize(UF3yF8)',
+        'resetProfile()',
+      ]);
+    });
+
+    test('a failed SDK write is retried without waiting for a token rotation', () async {
+      final adapter = _FakeKlaviyoSdkAdapter()..failSetPushToken = true;
+      final service = KlaviyoPushService.forTesting(
+        adapter: adapter,
+        retryDelays: const [Duration(milliseconds: 1)],
+      );
+
+      await service.syncIdentityAndPushToken(uid: 'uid-1', pushToken: 'tok-1');
+      adapter.failSetPushToken = false;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(adapter.calls.where((c) => c == 'setPushToken(tok-1)').length, 2);
       expect(adapter.calls.last, 'setPushToken(tok-1)');
     });
   });
