@@ -170,6 +170,7 @@ def run_bench(args):
                  f'--dart-define=OMI_POWER_GYM_RATE={args.rate}',
                  f'--dart-define=OMI_POWER_GYM_WARMUP_SECONDS={args.warmup_seconds}',
                  f'--dart-define=OMI_POWER_GYM_PCM={str(args.codec == "pcm").lower()}',
+                 f'--dart-define=OMI_POWER_GYM_WAL_HISTORY={args.wal_history}',
                  'tool/perf/pendant_pipeline_bench.dart'])
     timeout = max(300, args.seconds + args.warmup_seconds + 180)
     result, profile = run_flutter(argv, args.out / 'bench.log', 'OMI_POWER_BENCH', args.observe, timeout)
@@ -179,8 +180,10 @@ def run_bench(args):
     for key in ('gc_count', 'gc_ms', 'alloc_bytes', 'isolate_spawns'):
         result[key] = profile.get(key)
     summary = bench_summary(result, args.label)
+    summary['wal_history_count'] = args.wal_history
     summary['gym_protocol'] = {'observe': args.observe, 'packets_per_second': args.rate,
-                               'warmup_seconds': args.warmup_seconds}
+                               'warmup_seconds': args.warmup_seconds,
+                               'wal_history_count': args.wal_history}
     save_results(args.out, summary, profile)
     print(json.dumps(result, sort_keys=True))
 
@@ -280,6 +283,7 @@ def run_sim(args):
             'OMI_APP_PROFILE': 'local_dev',
             'OMI_POWER_GYM_SCENARIO': args.scenario, 'OMI_POWER_GYM_SECONDS': args.seconds,
             'OMI_POWER_GYM_RATE': args.rate, 'OMI_POWER_GYM_FIXTURE_PORT': fixture_port,
+            'OMI_POWER_GYM_WAL_HISTORY': args.wal_history,
             'OMI_POWER_RADIO_PROXY_URL': f'http://127.0.0.1:{proxy_port}/',
             'OMI_POWER_GYM_OBSERVE': str(args.observe).lower(),
         }
@@ -296,7 +300,9 @@ def run_sim(args):
     bundle['platform'] = f'{platform}-virtual'
     write_json(args.out / 'bundle.json', bundle)
     summary = scorer.score(bundle) | {key: bundle[key] for key in ('frames', 'process', 'pendant')}
-    summary['gym_protocol'] = {'observe': args.observe, 'packets_per_second': args.rate}
+    summary['wal_history_count'] = args.wal_history
+    summary['gym_protocol'] = {'observe': args.observe, 'packets_per_second': args.rate,
+                               'wal_history_count': args.wal_history}
     for key in ('compute_calls', 'compute_counter_source'):
         profile[key] = bundle['process'].get(key)
     save_results(args.out, summary, profile)
@@ -339,11 +345,30 @@ def load_hotspots(paths):
             yield json.loads(path.read_text())
 
 
+def normalized_gym_protocol(summary):
+    protocol = summary.get('gym_protocol')
+    top_history = summary.get('wal_history_count')
+    if protocol is None:
+        return None
+    if top_history is not None and 'wal_history_count' in protocol and protocol['wal_history_count'] != top_history:
+        raise ValueError('inconsistent wal_history_count between summary and gym_protocol')
+    normalized = dict(protocol)
+    normalized.setdefault('wal_history_count', 0 if top_history is None else top_history)
+    return normalized
+
+
 def run_compare(args):
     before, after = load_batch(args.before), load_batch(args.after)
-    protocols = {json.dumps(item.get('gym_protocol'), sort_keys=True) for item in before + after}
-    if len(protocols) > 1:
-        raise ValueError('gym comparisons require matching packet rate, warmup, and VM observation settings')
+    combined = before + after
+    protocols = {json.dumps(normalized_gym_protocol(item), sort_keys=True) for item in combined}
+    history_counts = {
+        item.get('wal_history_count', (item.get('gym_protocol') or {}).get('wal_history_count', 0))
+        for item in combined
+    }
+    if len(protocols) > 1 or len(history_counts) > 1:
+        raise ValueError(
+            'gym comparisons require matching packet rate, warmup, WAL history count, and VM observation settings'
+        )
     result = scorer.compare(before, after, args.max_regression_percent, args.max_cv_percent, args.min_runs)
     rows = hotspot_deltas(load_hotspots(args.before), load_hotspots(args.after))
     if args.out:
@@ -371,6 +396,8 @@ def parse_args(argv=None):
         parser.add_argument('--seconds', type=int, default=seconds)
         parser.add_argument('--rate', type=int, default=100)
         parser.add_argument('--observe', action=argparse.BooleanOptionalAction, default=parser is sim)
+        parser.add_argument('--wal-history', type=int, default=0,
+                            help='historical synced WAL rows to seed before warmup/measurement (default: 0)')
     bench.add_argument('--codec', choices=('opus', 'pcm'), default='opus')
     bench.add_argument('--warmup-seconds', type=int, default=10)
     sim.add_argument('--device', required=True)
@@ -390,6 +417,8 @@ def parse_args(argv=None):
     if args.command in ('bench', 'sim') and (
             not 1 <= args.rate <= 1000 or not (4 if args.command == 'sim' else 1) <= args.seconds <= 900):
         command.error('rate must be 1–1000 and seconds must be 1–900 (4–900 for sim)')
+    if args.command in ('bench', 'sim') and not 0 <= args.wal_history <= 80000:
+        command.error('--wal-history must be 0–80000')
     if args.command == 'bench' and not 0 <= args.warmup_seconds <= 60:
         command.error('--warmup-seconds must be 0–60')
     if args.command == 'sim' and args.startup_timeout < 60:
