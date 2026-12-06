@@ -74,6 +74,10 @@ slower than in baseline.
   targeted wake) is found by the main cursor or the finish page. The time until one of them reaches a
   given row grows in proportion to the pace divided by the pass period (about fifteen times at 300 s
   against a 20 s pass). Rows of that kind already wait for the stock to be covered today.
+- A fresh row lands on that same path when the newest-commits read did not offer it: that read takes a
+  random half page inside its window on every pass, so a pass can start after the row's commit, and if
+  every pass inside its window does, the row waits out the window and is then found by the paced stock
+  read. The wait is therefore up to one window plus the time the stock read takes to reach the row.
 - When a serving process dies, the uploads whose follow-ups were in its memory close at another process's
   next paced read: up to one pace later. Their text is already in the conversation.
 

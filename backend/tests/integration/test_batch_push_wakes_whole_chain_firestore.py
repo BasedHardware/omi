@@ -376,9 +376,12 @@ def test_accounts_outside_the_cohort_are_served_as_in_baseline(runs, arm):
 
     Tolerance (``TOLERANCE``): over all such accounts, the median wait from commit to text and from text
     to a closed upload may exceed baseline's by one serving pass plus three seconds. Bound: none of their
-    rows waits longer for its text than one stock interval plus two passes, or longer for its upload to
-    close than one follow-up interval plus two passes. Their order wait is not a scan's doing; it must
-    still be the whole head wait behind a unit that cannot arrive, as in baseline."""
+    rows waits longer for its text than the stock path allows, or longer for its upload to close than one
+    follow-up interval plus two passes. Where the scans are paced (``new``), the text bound includes one
+    newest-commits window as well: that read samples a random half page inside the window on every pass,
+    so a row it did not offer before its window passed is carried by the paced stock scan instead (see
+    ``ProjectionDiscovery.recent_page``). Their order wait is not a scan's doing; it must still be the
+    whole head wait behind a unit that cannot arrive, as in baseline."""
     arms = {name: world for name, world in got(runs, 'arms').items() if name in ('baseline', arm)}
     off = {name: report.cell(world['rows']['units'], None, False) for name, world in arms.items()}
     problems = []
@@ -391,8 +394,20 @@ def test_accounts_outside_the_cohort_are_served_as_in_baseline(runs, arm):
             problems.append(f'{label}: median {after:.2f} s in the {arm} arm, {before:.2f} s in baseline')
     written = report.largest(off[arm], 'committed_at', 'written_at')
     closed = report.largest(off[arm], 'written_at', 'closed_at')
-    if written > TIMING.stock_interval + 2 * PASS + 2:
-        problems.append(f'a row waited {written:.1f} s for its text, past the stock interval')
+    # A row of an account without a wake is written by the newest-commits read or, when that read did not
+    # offer it, by a stock read. The newest-commits read samples a random point inside its window on every
+    # pass, so a pass of a loaded runner can land after a row's commit for that row's whole window; the row
+    # then waits for the stock scan. Paced (``new``) that is the window it waited out, then up to two stock
+    # reads: the scan's cursor may already be past the row and its page can end before the next read starts
+    # from the oldest row. Unpaced (``accounts``) the stock scan runs on every pass, so one stock interval
+    # (the same ceiling as before) still covers the row.
+    if arm == 'accounts':
+        text_bound, found_by = TIMING.stock_interval + 2 * PASS + 2, 'one stock interval'
+    else:
+        text_bound = TIMING.recent_window + 2 * TIMING.stock_interval + 2 * PASS + 2
+        found_by = 'one newest window and two stock reads'
+    if written > text_bound:
+        problems.append(f'a row waited {written:.1f} s for its text, past {text_bound:.0f} s ({found_by})')
     if closed > TIMING.followup_interval + 2 * PASS + 2:
         problems.append(f'an upload waited {closed:.1f} s to close, past the follow-up interval')
     for name, world in arms.items():
