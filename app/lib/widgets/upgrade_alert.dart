@@ -5,12 +5,30 @@ import 'package:flutter/material.dart';
 
 import 'package:upgrader/upgrader.dart';
 
+import 'package:omi/env/env.dart';
 import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 class MyUpgrader extends Upgrader {
-  MyUpgrader({super.debugLogging, super.debugDisplayOnce});
+  MyUpgrader({
+    super.debugLogging,
+    super.debugDisplayOnce,
+    super.storeController,
+    super.upgraderOS,
+    bool Function()? isTestFlight,
+  }) : _isTestFlight = isTestFlight ?? (() => Env.isTestFlight);
+
+  final bool Function() _isTestFlight;
+
+  /// A TestFlight install updates through TestFlight, so it gets no App Store prompt unless the
+  /// update is required. The store check compares marketing versions only (it can't see build
+  /// numbers), and Update would move a tester off the beta onto the store build.
+  @override
+  bool shouldDisplayUpgrade() {
+    if (_isTestFlight() && !blocked()) return false;
+    return super.shouldDisplayUpgrade();
+  }
 }
 
 class MyUpgradeAlert extends UpgradeAlert {
@@ -39,23 +57,28 @@ class MyUpgradeAlertState extends UpgradeAlertState {
     PromptQueue.instance.enqueue(
       'upgrade-alert',
       widget.upgrader.blocked() ? PromptPriority.critical : PromptPriority.normal,
-      show: (promptContext) => showUpdatePrompt(
-        promptContext,
-        key: key,
-        required: widget.upgrader.blocked(),
-        releaseNotes: releaseNotes,
-        // The sheet closes itself, so neither answer asks the upgrader to pop anything.
-        onLater: () {
-          onUserLater(promptContext, false);
-          // App-version update prompt, not the subscription paywall.
-          PlatformManager.instance.analytics.upgradeModalDismissed();
-        },
-        onUpdate: () {
-          onUserUpdated(promptContext, false);
-          // App-version update prompt, not the subscription paywall.
-          PlatformManager.instance.analytics.upgradeModalClicked();
-        },
-      ),
+      show: (promptContext) {
+        // Stamp the alert time the way upgrader's own dialog does: it is what makes Not Now
+        // snooze for durationUntilAlertAgain (3 days) instead of returning on every launch.
+        widget.upgrader.saveLastAlerted();
+        return showUpdatePrompt(
+          promptContext,
+          key: key,
+          required: widget.upgrader.blocked(),
+          releaseNotes: releaseNotes,
+          // The sheet closes itself, so neither answer asks the upgrader to pop anything.
+          onLater: () {
+            onUserLater(promptContext, false);
+            // App-version update prompt, not the subscription paywall.
+            PlatformManager.instance.analytics.upgradeModalDismissed();
+          },
+          onUpdate: () {
+            onUserUpdated(promptContext, false);
+            // App-version update prompt, not the subscription paywall.
+            PlatformManager.instance.analytics.upgradeModalClicked();
+          },
+        );
+      },
     );
   }
 }
