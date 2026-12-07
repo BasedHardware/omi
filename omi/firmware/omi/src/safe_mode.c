@@ -648,10 +648,14 @@ void safe_mode_run(void)
                 k_msleep(50);
             }
             /* A user power-off always leaves SAFE, even if System OFF
-             * retains RAM: the wake is a fresh normal trial. */
+             * retains RAM: the wake is a fresh normal trial. Preserve the
+             * retained SAFE state if button wake arming fails. */
+            struct retained_boot saved_retained = retained;
             new_trial();
             printk("Safe mode entering system off\n");
-            (void) dock_wake_enter_system_off(false);
+            if (dock_wake_enter_system_off(false) < 0) {
+                retained = saved_retained;
+            }
         }
     }
 }

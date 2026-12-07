@@ -175,12 +175,12 @@ static int enter_system_off_with_vin(bool button_still_held, bool vin_valid, boo
 
     unsigned int key = irq_lock();
 
-    /* Re-sample button under irq_lock() to close the race window. */
+    /* Re-sample button under irq_lock() to close the race window in both
+     * directions (a fresh press or a release after the caller's sample). */
     int btn_val = gpio_pin_get_dt(&usr_btn);
-    if (btn_val > 0 && !button_still_held) {
-        /* A fresh button press arrived during the final handoff. */
-        button_still_held = true;
-        vin_arm = DOCK_WAKE_ARM_NONE;
+    if (btn_val >= 0) {
+        button_still_held = (btn_val > 0);
+        vin_arm = dock_wake_next_arm(button_still_held, vin_valid, vin_high);
     }
 
     /* Disable obsolete senses before clearing owned latch bits. */
