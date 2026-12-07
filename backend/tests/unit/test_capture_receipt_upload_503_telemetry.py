@@ -14,6 +14,8 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.responses import JSONResponse, Response
 from fastapi.testclient import TestClient
 
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.record_wal_capacity import CapacityExceeded
 from utils.batch_pipeline import live_upload
 from utils.capture import shared_receipt_http
 from utils.multipart import MultipartMaxPartSizeRoute
@@ -59,7 +61,7 @@ def test_marked_final_503_emits_one_bounded_event(capsys):
             'event': telemetry.EVENT,
             'message': telemetry.EVENT,
             'route': telemetry.ROUTE,
-            'status': 503,
+            'status_code': 503,
             'reason': 'record_jobs_missing',
             'branch': 'conversation',
             'memo': 'miss',
@@ -156,9 +158,18 @@ def test_pending_response_carries_reason_branch_and_memo(capsys, caplog):
     assert _events(capsys.readouterr().out) == []
 
 
-async def test_handoff_write_failure_is_named_apart_from_a_coverage_miss(monkeypatch):
+@pytest.mark.parametrize(
+    'error,expected',
+    [
+        (RuntimeError('synthetic storage failure'), 'exact_original_write'),
+        (CapacityExceeded('owner'), 'capacity'),
+        (BatchPrivacyBlocked(), 'privacy'),
+        (ValueError('unsupported WAL header'), 'wal_invalid'),
+    ],
+)
+async def test_handoff_failure_is_named_apart_from_a_coverage_miss(monkeypatch, error, expected):
     async def unavailable(**_kwargs):
-        raise RuntimeError('synthetic storage failure')
+        raise error
 
     monkeypatch.setattr(live_upload.record_wal_handoff, 'handoff', unavailable)
     monkeypatch.setattr(live_upload.record_wal_handoff, 'handoff_enabled', lambda: True)
@@ -181,11 +192,11 @@ async def test_handoff_write_failure_is_named_apart_from_a_coverage_miss(monkeyp
     )
     assert response.status_code == 503
     assert json.loads(bytes(response.body))['code'] == 'record_capture_pending'
-    assert getattr(response, telemetry.MARKER_ATTR) == ('audio_coverage_unproven', 'exact_original_write', '-')
+    assert getattr(response, telemetry.MARKER_ATTR) == ('audio_coverage_unproven', expected, '-')
 
 
 async def test_pre_handler_limiter_marks_the_raised_exception_before_the_route(monkeypatch):
-    def unavailable():
+    def unavailable(*_args, **_kwargs):
         raise HTTPException(503, 'Coverage rate limiter unavailable')
 
     async def run_blocking(_executor, function, *args):

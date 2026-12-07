@@ -10,9 +10,9 @@ production could not say which branch answered the route's 1,141 503s.
 ``utils.multipart.MultipartMaxPartSizeRoute`` wraps the route's final response
 (returned or raised, after every dependency and the handler) and writes exactly
 one JSON stdout line: ``event=capture_receipt_upload_503`` with the exact
-``route``, ``status``, and a bounded ``reason``, ``branch`` and ``memo`` copied
-from the object that became the response. Uids, conversation and recording ids,
-headers, bodies and audio are never emitted.
+``route``, ``status_code``, and a bounded ``reason``, ``branch`` and ``memo``
+copied from the object that became the response. Uids, conversation and
+recording ids, headers, bodies and audio are never emitted.
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ def record_final_503(answer: object) -> None:
         'event': EVENT,
         'message': EVENT,
         'route': ROUTE,
-        'status': 503,
+        'status_code': 503,
         'reason': reason,
         'branch': branch,
         'memo': memo,

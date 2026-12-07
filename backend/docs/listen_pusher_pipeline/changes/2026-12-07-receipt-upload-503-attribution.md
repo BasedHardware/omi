@@ -3,21 +3,25 @@
 Log-only change; no status, body, header, custody or retry behavior changes.
 
 - `POST /v2/capture-receipts/upload` writes exactly one stdout line per final
-  503 response: `{"event":"capture_receipt_upload_503","route":"/v2/capture-receipts/upload","status":503,"reason":...,
+  503 response: `{"event":"capture_receipt_upload_503","route":"/v2/capture-receipts/upload","status_code":503,"reason":...,
   "branch":...,"memo":...}` with a closed vocabulary. The event is emitted by
   the sync router's existing multipart route class, which wraps the route's
   final answer after every dependency and the handler, so the pre-handler
   coverage limiter and a raised 503 are counted like a returned one. Other
   paths using that route class pass through untouched.
 - `_pending()` carries `reason`, `branch` (`conversation`, `coverage`,
-  `settle`, `exact_original_write`, `limiter`, `-`) and `memo` (`hit`, `miss`,
-  `off`, `-`) on the response object that becomes the final answer. A wrapper
-  that replaces the response drops the marker, and the event reports
-  `reason=unknown` instead of a stale reason.
-- The exact-original handoff write failure (the `record_wal_handoff.handoff`
-  catch, including the recovery handoff) now names `branch=exact_original_write`
-  so it is separable from a genuine `audio_coverage_unproven` coverage miss.
-  The 503 body, headers and client retention are unchanged.
+  `settle`, `capacity`, `privacy`, `wal_invalid`, `exact_original_write`,
+  `limiter`, `-`) and `memo` (`hit`, `miss`, `off`, `-`) on the response object
+  that becomes the final answer. A wrapper that replaces the response drops the
+  marker, and the event reports `reason=unknown` instead of a stale reason.
+- The exact-original handoff catch (both the main and recovery
+  `record_wal_handoff.handoff` paths) names the exit by cause rather than
+  folding every exception into a write failure: `CapacityExceeded` ->
+  `branch=capacity`, `BatchPrivacyBlocked` -> `branch=privacy`, malformed WAL
+  (`ValueError` from inspection) -> `branch=wal_invalid`, and any other
+  exception -> `branch=exact_original_write`, so the write count stays
+  separable from a genuine `audio_coverage_unproven` coverage miss. The 503
+  body, headers and client retention are unchanged.
 - The limiter exit in `shared_receipt_http.expand_upload` names
   `reason=coverage_limiter_unavailable, branch=limiter`.
 - No uid, conversation, recording, request, header, body or audio value is
