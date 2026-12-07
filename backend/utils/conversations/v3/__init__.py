@@ -31,6 +31,8 @@ class Conflict(RuntimeError):
 
     # (recordings, existing, planned rows) of a projection commit Firestore rejected for size (SCA-2918).
     size_commit: tuple[Mapping, Mapping, list] | None = None
+    # The one pending recording whose own load overflowed a closure budget while the same load without it fit.
+    head: str | None = None
 
 
 @dataclass

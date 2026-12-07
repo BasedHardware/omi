@@ -41,6 +41,7 @@ from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     boundary_seconds,
     capture_continuity_enabled,
+    head_set_aside_filters,
     live_title_enabled,
     max_window_seconds,
     settle_older_enabled,
@@ -463,6 +464,10 @@ async def _load_live_batch(
         if not attempts:
             raise Conflict('v3_derived_budget')
     overflow = None
+    # The pending recording whose own lane (one pending seed, no unlocked seed) overflowed a closure budget, and
+    # whether this pass's lane without a pending seed loaded inside it: the head answers for a park only when the
+    # same load fits without it. An open window is loaded by both lanes, so one that overflows alone clears nobody.
+    head, fits_without = None, False
     for index, options in enumerate(attempts):
         try:
             extra: dict[str, Any] = {**load, **({'unlocked_page': unlocked_page} if unlocked_page is not None else {})}
@@ -477,16 +482,19 @@ async def _load_live_batch(
                 db_executor, store.load, uid, **options, **extra, lease_token=token, sibling_reads=sibling_reads
             )
         except Conflict as error:
+            if str(error) in budget_reasons and _seed_limits(options) == (1, 0) and unlocked_page is not None:
+                head = unlocked_page.pending_ids[0] if len(unlocked_page.pending_ids) == 1 else None
             if index == len(attempts) - 1 or str(error) not in budget_reasons:
-                raise
+                raise _pinned(error, head, fits_without)
             overflow = error
             await _renew_lease(uid, 'builder', token, clock)
         else:
             if _lane_without_seed(options, unlocked_page):
+                fits_without = fits_without or not options['pending_limit']
                 # A lane with nothing of its own to load is not progress: the overflow still stands and
                 # an empty commit would clear the park. Try the other lane, or park on the overflow.
                 if index == len(attempts) - 1:
-                    raise overflow or Conflict('v3_derived_budget')
+                    raise _pinned(overflow or Conflict('v3_derived_budget'), head, fits_without)
                 continue
             size = options.get('pending_limit', 32)
             if size < 32:
@@ -495,6 +503,13 @@ async def _load_live_batch(
             # Only a pass that seeded pending rows may change the remembered pending page.
             return (*result, size or None)
     raise AssertionError('bounded pending batch sizes are empty')
+
+
+def _pinned(error, head, fits_without):
+    """``error`` naming the pending recording it is pinned on (Conflict.head), when the pass proved one."""
+    if str(error) in store.HEAD_SET_ASIDE_REASONS:
+        error.head = head if fits_without else None
+    return error
 
 
 def _smaller_seed_ceiling(error, page, ceiling=None):
@@ -567,7 +582,11 @@ def _quarantine_park(error, pending_limit, page):
     """record_blocked's quarantine argument for a blocked pass: empty unless its rejection is attributable."""
     commit = error.size_commit if isinstance(error, Conflict) else None
     found = _size_quarantine(str(error), pending_limit, page, commit, size_error_document(error.__cause__))
-    return {'quarantine': found} if found else {}
+    if found:
+        return {'quarantine': found}
+    # A closure-budget park pinned on one pending recording (_load_live_batch): record_blocked counts its run.
+    head = error.head if isinstance(error, Conflict) and head_set_aside_filters() else None
+    return {'head': head} if head else {}
 
 
 def _reached(starts, recordings, existing, planned, neighbours=None):

@@ -78,6 +78,8 @@ from config.conversations_v3 import (
     boundary_seconds,
     capture_continuity_enabled,
     commit_lease_renewal_enabled,
+    head_set_aside_enabled,
+    head_set_aside_filters,
     multipart_backfill_bound,
     multipart_transcript_write_enabled,
     settle_older_enabled,
@@ -469,9 +471,21 @@ SIZE_QUARANTINE_FIELD = 'v3_size_quarantine'
 SIZE_QUARANTINE_AT_FIELD = 'v3_size_quarantine_at'
 SIZE_QUARANTINE_HOLD = timedelta(hours=24)
 SIZE_QUARANTINE_MAX = 64
+# Closure budgets that one pending recording can trip on every pass (#27655). Such a head joins the list above
+# once it has parked the owner HEAD_SET_ASIDE_PASSES times in a row for the same reason: the fifth park is the
+# first at BLOCKED_BACKOFF_MAX (5, 10, 20 and 40 minutes come before it), after which the owner is only retried
+# hourly. Conflicts over a planned id (target_exists, target_deleted) and account_deletion are never set aside.
+HEAD_SET_ASIDE_REASONS = frozenset({'v3_derived_budget', 'v3_source_closure_budget'})
+HEAD_SET_ASIDE_PASSES = 5
+# The head of the current run of identical parks: {'id', 'reason', 'passes', 'count'}. ``count`` is the park count
+# it was last seen at, so a commit (which zeroes the count) or any other park in between restarts the run.
+BLOCKED_HEAD_FIELD = 'v3_blocked_head'
+# Why each listed id that is not a size quarantine was set aside. Those ids are skipped only while
+# CONVERSATIONS_V3_HEAD_SET_ASIDE is on.
+SET_ASIDE_REASON_FIELD = 'v3_set_aside_reason'
 
 
-def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), firestore_client=None):
+def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=None, firestore_client=None):
     """Deterministic conflicts back off per owner instead of retrying through the shared queue.
 
     Fenced by the builder token: a stale pass must not park an owner after a successor committed.
@@ -480,12 +494,17 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), firestor
     seeded into the same rejection. The early attempt is re-armed so the next seed runs on the following
     wake. Held ids no longer pending (landed, deleted or repaired) are pruned first. A list too full for the
     closure parks with the usual backoff and reports it.
+
+    ``head`` names the pending recording a closure-budget park is pinned on (service._load_live_batch). After
+    HEAD_SET_ASIDE_PASSES such parks in a row it is set aside the same way. A head whose earlier hold lapsed
+    and that fails the same way again is set aside on that attempt.
     """
     client = firestore_client or get_firestore_client()
     ref = leases.lease_ref(client, uid, 'builder')
+    heading = head is not None and reason in HEAD_SET_ASIDE_REASONS and head_set_aside_filters()
     # Pruning only runs while live seeding skips held ids (the switch and bounded pending on): otherwise
     # the park is today's exactly, with no extra read and no list change.
-    pruning = reason == 'document_too_large' and size_quarantine_filters()
+    pruning = heading or (reason == 'document_too_large' and size_quarantine_filters())
     settled = _settled_quarantine(client, uid, ref) if pruning else frozenset()
 
     @firestore.transactional
@@ -510,10 +529,24 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), firestor
         }
         stored = list(row.get(SIZE_QUARANTINE_FIELD) or [])
         stamps = dict(row.get(SIZE_QUARANTINE_AT_FIELD) or {})
+        reasons = dict(row.get(SET_ASIDE_REASON_FIELD) or {})
         live = _held_ids(row, now) if pruning else frozenset(stored)
         # Lapsed holds leave the list with settled ids: a lapsed id is being re-attempted, not held.
         held = [rid for rid in stored if rid not in settled and rid in live]
-        added = [rid for rid in dict.fromkeys(quarantine) if rid not in held]
+        due = False
+        if heading:
+            seen = row.get(BLOCKED_HEAD_FIELD) or {}
+            same = seen.get('id') == head and seen.get('reason') == reason and seen.get('count') == count - 1
+            passes = (int(seen.get('passes') or 0) if same else 0) + 1
+            # A head whose hold lapsed was seeded again and failed the same way: no second run of parks.
+            relisted = head in stored and head not in held and reasons.get(head) == reason
+            due = passes >= HEAD_SET_ASIDE_PASSES or relisted
+            update[BLOCKED_HEAD_FIELD] = (
+                None if due else {'id': head, 'reason': reason, 'passes': passes, 'count': count}
+            )
+        elif row.get(BLOCKED_HEAD_FIELD):
+            update[BLOCKED_HEAD_FIELD] = None  # Any other park ends the run.
+        added = [rid for rid in dict.fromkeys((head,) if due else quarantine) if rid not in held]
         wanted = bool(added and pruning)  # Only set aside what live seeding will actually skip.
         quarantined = wanted and len(held) + len(added) <= SIZE_QUARANTINE_MAX
         if quarantined:
@@ -524,11 +557,33 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), firestor
             # A re-quarantined lapsed id starts a fresh hold.
             update[SIZE_QUARANTINE_FIELD] = held
             update[SIZE_QUARANTINE_AT_FIELD] = {rid: now if rid in added else stamps.get(rid, now) for rid in held}
+            if reasons or due:
+                update[SET_ASIDE_REASON_FIELD] = {
+                    rid: reason if rid in added else reasons[rid]
+                    for rid in held
+                    if (due and rid in added) or (rid in reasons and rid not in added)
+                }
         tx.update(ref, update)
-        return 'quarantined' if quarantined else 'full' if wanted else True
+        return ('quarantined' if quarantined else 'full' if wanted else True), due
 
     result = run_preloaded_transaction_with_contention_retry(client, park)
-    if result == 'quarantined':
+    state, headed = result if result else (False, False)
+    if state in ('quarantined', 'full'):
+        # By reason, for both kinds: what was set aside, and parks whose list had no room.
+        outcome = 'set_aside' if state == 'quarantined' else 'full'
+        metrics.safe_metric(lambda: metrics.SET_ASIDE.labels(reason, outcome).inc())
+    if headed and state in ('quarantined', 'full'):
+        # As below for size: the head stays owed and unplaced while the rest carries on (degraded), or the
+        # list is full and the owner is back to head-of-line backoff (exhausted).
+        record_fallback(
+            component='conversations_v3',
+            from_mode='pending_retry',
+            to_mode='head_set_aside',
+            reason='budget',
+            outcome='degraded' if state == 'quarantined' else 'exhausted',
+            log=logger,
+        )
+    elif state == 'quarantined':
         # The builder stops retrying these obligations and carries on with the rest: a degraded mode,
         # and it outlives the park (a later commit clears the park, not the quarantine).
         metrics.safe_metric(lambda: metrics.RECONCILES.labels('size_quarantined').inc())
@@ -540,7 +595,7 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), firestor
             outcome='degraded',
             log=logger,
         )
-    elif result == 'full':
+    elif state == 'full':
         # Quarantine stopped engaging for this owner: it is back to head-of-line backoff until repair.
         metrics.safe_metric(lambda: metrics.RECONCILES.labels('size_quarantine_full').inc())
         record_fallback(
@@ -551,7 +606,7 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), firestor
             outcome='exhausted',
             log=logger,
         )
-    return bool(result)
+    return bool(state)
 
 
 def _settled_quarantine(client, uid, ref):
@@ -600,10 +655,12 @@ def held_quarantine(uid, *, firestore_client=None):
 def _held_ids(row, now):
     """The lease's quarantined ids whose hold has not lapsed (SIZE_QUARANTINE_HOLD since they were set aside)."""
     stamps = row.get(SIZE_QUARANTINE_AT_FIELD) or {}
+    # An id set aside as a head is held only while that switch is on; the size ones follow their own.
+    released = () if head_set_aside_enabled() else row.get(SET_ASIDE_REASON_FIELD) or ()
     return frozenset(
         rid
         for rid in row.get(SIZE_QUARANTINE_FIELD) or ()
-        if isinstance(stamps.get(rid), datetime) and now - stamps[rid] < SIZE_QUARANTINE_HOLD
+        if isinstance(stamps.get(rid), datetime) and now - stamps[rid] < SIZE_QUARANTINE_HOLD and rid not in released
     )
 
 
