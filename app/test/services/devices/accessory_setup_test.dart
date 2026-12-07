@@ -149,14 +149,14 @@ void main() {
       expect(AccessoryPick.fromNative({'error': 'free form details'}).analyticsProperties['error'], 'unknown_error');
     });
 
-    test('a sheet iOS refuses (550) keeps its stage, app states, retry and native error, bounded', () {
+    test('a sheet iOS refuses (550) keeps its stage, app state, launch, retry and native error, bounded', () {
       final pick = AccessoryPick.fromNative({
         'outcome': 'unavailable',
         'error': 'ASErrorDomain:550',
         'stage': 'show_picker',
         'invalidated': false,
         'appState': 'active',
-        'activationAppState': 'background',
+        'sessionLaunch': 'background_launch',
         'retry': 'failed',
         'nativeDomain': 'ASErrorDomain',
         'nativeCode': 550,
@@ -172,7 +172,7 @@ void main() {
         'native_domain': 'ASErrorDomain',
         'native_code': 550,
         'picker_app_state': 'active',
-        'activation_app_state': 'background',
+        'session_launch': 'background_launch',
         'picker_retry': 'failed',
       });
       final odd = AccessoryPick.fromNative({
@@ -181,6 +181,7 @@ void main() {
         'stage': 'some new stage',
         'invalidated': 'yes',
         'appState': 'foregroundish',
+        'sessionLaunch': 'woken_by_bluetooth',
         'retry': 'maybe',
         'nativeDomain': 'com.example.private',
         'nativeCode': 7.0,
@@ -193,7 +194,26 @@ void main() {
         'native_domain': 'other',
         'native_code': 7,
         'picker_app_state': 'unknown',
+        'session_launch': 'unknown',
         'picker_retry': 'unknown',
+      });
+    });
+
+    test('picked and cancelled outcomes carry how the app launched, to compare with refused picks', () {
+      final picked = AccessoryPick.fromNative({
+        'outcome': 'picked',
+        'bluetoothId': 'aa-bb',
+        'serviceUuid': '19B10000-E8F2-537E-4F6C-D104768A1214',
+        'sessionLaunch': 'user_launch',
+      });
+      expect(picked.analyticsProperties['session_launch'], 'user_launch');
+      final cancelled = AccessoryPick.fromNative(
+          {'outcome': 'cancelled', 'error': 'ASErrorDomain:700', 'sessionLaunch': 'background_launch'});
+      expect(cancelled.analyticsProperties, {
+        'outcome': 'cancelled',
+        'known': false,
+        'error': 'ASErrorDomain:700',
+        'session_launch': 'background_launch',
       });
     });
 

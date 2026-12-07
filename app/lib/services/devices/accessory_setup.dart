@@ -99,7 +99,7 @@ class AccessoryPick {
     this.nativeDomain,
     this.nativeCode,
     this.appState,
-    this.activationAppState,
+    this.sessionLaunch,
     this.retry,
   });
 
@@ -123,10 +123,12 @@ class AccessoryPick {
   final String? nativeDomain;
   final int? nativeCode;
 
-  /// iOS's `UIApplication` state when the pick asked for the sheet, and when the session activated
-  /// (`active`, `inactive`, `background`).
+  /// iOS's `UIApplication` state when the pick asked for the sheet (`active`, `inactive`, `background`).
   final String? appState;
-  final String? activationAppState;
+
+  /// How the process started: `user_launch` (active within 10 s of starting), `background_launch`
+  /// (iOS started it and it became active later, or not yet) or `unknown`.
+  final String? sessionLaunch;
 
   /// The second request after iOS refused the sheet with 550: `asked`, `shown` or `failed`.
   final String? retry;
@@ -146,6 +148,7 @@ class AccessoryPick {
   };
   static const _stages = {'pick_inactive', 'migrating', 'show_picker', 'picker_invalidated', 'setup'};
   static const _appStates = {'active', 'inactive', 'background', 'unknown'};
+  static const _launches = {'user_launch', 'background_launch', 'unknown'};
   static const _retries = {'asked', 'shown', 'failed'};
   static const _nativeDomains = {'ASErrorDomain', 'NSCocoaErrorDomain', 'NSOSStatusErrorDomain', 'CBErrorDomain'};
 
@@ -161,8 +164,7 @@ class AccessoryPick {
       if (nativeDomain != null) 'native_domain': _nativeDomains.contains(nativeDomain) ? nativeDomain! : 'other',
       if (nativeCode != null) 'native_code': nativeCode!,
       if (appState != null) 'picker_app_state': _appStates.contains(appState) ? appState! : 'unknown',
-      if (activationAppState != null)
-        'activation_app_state': _appStates.contains(activationAppState) ? activationAppState! : 'unknown',
+      if (sessionLaunch != null) 'session_launch': _launches.contains(sessionLaunch) ? sessionLaunch! : 'unknown',
       if (retry != null) 'picker_retry': _retries.contains(retry) ? retry! : 'unknown',
     };
   }
@@ -179,7 +181,7 @@ class AccessoryPick {
     final domain = result?['nativeDomain'];
     final code = result?['nativeCode'];
     final appState = result?['appState'];
-    final activationAppState = result?['activationAppState'];
+    final sessionLaunch = result?['sessionLaunch'] is String ? result!['sessionLaunch'] as String : null;
     final retry = result?['retry'] is String ? result!['retry'] as String : null;
     AccessoryPick failure(AccessoryPickOutcome outcome) => AccessoryPick(
           outcome,
@@ -189,7 +191,7 @@ class AccessoryPick {
           nativeDomain: domain is String ? domain : null,
           nativeCode: code is num ? code.toInt() : null,
           appState: appState is String ? appState : null,
-          activationAppState: activationAppState is String ? activationAppState : null,
+          sessionLaunch: sessionLaunch,
           retry: retry,
         );
     switch (outcome) {
@@ -205,6 +207,7 @@ class AccessoryPick {
         return AccessoryPick(
           AccessoryPickOutcome.picked,
           known: result?['known'] == true,
+          sessionLaunch: sessionLaunch,
           retry: retry,
           device: BtDevice(
             name: name == null || name.isEmpty ? _defaultName(type) : name,
@@ -215,7 +218,7 @@ class AccessoryPick {
           ),
         );
       case 'cancelled':
-        return AccessoryPick(AccessoryPickOutcome.cancelled, error: error, retry: retry);
+        return AccessoryPick(AccessoryPickOutcome.cancelled, error: error, sessionLaunch: sessionLaunch, retry: retry);
       case 'failed':
         return failure(AccessoryPickOutcome.failed);
       default:

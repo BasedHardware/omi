@@ -256,7 +256,10 @@ final class OmiAccessorySession: NSObject {
                 let stage = result["stage"] as? String ?? "none"
                 let appState = result["appState"] as? String ?? "none"
                 let retry = result["retry"] as? String ?? "none"
-                Self.trace("pick_result outcome=\(outcome) error=\(reason) stage=\(stage) app_state=\(appState) retry=\(retry)")
+                let launch = result["sessionLaunch"] as? String ?? "none"
+                Self.trace(
+                    "pick_result outcome=\(outcome) error=\(reason) stage=\(stage) app_state=\(appState) launch=\(launch) retry=\(retry)"
+                )
                 completion(result)
             }
             return
@@ -286,9 +289,14 @@ private final class OmiAccessorySessionCore {
     private var invalidated = false
     /// The error the invalidation carried; its domain and code are reported with a refused pick.
     private var invalidationError: NSError?
-    /// `UIApplication` state when the session was asked to activate (a background launch activates it
-    /// before anyone sees the app), reported with a refused pick.
-    private var activationAppState = "unknown"
+    /// How this process started, reported with every pick: `user_launch` when the app became active
+    /// within `launchWindow` of activation, `background_launch` when it did so later or not yet (iOS
+    /// started it without anyone opening it), `unknown` before either. `UIApplication` state at
+    /// activation cannot tell them apart: no scene is connected yet, so it reads `background` on
+    /// every launch.
+    private var sessionLaunch = "unknown"
+    private var launchObserver: NSObjectProtocol?
+    private static let launchWindow: TimeInterval = 10
     /// `UIApplication` state when the current pick asked for the sheet.
     private var pickAppState = "unknown"
     /// The current pick's second `showPicker` after iOS refused the first with 550: `asked`, then
@@ -328,12 +336,12 @@ private final class OmiAccessorySessionCore {
     }
 
     func activate() {
-        activationAppState = Self.appState()
+        watchLaunch()
         let saved = OmiAccessoryMigrationStore.savedPeripherals()
         let known = OmiAccessoryMigrationStore.known
         let candidates = saved.filter { !known.contains($0.id) }
         pendingMigration = candidates
-        OmiAccessorySession.trace("activation_requested saved=\(saved.count) migration_candidates=\(candidates.count) app_state=\(activationAppState)")
+        OmiAccessorySession.trace("activation_requested saved=\(saved.count) migration_candidates=\(candidates.count)")
         let timeout = DispatchWorkItem { [weak self] in
             guard let self, !self.active else { return }
             NSLog("[OmiAccessorySetup] activation timed out; creating the central without migration")
@@ -344,6 +352,25 @@ private final class OmiAccessorySessionCore {
         session.activate(on: DispatchQueue.main) { [weak self] event in
             self?.handle(event)
         }
+    }
+
+    /// Settles `sessionLaunch` on the first activation of the app, or after `launchWindow` without one.
+    private func watchLaunch() {
+        guard launchObserver == nil, sessionLaunch == "unknown" else { return }
+        let requested = Date()
+        let settle: (Bool) -> Void = { [weak self] becameActive in
+            guard let self, self.sessionLaunch == "unknown" else { return }
+            if let observer = self.launchObserver { NotificationCenter.default.removeObserver(observer) }
+            self.launchObserver = nil
+            let after = Date().timeIntervalSince(requested)
+            // Wall-clock time: a process suspended after a background launch can be resumed much later.
+            self.sessionLaunch = becameActive && after <= Self.launchWindow ? "user_launch" : "background_launch"
+            OmiAccessorySession.trace("session_launch kind=\(self.sessionLaunch) became_active=\(becameActive) after_s=\(Int(after))")
+        }
+        launchObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { _ in settle(true) }
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + Self.launchWindow) { settle(false) }
     }
 
     // MARK: Events
@@ -597,6 +624,7 @@ private final class OmiAccessorySessionCore {
                 var result = Self.describe(known)
                 result["outcome"] = "picked"
                 result["known"] = true
+                result["sessionLaunch"] = sessionLaunch
                 NSLog("[OmiAccessorySetup] handing back set-up accessory \(result["bluetoothId"] ?? "?") without the picker")
                 completion(result)
                 return
@@ -694,13 +722,13 @@ private final class OmiAccessorySessionCore {
     }
 
     /// Bounded context for a pick result: where it stopped, the session's invalidation, the app's state
-    /// at the pick and at activation, and the 550 retry.
+    /// at the pick, how the process launched, and the 550 retry.
     private func diagnostics(stage: String, appState: String, retry: String? = nil) -> [String: Any] {
         var result: [String: Any] = [
             "stage": stage,
             "invalidated": invalidated,
             "appState": appState,
-            "activationAppState": activationAppState,
+            "sessionLaunch": sessionLaunch,
         ]
         if let retry { result["retry"] = retry }
         return result
@@ -726,6 +754,7 @@ private final class OmiAccessorySessionCore {
             if let picked, picked.bluetoothIdentifier != nil {
                 var result = Self.describe(picked)
                 result["outcome"] = "picked"
+                result["sessionLaunch"] = sessionLaunch
                 if let retry { result["retry"] = retry }
                 completion(result)
                 return
@@ -733,7 +762,9 @@ private final class OmiAccessorySessionCore {
             let failure = error ?? setupError
             if let failure = failure as NSError? {
                 if failure.domain == ASErrorDomain, failure.code == ASError.Code.userCancelled.rawValue {
-                    var result: [String: Any] = ["outcome": "cancelled", "error": Self.errorCode(failure)]
+                    var result: [String: Any] = [
+                        "outcome": "cancelled", "error": Self.errorCode(failure), "sessionLaunch": sessionLaunch,
+                    ]
                     if let retry { result["retry"] = retry }
                     completion(result)
                 } else {
@@ -747,7 +778,9 @@ private final class OmiAccessorySessionCore {
                 }
                 return
             }
-            completion(retry.map { ["outcome": "cancelled", "retry": $0] } ?? ["outcome": "cancelled"])
+            var result: [String: Any] = ["outcome": "cancelled", "sessionLaunch": sessionLaunch]
+            if let retry { result["retry"] = retry }
+            completion(result)
         case .migrating:
             finishMigration(reason: error == nil ? "dismissed" : "error")
         case nil:
@@ -874,7 +907,7 @@ private final class OmiAccessorySessionCore {
 
 /// Channel `com.omi/accessory_setup` (Dart: `lib/services/devices/accessory_setup.dart`):
 /// - `status` → `{supported, active, centralAllowed, accessories: [{bluetoothId, name, state, serviceUuid?, companyId?}]}`
-/// - `pick {preferKnownExcluding?: [id]}` → `{outcome: picked|cancelled|failed|unavailable, bluetoothId?, name?, serviceUuid?, companyId?, known?, error?, stage?, invalidated?, appState?, activationAppState?, retry?, nativeDomain?, nativeCode?}`
+/// - `pick {preferKnownExcluding?: [id]}` → `{outcome: picked|cancelled|failed|unavailable, bluetoothId?, name?, serviceUuid?, companyId?, known?, error?, stage?, invalidated?, appState?, sessionLaunch?, retry?, nativeDomain?, nativeCode?}`
 /// - `remove {bluetoothId}` → `{removed, found, error?}`
 /// - `nearby {ids: [id], seconds}` → `{id: rssi}` for those near the phone (0 = already linked to it)
 /// - native → Dart `onEvent {event: accessoryAdded|accessoryChanged|accessoryRemoved|migrationFinished, …}`
