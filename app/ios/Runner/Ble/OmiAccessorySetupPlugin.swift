@@ -614,6 +614,9 @@ private final class OmiAccessorySessionCore {
             operation = nil
             pickedAccessory = nil
             pickerError = nil
+            // A central that pick released stays released: this pick takes it over, for its own sheet
+            // or to bring it back below.
+            pickCentral = .none
             previous(["outcome": "cancelled", "error": "stale"])
         case nil:
             break
@@ -631,7 +634,9 @@ private final class OmiAccessorySessionCore {
                 result["known"] = true
                 result["sessionLaunch"] = sessionLaunch
                 NSLog("[OmiAccessorySetup] handing back set-up accessory \(result["bluetoothId"] ?? "?") without the picker")
-                completion(result)
+                // No sheet and no `finishOperation` here: a central a stale pick released comes back
+                // before Dart connects (a no-op when none was released).
+                OmiBleManager.shared.restoreCentralAfterPicker { completion(result) }
                 return
             }
         }

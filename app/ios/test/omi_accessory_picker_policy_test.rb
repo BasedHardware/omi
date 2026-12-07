@@ -120,5 +120,52 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
     finish = plugin[/private func finishOperation\(error: Error\?\) \{.*?\n    }\n/m]
     assert_includes finish, 'OmiBleManager.shared.restoreCentralAfterPicker { report(result) }'
     refute_match(/\breport\(\[/, finish, 'every pick result must pass through the central restore')
+    # Past the stale branch a central may be released with no pick left to end: every answer `pick`
+    # gives from there on goes through the restore.
+    after_stale = pick[pick.index('previous(["outcome": "cancelled", "error": "stale"])')..]
+    refute_match(/(?<!\{ )\bcompletion\(/, after_stale.sub('operation = .picking(completion)', ''),
+                 'a pick answer after the stale branch skips the central restore')
+  end
+
+  # The session's pick paths, run: production `pick`, `showPicker` and `finishOperation` against the
+  # production release/restore of the central, with AccessorySetupKit, the clock and timers faked.
+  def test_session_pick_paths
+    plugin = File.read(PLUGIN_SOURCE)
+    manager = File.read(MANAGER_SOURCE)
+    extract = lambda do |source, signatures|
+      signatures.map do |signature|
+        start = source.index("    #{signature}")
+        raise "missing production method #{signature}" unless start
+        source[start...(source.index("\n    }", start) + "\n    }".length)]
+      end.join("\n")
+    end
+    core = plugin[plugin.index('private final class OmiAccessorySessionCore')..]
+    session = extract.call(core, [
+      'func pick(preferKnownExcluding', 'private func showPicker(_ items', 'private func finishOperation(error',
+      'private func diagnostics(stage', 'private static func errorCode(',
+    ]).gsub('private ', '').gsub('Date()', 'SessionHarness.now')
+      .gsub('CBManager.authorization', 'TestBluetooth.authorization')
+    constants = %w[supersedeWindow pickerRestricted restrictedWait].map do |name|
+      plugin[/^    private static let #{name}\b.*$/] or raise "missing production constant #{name}"
+    end.join("\n").gsub('private ', '')
+    central = extract.call(manager, [
+      'func releaseCentralForPicker(', 'func restoreCentralAfterPicker(', 'private func finishPickerRestore(',
+    ]).gsub('private ', '').gsub('CBManager.authorization', 'TestBluetooth.authorization')
+      .gsub('DispatchQueue.main.asyncAfter(deadline: .now() + 2)',
+            'TestQueue.shared.asyncAfter(deadline: TestQueue.shared.now + 2)')
+    assert_includes central, 'TestQueue.shared.asyncAfter', 'the restore cap is no longer the timer this harness fakes'
+    harness = File.read(File.join(__dir__, 'omi_accessory_picker_session_test.swift'))
+      .sub('    // Production session constants are inserted here by the Ruby runner.', constants)
+      .sub('    // Production pick paths are inserted here by the Ruby runner.', session)
+      .sub('    // Production central release and restore are inserted here by the Ruby runner.', central)
+    Dir.mktmpdir('omi-accessory-picker-session') do |directory|
+      source = File.join(directory, 'harness.swift')
+      binary = File.join(directory, 'test')
+      File.write(source, harness)
+      stdout, stderr, compile = Open3.capture3('swiftc', '-parse-as-library', POLICY_SOURCE, source, '-o', binary)
+      assert compile.success?, "session harness compile failed:\n#{stdout}\n#{stderr}"
+      stdout, stderr, run = Open3.capture3(binary)
+      assert run.success?, "session pick path assertions failed:\n#{stdout}\n#{stderr}"
+    end
   end
 end

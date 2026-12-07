@@ -999,7 +999,7 @@ checks:
     reason: "CV1 DFU stale iOS bonds surface as CB error 14; native reconnect must classify pairing_lost reliably"
   - id: ios-accessory-picker-policy
     command: ["ruby", "app/ios/test/omi_accessory_picker_policy_test.rb"]
-    triggers: ["app/ios/Runner/Ble/OmiBlePairingPolicy.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/Runner/Ble/OmiAccessorySetupPlugin.swift", "app/ios/test/omi_accessory_picker_policy_test.rb", ".github/checks-manifest.yaml"]
+    triggers: ["app/ios/Runner/Ble/OmiBlePairingPolicy.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/Runner/Ble/OmiAccessorySetupPlugin.swift", "app/ios/test/omi_accessory_picker_policy_test.rb", "app/ios/test/omi_accessory_picker_session_test.swift", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["macos"]
     reason: "Apple's pairing sheet answers ASErrorDomain 550 while a CBCentralManager is alive and the app-wide Bluetooth permission is answered; the idle central must be released before the sheet and never while a pendant is connected, connecting or saved"
