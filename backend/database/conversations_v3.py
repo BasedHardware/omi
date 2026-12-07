@@ -118,6 +118,7 @@ from utils.conversations.v3 import (
     policy,
     preview_wakes,
     request_log_trace_id,
+    sync_repeats,
 )
 from utils.observability.fallback import record_fallback
 
@@ -483,8 +484,17 @@ HEAD_SET_ASIDE_SPAN = timedelta(minutes=75)
 # Heads take at most half the shared list, so they never starve an all-or-nothing size closure, and stay under
 # TERMINAL_PENDING_SCAN_LIMIT, so the terminal scan always reads past them.
 HEAD_SET_ASIDE_MAX = 32
-# The pending recordings read to prove a head stands alone in time; more of them is not proof.
+# The pending recordings read to prove a head stands alone in time; more of them is not proof. Only those that
+# started at most HEAD_PEERS_REACH before the head are read (oldest first: a newest-first read would need its own
+# index), so an old backlog that synced late does not use the read up. One that started earlier and still runs
+# into the head is not seen here; the loader's fence (_heads_met) loads the head with it.
 HEAD_PEERS_LIMIT = 32
+HEAD_PEERS_REACH = timedelta(hours=12)
+# How far apart in time two recordings can be and still hold lines the outline matches: its duplicate rule pairs
+# lines DUPLICATE_OVERLAP_SLACK apart, and a sync copy's phrase is hidden by a live one (a deleted one too) up to
+# sync_repeats.WINDOW away. A receipt copy is matched only to a capture whose stored span overlaps its own
+# (receipt_copy.matches), which any slack covers.
+SET_ASIDE_SLACK = max(DUPLICATE_OVERLAP_SLACK, sync_repeats.WINDOW)
 # The run of parks pinned on one head: {'id', 'reason', 'passes', 'since'}.
 BLOCKED_HEAD_FIELD = 'v3_blocked_head'
 # Why each listed id that is not a size quarantine was set aside. Those ids are skipped only while
@@ -504,10 +514,12 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
     closure parks with the usual backoff and reports it.
 
     ``head`` names the pending recording a closure-budget park is pinned on (service._load_live_batch). Once its
-    run is long enough (HEAD_SET_ASIDE_PASSES) it is set aside the same way, but only while no other pending
-    recording's time meets its own (_head_alone). A head whose earlier hold lapsed and that fails the same way
-    again is set aside on that attempt. Never for an owner on the locked-closure allowlist: its budget is larger
-    while the day's allowance lasts, so an overflow after the allowance is spent is not the head's.
+    run is long enough (HEAD_SET_ASIDE_PASSES over HEAD_SET_ASIDE_SPAN) it is set aside the same way, but only
+    when no other pending recording's time meets its own (_head_check, run only on a park that could set it
+    aside). A head whose earlier hold lapsed and that fails the same way again is set aside on that attempt. A
+    run, or a lapsed hold, from before the recording last became pending proves nothing about it now: it starts
+    over. Never for an owner on the locked-closure allowlist: its budget is larger while the day's allowance
+    lasts, so an overflow after the allowance is spent is not the head's.
     """
     client = firestore_client or get_firestore_client()
     ref = leases.lease_ref(client, uid, 'builder')
@@ -516,8 +528,10 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
     # Pruning only runs while live seeding skips held ids (the switch and bounded pending on): otherwise
     # the park is today's exactly, with no extra read and no list change.
     pruning = heading or (reason == 'document_too_large' and size_quarantine_filters())
-    settled = _settled_quarantine(client, uid, ref) if pruning else frozenset()
-    alone = heading and _head_alone(client, uid, head)
+    settled, before = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {})
+    # The head's own time is read only on a park that could set it aside (the lease as just read says so).
+    due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
+    verdict, pended = _head_check(client, uid, head) if due else (None, None)
 
     @firestore.transactional
     def park(tx):
@@ -550,22 +564,23 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
         lapsed = lapsed if pruning and head_set_aside_enabled() else []
         outcome, added = None, [rid for rid in dict.fromkeys(quarantine) if rid not in held]
         if heading:
-            seen = row.get(BLOCKED_HEAD_FIELD) or {}
-            if head in held:
-                # The loader seeded a held head because a pending recording now meets its time (_heads_met):
-                # the hold is over and a new run starts.
-                held.remove(head)
-                seen = {}
-            same = seen.get('id') == head and seen.get('reason') == reason and isinstance(seen.get('since'), datetime)
-            passes = min((int(seen.get('passes') or 0) if same else 0) + 1, HEAD_SET_ASIDE_PASSES)
-            since = seen['since'] if same else now
-            ripe = (head in lapsed and reasons.get(head) == reason) or (
-                passes >= HEAD_SET_ASIDE_PASSES and now - since >= HEAD_SET_ASIDE_SPAN
-            )
+            passes, since = _head_run(row, head, reason, now)
+            relisted = head in lapsed and reasons.get(head) == reason
+            began = stamps.get(head) if relisted else since
+            if isinstance(pended, datetime) and isinstance(began, datetime) and pended > began:
+                # The recording landed and became pending again since: that evidence was about another obligation.
+                relisted, passes, since = False, 1, now
+                lapsed = [rid for rid in lapsed if rid != head]
+            ripe = relisted or (passes >= HEAD_SET_ASIDE_PASSES and now - since >= HEAD_SET_ASIDE_SPAN)
             others = [rid for rid in (*held, *lapsed) if rid != head]
             room = len(others) < SIZE_QUARANTINE_MAX and sum(rid in reasons for rid in others) < HEAD_SET_ASIDE_MAX
-            # Not alone: left parked as before. No room: the same, and reported on every park until there is.
-            outcome = (('set_aside' if room else 'full') if alone else 'overlap') if ripe else None
+            if ripe and verdict == 'alone':
+                # No room: left parked, and reported on every park until there is.
+                outcome = 'set_aside' if room else 'full'
+            elif ripe:
+                # 'overlap' or 'unproven': left parked as before. None: the lease moved since the check was
+                # decided, so the next park makes it.
+                outcome = verdict
             run = {'id': head, 'reason': reason, 'passes': passes, 'since': since}
             update[BLOCKED_HEAD_FIELD] = None if outcome == 'set_aside' else run
             added = [head]
@@ -593,8 +608,9 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
 
     result = run_preloaded_transaction_with_contention_retry(client, park)
     if isinstance(result, str):
-        # By reason, for both kinds: what was set aside, parks whose list had no room, and heads left parked
-        # because another pending recording meets their time.
+        # By reason, for both kinds, one count per park: what was set aside, parks whose list had no room, heads
+        # left parked because another pending recording meets their time (overlap), and heads whose time could
+        # not be checked (unproven: still recording, unreadable, too many pending recordings around, a failed read).
         metrics.safe_metric(lambda: metrics.SET_ASIDE.labels(reason, result).inc())
     if result in ('set_aside', 'full'):
         # The builder stops retrying these obligations and carries on with the rest: a degraded mode, and it
@@ -614,7 +630,7 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
     return bool(result)
 
 
-def _speech_span(row):
+def _speech_span(row) -> tuple[datetime, datetime] | None:
     """A readable recording's (start, end of speech), open-ended while it is still recording; None when unknown."""
     if not row or row.get('_v3_unreadable') or not isinstance(row.get('started_at'), datetime):
         return None
@@ -622,64 +638,101 @@ def _speech_span(row):
 
 
 def _spans_meet(left, right):
-    """Whether two recordings can hold the same speech: the outline's duplicate rule pairs lines no further apart."""
-    return left[0] - DUPLICATE_OVERLAP_SLACK <= right[1] and left[1] >= right[0] - DUPLICATE_OVERLAP_SLACK
+    """Whether two recordings can hold lines the outline matches to each other (SET_ASIDE_SLACK)."""
+    return left[0] - SET_ASIDE_SLACK <= right[1] and left[1] >= right[0] - SET_ASIDE_SLACK
 
 
-def _pending_started_by(coll, at, limit):
+def _pending_started_between(coll, left, right, limit):
     pending = coll.where(filter=FieldFilter('v3_pending', '==', True))
-    return pending.where(filter=FieldFilter('started_at', '<=', at)).order_by('started_at').limit(limit)
+    window = pending.where(filter=FieldFilter('started_at', '>=', left))
+    return window.where(filter=FieldFilter('started_at', '<=', right)).order_by('started_at').limit(limit)
 
 
-def _head_alone(client, uid, head):
-    """Whether no other pending recording's time meets the head's own, so nothing seeded while it is set aside can
-    hold the same speech: a copy of what the head's deleted spans mask, or of its unplaced lines, planned without
-    the head would not be recognised as one. Fails closed: False when the head is unreadable or still recording,
-    when more than HEAD_PEERS_LIMIT pending recordings started before its end, or when a read fails."""
+def _head_run(row, head, reason, now):
+    """The run of parks pinned on ``head`` for ``reason``, this park included: (passes, when the first was)."""
+    seen = row.get(BLOCKED_HEAD_FIELD) or {}
+    same = seen.get('id') == head and seen.get('reason') == reason and isinstance(seen.get('since'), datetime)
+    return min((int(seen.get('passes') or 0) if same else 0) + 1, HEAD_SET_ASIDE_PASSES), seen['since'] if same else now
+
+
+def _head_due(row, head, reason, now):
+    """Whether this park could set ``head`` aside: its run is long enough, or it was set aside before for the same
+    reason. The parks before that never read the head's time."""
+    passes, since = _head_run(row, head, reason, now)
+    again = (row.get(SET_ASIDE_REASON_FIELD) or {}).get(head) == reason
+    return again or (passes >= HEAD_SET_ASIDE_PASSES and now - since >= HEAD_SET_ASIDE_SPAN)
+
+
+def _head_check(client, uid, head):
+    """(verdict, when the head last became pending) for a head that is due to be set aside.
+
+    ``alone``: no other pending recording's time meets the head's own (_spans_meet), so nothing seeded while it is
+    set aside holds the same speech. ``overlap``: one does. A copy of what the head's deleted spans mask, or of its
+    unplaced lines, planned without the head would not be recognised as one. ``unproven``: the head is unreadable
+    or still recording, more than HEAD_PEERS_LIMIT pending recordings started in the window read, or a read
+    failed. Only ``alone`` sets a head aside."""
+    pended = None
     try:
         coll = user_conversations(client, uid)
-        span = _speech_span(recording_input(uid, coll.document(head).get()))
+        snapshot = coll.document(head).get()
+        pended = (snapshot.to_dict() or {}).get('v3_pending_since') if snapshot.exists else None
+        span = _speech_span(recording_input(uid, snapshot))
         if span is None or span[1] == FOREVER:
-            return False
-        peers = list(_pending_started_by(coll, span[1] + DUPLICATE_OVERLAP_SLACK, HEAD_PEERS_LIMIT + 2).stream())
-        if len(peers) > HEAD_PEERS_LIMIT + 1:
-            return False
+            return 'unproven', pended
+        window = _pending_started_between(
+            coll, span[0] - HEAD_PEERS_REACH, span[1] + SET_ASIDE_SLACK, HEAD_PEERS_LIMIT + 2
+        )
+        peers = list(window.stream())
         for doc in peers:
             other = None if doc.id == head else _speech_span(recording_input(uid, doc, skip_terminal=True))
-            # A terminal or unreadable peer is never placed; one that becomes readable is checked when seeded.
+            # A terminal or unreadable peer is never placed; one that becomes readable is checked when loaded.
             if other is not None and not terminal_recording(doc.to_dict() or {}) and _spans_meet(span, other):
-                return False
-        return True
+                return 'overlap', pended
+        return ('unproven' if len(peers) > HEAD_PEERS_LIMIT + 1 else 'alone'), pended
     except Exception as error:
         logger.warning('event=v3_head_set_aside_peers outcome=error exception_type=%s', type(error).__name__)
-        return False
+        return 'unproven', pended
 
 
-def _heads_met(client, uid, coll, state, held, seeds):
-    """The set-aside heads (id -> snapshot) whose time one of the pending ``seeds`` meets (_head_alone's rule, for
-    a recording that turned up after the head was set aside). The loader seeds such a head again instead of
-    skipping it, so the seed is never placed without it. One read per held head, none when no head is held."""
+def _held_head_spans(client, uid, coll, state, held, page):
+    """The time of each held set-aside head that is still pending (id -> span, None when unknown): one batched
+    read of the heads, once per pass (kept on the pass's page), and none when no head is held."""
     heads = sorted(held & (state.get(SET_ASIDE_REASON_FIELD) or {}).keys())
-    spans = [_speech_span(recording_input(uid, doc, skip_terminal=True)) for doc in seeds] if heads else []
-    spans = [span for span in spans if span is not None]
-    met = {}
-    for snapshot in client.get_all([coll.document(rid) for rid in heads]) if spans else ():
-        if not snapshot.exists or (snapshot.to_dict() or {}).get('v3_pending') is not True:
-            continue
-        span = _speech_span(recording_input(uid, snapshot))
-        if span is None or any(_spans_meet(span, other) for other in spans):
-            met[snapshot.id] = snapshot
-    return met
+    if not heads:
+        return {}
+    if page.head_spans is None:
+        page.head_spans = {
+            snapshot.id: _speech_span(recording_input(uid, snapshot))
+            for snapshot in client.get_all([coll.document(rid) for rid in heads])
+            if snapshot.exists and (snapshot.to_dict() or {}).get('v3_pending') is True
+        }
+    return page.head_spans
+
+
+def _heads_met(client, uid, coll, state, held, rows, page):
+    """The held set-aside heads whose time one of the loaded recordings ``rows`` meets (_spans_meet), or whose
+    time is unknown. The loader loads such a head with them, as it did before the head was set aside: whatever
+    the pass plans, it never plans a recording of the head's time without the head."""
+    spans = [span for span in map(_speech_span, rows) if span is not None] if held else []
+    if not spans:
+        return set()
+    return {
+        rid
+        for rid, span in _held_head_spans(client, uid, coll, state, held, page).items()
+        if rid in held and (span is None or any(_spans_meet(span, other) for other in spans))
+    }
 
 
 def _settled_quarantine(client, uid, ref):
     """Held quarantine ids that are no longer v3_pending (landed, deleted or repaired): one field read each.
 
-    Best effort: a failed read keeps every held id, so the park transaction still records its backoff.
+    Also returns the lease row it read. Best effort: a failed read keeps every held id and gives an empty row,
+    so the park transaction still records its backoff.
     """
     try:
-        held = frozenset((ref.get().to_dict() or {}).get(SIZE_QUARANTINE_FIELD) or ())
-        return held - _still_pending(client, uid, held)
+        row = ref.get().to_dict() or {}
+        held = frozenset(row.get(SIZE_QUARANTINE_FIELD) or ())
+        return held - _still_pending(client, uid, held), row
     except Exception as error:
         logger.warning('event=v3_size_quarantine_prune outcome=error exception_type=%s', type(error).__name__)
         record_fallback(
@@ -690,7 +743,7 @@ def _settled_quarantine(client, uid, ref):
             outcome='degraded',
             log=logger,
         )
-        return frozenset()
+        return frozenset(), {}
 
 
 def _still_pending(client, uid, ids):
@@ -1264,10 +1317,6 @@ def load(
         else:
             pending = list(_oldest_pending(coll, pending_limit + len(quarantined)).stream()) if pending_limit else []
         pending = [doc for doc in pending if doc.id not in quarantined][:pending_limit]
-        met = _heads_met(client, uid, coll, state, quarantined, pending) if quarantined and pending else {}
-        if met:
-            quarantined = quarantined - met.keys()
-            pending = [*met.values(), *pending][:pending_limit]
     recordings, unreadable, hold_siblings = {}, {}, None
     for doc in pending:
         row = recording_input(uid, doc, skip_terminal=skip_terminal)
@@ -1322,6 +1371,7 @@ def load(
     if unlocked_page is not None:
         unlocked_page.remaining, unlocked_page.cursor = frozenset(), None
         unlocked_page.independent, unlocked_page.neighbours = frozenset(), {}
+        unlocked_page.fenced = False
         seeded = tuple(doc.id for doc in pending if doc.id in recordings or doc.id in unreadable)
         unlocked_page.seeds, unlocked_page.pending_ids = (len(seeded), 0), seeded
         unlocked_page.quarantined = quarantined
@@ -1416,6 +1466,8 @@ def load(
                         unlocked_page.independent = unlocked_page.independent | _direct_documents(row)
 
     missing = set()
+    # Set-aside heads a loaded recording's time meets (_heads_met), and the recordings already checked for it.
+    fence, fenced = set(), set()
     # Follow linked recordings until the closure converges. Each round adds at least one recording and
     # derived rows stay bounded by the pass row_limit; a fixed hop depth failed the same owner on every retry.
     for _round in range(LIMIT + 1):
@@ -1426,6 +1478,7 @@ def load(
             for p in row.get('recording_pieces') or []
             if p['recording_id'] != row['id']
         )
+        ids.update(fence)
         unseen = ids - recordings.keys() - unreadable.keys() - missing
         # Every source read counts, missing ones included, and the bound is checked before reading.
         if len(recordings) + len(unreadable) + len(missing) + len(unseen) > SOURCE_LIMIT:
@@ -1438,6 +1491,15 @@ def load(
                 unreadable[rid] = row
             else:
                 recordings[rid] = row
+        if unlocked_page is not None and quarantined - fence:
+            # Seeds and every source the closure read, owed or not: none is planned without a set-aside head
+            # of its time. The head loads next round like any source, and its own closure follows.
+            new = [recordings[rid] for rid in recordings.keys() - fenced]
+            fenced.update(recordings)
+            met = _heads_met(client, uid, coll, state, quarantined - fence, new, unlocked_page)
+            if met:
+                fence |= met
+                unlocked_page.fenced = True
         fresh = [r for rid, r in recordings.items() if rid not in queried and r and r.get('started_at')]
         if not fresh:
             break

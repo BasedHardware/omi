@@ -36,7 +36,7 @@ def _pending_source(client, combo, trial):
 
 
 def _pending_head(client, combo, trial):
-    # The head is a point read; the pending recordings that started before its end are the query.
+    # The head is a point read; the pending recordings that started in the window around it are the query.
     head = {
         'id': 'source',
         'v3_pending': True,
@@ -207,7 +207,7 @@ def entries():
             patchers=(_decode,),
         ),
         DriverEntry(
-            'database.conversations_v3._head_alone',
+            'database.conversations_v3._head_check',
             base={'uid': SHAPE_UID, 'head': 'source'},
             setup=_pending_head,
             patchers=(_decode,),

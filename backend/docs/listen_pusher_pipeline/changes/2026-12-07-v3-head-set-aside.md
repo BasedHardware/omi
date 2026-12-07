@@ -10,30 +10,41 @@ for the narrow case that can be proven from the pass itself:
 
 - **Attribution** costs no extra load. The bounded ladder already ends with two single-seed lanes: one
   pending seed alone, and the unlocked work with no pending seed. A pass names the head only when the
-  pending-seed lane overflowed the budget and, in the same pass, the lane without it loaded nothing at
-  all: no open window and no unlocked row. The overflowing load was then the head's closure and nothing
-  else. Beside an open window the two can overflow together while each fits alone, so no head is named
-  and the owner parks as today. An owner on the locked-closure allowlist is never set aside either (the
-  park ignores the head for it): its budget is larger while the day's allowance lasts.
+  pending-seed lane overflowed the budget while it held nothing but that seed's closure (no open window,
+  no set-aside head pulled back in) and, in the same pass, the lane without it loaded nothing at all: no
+  open window and no unlocked row. Beside an open window the two can overflow together while each fits
+  alone, so no head is named and the owner parks as today. An owner on the locked-closure allowlist is
+  never set aside either (the park ignores the head for it): its budget is larger while the day's
+  allowance lasts.
 - **Run.** The lease keeps the run in `v3_blocked_head` (`id`, `reason`, `passes`, `since`). The head is
-  set aside once `HEAD_SET_ASIDE_PASSES` (5) parks were pinned on it for the same reason, the first at
-  least 75 minutes before the last. That is the backoff ladder of an owner nothing else unparks: 5, 10,
-  20 and 40 minutes, then the hourly ceiling. Commits of other work restart that ladder, so the run
-  keeps its own clock. Only another head or another reason restarts it.
-- **Alone in time.** The head is set aside only while no other pending recording's time meets its own
-  (within the two seconds the outline's duplicate rule pairs lines over). The head's deleted spans and its
-  unplaced lines only mask a copy of the same speech while the head is loaded with it. Otherwise the
-  owner stays parked and the park counts `outcome="overlap"`. A recording that turns up over a held
-  head's time later is handled by the loader: it seeds the head again instead of skipping it, the hold
-  ends, and the owner parks as before.
+  due once `HEAD_SET_ASIDE_PASSES` (5) parks were pinned on it for the same reason, the first at least
+  75 minutes before the last. That is the backoff ladder of an owner nothing else unparks: 5, 10, 20 and
+  40 minutes, then the hourly ceiling. Commits of other work restart that ladder, so the run keeps its own
+  clock. Another head or another reason starts a new run; parks that name no head leave it as it is. A
+  run from before the recording last became pending (it landed and a late file made it owed again) is
+  dropped when the head comes due.
+- **Alone in time.** Only a due park reads the head's time. The head is set aside only when no other
+  pending recording's time is within 10 seconds of its own. That is the widest window the outline matches
+  lines of two recordings over: its duplicate rule pairs lines 2 seconds apart, and a sync copy's phrase
+  is hidden by a live one (a deleted one too) up to 10 seconds away (`sync_repeats.WINDOW`). Receipt
+  copies are matched only between recordings whose stored spans overlap. The check reads the pending
+  recordings that started from 12 hours before the head to 10 seconds after its end, at most 34 rows
+  (the head and 32 others prove it; more is not proof).
+  Otherwise the owner stays parked and the park counts `outcome="overlap"` (one does meet it) or
+  `outcome="unproven"` (the head is still recording or unreadable, more recordings than the read covers,
+  or a failed read).
+- **The loader keeps the fence.** While a head is set aside, a load that reads any recording whose time
+  is within 10 seconds of the head's, as a seed or through a closure, owed or not, loads the head too, as
+  it did before the head was set aside. The overflow of such a load is not blamed on its seed. The held
+  heads' times are read once per pass.
 - **Set aside like a size quarantine.** Same list, same 24 hour hold, same skips in seeding, the pass
   chain and the sweep, same pruning of ids that stopped being pending. Heads take at most 32 of the 64
   slots. `v3_set_aside_reason` records why each head is listed. The recording stays `v3_pending`. When
   its hold lapses it is seeded again and stays listed, unheld; if it overflows the same way it is set
   aside on that attempt.
-- **Signals.** `omi_conversations_v3_set_aside_total{reason,outcome}` counts set-asides of both kinds:
-  `set_aside`, `full` (no room, on every park until there is) and `overlap`. A head set-aside also
-  records `omi_fallback_total{component="conversations_v3",to_mode="head_set_aside",
+- **Signals.** `omi_conversations_v3_set_aside_total{reason,outcome}` counts parks, for set-asides of
+  both kinds: `set_aside`, `full` (no room, on every park until there is), `overlap` and `unproven`. A
+  head set-aside also records `omi_fallback_total{component="conversations_v3",to_mode="head_set_aside",
   reason="closure_budget"}`, degraded or exhausted. The sync scrape profiles now keep the set-aside
   counter and `omi_conversations_v3_blocked_total`.
 
@@ -46,19 +57,22 @@ for the narrow case that can be proven from the pass itself:
   different id, which that fence would not catch. This needs the cause of the collisions first.
 - `document_too_large` attribution is unchanged. An owner whose oversize document sits in the open
   window's own closure, or whose rejection names no document, still parks with nothing set aside.
-- A budget park beside an open window, or of an owner on the locked-closure allowlist.
+- A budget park beside an open window or an unlocked row, or of an owner on the locked-closure allowlist.
+  Binding `CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` (to `*` especially) turns this feature off for those
+  owners.
 
 ## Existing parks
 
 Nothing changes on deploy except the new counter, which also counts size quarantines. Once the switch
 is on, each attributable budget park counts one pass, so a parked owner's head is set aside on its
 fifth hourly pass, about four to five hours later. There is no backfill and no operator step. On Dec 7,
-16 of the 30 `v3_derived_budget` owners held no open window; the other 14 and the one
-`v3_source_closure_budget` owner did and stay parked.
+16 of the 30 `v3_derived_budget` owners held no open window and no unlocked row; the other 14 and the
+one `v3_source_closure_budget` owner held an open window and stay parked. 16 is an upper bound: the head
+must also be completed and alone in time.
 
-Extra cost per attributable budget park: one lease read, one field-masked read of the listed ids when
-the list is not empty, the head's own document, and at most 34 pending recordings that started before
-its end. Per bounded load while a head is held: one read per held head. No new index.
+Extra cost: a park pinned on a head reads the lease and the listed ids (field-masked, up to 64). A due
+park also reads the head and at most 34 pending recordings around it. A load reads the held heads once
+per pass, and each head it pulls back in once more. No new index.
 
 Rollback: set the switch off on the builder runners. Head ids stop being skipped at once and are dropped
 from the list on the next size park; size quarantine ids are unaffected.

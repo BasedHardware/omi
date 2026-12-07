@@ -178,8 +178,8 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3._pending_started_by': '81e5d9cc49d4f25fcbcae3eabcd78c9a5c0d161e5952afa926be746b06e0a131',
-    'database.conversations_v3.record_blocked': '9706e3a532117c3ffc1d16a748d83cb77311c20fb0f9af5b7f75c4b75e9744ae',
+    'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
+    'database.conversations_v3.record_blocked': 'd5a7ea7d1531a05a0706f21c290f993349dee9ea279c6e887a60bedeaba9f62d',
     'database.conversations_v3.commit_projection': '8d233527d2c4f8f67b22ec23ed1436b07240cec555c2b53b98714bab994f8caf',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
@@ -3848,18 +3848,19 @@ for entry in (
         body_digest=BODY_DIGEST['database.conversations_v3._oldest_pending'],
     ),
     CoveredByEntry(
-        'database.conversations_v3._pending_started_by',
-        covered_by=('database.conversations_v3._head_alone',),
-        reason='Builds the indexed page of pending recordings that started by a time; _head_alone executes it.',
+        'database.conversations_v3._pending_started_between',
+        covered_by=('database.conversations_v3._head_check',),
+        reason='Builds the indexed page of pending recordings that started in a time window; _head_check executes it.',
         expect_observed=False,
-        body_digest=BODY_DIGEST['database.conversations_v3._pending_started_by'],
+        body_digest=BODY_DIGEST['database.conversations_v3._pending_started_between'],
     ),
     CoveredByEntry(
         'database.conversations_v3.record_blocked',
-        covered_by=('database.conversations_v3._head_alone',),
+        covered_by=('database.conversations_v3._head_check',),
         reason='The park itself is a fenced point transaction on the builder lease plus field-masked point reads '
-        'of the listed ids. Its one query is the alone-in-time check (#27655), run by _head_alone before the '
-        'transaction and only for an attributed closure-budget park with CONVERSATIONS_V3_HEAD_SET_ASIDE on.',
+        'of the listed ids. Its one query is the alone-in-time check (#27655), run by _head_check before the '
+        'transaction and only for an attributed closure-budget park that could set its head aside, with '
+        'CONVERSATIONS_V3_HEAD_SET_ASIDE on.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.record_blocked'],
     ),

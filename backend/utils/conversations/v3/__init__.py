@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Iterator, Mapping
+from typing import Any, Iterator, Mapping
 
 from omi_logging import trace_context
 
@@ -48,6 +48,11 @@ class UnlockedPage:
     # The derived rows each recording's time-neighbour query loaded: an independent document's neighbours
     # load on every pass too, so the attribution veto follows these edges as well as claims and sources.
     neighbours: dict[str, frozenset[str]] = field(default_factory=dict)
+    # This load pulled a set-aside head back in because a recording it loaded meets the head's time
+    # (database.conversations_v3._heads_met): its overflow is not its seed's to answer for.
+    fenced: bool = False
+    # The held set-aside heads' times, read once per pass (database.conversations_v3._held_head_spans).
+    head_spans: dict[str, Any] | None = None
 
 
 # One builder pass reads at most SIBLING_READS pending capture-index documents to find the off-page siblings of every

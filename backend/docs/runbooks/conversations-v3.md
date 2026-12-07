@@ -442,24 +442,31 @@ change note.
 `CONVERSATIONS_V3_HEAD_SET_ASIDE` defaults to off. When on (and the size quarantine is filtering), the same
 list also takes a pending recording whose own closure keeps tripping a closure budget (`v3_derived_budget` or
 `v3_source_closure_budget`) at the head of an owner's backlog:
-- **Attribution.** The pass's lane with that one pending seed overflowed the budget, and the same pass's
-  lane without a pending seed loaded nothing at all: no open window, no unlocked row. Beside an open window
-  no head is named and the owner parks as before. Owners on the locked-closure allowlist are never set aside.
-  No extra load is made.
+- **Attribution.** The pass's lane with that one pending seed overflowed the budget while it held nothing
+  but the seed's closure, and the same pass's lane without a pending seed loaded nothing at all: no open
+  window, no unlocked row. Beside an open window no head is named and the owner parks as before. Owners on
+  the locked-closure allowlist are never set aside. No extra load is made.
 - **Run.** `v3_blocked_head` on the builder lease holds the run (`id`, `reason`, `passes`, `since`). The head
-  is set aside on the fifth park pinned on it for the same reason, once the first is 75 minutes old: the
-  backoff ladder up to the one-hour ceiling. Only another head or another reason restarts the run.
-- **Alone in time.** Not while another pending recording's time meets the head's own, within two seconds:
-  the park then counts `outcome="overlap"` and the owner stays parked. If such a recording turns up while
-  the head is held, the loader seeds the head again, the hold ends and the owner parks as before.
+  is due on the fifth park pinned on it for the same reason, once the first is 75 minutes old: the backoff
+  ladder up to the one-hour ceiling. Another head or another reason starts a new run; parks that name no
+  head leave it as it is. A run from before the recording last became pending is dropped.
+- **Alone in time.** Checked only on a due park. Not while another pending recording's time is within
+  10 seconds of the head's own (the widest window the outline matches two recordings over): the park
+  then counts `outcome="overlap"` and the owner stays parked. A head whose time cannot be checked (still
+  recording, unreadable, more than 32 other pending recordings from 12 hours before it to its end, a
+  failed read) counts `outcome="unproven"`.
+- **Fence while held.** A load that reads any recording within 10 seconds of a held head's time, as a
+  seed or through a closure, loads the head too, and the owner parks as before the head was set aside.
+  That park names no head.
 - **Hold.** The head joins `v3_size_quarantine` with a 24 hour hold and `v3_set_aside_reason` records why.
   It stays `v3_pending`. After the hold it is seeded again and stays listed, unheld; if it overflows the
   same way it is set aside on that attempt. Heads take at most 32 of the 64 slots. The skips and the
   pruning are the size quarantine's.
 - **Never set aside:** `account_deletion`, `target_exists` and `target_deleted`.
-- **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside`, `full` or `overlap`)
-  and `omi_fallback_total{component="conversations_v3",to_mode="head_set_aside"}`. An owner still parked
-  on a budget whose `v3_blocked_head` does not advance holds an open window or is on the allowlist.
+- **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside`, `full`, `overlap` or
+  `unproven`, one count per park) and `omi_fallback_total{component="conversations_v3",to_mode="head_set_aside"}`.
+  An owner still parked on a budget whose `v3_blocked_head` does not advance holds an open window or an
+  unlocked row, is on the allowlist, or keeps loading a held head with a recording of its time.
 - **Rollback.** Set the switch off on live builders: ids named in `v3_set_aside_reason` stop being skipped
   at once and leave the list on the next size park. Size quarantine ids are unaffected.
 

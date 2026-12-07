@@ -484,7 +484,10 @@ async def _load_live_batch(
             )
         except Conflict as error:
             if str(error) in budget_reasons and _seed_limits(options) == (1, 0) and unlocked_page is not None:
-                head = unlocked_page.pending_ids[0] if len(unlocked_page.pending_ids) == 1 else None
+                # Not when this very load also held an open window (one that opened since the other lane ran),
+                # or pulled a set-aside head back in: the overflow is then not the seed's own.
+                own = not unlocked_page.independent and not unlocked_page.fenced
+                head = unlocked_page.pending_ids[0] if own and len(unlocked_page.pending_ids) == 1 else None
             if index == len(attempts) - 1 or str(error) not in budget_reasons:
                 raise _pinned(error, head, bare)
             overflow = error

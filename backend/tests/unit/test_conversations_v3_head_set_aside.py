@@ -6,13 +6,15 @@ import pytest
 
 from database import conversations_v3 as store
 from database.conversations_v3_row_codec import HARD_DOCUMENT_LIMIT
-from utils.conversations.v3 import Conflict, UnlockedPage, metrics, service
+from utils.conversations.v3 import Conflict, UnlockedPage, metrics, outline, receipt_copy, service, sync_repeats
 from utils.metrics import OMI_FALLBACK_TOTAL
 from utils.firestore_document_size import estimate_firestore_document_bytes
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreCollection, StrictFirestoreDocument
 from tests.unit.test_conversations_v3_derived_budget import claim, derived
 from tests.unit.test_conversations_v3_review import AT, MemoryQuery, source
 from tests.unit.test_conversations_v3_size_quarantine import C, LEASE, hold, lease, owner, pending  # noqa: F401
+from tests.unit.test_conversations_v3_sync_repeats import LIVE_LINE, NOW, T0, seg, shown
+from utils.sync.receipt_provenance import FILE
 
 BUDGET = 'v3_derived_budget'
 SOURCES = 'v3_source_closure_budget'
@@ -23,15 +25,14 @@ RUN, LIST, WHY = store.BLOCKED_HEAD_FIELD, store.SIZE_QUARANTINE_FIELD, store.SE
 @pytest.fixture
 def switched_on(owner, monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_HEAD_SET_ASIDE', 'on')
-    started_by = store._pending_started_by
+    started_between = store._pending_started_between
     # StrictFirestore models no queries: the peers of a head are read from the same rows through MemoryQuery.
     monkeypatch.setattr(
         store,
-        '_pending_started_by',
-        lambda coll, at, limit: started_by(
+        '_pending_started_between',
+        lambda coll, *window: started_between(
             owner.client.document('/'.join(coll._path)) if isinstance(coll, StrictFirestoreCollection) else coll,
-            at,
-            limit,
+            *window,
         ),
     )
 
@@ -271,10 +272,14 @@ def at(seconds, length=10, **updates):
     [
         (at(5), False),  # The same minutes: a second capture or a sync file of them.
         (at(11), False),  # Inside the duplicate rule's two seconds after the head's last line.
+        # Five seconds clear either side: a sync copy's phrases still pair with live ones that far away.
+        (at(15), False),
+        (at(-15), False),
+        (at(20), False),  # Ten seconds: the edge of the sync-repeat window.
         (at(-3600, status='in_progress'), False),  # Started earlier and still recording.
         # Ended before the head began, but late text runs into it.
         (at(-60, transcript_segments=[{'text': 'late text', 'start': 0, 'end': 65}]), False),
-        (at(13), True),
+        (at(21), True),
         (at(-60), True),
         (at(5, deleted=True), True),  # Terminal: never placed.
     ],
@@ -282,30 +287,34 @@ def at(seconds, length=10, **updates):
 def test_a_head_is_set_aside_only_while_no_other_pending_recording_meets_its_time(lease, switched_on, peer, alone):
     # The head's lines run from AT to ten seconds later.
     timed(lease, 'a')
+    timed(lease, 'b', 1)
     lease.rows[C + 'p'] = source('p', v3_pending_since=AT, **peer)
     held = lease.rows[LEASE]
-    kept = counted(BUDGET, 'overlap')
+    kept = counted(BUDGET, 'overlap'), counted(BUDGET, 'unproven')
     run_out(held)
     assert (held.get(LIST) == ['a']) is alone
     if not alone:
         # Left parked exactly as before, and counted, on every park while the other recording is owed.
         assert held[RUN]['passes'] == PASSES and store.backoff_state('u')[0] is not None
         park()
-        assert LIST not in held and counted(BUDGET, 'overlap') == kept + 2
+        assert LIST not in held
+        assert (counted(BUDGET, 'overlap'), counted(BUDGET, 'unproven')) == (kept[0] + 2, kept[1])
         lease.rows[C + 'p']['v3_pending'] = False  # Placed, or deleted.
         park()
         assert held[LIST] == ['a']
 
 
-def test_a_head_whose_time_cannot_be_proven_alone_is_left_parked(lease, switched_on, monkeypatch, caplog):
+def test_a_head_whose_time_cannot_be_checked_is_left_parked_and_counted_apart(lease, switched_on, monkeypatch, caplog):
     held = lease.rows[LEASE]
+    lease.rows.pop(C + 'b')
+    kept = counted(BUDGET, 'overlap'), counted(BUDGET, 'unproven')
     timed(lease, 'a', status='in_progress')  # Still recording: its time is not final.
     run_out(held)
     assert LIST not in held
     timed(lease, 'a')
     timed(lease, 'p', -2)
     timed(lease, 'q', -1)
-    monkeypatch.setattr(store, 'HEAD_PEERS_LIMIT', 1)  # More pending recordings before its end than one read proves.
+    monkeypatch.setattr(store, 'HEAD_PEERS_LIMIT', 1)  # More pending recordings around it than one read proves.
     park()
     assert LIST not in held
     monkeypatch.setattr(store, 'HEAD_PEERS_LIMIT', 32)
@@ -314,23 +323,44 @@ def test_a_head_whose_time_cannot_be_proven_alone_is_left_parked(lease, switched
         raise RuntimeError('transient')
 
     with monkeypatch.context() as patched, caplog.at_level('WARNING'):
-        patched.setattr(store, '_pending_started_by', unreadable)
+        patched.setattr(store, '_pending_started_between', unreadable)
         park()
     assert LIST not in held
     assert 'event=v3_head_set_aside_peers outcome=error exception_type=RuntimeError' in caplog.messages
+    # Three parks that could not check: none of them says another recording meets the head's time.
+    assert (counted(BUDGET, 'overlap'), counted(BUDGET, 'unproven')) == (kept[0], kept[1] + 3)
     park()
     assert held[LIST] == ['a']
 
 
-def test_a_held_head_the_loader_seeded_again_loses_its_hold_and_starts_a_new_run(lease, switched_on):
+def test_an_old_backlog_that_synced_late_does_not_use_up_the_peer_read(lease, switched_on):
+    # Pending recordings from long before the head are outside the window the check reads, however many.
+    lease.rows.pop(C + 'b')
+    timed(lease, 'a')
+    for i in range(store.HEAD_PEERS_LIMIT + 8):
+        timed(lease, f'old{i}', -48 - i)
+    held = lease.rows[LEASE]
+    run_out(held)
+    assert held[LIST] == ['a']
+    assert store.HEAD_PEERS_REACH < timedelta(hours=48)
+
+
+def test_the_heads_time_is_read_only_on_a_park_that_could_set_it_aside(lease, switched_on, monkeypatch):
     timed(lease, 'a')
     timed(lease, 'b', 1)
     held = lease.rows[LEASE]
-    held.update(hold('a', 'b'))
-    held[WHY] = {'a': BUDGET}
-    park()  # Only store.load's _heads_met seeds a held head: a pending recording now meets its time.
-    assert held[LIST] == ['b'] and held[WHY] == {} and store.size_quarantined('u') == {'b'}
-    assert (held[RUN]['id'], held[RUN]['passes']) == ('a', 1)
+    checks = []
+    check = store._head_check
+    monkeypatch.setattr(store, '_head_check', lambda *a: checks.append(a[-1]) or check(*a))
+    park(times=PASSES + 2)  # Enough parks, inside the span.
+    assert checks == []
+    ripen(held)
+    park()
+    assert checks == ['a'] and held[LIST] == ['a']
+    # A lapsed head is due on its first repeat.
+    held[store.SIZE_QUARANTINE_AT_FIELD]['a'] -= store.SIZE_QUARANTINE_HOLD
+    park()
+    assert checks == ['a', 'a']
 
 
 def heavy_head(rows, rid='a', at=AT, since=AT):
@@ -371,7 +401,7 @@ def open_window(rows, heavy):
     rows[LEASE] = {**rows.get(LEASE, {}), 'open_id': 'do'}
 
 
-async def overflow(monkeypatch, rows, minute, limit=2, reason=BUDGET):
+async def overflow(monkeypatch, rows, minute, limit=2, reason=BUDGET, **ladder):
     client = MemoryQuery(rows)
     monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
     monkeypatch.setattr(
@@ -388,7 +418,7 @@ async def overflow(monkeypatch, rows, minute, limit=2, reason=BUDGET):
     monkeypatch.setattr(service, 'run_blocking', run_fixture)
     monkeypatch.setattr(service, 'datetime', type('Clock', (datetime,), {'now': staticmethod(lambda tz=None: clock)}))
     with pytest.raises(Conflict, match=reason) as caught:
-        await service._load_live_batch('u', 'token', None, UnlockedPage())
+        await service._load_live_batch('u', 'token', None, UnlockedPage(), **ladder)
     return caught.value
 
 
@@ -467,32 +497,62 @@ def late_copy(rows, rid='b', seconds=5):
     )
 
 
-def test_the_loader_seeds_a_set_aside_head_with_a_pending_recording_that_meets_its_time(monkeypatch):
+def test_the_loader_loads_a_set_aside_head_with_a_pending_recording_that_meets_its_time(monkeypatch):
+    monkeypatch.setattr(
+        store, 'decode_row', lambda uid, snap: {**snap.to_dict(), '_v3_revision': 1} if snap.exists else None
+    )
+    monkeypatch.setenv('CONVERSATIONS_V3_HEAD_SET_ASIDE', 'on')
+    # Lines from AT to thirty seconds later, none of them placed: nothing but its time ties the copy to it.
+    rows = {C + 'a': source('a', finished_at=AT + timedelta(seconds=30), v3_pending_since=AT)}
+    late_copy(rows)
+    healthy(rows)
+    rows[LEASE] = {**hold('a'), WHY: {'a': BUDGET}}
+
+    def loaded():
+        page = UnlockedPage()
+        recordings, _, _ = store.load('u', pending_limit=1, unlocked_page=page, firestore_client=MemoryQuery(rows))
+        return page.pending_ids, set(recordings), page.fenced
+
+    # Never the copy without the head: the head is loaded with it.
+    assert loaded() == (('b',), {'a', 'b'}, True)
+    late_copy(rows, seconds=35)  # Five seconds after the head's last line: still inside the sync-repeat window.
+    assert loaded() == (('b',), {'a', 'b'}, True)
+    late_copy(rows, seconds=41)  # Clear of the head's time: seeded past the head as before.
+    assert loaded() == (('b',), {'b'}, False)
+    late_copy(rows)
+    rows[LEASE][WHY] = {}  # A size quarantine is not a head: its skip is unchanged.
+    assert loaded() == (('b',), {'b'}, False)
+    rows[LEASE][WHY] = {'a': BUDGET}
+    rows[C + 'a']['v3_pending'] = False  # The head landed meanwhile: nothing to load with the copy.
+    assert loaded() == (('b',), {'b'}, False)
+
+
+def test_the_held_heads_are_read_once_per_pass(monkeypatch):
     monkeypatch.setattr(
         store, 'decode_row', lambda uid, snap: {**snap.to_dict(), '_v3_revision': 1} if snap.exists else None
     )
     monkeypatch.setenv('CONVERSATIONS_V3_HEAD_SET_ASIDE', 'on')
     rows = {}
-    heavy_head(rows)  # Lines from AT to thirty seconds later.
-    late_copy(rows)
+    heavy_head(rows)
     healthy(rows)
     rows[LEASE] = {**hold('a'), WHY: {'a': BUDGET}}
+    reads = []
+    get_all = MemoryQuery.get_all
 
-    def seeded():
-        page = UnlockedPage()
-        store.load('u', pending_limit=1, unlocked_page=page, firestore_client=MemoryQuery(rows))
-        return page.pending_ids, page.quarantined
+    def counting(self, refs, field_paths=None):
+        refs = list(refs)
+        reads.append(sorted(ref.path.rsplit('/', 1)[-1] for ref in refs))
+        return get_all(self, refs, field_paths)
 
-    # Never the copy without the head: the head is seeded again, ahead of it.
-    assert seeded() == (('a',), frozenset())
-    late_copy(rows, seconds=33)  # Clear of the head's lines: seeded past the head as before.
-    assert seeded() == (('b',), frozenset({'a'}))
-    late_copy(rows)
-    rows[LEASE][WHY] = {}  # A size quarantine is not a head: its skip is unchanged.
-    assert seeded() == (('b',), frozenset({'a'}))
-    rows[LEASE][WHY] = {'a': BUDGET}
-    rows[C + 'a']['v3_pending'] = False  # The head landed meanwhile: nothing to seed with the copy.
-    assert seeded() == (('b',), frozenset({'a'}))
+    monkeypatch.setattr(MemoryQuery, 'get_all', counting)
+    page = UnlockedPage()  # One pass: every attempt down the ladder shares its page.
+    for limit in (32, 8, 1):
+        store.load('u', pending_limit=limit, unlocked_page=page, firestore_client=MemoryQuery(rows))
+    assert reads.count(['a']) == 1
+    rows[LEASE] = {**hold('a')}  # No head held (a size quarantine only): nothing is read for the fence.
+    reads.clear()
+    store.load('u', pending_limit=1, unlocked_page=UnlockedPage(), firestore_client=MemoryQuery(rows))
+    assert ['a'] not in reads
 
 
 @pytest.fixture
@@ -549,14 +609,17 @@ async def test_a_recording_that_turns_up_over_a_set_aside_heads_time_is_never_pl
     rows[LEASE].update({**hold('a'), WHY: {'a': BUDGET}})
     late_copy(rows)
     overlap = counted(BUDGET, 'overlap')
-    assert await frozen.run(1) == ['blocked']
+    # The head is loaded with the copy, so the pass overflows as it did before the head was set aside. The
+    # copy is not blamed for the head's overflow: no run, nothing new set aside.
+    assert await frozen.run(PASSES + 1) == ['blocked'] * (PASSES + 1)
     assert frozen.passes == [] and rows[C + 'b']['v3_pending'] is True and rows[C + 'c']['v3_pending'] is True
-    # The hold is over, and while the copy is owed the head is not set aside again: parked as before the change.
-    assert rows[LEASE][LIST] == [] and rows[LEASE][WHY] == {}
-    assert await frozen.run(PASSES - 1) == ['blocked'] * (PASSES - 1)
-    ripen(rows[LEASE])
+    assert not rows[LEASE].get(RUN) and rows[LEASE][LIST] == ['a']
+    # Once its hold lapses the head is seeded first again. While the copy is owed it is not set aside again:
+    # parked as before the change, and counted.
+    rows[LEASE][store.SIZE_QUARANTINE_AT_FIELD]['a'] -= store.SIZE_QUARANTINE_HOLD
     assert await frozen.run(2) == ['blocked'] * 2
-    assert frozen.passes == [] and rows[LEASE][LIST] == [] and counted(BUDGET, 'overlap') == overlap + 2
+    assert frozen.passes == [] and store.size_quarantined('u') == frozenset()
+    assert counted(BUDGET, 'overlap') == overlap + 2
     assert rows[C + 'b']['v3_pending'] is True and rows[C + 'c']['v3_pending'] is True
 
 
@@ -611,3 +674,148 @@ async def test_a_target_conflict_stays_parked_with_every_recording_still_owed(fr
     assert rows[LEASE]['v3_blocked_reason'] == reason
     assert not rows[LEASE].get(LIST) and not rows[LEASE].get(RUN)
     assert {key: row for key, row in rows.items() if key != LEASE} == before
+
+
+def through_a_row(rows, owed=True):
+    """A recording of the head's own minutes that only a row of the next seed's closure reaches: placed before,
+    and owed again (a late file) after the head was set aside."""
+    start = AT + timedelta(seconds=5)
+    rows[C + 'p'] = source(
+        'p',
+        started_at=start,
+        finished_at=start + timedelta(seconds=10),
+        claims=[claim('dc', start, 10)],
+        v3_pending=owed,
+        v3_pending_since=AT + timedelta(hours=7),
+    )
+    rows[C + 'dc']['v3_recording_ids'] = ['c', 'p']
+
+
+@pytest.mark.parametrize('owed', [True, False])
+def test_the_loader_loads_a_set_aside_head_with_a_recording_its_closure_reaches_that_meets_its_time(monkeypatch, owed):
+    monkeypatch.setattr(
+        store, 'decode_row', lambda uid, snap: {**snap.to_dict(), '_v3_revision': 1} if snap.exists else None
+    )
+    monkeypatch.setenv('CONVERSATIONS_V3_HEAD_SET_ASIDE', 'on')
+    rows = {C + 'a': source('a', finished_at=AT + timedelta(seconds=30), v3_pending_since=AT)}
+    healthy(rows)
+    through_a_row(rows, owed=owed)
+    rows[LEASE] = {**hold('a'), WHY: {'a': BUDGET}}
+    page = UnlockedPage()
+    recordings, _, _ = store.load('u', pending_limit=1, unlocked_page=page, firestore_client=MemoryQuery(rows))
+    # The seed is still the healthy recording; the head is loaded because of what the seed's closure reached.
+    assert page.pending_ids == ('c',)
+    assert set(recordings) == {'a', 'c', 'p'}
+    assert page.fenced
+    rows[C + 'p'].update(started_at=AT + timedelta(seconds=41), finished_at=AT + timedelta(seconds=51))
+    page = UnlockedPage()
+    recordings, _, _ = store.load('u', pending_limit=1, unlocked_page=page, firestore_client=MemoryQuery(rows))
+    assert set(recordings) == {'c', 'p'} and not page.fenced  # Clear of the head's time: loaded past it as before.
+
+
+@pytest.mark.asyncio
+async def test_a_recording_a_closure_reaches_over_a_set_aside_heads_time_is_never_placed_without_it(
+    frozen, switched_on
+):
+    rows = frozen.rows
+    # A long head: its rows sit an hour in, out of reach of the time neighbours of anything at its start.
+    heavy_head(rows, at=AT + timedelta(hours=1))
+    rows[C + 'a']['started_at'] = AT
+    rows[LEASE].update({**hold('a'), WHY: {'a': BUDGET}})
+    through_a_row(rows)
+    assert await frozen.run(PASSES) == ['blocked'] * PASSES
+    assert frozen.passes == [] and rows[C + 'p']['v3_pending'] is True and rows[C + 'c']['v3_pending'] is True
+    # The seed whose closure reached the head is not blamed for the head's overflow: no run, nothing new set aside.
+    assert not rows[LEASE].get(RUN) and rows[LEASE][LIST] == ['a']
+
+
+@pytest.mark.asyncio
+async def test_a_window_that_opens_between_the_two_lanes_is_not_blamed_on_the_head(monkeypatch):
+    rows = {}
+    heavy_head(rows)  # Three rows: inside a limit of three by itself.
+    load = store.load
+
+    def opening(uid, **options):
+        result = load(uid, **options)
+        if options.get('pending_limit') == 0:
+            open_window(rows, heavy=False)  # After the lane without a pending seed found nothing to load.
+        return result
+
+    monkeypatch.setattr(store, 'load', opening)
+    # Only the two one-seed lanes run (the retry after a commit-time cap), the lane without a seed first.
+    error = await overflow(monkeypatch, rows, 1, limit=3, seed_ceiling=(1, 1, 1))
+    assert error.head is None
+
+
+def test_a_run_does_not_outlive_its_recording_landing(lease, switched_on):
+    timed(lease, 'a')
+    timed(lease, 'b', 1)
+    held = lease.rows[LEASE]
+    park(times=PASSES - 1)
+    ripen(held)
+    # It landed, and a late file made it pending again after the run began: a new obligation, counted from one.
+    lease.rows[C + 'a']['v3_pending_since'] = datetime.now(timezone.utc) - timedelta(minutes=1)
+    park()
+    assert LIST not in held and held[RUN]['passes'] == 1
+    assert datetime.now(timezone.utc) - held[RUN]['since'] < timedelta(minutes=1)
+    # The same for a head whose hold lapsed: set aside again on its first repeat only if it was owed all along.
+    held.update(hold('b', ago=store.SIZE_QUARANTINE_HOLD))
+    held[WHY] = {'b': BUDGET}
+    lease.rows[C + 'b']['v3_pending_since'] = datetime.now(timezone.utc) - timedelta(minutes=1)
+    park('b')
+    assert held[LIST] == [] and held[WHY] == {} and held[RUN]['passes'] == 1
+
+
+def capture(rid, start, seconds, text, scope, **extra):
+    """A completed recording ``start`` seconds after T0 holding one line as long as itself."""
+    at = T0 + timedelta(seconds=start)
+    segment = dict(seg(0.0, seconds, text, scope), id=f'{rid}-0')
+    row = {'id': rid, 'status': 'completed', 'started_at': at, 'finished_at': at + timedelta(seconds=seconds)}
+    return {**row, 'transcript_segments': [segment], **extra}
+
+
+def met(left, right):
+    return store._spans_meet(store._speech_span(left), store._speech_span(right))
+
+
+def test_the_fence_is_as_wide_as_the_widest_window_the_outline_matches_two_recordings_over(monkeypatch):
+    monkeypatch.delenv(sync_repeats.SYNC_REPEAT_DEDUPE_ENV, raising=False)
+    # Every place the outline matches lines of two recordings by time: its duplicate rule (2 s), the sync-repeat
+    # window (10 s, by phrase), and receipt copies (stored spans must overlap).
+    assert store.SET_ASIDE_SLACK == max(outline.DUPLICATE_OVERLAP_SLACK, sync_repeats.WINDOW) == timedelta(seconds=10)
+    # The head: a live capture whose only line, T0 to six seconds later, the user deleted.
+    gone = [{'start': T0.isoformat(), 'end': (T0 + timedelta(seconds=6)).isoformat()}]
+    head = capture('live', 0, 6, LIVE_LINE, 'socket:0', deleted_spans=gone)
+    reworded = 'to Thursday because the venue is booked on Wednesday. And'
+    # A pendant sync copy that starts five seconds after the head ends: hidden while the head is loaded with
+    # it, and the deleted speech is back when it is planned alone. Two seconds of slack missed this pair.
+    copy = capture('copy', 11, 4, reworded, 'sync:wal-1')
+    assert shown(head, copy) == [] and shown(copy) == [('copy', reworded)]
+    assert met(head, copy) and met(copy, head)
+    # Past the window nothing ties the two: the copy shows the same with or without the head.
+    clear = capture('copy', 17, 4, reworded, 'sync:wal-1')
+    assert shown(head, clear) == shown(clear) == [('copy', reworded)]
+    assert not met(head, clear) and not met(clear, head)
+
+
+def test_a_receipt_copy_is_matched_only_to_a_capture_whose_stored_span_overlaps_its_own():
+    # Receipt matching tolerates clocks up to a minute apart (receipt_copy.MAX_OFFSET), but only between two
+    # recordings whose stored spans overlap, so the fence needs no minute of slack for it.
+    shared = {'source': 'omi', 'client_device_id': 'test-phone'}
+    live = capture('live', 0, 6, LIVE_LINE, 'socket:0', clock='device', sync_live_target=True, **shared)
+    live['record_lane_owner'] = 'batch_live_v1'
+    estimated = {'clock': 'imported', 'capture_time_trust': 'untrusted', FILE: 'a' * 64, **shared}
+
+    def matched(receipt):
+        rows = {'live': live, 'copy': receipt}
+        lines = [
+            {'conversation_id': rid, 'start': row['started_at'], 'end': row['finished_at'], 'text': LIVE_LINE}
+            for rid, row in rows.items()
+        ]
+        return receipt_copy.matched_ids(lines, rows)
+
+    apart = capture('copy', 11, 4, LIVE_LINE, 'sync:wal-1', **estimated)  # The same words, eleven seconds on.
+    assert matched(apart) == set()
+    touching = capture('copy', 5, 4, LIVE_LINE, 'sync:wal-1', **estimated)
+    assert matched(touching) == {'copy'} and met(live, touching)
+    assert receipt_copy.MAX_OFFSET > store.SET_ASIDE_SLACK.total_seconds()
