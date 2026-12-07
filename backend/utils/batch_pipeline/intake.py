@@ -56,7 +56,7 @@ from database.sync_ledger import (
     is_valid_partial_sync_content_result,
 )
 from utils.batch_pipeline.artifact_policy import artifacts_for
-from utils.batch_pipeline.audio import with_context
+from utils.batch_pipeline.audio import AudioUnit, with_context
 from utils.batch_pipeline import frame_outcomes
 from utils.batch_pipeline.capture_decode import (
     AUDIO_DECODE_FAILED_DETAIL,
@@ -1232,48 +1232,17 @@ async def accept_upload(
         unit_routes: dict[str, SttRoute] = {}
         packing = IntakePacking(upload_arguments, canonical_decode=decode is None)
         phase = 'decode'
-        while unit := (
-            queue.pop(0) if queue else None if sampled else await run_blocking(sync_executor, _next_unit, iterator)
-        ):
-            if len(items) >= 128:
-                raise ValueError('capture bundle exceeds bounded conversation-unit limit')
-            item = unit_item(unit, len(items))
-            if item.source_reuse_key:
-                from utils.batch_pipeline.source_reuse_intake import stage_alias
 
-                alias = await stage_alias(
-                    store,
-                    artifacts,
-                    item,
-                    unit,
-                    {
-                        **(intake_context or {}),
-                        'owner_id': uid,
-                        'job_id': public_job_id,
-                        'content_id': content_id,
-                        'segment_id': item.segment_id,
-                        'capture_at': item.capture_at,
-                        'source': source,
-                        'should_lock': should_lock,
-                        'client_device_id': client_device_id,
-                        'client_platform': client_platform,
-                    },
-                    record_origin=record_origin,
-                )
-                if alias is not None:
-                    staged, proposal = alias
-                    items.append(staged)
-                    source_aliases[item.segment_id] = proposal
-                    packing.note_alias(item.segment_id)
-                    continue
-            silent_seconds = sampled_silence.get(len(items))
+        async def stage_unit(unit: AudioUnit, item: WorkItem, index: int) -> WorkItem:
+            nonlocal phase
+            silent_seconds = sampled_silence.get(index)
             if drop_silence and not sampled:
                 phase = 'strict_vad'
                 silent_seconds = await silence_duration(item, unit.wav)
             proof = {}
             if silent_seconds is None:
-                if len(items) in decisions:
-                    language_decision = decisions[len(items)]
+                if index in decisions:
+                    language_decision = decisions[index]
                 else:
                     phase = 'language_probe'
                     language_decision, _ = await _classify_unit(memo, store, item, input_language, unit.wav)
@@ -1331,7 +1300,6 @@ async def accept_upload(
                         reason='silence_result_staging_failed',
                         outcome='degraded',
                     )
-                    silent_seconds = None
                     phase = 'language_probe'
                     language_decision, _ = await _classify_unit(memo, store, item, input_language, unit.wav)
                     proof = _frozen_language_proof(input_language, language_decision)
@@ -1352,7 +1320,43 @@ async def accept_upload(
                     )
                 else:
                     silent_results[item.segment_id] = WorkResult(item.segment_id, result_uri, 'silence')
-            items.append(staged)
+            return staged
+
+        while unit := (
+            queue.pop(0) if queue else None if sampled else await run_blocking(sync_executor, _next_unit, iterator)
+        ):
+            if len(items) >= 128:
+                raise ValueError('capture bundle exceeds bounded conversation-unit limit')
+            item = unit_item(unit, len(items))
+            if item.source_reuse_key:
+                from utils.batch_pipeline.source_reuse_intake import stage_alias
+
+                alias = await stage_alias(
+                    store,
+                    artifacts,
+                    item,
+                    unit,
+                    {
+                        **(intake_context or {}),
+                        'owner_id': uid,
+                        'job_id': public_job_id,
+                        'content_id': content_id,
+                        'segment_id': item.segment_id,
+                        'capture_at': item.capture_at,
+                        'source': source,
+                        'should_lock': should_lock,
+                        'client_device_id': client_device_id,
+                        'client_platform': client_platform,
+                    },
+                    record_origin=record_origin,
+                )
+                if alias is not None:
+                    staged, proposal = alias
+                    items.append(staged)
+                    source_aliases[item.segment_id] = proposal
+                    packing.note_alias(item.segment_id)
+                    continue
+            items.append(await stage_unit(unit, item, len(items)))
             phase = 'decode'
         if not items and serving_for('CAPTURE_COVERAGE_MODE', uid):
             return covered_response()
