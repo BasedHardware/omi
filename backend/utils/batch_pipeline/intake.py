@@ -801,6 +801,7 @@ async def accept_upload(
     client_platform: str | None,
     byok_enabled: bool = False,
     intake_context: dict | None = None,
+    routing_pin: EnginePin | None = None,
     record_router=None,
     decode=None,
     policy: BatchUnitPolicy | None = None,
@@ -880,8 +881,8 @@ async def accept_upload(
             if completed is not None:
                 future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
                 return completed
-        pin = (intake_context or {}).get('_go_session_pin')
-        if not isinstance(pin, EnginePin):
+        pin = routing_pin
+        if pin is None:
             pin = await go_session.admission_pin(uid, primary)
         if pin.admits_go and (byok_enabled or not session_log_configured()):
             return sync_unavailable_response()

@@ -275,7 +275,7 @@ def test_go_pinned_intake_refuses_private_cloud_sync_off_before_decoding(monkeyp
             conversation_id=None,
             client_device_id=None,
             client_platform=None,
-            intake_context={'_go_session_pin': EnginePin('go', 1)},
+            routing_pin=EnginePin('go', 1),
             decode=lambda _: pytest.fail('privacy denial reached decoding'),
             policy=POLICY,
         )
