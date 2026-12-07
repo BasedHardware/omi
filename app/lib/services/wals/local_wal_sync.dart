@@ -237,6 +237,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       );
   Future<RecordingOrphanCensus?>? _orphanRecoveryInFlight;
   Future<void>? _orphanReclaimInFlight;
+
+  /// Paced censuses in flight. Leaving the foreground cancels them: the
+  /// foreground fence discards a census that finishes in the background anyway.
+  final Set<RecordingCensusCancellation> _orphanCensusCancellations = {};
   final Future<bool> Function()? _orphanReclaimOffOverride;
   final void Function()? _orphanReclaimAfterTombstone;
   final void Function(Map<String, Object?>)? _orphanReclaimTelemetry;
@@ -945,6 +949,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       final generation = _sessionGeneration;
       unawaited(_reportStaleWalsWhenReady(generation));
     }
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      _cancelOrphanCensuses();
+    }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
@@ -967,6 +974,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           Logger.debug('LocalWalSync: lifecycle phone-mic seal failed: $e');
         }),
       );
+      // Coalesced pendant custody progress must not wait out a suspension.
+      unawaited(_custody.flushDeferred());
     }
   }
 
@@ -1215,6 +1224,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     _chunkingTimer?.cancel();
     _flushingTimer?.cancel();
     _pendantTimer?.cancel();
+    _cancelOrphanCensuses();
     try {
       WidgetsBinding.instance.removeObserver(this);
     } catch (_) {}

@@ -611,6 +611,25 @@ void main() {
     expect(await file.readAsBytes(), bytes);
   });
 
+  test('leaving the foreground cancels an in-flight census and writes no report', () async {
+    // Wave 6A: a census started on resume used to keep walking, decoding and
+    // allocation-probing every file after the phone locked, only for the
+    // foreground fence to discard it.
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(realCensus: true, reclaimOff: () async => true, events: events);
+    final pass = sync.recoverOrphanAudio();
+    sync.didChangeAppLifecycleState(AppLifecycleState.hidden);
+    expect(await pass, isNull);
+    expect(events.single['result'], 'background');
+    expect(await File('${dir.path}/orphan_reclaim_dry_run.json').exists(), isFalse);
+    expect(await File('${dir.path}/orphan_reclaim_dry_run.incomplete.json').exists(), isFalse);
+
+    // The next foreground pass runs a fresh census to completion.
+    events.clear();
+    expect(await sync.recoverOrphanAudio(), isNotNull);
+    expect(events.single['result'], 'completed');
+  });
+
   final receiptFrames = List.generate(50, (i) => [i]);
 
   Future<void> captureReceiptAudio(

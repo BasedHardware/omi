@@ -88,6 +88,24 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     unawaited(SharedPreferencesUtil().saveInt(_orphanRecoveryWakePrefKey, at.millisecondsSinceEpoch));
   }
 
+  RecordingCensusCancellation _beginOrphanCensus() {
+    final cancellation = RecordingCensusCancellation();
+    _orphanCensusCancellations.add(cancellation);
+    return cancellation;
+  }
+
+  /// Call only after the census future has settled.
+  void _endOrphanCensus(RecordingCensusCancellation cancellation) {
+    _orphanCensusCancellations.remove(cancellation);
+    cancellation.dispose();
+  }
+
+  void _cancelOrphanCensuses() {
+    for (final cancellation in _orphanCensusCancellations) {
+      cancellation.cancel();
+    }
+  }
+
   bool get _orphanForeground =>
       (_flushingTimer?.isActive ?? false) &&
       (_orphanForegroundOverride?.call() ?? WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
@@ -129,6 +147,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     SharedPreferences? auditPrefs;
     final counts = <String, int>{};
     var result = 'completed', published = false;
+    final cancellation = _beginOrphanCensus();
     String? fence() {
       if (!_isCurrent(generation) || uid.isEmpty || uid != SharedPreferencesUtil().uid) return 'generation_changed';
       if (_headlessIndexLoad) return 'headless';
@@ -183,6 +202,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
             documents: documents.path,
             memoryBuckets: recordingInventorySnapshot,
             dryRunObservation: reclaimOff == null ? null : (at: _now(), reclaimOff: reclaimOff),
+            cancellation: cancellation,
             freeBytes: freeBytes,
             phoneSeconds: _now().millisecondsSinceEpoch ~/ 1000,
             currentOwner: uid,
@@ -366,9 +386,13 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         _notifyUpdated(generation);
       });
       result = published ? 'completed' : fence() ?? result;
+    } on RecordingCensusCancelled {
+      // The app left the foreground mid-walk; the fence would discard the result.
+      result = fence() ?? 'background';
     } catch (_) {
       result = 'failed';
     } finally {
+      _endOrphanCensus(cancellation);
       if (published) result = 'completed';
       _emitOrphanRecovery(census, counts, result);
       // Publishing into Documents changes its directory stamp. Finish all
