@@ -37,6 +37,7 @@ spec:
                   name: {{ printf "%s-omi-workerd-runtime" .Values.environment }}
                   key: ENCRYPTION_SECRET
             - {name: FIRESTORE_PROJECT, value: {{ include "workerd.project" . | quote }}}
+            - {name: OMI_ENV_STAGE, value: {{ .Values.environment | quote }}}
             {{- with .Values.firestoreDatabaseId }}
             {{- if ne $.Values.environment "prod" }}
             {{- fail "firestoreDatabaseId selects a production database and is allowed only in prod" }}

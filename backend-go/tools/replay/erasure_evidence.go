@@ -18,14 +18,18 @@ func finalizationBeforeErasure(diffs *[]difference, python, goRun *observation) 
 		python.Effects["erasure"] == nil && goRun.Effects["erasure"] == nil {
 		return python, goRun
 	}
-	const fixture = "erase-removes-owner-and-jobs"
-	if python.ConversationID != fixture || goRun.ConversationID != fixture ||
+	fixture := python.ConversationID
+	if !isErasureFixture(fixture) || goRun.ConversationID != fixture ||
 		python.OwnerID != "replay-"+fixture || goRun.OwnerID != python.OwnerID ||
 		!completedErasure(python) || !provedJobdDeparture(goRun) {
 		addDifference(diffs, "/effects/erasure", "invalid_binding")
 		return python, goRun
 	}
 	return beforeErasureView(diffs, "python", python), beforeErasureView(diffs, "go", goRun)
+}
+
+func isErasureFixture(name string) bool {
+	return name == "erase-removes-owner-and-jobs" || name == "erase-paid-notes-removes-owner-and-jobs"
 }
 
 func completedErasure(run *observation) bool {

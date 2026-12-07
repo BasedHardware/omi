@@ -2,11 +2,13 @@ import 'live_wal_receipt.dart';
 import 'orphan_dry_run_metrics.dart';
 import 'package:omi/services/capture/native_batch_geolocation.dart';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' show min;
 import 'dart:typed_data';
 
+import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as path;
 import 'package:crypto/crypto.dart';
 import 'package:omi/backend/schema/capture_committed_event.dart';
@@ -222,6 +224,35 @@ Map<String, Object?> _summarize(
   };
 }
 
+/// Thrown by a paced census worker after its [RecordingCensusCancellation] fires.
+/// A cancelled census returns nothing: no partial walk can become custody proof.
+class RecordingCensusCancelled implements Exception {
+  const RecordingCensusCancelled();
+
+  @override
+  String toString() => 'RecordingCensusCancelled';
+}
+
+/// Stops a paced census worker when its owner leaves the foreground. The worker
+/// paces with synchronous sleeps, so it cannot receive port messages; it polls
+/// one native word that both isolates can read. Dispose only after the census
+/// future settles: the worker reads the word only until then.
+class RecordingCensusCancellation {
+  RecordingCensusCancellation() : _flag = calloc<Int32>();
+
+  Pointer<Int32>? _flag;
+
+  bool get isCancelled => (_flag?.value ?? 0) != 0;
+
+  void cancel() => _flag?.value = 1;
+
+  void dispose() {
+    final flag = _flag;
+    _flag = null;
+    if (flag != null) calloc.free(flag);
+  }
+}
+
 /// Async metadata reads never acquire the WAL writer/custody locks. JSON decode
 /// and all large correlation/aggregation run off the UI isolate. Never call the
 /// production loader here: it quarantines, repairs, recovers and writes indexes.
@@ -239,7 +270,12 @@ Future<RecordingOrphanCensus> captureRecordingCensus(
     int? freeBytes,
     bool bounded = const bool.fromEnvironment('OMI_BOUNDED_RECORDING_CENSUS', defaultValue: true),
     OrphanDryRunObservation? dryRunObservation,
+    RecordingCensusCancellation? cancellation,
     Future<FileStat> Function(File)? statForTesting}) async {
+  // Cancellation applies to the paced worker, the only census that runs long
+  // enough to outlive the foreground. The unbounded path is tests/diagnostics.
+  if (cancellation?.isCancelled ?? false) throw const RecordingCensusCancelled();
+  final cancelAddress = bounded ? cancellation?._flag?.address : null;
   Future<RecordingOrphanCensus> scan() => _captureRecordingCensus(
       documents: documents,
       memoryBuckets: memoryBuckets,
@@ -254,7 +290,7 @@ Future<RecordingOrphanCensus> captureRecordingCensus(
       freeBytes: freeBytes,
       statForTesting: statForTesting,
       dryRunObservation: dryRunObservation,
-      pace: bounded ? _CensusPacer() : null);
+      pace: bounded ? _CensusPacer(cancelAddress: cancelAddress) : null);
   if (!bounded) return scan();
   // One private worker owns the directory stream, metadata and frame scratch.
   // Isolate.run transfers the final result when the worker exits.
@@ -262,21 +298,36 @@ Future<RecordingOrphanCensus> captureRecordingCensus(
 }
 
 class _CensusPacer {
+  _CensusPacer({int? cancelAddress})
+      : _cancel = cancelAddress == null ? null : Pointer<Int32>.fromAddress(cancelAddress);
+
   final _active = Stopwatch()..start();
+  final Pointer<Int32>? _cancel;
+
+  /// Every phase (walk, decode, classify, allocation probe) passes through a
+  /// checkpoint, so a backgrounded owner stops the worker within one interval.
+  void throwIfCancelled() {
+    final cancel = _cancel;
+    if (cancel != null && cancel.value != 0) throw const RecordingCensusCancelled();
+  }
 
   // Reserve three idle intervals per active interval: 64 parallel stats and
   // concurrent GC can consume more than one core during the active interval.
   // Include I/O waits in the active time for a conservative duty cycle.
   // sleep only runs on the private census worker, never the caller's isolate.
   void checkpoint() {
+    throwIfCancelled();
     if (_active.elapsedMilliseconds < 8) return;
     sleep(_active.elapsed * 3);
     _active.reset();
+    throwIfCancelled();
   }
 
   Future<void> yieldBatch() async {
+    throwIfCancelled();
     await Future<void>.delayed(_active.elapsed * 3);
     _active.reset();
+    throwIfCancelled();
   }
 }
 
@@ -382,6 +433,8 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
           }
         }
       }
+    } on RecordingCensusCancelled {
+      rethrow;
     } catch (_) {
       directoryErrors.add(i);
     }
@@ -505,6 +558,8 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
         final after = await File(meta.filePath).stat();
         if (after.size != meta.bytes || after.modified.microsecondsSinceEpoch != meta.modifiedUs) changed++;
       }
+    } on RecordingCensusCancelled {
+      rethrow;
     } catch (_) {
       if (meta.kind == 'live_receipt') {
         receiptReadError = true;
@@ -798,8 +853,12 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
           cpuStart != null && end != null && end >= cpuStart ? (end - cpuStart) / 1000000 : null;
       report['census_wall_ms'] = timer!.elapsedMilliseconds;
       census._dryRun = report;
+    } on RecordingCensusCancelled {
+      rethrow;
     } catch (_) {/* Optional measurement must never abort the custody census. */}
   }
+  // A cancellation swallowed by a fail-soft branch above still discards the census.
+  pace?.throwIfCancelled();
   return census;
 }
 

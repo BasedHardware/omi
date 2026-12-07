@@ -15,6 +15,7 @@ import 'package:omi/services/capture/local_stt_custody.dart';
 import 'package:omi/services/freemium_transcription_service.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
 import 'dart:async';
+import 'dart:developer' as developer;
 
 import 'package:omi/services/capture/uplink_silence_timer.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
@@ -428,6 +429,10 @@ class CaptureController extends ChangeNotifier
   Timer? _keepAliveTimer;
   final _liveRecovery = _LiveRecoveryState();
   late final _lockedPark = _newLockedUplinkPark();
+
+  /// One closure per controller, so an unpark clears only the hold this controller installed.
+  late final bool Function() _parkedUplinkBacklogHold = _parkHoldsHistoricalUploads;
+
   @visibleForTesting
   LockedUplinkPark get lockedUplinkParkForTesting => _lockedPark;
 
@@ -3352,6 +3357,10 @@ class CaptureController extends ChangeNotifier
     _keepAliveTimer = null;
     _liveRecovery.kickTimer?.cancel();
     _lockedPark.close();
+    final coordinator = RecordingTransferCoordinator.instance;
+    if (identical(coordinator.holdsBacklogForParkedUplink, _parkedUplinkBacklogHold)) {
+      coordinator.holdsBacklogForParkedUplink = null;
+    }
     _continuityTimer?.cancel();
     _continuityTimer = null;
     unawaited(_sessionOwner?.close());
@@ -4267,6 +4276,11 @@ class CaptureController extends ChangeNotifier
     final endTappedAt = tappedAt ?? DateTime.now();
     final endedAtNow = DateTime.now();
     final parkedTail = _lockedPark.beforeEnd();
+    // The parked tail can take up to [LockedUplinkPark.endTailTimeout]; a capture that replaced this
+    // one meanwhile must not be closed by this End.
+    final tailGeneration = _endCaptureGeneration;
+    final tailRecordingId = activeRecordingId;
+    final tailRevision = _systemSurfaceConversationRevision;
     // Reliability experiment end_checkpoint: the End is a barrier in the audio. Wait (bounded) until
     // its closing pendant packet has left this phone, then name the End and its lane so the server
     // finalizes only once that audio is transcribed. It also stamps the End time below.
@@ -4325,7 +4339,19 @@ class CaptureController extends ChangeNotifier
     } else if (endedAt != null) {
       _mobileStandardBatch?.sealForEnd();
     }
-    if (parkedTail != null) await parkedTail; // Parked audio uploads before forwarding End.
+    if (parkedTail != null) {
+      await parkedTail; // Parked audio uploads before forwarding End.
+      if (lifetime.isClosed ||
+          tailGeneration != _endCaptureGeneration ||
+          tailRecordingId != activeRecordingId ||
+          tailRevision != _systemSurfaceConversationRevision) {
+        if (end != null && identical(_unansweredEndCheckpoint, end)) {
+          _unansweredEndAt = null;
+          _unansweredEndCheckpoint = null;
+        }
+        return;
+      }
+    }
     // Reliability experiment live_words_cascade: the same instant cuts the live words, and the words shown
     // up to it go with the request. Off: null, and the live words are left as they are.
     final liveTail = endedAt == null ? null : liveWordsOnEnd?.call(endedAt);

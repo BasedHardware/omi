@@ -18,7 +18,7 @@ from database.privacy_check_metrics import PURGE_COMPLETED, PURGE_ROWS
 from utils.batch_pipeline.record_wal_erasure import purge_record_wal_owner
 from database.batch_pipeline_privacy import (
     PRIVACY_COLLECTION,
-    advance_privacy_generation,
+    begin_privacy_purge,
     finish_privacy_purge,
     privacy_owner_key,
 )
@@ -393,6 +393,7 @@ def purge_batch_owner(
             FirestoreStore(namespace, firestore_client=client)
     key = privacy_owner_key(uid)
     generation = 0
+    opened_at_version = None
     if reason not in {'deleted', 'data_protection'}:
         raise ValueError('bounded privacy reason required')
     if protection_generation is not None:
@@ -405,7 +406,7 @@ def purge_batch_owner(
             return 0  # This intent already completed or a newer purge owns cleanup.
         generation = protection_generation
     elif conversation_id is None:
-        generation = advance_privacy_generation(client, uid, blocked=reason == 'deleted')
+        generation, opened_at_version = begin_privacy_purge(client, uid, blocked=reason == 'deleted')
     else:
         tombstone = (
             client.collection('users').document(uid).collection('deleted_conversations').document(conversation_id)
@@ -516,7 +517,7 @@ def purge_batch_owner(
         # recorded as finished; a failure raises and the caller retries, even outside shadow mode.
         purge_jobstore_owner(namespace, uid)
     if conversation_id is None:
-        finish_privacy_purge(client, uid, generation)
+        finish_privacy_purge(client, uid, generation, opened_at_version=opened_at_version)
     scope = 'conversation' if conversation_id is not None else reason
     PURGE_COMPLETED.labels(scope).inc()
     PURGE_ROWS.labels(scope).inc(deleted)

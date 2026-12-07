@@ -114,6 +114,9 @@ env:
   # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
   - name: FIRESTORE_DATABASE_ID
     value: "omi-uc1"
+  # SCA-6184: preserve the live cutover epoch while A4 is open.
+  - name: FIRESTORE_MIGRATION_EPOCH
+    value: "2026-12-05T23:37:00Z"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED
     value: "false"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT

@@ -2482,6 +2482,203 @@ def test_completed_account_intent_is_inert_if_account_is_restored(plane, monkeyp
     assert not intent.reference.get().exists and user.get().exists
 
 
+@pytest.fixture
+def workerd_queue(plane):
+    dsn = os.getenv('TEST_DATABASE_URL')
+    if not dsn:
+        pytest.skip('set TEST_DATABASE_URL to a disposable loopback Postgres server')
+
+    import psycopg
+    from psycopg import sql
+    from psycopg.conninfo import conninfo_to_dict
+
+    options = conninfo_to_dict(dsn)
+    if options.get('host') not in {'127.0.0.1', 'localhost', '::1'} or options.get('hostaddr') not in {
+        None,
+        '127.0.0.1',
+        '::1',
+    }:
+        pytest.fail('loopback Postgres required')
+    schema = sql.Identifier(f'wipe_replay_{uuid4().hex}')
+    migrations = Path(__file__).resolve().parents[3] / 'backend-go/internal/queue/migrations'
+    with psycopg.connect(dsn, autocommit=True, connect_timeout=3) as conn:
+        conn.execute(sql.SQL('CREATE SCHEMA {}').format(schema))
+        try:
+            conn.execute(sql.SQL('SET search_path TO {}').format(schema))
+            for migration in sorted(migrations.glob('*.sql')):
+                conn.execute(migration.read_text())
+
+            with conn.transaction():
+                for owner in (plane.uid, 'unrelated-owner'):
+                    assert conn.execute('SELECT queue_acquire_tenant(%s)', (owner,)).fetchone() == (True,)
+                    conn.execute('INSERT INTO queue_tenants (uid) VALUES (%s)', (owner,))
+                    conn.execute(
+                        '''
+                        INSERT INTO queue_jobs (
+                            job_key, uid, kind, format, subject, meta, order_at, order_sub_us,
+                            order_sort, state, step, ready_at, run_at
+                        ) VALUES (%s, %s, 'conversation_finalization', 1, 'retry-source', '{}',
+                                  now(), 0, '', 'ready', 'finalize', now(), now())
+                        ''',
+                        (owner, owner),
+                    )
+            yield conn
+        finally:
+            conn.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(schema))
+
+
+@pytest.mark.parametrize('commit_ack_lost', [False, True], ids=['pre-commit-crash', 'lost-commit-ack'])
+@pytest.mark.parametrize('with_sql', [False, True], ids=['firestore', 'firestore-and-workerd-queue'])
+def test_account_wipe_fences_late_intake_mark_and_redefer(
+    plane, monkeypatch, tmp_path, request, with_sql, commit_ack_lost
+):
+    """Keep stale work in flight across the purge and its delayed sweep."""
+    from google.cloud.firestore_v1.services.firestore import FirestoreClient
+
+    from database import user_data_deletion, users
+    from database._client import delete_collection_recursive
+    from utils.enrichment import outbox
+    from utils.sync import go_finalization, late_audio, processing_hold
+
+    sql_queue = request.getfixturevalue('workerd_queue') if with_sql else None
+    client, uid = plane.client, plane.uid
+    user = client.collection('users').document(uid)
+    marker = client.collection('account_deletions').document(uid)
+    source = user.collection('conversations').document('batch-recording')
+    source.set({'record_lane_owner': 'batch_live_v1', 'private_cloud_sync_enabled': True})
+    intents = client.collection(late_intents.COLLECTION)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setenv('BUCKET_BATCH_PIPELINE', 'synthetic-wipe')
+    storage = LocalStorageClient(tmp_path / 'late-sweep')
+    monkeypatch.setattr(late_sweeps, 'create_storage_client', lambda: storage)
+    monkeypatch.setattr(late_sweeps, 'purge_owner', lambda *_: 0)
+
+    class InterruptedCommit(Exception):
+        pass
+
+    commit = FirestoreClient.commit
+
+    def interrupt(api, *args, **kwargs):
+        if commit_ack_lost:
+            commit(api, *args, **kwargs)
+        raise InterruptedCommit()
+
+    with monkeypatch.context() as fault:
+        fault.setattr(FirestoreClient, 'commit', interrupt)
+        with pytest.raises(InterruptedCommit):
+            source.update({'private_cloud_sync_enabled': False})
+
+    def target_intents():
+        return [item for item in intents.stream() if item.get('uid') == uid]
+
+    assert source.get().get('private_cloud_sync_enabled') is not commit_ack_lost
+    assert len(target_intents()) == int(commit_ack_lost)
+    if not commit_ack_lost:
+        source.update({'private_cloud_sync_enabled': False})
+    [denial] = target_intents()
+    assert denial.get('reason') == 'recording_policy'
+    assert denial.get('conversation_id') == source.id
+    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=client) == {'scope_verified': 1}
+
+    queue = client.collection(outbox.COLLECTION)
+    sentinel = queue.document('unrelated')
+    sentinel.set({'uid': 'unrelated-owner', 'conversation_id': 'unrelated-source'})
+    wakes = []
+    monkeypatch.setattr(outbox, '_enqueue', lambda row: wakes.append(row))
+    monkeypatch.setattr(outbox, 'first_week_enabled', lambda: False)
+    monkeypatch.setattr(go_finalization, 'select_new_source', lambda owner: owner == uid)
+    assert go_finalization.allow_new_source(uid)
+
+    retry_source = user.collection('conversations').document('retry-source')
+    retry_source.set({'id': retry_source.id, 'status': 'completed'})
+    outbox.mark(uid, retry_source.id, 'en', now=0)
+    jobs = client.collection('conversation_finalization_jobs')
+    jobs.document('target-job').set({'uid': uid, 'conversation_id': retry_source.id, 'status': 'pending'})
+    task = queue.document(outbox.key(uid, retry_source.id))
+    token = task.get().get('task_token')
+    late_mark_ready, retry_ready, release = threading.Event(), threading.Event(), threading.Event()
+    real_mark = outbox.mark
+    late_ids = []
+
+    def delayed_mark(owner, cid, *args, **kwargs):
+        late_ids.append(cid)
+        assert user.collection('conversations').document(cid).get().exists
+        late_mark_ready.set()
+        assert release.wait(15)
+        return real_mark(owner, cid, *args, **kwargs)
+
+    def deferred_callback(owner, cid, _language):
+        assert (owner, cid) == (uid, retry_source.id)
+        assert not go_finalization.allow_new_source(uid)
+        retry_ready.set()
+        assert release.wait(15)
+        raise processing_hold.ProcessingDeferred('fixture_byok_retry', 900)
+
+    monkeypatch.setattr(outbox, 'mark', delayed_mark)
+    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda *_a, **_kw: None)
+    monkeypatch.setattr(user_data_deletion, 'generation_ref', lambda _ref: SimpleNamespace(delete=lambda: None))
+    monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda _uid: None)
+
+    started = datetime.now(timezone.utc) - timedelta(minutes=20)
+    segment = {'id': 'late-segment', 'text': 'synthetic late intake', 'start': 0.0, 'end': 2.0}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        late = pool.submit(
+            late_audio.ingest_late_transcript,
+            uid,
+            {'id': 'late-capture', 'source': 'omi', 'started_at': started, 'data_protection_level': 'standard'},
+            [segment],
+        )
+        try:
+            assert late_mark_ready.wait(15)
+            user.update({'byok': {'active': True, 'last_seen_at': datetime.now(timezone.utc)}})
+            assert users.is_byok_active(uid, firestore_client=client)
+            retry = pool.submit(outbox.run, task.id, token, deferred_callback, now=600)
+            assert retry_ready.wait(15)
+            marker.set({'wipe_status': 'running'})
+            if sql_queue is not None:
+                # Use the same committed queue erase routine as Workerd while both
+                # Firestore writers are still paused.
+                assert sql_queue.execute('SELECT queue_erase_tenant(%s)', (uid,)).fetchone() == (False,)
+            result = user_data_deletion.purge_user_subtree(uid, client, delete_collection_recursive)
+            assert result['status'] == 'ok'
+            marker.update({'wipe_status': 'completed'})
+            assert not task.get().exists
+            wake_count = len(wakes)
+        finally:
+            release.set()
+        late.result(timeout=15)
+        assert retry.result(timeout=15) == 'deferred'
+
+    late_obligation = queue.document(outbox.key(uid, late_ids[0]))
+    rebound_before_sweep = late_obligation.get().exists or task.get().exists
+    candidates = target_intents()
+    assert any(item.get('reason') == 'account_deleted' for item in candidates)
+    clock = [max(item.get('changed_at') for item in candidates) + late_intents.DELAY + timedelta(seconds=1)]
+    monkeypatch.setattr(late_sweeps, '_now', lambda: clock[0])
+    for _ in range(12):
+        late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=client)
+        clock[0] += late_sweeps.PAGE_RETRY
+        if not target_intents():
+            break
+
+    assert sentinel.get().exists
+    residue = {
+        'outbox_rebound_before_sweep': int(rebound_before_sweep),
+        'new_wakes': len(wakes) - wake_count,
+        'owners': int(user.get().exists),
+        'conversations': len(list(user.collection('conversations').list_documents())),
+        'firestore_jobs': sum(job.get('uid') == uid for job in jobs.stream()),
+        'outbox_bindings': sum((item.to_dict() or {}).get('uid') == uid for item in queue.stream()),
+        'late_sweep_candidates': len(target_intents()),
+    }
+    if sql_queue is not None:
+        assert sql_queue.execute('SELECT queue_acquire_tenant(%s)', (uid,)).fetchone() == (False,)
+        assert sql_queue.execute('SELECT uid FROM queue_tenants').fetchall() == [('unrelated-owner',)]
+        assert sql_queue.execute('SELECT uid FROM queue_jobs').fetchall() == [('unrelated-owner',)]
+    assert not any(residue.values()), residue
+
+
 # --- SCA-6184: an export/import copy resets create/update times and drops history. ---
 
 

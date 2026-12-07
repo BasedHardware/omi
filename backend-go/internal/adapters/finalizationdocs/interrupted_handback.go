@@ -12,40 +12,46 @@ import (
 
 const interruptedNotesField = "interrupted_notes_receipt"
 
-// TransferInterruptedNotes offers an already settled Go completion to a durable Python job.
+// TransferInterruptedNotes rechecks the parked job before and after the receipt lookup.
 func (s Store) TransferInterruptedNotes(ctx context.Context, a queue.Admitting, intent finalization.Intent,
 	queueEpoch int64, receipt finalization.NotesReceipt, confirm finalization.CommittedNotesLookup,
 ) error {
 	if !intent.FoldedSync() || intent.OwnerEpoch == math.MaxInt64 || a.Tenant() != intent.Ref.Owner {
 		return finalization.ErrInvalid
 	}
-	transferred, err := s.checkInterruptedNotes(ctx, a, intent, queueEpoch, receipt, false)
+	transferred, err := s.checkOrWriteInterruptedNotes(ctx, a, intent, queueEpoch, receipt, false)
 	if err != nil || transferred {
 		return err
 	}
 	if confirmErr := confirm(ctx, a, receipt); confirmErr != nil {
 		return confirmErr
 	}
-	_, err = s.checkInterruptedNotes(ctx, a, intent, queueEpoch, receipt, true)
+	_, err = s.checkOrWriteInterruptedNotes(ctx, a, intent, queueEpoch, receipt, true)
 	return err
 }
 
-func (s Store) checkInterruptedNotes(ctx context.Context, a queue.Admitting, intent finalization.Intent,
+func (s Store) checkOrWriteInterruptedNotes(ctx context.Context, a queue.Admitting, intent finalization.Intent,
 	queueEpoch int64, receipt finalization.NotesReceipt, write bool,
 ) (bool, error) {
 	var transferred bool
-	err := s.foldedAdmissionTxn(ctx, a, intent.Ref, "interrupted-handback", func(tx *docstore.Tx, ref docstore.Ref, row document) error {
-		var stateErr error
-		transferred, stateErr = interruptedHandbackState(row, intent, queueEpoch, receipt)
-		if stateErr != nil || transferred || !write {
-			return stateErr
+	err := s.foldedAdmissionTxn(ctx, a, intent.Ref, "interrupted-handback", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
+		var verifyErr error
+		transferred, verifyErr = checkInterruptedNotesTransfer(row, intent, queueEpoch, receipt)
+		if verifyErr != nil || transferred || !write {
+			return verifyErr
 		}
-		return s.stageInterruptedResume(tx, ref, row, intent, receipt)
+		return tx.Update(ref, document{
+			"finalization_engine": "python", "finalization_owner_epoch": intent.OwnerEpoch + 1,
+			foldedCustodyField + "." + interruptedNotesField: document{
+				"protocol": int64(2), "job_id": receipt.JobID, "input_revision": receipt.InputRevision,
+				"operation_id": receipt.OperationID,
+			},
+		})
 	})
 	return transferred, err
 }
 
-func interruptedHandbackState(row document, intent finalization.Intent, queueEpoch int64, receipt finalization.NotesReceipt) (bool, error) {
+func checkInterruptedNotesTransfer(row document, intent finalization.Intent, queueEpoch int64, receipt finalization.NotesReceipt) (bool, error) {
 	custody := field[map[string]any](row, foldedCustodyField)
 	if field[bool](row, "deleted") || field[bool](row, "is_deleted") ||
 		field[string](row, "finalization_job_id") != intent.JobID ||
@@ -71,42 +77,6 @@ func interruptedHandbackState(row document, intent finalization.Intent, queueEpo
 		return false, queue.ErrState
 	}
 	return false, nil
-}
-
-func (s Store) stageInterruptedResume(tx *docstore.Tx, ref docstore.Ref, row document, intent finalization.Intent, receipt finalization.NotesReceipt) error {
-	jobRef, err := docstore.Doc(jobs, intent.JobID)
-	if err != nil {
-		return err
-	}
-	created := field[time.Time](field[map[string]any](row, foldedCustodyField), "created_at")
-	if created.IsZero() {
-		return finalization.ErrStale
-	}
-	now := s.Clock.Now().UTC()
-	fields := document{
-		"protocol": int64(2), "job_id": receipt.JobID, "input_revision": receipt.InputRevision, "operation_id": receipt.OperationID,
-	}
-	// The existing Python reconciler dispatches this continuation with the
-	// original job ID. Create it in the same commit as the owner change.
-	resume := document{
-		"schema_version": int64(1), "uid": intent.Ref.Owner, "conversation_id": intent.Ref.ID,
-		"finalization_revision": intent.Revision, "finalization_engine": "python",
-		"finalization_owner_epoch": intent.OwnerEpoch + 1, "notes_gateway_protocol": int64(2),
-		interruptedNotesField: fields, "processing_trigger": string(intent.Trigger),
-		"status": queued, "fanout_status": "pending", "dispatch_generation": int64(1),
-		"created_at": created, "updated_at": now, "reconcile_after_at": now,
-		"projection_generation": projectionGeneration, "projection_shard": projectionShard(intent.JobID),
-	}
-	if err := addProjection(tx, resume, map[string]int64{"accepted": 1, queued: 1}); err != nil {
-		return err
-	}
-	if err := tx.Create(jobRef, resume); err != nil {
-		return err
-	}
-	return tx.Update(ref, document{
-		"finalization_engine": "python", "finalization_owner_epoch": intent.OwnerEpoch + 1,
-		"finalization_status": queued, foldedCustodyField + "." + interruptedNotesField: fields,
-	})
 }
 
 func exactNotesReceipt(row document, receipt finalization.NotesReceipt) bool {

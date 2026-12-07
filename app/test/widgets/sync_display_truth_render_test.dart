@@ -434,4 +434,42 @@ void main() {
       expect(find.text('No new recordings to sync'), findsNothing);
     });
   });
+
+  testWidgets('a backup copy row reads On this phone, never Waiting to sync under No new recordings', (tester) async {
+    Wal phone(int ago, int seconds, {bool refused = false}) {
+      final wal = Wal(
+        timerStart: now.subtract(Duration(seconds: ago)).millisecondsSinceEpoch ~/ 1000,
+        codec: BleAudioCodec.opus,
+        seconds: seconds,
+        status: WalStatus.miss,
+        storage: WalStorage.disk,
+        device: 'synthetic',
+      );
+      if (refused) wal.noteRecordWait(nowSeconds: now.millisecondsSinceEpoch ~/ 1000, longestServerHint: false);
+      return wal;
+    }
+
+    // One refused copy, and one recording made of two refused files (a grouped row).
+    await _pump(tester, const AutoSyncPage(), WalStatus.miss, recordings: [
+      phone(3500, 60, refused: true),
+      phone(3600, 60, refused: true),
+      phone(7200, 60, refused: true),
+    ]);
+    expect(find.text('No new recordings to sync'), findsOneWidget);
+    expect(find.text('On this phone'), findsNWidgets(2));
+    expect(find.text('Waiting to sync'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    // A new recording next to them still waits, and a recording that mixes a copy with new audio does too.
+    await _pump(tester, const AutoSyncPage(), WalStatus.miss, recordings: [
+      phone(3500, 60),
+      phone(3600, 60, refused: true),
+      phone(7200, 60),
+      phone(10800, 60, refused: true),
+    ]);
+    expect(find.text('On this phone'), findsOneWidget);
+    expect(find.text('Waiting to sync'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
 }

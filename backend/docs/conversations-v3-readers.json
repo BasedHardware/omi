@@ -763,6 +763,10 @@
     "policy": "both",
     "reason": "Lifecycle/capture/finalization raw metadata exception; downstream recording guards suppress all paid/derived work."
   },
+  "backend/utils/conversations/interrupted_notes.py:collection": {
+    "policy": "storage",
+    "reason": "Checks the owner-scoped conversation and deletion marker in a transaction before resuming a parked notes operation."
+  },
   "backend/utils/conversations/llm_input_dedupe.py:collection": {
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
@@ -1022,6 +1026,14 @@
   "backend/utils/sync/fsr_metadata.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
+  },
+  "backend/utils/sync/go_finalization.py:collection": {
+    "policy": "storage",
+    "reason": "Checks the exact owner, epoch and source revision in the transaction that releases a refused pending admission."
+  },
+  "backend/utils/sync/go_finalization.py:get_conversation": {
+    "policy": "both",
+    "reason": "Reads owner-scoped callback custody before finalization and reloads it after a pending Go admission is released to Python."
   },
   "backend/utils/sync/minimal_redrive.py:get_conversation": {
     "policy": "both",

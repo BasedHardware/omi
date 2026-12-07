@@ -54,7 +54,13 @@ class ReplayContractTests(unittest.TestCase):
         statuses = (('failed', [{'code': 7}] * 3, 0), ('missing', [], 0), ('successful', [{}, {}, {}], 1))
 
         install_firestore_meter()
-        with FirestoreClient(credentials=AnonymousCredentials()) as client:
+        # Exercise the raw BatchWrite meter with deliberately partial mock replies.
+        # Privacy/Home migration into separate Commits is covered by its own tests.
+        with (
+            FirestoreClient(credentials=AnonymousCredentials()) as client,
+            patch('database.batch_privacy_write_fence.authority_tokens', return_value=[]),
+            patch('database.batch_privacy_write_fence.affects_home', return_value=False),
+        ):
             transport = client.transport
             for bucket, home_write in (('set_true', update), ('deleted', delete)):
                 request = firestore.BatchWriteRequest(

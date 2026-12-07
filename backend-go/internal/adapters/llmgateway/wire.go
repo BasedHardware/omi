@@ -13,6 +13,8 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/google/uuid"
+
 	"github.com/BasedHardware/omi/backend-go/internal/platform/httpx"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -74,13 +76,12 @@ func (c *client) request(ctx context.Context, g queue.Guarded, in Request) (*htt
 	if err != nil {
 		return nil, err
 	}
-	endpoint := c.endpoint
-	key := OperationID(g, in.Step)
-	if in.NotesV2OperationID != "" {
-		if in.Feature != ConversationStructure || in.BYOK != nil || !validNotesV2ID(in.NotesV2OperationID) {
+	endpoint, key := c.endpoint, OperationID(g, in.Step)
+	if in.NotesV2Key != "" {
+		if in.Feature != ConversationStructure || in.BYOK != nil || !validNotesV2Key(in.NotesV2Key) {
 			return nil, classify(CauseRejected, 0, 0)
 		}
-		endpoint, key = c.notesV2Endpoint, in.NotesV2OperationID
+		endpoint, key = endpoint+"-v2", in.NotesV2Key
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
@@ -93,6 +94,9 @@ func (c *client) request(ctx context.Context, g queue.Guarded, in Request) (*htt
 	req.Header.Set(idempotencyHeader, key)
 	req.Header.Set("X-Omi-Request-Id", key)
 	req.Header.Set("X-Omi-LLM-Feature", string(payloadFeature(in)))
+	if in.NotesV2Key != "" {
+		req.Header.Set("X-Omi-Notes-Daily-Usage", "gateway")
+	}
 	switch platform := strings.ToLower(strings.TrimSpace(in.AppPlatform)); platform {
 	case "desktop", "mobile", "web":
 		req.Header.Set("X-Omi-App-Platform", platform)
@@ -101,6 +105,11 @@ func (c *client) request(ctx context.Context, g queue.Guarded, in Request) (*htt
 		return nil, err
 	}
 	return req, nil
+}
+
+func validNotesV2Key(key string) bool {
+	id, err := uuid.Parse(key)
+	return err == nil && id.Version() == 4 && id.Variant() == uuid.RFC4122 && id.String() == key
 }
 
 func (c *client) authorize(req *http.Request, tenant string) {
@@ -216,8 +225,8 @@ type completionResponse struct {
 	} `json:"choices"`
 }
 
-func (c *client) send(scope notesScope, req *http.Request, key string, lookup bool) (string, error) {
-	if err := scope.Err(); err != nil {
+func (c *client) send(caller LiveCaller, req *http.Request, key string, lookup, v2 bool) (string, error) {
+	if err := caller.Err(); err != nil {
 		return "", err
 	}
 	if err := req.Context().Err(); err != nil {
@@ -230,25 +239,27 @@ func (c *client) send(scope notesScope, req *http.Request, key string, lookup bo
 		}
 		return "", classifyTransport(err)
 	}
-	text, err := c.read(resp, key, lookup, strings.HasPrefix(req.URL.String(), c.notesV2Endpoint))
+	text, err := c.read(resp, key, lookup, v2)
 	if closeErr := resp.Body.Close(); closeErr != nil && err == nil {
 		return "", classify(CauseTransient, resp.StatusCode, 0)
 	}
 	return text, err
 }
 
-func (c *client) read(resp *http.Response, key string, lookup, notesV2 bool) (string, error) {
+func (c *client) read(resp *http.Response, key string, lookup, v2 bool) (string, error) {
 	if resp.StatusCode != http.StatusOK {
 		cause, code := readCause(resp)
-		if lookup && ((resp.StatusCode == http.StatusNotFound && code == "idempotency_not_found") ||
-			(!notesV2 && (code == "idempotency_expired" || code == "idempotency_indeterminate"))) {
+		if lookup && v2 && resp.StatusCode == http.StatusNotFound && code == "idempotency_not_found" {
+			return "", ErrNotesV2Absent
+		}
+		if lookup && !v2 && (code == "idempotency_not_found" || code == "idempotency_expired" || code == "idempotency_indeterminate") {
 			return "", ErrNotCommitted
 		}
 		delay := httpx.RetryAfter(resp.Header.Get("Retry-After"), c.clock.Now())
 		return "", classify(cause, resp.StatusCode, delay)
 	}
 	if resp.Header.Get(idempotencyAck) != key {
-		if lookup && !notesV2 {
+		if lookup && !v2 {
 			return "", ErrNotCommitted
 		}
 		return "", classify(CauseIndeterminate, resp.StatusCode, 0)

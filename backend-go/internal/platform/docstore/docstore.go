@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"time"
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/api/option"
@@ -215,8 +216,10 @@ func (s *Store) ReadGuarded(ctx context.Context, live Live, owner, collection, i
 
 // Tx is one fenced transaction. Its methods are valid only inside the callback.
 type Tx struct {
-	store *Store
-	tx    *firestore.Transaction
+	store        *Store
+	tx           *firestore.Transaction
+	owner        string
+	privacyPaths map[string]struct{}
 }
 
 // Fenced runs fn in one transaction that has first read owner's deletion marker. It
@@ -251,7 +254,7 @@ func (s *Store) fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 	attempts := 0
 	err = s.client.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
 		attempts++
-		fenced := &Tx{store: s, tx: tx}
+		fenced := &Tx{store: s, tx: tx, owner: owner}
 		var fields map[string]any
 		exists, getErr := fenced.Get(marker, &fields)
 		if getErr != nil {
@@ -262,6 +265,9 @@ func (s *Store) fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 		}
 		if fnErr := fn(fenced); fnErr != nil {
 			return fnErr
+		}
+		if rotateErr := fenced.rotatePrivacyTokens(); rotateErr != nil {
+			return rotateErr
 		}
 		return live.Err()
 	}, options...)
@@ -277,16 +283,25 @@ func (t *Tx) Get(ref Ref, dst any) (bool, error) {
 
 // Create writes a new document. The transaction fails with ErrExists if one is there.
 func (t *Tx) Create(ref Ref, value any) error {
+	if err := t.notePrivacyWrite(ref, true, false, value); err != nil {
+		return err
+	}
 	return t.tx.Create(t.store.client.Doc(ref.path), value)
 }
 
 // Set writes a document, replacing any that is there.
 func (t *Tx) Set(ref Ref, value any) error {
+	if err := t.notePrivacyWrite(ref, true, false, value); err != nil {
+		return err
+	}
 	return t.tx.Set(t.store.client.Doc(ref.path), value)
 }
 
 // Merge writes the supplied fields, creating the document if absent.
 func (t *Tx) Merge(ref Ref, fields map[string]any) error {
+	if err := t.notePrivacyWrite(ref, true, true, fields); err != nil {
+		return err
+	}
 	return t.tx.Set(t.store.client.Doc(ref.path), fields, firestore.MergeAll)
 }
 
@@ -296,11 +311,25 @@ const DeleteField = firestore.Delete
 // Update changes the named fields of an existing document. The transaction fails with
 // ErrMissing if there is none, so an update can never bring back a deleted document.
 func (t *Tx) Update(ref Ref, fields map[string]any) error {
+	return t.UpdateAtVersion(ref, fields, time.Time{})
+}
+
+// UpdateAtVersion additionally requires the server version observed by the caller.
+// A zero version uses the ordinary existence precondition.
+func (t *Tx) UpdateAtVersion(ref Ref, fields map[string]any, version time.Time) error {
+	if len(fields) != 0 {
+		if err := t.notePrivacyWrite(ref, false, true, fields); err != nil {
+			return err
+		}
+	}
 	updates := make([]firestore.Update, 0, len(fields))
 	for path, value := range fields {
 		updates = append(updates, firestore.Update{Path: path, Value: value})
 	}
-	return t.tx.Update(t.store.client.Doc(ref.path), updates)
+	if version.IsZero() {
+		return t.tx.Update(t.store.client.Doc(ref.path), updates)
+	}
+	return t.tx.Update(t.store.client.Doc(ref.path), updates, firestore.LastUpdateTime(version))
 }
 
 // classify turns an SDK error into one of this package's errors. An error that fn returned

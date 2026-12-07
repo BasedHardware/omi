@@ -90,7 +90,7 @@ def test_scoped_decisions_become_memo_eligible_and_reuse_is_token_certified(worl
         check(db)
         reads.clear()
         check(db)
-    assert reads == [TOKEN]  # the second decision is certified by the token read alone
+    assert reads == [TOKEN, ('account_deletions', UID)]
     assert metrics.MEMO_INELIGIBLE.labels('no_attempt', 'other')._value.get() == before
 
 

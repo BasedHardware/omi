@@ -222,12 +222,15 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
     }
     # SCA-3508 (c'): the pump has no certificate site, so it drops the certificate binding.
     no_certificate_site = {'BPP_CERT_MODE'}
+    migration_epoch_key = 'FIRESTORE_MIGRATION_EPOCH'
     assert pump['forbidden_env'] == [
         *integration['forbidden_env'],
         *sorted(integration_only_logging),
         *sorted(no_certificate_site),
+        migration_epoch_key,
     ]
     assert not no_certificate_site & set(pump['env'])
+    assert migration_epoch_key not in pump['env']
     assert pump['service_account'] == integration['service_account']
     train_pins = {'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'BATCH_PROJECTION_OUTBOX'}
     live_title_key = 'CONVERSATIONS_V3_LIVE_TITLE'
@@ -263,6 +266,7 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
             live_title_key,
             fast_finish_key,
             first_week_key,
+            migration_epoch_key,
         }
         | train_pins
         | set(long_finish_pins)

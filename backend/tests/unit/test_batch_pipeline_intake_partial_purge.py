@@ -11,6 +11,7 @@ keeps about them, in one transaction, and recomputes the derived total.
 from __future__ import annotations
 
 import ast
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -274,7 +275,7 @@ def _owner_plane(monkeypatch, jobs: dict[str, dict], intake: dict) -> StrictFire
     monkeypatch.setattr(purge.queries, 'owner_documents', owner_documents)
     monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', lambda *a, **k: [])
     monkeypatch.setattr(purge, '_delete_job', delete_job)
-    monkeypatch.setattr(purge, 'advance_privacy_generation', lambda *a, **k: 1)
+    monkeypatch.setattr(purge, 'begin_privacy_purge', lambda *a, **k: (1, datetime(2026, 1, 1, tzinfo=timezone.utc)))
     monkeypatch.setattr(purge, 'finish_privacy_purge', lambda *a, **k: None)
     monkeypatch.setattr(purge, '_purge_owner_fairness', lambda *a, **k: None)
     monkeypatch.setattr(purge, 'purge_jobstore_owner', lambda *a, **k: 0)

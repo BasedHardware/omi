@@ -1205,6 +1205,16 @@
     "SYNC_BACKFILL_USER_DAILY_HOURS": {
       "seeded": "2026-10-25"
     },
+    "WORKER_SYNC_FINALIZATION_CONTROL_AUDIENCE": {
+      "owner": "platform (SCA-3551)",
+      "review_by": "2026-12-14",
+      "reason": "OIDC audience for the authenticated Go sync admission endpoint. Review alongside Slice B serving configuration."
+    },
+    "WORKER_SYNC_FINALIZATION_CONTROL_ORIGIN": {
+      "owner": "platform (SCA-3551)",
+      "review_by": "2026-12-14",
+      "reason": "Service origin for the authenticated Go sync admission endpoint. Review alongside Slice B serving configuration."
+    },
     "SYNC_BACKFILL_WORKER_API_URL": {
       "owner": "infracost / syncsplit",
       "review_by": "2026-12-06",

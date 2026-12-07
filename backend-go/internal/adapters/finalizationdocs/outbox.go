@@ -31,16 +31,22 @@ const (
 
 // Store is the fenced Firestore persistence for finalization's ordinary intents.
 type Store struct {
+	IdentityStage   string
 	Docs            *docstore.Store
 	Codec           crypt.Codec
 	Clock           clock.Clock
 	Archive         ClosedArchive
 	MergeRetraction MergeRetraction
 	SyncOnly        bool
+	// SummaryLedgerTTL is the retention for terminal ordinary-sync summary rows.
+	// A zero value disables these observations.
+	SummaryLedgerTTL time.Duration
+	// ObserveSummaryLedgerFailure reports failed best-effort accounting.
+	ObserveSummaryLedgerFailure func()
 	// ObserveFoldedAttempts receives attempt counts per transaction phase.
 	ObserveFoldedAttempts func(phase string, attempts int)
 	// StageSyncBind stages the owner bind and existing Home receipt writes.
-	StageSyncBind func(*docstore.Tx, finalization.Ref, docstore.Ref, map[string]any) error
+	StageSyncBind func(*docstore.Tx, finalization.Ref, docstore.Ref, map[string]any, time.Time) error
 }
 
 // ErrUnsupported identifies admission paths needing recovery or backfill evidence

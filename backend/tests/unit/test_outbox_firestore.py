@@ -25,7 +25,7 @@ PAYLOAD = {'conversation_id': 'c', 'language': 'en'}
 def rows(state, monkeypatch):  # noqa: F811
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
     monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id, **_kwargs: False)
     return state
 
 
@@ -121,7 +121,7 @@ def test_claim_key_fences_stale_wakes_busy_leases_and_not_due_rows(rows):
 
 def test_privacy_fence_discards_before_claim(rows, monkeypatch):
     _enqueue(1.0)
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id: True)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id, **_kwargs: True)
     assert outbox.claim_key(KEY, rows[0][KEY]['task_token'], 120, now=10) is Outcome.DISCARDED
 
 

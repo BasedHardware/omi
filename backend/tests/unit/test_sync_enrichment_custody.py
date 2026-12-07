@@ -271,3 +271,83 @@ def test_probe_racing_active_lease_cannot_rotate_its_token(admitted, sweep_query
     monkeypatch.setattr(reprocess, '_wake_exists', exhausted)
     assert reprocess.sweep(now=240) == {'repaired': 0, 'error': 0}
     assert rows[key]['task_token'] == original and len(tasks) == 1
+
+
+def _completed_go_notes_row():
+    return {
+        'status': 'completed',
+        'sync_content_revision': 4,
+        'finalization_job_id': 'go-job',
+        'finalization_revision': 1,
+        'finalization_engine': 'python',
+        'finalization_owner_epoch': 3,
+        'summary_output_present': True,
+        'structured': {'overview': 'Already delivered notes'},
+        'go_finalization_custody': {
+            'generation': 'conversation_v1',
+            'uid': 'u',
+            'conversation_id': 'c',
+            'job_id': 'go-job',
+            'finalization_engine': 'go',
+            'finalization_revision': 1,
+            'finalization_owner_epoch': 2,
+            'processing_trigger': 'sync_update',
+            'status': 'completed',
+            'terminal_outcome': 'success',
+            'fanout_status': 'completed',
+            'go_fanout_sync_revision': 4,
+            'handed_back_sync_revision': 4,
+        },
+    }
+
+
+def test_ordinary_callback_reuses_go_notes_after_completed_handback(admitted, monkeypatch):
+    from utils.enrichment import callback as enrichment
+
+    row = _completed_go_notes_row()
+    monkeypatch.setattr(enrichment.conversations_db, 'get_conversation', lambda *_, **_kwargs: deepcopy(row))
+    deserialize = Mock(return_value=SimpleNamespace(structured=row['structured'], discarded=False))
+    monkeypatch.setattr(enrichment, 'deserialize_conversation', deserialize)
+    provider = Mock(side_effect=AssertionError('the handed-back revision already has notes'))
+    monkeypatch.setattr(enrichment, 'process_conversation', provider)
+
+    rows, tasks = admitted
+    key = reprocess.key('u', 'c')
+    assert reprocess.run(key, tasks[0]['task_token'], enrichment.enrich_conversation, now=120) == 'processed'
+    assert rows[key]['summary_seen']
+    deserialize.assert_called_once_with(row)
+    provider.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'sync_content_revision': 5},
+        {'finalization_owner_epoch': 4},
+        {'finalization_job_id': 'another-job'},
+        {'transcript_correction_overlay': {'revision': 1}},
+        {'sync_processing_hold': {'held': True}},
+        {'structured': {'overview': ''}},
+        {'is_deleted': True},
+    ],
+)
+def test_go_notes_reuse_requires_current_settled_handback(change):
+    from utils.sync.go_finalization import completed_notes_for_current_revision
+
+    row = _completed_go_notes_row()
+    assert completed_notes_for_current_revision('u', 'c', row)
+    assert not completed_notes_for_current_revision('u', 'c', {**row, **change})
+    assert not completed_notes_for_current_revision('another-owner', 'c', row)
+
+
+def test_go_notes_reuse_does_not_short_circuit_forced_processing():
+    from utils.conversations.summary_delivery import REPAIR_CONTEXT
+    from utils.sync.go_finalization import completed_notes_for_current_revision
+
+    row = _completed_go_notes_row()
+    assert not completed_notes_for_current_revision('u', 'c', row, force=True)
+    token = REPAIR_CONTEXT.set({})
+    try:
+        assert not completed_notes_for_current_revision('u', 'c', row)
+    finally:
+        REPAIR_CONTEXT.reset(token)

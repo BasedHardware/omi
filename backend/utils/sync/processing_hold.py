@@ -25,6 +25,8 @@ MIN_QUIET_SECONDS = 120
 MAX_HOLD_SECONDS = 3600
 MAX_LATE_RUNS = 1
 FIELD = 'sync_processing_hold'
+GO_CANDIDATE = 'go_admission_candidate'
+GO_PENDING_FULL_SNAPSHOT = 'go_pending_full_snapshot'
 
 
 class ProcessingDeferred(RuntimeError):
@@ -246,3 +248,44 @@ def completion_patch(
     state.update(full_snapshot=dict(snapshot), pending_since=None, held=False)
     state.pop('unprocessed_donor', None)
     return state
+
+
+def settlement_patch(
+    existing: Mapping[str, Any],
+    snapshot: dict | None,
+    *,
+    automatic: bool = True,
+    for_go: bool = False,
+    accepted: float | None = None,
+) -> dict:
+    from utils.conversations import summary_delivery
+
+    state = dict(existing.get(FIELD) or {})
+    if not for_go and snapshot is not None:
+        state = completion_patch(existing, snapshot, automatic=automatic)
+    else:
+        state.update(pending_since=None, held=False, unprocessed_donor=False)
+    state.pop(GO_CANDIDATE, None)
+    state.pop(GO_PENDING_FULL_SNAPSHOT, None)
+    updates: dict[str, Any] = {FIELD: state}
+    if for_go:
+        # Go promotes this source snapshot only when it commits usable notes.
+        if snapshot is not None:
+            state[GO_PENDING_FULL_SNAPSHOT] = snapshot
+        updates.update(finalization_engine='pending', finalization_owner_epoch=1)
+        pending = existing.get('summary_first_pending_at')
+        hold_start = (existing.get(FIELD) or {}).get('pending_since')
+        # Intake can stamp a provisional summary clock before enrolling the
+        # outbox. Bind this hold's clock to the durable wake on transfer.
+        # A summary clock from before the hold belongs to older debt.
+        provisional = (
+            hold_start is not None
+            and (type(pending) is int or type(pending) is float)
+            and pending >= timestamp(hold_start)
+        )
+        if accepted is not None and ('summary_first_pending_at' not in existing or provisional):
+            updates['summary_first_pending_at'] = accepted
+            updates['summary_due_at'] = existing.get(
+                'summary_due_at', accepted + summary_delivery.summary_deadline_seconds(existing)
+            )
+    return updates
