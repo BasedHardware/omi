@@ -1018,10 +1018,12 @@ void main() {
         WakeTrigger.periodic,
         WakeTrigger.liveTailDurable,
         WakeTrigger.mobileBatchReady,
+        WakeTrigger.connectivityRestored,
       ]) {
         harness.backlog.add('wal-${trigger.name}');
         await harness.coordinator.wake(trigger);
       }
+      expect(harness.retryBudgetResets, 1, reason: 'local retry-budget reset still runs on connectivity restore');
       expect(harness.reconcilePasses, 0, reason: 'HTTP reconcile waits for parked burst or unpark');
       expect(harness.drainPasses, 0);
       expect(harness.liveCaptureDrainPasses, 0, reason: 'live-capture WALs wait for parked burst or unpark');

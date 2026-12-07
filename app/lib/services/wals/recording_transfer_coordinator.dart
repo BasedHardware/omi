@@ -721,12 +721,17 @@ class RecordingTransferCoordinator {
         trigger != WakeTrigger.liveTailDurable &&
         (_foreground || backlogWake);
     try {
+      if (trigger == WakeTrigger.connectivityRestored) {
+        await _onConnectivityRestored?.call();
+        if (expired()) return;
+      }
       final heldForPark = !_foreground && _holdsBacklogForParkedUplink(trigger);
       if (heldForPark) {
         // The live uplink is parked so Wi-Fi can sleep across the 150 s interval.
         // Skip HTTP reconcile and all background uploads (both historical and newly
-        // sealed live-capture WALs); device custody discovery still runs on backlog
-        // wakes and all audio uploads together on the next parkedUplinkBurst or unpark.
+        // sealed live-capture WALs); local connectivity recovery and device custody
+        // discovery still run, and all audio uploads together on the next
+        // parkedUplinkBurst or unpark.
         if (canDrainBacklog()) {
           await _discover();
           if (expired()) return;
@@ -735,10 +740,6 @@ class RecordingTransferCoordinator {
         }
         UploadTrace.instance.noteGate('background');
         return;
-      }
-      if (trigger == WakeTrigger.connectivityRestored) {
-        await _onConnectivityRestored?.call();
-        if (expired()) return;
       }
       // Uploaded jobs are resolved before a whole-WAL drain can offer any
       // retryable bytes. `syncAll` only uploads `miss`, preserving job ids.
@@ -844,13 +845,9 @@ class RecordingTransferCoordinator {
     }
   }
 
-  /// User-initiated uploads and the parked burst itself are never held.
+  /// The user's own ring upload and the parked burst itself are never held.
   bool _holdsBacklogForParkedUplink(WakeTrigger trigger) {
-    if (trigger == WakeTrigger.manualRingUpload ||
-        trigger == WakeTrigger.userRetry ||
-        trigger == WakeTrigger.parkedUplinkBurst) {
-      return false;
-    }
+    if (trigger == WakeTrigger.manualRingUpload || trigger == WakeTrigger.parkedUplinkBurst) return false;
     final holds = holdsBacklogForParkedUplink;
     if (holds == null) return false;
     try {
