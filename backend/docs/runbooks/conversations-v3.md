@@ -456,17 +456,23 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   recording, unreadable, more than 32 other pending recordings from 12 hours before it to its end, a
   failed read) counts `outcome="unproven"`.
 - **Fence while held.** A load that reads any recording within 10 seconds of a held head's time, as a
-  seed or through a closure, loads the head too, and the owner parks as before the head was set aside.
-  That park names no head.
+  seed or through a closure, placed or owed, loads the head too. If that load overflows, the park names no
+  head, ends the head's hold and counts `outcome="pulled_back"`. `v3_set_aside_reason` then reads
+  `pulled_back` for that head: it is seeded first again, the owner parks on it as before the change, and
+  it is not set aside again while it stays owed. The time check cannot see a placed neighbour, so without
+  this the head would be set aside and pulled back once a day. It leaves the list once it lands.
 - **Hold.** The head joins `v3_size_quarantine` with a 24 hour hold and `v3_set_aside_reason` records why.
   It stays `v3_pending`. After the hold it is seeded again and stays listed, unheld; if it overflows the
   same way it is set aside on that attempt. Heads take at most 32 of the 64 slots. The skips and the
   pruning are the size quarantine's.
 - **Never set aside:** `account_deletion`, `target_exists` and `target_deleted`.
-- **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside`, `full`, `overlap` or
-  `unproven`, one count per park) and `omi_fallback_total{component="conversations_v3",to_mode="head_set_aside"}`.
-  An owner still parked on a budget whose `v3_blocked_head` does not advance holds an open window or an
-  unlocked row, is on the allowlist, or keeps loading a held head with a recording of its time.
+- **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside`, `full`, `overlap`,
+  `unproven` or `pulled_back`, one count per park) and
+  `omi_fallback_total{component="conversations_v3",to_mode="head_set_aside"}`. `set_aside` without a
+  `pulled_back` soon after is a release that held. An owner still parked on a budget whose
+  `v3_blocked_head` does not advance holds an open window or an unlocked row, or is on the allowlist. One
+  whose run is past five parks with nothing set aside has a head marked `pulled_back`, or one counted as
+  `overlap` or `unproven`.
 - **Rollback.** Set the switch off on live builders: ids named in `v3_set_aside_reason` stop being skipped
   at once and leave the list on the next size park. Size quarantine ids are unaffected.
 

@@ -483,6 +483,8 @@ async def _load_live_batch(
                 db_executor, store.load, uid, **options, **extra, lease_token=token, sibling_reads=sibling_reads
             )
         except Conflict as error:
+            if str(error) in budget_reasons and unlocked_page is not None:
+                error.pulled = tuple(sorted(unlocked_page.fenced))
             if str(error) in budget_reasons and _seed_limits(options) == (1, 0) and unlocked_page is not None:
                 # Not when this very load also held an open window (one that opened since the other lane ran),
                 # or pulled a set-aside head back in: the overflow is then not the seed's own.
@@ -591,7 +593,11 @@ def _quarantine_park(error, pending_limit, page):
         return {'quarantine': found}
     # A closure-budget park pinned on one pending recording (_load_live_batch): record_blocked counts its run.
     head = error.head if isinstance(error, Conflict) and head_set_aside_filters() else None
-    return {'head': head} if head else {}
+    if head:
+        return {'head': head}
+    # ... or one whose load pulled set-aside heads back in: record_blocked ends their hold.
+    pulled = error.pulled if isinstance(error, Conflict) and head_set_aside_filters() else ()
+    return {'pulled': pulled} if pulled else {}
 
 
 def _reached(starts, recordings, existing, planned, neighbours=None):

@@ -106,7 +106,7 @@ spec:
         # for runbook readback. At most 120 series per instance: 2 lanes × 3 priorities ×
         # 19 histogram series for the transcript outcome, plus 6 settlement outcomes.
         # #27655: parks by reason and what a park set aside. At most 38 series per instance: 26 blocked
-        # reasons, and 3 set-aside reasons by 4 outcomes.
+        # reasons, 2 size outcomes, and 2 closure budgets by 5 head outcomes.
         - action: keep
           sourceLabels:
             - __name__

@@ -118,7 +118,7 @@ spec:
         # SCA-6950: the automatic summary retry sweep runs here; its outcome counter (20 closed outcomes)
         # and metered LLM tokens (model x input/output) are the Done-check readback.
         # #27655: parks by reason and what a park set aside. At most 38 series per instance: 26 blocked
-        # reasons, and 3 set-aside reasons by 4 outcomes.
+        # reasons, 2 size outcomes, and 2 closure budgets by 5 head outcomes.
         - action: keep
           sourceLabels:
             - __name__

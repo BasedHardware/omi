@@ -36,14 +36,22 @@ for the narrow case that can be proven from the pass itself:
 - **The loader keeps the fence.** While a head is set aside, a load that reads any recording whose time
   is within 10 seconds of the head's, as a seed or through a closure, owed or not, loads the head too, as
   it did before the head was set aside. The overflow of such a load is not blamed on its seed. The held
-  heads' times are read once per pass.
+  heads' times are read once per load ladder.
+- **A pulled back head is released for good.** The time check reads only pending recordings. A placed
+  recording next to the head (back to back audio) that a later seed's closure or time neighbours reach
+  pulls the head back in on every pass. The overflowing load names the heads it pulled in
+  (`Conflict.pulled`), and the park ends their hold, counts `outcome="pulled_back"` and marks them
+  `pulled_back` in `v3_set_aside_reason`. Such a head is seeded first again, parks the owner as before
+  the change, and is not set aside again while it stays owed. Without the mark it would read as alone
+  after every hold, be set aside on its first repeat and be pulled back by the next pass, once a day.
 - **Set aside like a size quarantine.** Same list, same 24 hour hold, same skips in seeding, the pass
   chain and the sweep, same pruning of ids that stopped being pending. Heads take at most 32 of the 64
   slots. `v3_set_aside_reason` records why each head is listed. The recording stays `v3_pending`. When
   its hold lapses it is seeded again and stays listed, unheld; if it overflows the same way it is set
   aside on that attempt.
 - **Signals.** `omi_conversations_v3_set_aside_total{reason,outcome}` counts parks, for set-asides of
-  both kinds: `set_aside`, `full` (no room, on every park until there is), `overlap` and `unproven`. A
+  both kinds: `set_aside`, `full` (no room, on every park until there is), `overlap`, `unproven` and
+  `pulled_back`. A
   head set-aside also records `omi_fallback_total{component="conversations_v3",to_mode="head_set_aside",
   reason="closure_budget"}`, degraded or exhausted. The sync scrape profiles now keep the set-aside
   counter and `omi_conversations_v3_blocked_total`.
@@ -68,11 +76,15 @@ is on, each attributable budget park counts one pass, so a parked owner's head i
 fifth hourly pass, about four to five hours later. There is no backfill and no operator step. On Dec 7,
 16 of the 30 `v3_derived_budget` owners held no open window and no unlocked row; the other 14 and the
 one `v3_source_closure_budget` owner held an open window and stay parked. 16 is an upper bound: the head
-must also be completed and alone in time.
+must also be completed and alone in time, and no later seed may read a recording within 10 seconds of
+it. Back to back recordings are the normal case for pendant audio, so the share that stays released is
+unknown and may be small.
 
 Extra cost: a park pinned on a head reads the lease and the listed ids (field-masked, up to 64). A due
-park also reads the head and at most 34 pending recordings around it. A load reads the held heads once
-per pass, and each head it pulls back in once more. No new index.
+park also reads the head and at most 34 pending recordings around it, fully decoded. A load ladder
+reads and decodes the held heads once (a retry after a commit-time batch cap runs a new ladder, so up to
+four times a pass), and each head it pulls back in once more. The decoded time is not cached on the
+lease: late text can move a head's last line, and a stale time would be a hole in the fence. No new index.
 
 Rollback: set the switch off on the builder runners. Head ids stop being skipped at once and are dropped
 from the list on the next size park; size quarantine ids are unaffected.

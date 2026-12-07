@@ -279,6 +279,8 @@ def at(seconds, length=10, **updates):
         (at(-3600, status='in_progress'), False),  # Started earlier and still recording.
         # Ended before the head began, but late text runs into it.
         (at(-60, transcript_segments=[{'text': 'late text', 'start': 0, 'end': 65}]), False),
+        # The same with no end time: the outline ends such a line at its start.
+        (at(-60, transcript_segments=[{'text': 'late text', 'start': 65}]), False),
         (at(21), True),
         (at(-60), True),
         (at(5, deleted=True), True),  # Terminal: never placed.
@@ -514,20 +516,20 @@ def test_the_loader_loads_a_set_aside_head_with_a_pending_recording_that_meets_i
         return page.pending_ids, set(recordings), page.fenced
 
     # Never the copy without the head: the head is loaded with it.
-    assert loaded() == (('b',), {'a', 'b'}, True)
+    assert loaded() == (('b',), {'a', 'b'}, {'a'})
     late_copy(rows, seconds=35)  # Five seconds after the head's last line: still inside the sync-repeat window.
-    assert loaded() == (('b',), {'a', 'b'}, True)
+    assert loaded() == (('b',), {'a', 'b'}, {'a'})
     late_copy(rows, seconds=41)  # Clear of the head's time: seeded past the head as before.
-    assert loaded() == (('b',), {'b'}, False)
+    assert loaded() == (('b',), {'b'}, frozenset())
     late_copy(rows)
     rows[LEASE][WHY] = {}  # A size quarantine is not a head: its skip is unchanged.
-    assert loaded() == (('b',), {'b'}, False)
+    assert loaded() == (('b',), {'b'}, frozenset())
     rows[LEASE][WHY] = {'a': BUDGET}
     rows[C + 'a']['v3_pending'] = False  # The head landed meanwhile: nothing to load with the copy.
-    assert loaded() == (('b',), {'b'}, False)
+    assert loaded() == (('b',), {'b'}, frozenset())
 
 
-def test_the_held_heads_are_read_once_per_pass(monkeypatch):
+def test_the_held_heads_are_read_once_per_load_ladder(monkeypatch):
     monkeypatch.setattr(
         store, 'decode_row', lambda uid, snap: {**snap.to_dict(), '_v3_revision': 1} if snap.exists else None
     )
@@ -545,7 +547,7 @@ def test_the_held_heads_are_read_once_per_pass(monkeypatch):
         return get_all(self, refs, field_paths)
 
     monkeypatch.setattr(MemoryQuery, 'get_all', counting)
-    page = UnlockedPage()  # One pass: every attempt down the ladder shares its page.
+    page = UnlockedPage()  # One load ladder: every attempt down it shares its page.
     for limit in (32, 8, 1):
         store.load('u', pending_limit=limit, unlocked_page=page, firestore_client=MemoryQuery(rows))
     assert reads.count(['a']) == 1
@@ -608,18 +610,23 @@ async def test_a_recording_that_turns_up_over_a_set_aside_heads_time_is_never_pl
     rows = frozen.rows
     rows[LEASE].update({**hold('a'), WHY: {'a': BUDGET}})
     late_copy(rows)
-    overlap = counted(BUDGET, 'overlap')
+    before = counted(BUDGET, 'pulled_back'), counted(BUDGET, 'set_aside'), counted(BUDGET, 'overlap')
     # The head is loaded with the copy, so the pass overflows as it did before the head was set aside. The
-    # copy is not blamed for the head's overflow: no run, nothing new set aside.
+    # copy is not blamed for the head's overflow. The hold is over, and counted: the head is seeded first again
+    # and parks the owner as before the change.
     assert await frozen.run(PASSES + 1) == ['blocked'] * (PASSES + 1)
     assert frozen.passes == [] and rows[C + 'b']['v3_pending'] is True and rows[C + 'c']['v3_pending'] is True
-    assert not rows[LEASE].get(RUN) and rows[LEASE][LIST] == ['a']
-    # Once its hold lapses the head is seeded first again. While the copy is owed it is not set aside again:
-    # parked as before the change, and counted.
-    rows[LEASE][store.SIZE_QUARANTINE_AT_FIELD]['a'] -= store.SIZE_QUARANTINE_HOLD
+    assert rows[LEASE][LIST] == ['a'] and rows[LEASE][WHY] == {'a': store.PULLED_BACK}
+    assert store.size_quarantined('u') == frozenset() and rows[LEASE][RUN]['id'] == 'a'
+    # It is not set aside again, however long it keeps failing: the next pass would only pull it back.
+    ripen(rows[LEASE])
     assert await frozen.run(2) == ['blocked'] * 2
     assert frozen.passes == [] and store.size_quarantined('u') == frozenset()
-    assert counted(BUDGET, 'overlap') == overlap + 2
+    assert (counted(BUDGET, 'pulled_back'), counted(BUDGET, 'set_aside'), counted(BUDGET, 'overlap')) == (
+        before[0] + 1,
+        before[1],
+        before[2],
+    )
     assert rows[C + 'b']['v3_pending'] is True and rows[C + 'c']['v3_pending'] is True
 
 
@@ -706,7 +713,7 @@ def test_the_loader_loads_a_set_aside_head_with_a_recording_its_closure_reaches_
     # The seed is still the healthy recording; the head is loaded because of what the seed's closure reached.
     assert page.pending_ids == ('c',)
     assert set(recordings) == {'a', 'c', 'p'}
-    assert page.fenced
+    assert page.fenced == {'a'}
     rows[C + 'p'].update(started_at=AT + timedelta(seconds=41), finished_at=AT + timedelta(seconds=51))
     page = UnlockedPage()
     recordings, _, _ = store.load('u', pending_limit=1, unlocked_page=page, firestore_client=MemoryQuery(rows))
@@ -725,8 +732,10 @@ async def test_a_recording_a_closure_reaches_over_a_set_aside_heads_time_is_neve
     through_a_row(rows)
     assert await frozen.run(PASSES) == ['blocked'] * PASSES
     assert frozen.passes == [] and rows[C + 'p']['v3_pending'] is True and rows[C + 'c']['v3_pending'] is True
-    # The seed whose closure reached the head is not blamed for the head's overflow: no run, nothing new set aside.
-    assert not rows[LEASE].get(RUN) and rows[LEASE][LIST] == ['a']
+    # The seed whose closure reached the head is not blamed for the head's overflow: nothing new is set aside,
+    # and the only run is the released head's own.
+    assert rows[LEASE][LIST] == ['a'] and rows[LEASE][WHY] == {'a': store.PULLED_BACK}
+    assert rows[LEASE][RUN]['id'] == 'a'
 
 
 @pytest.mark.asyncio
@@ -819,3 +828,103 @@ def test_a_receipt_copy_is_matched_only_to_a_capture_whose_stored_span_overlaps_
     touching = capture('copy', 5, 4, LIVE_LINE, 'sync:wal-1', **estimated)
     assert matched(touching) == {'copy'} and met(live, touching)
     assert receipt_copy.MAX_OFFSET > store.SET_ASIDE_SLACK.total_seconds()
+
+
+def test_a_set_aside_head_a_load_pulled_back_in_is_released_counted_and_not_set_aside_again(
+    lease, switched_on, monkeypatch
+):
+    timed(lease, 'a')
+    timed(lease, 'b', 1)
+    held = lease.rows[LEASE]
+    run_out(held)
+    assert store.size_quarantined('u') == {'a'}
+    before = counted(BUDGET, 'pulled_back'), counted(BUDGET, 'set_aside'), fallbacks('degraded')
+    # An id that is not a held head (unknown, or a size quarantine) changes nothing.
+    assert store.record_blocked('u', 'token', BUDGET, pulled=('zz',))
+    assert store.size_quarantined('u') == {'a'} and counted(BUDGET, 'pulled_back') == before[0]
+    # A later seed's load read a recording of the head's time, pulled the head back in and overflowed.
+    assert store.record_blocked('u', 'token', BUDGET, pulled=('a',))
+    assert counted(BUDGET, 'pulled_back') == before[0] + 1
+    # The hold is over: the head is seeded first again and the owner waits out the backoff, as before the change.
+    assert store.size_quarantined('u') == frozenset() and store.backoff_state('u')[0] is not None
+    assert held[LIST] == ['a'] and held[WHY] == {'a': store.PULLED_BACK}
+    assert 'a' not in held[store.SIZE_QUARANTINE_AT_FIELD]
+    # It is never set aside again while it stays owed, and its time is not read for it either.
+    checks = []
+    monkeypatch.setattr(store, '_head_check', lambda *a: checks.append(a) or ('alone', None))
+    run_out(held)
+    assert checks == []
+    assert store.size_quarantined('u') == frozenset() and held[WHY] == {'a': store.PULLED_BACK}
+    assert (counted(BUDGET, 'set_aside'), fallbacks('degraded')) == before[1:]
+    assert store.backoff_state('u')[0] is not None
+    # Once it lands the next park that prunes forgets it.
+    lease.rows[C + 'a']['v3_pending'] = False
+    park(head='b')
+    assert held[LIST] == [] and held[WHY] == {}
+
+
+def test_a_pull_back_is_ignored_with_the_switch_off(lease, monkeypatch):
+    held = lease.rows[LEASE]
+    held.update({**hold('a'), WHY: {'a': BUDGET}})
+    stamp = dict(held[store.SIZE_QUARANTINE_AT_FIELD])
+    lease.client.reads = []
+    assert store.record_blocked('u', 'token', BUDGET, pulled=('a',))
+    assert held[WHY] == {'a': BUDGET} and held[store.SIZE_QUARANTINE_AT_FIELD] == stamp
+
+
+def back_to_back(rows):
+    """A placed recording that starts five seconds after the long head ends, and a pending one whose time
+    neighbours reach its row but none of the head's own (they sit at the head's start, two hours earlier)."""
+    rows[C + 'a']['finished_at'] = AT + timedelta(hours=2)
+    start = AT + timedelta(hours=2, seconds=5)
+    rows[C + 'p'] = source(
+        'p', started_at=start, finished_at=start + timedelta(seconds=10), claims=[claim('dp', start, 10)]
+    )
+    rows[C + 'p']['v3_pending'] = False
+    rows[C + 'dp'] = derived('dp', start, 10, ['p'])
+    healthy(rows, 'n', hours=2 + 30 / 3600)  # Thirty seconds after the head's last line: clear of its time.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('minute', [0, 1])
+async def test_an_overflow_names_the_set_aside_heads_its_load_pulled_back_in(monkeypatch, minute):
+    monkeypatch.setenv('CONVERSATIONS_V3_HEAD_SET_ASIDE', 'on')
+    rows = {}
+    heavy_head(rows)
+    back_to_back(rows)
+    rows[LEASE] = {**hold('a'), WHY: {'a': BUDGET}}
+    error = await overflow(monkeypatch, rows, minute)
+    # The seed is not blamed, and the park learns which hold the load undid.
+    assert error.head is None and error.pulled == ('a',)
+    assert service._quarantine_park(error, None, UnlockedPage()) == {'pulled': ('a',)}
+    monkeypatch.setenv('CONVERSATIONS_V3_HEAD_SET_ASIDE', 'off')
+    assert service._quarantine_park(error, None, UnlockedPage()) == {}
+
+
+@pytest.mark.asyncio
+async def test_a_head_the_next_seed_pulls_back_in_is_not_set_aside_day_after_day(frozen, switched_on):
+    # The time check reads only pending recordings, so it cannot see the placed neighbour. Without a record of
+    # the pull-back the head would read as alone after every hold, be set aside on its first repeat and be
+    # pulled back by the next pass, counted as set aside each time while the owner never moves.
+    rows = frozen.rows
+    back_to_back(rows)
+    before = counted(BUDGET, 'set_aside'), counted(BUDGET, 'pulled_back'), fallbacks('degraded')
+    assert await frozen.run(PASSES - 1) == ['blocked'] * (PASSES - 1)
+    ripen(rows[LEASE])
+    assert await frozen.run(1) == ['blocked']
+    assert store.size_quarantined('u') == {'a'}
+    # The next seed's neighbours reach the placed recording, the head is loaded with it and the load overflows.
+    assert await frozen.run(1) == ['blocked']
+    assert store.size_quarantined('u') == frozenset() and rows[LEASE][WHY] == {'a': store.PULLED_BACK}
+    # From here the owner is parked on the head as on main, for as many days as it stays owed.
+    for _ in range(3):
+        assert await frozen.run(PASSES - 1) == ['blocked'] * (PASSES - 1)
+        ripen(rows[LEASE])
+        assert await frozen.run(2) == ['blocked'] * 2
+        assert store.size_quarantined('u') == frozenset()
+    assert frozen.passes == [] and rows[C + 'n']['v3_pending'] is True
+    assert (counted(BUDGET, 'set_aside'), counted(BUDGET, 'pulled_back'), fallbacks('degraded')) == (
+        before[0] + 1,
+        before[1] + 1,
+        before[2] + 1,
+    )

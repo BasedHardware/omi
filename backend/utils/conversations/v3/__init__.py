@@ -33,6 +33,8 @@ class Conflict(RuntimeError):
     size_commit: tuple[Mapping, Mapping, list] | None = None
     # The one pending recording whose closure, loaded with nothing else, overflowed a closure budget.
     head: str | None = None
+    # The set-aside heads the overflowing load pulled back in (UnlockedPage.fenced).
+    pulled: tuple[str, ...] = ()
 
 
 @dataclass
@@ -48,10 +50,10 @@ class UnlockedPage:
     # The derived rows each recording's time-neighbour query loaded: an independent document's neighbours
     # load on every pass too, so the attribution veto follows these edges as well as claims and sources.
     neighbours: dict[str, frozenset[str]] = field(default_factory=dict)
-    # This load pulled a set-aside head back in because a recording it loaded meets the head's time
+    # The set-aside heads this load pulled back in because a recording it loaded meets their time
     # (database.conversations_v3._heads_met): its overflow is not its seed's to answer for.
-    fenced: bool = False
-    # The held set-aside heads' times, read once per pass (database.conversations_v3._held_head_spans).
+    fenced: frozenset[str] = frozenset()
+    # The held set-aside heads' times, read once per load ladder (database.conversations_v3._held_head_spans).
     head_spans: dict[str, Any] | None = None
 
 
