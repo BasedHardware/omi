@@ -70,7 +70,8 @@ Sync, the single-file page, On the Way and the device tile
 (`AudioPipelineState.autoUploadOff`, ahead of "Waiting for internet"). The two
 Offline Sync pages add one line naming the reason and the Sync action; On the
 Way has no Sync action, so it drops its "Uploads by itself" line and shows only
-the status. While a Sync runs (`autoUploadOffShown`), every surface goes back
+the status; its footnote about failed recordings retrying in the background is
+hidden whenever the gate names a reason. While a Sync runs (`autoUploadOffShown`), every surface goes back
 to "Waiting to sync" and "Uploading": the recordings behind the current batch
 are on their way. Audio still on the device reads "On your device" on both
 Offline Sync pages while the gate is off; backup copies, on-device-only and

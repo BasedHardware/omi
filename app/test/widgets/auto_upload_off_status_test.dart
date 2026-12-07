@@ -240,6 +240,34 @@ void main() {
     });
   });
 
+  // The footnote says failed recordings keep retrying in the background. Nothing retries by itself
+  // while automatic upload is off, so On the Way does not say it then.
+  group('On the Way footnote', () {
+    final footnote = find.byKey(const Key('on_the_way_footnote'));
+
+    testWidgets('hidden while automatic upload is off, in both modes', (tester) async {
+      for (final prefs in <Map<String, Object>>[_customStt, _autoSyncOff]) {
+        await _pump(tester, await _onTheWay(), prefs, recordings: [_phone(1800), _phone(3 * 3600)..retryCount = 1]);
+        expect(footnote, findsNothing, reason: '$prefs');
+        expect(find.textContaining('keep retrying'), findsNothing, reason: '$prefs');
+        expect(find.text(_status), findsOneWidget, reason: '$prefs');
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('shown as today in default mode and while a Sync runs', (tester) async {
+      await _pump(tester, await _onTheWay(), const {});
+      expect(footnote, findsOneWidget);
+      expect(find.textContaining('keep retrying in the background'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      await _pump(tester, await _onTheWay(), _customStt, syncing: true);
+      expect(footnote, findsOneWidget, reason: 'a Sync is running: its failures are retried by that Sync');
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   group('Offline Sync, Auto-Sync switched off', () {
     testWidgets('rows and the line name the switch', (tester) async {
       await _pump(tester, const AutoSyncPage(), _autoSyncOff);

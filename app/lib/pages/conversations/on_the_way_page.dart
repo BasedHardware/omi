@@ -238,14 +238,16 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                   ],
                 ),
               ],
-              Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, 0),
-                child: Text(
-                  l.onTheWayFootnote,
-                  key: const Key('on_the_way_footnote'),
-                  style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+              // It says failed recordings keep retrying in the background: not while automatic upload is off.
+              if (uploadOff == null)
+                Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, 0),
+                  child: Text(
+                    l.onTheWayFootnote,
+                    key: const Key('on_the_way_footnote'),
+                    style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+                  ),
                 ),
-              ),
             ],
           );
         }
