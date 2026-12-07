@@ -365,7 +365,9 @@ void main() {
     testWidgets('the Offline Sync card is calm when only held uploads remain', (tester) async {
       await _pump(tester, const AutoSyncPage(), WalStatus.uploaded,
           recordings: [upload(3600, 120, held: true), upload(40 * 86400, 600, held: true, uploadedAgo: 39 * 86400)]);
-      expect(find.text('All recordings synced'), findsOneWidget);
+      // Calm, but no completion claim: the server made no conversation from them.
+      expect(find.text('No new recordings to sync'), findsOneWidget);
+      expect(find.text('All recordings synced'), findsNothing);
       expect(find.textContaining('Transcribing ·'), findsNothing);
       expect(find.text('Processing on Omi…'), findsNothing);
       expect(find.text('Uploads waiting on the server'), findsNothing);
@@ -382,15 +384,16 @@ void main() {
       // Only held uploads: nothing is pending, and both are listed as synced recordings.
       await _pump(tester, const AutoSyncPage(), WalStatus.uploaded,
           recordings: [upload(3600, 120, held: true), upload(40 * 86400, 600, held: true, uploadedAgo: 39 * 86400)]);
-      expect(find.text('All recordings synced'), findsOneWidget);
+      expect(find.text('No new recordings to sync'), findsOneWidget);
       expect(find.text('Pending'), findsOneWidget, reason: 'no amount beside Pending');
       expect(find.textContaining('Pending ·'), findsNothing);
       expect(find.text('No pending recordings'), findsOneWidget);
       expect(find.text('Transcribing'), findsNothing);
-      expect(find.text('Processed'), findsNothing);
+      expect(find.text('Transcription unavailable'), findsNothing);
       await tester.tap(find.text('Synced'));
       await tester.pump();
-      expect(find.text('Processed'), findsNWidgets(2));
+      expect(find.text('Transcription unavailable'), findsNWidgets(2));
+      expect(find.text('Processed'), findsNothing, reason: 'the server made no conversation from them');
       expect(find.text('Transcribing'), findsNothing);
       expect(find.text('No synced recordings yet'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -402,13 +405,33 @@ void main() {
       expect(find.text('Pending · 5m'), findsOneWidget);
       expect(find.text('Transcribing'), findsOneWidget);
       expect(find.textContaining('· 2m'), findsNothing, reason: 'the held recording is not in the Pending list');
-      expect(find.text('Processed'), findsNothing);
+      expect(find.text('Transcription unavailable'), findsNothing);
       await tester.tap(find.text('Synced'));
       await tester.pump();
-      expect(find.text('Processed'), findsOneWidget);
+      expect(find.text('Transcription unavailable'), findsOneWidget);
+      expect(find.text('Processed'), findsNothing);
       expect(find.textContaining('· 2m'), findsOneWidget);
       expect(find.text('Transcribing'), findsNothing);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a synced recording with a held file is not labelled Processed', (tester) async {
+      // Two consecutive files of one recording: the first transcribed, the second held.
+      final done = upload(3600, 75)..status = WalStatus.synced;
+      await _pump(tester, const AutoSyncPage(), WalStatus.uploaded,
+          recordings: [upload(3525, 75, held: true), done, upload(9 * 3600, 60)..status = WalStatus.synced]);
+      expect(find.text('No new recordings to sync'), findsOneWidget);
+      await tester.tap(find.text('Synced'));
+      await tester.pump();
+      expect(find.text('Transcription unavailable'), findsOneWidget, reason: 'the two-file recording');
+      expect(find.text('Processed'), findsOneWidget, reason: 'the recording with no held file');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('without a held upload the card still reads All recordings synced', (tester) async {
+      await _pump(tester, const AutoSyncPage(), WalStatus.synced);
+      expect(find.text('All recordings synced'), findsOneWidget);
+      expect(find.text('No new recordings to sync'), findsNothing);
     });
   });
 }

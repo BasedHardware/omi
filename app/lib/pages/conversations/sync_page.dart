@@ -73,7 +73,9 @@ class WalListItem extends StatelessWidget {
 
   (Color, String) _rowStatus(BuildContext context, bool hasError) {
     final l = context.l10n;
-    if (wal.status == WalStatus.uploaded && !wal.serverHeld && !wal.countsAsPendingWork()) {
+    // Listed as synced, but the server produced no conversation from it.
+    if (wal.serverHeld) return (OmiColors.textTertiary, l.transcriptionUnavailable);
+    if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       return (OmiColors.textSecondary, l.syncDetailsTranscribing);
     }
     final state = wal.syncDisplayState;
@@ -579,7 +581,8 @@ class _SyncPageState extends State<SyncPage> {
       title = l.deviceUploadsWaitingOnServer;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     } else {
-      title = l.syncCardAllBackedUp;
+      // A server-held upload was never transcribed, so no completion claim while one is kept.
+      title = syncProvider.uploadedWals.any((w) => w.serverHeld) ? l.syncCardNoNewRecordings : l.syncCardAllBackedUp;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
 

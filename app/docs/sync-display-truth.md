@@ -37,7 +37,16 @@ server's hint and `SyncJobPoller.heldPollInterval` (six hours). It leaves the
 pending inventory above, the stalled-upload list and the sheet's "Uploaded files
 awaiting results" count; "Audio files" still counts it. Its display state
 (`Wal.syncDisplayState`) is `synced`, so Offline Sync lists it on the Synced tab
-as "Processed" and not on the Pending tab, and Recording Info reads "Processed".
+and not on the Pending tab. It is never called processed, because the server
+made no conversation from it: its row, its files sheet and Recording Info read
+"Transcription unavailable" (`transcriptionUnavailable`), and a recording block
+shows that label when any of its files is held (`RecordingBlock.representative`).
+While a held upload is kept and nothing is pending or stalled, the Offline Sync
+card reads "No new recordings to sync" instead of "All recordings synced".
+Deleting a synced recording that includes a held file names the server copy as
+well as the kept conversations. The receipt long-poll (`ReceiptWaiter`) leaves
+held jobs out, since the server never writes a receipt note for them; they stay
+on the six-hour status poll.
 The mark is display only: custody, deletion, retries and the backlog telemetry
 never read it, and deleting the recording is still confirmed as deleting an
 upload, because its server job goes too.

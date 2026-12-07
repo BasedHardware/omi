@@ -198,6 +198,17 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a server-held upload reads Transcription unavailable, not Processed or Transcribing', (tester) async {
+    await pumpRow(
+        tester,
+        makeWal(WalStatus.uploaded)
+          ..jobId = 'job-held'
+          ..serverHeld = true);
+    expect(find.text('Transcription unavailable'), findsOneWidget);
+    expect(find.text('Processed'), findsNothing);
+    expect(find.text('Transcribing'), findsNothing);
+  });
+
   testWidgets('a processed recording without a conversation does not claim one was created', (tester) async {
     await pumpRow(tester, makeWal(WalStatus.synced));
     expect(find.text('Processed'), findsOneWidget);

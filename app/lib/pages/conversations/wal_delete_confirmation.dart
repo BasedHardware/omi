@@ -14,6 +14,9 @@ import 'package:omi/services/wals/wal.dart';
 ///
 /// If any file is only on this device, preserve its loss warning. For a fully uploaded
 /// selection, promise server erasure only when every member has a job handle.
+///
+/// A synced recording can include a server-held file (they share the Synced tab). Its delete gets
+/// the upload's message followed by [AppLocalizations.deleteRecordingKeepsConversation].
 ({String title, String message}) walDeleteConfirmation(
   AppLocalizations l10n,
   Iterable<Wal> wals, {
@@ -25,8 +28,18 @@ import 'package:omi/services/wals/wal.dart';
   // confirmed as the upload it is.
   final states = selected.map((w) => w.serverHeld ? WalSyncDisplayState.uploaded : w.syncDisplayState).toList();
   final allOnServer = states.every((s) => s == WalSyncDisplayState.uploaded || s == WalSyncDisplayState.synced);
+  // Promise server erasure only when every upload in the selection has a job handle.
+  final uploads = selected.where((w) => w.status == WalStatus.uploaded);
+  final erasesServerCopy =
+      uploads.every((w) => (w.jobId ?? '').isNotEmpty) && !(serverCancelPaused ?? ServerCancelPause.instance.paused);
+  final uploadTitle = erasesServerCopy ? l10n.deleteFromServerTitle : l10n.deleteWhileProcessingTitle;
+  final uploadMessage = erasesServerCopy ? l10n.deleteFromServerMessage : l10n.deleteWhileProcessingMessage;
   if (states.contains(WalSyncDisplayState.synced)) {
     final keepsConversation = l10n.deleteRecordingKeepsConversation;
+    // A synced recording can hold a server-held file: deleting it also cancels that upload.
+    if (allOnServer && selected.any((w) => w.serverHeld)) {
+      return (title: uploadTitle, message: '$uploadMessage\n\n$keepsConversation');
+    }
     return (
       title: l10n.deleteRecording,
       message: allOnServer ? keepsConversation : '$notUploadedMessage\n\n$keepsConversation',
@@ -35,8 +48,5 @@ import 'package:omi/services/wals/wal.dart';
   if (selected.isEmpty || !allOnServer) {
     return (title: l10n.deleteRecording, message: notUploadedMessage);
   }
-  if (selected.every((w) => (w.jobId ?? '').isNotEmpty) && !(serverCancelPaused ?? ServerCancelPause.instance.paused)) {
-    return (title: l10n.deleteFromServerTitle, message: l10n.deleteFromServerMessage);
-  }
-  return (title: l10n.deleteWhileProcessingTitle, message: l10n.deleteWhileProcessingMessage);
+  return (title: uploadTitle, message: uploadMessage);
 }

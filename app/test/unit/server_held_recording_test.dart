@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -18,6 +20,7 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
@@ -233,6 +236,99 @@ void main() {
       now = now.add(day - SyncJobPoller.heldPollInterval);
       expect(poller.dueForPass(['held']), ['held']);
     });
+
+    // A held job never leaves a receipt note, so a wait on it would only reopen every 20 s.
+    test('a held job leaves the receipt long-poll, and a plain processing answer brings it back', () async {
+      ReliabilityExperiments.overrideForTesting({'receipt_long_poll'});
+      addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+      final waits = <List<String>>[];
+      final ends = <Completer<void>>[];
+      var held = true;
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          persistWals: (_) async {},
+          receiptWaitFetcher: (ids, abort) {
+            waits.add([...ids]..sort());
+            final end = Completer<void>();
+            ends.add(end);
+            // The server's wait ends without a note, as it does for a held job.
+            return Future.any([abort, end.future]).then((_) => const SyncReceiptBatch({}, {}));
+          },
+          jobStatusFetcher: (id) async => _ok(held && id == 'job-held.bin'
+              ? _heldJson(id)
+              : {'job_id': id, 'status': 'processing', 'poll_after_ms': 20000}));
+      await File('${dir.path}/held.bin').writeAsBytes([1]);
+      await File('${dir.path}/active.bin').writeAsBytes([1]);
+      final heldWal = uploaded('held.bin');
+      sync.testWals = [heldWal, uploaded('active.bin')];
+      sync.startReceiptWait((_) async {});
+      await pumpEventQueue();
+      expect(waits, [
+        ['job-active.bin', 'job-held.bin']
+      ]);
+
+      await sync.reconcileUploadedWals();
+      expect(heldWal.serverHeld, isTrue);
+      ends.last.complete();
+      await pumpEventQueue();
+      expect(waits.last, ['job-active.bin'], reason: 'the next wait leaves the held job out');
+
+      held = false;
+      now = now.add(SyncJobPoller.heldPollInterval);
+      await sync.reconcileUploadedWals();
+      await pumpEventQueue();
+      expect(heldWal.serverHeld, isFalse);
+      expect(waits.last, ['job-active.bin', 'job-held.bin'], reason: 'clearing the mark reopens the wait with it');
+
+      sync.stopReceiptWait();
+      await pumpEventQueue();
+      await sync.stop();
+    });
+
+    test('with only held jobs no receipt wait stays open', () async {
+      ReliabilityExperiments.overrideForTesting({'receipt_long_poll'});
+      addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+      var waits = 0;
+      final ends = <Completer<void>>[];
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          persistWals: (_) async {},
+          receiptWaitFetcher: (ids, abort) {
+            waits++;
+            final end = Completer<void>();
+            ends.add(end);
+            return Future.any([abort, end.future]).then((_) => const SyncReceiptBatch({}, {}));
+          },
+          jobStatusFetcher: (id) async => _ok(_heldJson(id)));
+      await File('${dir.path}/held.bin').writeAsBytes([1]);
+      sync.testWals = [uploaded('held.bin')];
+      sync.startReceiptWait((_) async {});
+      await pumpEventQueue();
+      await sync.reconcileUploadedWals();
+      ends.last.complete();
+      await pumpEventQueue();
+      expect(waits, 1);
+
+      // A restart with the saved mark opens none at all.
+      final restarted = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          persistWals: (_) async {},
+          receiptWaitFetcher: (ids, abort) {
+            waits++;
+            return abort.then((_) => const SyncReceiptBatch({}, {}));
+          },
+          jobStatusFetcher: (id) async => _ok(_heldJson(id)));
+      restarted.testWals = [uploaded('held.bin')..serverHeld = true];
+      restarted.startReceiptWait((_) async {});
+      await pumpEventQueue();
+      expect(waits, 1);
+
+      sync.stopReceiptWait();
+      restarted.stopReceiptWait();
+      await pumpEventQueue();
+      await sync.stop();
+      await restarted.stop();
+    });
   });
 
   group('the recording', () {
@@ -310,6 +406,53 @@ void main() {
       expect(views.legacyPending, containsAll([held, active]));
       expect(views.synced, isEmpty);
       expect(views.syncedCount, 0);
+    });
+
+    test('a recording with a held file is not reported healthier than that file', () {
+      final held = uploaded('held.bin')..serverHeld = true;
+      final done = uploaded('done.bin')..status = WalStatus.synced;
+      final active = uploaded('active.bin');
+      expect(RecordingBlock([done, held]).representative, held);
+      expect(RecordingBlock([held, done]).representative, held);
+      expect(RecordingBlock([done, held]).state, WalSyncDisplayState.synced, reason: 'still a Synced tab row');
+      expect(RecordingBlock([held, active]).representative, active, reason: 'a file still on its way outranks it');
+      expect(RecordingBlock([done, done]).representative.serverHeld, isFalse);
+    });
+
+    test('deleting a synced recording that has a held file also names the server copy', () {
+      final en = lookupAppLocalizations(const Locale('en'));
+      final held = uploaded('held.bin')..serverHeld = true;
+      final done = uploaded('done.bin')..status = WalStatus.synced;
+      final keeps = en.deleteRecordingKeepsConversation;
+
+      for (final block in [
+        [held, done],
+        [done, held],
+      ]) {
+        final copy = walDeleteConfirmation(en, block, notUploadedMessage: 'fallback', serverCancelPaused: false);
+        expect(copy.title, en.deleteFromServerTitle);
+        expect(copy.message, '${en.deleteFromServerMessage}\n\n$keeps');
+      }
+      // The server's cancel switch is off, or the held file has no job handle: no erasure promise.
+      final paused = walDeleteConfirmation(en, [held, done], notUploadedMessage: 'fallback', serverCancelPaused: true);
+      expect(paused.title, en.deleteWhileProcessingTitle);
+      expect(paused.message, '${en.deleteWhileProcessingMessage}\n\n$keeps');
+      final jobless = uploaded('jobless.bin')
+        ..serverHeld = true
+        ..jobId = null;
+      final noHandle =
+          walDeleteConfirmation(en, [jobless, done], notUploadedMessage: 'fallback', serverCancelPaused: false);
+      expect(noHandle.message, '${en.deleteWhileProcessingMessage}\n\n$keeps');
+
+      // Unchanged: a synced recording alone, and a selection with a file only on this phone.
+      final plain = walDeleteConfirmation(en, [done], notUploadedMessage: 'fallback', serverCancelPaused: false);
+      expect(plain.title, en.deleteRecording);
+      expect(plain.message, keeps);
+      final onlyHere = uploaded('here.bin')..status = WalStatus.miss;
+      final loss =
+          walDeleteConfirmation(en, [onlyHere, held, done], notUploadedMessage: 'fallback', serverCancelPaused: false);
+      expect(loss.title, en.deleteRecording);
+      expect(loss.message, 'fallback\n\n$keeps');
     });
 
     test('deleting a held recording is still confirmed as deleting an upload', () {
