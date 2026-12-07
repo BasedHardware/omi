@@ -250,7 +250,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     } else {
       // All synced, or nothing recorded yet: the same calm baseline, so the card never pops in/out.
-      title = l.syncCardAllBackedUp;
+      // A server-held upload was never transcribed, so no completion claim while one is kept.
+      title = p.uploadedWals.any((w) => w.serverHeld) ? l.syncCardNoNewRecordings : l.syncCardAllBackedUp;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
     // Independent of the branch above: a sync that created conversations can
@@ -627,7 +628,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     const SizedBox(height: 3),
                     Text(
                       label,
-                      maxLines: 1,
+                      // Two lines: at the largest text size a long label lost its last word.
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: _rowSubtitleStyle(color),
                     ),
@@ -808,7 +810,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     const SizedBox(height: 3),
                     Text(
                       label,
-                      maxLines: 1,
+                      // Two lines: at the largest text size a long label lost its last word.
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: _rowSubtitleStyle(color),
                     ),
@@ -840,6 +843,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   }
 
   (Color, String) _rowLabel(Wal wal, {List<Wal>? block}) {
+    // Listed as synced, but the server produced no conversation from it.
+    if (wal.serverHeld) return (OmiColors.textTertiary, context.l10n.transcriptionUnavailable);
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       return (OmiColors.textSecondary, context.l10n.syncDetailsTranscribing);
     }

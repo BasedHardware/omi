@@ -214,7 +214,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   List<Wal> get uploadedWals => derivedWals.uploaded;
   List<Wal> get pendingDeletableWals => derivedWals.deletable;
   int get pendingStatusCount => derivedWals.legacyPendingCount;
-  int get syncedStatusCount => derivedWals.statusCounts[WalStatus.synced] ?? 0;
+  int get syncedStatusCount => derivedWals.syncedCount;
   int get corruptedStatusCount => derivedWals.corruptedCount;
 
   bool get isRateLimited => SyncRateLimiter.instance.isLimited;

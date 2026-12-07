@@ -70,6 +70,10 @@ bool walIsConversationCopy(Wal wal) =>
     !walIsOnDevice(wal) &&
     ((wal.conversationId?.isNotEmpty ?? false) || wal.recordWaitCopy);
 
+/// Uploaded recordings still waiting for the server's result ("Uploaded files awaiting results").
+/// A server-held recording ([Wal.serverHeld]) is not waiting for one.
+int uploadsAwaitingResults(Iterable<Wal> uploaded) => uploaded.where((w) => !w.serverHeld).length;
+
 /// Where unsynced audio is sitting right now. Drives the Sync details sheet.
 class SyncPipelineAmounts {
   const SyncPipelineAmounts({
