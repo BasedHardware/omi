@@ -70,6 +70,9 @@ jobs:
     # The organization runner group permits only the workflow definition on main.
     uses: BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main
     permissions:
+      # Validation ceiling for the callee's merge-group-only cancel jobs.
+      # The PR worker runs with the callee's read-only defaults.
+      actions: write
       contents: read
       # GitHub validates the previous main worker's reporter permission during rollout.
       # Its write job only runs on push/schedule. PR test jobs have read access.
@@ -86,6 +89,9 @@ jobs:
     with:
       standard_runner: true
     permissions:
+      # Validation ceiling for the callee's merge-group-only cancel jobs.
+      # The PR worker runs with the callee's read-only defaults.
+      actions: write
       contents: read
       issues: read
 

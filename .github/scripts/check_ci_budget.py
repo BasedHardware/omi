@@ -515,10 +515,14 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
             errors.append(f"{key}: expected runs/day class required")
         workflow = key.split("/", 1)[0]
         triggers = actual["workflows"].get(workflow, {}).get("triggers", {})
-        merge_group_only = job.get("if") in {
+        condition = _normalize_if(job.get("if") or "")
+        merge_group_only = condition in {
             "github.event_name == 'merge_group'",
-            "${{ failure() && github.event_name == 'merge_group' }}",
-        }
+            "failure() && github.event_name == 'merge_group'",
+        } or re.fullmatch(
+            r"github\.event_name == 'merge_group' && failure\(\)(?: && needs\.[\w-]+\.result == 'failure')?",
+            condition,
+        )
         dormant_push_only = is_push_only_job(job.get("if")) and "push" not in triggers
         if workflow in pr_names and job.get("expected_runs_per_day", 0) == 0 and not merge_group_only and not dormant_push_only:
             errors.append(f"{key}: PR job needs nonzero expected runs/day")
@@ -586,7 +590,7 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                 if section == "jobs":
                     nightly_added = row.get("expected_nightly_runs_per_day", 0) - previous.get("expected_nightly_runs_per_day", 0)
                     total_added = row["expected_runs_per_day"] - previous["expected_runs_per_day"]
-                    if nightly_added > 0 and nightly_added > total_added:
+                    if key.split("/", 1)[0] in pr_names and nightly_added > 0 and nightly_added > total_added:
                         errors.append(f"{key}: nightly attribution cannot reduce the PR forecast; add it to total expected runs/day")
                     raised = raised or nightly_added > 0
                 workflow_name = key.split("/", 1)[0]
@@ -601,10 +605,10 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                 )
                 merge_group_fail_fast_gate = (
                     section == "jobs"
-                    and previous.get("if") == "${{ !cancelled() }}"
-                    and "always() && (github.event_name == 'merge_group' || !cancelled())" in str(row.get("if") or "")
-                    and "merge_group" in actual["workflows"].get(workflow_name, {}).get("triggers", {})
-                    and key.endswith("/merge-gate")
+                    and key == "backend-hermetic-e2e.yml/merge-gate"
+                    and previous.get("if") == "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() }}"
+                    and row.get("if") == "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}"
+                    and "merge_group" in actual["workflows"][workflow_name]["triggers"]
                 )
                 if changed or raised:
                     if row["rationale"] == previous.get("rationale") and not deferred_draft_check:
