@@ -1314,6 +1314,30 @@ void main() {
       expect(copy.recordWaitUntil, 0);
     });
 
+    test('a new recording still uploads while a copy waits its six hours', () async {
+      final sync = ledger();
+      final copy = await seed(sync);
+      for (var i = 0; i < 4; i++) {
+        await sync.syncAll();
+        now = now.add(const Duration(minutes: 30));
+      }
+      expect(posts, hasLength(4));
+      expect(copy.recordWaitHolds(now.millisecondsSinceEpoch ~/ 1000), isTrue);
+
+      final fresh = _makeWal(timerStart: now.millisecondsSinceEpoch ~/ 1000 - 60, filePath: 'fresh.bin');
+      await File('${tempDir.path}/fresh.bin').writeAsBytes([1, 0, 0, 0, 7]);
+      sync.testWals = [copy, fresh];
+      answer = () => posts.last.contains('copy.bin') ? recordWait : null;
+      await sync.syncAll();
+
+      expect(posts, hasLength(5));
+      expect(posts.last, ['fresh.bin']);
+      expect(fresh.status, WalStatus.uploaded);
+      expect(fresh.recordWaitAnswers, 0);
+      expect(copy.status, WalStatus.miss);
+      expect(copy.recordWaitAnswers, 4);
+    });
+
     test('a different answer resets the streak', () async {
       final sync = ledger();
       final copy = await seed(sync);
