@@ -613,6 +613,7 @@ def assign_in_transaction(
             extent['started_at'] = incoming['started_at'] + timedelta(seconds=min(s['start'] for s in selected))
             extent['finished_at'] = incoming['started_at'] + timedelta(seconds=max(s['end'] for s in selected))
         recorded_input_finish = extent['finished_at']
+        own_extent = {**extent}
         if plan_target_id and plan_target:
             matched[plan_target_id] = plan_target
             target_span = (
@@ -632,7 +633,6 @@ def assign_in_transaction(
             else:
                 extent['started_at'] = min(extent['started_at'], plan_target['started_at'])
                 extent['finished_at'] = max(extent['finished_at'], plan_target['finished_at'])
-        own_extent = {**extent}
         while True:
             if isolated_id:
                 # Preserve only this input, with no inherited donor content or
