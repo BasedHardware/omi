@@ -116,6 +116,37 @@ extension _CaptureUplinkPolicy on CaptureController {
     return true;
   }
 
+  /// Names the step a pendant audio start stopped at; `Recording Start Failed` reports it.
+  /// [stepsOf] is the recording the attempt began under: null for a check-only entry, and a
+  /// recording that has since ended takes no step from an attempt that outlived it.
+  void _noteStartStep(RecordingStartStep step, String? stepsOf) =>
+      _recordingTelemetry.noteStartStep(step, recordingId: stepsOf);
+
+  bool _audioStartStopped(RecordingStartStep step, String? stepsOf) {
+    _noteStartStep(step, stepsOf);
+    return false;
+  }
+
+  /// The ownership or call state that keeps the pendant from streaming, if any.
+  RecordingStartStep? _pendantStartBlock({bool owner = true, bool omiCall = true}) {
+    final staged = _capture.stagedReadModel;
+    if (_pendantSuspension != null) return RecordingStartStep.pendantSuspended;
+    if (owner && !staged.pendantOwns) return RecordingStartStep.pendantNotOwner;
+    if (staged.callActive || (omiCall && _omiCallActive)) return RecordingStartStep.callActive;
+    return null;
+  }
+
+  /// Why the capture policy, a call or a changed pendant refuses audio now, if anything does.
+  RecordingStartStep? _audioStartBlock(int revision, int? deviceRevision) {
+    if (!_admitsCapture(revision)) {
+      final muted = _preferences.capturePolicy.muted;
+      return muted ? RecordingStartStep.captureMuted : RecordingStartStep.capturePolicyChanged;
+    }
+    if (_omiCallActive) return RecordingStartStep.callActive;
+    if (_deviceIdentityStale(deviceRevision)) return RecordingStartStep.deviceChanged;
+    return null;
+  }
+
   bool get _committedUplinkAdmitted =>
       !_captureControllerDisposed &&
       _capture.readModel.phase == CapturePhase.pendantLive &&
@@ -141,7 +172,7 @@ extension _CaptureUplinkPolicy on CaptureController {
         if (!_committedUplinkAdmitted) continue;
         await _ensureDeviceSocketConnection();
         if (!_committedUplinkAdmitted) continue;
-        if (_bleBytesStream == null) await _initiateDeviceAudioStreaming();
+        if (_bleBytesStream == null) await _initiateDeviceAudioStreaming(activeRecordingId);
         if (_committedUplinkAdmitted &&
             recordingState == RecordingState.deviceRecord &&
             (!_usesNativeIngress || _ingressPort?.supportsIngressHealth == false)) {
@@ -208,7 +239,7 @@ extension _CaptureUplinkPolicy on CaptureController {
     if (!_admitsCapture(revision)) return;
     await _ensureDeviceSocketConnection();
     if (!_admitsCapture(revision)) return;
-    await _initiateDeviceAudioStreaming();
+    await _initiateDeviceAudioStreaming(activeRecordingId);
     if (!_admitsCapture(revision) || (_bleBytesStream == null && !SyncWakeScope.syncOnly)) return;
     updateRecordingState(RecordingState.deviceRecord);
     _publishCaptureChange();
