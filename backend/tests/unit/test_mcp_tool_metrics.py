@@ -1,6 +1,8 @@
 """Unsampled per-tool Prometheus metrics for hosted MCP tools/call (synthetic calls, no IO)."""
 
-from unittest.mock import patch
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -155,3 +157,40 @@ def test_client_family_labels_are_the_bounded_analytics_families():
 def test_reloading_with_a_different_shape_fails_loudly():
     with pytest.raises(ValueError, match='different shape'):
         tool_metrics._registered('omi_mcp_tool_calls_total', tool_metrics.Counter, ['tool'], lambda: None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'methods,label',
+    [(('ping',), 'ping'), (('ping', 'ping'), 'batch'), (('arbitrary-client-method',), 'unknown')],
+)
+async def test_post_observes_request_duration_once(methods, label, capsys):
+    messages = [{'jsonrpc': '2.0', 'id': index + 1, 'method': method} for index, method in enumerate(methods)]
+    body = messages[0] if len(messages) == 1 else messages
+    request = SimpleNamespace(json=AsyncMock(return_value=body), headers={})
+    before = histogram_count(tool_metrics.MCP_REQUEST_DURATION_SECONDS, label)
+    with (
+        patch.object(mcp_transport, 'authenticate_mcp_request', return_value=_auth()),
+        patch.object(mcp_transport, 'check_rate_limit_inline'),
+        patch.object(mcp_transport, 'schedule_mcp_active'),
+    ):
+        response = await mcp_transport.handle_post_request(request, None, path_kind='canonical')
+    assert response.status_code == 200
+    assert histogram_count(tool_metrics.MCP_REQUEST_DURATION_SECONDS, label) == before + 1
+    event = json.loads(capsys.readouterr().out)
+    for phase in ('auth_ms', 'admission_ms', 'dispatch_ms'):
+        assert isinstance(event[phase], int)
+        assert event[phase] >= 0
+
+
+@pytest.mark.asyncio
+async def test_request_metric_failure_does_not_fail_post():
+    request = SimpleNamespace(json=AsyncMock(return_value={'jsonrpc': '2.0', 'id': 1, 'method': 'ping'}), headers={})
+    with (
+        patch.object(mcp_transport, 'authenticate_mcp_request', return_value=_auth()),
+        patch.object(mcp_transport, 'check_rate_limit_inline'),
+        patch.object(mcp_transport, 'schedule_mcp_active'),
+        patch.object(tool_metrics.MCP_REQUEST_DURATION_SECONDS, 'labels', side_effect=RuntimeError('registry')),
+    ):
+        response = await mcp_transport.handle_post_request(request, None, path_kind='canonical')
+    assert response.status_code == 200

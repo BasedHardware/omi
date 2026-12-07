@@ -835,6 +835,9 @@ def _emit_request_observability(
     client_name: str,
     tool_name: Optional[str],
     duration_ms: float,
+    auth_ms: float,
+    admission_ms: float,
+    dispatch_ms: float,
 ) -> None:
     """The 100% ``mcp_request`` structured log plus the daily ``MCP Active`` marker."""
     log_mcp_request(
@@ -847,6 +850,9 @@ def _emit_request_observability(
         http_status=http_status,
         path=path_kind,
         duration_ms=duration_ms,
+        auth_ms=auth_ms,
+        admission_ms=admission_ms,
+        dispatch_ms=dispatch_ms,
         tool_name=tool_name,
     )
     schedule_mcp_active(
@@ -874,8 +880,13 @@ async def handle_post_request(
     method_enums: List[str] = []
     message_count = 0
     tool_name: Optional[str] = None
+    is_batch = False
+    auth_ms = admission_ms = dispatch_ms = 0.0
     try:
-        auth_context = await run_blocking(db_executor, authenticate_mcp_request, authorization, request)
+        try:
+            auth_context = await run_blocking(db_executor, authenticate_mcp_request, authorization, request)
+        finally:
+            auth_ms = (time.monotonic() - started_at) * 1_000
         if not auth_context:
             raise invalid_mcp_auth_exception(path_kind=path_kind)
         uid = auth_context.uid
@@ -941,8 +952,12 @@ async def handle_post_request(
 
         # Admission-level rate limiting: one mcp:sse charge per JSON-RPC message,
         # including notifications, before any message executes.
-        for _ in messages:
-            await run_blocking(critical_executor, check_rate_limit_inline, uid, "mcp:sse")
+        admission_started = time.monotonic()
+        try:
+            for _ in messages:
+                await run_blocking(critical_executor, check_rate_limit_inline, uid, "mcp:sse")
+        finally:
+            admission_ms = (time.monotonic() - admission_started) * 1_000
 
         tool_calls = [message for message in messages if message.get("method") == "tools/call"]
         tool_name = None
@@ -952,10 +967,14 @@ async def handle_post_request(
             tool_name = name if isinstance(name, str) and name else None
 
         responses: List[Dict[str, Any]] = []
-        for message in messages:
-            response = await dispatch_message(auth_context, message, request_context)
-            if response:
-                responses.append(response)
+        dispatch_started = time.monotonic()
+        try:
+            for message in messages:
+                response = await dispatch_message(auth_context, message, request_context)
+                if response:
+                    responses.append(response)
+        finally:
+            dispatch_ms = (time.monotonic() - dispatch_started) * 1_000
 
         if all_notifications:
             http_status = 202
@@ -970,6 +989,9 @@ async def handle_post_request(
         http_status = exc.status_code
         raise
     finally:
+        duration_ms = (time.monotonic() - started_at) * 1_000
+        method = "batch" if is_batch else next(iter(method_enums), "unknown")
+        tool_metrics.record_request_duration(method, duration_ms)
         _emit_request_observability(
             uid=uid,
             auth_type=auth_type,
@@ -981,7 +1003,10 @@ async def handle_post_request(
             protocol_version=protocol_version,
             client_name=client_name,
             tool_name=tool_name,
-            duration_ms=(time.monotonic() - started_at) * 1_000,
+            duration_ms=duration_ms,
+            auth_ms=auth_ms,
+            admission_ms=admission_ms,
+            dispatch_ms=dispatch_ms,
         )
 
 
