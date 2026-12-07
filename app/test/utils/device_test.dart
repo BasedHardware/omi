@@ -31,6 +31,26 @@ void main() {
     });
   });
 
+  group('DeviceUtils.pausesAudioInSilence', () {
+    BtDevice device(DeviceType type, String model, {String? firmware = '3.0.21'}) =>
+        BtDevice(id: 'device-id', name: 'Omi', type: type, rssi: -50, modelNumber: model, firmwareRevision: firmware);
+
+    test('CV1 firmware 3.0.18 and later pauses audio in silence', () {
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Omi CV 1')), isTrue);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Omi CV 1', firmware: '3.0.18')), isTrue);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Unknown')), isTrue,
+          reason: 'a failed model read falls back to the advertised CV1 name');
+    });
+
+    test('earlier or unknown CV1 firmware and other devices stream continuously', () {
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Omi CV 1', firmware: '3.0.17')), isFalse);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Omi CV 1', firmware: 'Unknown')), isFalse);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Omi DevKit 2')), isFalse);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.limitless, 'Limitless Pendant')), isFalse);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.raybanMeta, 'Ray-Ban Meta')), isFalse);
+    });
+  });
+
   group('DeviceUtils.isOmiDevKit', () {
     test('detects DevKit 2 by model number', () {
       expect(DeviceUtils.isOmiDevKit(modelNumber: 'OMI DEVKIT 2'), isTrue);
