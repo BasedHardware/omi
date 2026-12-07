@@ -233,9 +233,6 @@ class Workflow(unittest.TestCase):
         self.assertIn('if [ "$SHARD_RESULT" != "success" ]; then', gate)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class EmulatorWorkflow(unittest.TestCase):
     """The proof check reports on every pull request instead of going absent."""
@@ -254,3 +251,30 @@ class EmulatorWorkflow(unittest.TestCase):
     def test_no_pull_request_target_and_no_manual_dispatch(self):
         self.assertNotIn("pull_request_target", EMULATOR)
         self.assertNotIn("workflow_dispatch", EMULATOR[EMULATOR.index("\non:"):EMULATOR.index("\nconcurrency:")])
+
+    def test_the_scope_step_argv_runs_the_cli(self):
+        # Run the step's exact argument list: argparse must accept it on every
+        # pull_request and merge_group run (a missing required flag exits 2 and
+        # fails the required check).
+        self.assertIn("--workflow .github/workflows/backend-emulator-proofs.yml", EMULATOR)
+        for files, expected in ((["backend/database/users.py"], "true"), (["README.md"], "false")):
+            with tempfile.TemporaryDirectory() as temp:
+                changed = Path(temp) / "changed.nul"
+                changed.write_bytes(b"".join(name.encode() + b"\0" for name in files))
+                output = Path(temp) / "output"
+                done = subprocess.run(
+                    [os.sys.executable, str(HERE / "backend_unit_scope.py"),
+                     "--event", "pull_request",
+                     "--workflow", str(WORKFLOW.with_name("backend-emulator-proofs.yml")),
+                     "--paths-file", str(HERE / "backend_emulator_proof_paths.txt"),
+                     "--merge-group-filter", "pull_request",
+                     "--changed-files-file", str(changed)],
+                    env=dict(os.environ, GITHUB_OUTPUT=str(output)),
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn(f"applies={expected}\n", output.read_text(), files)
+
+
+if __name__ == "__main__":
+    unittest.main()

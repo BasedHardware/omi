@@ -11,8 +11,8 @@ name: Backend Emulator Proofs
 # .github/failure-classes/FC-daily-memory-sweep-fence.json listed it as that
 # class's canonical prevention artifact.
 #
-# This lane is not in branch protection, so it reports without blocking. Promote
-# it to a required check once it has a stable green history.
+# This check is required (ruleset 28966904), so it must report on every pull
+# request: an absent check blocks admission as surely as a failing one.
 
 on:
   # Nightly calls run these same jobs against one immutable main snapshot.
@@ -65,8 +65,9 @@ jobs:
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           # A pull request needs its merge base, so fetch full history without
-          # blobs there; every other event keeps the one-commit checkout.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          # blobs there; every other event keeps the one-commit checkout. The
+          # depth must be the string '0': a bare 0 is falsy in expressions.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           filter: ${{ github.event_name == 'pull_request' && 'blob:none' || '' }}
           sparse-checkout: |
             .github
@@ -82,11 +83,16 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          set -euo pipefail
-          # Resolve the pull request's merge base against a live base ref.
-          git fetch --no-tags --filter=blob:none origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          set -uo pipefail
+          # Resolve the pull request's merge base against a live base ref. A
+          # failed lookup leaves an empty list, and the scope step then runs
+          # the proofs rather than skipping them.
           changed_files="$RUNNER_TEMP/backend-emulator-pr-files.nul"
-          scripts/changed-files --null "origin/$BASE_REF...$HEAD_SHA" > "$changed_files"
+          : > "$changed_files"
+          if git fetch --no-tags --filter=blob:none origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" \
+            && scripts/changed-files --null "origin/$BASE_REF...$HEAD_SHA" > "$RUNNER_TEMP/pr-files.raw"; then
+            mv "$RUNNER_TEMP/pr-files.raw" "$changed_files"
+          fi
           printf 'changed_files_file=%s\n' "$changed_files" >> "$GITHUB_OUTPUT"
       - id: merge-group-diff
         if: github.event_name == 'merge_group'
@@ -120,6 +126,7 @@ jobs:
           CHANGED_FILES_FILE: ${{ steps.pr-diff.outputs.changed_files_file || steps.merge-group-diff.outputs.changed_files_file }}
         run: |
           python3 .github/actions/ci-tier/backend_unit_scope.py \
+            --workflow .github/workflows/backend-emulator-proofs.yml \
             --paths-file .github/actions/ci-tier/backend_emulator_proof_paths.txt \
             --merge-group-filter pull_request
 
