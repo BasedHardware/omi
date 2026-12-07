@@ -15,7 +15,7 @@ from config.batch_pipeline import (
     merge_catch_up_depth,
     merge_head_wait_seconds,
     merge_stale_head_skip,
-    provider_backlog_release_enabled,
+    provider_backlog_held,
     provider_merge_membership_enabled,
     recovered_merge_release_enabled,
 )
@@ -122,10 +122,7 @@ def _backlog_held(job: dict) -> bool:
     return (
         (job.get('stt_route') or {}).get('stt_route') == 'provider'
         and job.get('fresh_capture') is not True
-        and (
-            kill_switch('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', log=False)
-            or not provider_backlog_release_enabled()
-        )
+        and provider_backlog_held()
     )
 
 

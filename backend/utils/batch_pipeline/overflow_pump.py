@@ -19,7 +19,9 @@ It takes the unit out of the ring (``scheduler.unlink_ready_in_transaction``: a 
 does, a later unit spliced after its ready predecessor, so an unstamped or GPU-only head never
 blocks the stamped units behind it), writes the provider route an admission-time vendor start
 writes (``route_selection._as_stt_route``), bumps the owner revision and arms the provider-stt
-outbox row; the wake follows the commit, and a lost wake is re-woken by the outbox sweep. A scanned
+outbox row; the wake follows the commit, and a lost wake is re-woken by the outbox sweep. The moved
+unit also takes the merge class provider admission stamps (``fresh_on_vendor_route``), and a unit
+the merge would hold on the vendor route does not move. A scanned
 row the pump cannot move leaves the scan (``settle_in_transaction``), so it never holds the prefix.
 
 A pass runs at most once per ``PUMP_INTERVAL_SECONDS`` fleet-wide (a Redis token): after each
@@ -34,6 +36,12 @@ import logging
 import time
 from typing import Any, Callable, cast
 
+from config.batch_pipeline import (
+    FRESH_CAPTURE_LAG_SECONDS,
+    provider_backlog_held,
+    provider_fresh_capture_lag_seconds,
+    provider_merge_membership_enabled,
+)
 from config.batch_pipeline_vendor_overflow import overflow_enabled, thresholds
 from config.policy import BatchUnitPolicy
 from database.batch_pipeline_store import AGED_READY_SCAN_LIMIT, is_admissible_ready
@@ -73,6 +81,28 @@ def waited_since(job: dict) -> float:
     return max(enqueued, float(available)) if isinstance(available, (int, float)) else enqueued
 
 
+def admission_lag(job: dict) -> float:
+    """Capture end to admission, the lag both admissions class a unit on; the GPU wait is not in it."""
+    return (
+        float(job.get('enqueued_at') or 0.0)
+        - float(job.get('capture_at') or 0.0)
+        - float(job.get('duration_seconds') or 0.0)
+    )
+
+
+def fresh_on_vendor_route(job: dict) -> bool:
+    """The merge class the moved unit carries: what a vendor start at its admission would have stamped.
+
+    GPU admission classes a unit fresh within ten minutes of capture, provider admission within a
+    day (``provider_fresh_capture_lag_seconds``), because a provider row that is not fresh is held
+    with the provider backlog and has no other way to commit. A moved unit that kept the GPU stamp
+    was transcribed by the vendor and never merged.
+    """
+    if job.get('fresh_capture') is True or not provider_merge_membership_enabled():
+        return job.get('fresh_capture') is True
+    return admission_lag(job) <= provider_fresh_capture_lag_seconds()
+
+
 def movable(job: dict, now: float, cutoff: float) -> bool:
     """The pump's rule on one row; the move transaction checks it again on the fresh read."""
     return (
@@ -83,6 +113,8 @@ def movable(job: dict, now: float, cutoff: float) -> bool:
         and (job.get('compute_decision') or {}).get('outcome') == 'unattempted'
         and is_admissible_ready(job, now)
         and waited_since(job) <= cutoff
+        # A unit the merge would hold on the vendor route stays on the GPU.
+        and (fresh_on_vendor_route(job) or not provider_backlog_held())
     )
 
 
@@ -109,6 +141,11 @@ def move_in_transaction(
     if not unlink_ready_in_transaction(tx, job):
         return False
     policy = BatchUnitPolicy.from_dict(job['policy'])
+    if provider_merge_membership_enabled() and job.get('fresh_capture') is not True:
+        job['fresh_capture'] = fresh_on_vendor_route(job)
+        if job['fresh_capture'] and admission_lag(job) > FRESH_CAPTURE_LAG_SECONDS:
+            # Fresh for the merge only, as provider admission stamps it (enqueue_in_transaction).
+            job['late_upload'] = True
     route = SttRoute(
         'provider',
         'byok' if policy.provider_reason == 'byok' else 'none',
