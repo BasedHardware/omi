@@ -1,4 +1,4 @@
 {
-  "change": "Connect opens the pairing window again after it stopped working, instead of saying it could not open",
+  "change": "When iOS refuses to open the pairing window, Omi asks for it once more",
   "platforms": ["ios"]
 }

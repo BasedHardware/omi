@@ -149,44 +149,39 @@ void main() {
       expect(AccessoryPick.fromNative({'error': 'free form details'}).analyticsProperties['error'], 'unknown_error');
     });
 
-    test('a picker that cannot open keeps its stage, invalidation and native error, bounded', () {
+    test('a sheet iOS refuses (550) keeps its stage, app states, retry and native error, bounded', () {
       final pick = AccessoryPick.fromNative({
         'outcome': 'unavailable',
-        'error': 'session_inactive',
-        'stage': 'reactivation_invalidated',
-        'invalidated': true,
+        'error': 'ASErrorDomain:550',
+        'stage': 'show_picker',
+        'invalidated': false,
+        'appState': 'active',
+        'activationAppState': 'background',
+        'retry': 'failed',
         'nativeDomain': 'ASErrorDomain',
-        'nativeCode': 100,
+        'nativeCode': 550,
         'name': 'private',
       });
       expect(pick.outcome, AccessoryPickOutcome.unavailable);
       expect(pick.analyticsProperties, {
         'outcome': 'unavailable',
         'known': false,
-        'error': 'session_inactive',
-        'stage': 'reactivation_invalidated',
-        'invalidated': true,
+        'error': 'ASErrorDomain:550',
+        'stage': 'show_picker',
+        'invalidated': false,
         'native_domain': 'ASErrorDomain',
-        'native_code': 100,
+        'native_code': 550,
+        'picker_app_state': 'active',
+        'activation_app_state': 'background',
+        'picker_retry': 'failed',
       });
-      // The invalidation iOS sends carries no error: only the stage and the flag are reported.
-      expect(
-        AccessoryPick.fromNative(
-                {'outcome': 'unavailable', 'error': 'session_inactive', 'stage': 'pick_inactive', 'invalidated': false})
-            .analyticsProperties,
-        {
-          'outcome': 'unavailable',
-          'known': false,
-          'error': 'session_inactive',
-          'stage': 'pick_inactive',
-          'invalidated': false
-        },
-      );
       final odd = AccessoryPick.fromNative({
         'outcome': 'failed',
         'error': 'native_error',
         'stage': 'some new stage',
         'invalidated': 'yes',
+        'appState': 'foregroundish',
+        'retry': 'maybe',
         'nativeDomain': 'com.example.private',
         'nativeCode': 7.0,
       });
@@ -197,7 +192,26 @@ void main() {
         'stage': 'unknown_stage',
         'native_domain': 'other',
         'native_code': 7,
+        'picker_app_state': 'unknown',
+        'picker_retry': 'unknown',
       });
+    });
+
+    test('a pick the 550 retry recovered says so on picked and cancelled outcomes', () {
+      final picked = AccessoryPick.fromNative({
+        'outcome': 'picked',
+        'bluetoothId': 'aa-bb',
+        'serviceUuid': '19B10000-E8F2-537E-4F6C-D104768A1214',
+        'retry': 'shown',
+      });
+      expect(picked.outcome, AccessoryPickOutcome.picked);
+      expect(picked.analyticsProperties['picker_retry'], 'shown');
+      expect(
+        AccessoryPick.fromNative({'outcome': 'cancelled', 'retry': 'shown'}).analyticsProperties['picker_retry'],
+        'shown',
+      );
+      expect(
+          AccessoryPick.fromNative({'outcome': 'cancelled'}).analyticsProperties.containsKey('picker_retry'), isFalse);
     });
 
     test('other outcomes', () {

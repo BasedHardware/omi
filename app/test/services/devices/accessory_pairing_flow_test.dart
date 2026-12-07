@@ -45,14 +45,14 @@ void main() {
     expect(connects, 0);
   });
 
-  test('a picker the session could not open, even after reactivating, ends on pickerUnavailable; Try again picks again',
-      () async {
+  test('a sheet iOS refused (550) even after its retry ends on pickerUnavailable; Try again picks again', () async {
     final picks = <AccessoryPick>[
       AccessoryPick.fromNative({
         'outcome': 'unavailable',
-        'error': 'session_inactive',
-        'stage': 'reactivation_invalidated',
-        'invalidated': true,
+        'error': 'ASErrorDomain:550',
+        'stage': 'show_picker',
+        'appState': 'active',
+        'retry': 'failed',
       }),
       _picked('ID-1'),
     ];
@@ -71,8 +71,8 @@ void main() {
     expect(flow.failure, AccessoryPairingFailure.pickerUnavailable);
     expect(flow.canRetrySame, isFalse, reason: 'nothing was picked, so Try again opens the picker');
     expect(connected, isEmpty);
-    expect(reported.single.analyticsProperties['stage'], 'reactivation_invalidated');
-    expect(reported.single.analyticsProperties['invalidated'], true);
+    expect(reported.single.analyticsProperties['error'], 'ASErrorDomain:550');
+    expect(reported.single.analyticsProperties['picker_retry'], 'failed');
 
     await flow.start();
     expect(flow.phase, AccessoryPairingPhase.connected);

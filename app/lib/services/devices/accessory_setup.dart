@@ -98,6 +98,9 @@ class AccessoryPick {
     this.invalidated,
     this.nativeDomain,
     this.nativeCode,
+    this.appState,
+    this.activationAppState,
+    this.retry,
   });
 
   final AccessoryPickOutcome outcome;
@@ -109,8 +112,8 @@ class AccessoryPick {
   final bool known;
   final String? error;
 
-  /// Where a pick that showed no picker stopped, e.g. `reactivation_invalidated` after the native
-  /// side replaced an invalidated session and the fresh one was invalidated too.
+  /// Where a pick that showed no picker stopped: `show_picker` when iOS refused the sheet (550 = the
+  /// app counted as not in front), `pick_inactive` when the session was not active.
   final String? stage;
 
   /// Whether iOS had invalidated the accessory session when the pick failed.
@@ -119,6 +122,14 @@ class AccessoryPick {
   /// The native error behind the failure, when iOS supplied one (domain and code only).
   final String? nativeDomain;
   final int? nativeCode;
+
+  /// iOS's `UIApplication` state when the pick asked for the sheet, and when the session activated
+  /// (`active`, `inactive`, `background`).
+  final String? appState;
+  final String? activationAppState;
+
+  /// The second request after iOS refused the sheet with 550: `asked`, `shown` or `failed`.
+  final String? retry;
 
   // Keep channel exception descriptions and any future free-form reasons out of analytics.
   static final _askError = RegExp(r'^ASErrorDomain:-?[0-9]{1,10}$');
@@ -133,15 +144,9 @@ class AccessoryPick {
     'channel_error',
     'native_error',
   };
-  static const _stages = {
-    'pick_inactive',
-    'reactivation_invalidated',
-    'reactivation_timeout',
-    'migrating',
-    'show_picker',
-    'picker_invalidated',
-    'setup',
-  };
+  static const _stages = {'pick_inactive', 'migrating', 'show_picker', 'picker_invalidated', 'setup'};
+  static const _appStates = {'active', 'inactive', 'background', 'unknown'};
+  static const _retries = {'asked', 'shown', 'failed'};
   static const _nativeDomains = {'ASErrorDomain', 'NSCocoaErrorDomain', 'NSOSStatusErrorDomain', 'CBErrorDomain'};
 
   Map<String, Object> get analyticsProperties {
@@ -155,6 +160,10 @@ class AccessoryPick {
       if (invalidated != null) 'invalidated': invalidated!,
       if (nativeDomain != null) 'native_domain': _nativeDomains.contains(nativeDomain) ? nativeDomain! : 'other',
       if (nativeCode != null) 'native_code': nativeCode!,
+      if (appState != null) 'picker_app_state': _appStates.contains(appState) ? appState! : 'unknown',
+      if (activationAppState != null)
+        'activation_app_state': _appStates.contains(activationAppState) ? activationAppState! : 'unknown',
+      if (retry != null) 'picker_retry': _retries.contains(retry) ? retry! : 'unknown',
     };
   }
 
@@ -169,6 +178,9 @@ class AccessoryPick {
     final invalidated = result?['invalidated'];
     final domain = result?['nativeDomain'];
     final code = result?['nativeCode'];
+    final appState = result?['appState'];
+    final activationAppState = result?['activationAppState'];
+    final retry = result?['retry'] is String ? result!['retry'] as String : null;
     AccessoryPick failure(AccessoryPickOutcome outcome) => AccessoryPick(
           outcome,
           error: error,
@@ -176,6 +188,9 @@ class AccessoryPick {
           invalidated: invalidated is bool ? invalidated : null,
           nativeDomain: domain is String ? domain : null,
           nativeCode: code is num ? code.toInt() : null,
+          appState: appState is String ? appState : null,
+          activationAppState: activationAppState is String ? activationAppState : null,
+          retry: retry,
         );
     switch (outcome) {
       case 'picked':
@@ -190,6 +205,7 @@ class AccessoryPick {
         return AccessoryPick(
           AccessoryPickOutcome.picked,
           known: result?['known'] == true,
+          retry: retry,
           device: BtDevice(
             name: name == null || name.isEmpty ? _defaultName(type) : name,
             id: id.toUpperCase(),
@@ -199,7 +215,7 @@ class AccessoryPick {
           ),
         );
       case 'cancelled':
-        return AccessoryPick(AccessoryPickOutcome.cancelled, error: error);
+        return AccessoryPick(AccessoryPickOutcome.cancelled, error: error, retry: retry);
       case 'failed':
         return failure(AccessoryPickOutcome.failed);
       default:
