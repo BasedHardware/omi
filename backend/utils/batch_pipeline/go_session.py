@@ -15,12 +15,14 @@ from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
 from config.go_batch import session_cohort_contains, session_edge_key, workerd_endpoint
+from database.batch_engine_pin import EnginePin
 from utils.batch_pipeline.go_engine import GoAdmissionUnavailable, read_workerd_receipt
 
 ADMISSION_PATH = '/internal/batch/session-admissions'
 MAX_ADMISSION_BYTES = 156 << 20  # Leave headroom below workerd's 160 MiB body cap.
 MAX_ADMISSION_UNIT_SECONDS = 3600  # Mono PCM16 at 16 kHz plus base64 fits in one request.
 MAX_UPLOAD_CHUNKS = 128
+PYTHON_PIN = EnginePin()
 
 
 def owner_pin(uid, store=None):
@@ -36,11 +38,10 @@ def owner_pin(uid, store=None):
 
 async def admission_pin(uid, store=None):
     """Use one non-retrying point read for cohort uploads and none for other owners."""
-    from database.batch_engine_pin import EnginePin
     from utils.executors import db_executor, run_blocking
 
     if not session_cohort_contains(uid):
-        return EnginePin()
+        return PYTHON_PIN
     return await run_blocking(db_executor, owner_pin, uid, store)
 
 

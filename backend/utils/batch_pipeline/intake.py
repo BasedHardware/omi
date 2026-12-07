@@ -829,7 +829,7 @@ async def accept_upload(
     started = time.monotonic()
     try:
         # A2 seam: the sync upload admission (intakes, jobs, owners, queues, control) is mirrored in shadow mode.
-        primary = FirestoreStore(f'batch_pipeline_{current_stage()}')
+        primary = await run_blocking(db_executor, lambda: FirestoreStore(f'batch_pipeline_{current_stage()}'))
         store = await run_blocking(db_executor, shadow_from_env, primary)
         previous = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
         previous = await _coalescing_previous(store, previous, public_job_id, _coalescing_group)
@@ -937,7 +937,7 @@ async def accept_upload(
         target = snapshots.get('conversations', {}).get(conversation_id) or {}
         user, target = _coalescing_language(user, target, _coalescing_group)
         if pin.admits_go and not previous:
-            if requires_python_byok(user):
+            if await run_blocking(db_executor, requires_python_byok, user):
                 return sync_unavailable_response()
             phase = 'go_session_admit'
             return await admit_session_upload(

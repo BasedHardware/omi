@@ -31,7 +31,7 @@ def delete_document(client, conversation_ref, uid, conversation_id):
 
     @firestore.transactional
     def commit(transaction):
-        row = conversation_ref.get(transaction=transaction).to_dict() or {}
+        row = conversation_ref.get(field_paths=[GO_SESSION_BINDING], transaction=transaction).to_dict() or {}
         arm(transaction, client, uid, conversation_id, row)
         transaction.delete(conversation_ref)
 
@@ -57,7 +57,7 @@ def reconcile(limit: int = 4) -> int:
         .limit(limit)
     )
     completed = 0
-    for snapshot in due.stream(timeout=3, retry=None):
+    for snapshot in list(due.stream(timeout=3, retry=None)):
         row = snapshot.to_dict()
         uid = row['go_owner']
         acknowledged = False
