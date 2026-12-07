@@ -164,7 +164,7 @@ class WalListItem extends StatelessWidget {
         final hasError = syncProvider.failedWal?.id == wal.id;
         final displayState = wal.syncDisplayState;
         final (statusColor, statusLabel) =
-            _rowStatus(context, hasError, autoUploadOffShown(syncing: syncProvider.isSyncing));
+            _rowStatus(context, hasError, autoUploadOffShown(syncing: syncProvider.syncState.isSyncing));
         final start = recordingStart;
         final time = start == null ? null : OmiDateFormat.of(context).time(start);
         final duration = OmiDuration.compact(wal.seconds, context.l10n);
@@ -827,7 +827,7 @@ class _SyncPageState extends State<SyncPage> {
                       _buildProcessCard(syncProvider),
                       AutoUploadOffLine(
                           wals: syncProvider.derivedWals.pendingWork,
-                          off: autoUploadOffShown(syncing: syncProvider.isSyncing)),
+                          off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
                       const OnDeviceChargerWaitLine(),
                       const SizedBox(height: 16),
                       _buildConversationsCreatedCard(syncProvider),

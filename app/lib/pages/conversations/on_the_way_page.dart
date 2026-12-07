@@ -94,7 +94,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         final now = widget.clock?.call() ?? clock.now();
         final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
         final localeName = OmiDateFormat.of(context).localeName;
-        final uploadOff = autoUploadOffShown(syncing: p.isSyncing);
+        final uploadOff = autoUploadOffShown(syncing: p.syncState.isSyncing);
         final work = _PendingWork.collect(p, processing, store.pending, l,
             nowSeconds: nowSeconds,
             uploadOff: uploadOff,

@@ -1883,7 +1883,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 }
 
 /// The one status every sync surface reads; see [AudioPipelineStatus]. An extension so test and
-/// audit fakes only provide the three inputs it reads.
+/// audit fakes only provide the inputs it reads (the sync state among them).
 extension SyncPipelineStatusView on SyncProvider {
   /// [rows] lets a caller that already read `derivedWals.pendingWork` in the same pass reuse it.
   AudioPipelineStatus pipelineStatus({required bool online, int? nowSeconds, List<Wal>? rows}) {
@@ -1893,7 +1893,7 @@ extension SyncPipelineStatusView on SyncProvider {
       transferActive: transfer,
       uploadsFailing: uploadsFailing,
       online: online,
-      manualSyncOnly: autoUploadOffShown(syncing: isSyncing) != null,
+      manualSyncOnly: autoUploadOffShown(syncing: syncState.isSyncing) != null,
       ringSeconds: transfer ? readyRingSeconds : 0,
       nowSeconds: nowSeconds,
     );

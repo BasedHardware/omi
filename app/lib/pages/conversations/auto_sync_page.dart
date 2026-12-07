@@ -107,7 +107,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     _buildOverallStatusCard(syncProvider, syncState, ringFirmware: ringFirmware),
                     AutoUploadOffLine(
                         wals: syncProvider.derivedWals.pendingWork,
-                        off: autoUploadOffShown(syncing: syncProvider.isSyncing)),
+                        off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
                     const OnDeviceChargerWaitLine(),
                     if (syncState.hasError) ...[const SizedBox(height: 16), _buildErrorCard(syncState, syncProvider)],
                     if (ringFirmware && deviceProvider.ringStatus != null) ...[
@@ -856,7 +856,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     final state = wal.syncDisplayState;
     var (color, _, label) = _rowVisual(state, rejectionReason: wal.uploadRejectionReason);
     if (state == WalSyncDisplayState.waiting) {
-      final off = autoUploadOffShown(syncing: context.read<SyncProvider>().isSyncing);
+      final off = autoUploadOffShown(syncing: context.read<SyncProvider>().syncState.isSyncing);
       label = walWaitingLabel(block ?? [wal], context.l10n, off);
     }
     // On-device WALs surface their transfer state instead of "Waiting to sync".
