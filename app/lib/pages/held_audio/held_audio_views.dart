@@ -48,7 +48,23 @@ bool heldAudioPhoneEligible(OnDeviceTranscriptionController controller) {
 /// trial offer for a reader who can still get one), else the plans sheet for this usage entry.
 void openHeldAudioPlans(BuildContext context) => unawaited(_openHeldAudioPlans(context));
 
+/// True while a tap waits for the plan read: a second tap then must not open a second paywall.
+bool _heldAudioPlanWait = false;
+
 Future<void> _openHeldAudioPlans(BuildContext context) async {
+  if (_heldAudioPlanWait) return;
+  final usage = context.read<UsageProvider>();
+  // Right after app start the plan may not be read yet, and the router offers the trial only to a
+  // reader it knows is eligible. Join that read briefly; without it the plans sheet opens as before.
+  if (usage.subscription == null) {
+    _heldAudioPlanWait = true;
+    try {
+      await usage.fetchSubscription().timeout(const Duration(seconds: 3), onTimeout: () {});
+    } finally {
+      _heldAudioPlanWait = false;
+    }
+    if (!context.mounted) return;
+  }
   if (await PaywallRouter.openVariant(context, source: 'held_audio')) return;
   if (!context.mounted) return;
   await openContextualPlans(context, source: 'held_audio', trigger: 'usage_budget');
