@@ -3383,7 +3383,15 @@ def _fence_mcp_multipart_read(uid, prepared, deadline, fence):
     return prepared
 
 
-def _mcp_multipart_revision(uid: str, client: Any, doc_id: str, data: Dict[str, Any], raw: Any) -> Optional[str]:
+def _mcp_multipart_revision(
+    uid: str,
+    client: Any,
+    doc_id: str,
+    data: Dict[str, Any],
+    raw: Any,
+    *,
+    budget: Optional[ListReadBudget] = None,
+) -> Optional[str]:
     from google.api_core.exceptions import GoogleAPICallError
 
     from database import review_store
@@ -3398,7 +3406,7 @@ def _mcp_multipart_revision(uid: str, client: Any, doc_id: str, data: Dict[str, 
             overlay = data.get('transcript_correction_overlay')
             if overlay is None:
                 # Bind and render from the same legacy side document snapshot.
-                overlay = load_overlay_document(uid, doc_id, firestore_client=client)
+                overlay = load_overlay_document(uid, doc_id, firestore_client=client, read_budget=budget)
                 data['transcript_correction_overlay'] = overlay
             correction_digest = review_store.fingerprint(overlay)
     except (transcript_multipart.InvalidMultipartTranscript, review_store.ReviewConflict, GoogleAPICallError):
@@ -3452,7 +3460,7 @@ def get_mcp_conversations_by_id(
             if not data.get('is_locked'):
                 legacy = data.get('transcript_correction_overlay') is None
                 if not deadline.expired():
-                    revision = _mcp_multipart_revision(uid, client, doc.id, data, raw)
+                    revision = _mcp_multipart_revision(uid, client, doc.id, data, raw, budget=budget)
                 if revision is None:
                     data['_mcp_transcript_unavailable'] = True
                 elif expected_transcript_revision is None or expected_transcript_revision == revision:

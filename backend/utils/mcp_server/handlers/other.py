@@ -80,13 +80,16 @@ def get_x_posts(
         limit = parse_mcp_int(arguments.get("limit"), "limit", default=50, minimum=1, maximum=200)
     except ValueError as e:
         raise ToolExecutionError(str(e), code=-32602)
+    timezone_name = arguments.get("timezone")
+    zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
     kind = arguments.get("kind")
     posts = x_posts_db.get_x_posts(uid, limit=limit, kind=kind)
     results = [
         {"id": p.get("id"), "text": p.get("text"), "kind": p.get("kind"), "created_at": p.get("created_at")}
         for p in posts
     ]
-    return {"posts": results}
+    result = {"posts": results}
+    return localize_timestamps(result, zone) if zone is not None else result
 
 
 def get_goals(

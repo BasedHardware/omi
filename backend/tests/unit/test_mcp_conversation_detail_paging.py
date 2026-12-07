@@ -461,3 +461,50 @@ def test_batch_timezone_preserves_detail_wire_budget_and_cursor(stored):
     assert item['conversation']['started_at'] == '2026-12-04T07:00:00-05:00'
     detail = read(max_segments=1, cursor=item['next_cursor'])
     assert detail['conversation']['transcript_segments'][0]['id'] == 's1'
+
+
+def test_multipart_revision_passes_budget_to_overlay_and_propagates_exhaustion(monkeypatch):
+    from utils.agent_capabilities import transcripts as agent_transcripts
+    from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
+
+    seen = {}
+
+    def fake_load_overlay(uid, conversation_id, *, firestore_client=None, transaction=None, read_budget=None):
+        seen['read_budget'] = read_budget
+        raise ListReadBudgetExhausted('overlay budget exhausted')
+
+    monkeypatch.setattr(agent_transcripts, 'load_overlay_document', fake_load_overlay)
+    monkeypatch.setattr(
+        conversations.conversations_db.transcript_multipart.Manifest,
+        'parse',
+        lambda raw: type('M', (), {'conversation_id': CID})(),
+    )
+    budget = ListReadBudget(deadline_monotonic=1.0, max_documents=10, route='mcp_conversations')
+    with pytest.raises(ListReadBudgetExhausted):
+        conversations.conversations_db._mcp_multipart_revision(
+            OWNER,
+            object(),
+            CID,
+            {'has_transcript_corrections': True},
+            {'parts': []},
+            budget=budget,
+        )
+    assert seen['read_budget'] is budget
+
+
+def test_get_x_posts_schema_and_timezone_localization(monkeypatch):
+    from utils.mcp_server.handlers import other as mcp_other
+    from utils.mcp_server.registry import spec_for_tool
+
+    spec = spec_for_tool('get_x_posts')
+    assert spec is not None and 'timezone' in spec.input_schema['properties']
+    stamp = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
+    monkeypatch.setattr(
+        mcp_other.x_posts_db,
+        'get_x_posts',
+        lambda uid, limit=50, kind=None: [{'id': 'p1', 'text': 'hi', 'kind': 'tweet', 'created_at': stamp}],
+    )
+    localized = mcp_other.get_x_posts(OWNER, {'timezone': 'America/New_York'})
+    assert localized['posts'][0]['created_at'] == '2026-12-04T07:00:00-05:00'
+    utc_default = mcp_other.get_x_posts(OWNER, {})
+    assert utc_default['posts'][0]['created_at'] == stamp

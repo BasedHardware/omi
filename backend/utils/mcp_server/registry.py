@@ -993,6 +993,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                     "minimum": 1,
                     "maximum": 200,
                 },
+                "timezone": _TIMEZONE_INPUT,
             },
         },
         output_schema=_output_schema(_object_schema(["posts"], posts=_object_array_with(created_at=_DATETIME_OR_NULL))),
