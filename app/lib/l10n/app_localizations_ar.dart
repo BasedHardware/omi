@@ -8996,6 +8996,17 @@ class AppLocalizationsAr extends AppLocalizations {
   String get syncStatusWaiting => 'في انتظار المزامنة';
 
   @override
+  String get syncStatusAutoUploadOff => 'الرفع التلقائي متوقف';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'الرفع التلقائي متوقف لأنك تستخدم مزوّد النسخ الخاص بك. زر «مزامنة» يرسل هذه التسجيلات إلى Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'الرفع التلقائي متوقف لأن «المزامنة التلقائية» متوقفة. زر «مزامنة» يرسل هذه التسجيلات إلى Omi.';
+
+  @override
   String get syncStatusRetrying => 'تعذّرت المعالجة — جارٍ إعادة المحاولة';
 
   @override

@@ -613,6 +613,7 @@ def assign_in_transaction(
             extent['started_at'] = incoming['started_at'] + timedelta(seconds=min(s['start'] for s in selected))
             extent['finished_at'] = incoming['started_at'] + timedelta(seconds=max(s['end'] for s in selected))
         recorded_input_finish = extent['finished_at']
+        own_extent = {**extent}
         if plan_target_id and plan_target:
             matched[plan_target_id] = plan_target
             target_span = (
@@ -706,13 +707,12 @@ def assign_in_transaction(
                 )
         if merge_before_processing.enabled():
             if not plan_target_id and not receipt_owner and processed_ids:
-                # Keep an enriched identity as the parent, preferring the retry
-                # anchor. Late bridges must never turn completed notes into a
-                # discarded donor after the maximum hold has elapsed.
+                # Completed notes are never a donor. Parent: the retry anchor, else the earliest one this audio touches.
+                near = {cid for cid in processed_ids if interval_matches(matched[cid], own_extent)} or processed_ids
                 canonical = (
                     own_id
                     if own_id is not None and own_id in processed_ids
-                    else min(processed_ids, key=lambda cid: (matched[cid]['started_at'], cid))
+                    else min(near, key=lambda cid: (matched[cid]['started_at'], cid))
                 )
             protected_donors = processed_ids - {canonical}
             if absorb_contained_processed_donor and plan_target_id and own_id in protected_donors:

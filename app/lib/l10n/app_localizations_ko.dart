@@ -8933,6 +8933,15 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncStatusWaiting => '동기화 대기 중';
 
   @override
+  String get syncStatusAutoUploadOff => '자동 업로드 꺼짐';
+
+  @override
+  String get autoUploadOffCustomStt => '직접 설정한 전사 제공자를 사용 중이어서 자동 업로드가 꺼져 있습니다. ‘동기화’를 누르면 이 녹음을 Omi로 보냅니다.';
+
+  @override
+  String get autoUploadOffAutoSync => '‘자동 동기화’가 꺼져 있어 자동 업로드가 꺼져 있습니다. ‘동기화’를 누르면 이 녹음을 Omi로 보냅니다.';
+
+  @override
   String get syncStatusRetrying => '처리하지 못함 — 다시 시도 중';
 
   @override

@@ -1,0 +1,122 @@
+package batchconv
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+)
+
+const groupingField = "speaker_grouping_internal"
+
+func prepareSegments(codec crypt.Codec, owner string, raw []any, now time.Time, preserve bool) error {
+	var size int
+	for i, item := range raw {
+		row, ok := item.(map[string]any)
+		if !ok {
+			return crypt.ErrUnreadable
+		}
+		canonicalizeSegment(row, preserve)
+		size += protectGrouping(codec, owner, row, now)
+		if i >= 256 || size > 96<<10 {
+			for _, segment := range raw[:i+1] {
+				if previous, ok := segment.(map[string]any); ok {
+					delete(previous, groupingField)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func canonicalizeSegment(row map[string]any, preserve bool) {
+	delete(row, scoresField)
+	if text := row["original_text"]; text != nil {
+		row["text"] = text
+	}
+	delete(row, "original_text")
+	if preserve {
+		return
+	}
+	if text, ok := row["text"].(string); ok {
+		row["text"] = strings.TrimSpace(text)
+	}
+	speaker := strings.TrimSpace(value[string](row, "speaker"))
+	if speaker == "" {
+		speaker = "SPEAKER_00"
+	}
+	if _, ok := row["speaker"].(string); ok {
+		row["speaker"] = speaker
+	}
+	if id, ok := row["speaker_id"]; ok {
+		if _, integer := id.(int64); !integer {
+			_, suffix, _ := strings.Cut(speaker, "_")
+			parsed, err := strconv.ParseInt(strings.TrimSpace(suffix), 10, 64)
+			if err != nil {
+				parsed = 0
+			}
+			row["speaker_id"] = parsed
+		}
+	}
+	if _, ok := row["is_user"]; ok {
+		row["is_user"] = value[bool](row, "is_user")
+	}
+	if id, ok := row["person_id"].(string); ok {
+		if id = strings.TrimSpace(id); id == "" {
+			row["person_id"] = nil
+		} else {
+			row["person_id"] = id
+		}
+	}
+}
+
+func groupingFields() []string {
+	return []string{"provider_speaker", "speaker_grouping_shadow", "speaker_grouping_shadow_expires_at"}
+}
+
+func protectGrouping(codec crypt.Codec, owner string, row map[string]any, now time.Time) int {
+	evidence := copyFields(row, groupingFields()...)
+	existing := value[string](row, groupingField)
+	delete(row, groupingField)
+	for _, name := range groupingFields() {
+		delete(row, name)
+	}
+	if len(evidence) == 0 {
+		if validGrouping(codec, owner, existing, row["id"]) {
+			row[groupingField] = existing
+			return len(existing)
+		}
+		return 0
+	}
+	if truthy(evidence["speaker_grouping_shadow"]) {
+		setDefault(evidence, "speaker_grouping_shadow_expires_at", float64(now.UnixMicro())/1e6+30*24*3600)
+	}
+	payload, err := json.Marshal(map[string]any{"id": row["id"], "values": evidence})
+	if err != nil || len(payload) > 64<<10 {
+		return 0
+	}
+	sealed, err := codec.Seal(owner, payload)
+	if err != nil {
+		return 0
+	}
+	row[groupingField] = sealed
+	return len(sealed)
+}
+
+func validGrouping(codec crypt.Codec, owner, envelope string, id any) bool {
+	if envelope == "" || len(envelope) > 96<<10 {
+		return false
+	}
+	opened, err := codec.Open(owner, envelope)
+	if err != nil {
+		return false
+	}
+	var record map[string]json.RawMessage
+	if json.Unmarshal(opened, &record) != nil {
+		return false
+	}
+	encodedID, err := json.Marshal(id)
+	return err == nil && string(record["id"]) == string(encodedID)
+}

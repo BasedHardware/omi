@@ -17,6 +17,7 @@ _PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 if _PLUGIN_DIR not in sys.path:
     sys.path.insert(0, _PLUGIN_DIR)
 from omi_plugin_auth import (
+    auth_ready,
     page_account,
     require_query_delivery,
     require_status,
@@ -191,7 +192,7 @@ async def root(request: Request, uid: str = Query(None), omi_token: str = Query(
             }
         }
     
-    if page_account(request, uid, omi_token) is None:
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
         return signin_required_page("Slack")
 
     # Get user info
@@ -451,7 +452,7 @@ async def auth_start(
     omi_token: str = Query(None),
 ):
     """Start OAuth flow for Slack authentication."""
-    if page_account(request, uid, omi_token) is None:
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
         return signin_required_page("Slack")
     redirect_uri = os.getenv("OAUTH_REDIRECT_URL", "http://localhost:8000/auth/callback")
     
@@ -1295,6 +1296,7 @@ async def test_interface(uid: str = Query("test_user_123"), dev: str = Query(Non
 
 @app.get("/health")
 async def health_check():
+    await asyncio.to_thread(auth_ready)
     """Health check endpoint."""
     return {"status": "healthy", "service": "omi-slack-messages"}
 

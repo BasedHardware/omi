@@ -114,6 +114,7 @@ final onboardingScenarios = <AuditScenario>[
           ChangeNotifierProvider<HomeProvider>(create: (_) => _NoSpeakerCheckHomeProvider()),
         ],
       );
+      _expectPairingBackground(FindDevicesPage);
       await a.shot("The can't-find-your-device state");
     },
   ),
@@ -188,6 +189,7 @@ final onboardingScenarios = <AuditScenario>[
         PocketWakeStep(onNext: () {}, onSkip: () {}),
         scaffold: true,
       );
+      _expectPairingBackground(PocketWakeStep);
       await a.shot('Wake: press loop, Continue, Having trouble?, Not now');
     },
   ),
@@ -207,6 +209,7 @@ final onboardingScenarios = <AuditScenario>[
         ),
         scaffold: true,
       );
+      _expectPairingBackground(AccessoryPairingStep);
       await a.shot('Hold close: looking for your Omi while the sheet is up', step: 'picking');
       await a.pump(
         AccessoryPairingStep(
@@ -217,6 +220,7 @@ final onboardingScenarios = <AuditScenario>[
         ),
         scaffold: true,
       );
+      _expectPairingBackground(AccessoryPairingStep);
       expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
       await a.shot('Sheet closed: Try again, Having trouble?, Not now', step: 'closed');
     },
@@ -269,6 +273,14 @@ final onboardingScenarios = <AuditScenario>[
     },
   ),
 ];
+
+void _expectPairingBackground(Type pageType) {
+  final page = find.byType(pageType).evaluate().single;
+  expect(page.findAncestorWidgetOfExactType<OnboardingStepShell>(), isNull);
+  final scaffold = page.findAncestorWidgetOfExactType<Scaffold>();
+  expect(scaffold, isNotNull);
+  expect(scaffold!.backgroundColor ?? Theme.of(page).scaffoldBackgroundColor, OmiColors.surface0);
+}
 
 class _FixedPermissionsSource implements OnboardingPermissionsSource {
   _FixedPermissionsSource({this.all});

@@ -9070,6 +9070,17 @@ class AppLocalizationsPt extends AppLocalizations {
   String get syncStatusWaiting => 'Aguardando para sincronizar';
 
   @override
+  String get syncStatusAutoUploadOff => 'Envio automático desativado';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'O envio automático está desativado porque você usa seu próprio provedor de transcrição. “Sincronizar” envia estas gravações para a Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'O envio automático está desativado porque “Sincronização automática” está desativada. “Sincronizar” envia estas gravações para a Omi.';
+
+  @override
   String get syncStatusRetrying => 'Falha ao processar — tentando novamente';
 
   @override

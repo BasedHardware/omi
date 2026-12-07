@@ -62,6 +62,10 @@ func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.W
 		register(mux)
 	}
 	health := newServer(cfg.healthPort, mux)
+	if cfg.sessionHandler != nil {
+		mux.Handle("/internal/batch/", cfg.sessionHandler)
+		health.ReadTimeout, health.WriteTimeout = 35*time.Second, 35*time.Second
+	}
 	metrics := newServer(cfg.metricsPort, metricsHandler(registry))
 	ended := make(chan error, 2+len(extra))
 	go listen(health, "health", ended)

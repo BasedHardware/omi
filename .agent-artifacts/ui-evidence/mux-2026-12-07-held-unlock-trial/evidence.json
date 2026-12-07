@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-held-unlock-trial-light.png",
+      "platform": "mobile-ios",
+      "description": "Free owner at the cap, trial-eligible: Home row 1 recording waiting, then what Unlock opens. Main: generic Plans sheet, no trial, Upgrade below the fold. Branch: the trial paywall with 7 days free, then US$269.91/year and Try for US$0.00 on screen.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-held-unlock-trial-dark.png",
+      "platform": "mobile-ios",
+      "description": "Same tap in dark mode. Main: dark Plans sheet. Branch: the trial paywall, which is a light page in every appearance by design (trial_paywall_page.dart:27).",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-held-unlock-trial-xxxl.png",
+      "platform": "mobile-ios",
+      "description": "Same tap at the largest accessibility text size. Branch: price, first charge date and Try for US$0.00 stay on screen; the headline is cut by the pinned footer, a known trial page issue that exists on main.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-held-unlock-eligible-vs-not.png",
+      "platform": "mobile-ios",
+      "description": "Branch, Unlock on the same row: a never-subscribed owner gets the trial paywall; a past subscriber (Stripe customer, not trial-eligible) gets the same Plans sheet as before.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

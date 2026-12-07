@@ -636,7 +636,12 @@ void main() {
     expect(sync.orphanRecoveryDueNow, isTrue);
     sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
     sync.didChangeAppLifecycleState(AppLifecycleState.hidden);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    // The cancelled census reports, writes its audit file and only then restores the clock, all
+    // behind real file work. Wait for both, up to 2 s: a fixed 50 ms was too short on a loaded runner.
+    bool settled() => events.any((e) => e['result'] == 'background') && sync.orphanRecoveryDueNow;
+    for (var i = 0; i < 200 && !settled(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
     expect(events.any((e) => e['result'] == 'background'), isTrue);
     expect(sync.orphanRecoveryDueNow, isTrue, reason: 'cancelled census must not consume the 15-min cooldown');
   });

@@ -9080,6 +9080,17 @@ class AppLocalizationsSl extends AppLocalizations {
   String get syncStatusWaiting => 'Čaka na sinhronizacijo';
 
   @override
+  String get syncStatusAutoUploadOff => 'Samodejno nalaganje izklopljeno';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Samodejno nalaganje je izklopljeno, ker uporabljate svojega ponudnika prepisa. »Sinhroniziraj« pošlje te posnetke v Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Samodejno nalaganje je izklopljeno, ker je možnost »Samodejna sinhronizacija« izklopljena. »Sinhroniziraj« pošlje te posnetke v Omi.';
+
+  @override
   String get syncStatusRetrying => 'Obdelava ni uspela — vnovični poskus';
 
   @override

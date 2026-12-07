@@ -258,9 +258,16 @@ def load_base(root: Path, base: str) -> dict | None:
 
 
 def push_condition_narrowed(before: str | None, after: str | None) -> bool:
-    """Return true when a job condition differs only by removing push events."""
+    """Return true when a job condition differs only by excluding push events."""
     if not isinstance(before, str) or not isinstance(after, str):
         return False
+    guard = "&&github.event_name!='push'"
+    before_normalized = re.sub(r"\s+", "", _normalize_if(before))
+    after_normalized = re.sub(r"\s+", "", _normalize_if(after))
+    if "github.event_name!='push'" not in before_normalized and after_normalized.endswith(guard):
+        prefix = after_normalized[: -len(guard)]
+        if re.sub(r"\s+", "", _normalize_if(prefix)) == before_normalized:
+            return True
     if "github.event_name == 'push'" not in before or "github.event_name == 'push'" in after:
         return False
     narrowed = re.sub(
@@ -643,6 +650,8 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                 for key, job in data["jobs"].items():
                     if key.startswith(workflow + "/") and key in base.get("jobs", {}):
                         before = base["jobs"][key]
+                        if "push" in added_events and push_condition_narrowed(before.get("if"), job.get("if")):
+                            continue
                         if "merge_group" in added_events:
                             before_group_runs = before.get("expected_merge_group_runs_per_day", 0)
                             after_group_runs = job.get("expected_merge_group_runs_per_day")

@@ -18,6 +18,7 @@ from config.batch_pipeline import (
 from config.policy import BatchUnitPolicy
 from diarizer.batch_pipeline_models import stt_language
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+from utils.batch_pipeline import intake_support
 from utils.batch_pipeline import intake
 from utils.batch_pipeline.artifacts import ProtectionContext
 from utils.batch_pipeline.audio import audio_unit, read_context
@@ -116,7 +117,7 @@ async def upload(
     monkeypatch.setattr(intake, 'FirestoreStore', lambda _: store if store is not None else MemoryStore())
     monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
-    monkeypatch.setattr(intake, 'decode_units', units)
+    monkeypatch.setattr(intake_support, 'decode_units', units)
     monkeypatch.setattr(intake, 'artifacts_for', lambda _: SimpleNamespace(stage_audio=stage))
     monkeypatch.setattr(batch_language, 'resolve_language', probe)
     response = await intake.accept_upload(

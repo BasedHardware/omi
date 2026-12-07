@@ -9090,6 +9090,17 @@ class AppLocalizationsKn extends AppLocalizations {
   String get syncStatusWaiting => 'ಸಿಂಕ್ ಆಗಲು ಕಾಯುತ್ತಿದೆ';
 
   @override
+  String get syncStatusAutoUploadOff => 'ಸ್ವಯಂಚಾಲಿತ ಅಪ್‌ಲೋಡ್ ಆಫ್ ಆಗಿದೆ';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'ನೀವು ನಿಮ್ಮ ಸ್ವಂತ ಪ್ರತಿಲೇಖನ ಪೂರೈಕೆದಾರರನ್ನು ಬಳಸುತ್ತಿರುವುದರಿಂದ ಸ್ವಯಂಚಾಲಿತ ಅಪ್‌ಲೋಡ್ ಆಫ್ ಆಗಿದೆ. “ಸಿಂಕ್ ಮಾಡಿ” ಈ ಧ್ವನಿಮುದ್ರಣಗಳನ್ನು Omi ಗೆ ಕಳುಹಿಸುತ್ತದೆ.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      '“ಸ್ವಯಂಚಾಲಿತ ಸಿಂಕ್” ಆಫ್ ಆಗಿರುವುದರಿಂದ ಸ್ವಯಂಚಾಲಿತ ಅಪ್‌ಲೋಡ್ ಆಫ್ ಆಗಿದೆ. “ಸಿಂಕ್ ಮಾಡಿ” ಈ ಧ್ವನಿಮುದ್ರಣಗಳನ್ನು Omi ಗೆ ಕಳುಹಿಸುತ್ತದೆ.';
+
+  @override
   String get syncStatusRetrying => 'ಪ್ರಕ್ರಿಯೆ ವಿಫಲ — ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಲಾಗುತ್ತಿದೆ';
 
   @override

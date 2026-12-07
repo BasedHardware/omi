@@ -9109,6 +9109,17 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncStatusWaiting => 'సింక్ కోసం వేచి ఉంది';
 
   @override
+  String get syncStatusAutoUploadOff => 'ఆటోమేటిక్ అప్‌లోడ్ ఆఫ్‌లో ఉంది';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'మీరు మీ సొంత ట్రాన్స్‌క్రిప్షన్ ప్రొవైడర్‌ను ఉపయోగిస్తున్నందున ఆటోమేటిక్ అప్‌లోడ్ ఆఫ్‌లో ఉంది. “సమకాలీకరణ” ఈ రికార్డింగ్‌లను Omi కి పంపుతుంది.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      '“ఆటో సింక్” ఆఫ్‌లో ఉన్నందున ఆటోమేటిక్ అప్‌లోడ్ ఆఫ్‌లో ఉంది. “సమకాలీకరణ” ఈ రికార్డింగ్‌లను Omi కి పంపుతుంది.';
+
+  @override
   String get syncStatusRetrying => 'ప్రాసెస్ చేయలేకపోయింది — మళ్లీ ప్రయత్నిస్తోంది';
 
   @override

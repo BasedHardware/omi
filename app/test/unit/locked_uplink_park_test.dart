@@ -121,7 +121,9 @@ class _RecordingWedgeMonitor extends CaptureWedgeMonitor {
   @override
   void setTranscriptExpected(int handle, bool expected) => transcriptExpected.add(expected);
   @override
-  int onCaptureSessionConnected({required String deviceId, required String source}) => ++connected;
+  int onCaptureSessionConnected(
+          {required String deviceId, required String source, bool audioPausesInSilence = false}) =>
+      ++connected;
   @override
   void onCaptureSessionEnded(int handle, {required int binaryBytesSent, bool intentional = false}) {
     endedIntentionally.add(intentional);

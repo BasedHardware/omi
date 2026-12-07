@@ -9093,6 +9093,17 @@ class AppLocalizationsBg extends AppLocalizations {
   String get syncStatusWaiting => 'Чака синхронизация';
 
   @override
+  String get syncStatusAutoUploadOff => 'Автоматичното качване е изключено';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Автоматичното качване е изключено, защото използвате собствен доставчик за транскрипция. „Синхронизирай“ изпраща тези записи към Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Автоматичното качване е изключено, защото „Автоматична синхронизация“ е изключена. „Синхронизирай“ изпраща тези записи към Omi.';
+
+  @override
   String get syncStatusRetrying => 'Неуспешна обработка — нов опит';
 
   @override

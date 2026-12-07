@@ -351,3 +351,62 @@ def test_new_legacy_rearm_behind_cursor_is_redriven_without_early_completion(mon
     assert not _row(world, leader)
     assert rearmed[0].get().to_dict()['projection_state'] == 'erased'
     _assert_erased(world, ['one'])
+
+
+@pytest.mark.parametrize('consumer', ['direct', 'accepted-old', 'old', 'coalesced'])
+def test_go_notice_survives_mixed_consumers_and_lost_ack(monkeypatch, world, old, consumer):
+    from database import batch_go_privacy, conversation_tombstones, go_conversation_purge
+
+    cid = 'go-published'
+    ref = world.client.document(f'users/{world.uid}/conversations/{cid}')
+    ref.set({go_conversation_purge.GO_SESSION_BINDING: 'synthetic-session'})
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://fixture.invalid')
+    monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'fixture')
+    accepted = set()
+    deliveries = []
+
+    def send(_target, payload):
+        identity = (payload['uid'], payload['conversation_id'])
+        deliveries.append(identity)
+        accepted.add(identity)
+        if len(deliveries) == 1:
+            raise TimeoutError('response lost after workerd committed')
+
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+    if consumer == 'direct':
+        go_conversation_purge.delete_document(world.client, ref, world.uid, cid)
+        assert not ref.get().exists
+    elif consumer == 'accepted-old':
+        conversation_tombstones.accept_deletion(uid=world.uid, conversation_id=cid, firestore_client=world.client)
+        obligation = jobs.erasure_job_ref(world.client, world.uid, cid)
+        generation, _ = jobs.claim_dispatch(
+            obligation.id, collection=jobs.ERASURE_COLLECTION, firestore_client=world.client
+        )
+        assert (
+            old.jobs.run_erasure_job(
+                obligation.id, generation, erase=lambda *_: ref.delete(), firestore_client=world.client
+            )
+            == 'erased'
+        )
+    else:
+        with conversation_tombstones.defer_batch_purges(world.uid):
+            conversation_tombstones.record_deletion(world.uid, cid, expected_exists=True)
+        job = jobs.job_id(world.uid, cid)
+        if consumer == 'old':
+            [(dispatched, generation)] = _redrive(monkeypatch, old, world)
+            assert dispatched == job
+            assert _old_run(old, world, job, generation) == 'purged'
+        else:
+            sibling = world.arm('sibling')
+            assert _run(world, job, _dispatch(world, job)) == 'purged'
+            assert _row(world, sibling) is None
+
+    [notice] = [row for row in world.client.collection(jobs.COLLECTION).stream() if 'go_notice_due_at' in row.to_dict()]
+    assert not {'uid', 'due_at', 'post_window_due_at'} & notice.to_dict().keys()
+    assert go_conversation_purge.reconcile() == 0
+    assert notice.reference.get().exists
+    notice.reference.update({'go_notice_due_at': jobs._now()})
+    assert go_conversation_purge.reconcile() == 1
+    assert go_conversation_purge.reconcile() == 0
+    assert deliveries == [(world.uid, cid)] * 2
+    assert accepted == {(world.uid, cid)}

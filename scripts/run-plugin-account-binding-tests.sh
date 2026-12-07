@@ -11,5 +11,5 @@ if ! command -v uv >/dev/null 2>&1; then
 fi
 uv run --no-project --python "$python_version" \
   --with 'fastapi==0.111.1' --with 'httpx==0.27.2' --with 'Jinja2==3.1.6' --with 'python-multipart==0.0.31' \
-  --with 'PyJWT==2.15.1' --with 'pytest==8.4.1' \
+  --with 'PyJWT==2.15.1' --with 'cryptography==50.0.2' --with 'redis==5.0.8' --with 'pytest==8.4.1' \
   -- python -m pytest test_omi_plugin_auth.py -q -p no:cacheprovider -W ignore::DeprecationWarning "$@"

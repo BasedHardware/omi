@@ -9125,6 +9125,17 @@ class AppLocalizationsEl extends AppLocalizations {
   String get syncStatusWaiting => 'Σε αναμονή συγχρονισμού';
 
   @override
+  String get syncStatusAutoUploadOff => 'Αυτόματη μεταφόρτωση ανενεργή';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Η αυτόματη μεταφόρτωση είναι ανενεργή επειδή χρησιμοποιείτε δικό σας πάροχο μεταγραφής. Το «Συγχρονισμός» στέλνει αυτές τις ηχογραφήσεις στο Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Η αυτόματη μεταφόρτωση είναι ανενεργή επειδή η επιλογή «Αυτόματος συγχρονισμός» είναι απενεργοποιημένη. Το «Συγχρονισμός» στέλνει αυτές τις ηχογραφήσεις στο Omi.';
+
+  @override
   String get syncStatusRetrying => 'Αποτυχία επεξεργασίας — νέα προσπάθεια';
 
   @override

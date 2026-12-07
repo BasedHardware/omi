@@ -9049,6 +9049,17 @@ class AppLocalizationsDa extends AppLocalizations {
   String get syncStatusWaiting => 'Venter på synkronisering';
 
   @override
+  String get syncStatusAutoUploadOff => 'Automatisk upload er slået fra';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automatisk upload er slået fra, fordi du bruger din egen transskriptionsudbyder. “Synkroniser” sender disse optagelser til Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automatisk upload er slået fra, fordi “Automatisk synkronisering” er slået fra. “Synkroniser” sender disse optagelser til Omi.';
+
+  @override
   String get syncStatusRetrying => 'Kunne ikke behandles — prøver igen';
 
   @override

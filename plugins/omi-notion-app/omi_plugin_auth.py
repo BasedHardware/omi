@@ -1,80 +1,71 @@
-"""Account binding for a standalone Omi plugin: backend-signed calls and the settings session.
+"""V2 account binding for standalone Omi plugins, copied into each deployment root."""
 
-Copied unchanged into every standalone plugin app that uses it, because each app
-directory deploys on its own. ``plugins/test_omi_plugin_auth.py`` keeps the copies
-identical. Wire contract: ``backend/docs/plugin-transport.md``; signer:
-``backend/utils/plugin_transport.py``.
-
-Configure the plugin with ``OMI_PLUGIN_APP_ID`` and ``OMI_PLUGIN_SIGNING_KEY`` (at
-least 32 bytes), the same app ID and key the backend registers for this app in
-``OMI_PLUGIN_TRANSPORT_JSON``.
-
-* Backend calls (``/tools/*``, webhooks) carry ``X-Omi-Plugin-Authorization``: an
-  HS256 token whose subject is the account and whose claims bind the request path,
-  method and body digest. The account a route acts on must equal that subject.
-* Browser pages opened from Omi carry ``omi_token`` (a short-lived setup grant for
-  the account). A grant is used once per plugin process and starts an HttpOnly,
-  SameSite=Lax session cookie;
-  settings writes, disconnect and OAuth start require that session.
-* OAuth ``state`` is a random value held in a signed, account-bound cookie for the
-  browser that started the flow; the callback takes the account from that cookie,
-  never from ``state`` or the query.
-
-* Setup-status routes (``setup_completed_url``) answer only a ``status`` grant
-  for the account (sent by the backend and the Omi app) or that account's session.
-
-Fails closed: 503 when the plugin is not configured, 401 when a credential is
-missing or does not match. There is no unsigned mode.
-"""
-
-import base64
+import asyncio
 import hashlib
 import hmac
 import html
 import json
 import os
 import secrets
+import sqlite3
 import time
-from typing import Any, Optional, Tuple
+from contextlib import closing
+from functools import lru_cache
+from pathlib import Path
+from typing import Optional
 
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 
-ISSUER = "omi-plugin-transport/v1"
-DELIVERY_HEADER = "X-Omi-Plugin-Authorization"
+from plugin_transport_wire import (
+    DELIVERY_HEADER,
+    b64encode,
+    canonical_payload,
+    check_delivery,
+    check_launch,
+    decode_base64url,
+    decode_key,
+    decode_token,
+    nonce_key,
+    nonce_ttl,
+    request_target,
+    single_header,
+    verify_keyring,
+)
+
 SESSION_COOKIE = "omi_plugin_session"
 STATE_COOKIE = "omi_plugin_oauth_state"
 SESSION_TTL_SECONDS = 24 * 60 * 60
 STATE_TTL_SECONDS = 15 * 60
-CLOCK_SKEW_SECONDS = 60
-
-# Setup-grant IDs already used in this process, with their expiry. A grant starts
-# at most one session; a reload of the same page is served by that session.
-_used_grants: dict = {}
 
 
 def _unauthorized() -> HTTPException:
     return HTTPException(status_code=401, detail="unauthorized")
 
 
-def _config() -> Tuple[str, bytes]:
+def _unavailable() -> HTTPException:
+    return HTTPException(status_code=503, detail="Omi plugin authentication is unavailable")
+
+
+def _verification_config():
     app_id = os.getenv("OMI_PLUGIN_APP_ID", "").strip()
-    key = os.getenv("OMI_PLUGIN_SIGNING_KEY", "").strip()
-    if not app_id or len(key.encode("utf-8")) < 32:
-        raise HTTPException(status_code=503, detail="omi plugin auth is not configured")
-    return app_id, key.encode("utf-8")
+    try:
+        if not app_id:
+            raise ValueError("Missing app ID")
+        return app_id, verify_keyring(os.getenv("OMI_PLUGIN_VERIFY_KEYS", ""))
+    except ValueError:
+        raise _unavailable() from None
 
 
-def _b64decode(value: str) -> bytes:
-    return base64.urlsafe_b64decode((value + "=" * (-len(value) % 4)).encode("ascii"))
-
-
-def _b64encode(value: bytes) -> str:
-    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+def _cookie_secret() -> bytes:
+    try:
+        return decode_key(os.getenv("OMI_PLUGIN_COOKIE_SECRET", ""))
+    except ValueError:
+        raise _unavailable() from None
 
 
 def _same(left: str, right: str) -> bool:
-    """Constant-time equality for any str (hmac.compare_digest rejects non-ASCII str)."""
+    """Constant-time equality for Unicode account IDs."""
     return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
 
 
@@ -84,87 +75,114 @@ def _mac(key: bytes, purpose: str, *parts: str) -> str:
 
 
 def verify_token(token: str, scope: str) -> dict:
-    """Verify a backend-issued HS256 token for this app and return its claims."""
-    app_id, key = _config()
+    import jwt
+
+    app_id, keys = _verification_config()
     try:
-        header_b64, payload_b64, signature_b64 = token.split(".")
-        header = json.loads(_b64decode(header_b64))
-        if not isinstance(header, dict) or header.get("alg") != "HS256":
-            raise ValueError("unexpected algorithm")
-        expected = hmac.new(key, f"{header_b64}.{payload_b64}".encode("ascii"), hashlib.sha256).digest()
-        if not hmac.compare_digest(expected, _b64decode(signature_b64)):
-            raise ValueError("bad signature")
-        claims = json.loads(_b64decode(payload_b64))
-    except (ValueError, TypeError, UnicodeError, AttributeError):
+        return decode_token(token, app_id, scope, keys)
+    except (ValueError, jwt.PyJWTError):
         raise _unauthorized() from None
-    if not isinstance(claims, dict):
-        raise _unauthorized()
-    now = time.time()
-    audience = claims.get("aud")
-    expires, issued = claims.get("exp"), claims.get("iat")
-    if (
-        claims.get("iss") != ISSUER
-        or not (audience == app_id or (isinstance(audience, list) and app_id in audience))
-        or claims.get("scope") != scope
-        or not isinstance(claims.get("sub"), str)
-        or not claims["sub"]
-        or not claims.get("jti")
-        or isinstance(expires, bool)
-        or not isinstance(expires, (int, float))
-        or expires <= now - CLOCK_SKEW_SECONDS
-        or isinstance(issued, bool)
-        or not isinstance(issued, (int, float))
-        or issued > now + CLOCK_SKEW_SECONDS
-    ):
-        raise _unauthorized()
-    return claims
 
 
-def canonical_json(payload: Any) -> bytes:
-    """The byte form the backend signs: sorted keys, compact separators, ASCII."""
-    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode(
-        "utf-8"
+@lru_cache(maxsize=2)
+def _redis_client(url: str):
+    from redis import Redis
+
+    return Redis.from_url(url, socket_connect_timeout=2, socket_timeout=2)
+
+
+def _replay_config() -> tuple[str, str]:
+    url = os.getenv("OMI_PLUGIN_REPLAY_REDIS_URL", "")
+    path = os.getenv("OMI_PLUGIN_REPLAY_DB_PATH", "")
+    if bool(url) == bool(path) or (path and not Path(path).is_absolute()):
+        raise _unavailable()
+    return url, path
+
+
+def _sqlite(path: str) -> sqlite3.Connection:
+    # The deployment supplies the persistent volume and directory.
+    return sqlite3.connect(path, timeout=2)
+
+
+def _ensure_nonce_table(connection: sqlite3.Connection):
+    connection.execute(
+        "CREATE TABLE IF NOT EXISTS omi_plugin_nonces (nonce TEXT PRIMARY KEY, expires INTEGER NOT NULL)"
     )
 
 
-async def require_delivery(request: Request, uid: Optional[str], *, raw_body: bool = False) -> str:
-    """Authenticate a backend call and return the account it acts on.
+def auth_ready() -> None:
+    from redis.exceptions import RedisError
 
-    ``uid`` is the account the route is about to use (from the body or the query).
-    It must equal the signed subject; the signed path, method and body digest must
-    match this request. ``raw_body`` hashes the raw bytes instead of canonical JSON.
-    """
-    _config()
-    tokens = request.headers.getlist(DELIVERY_HEADER)
-    if len(tokens) != 1 or not uid:
-        raise _unauthorized()
-    claims = verify_token(tokens[0], "delivery")
-    body = await request.body()
-    if raw_body:
-        digest = hashlib.sha256(body).hexdigest()
-    else:
-        try:
-            digest = hashlib.sha256(canonical_json(json.loads(body))).hexdigest()
-        except (ValueError, TypeError, RecursionError, UnicodeError):
-            raise _unauthorized() from None
-    if (
-        claims.get("path") != request.url.path
-        or str(claims.get("method", "")).upper() != request.method.upper()
-        or not _same(str(claims.get("sha256", "")), digest)
-        or not _same(claims["sub"], uid)
-    ):
+    _verification_config()
+    _cookie_secret()
+    url, path = _replay_config()
+    try:
+        if url:
+            _redis_client(url).ping()
+        else:
+            with closing(_sqlite(path)) as connection, connection:
+                _ensure_nonce_table(connection)
+    except (OSError, ValueError, RedisError, sqlite3.Error):
+        raise _unavailable() from None
+
+
+def _consume_nonce(claims: dict) -> bool:
+    from redis.exceptions import RedisError
+
+    url, path = _replay_config()
+    ttl = nonce_ttl(claims)
+    if ttl <= 0:
+        return False
+    key = nonce_key(claims)
+    try:
+        if url:
+            return bool(_redis_client(url).set(key, "1", nx=True, ex=ttl))
+        with closing(_sqlite(path)) as connection, connection:
+            _ensure_nonce_table(connection)
+            now = int(time.time())
+            connection.execute("DELETE FROM omi_plugin_nonces WHERE expires <= ?", (now,))
+            cursor = connection.execute(
+                "INSERT OR IGNORE INTO omi_plugin_nonces VALUES (?, ?)", (key, now + ttl + 1)
+            )
+            return cursor.rowcount == 1
+    except (OSError, ValueError, RedisError, sqlite3.Error):
+        raise _unavailable() from None
+
+
+async def require_delivery(request: Request, uid: str | None, *, raw_body: bool = False) -> str:
+    """Verify the actual request and claim its nonce before the route can act."""
+    _verification_config()
+    _cookie_secret()
+    try:
+        token = single_header(request, DELIVERY_HEADER)
+        if not token or not uid:
+            raise ValueError("Missing delivery credential or account")
+        claims = verify_token(token, "delivery")
+        body = await request.body()
+        if request.method == "GET":
+            if body:
+                raise ValueError("GET delivery must have an empty body")
+        elif not raw_body:
+            body = canonical_payload(json.loads(body))
+        check_delivery(request, claims, uid, body)
+    except (ValueError, TypeError, RecursionError, UnicodeError):
+        raise _unauthorized() from None
+    if not await asyncio.to_thread(_consume_nonce, claims):
         raise _unauthorized()
     return uid
 
 
 async def require_tool_call(request: Request) -> dict:
-    """Return the JSON body of an authenticated ``/tools/*`` call; its ``uid`` is the signed account."""
-    try:
-        body = await request.json()
-    except (ValueError, UnicodeError):
-        body = None
+    """Return the authenticated JSON body or GET query for a tool call."""
+    if request.method == "GET":
+        body = _request_query(request)
+    else:
+        try:
+            body = await request.json()
+        except (ValueError, UnicodeError):
+            body = None
     if not isinstance(body, dict):
-        _config()
+        _verification_config()
         raise _unauthorized()
     uid = body.get("uid")
     await require_delivery(request, uid if isinstance(uid, str) else None)
@@ -177,14 +195,14 @@ async def require_tool_call(request: Request) -> dict:
 
 
 def _session_value(key: bytes, uid: str, expires: int) -> str:
-    encoded_uid = _b64encode(uid.encode("utf-8"))
+    encoded_uid = b64encode(uid.encode("utf-8"))
     return f"{encoded_uid}.{expires}.{_mac(key, 'session', encoded_uid, str(expires))}"
 
 
 def session_uid(request: Request) -> Optional[str]:
     """The account of a valid session cookie on this request, or None."""
     try:
-        _, key = _config()
+        key = _cookie_secret()
     except HTTPException:
         return None
     cookie = request.cookies.get(SESSION_COOKIE)
@@ -199,73 +217,74 @@ def session_uid(request: Request) -> Optional[str]:
     if int(expires) <= time.time():
         return None
     try:
-        uid = _b64decode(encoded_uid).decode("utf-8")
+        uid = decode_base64url(encoded_uid).decode("utf-8")
     except (ValueError, UnicodeError):
         return None
     return uid or None
 
 
-def _consume_grant(claims: dict) -> bool:
-    """True the first time this process sees the grant's ID."""
-    now = time.time()
-    for jti, expires in list(_used_grants.items()):
-        if expires <= now:
-            _used_grants.pop(jti, None)
-    jti = str(claims["jti"])
-    if jti in _used_grants:
-        return False
-    _used_grants[jti] = float(claims["exp"]) + CLOCK_SKEW_SECONDS
-    return True
+def _request_query(request: Request) -> dict:
+    try:
+        _, pairs = request_target(request)
+        return dict(pairs)
+    except (ValueError, UnicodeError):
+        raise _unauthorized() from None
 
 
-def page_account(request: Request, uid: Optional[str], omi_token: Optional[str] = None) -> Optional[str]:
-    """The account a browser page may act on, or None.
+def _launch_claims(request: Request, token: str, uid: str, scope: str) -> dict | None:
+    try:
+        claims = verify_token(token, scope)
+        check_launch(request, token, uid, claims)
+        return claims
+    except HTTPException as exc:
+        if exc.status_code != 401:
+            raise
+    except ValueError:
+        pass
+    return None
 
-    Accepts an unused ``omi_token`` setup grant for ``uid`` or an existing session
-    for ``uid``. A bare uid never authorizes.
-    """
+
+def page_account(request: Request, uid: str | None, omi_token: str | None = None) -> str | None:
+    """Establish a session once per grant, or reuse the browser's same-account session."""
+    _verification_config()
+    _cookie_secret()
+    query = _request_query(request)
     if not uid:
         return None
-    _config()
-    if omi_token:
-        try:
-            claims = verify_token(omi_token, "setup")
-        except HTTPException:
-            claims = None
-        if claims is not None and _same(claims["sub"], uid) and _consume_grant(claims):
-            return uid
     current = session_uid(request)
-    if current is not None and _same(current, uid):
+    same_session = current is not None and _same(current, uid)
+    token = query.get('omi_token')
+    if token:
+        if token == omi_token:
+            claims = _launch_claims(request, token, uid, 'setup')
+            if claims is not None and (_consume_nonce(claims) or same_session):
+                return uid
+        return uid if same_session else None
+    if same_session:
         return uid
     return None
 
 
-def require_session(request: Request, uid: Optional[str]) -> str:
-    """Reject a settings write that does not come from a signed-in session for ``uid``."""
-    _config()
+def require_session(request: Request, uid: str | None) -> str:
+    """Authorize a settings write for the signed-in account."""
+    _verification_config()
+    _cookie_secret()
     current = session_uid(request)
     if not uid or current is None or not _same(current, uid):
         raise _unauthorized()
     return uid
 
 
-def require_status(request: Request, uid: Optional[str]) -> str:
-    """Authorize a setup-status read for ``uid``: its ``status`` grant or its session.
-
-    The grant arrives as the ``omi_token`` query value and may be reused until it
-    expires, because the Omi app polls the same status URL.
-    """
-    _config()
+def require_status(request: Request, uid: str | None) -> str:
+    """Authorize polling with a reusable status grant or a same-account session."""
+    _verification_config()
+    _cookie_secret()
+    query = _request_query(request)
     if not uid:
         raise _unauthorized()
-    tokens = request.query_params.getlist("omi_token")
-    if len(tokens) == 1 and tokens[0]:
-        try:
-            claims = verify_token(tokens[0], "status")
-        except HTTPException:
-            claims = None
-        if claims is not None and _same(claims["sub"], uid):
-            return uid
+    token = query.get('omi_token')
+    if token and _launch_claims(request, token, uid, 'status') is not None:
+        return uid
     current = session_uid(request)
     if current is not None and _same(current, uid):
         return uid
@@ -274,7 +293,7 @@ def require_status(request: Request, uid: Optional[str]) -> str:
 
 def start_session(response, uid: str):
     """Attach (or refresh) the session cookie for ``uid`` to ``response``."""
-    _, key = _config()
+    key = _cookie_secret()
     expires = int(time.time()) + SESSION_TTL_SECONDS
     response.set_cookie(
         SESSION_COOKIE,
@@ -313,10 +332,10 @@ def start_oauth(response, uid: str, state: Optional[str] = None) -> str:
     Pass ``state`` only when the provider flow needs a value generated elsewhere;
     it must itself be random.
     """
-    _, key = _config()
+    key = _cookie_secret()
     state = state or secrets.token_urlsafe(32)
     expires = int(time.time()) + STATE_TTL_SECONDS
-    encoded_uid = _b64encode(uid.encode("utf-8"))
+    encoded_uid = b64encode(uid.encode("utf-8"))
     value = f"{encoded_uid}.{expires}.{_mac(key, 'oauth-state', encoded_uid, str(expires), state)}"
     response.set_cookie(
         STATE_COOKIE,
@@ -333,7 +352,7 @@ def start_oauth(response, uid: str, state: Optional[str] = None) -> str:
 def finish_oauth(request: Request, state: Optional[str]) -> Optional[str]:
     """The account that started this browser's OAuth flow with ``state``, or None."""
     try:
-        _, key = _config()
+        key = _cookie_secret()
     except HTTPException:
         return None
     cookie = request.cookies.get(STATE_COOKIE)
@@ -348,7 +367,7 @@ def finish_oauth(request: Request, state: Optional[str]) -> Optional[str]:
     if int(expires) <= time.time():
         return None
     try:
-        uid = _b64decode(encoded_uid).decode("utf-8")
+        uid = decode_base64url(encoded_uid).decode("utf-8")
     except (ValueError, UnicodeError):
         return None
     return uid or None

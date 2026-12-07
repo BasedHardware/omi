@@ -9071,6 +9071,17 @@ class AppLocalizationsTr extends AppLocalizations {
   String get syncStatusWaiting => 'Eşitleme bekleniyor';
 
   @override
+  String get syncStatusAutoUploadOff => 'Otomatik yükleme kapalı';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Kendi transkripsiyon sağlayıcınızı kullandığınız için otomatik yükleme kapalı. “Senkronize Et” bu kayıtları Omi\'ye gönderir.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      '“Otomatik eşitleme” kapalı olduğu için otomatik yükleme kapalı. “Senkronize Et” bu kayıtları Omi\'ye gönderir.';
+
+  @override
   String get syncStatusRetrying => 'İşlenemedi — yeniden deneniyor';
 
   @override

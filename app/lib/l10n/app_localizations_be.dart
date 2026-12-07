@@ -9085,6 +9085,17 @@ class AppLocalizationsBe extends AppLocalizations {
   String get syncStatusWaiting => 'Чакае сінхранізацыі';
 
   @override
+  String get syncStatusAutoUploadOff => 'Аўтаматычная загрузка выключана';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Аўтаматычная загрузка выключана, бо вы карыстаецеся ўласным сэрвісам транскрыпцыі. Кнопка «Сінхранізаваць» адпраўляе гэтыя запісы ў Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Аўтаматычная загрузка выключана, бо «Аўтасінхранізацыя» выключана. Кнопка «Сінхранізаваць» адпраўляе гэтыя запісы ў Omi.';
+
+  @override
   String get syncStatusRetrying => 'Не атрымалася апрацаваць — паўтор';
 
   @override

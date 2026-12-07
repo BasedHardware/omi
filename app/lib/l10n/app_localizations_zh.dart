@@ -8920,6 +8920,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncStatusWaiting => '等待同步';
 
   @override
+  String get syncStatusAutoUploadOff => '自动上传已关闭';
+
+  @override
+  String get autoUploadOffCustomStt => '由于您使用的是自己的转录服务，自动上传已关闭。点按“同步”可将这些录音发送到 Omi。';
+
+  @override
+  String get autoUploadOffAutoSync => '由于“自动同步”已关闭，自动上传已关闭。点按“同步”可将这些录音发送到 Omi。';
+
+  @override
   String get syncStatusRetrying => '无法处理 — 正在重试';
 
   @override
