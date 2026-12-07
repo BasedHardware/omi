@@ -3965,6 +3965,9 @@ environments:
           CONVERSATIONS_V3_FIRST_APP_BUILD:
             source: literal
             value: ''
+          GO_QUEUE_ERASE_REQUIRED:
+            source: literal
+            value: 'false'
     region: us-central1
     desktop_backend:
       env:
@@ -4138,6 +4141,9 @@ environments:
             SCREEN_FRAME_SIGNING_SECRET:
               secret: SCREEN_FRAME_SIGNING_SECRET
               version: latest
+            GO_QUEUE_ERASE_RECOVERY_DATABASE_URL:
+              secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+              version: '2'
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
@@ -4818,6 +4824,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
+            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
         backend-sync:
           capabilities:
@@ -4845,6 +4852,9 @@ environments:
             GOOGLE_MAPS_API_KEY:
               secret: GOOGLE_MAPS_API_KEY
               version: latest
+            GO_QUEUE_ERASE_RECOVERY_DATABASE_URL:
+              secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+              version: '2'
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
@@ -5465,6 +5475,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
+            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
           flags:
             --timeout: 3600s
           forbidden_env:
@@ -5506,6 +5517,9 @@ environments:
             OMI_LLM_GATEWAY_SERVICE_TOKEN:
               secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
               version: latest
+            GO_QUEUE_ERASE_RECOVERY_DATABASE_URL:
+              secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+              version: '2'
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
@@ -6101,6 +6115,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
+            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
           provisional: true
           forbidden_env:
           - SYNC_LEGACY_FRESH_ENABLED
@@ -6146,6 +6161,9 @@ environments:
             OMI_LLM_GATEWAY_SERVICE_TOKEN:
               secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
               version: latest
+            GO_QUEUE_ERASE_RECOVERY_DATABASE_URL:
+              secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+              version: '2'
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
@@ -6689,6 +6707,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
+            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
           forbidden_env:
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
@@ -7263,6 +7282,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
+            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
           forbidden_env:
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
@@ -7279,6 +7299,7 @@ environments:
           - REPEAT_WORK_REVISION_ENABLED
           - HOSTED_DIARIZATION_API_URL
           - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
+          - GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
           - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED
           - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT
           - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED

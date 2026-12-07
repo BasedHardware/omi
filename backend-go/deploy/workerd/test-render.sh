@@ -28,6 +28,24 @@ if helm template dev-omi-workerd "$chart" --namespace dev-omi-backend --set-stri
   echo 'firestoreDatabaseId rendered outside prod' >&2; exit 1
 fi
 
+# Dark installs leave the listener absent. An armed render must bind both
+# Firestore selectors and expose only the internal TLS service.
+[[ "$disabled" != *ERASE_PORT* && "$disabled" != *'-erase'* ]]
+erase=(--set erase.enabled=true --set-string erase.loadBalancerIP=10.0.0.42
+  --set-string erase.tlsSecret=workerd-erase-fixture --set-string erase.audience=fixture
+  --set-string erase.callerSubject=123456)
+erase_render="$(render "${erase[@]}")"
+for fragment in 'networking.gke.io/load-balancer-type: "Internal"' 'targetPort: erase' \
+    'secretName: "workerd-erase-fixture"' '{name: ERASE_FIRESTORE_DATABASE, value: "omi-uc1"}' \
+    '{name: FIRESTORE_DATABASE_ID, value: "omi-uc1"}'; do
+  [[ "$erase_render" == *"$fragment"* ]] || { echo "erase render missing $fragment" >&2; exit 1; }
+done
+if render "${erase[@]}" --set-string firestoreDatabaseId= >/dev/null 2>&1 ||
+   render "${erase[@]}" --set-string erase.tlsSecret= >/dev/null 2>&1; then
+  echo 'erase render accepted incomplete protected configuration' >&2
+  exit 1
+fi
+
 for switch in migration.enabled; do
   if result="$(render --set-string "$switch=false" 2>&1)" ||
       [[ "$result" != *"$switch:"* || "$result" != *boolean* ]]; then
