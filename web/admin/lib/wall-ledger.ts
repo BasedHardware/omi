@@ -300,7 +300,10 @@ export function ledgerFixedCloudByDay(ledger: LedgerHistory | undefined) {
  * per group, `variableTotal` (a line), `allInTotal` = `total`, `memoTotal`
  * (tooltip only; margin_daily.memo_usd, basis_class = 'memo' rows only),
  * `revenuePerDay`, and per-vendor detail (crosscheck lines here only). A gap day keeps its
- * date (and revenue, which no cost basis changes) with every cost field null. */
+ * date (and revenue, which no cost basis changes) with every cost field null. A
+ * group with no spend lines stays null on a complete day too — never a
+ * fabricated $0; `gap: null` is what tells a consumer the groups are final, and
+ * the recorded Grafana fixture consumes exactly that shape. */
 export function ledgerCostFrame(
   ledger: LedgerHistory | undefined,
   days: number
