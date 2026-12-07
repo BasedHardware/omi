@@ -217,7 +217,8 @@ class TestGetConversationsByIds:
         assert cursor is None
 
     def test_single_oversize_detail_returns_actionable_error(self):
-        row = _conversation('large', text='漢' * 50000)
+        row = _conversation('large', text='short transcript')
+        row['structured']['overview'] = 'x' * 120_000
         with patch.object(conversations_handler.conversations_db, 'get_mcp_conversations_by_id', return_value=[row]):
             with pytest.raises(ToolExecutionError, match='include_participants=false'):
                 sse.execute_tool(UID, 'get_conversations_by_ids', {'conversation_ids': ['large'], 'max_chars': 100000})

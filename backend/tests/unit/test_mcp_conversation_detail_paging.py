@@ -359,3 +359,22 @@ def test_http_pages_and_bad_cursor_tool_error(stored, monkeypatch, path):
         assert bad.json()['result']['isError'] is True
         assert bad.json()['result']['structuredContent']['error']['code'] == 'invalid_arguments'
         stored[1].assert_not_called()
+
+        stored[0]['structured']['overview'] = 'x' * 120_000
+        body['params'] = {'name': 'get_conversations_by_ids', 'arguments': {'conversation_ids': [CID]}}
+        oversize = client.post(path, json=body).json()['result']
+        assert oversize['isError'] is True
+        assert '120000-character' in oversize['structuredContent']['error']['message']
+        assert oversize['content'][0]['text'] == json.dumps(oversize['structuredContent'], separators=(',', ':'))
+
+
+def test_batch_shrinks_only_an_oversized_first_item_and_its_detail_cursor_resumes(stored):
+    stored[0]['transcript_segments'] = [{'id': 's0', 'text': '漢' * 20_000}]
+    batch = mcp_sse.execute_tool(OWNER, 'get_conversations_by_ids', {'conversation_ids': [CID]})
+    item = batch['conversations'][0]
+    text = item['conversation']['transcript_segments'][0]['text']
+    assert item['truncated'] and 0 < len(text) < 10_000
+    remaining = read(cursor=item['next_cursor'])
+    assert remaining['conversation']['transcript_segments'][0]['id'] == 's0'
+    assert remaining['conversation']['transcript_segments'][0]['text']
+    assert stored[1].call_count == 2

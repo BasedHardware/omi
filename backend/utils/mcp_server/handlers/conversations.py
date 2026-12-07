@@ -522,28 +522,41 @@ def get_conversation_by_id(
         )
 
     conversation = detail_views.rendered_segments(conversation, fmt)
-    # JSON-RPC carries both text and structuredContent, and SSE escapes Unicode.
-    # If metadata/encoding consumes the wire budget, return a smaller lossless
-    # page, with a cursor bound to the original requested options.
-    page_segments, page_chars = max_segments, max_chars
+    result = _fit_detail_page(
+        filters,
+        lambda segments, chars: _conversation_detail_page(
+            uid, conversation, filters, position=position, page_segments=segments, page_chars=chars, card=card
+        ),
+        lambda candidate: tool_response_serialized_chars(candidate) <= MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
+    )
+    if result is None:
+        raise _detail_budget_error()
+    if not filters['summary_only']:
+        detail_views.count_page('get_conversation_by_id', view, fmt, first_page, result['truncated'])
+    return result
+
+
+def _fit_detail_page(
+    filters: Dict[str, Any],
+    build: Callable[[int, int], Dict[str, Any]],
+    fits: Callable[[Dict[str, Any]], bool],
+    *,
+    allow_shrink: bool = True,
+) -> Optional[Dict[str, Any]]:
+    # Keep the requested bounds in filters for the detail cursor. Only the size
+    # of this response shrinks when JSON-RPC duplication and escaping add bytes.
+    segments, chars = filters['max_segments'], filters['max_chars']
     while True:
-        result = _conversation_detail_page(
-            uid,
-            conversation,
-            filters,
-            position=position,
-            page_segments=page_segments,
-            page_chars=page_chars,
-            card=card,
-        )
-        if tool_response_serialized_chars(result) <= MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS:
-            if not filters['summary_only']:
-                detail_views.count_page('get_conversation_by_id', view, fmt, first_page, result['truncated'])
-            return result
-        if filters['summary_only'] or (page_segments == 1 and page_chars == 1):
-            break
-        page_segments, page_chars = max(1, page_segments // 2), max(1, page_chars // 2)
-    raise ToolExecutionError(
+        candidate = build(segments, chars)
+        if fits(candidate):
+            return candidate
+        if not allow_shrink or filters['summary_only'] or (segments == 1 and chars == 1):
+            return None
+        segments, chars = max(1, segments // 2), max(1, chars // 2)
+
+
+def _detail_budget_error() -> ToolExecutionError:
+    return ToolExecutionError(
         'Conversation exceeds the 120000-character serialized response budget. '
         'Retry with format=lines, include_participants=false, fewer fields, or smaller max_segments/max_chars.',
         code=-32602,
@@ -711,8 +724,7 @@ def get_conversations_by_ids(
     found_positions = [(pos, cid) for pos, cid in enumerate(conversation_ids) if pos >= offset and cid in by_id]
     found_ids = [cid for _pos, cid in found_positions]
 
-    def build_item(cid: str) -> Dict[str, Any]:
-        conversation = by_id[cid]
+    def build_item(conversation: Dict[str, Any], cid: str, segments: int, chars: int) -> Dict[str, Any]:
         if conversation.get('is_locked', False):
             return {
                 'id': cid,
@@ -725,8 +737,10 @@ def get_conversations_by_ids(
             'id': cid,
             **_conversation_detail_page(
                 uid,
-                detail_views.rendered_segments(conversation, detail_filters.get('format', 'segments')),
+                conversation,
                 {**detail_filters, 'conversation_id': cid},
+                page_segments=segments,
+                page_chars=chars,
             ),
             'truncated_fields': [],
         }
@@ -758,14 +772,17 @@ def get_conversations_by_ids(
     # response budget by silently shrinking every transcript to a few characters.
     items: List[Dict[str, Any]] = []
     for cid in found_ids:
-        candidate = build_item(cid)
-        if tool_response_serialized_chars(envelope(items + [candidate])) > MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS:
+        conversation = detail_views.rendered_segments(by_id[cid], detail_filters.get('format', 'segments'))
+        candidate = _fit_detail_page(
+            detail_filters,
+            lambda segments, chars: build_item(conversation, cid, segments, chars),
+            lambda item: tool_response_serialized_chars(envelope(items + [item]))
+            <= MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
+            allow_shrink=not items and not conversation.get('is_locked', False),
+        )
+        if candidate is None:
             if not items:
-                raise ToolExecutionError(
-                    'Conversation exceeds the 120000-character serialized response budget. '
-                    'Retry with format=lines, include_participants=false, fewer fields, or smaller max_segments/max_chars.',
-                    code=-32602,
-                )
+                raise _detail_budget_error()
             break
         items.append(candidate)
     for item in items:
