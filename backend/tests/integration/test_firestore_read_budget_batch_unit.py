@@ -13,6 +13,12 @@ from utils.sync import legacy_dark
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture(autouse=True)
+def _legacy_intake_silence_drop_off(monkeypatch):
+    # These fixtures use silent audio to exercise ordinary STT admission.
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+
+
 @pytest.mark.asyncio
 async def test_batch_unit_end_to_end_read_budget(tmp_path, monkeypatch):
     # The current proof covers the primary unit and one late-capture unit. Keep

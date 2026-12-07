@@ -116,6 +116,7 @@ def _register_batch_artifact(
     item: Any = None,
     record_origin: bool | None = None,
     record_lane_owner: str | None = None,
+    intake_silence: bool = False,
 ) -> str:
     """Register BEFORE object upload; rejected late upload must delete its object.
 
@@ -271,6 +272,9 @@ def _register_batch_artifact(
                 FirestoreTransaction(client, namespace, transaction), item, time.time(), expected=item.source_alias_of
             )
             source_alias_write = candidate is not None
+        # This create-only reservation is attached only by the intake transaction.
+        # A concurrent winner leaves this unused reservation to the staging reaper.
+        silence_reservation = intake_silence and kind == 'results' and item is not None and not shadow
         if (
             kind != 'audio'
             and job.get('state') != 'leased'
@@ -281,11 +285,14 @@ def _register_batch_artifact(
             and not terminal_write
             and not voice_write
             and not source_alias_write
+            and not silence_reservation
         ):
             raise BatchPrivacyBlocked('result_lease_lost')
         if job and not shadow and job.get('owner_id') != uid:
             raise ValueError('artifact owner mismatch')
-        if not job and (item is None or item.owner_id != uid or kind != 'audio' and not source_alias_write):
+        if not job and (
+            item is None or item.owner_id != uid or kind != 'audio' and not (source_alias_write or silence_reservation)
+        ):
             raise ValueError('result requires an existing owner job')
         existing = reference.get(transaction=transaction)
         if not existing.exists:
@@ -304,6 +311,7 @@ def _register_batch_artifact(
                     'record_origin': origin,
                     **({'record_lane_owner': lane} if lane is not None else {}),
                     'write_pending_until': datetime.now(timezone.utc) + timedelta(seconds=UPLOAD_PENDING_SECONDS),
+                    **({'intake_silence_result': True} if silence_reservation else {}),
                     **({'cleanup_after': voice_due} if voice_write else {}),
                     **(
                         {'shadow': True, 'cleanup_after': datetime.now(timezone.utc) + timedelta(hours=1)}
@@ -364,6 +372,9 @@ def _expire_completed_segment(store: Any, uid: str, segment_id: str, now: float)
         touched.extend(('artifacts', artifact.id) for artifact in artifacts)
         for artifact in artifacts:
             metadata = artifact.to_dict() or {}
+            if metadata.get('intake_silence_audio'):
+                # Intake already set its deadline, including if cleanup has run.
+                continue
             if metadata.get('kind') == 'voice_evidence':
                 if metadata.get('uri'):
                     due = min(metadata['cleanup_after'], completed_at + timedelta(seconds=FINALIZED_TTL))
@@ -619,6 +630,7 @@ def batch_artifact_register(
     *,
     record_origin: bool | None = None,
     record_lane_owner: str | None = None,
+    intake_silence: bool = False,
 ) -> None:
     """B's register_artifact(item, uri, kind, context) callback (before upload)."""
     register_batch_artifact(
@@ -631,6 +643,7 @@ def batch_artifact_register(
         item=item,
         record_origin=record_origin,
         record_lane_owner=record_lane_owner,
+        intake_silence=intake_silence,
     )
 
 
@@ -666,6 +679,7 @@ def register_batch_artifact(
     item: Any = None,
     record_origin: bool | None = None,
     record_lane_owner: str | None = None,
+    intake_silence: bool = False,
 ) -> str:
     """Scoped entry point (lever bpp_attempt_scope, key = uid); see _register_batch_artifact."""
     from database.batch_privacy_attempt import scoped_privacy_attempt
@@ -681,6 +695,7 @@ def register_batch_artifact(
             item=item,
             record_origin=record_origin,
             record_lane_owner=record_lane_owner,
+            intake_silence=intake_silence,
         )
 
 

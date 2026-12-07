@@ -21,6 +21,12 @@ from tests.unit.test_batch_pipeline_audio import pcm
 from utils.sync.deleted_conversation import deleted_conversation_result
 
 
+@pytest.fixture(autouse=True)
+def _legacy_intake_silence_drop_off(monkeypatch):
+    # These fixtures use silent audio to exercise ordinary STT admission.
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+
+
 @pytest.fixture
 def source_privacy(admission, monkeypatch):
     http, jobs, database, staged = admission

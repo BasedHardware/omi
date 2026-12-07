@@ -56,7 +56,7 @@ from database.sync_ledger import (
     is_valid_partial_sync_content_result,
 )
 from utils.batch_pipeline.artifact_policy import artifacts_for
-from utils.batch_pipeline.audio import with_context
+from utils.batch_pipeline.audio import AudioUnit, with_context
 from utils.batch_pipeline import frame_outcomes
 from utils.batch_pipeline.capture_decode import (
     AUDIO_DECODE_FAILED_DETAIL,
@@ -78,8 +78,9 @@ from utils.capture.batch_coverage import covered_response
 from utils.sync.source_reuse_decode import decode_for_intake
 from utils.sync.receipt_provenance import upload_run
 from config.refactor_modes import serving_for
-from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
+from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, WorkResult
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
+from utils.batch_pipeline.intake_silence import inspect_intake_audio, intake_silence_drop_enabled, silence_duration
 from utils.batch_pipeline.owner_cancel import cancelled_status
 from database.outbox import OutboxKind, outbox_for
 from utils.batch_pipeline import fresh_class, gpu_overflow, live_receipt_overlap
@@ -129,9 +130,11 @@ def _speech_windows(wav: bytes) -> list[bytes] | None:
         if (source.getnchannels(), source.getsampwidth(), source.getframerate()) != (1, 2, 16000):
             raise ValueError('speech sample requires 16kHz mono PCM16')
         pcm = source.readframes(SAMPLE_SCAN_SECONDS * 16000)
-    speech = b''.join(
-        pcm[int(span['start'] * 16000) * 2 : int(span['end'] * 16000) * 2] for span in offline_pcm_speech_segments(pcm)
-    )
+    return _pack_speech_windows(pcm, offline_pcm_speech_segments(pcm))
+
+
+def _pack_speech_windows(pcm, spans):
+    speech = b''.join(pcm[int(span['start'] * 16000) * 2 : int(span['end'] * 16000) * 2] for span in spans)
     if not speech:
         return None
     step = 30 * 32000
@@ -1197,11 +1200,10 @@ async def accept_upload(
 
         # A sampled upload is decided whole before anything is staged: every unit's strict-VAD
         # speech must be Parakeet-safe vendor audio LID, and every further 30 s of it a Parakeet
-        # language to the self gate, so no admitted unit meets the worker's language barrier or
-        # sends later speech in another language to Parakeet. Strict-silent units keep today's own
-        # per-unit LID (an unknown answer preserves the barrier for speech the worker VAD finds);
-        # no unit inherits another's language.
-        queue, decisions = [], {}
+        # language to the self gate. Units settled as strict silence need no language probe.
+        drop_silence = intake_silence_drop_enabled()
+        queue, decisions, sampled_silence = [], {}, {}
+        silent_results: dict[str, WorkResult] = {}
         if sampled:
 
             def set_sample_phase(value):
@@ -1209,17 +1211,117 @@ async def accept_upload(
                 phase = value
 
             sample = await _sample_language_units(
-                iterator, unit_item, store, input_language, uid, target, user, evidence, set_sample_phase, memo
+                iterator,
+                unit_item,
+                store,
+                input_language,
+                uid,
+                target,
+                user,
+                evidence,
+                set_sample_phase,
+                memo,
+                drop_silence=drop_silence,
             )
             if sample is None:
                 future_capture_request.mark(FutureCaptureOutcome.ROUTE_DECLINED)
                 return None
-            queue, decisions = sample
+            queue, decisions, sampled_silence = sample
         # A missing-input repair replays these exact decisions; it never probes again.
         repair_languages: dict[str, dict] = {}
         unit_routes: dict[str, SttRoute] = {}
         packing = IntakePacking(upload_arguments, canonical_decode=decode is None)
         phase = 'decode'
+
+        async def stage_unit(unit: AudioUnit, item: WorkItem, index: int) -> WorkItem:
+            nonlocal phase
+            silent_seconds = sampled_silence.get(index)
+            if drop_silence and not sampled:
+                phase = 'strict_vad'
+                silent_seconds = await silence_duration(item, unit.wav)
+            proof = {}
+            if silent_seconds is None:
+                if index in decisions:
+                    language_decision = decisions[index]
+                else:
+                    phase = 'language_probe'
+                    language_decision, _ = await _classify_unit(memo, store, item, input_language, unit.wav)
+                proof = _frozen_language_proof(input_language, language_decision)
+                await _route_guarded_unit(
+                    unit_routes, item.segment_id, proof['stt_language'], uid, policy, vendor_table, route_guarded_units
+                )
+                repair_languages[item.segment_id] = proof
+                packing.note(item.segment_id, unit, proof)
+            phase = 'freeze_audio'
+            frozen = await run_blocking(
+                sync_executor,
+                with_context,
+                unit.wav,
+                {
+                    **(intake_context or {}),
+                    'owner_id': uid,
+                    'job_id': public_job_id,
+                    'content_id': content_id,
+                    'segment_id': item.segment_id,
+                    'capture_at': item.capture_at,
+                    'source': source,
+                    'should_lock': should_lock,
+                    'client_device_id': client_device_id,
+                    'client_platform': client_platform,
+                    'conversation_id': conversation_id,
+                    'capture_coverage_runs': list(getattr(unit, 'coverage_runs', ())),
+                    **proof,
+                },
+            )
+            phase = 'stage_audio'
+            uri = await run_blocking(storage_executor, artifacts.stage_audio, item, frozen, record_origin=record_origin)
+            staged = replace(
+                item,
+                audio_uri=uri,
+                requires_compute_admission=(
+                    silent_seconds is None and not provider and item.segment_id not in unit_routes
+                ),
+            )
+            if silent_seconds is not None:
+                phase = 'stage_silence'
+                try:
+                    result_uri = await run_blocking(
+                        storage_executor,
+                        artifacts.stage_intake_silence,
+                        staged,
+                        silent_seconds,
+                        record_origin=record_origin,
+                    )
+                except Exception:
+                    record_fallback(
+                        component='sync_dispatch',
+                        from_mode='strict_vad',
+                        to_mode='normal_admission',
+                        reason='silence_result_staging_failed',
+                        outcome='degraded',
+                    )
+                    phase = 'language_probe'
+                    language_decision, _ = await _classify_unit(memo, store, item, input_language, unit.wav)
+                    proof = _frozen_language_proof(input_language, language_decision)
+                    await _route_guarded_unit(
+                        unit_routes,
+                        item.segment_id,
+                        proof['stt_language'],
+                        uid,
+                        policy,
+                        vendor_table,
+                        route_guarded_units,
+                    )
+                    repair_languages[item.segment_id] = proof
+                    packing.note(item.segment_id, unit, proof)
+                    staged = replace(
+                        staged,
+                        requires_compute_admission=(not provider and item.segment_id not in unit_routes),
+                    )
+                else:
+                    silent_results[item.segment_id] = WorkResult(item.segment_id, result_uri, 'silence')
+            return staged
+
         while unit := (
             queue.pop(0) if queue else None if sampled else await run_blocking(sync_executor, _next_unit, iterator)
         ):
@@ -1254,47 +1356,7 @@ async def accept_upload(
                     source_aliases[item.segment_id] = proposal
                     packing.note_alias(item.segment_id)
                     continue
-            if len(items) in decisions:
-                # This unit was classified above under fresh authority (silent units on their own audio).
-                language_decision = decisions[len(items)]
-            else:
-                phase = 'language_probe'
-                language_decision, _ = await _classify_unit(memo, store, item, input_language, unit.wav)
-            proof = _frozen_language_proof(input_language, language_decision)
-            await _route_guarded_unit(
-                unit_routes, item.segment_id, proof['stt_language'], uid, policy, vendor_table, route_guarded_units
-            )
-            repair_languages[item.segment_id] = proof
-            packing.note(item.segment_id, unit, proof)
-            phase = 'freeze_audio'
-            frozen = await run_blocking(
-                sync_executor,
-                with_context,
-                unit.wav,
-                {
-                    **(intake_context or {}),
-                    'owner_id': uid,
-                    'job_id': public_job_id,
-                    'content_id': content_id,
-                    'segment_id': item.segment_id,
-                    'capture_at': item.capture_at,
-                    'source': source,
-                    'should_lock': should_lock,
-                    'client_device_id': client_device_id,
-                    'client_platform': client_platform,
-                    'conversation_id': conversation_id,
-                    'capture_coverage_runs': list(getattr(unit, 'coverage_runs', ())),
-                    **proof,
-                },
-            )
-            phase = 'stage_audio'
-            uri = await run_blocking(storage_executor, artifacts.stage_audio, item, frozen, record_origin=record_origin)
-            # Provider units are funded by the provider stage, not GPU compute admission.
-            items.append(
-                replace(
-                    item, audio_uri=uri, requires_compute_admission=not provider and item.segment_id not in unit_routes
-                )
-            )
+            items.append(await stage_unit(unit, item, len(items)))
             phase = 'decode'
         if not items and serving_for('CAPTURE_COVERAGE_MODE', uid):
             return covered_response()
@@ -1316,8 +1378,11 @@ async def accept_upload(
         )
         wakes: dict[str, str] = {}
         phase = 'admit'
+        enqueue_provider = provider and len(silent_results) < len(items)
         outbox = (
-            await run_blocking(db_executor, outbox_for, OutboxKind.PROVIDER_STT) if provider or unit_routes else None
+            await run_blocking(db_executor, outbox_for, OutboxKind.PROVIDER_STT)
+            if enqueue_provider or unit_routes
+            else None
         )
         intake_refusal = await _probe_upload_allowance(store, uid, policy, lane, items, source_aliases)
         accepted_at = time.time()
@@ -1395,13 +1460,22 @@ async def accept_upload(
                 # encrypted staged audio, which the status route cannot read. Off, nothing is added.
                 **frame_outcomes.intake_fields(uid, frame_runs),
             },
-            enqueue=provider_enqueue(route, outbox, wakes) if provider else None,
+            enqueue=provider_enqueue(route, outbox, wakes) if enqueue_provider else None,
+            silent_results=silent_results,
             unit_enqueues={
                 segment_id: _guarded_unit_enqueue(unit_route, outbox, wakes)
                 for segment_id, unit_route in unit_routes.items()
             },
             overflow_language=overflow_language,
-            served=(lane, recording_age_seconds, seed.priority, provider, release, repair_job_id, _coalescing_group),
+            served=(
+                lane,
+                recording_age_seconds,
+                seed.priority,
+                provider or len(silent_results) == len(items),
+                release,
+                repair_job_id,
+                _coalescing_group,
+            ),
             adopt=adopt,
             coalescing_group=_coalescing_group,
             source_aliases=source_aliases,
@@ -1531,26 +1605,38 @@ async def _classify_unit(memo, store, item, input_language, wav, *, remember=Tru
 
 
 async def _sample_language_units(
-    iterator, unit_item, store, input_language, uid, target, user, evidence, set_phase, memo
-) -> tuple[list, dict] | None:
+    iterator, unit_item, store, input_language, uid, target, user, evidence, set_phase, memo, *, drop_silence
+) -> tuple[list, dict, dict] | None:
     """Decide a sampled upload whole before staging, preserving phase and privacy fences."""
     from utils.stt.batch_language import self_language_class
 
     queue, decisions, first = [], {}, None
     set_phase('sample_decode')
-    speeches = []
+    speeches, silent = [], {}
     while unit := await run_blocking(sync_executor, _next_unit, iterator):
         if len(queue) >= 128 or sum(u.duration_seconds for u in queue) + unit.duration_seconds > (SAMPLE_SCAN_SECONDS):
             return _sampled_refusal(target, user, evidence)
+        if drop_silence:
+            inspected = await inspect_intake_audio(unit_item(unit, len(queue)), unit.wav, fallback='legacy')
+            if inspected is None:
+                return _sampled_refusal(target, user, evidence)
+            pcm, duration, spans = inspected
+            speech = await run_blocking(sync_executor, _pack_speech_windows, pcm, spans)
+            if not spans:
+                silent[len(queue)] = duration
+        else:
+            try:
+                speech = await run_blocking(sync_executor, _speech_windows, unit.wav)
+            except Exception:
+                return _sampled_refusal(target, user, evidence)
         queue.append(unit)
-        try:
-            speeches.append(await run_blocking(sync_executor, _speech_windows, unit.wav))
-        except Exception:
-            return _sampled_refusal(target, user, evidence)  # a VAD failure is not silence
-    if all(speech is None for speech in speeches):
+        speeches.append(speech)
+    if not silent and all(speech is None for speech in speeches):
         # No strict-VAD speech to sample: nothing was probed or staged; the upload keeps legacy.
         return _sampled_refusal(target, user, evidence)
     for index, (unit, speech) in enumerate(zip(queue, speeches)):
+        if index in silent:
+            continue
         set_phase('language_probe')
         # Every probe of the upload runs here, so any refusal happens before anything is staged.
         # Authorize each as the exact unit it will replay as (index, derived conversation). A conversation
@@ -1578,9 +1664,9 @@ async def _sample_language_units(
             if capability != 'supported':
                 return _sampled_refusal(target, user, evidence)
         first = first or decision
-    if first is not None:  # always set here: at least one speech unit passed above
+    if first is not None:
         record_route('intake', first.language, 'parakeet')
-    return queue, decisions
+    return queue, decisions, silent
 
 
 async def _coalescing_try_offer(

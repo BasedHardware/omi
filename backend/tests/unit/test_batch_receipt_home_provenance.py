@@ -13,6 +13,12 @@ from tests.unit.test_sync_future_recovery_admission import admission as admissio
 from tests.unit.test_sync_capture_time_skew import _default_skew as _default_skew  # pyright: ignore[reportPrivateUsage]
 
 
+@pytest.fixture(autouse=True)
+def _legacy_intake_silence_drop_off(monkeypatch):
+    # These fixtures use silent audio to exercise ordinary STT admission.
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+
+
 @pytest.mark.parametrize('runs', [('shared', 'shared'), ('left', 'right')])
 def test_projected_parts_keep_only_their_proven_relative_clock(admission, tmp_path, monkeypatch, runs):
     from utils.batch_pipeline.projection_parts import split_result

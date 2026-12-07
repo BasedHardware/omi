@@ -421,8 +421,21 @@ class Scheduler:
 
     @staticmethod
     def enqueue_in_transaction(
-        tx: Transaction, item: WorkItem, now: float, *, policy=None, park_allowance: bool = False, service_priority=None
+        tx: Transaction,
+        item: WorkItem,
+        now: float,
+        *,
+        policy=None,
+        park_allowance: bool = False,
+        service_priority=None,
+        silence_result: WorkResult | None = None,
     ) -> bool:
+        if silence_result is not None and (
+            item.requires_compute_admission
+            or silence_result.segment_id != item.segment_id
+            or silence_result.outcome != 'silence'
+        ):
+            raise ValueError('intake result must be a fenced zero-compute silence result')
         if getattr(item, 'source_alias_of', None):
             raise ValueError('source aliases cannot enter paid queues')
         if item.shadow:
@@ -474,15 +487,19 @@ class Scheduler:
             # Merge class only: fresh rows commit ahead of the owner's catch-up backlog.
             'fresh_capture': now - item.capture_at - item.duration_seconds <= FRESH_CAPTURE_LAG_SECONDS,
         }
-        parked = (
+        if silence_result is not None:
+            job.update(state='result_ready', result=silence_result.to_dict(), ready_at=now)
+            job.pop('compute_decision')
+            job['intake_vad_speech_seconds'] = 0.0
+            tx.put('jobs', item.segment_id, job)
+        elif not (
             park_allowance
             and not previous
             and item.requires_compute_admission
             and policy.stt_route == 'parakeet'
             and policy.provider_reason != 'byok'
             and allowance_hold.park(tx, job, now, at_intake=True)
-        )
-        if not parked:
+        ):
             if service_priority is not None and int(service_priority) < int(item.priority):
                 # Served ahead of its class; identity, spending and enrichment keep the admitted one.
                 job.update(admitted_priority=int(item.priority), priority=int(service_priority))

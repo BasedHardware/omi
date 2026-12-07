@@ -36,6 +36,12 @@ ROOT = Path(__file__).resolve().parents[3]
 NOW = 1794700800.0
 
 
+@pytest.fixture(autouse=True)
+def _legacy_intake_silence_drop_off(monkeypatch):
+    # These fixtures use silent audio to exercise ordinary STT admission.
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+
+
 def without_retiring_banner(text):
     # SCA-2965 added a five-line RETIRING comment banner to the retiring legacy modules.
     lines = text.splitlines(keepends=True)
