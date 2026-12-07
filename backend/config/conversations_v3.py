@@ -115,8 +115,8 @@ def size_quarantine_filters() -> bool:
 
 
 def head_set_aside_enabled() -> bool:
-    """Default off. A pending recording whose own one-seed load keeps overflowing a closure budget, while the same
-    load without it fits, is set aside like a size-quarantined one so the recordings behind it are placed."""
+    """Default off. A pending recording whose own closure keeps overflowing a closure budget, alone in its pass and
+    in time, is set aside like a size-quarantined one so the recordings behind it are placed."""
     return default_off('CONVERSATIONS_V3_HEAD_SET_ASIDE')
 
 

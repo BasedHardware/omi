@@ -440,23 +440,28 @@ See the [size quarantine](../listen_pusher_pipeline/changes/2026-11-26-v3-size-q
 change note.
 
 `CONVERSATIONS_V3_HEAD_SET_ASIDE` defaults to off. When on (and the size quarantine is filtering), the same
-list also takes a pending recording that keeps tripping a closure budget (`v3_derived_budget` or
+list also takes a pending recording whose own closure keeps tripping a closure budget (`v3_derived_budget` or
 `v3_source_closure_budget`) at the head of an owner's backlog:
 - **Attribution.** The pass's lane with that one pending seed overflowed the budget, and the same pass's
-  lane without a pending seed loaded inside it. The open window is loaded by both lanes, so an open window
-  that overflows alone names nobody and the owner parks as before. No extra load is made.
-- **Count.** `v3_blocked_head` on the builder lease holds the run (`id`, `reason`, `passes`, `count`). The
-  fifth park in a row on the same head and reason sets it aside: that is the first park at the one-hour
-  backoff ceiling. Another head, another reason, a commit or an unattributed park restarts the run.
+  lane without a pending seed loaded nothing at all: no open window, no unlocked row. Beside an open window
+  no head is named and the owner parks as before. Owners on the locked-closure allowlist are never set aside.
+  No extra load is made.
+- **Run.** `v3_blocked_head` on the builder lease holds the run (`id`, `reason`, `passes`, `since`). The head
+  is set aside on the fifth park pinned on it for the same reason, once the first is 75 minutes old: the
+  backoff ladder up to the one-hour ceiling. Only another head or another reason restarts the run.
+- **Alone in time.** Not while another pending recording's time meets the head's own, within two seconds:
+  the park then counts `outcome="overlap"` and the owner stays parked. If such a recording turns up while
+  the head is held, the loader seeds the head again, the hold ends and the owner parks as before.
 - **Hold.** The head joins `v3_size_quarantine` with a 24 hour hold and `v3_set_aside_reason` records why.
-  It stays `v3_pending`. After the hold it is seeded again and, if it overflows the same way, set aside on
-  that attempt. The list bound (64), the skips and the pruning are the size quarantine's.
+  It stays `v3_pending`. After the hold it is seeded again and stays listed, unheld; if it overflows the
+  same way it is set aside on that attempt. Heads take at most 32 of the 64 slots. The skips and the
+  pruning are the size quarantine's.
 - **Never set aside:** `account_deletion`, `target_exists` and `target_deleted`.
-- **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside` or `full`) and
-  `omi_fallback_total{component="conversations_v3",to_mode="head_set_aside"}`. An owner still parked on a
-  budget with `v3_blocked_head` unset is one whose open window overflows alone.
+- **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside`, `full` or `overlap`)
+  and `omi_fallback_total{component="conversations_v3",to_mode="head_set_aside"}`. An owner still parked
+  on a budget whose `v3_blocked_head` does not advance holds an open window or is on the allowlist.
 - **Rollback.** Set the switch off on live builders: ids named in `v3_set_aside_reason` stop being skipped
-  at once. Size quarantine ids are unaffected.
+  at once and leave the list on the next size park. Size quarantine ids are unaffected.
 
 See the [head set-aside](../listen_pusher_pipeline/changes/2026-12-07-v3-head-set-aside.md) change note.
 

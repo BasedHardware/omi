@@ -1016,6 +1016,8 @@ class FallbackReason(StrEnum):
     STORE_API_ERROR = 'store_api_error'
     # A bounded lookup stopped at its read cap before it could prove absence (v3 holdout /live).
     LOOKUP_CAP = 'lookup_cap'
+    # One pending recording's own closure is over a v3 closure budget on every pass (#27655).
+    CLOSURE_BUDGET = 'closure_budget'
 
 
 class NotesAgentForceReason(StrEnum):

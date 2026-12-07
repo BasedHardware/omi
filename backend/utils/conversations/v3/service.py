@@ -465,9 +465,10 @@ async def _load_live_batch(
             raise Conflict('v3_derived_budget')
     overflow = None
     # The pending recording whose own lane (one pending seed, no unlocked seed) overflowed a closure budget, and
-    # whether this pass's lane without a pending seed loaded inside it: the head answers for a park only when the
-    # same load fits without it. An open window is loaded by both lanes, so one that overflows alone clears nobody.
-    head, fits_without = None, False
+    # whether this pass's lane without a pending seed loaded nothing at all: no open window and no unlocked row.
+    # Only then was the overflowing load the head's closure and nothing else, so only then does it answer for the
+    # park. Beside an open window the two could overflow together while each fits alone.
+    head, bare = None, False
     for index, options in enumerate(attempts):
         try:
             extra: dict[str, Any] = {**load, **({'unlocked_page': unlocked_page} if unlocked_page is not None else {})}
@@ -485,16 +486,16 @@ async def _load_live_batch(
             if str(error) in budget_reasons and _seed_limits(options) == (1, 0) and unlocked_page is not None:
                 head = unlocked_page.pending_ids[0] if len(unlocked_page.pending_ids) == 1 else None
             if index == len(attempts) - 1 or str(error) not in budget_reasons:
-                raise _pinned(error, head, fits_without)
+                raise _pinned(error, head, bare)
             overflow = error
             await _renew_lease(uid, 'builder', token, clock)
         else:
             if _lane_without_seed(options, unlocked_page):
-                fits_without = fits_without or not options['pending_limit']
+                bare = bare or not (options['pending_limit'] or result[0] or result[1])
                 # A lane with nothing of its own to load is not progress: the overflow still stands and
                 # an empty commit would clear the park. Try the other lane, or park on the overflow.
                 if index == len(attempts) - 1:
-                    raise _pinned(overflow or Conflict('v3_derived_budget'), head, fits_without)
+                    raise _pinned(overflow or Conflict('v3_derived_budget'), head, bare)
                 continue
             size = options.get('pending_limit', 32)
             if size < 32:
@@ -505,10 +506,11 @@ async def _load_live_batch(
     raise AssertionError('bounded pending batch sizes are empty')
 
 
-def _pinned(error, head, fits_without):
-    """``error`` naming the pending recording it is pinned on (Conflict.head), when the pass proved one."""
+def _pinned(error, head, bare):
+    """``error`` naming the pending recording it is pinned on (Conflict.head), when the pass proved one: the lane
+    without the pending seed loaded nothing (``bare``), so the overflowing load was the head's closure alone."""
     if str(error) in store.HEAD_SET_ASIDE_REASONS:
-        error.head = head if fits_without else None
+        error.head = head if bare else None
     return error
 
 

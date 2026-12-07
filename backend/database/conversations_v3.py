@@ -90,6 +90,7 @@ from config.conversations_v3 import (
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
 from utils.conversations.v3.outline import (
+    DUPLICATE_OVERLAP_SLACK,
     SETTLE_UNTIL,
     SUCCESSOR_HOLD,
     SIBLING_BY_WINDOW,
@@ -472,17 +473,24 @@ SIZE_QUARANTINE_AT_FIELD = 'v3_size_quarantine_at'
 SIZE_QUARANTINE_HOLD = timedelta(hours=24)
 SIZE_QUARANTINE_MAX = 64
 # Closure budgets that one pending recording can trip on every pass (#27655). Such a head joins the list above
-# once it has parked the owner HEAD_SET_ASIDE_PASSES times in a row for the same reason: the fifth park is the
-# first at BLOCKED_BACKOFF_MAX (5, 10, 20 and 40 minutes come before it), after which the owner is only retried
-# hourly. Conflicts over a planned id (target_exists, target_deleted) and account_deletion are never set aside.
+# once HEAD_SET_ASIDE_PASSES parks, at least HEAD_SET_ASIDE_SPAN apart end to end, were pinned on it for the same
+# reason: an owner nothing else unparks reaches its fifth park, the first at BLOCKED_BACKOFF_MAX, 75 minutes (5,
+# 10, 20 and 40) after its first. Commits of other work restart that ladder, so the run keeps its own clock.
+# Conflicts over a planned id (target_exists, target_deleted) and account_deletion are never set aside.
 HEAD_SET_ASIDE_REASONS = frozenset({'v3_derived_budget', 'v3_source_closure_budget'})
 HEAD_SET_ASIDE_PASSES = 5
-# The head of the current run of identical parks: {'id', 'reason', 'passes', 'count'}. ``count`` is the park count
-# it was last seen at, so a commit (which zeroes the count) or any other park in between restarts the run.
+HEAD_SET_ASIDE_SPAN = timedelta(minutes=75)
+# Heads take at most half the shared list, so they never starve an all-or-nothing size closure, and stay under
+# TERMINAL_PENDING_SCAN_LIMIT, so the terminal scan always reads past them.
+HEAD_SET_ASIDE_MAX = 32
+# The pending recordings read to prove a head stands alone in time; more of them is not proof.
+HEAD_PEERS_LIMIT = 32
+# The run of parks pinned on one head: {'id', 'reason', 'passes', 'since'}.
 BLOCKED_HEAD_FIELD = 'v3_blocked_head'
 # Why each listed id that is not a size quarantine was set aside. Those ids are skipped only while
-# CONVERSATIONS_V3_HEAD_SET_ASIDE is on.
+# CONVERSATIONS_V3_HEAD_SET_ASIDE is on. A head whose hold lapsed stays listed, unheld, until it lands.
 SET_ASIDE_REASON_FIELD = 'v3_set_aside_reason'
+FOREVER = datetime.max.replace(tzinfo=timezone.utc)
 
 
 def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=None, firestore_client=None):
@@ -495,17 +503,21 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
     wake. Held ids no longer pending (landed, deleted or repaired) are pruned first. A list too full for the
     closure parks with the usual backoff and reports it.
 
-    ``head`` names the pending recording a closure-budget park is pinned on (service._load_live_batch). After
-    HEAD_SET_ASIDE_PASSES such parks in a row it is set aside the same way. A head whose earlier hold lapsed
-    and that fails the same way again is set aside on that attempt.
+    ``head`` names the pending recording a closure-budget park is pinned on (service._load_live_batch). Once its
+    run is long enough (HEAD_SET_ASIDE_PASSES) it is set aside the same way, but only while no other pending
+    recording's time meets its own (_head_alone). A head whose earlier hold lapsed and that fails the same way
+    again is set aside on that attempt. Never for an owner on the locked-closure allowlist: its budget is larger
+    while the day's allowance lasts, so an overflow after the allowance is spent is not the head's.
     """
     client = firestore_client or get_firestore_client()
     ref = leases.lease_ref(client, uid, 'builder')
     heading = head is not None and reason in HEAD_SET_ASIDE_REASONS and head_set_aside_filters()
+    heading = heading and not locked_closure_owner(uid)
     # Pruning only runs while live seeding skips held ids (the switch and bounded pending on): otherwise
     # the park is today's exactly, with no extra read and no list change.
     pruning = heading or (reason == 'document_too_large' and size_quarantine_filters())
     settled = _settled_quarantine(client, uid, ref) if pruning else frozenset()
+    alone = heading and _head_alone(client, uid, head)
 
     @firestore.transactional
     def park(tx):
@@ -533,80 +545,131 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
         live = _held_ids(row, now) if pruning else frozenset(stored)
         # Lapsed holds leave the list with settled ids: a lapsed id is being re-attempted, not held.
         held = [rid for rid in stored if rid not in settled and rid in live]
-        due = False
+        # A lapsed head stays listed, unheld: failing the same way sets it aside again, whatever parked meanwhile.
+        lapsed = [rid for rid in stored if rid in reasons and rid not in settled and rid not in live]
+        lapsed = lapsed if pruning and head_set_aside_enabled() else []
+        outcome, added = None, [rid for rid in dict.fromkeys(quarantine) if rid not in held]
         if heading:
             seen = row.get(BLOCKED_HEAD_FIELD) or {}
-            same = seen.get('id') == head and seen.get('reason') == reason and seen.get('count') == count - 1
-            passes = (int(seen.get('passes') or 0) if same else 0) + 1
-            # A head whose hold lapsed was seeded again and failed the same way: no second run of parks.
-            relisted = head in stored and head not in held and reasons.get(head) == reason
-            due = passes >= HEAD_SET_ASIDE_PASSES or relisted
-            update[BLOCKED_HEAD_FIELD] = (
-                None if due else {'id': head, 'reason': reason, 'passes': passes, 'count': count}
+            if head in held:
+                # The loader seeded a held head because a pending recording now meets its time (_heads_met):
+                # the hold is over and a new run starts.
+                held.remove(head)
+                seen = {}
+            same = seen.get('id') == head and seen.get('reason') == reason and isinstance(seen.get('since'), datetime)
+            passes = min((int(seen.get('passes') or 0) if same else 0) + 1, HEAD_SET_ASIDE_PASSES)
+            since = seen['since'] if same else now
+            ripe = (head in lapsed and reasons.get(head) == reason) or (
+                passes >= HEAD_SET_ASIDE_PASSES and now - since >= HEAD_SET_ASIDE_SPAN
             )
-        elif row.get(BLOCKED_HEAD_FIELD):
-            update[BLOCKED_HEAD_FIELD] = None  # Any other park ends the run.
-        added = [rid for rid in dict.fromkeys((head,) if due else quarantine) if rid not in held]
-        wanted = bool(added and pruning)  # Only set aside what live seeding will actually skip.
-        quarantined = wanted and len(held) + len(added) <= SIZE_QUARANTINE_MAX
-        if quarantined:
-            held = [*held, *added]
+            others = [rid for rid in (*held, *lapsed) if rid != head]
+            room = len(others) < SIZE_QUARANTINE_MAX and sum(rid in reasons for rid in others) < HEAD_SET_ASIDE_MAX
+            # Not alone: left parked as before. No room: the same, and reported on every park until there is.
+            outcome = (('set_aside' if room else 'full') if alone else 'overlap') if ripe else None
+            run = {'id': head, 'reason': reason, 'passes': passes, 'since': since}
+            update[BLOCKED_HEAD_FIELD] = None if outcome == 'set_aside' else run
+            added = [head]
+        elif added and pruning:  # Only set aside what live seeding will actually skip.
+            outcome = 'set_aside' if len({*held, *lapsed, *added}) <= SIZE_QUARANTINE_MAX else 'full'
+        added = added if outcome == 'set_aside' else []
+        listed = [*(rid for rid in stored if rid in (*held, *lapsed) and rid not in added), *added]
+        if added:
             # The backlog outside the set-aside closure is not blocked: run the next seed without the backoff.
             update['v3_bounded_pending_attempted'] = False
-        if held != stored or quarantined:
+        if listed != stored or added:
             # A re-quarantined lapsed id starts a fresh hold.
-            update[SIZE_QUARANTINE_FIELD] = held
-            update[SIZE_QUARANTINE_AT_FIELD] = {rid: now if rid in added else stamps.get(rid, now) for rid in held}
-            if reasons or due:
+            update[SIZE_QUARANTINE_FIELD] = listed
+            update[SIZE_QUARANTINE_AT_FIELD] = {
+                rid: now if rid in added else stamps[rid] for rid in listed if rid in added or rid in stamps
+            }
+            if reasons or heading:
                 update[SET_ASIDE_REASON_FIELD] = {
                     rid: reason if rid in added else reasons[rid]
-                    for rid in held
-                    if (due and rid in added) or (rid in reasons and rid not in added)
+                    for rid in listed
+                    if (heading and rid in added) or (rid in reasons and rid not in added)
                 }
         tx.update(ref, update)
-        return ('quarantined' if quarantined else 'full' if wanted else True), due
+        return outcome or True
 
     result = run_preloaded_transaction_with_contention_retry(client, park)
-    state, headed = result if result else (False, False)
-    if state in ('quarantined', 'full'):
-        # By reason, for both kinds: what was set aside, and parks whose list had no room.
-        outcome = 'set_aside' if state == 'quarantined' else 'full'
-        metrics.safe_metric(lambda: metrics.SET_ASIDE.labels(reason, outcome).inc())
-    if headed and state in ('quarantined', 'full'):
-        # As below for size: the head stays owed and unplaced while the rest carries on (degraded), or the
-        # list is full and the owner is back to head-of-line backoff (exhausted).
+    if isinstance(result, str):
+        # By reason, for both kinds: what was set aside, parks whose list had no room, and heads left parked
+        # because another pending recording meets their time.
+        metrics.safe_metric(lambda: metrics.SET_ASIDE.labels(reason, result).inc())
+    if result in ('set_aside', 'full'):
+        # The builder stops retrying these obligations and carries on with the rest: a degraded mode, and it
+        # outlives the park (a later commit clears the park, not the set-aside). A full list is exhausted: the
+        # owner is back to head-of-line backoff until repair.
+        if not heading:
+            label = 'size_quarantined' if result == 'set_aside' else 'size_quarantine_full'
+            metrics.safe_metric(lambda: metrics.RECONCILES.labels(label).inc())
         record_fallback(
             component='conversations_v3',
             from_mode='pending_retry',
-            to_mode='head_set_aside',
-            reason='budget',
-            outcome='degraded' if state == 'quarantined' else 'exhausted',
+            to_mode='head_set_aside' if heading else 'size_quarantine',
+            reason='closure_budget' if heading else 'document_size_limit',
+            outcome='degraded' if result == 'set_aside' else 'exhausted',
             log=logger,
         )
-    elif state == 'quarantined':
-        # The builder stops retrying these obligations and carries on with the rest: a degraded mode,
-        # and it outlives the park (a later commit clears the park, not the quarantine).
-        metrics.safe_metric(lambda: metrics.RECONCILES.labels('size_quarantined').inc())
-        record_fallback(
-            component='conversations_v3',
-            from_mode='pending_retry',
-            to_mode='size_quarantine',
-            reason='document_size_limit',
-            outcome='degraded',
-            log=logger,
-        )
-    elif state == 'full':
-        # Quarantine stopped engaging for this owner: it is back to head-of-line backoff until repair.
-        metrics.safe_metric(lambda: metrics.RECONCILES.labels('size_quarantine_full').inc())
-        record_fallback(
-            component='conversations_v3',
-            from_mode='pending_retry',
-            to_mode='size_quarantine',
-            reason='document_size_limit',
-            outcome='exhausted',
-            log=logger,
-        )
-    return bool(state)
+    return bool(result)
+
+
+def _speech_span(row):
+    """A readable recording's (start, end of speech), open-ended while it is still recording; None when unknown."""
+    if not row or row.get('_v3_unreadable') or not isinstance(row.get('started_at'), datetime):
+        return None
+    return row['started_at'], speech_end(row) if row.get('status') == 'completed' else FOREVER
+
+
+def _spans_meet(left, right):
+    """Whether two recordings can hold the same speech: the outline's duplicate rule pairs lines no further apart."""
+    return left[0] - DUPLICATE_OVERLAP_SLACK <= right[1] and left[1] >= right[0] - DUPLICATE_OVERLAP_SLACK
+
+
+def _pending_started_by(coll, at, limit):
+    pending = coll.where(filter=FieldFilter('v3_pending', '==', True))
+    return pending.where(filter=FieldFilter('started_at', '<=', at)).order_by('started_at').limit(limit)
+
+
+def _head_alone(client, uid, head):
+    """Whether no other pending recording's time meets the head's own, so nothing seeded while it is set aside can
+    hold the same speech: a copy of what the head's deleted spans mask, or of its unplaced lines, planned without
+    the head would not be recognised as one. Fails closed: False when the head is unreadable or still recording,
+    when more than HEAD_PEERS_LIMIT pending recordings started before its end, or when a read fails."""
+    try:
+        coll = user_conversations(client, uid)
+        span = _speech_span(recording_input(uid, coll.document(head).get()))
+        if span is None or span[1] == FOREVER:
+            return False
+        peers = list(_pending_started_by(coll, span[1] + DUPLICATE_OVERLAP_SLACK, HEAD_PEERS_LIMIT + 2).stream())
+        if len(peers) > HEAD_PEERS_LIMIT + 1:
+            return False
+        for doc in peers:
+            other = None if doc.id == head else _speech_span(recording_input(uid, doc, skip_terminal=True))
+            # A terminal or unreadable peer is never placed; one that becomes readable is checked when seeded.
+            if other is not None and not terminal_recording(doc.to_dict() or {}) and _spans_meet(span, other):
+                return False
+        return True
+    except Exception as error:
+        logger.warning('event=v3_head_set_aside_peers outcome=error exception_type=%s', type(error).__name__)
+        return False
+
+
+def _heads_met(client, uid, coll, state, held, seeds):
+    """The set-aside heads (id -> snapshot) whose time one of the pending ``seeds`` meets (_head_alone's rule, for
+    a recording that turned up after the head was set aside). The loader seeds such a head again instead of
+    skipping it, so the seed is never placed without it. One read per held head, none when no head is held."""
+    heads = sorted(held & (state.get(SET_ASIDE_REASON_FIELD) or {}).keys())
+    spans = [_speech_span(recording_input(uid, doc, skip_terminal=True)) for doc in seeds] if heads else []
+    spans = [span for span in spans if span is not None]
+    met = {}
+    for snapshot in client.get_all([coll.document(rid) for rid in heads]) if spans else ():
+        if not snapshot.exists or (snapshot.to_dict() or {}).get('v3_pending') is not True:
+            continue
+        span = _speech_span(recording_input(uid, snapshot))
+        if span is None or any(_spans_meet(span, other) for other in spans):
+            met[snapshot.id] = snapshot
+    return met
 
 
 def _settled_quarantine(client, uid, ref):
@@ -1201,6 +1264,10 @@ def load(
         else:
             pending = list(_oldest_pending(coll, pending_limit + len(quarantined)).stream()) if pending_limit else []
         pending = [doc for doc in pending if doc.id not in quarantined][:pending_limit]
+        met = _heads_met(client, uid, coll, state, quarantined, pending) if quarantined and pending else {}
+        if met:
+            quarantined = quarantined - met.keys()
+            pending = [*met.values(), *pending][:pending_limit]
     recordings, unreadable, hold_siblings = {}, {}, None
     for doc in pending:
         row = recording_input(uid, doc, skip_terminal=skip_terminal)
