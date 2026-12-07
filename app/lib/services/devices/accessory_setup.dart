@@ -89,7 +89,16 @@ enum AccessoryPickOutcome {
 
 @immutable
 class AccessoryPick {
-  const AccessoryPick(this.outcome, {this.device, this.known = false, this.error});
+  const AccessoryPick(
+    this.outcome, {
+    this.device,
+    this.known = false,
+    this.error,
+    this.stage,
+    this.invalidated,
+    this.nativeDomain,
+    this.nativeCode,
+  });
 
   final AccessoryPickOutcome outcome;
 
@@ -99,6 +108,17 @@ class AccessoryPick {
   /// Handed back without showing the picker: already set up for this app.
   final bool known;
   final String? error;
+
+  /// Where a pick that showed no picker stopped, e.g. `reactivation_invalidated` after the native
+  /// side replaced an invalidated session and the fresh one was invalidated too.
+  final String? stage;
+
+  /// Whether iOS had invalidated the accessory session when the pick failed.
+  final bool? invalidated;
+
+  /// The native error behind the failure, when iOS supplied one (domain and code only).
+  final String? nativeDomain;
+  final int? nativeCode;
 
   // Keep channel exception descriptions and any future free-form reasons out of analytics.
   static final _askError = RegExp(r'^ASErrorDomain:-?[0-9]{1,10}$');
@@ -113,6 +133,16 @@ class AccessoryPick {
     'channel_error',
     'native_error',
   };
+  static const _stages = {
+    'pick_inactive',
+    'reactivation_invalidated',
+    'reactivation_timeout',
+    'migrating',
+    'show_picker',
+    'picker_invalidated',
+    'setup',
+  };
+  static const _nativeDomains = {'ASErrorDomain', 'NSCocoaErrorDomain', 'NSOSStatusErrorDomain', 'CBErrorDomain'};
 
   Map<String, Object> get analyticsProperties {
     final reason = error;
@@ -121,6 +151,10 @@ class AccessoryPick {
       if (device != null) 'device_type': device!.type.name,
       'known': known,
       if (reason != null) 'error': _reasons.contains(reason) || _askError.hasMatch(reason) ? reason : 'unknown_error',
+      if (stage != null) 'stage': _stages.contains(stage) ? stage! : 'unknown_stage',
+      if (invalidated != null) 'invalidated': invalidated!,
+      if (nativeDomain != null) 'native_domain': _nativeDomains.contains(nativeDomain) ? nativeDomain! : 'other',
+      if (nativeCode != null) 'native_code': nativeCode!,
     };
   }
 
@@ -131,6 +165,18 @@ class AccessoryPick {
   static AccessoryPick fromNative(Map<Object?, Object?>? result) {
     final outcome = result?['outcome'];
     final error = result?['error'] as String?;
+    final stage = result?['stage'];
+    final invalidated = result?['invalidated'];
+    final domain = result?['nativeDomain'];
+    final code = result?['nativeCode'];
+    AccessoryPick failure(AccessoryPickOutcome outcome) => AccessoryPick(
+          outcome,
+          error: error,
+          stage: stage is String ? stage : null,
+          invalidated: invalidated is bool ? invalidated : null,
+          nativeDomain: domain is String ? domain : null,
+          nativeCode: code is num ? code.toInt() : null,
+        );
     switch (outcome) {
       case 'picked':
         final id = result?['bluetoothId'];
@@ -155,9 +201,9 @@ class AccessoryPick {
       case 'cancelled':
         return AccessoryPick(AccessoryPickOutcome.cancelled, error: error);
       case 'failed':
-        return AccessoryPick(AccessoryPickOutcome.failed, error: error);
+        return failure(AccessoryPickOutcome.failed);
       default:
-        return AccessoryPick(AccessoryPickOutcome.unavailable, error: error);
+        return failure(AccessoryPickOutcome.unavailable);
     }
   }
 

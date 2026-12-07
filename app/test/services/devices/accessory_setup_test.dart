@@ -149,6 +149,57 @@ void main() {
       expect(AccessoryPick.fromNative({'error': 'free form details'}).analyticsProperties['error'], 'unknown_error');
     });
 
+    test('a picker that cannot open keeps its stage, invalidation and native error, bounded', () {
+      final pick = AccessoryPick.fromNative({
+        'outcome': 'unavailable',
+        'error': 'session_inactive',
+        'stage': 'reactivation_invalidated',
+        'invalidated': true,
+        'nativeDomain': 'ASErrorDomain',
+        'nativeCode': 100,
+        'name': 'private',
+      });
+      expect(pick.outcome, AccessoryPickOutcome.unavailable);
+      expect(pick.analyticsProperties, {
+        'outcome': 'unavailable',
+        'known': false,
+        'error': 'session_inactive',
+        'stage': 'reactivation_invalidated',
+        'invalidated': true,
+        'native_domain': 'ASErrorDomain',
+        'native_code': 100,
+      });
+      // The invalidation iOS sends carries no error: only the stage and the flag are reported.
+      expect(
+        AccessoryPick.fromNative(
+                {'outcome': 'unavailable', 'error': 'session_inactive', 'stage': 'pick_inactive', 'invalidated': false})
+            .analyticsProperties,
+        {
+          'outcome': 'unavailable',
+          'known': false,
+          'error': 'session_inactive',
+          'stage': 'pick_inactive',
+          'invalidated': false
+        },
+      );
+      final odd = AccessoryPick.fromNative({
+        'outcome': 'failed',
+        'error': 'native_error',
+        'stage': 'some new stage',
+        'invalidated': 'yes',
+        'nativeDomain': 'com.example.private',
+        'nativeCode': 7.0,
+      });
+      expect(odd.analyticsProperties, {
+        'outcome': 'failed',
+        'known': false,
+        'error': 'native_error',
+        'stage': 'unknown_stage',
+        'native_domain': 'other',
+        'native_code': 7,
+      });
+    });
+
     test('other outcomes', () {
       expect(AccessoryPick.fromNative({'outcome': 'cancelled'}).outcome, AccessoryPickOutcome.cancelled);
       expect(AccessoryPick.fromNative({'outcome': 'failed', 'error': 'ASErrorDomain:150'}).error, 'ASErrorDomain:150');

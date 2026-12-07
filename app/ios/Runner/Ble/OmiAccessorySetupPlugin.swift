@@ -248,13 +248,20 @@ final class OmiAccessorySession: NSObject {
 
     func pick(preferKnownExcluding exclude: [String]?, completion: @escaping ([String: Any]) -> Void) {
         #if canImport(AccessorySetupKit)
-        if #available(iOS 18.0, *), let core = core as? OmiAccessorySessionCore {
-            core.pick(preferKnownExcluding: exclude) { result in
-                // Only native-owned outcome/reason codes. The result can also contain a peripheral ID and name.
-                let outcome = result["outcome"] as? String ?? "unknown"
-                let reason = result["error"] as? String ?? "none"
-                Self.trace("pick_result outcome=\(outcome) error=\(reason)")
-                completion(result)
+        if #available(iOS 18.0, *), core is OmiAccessorySessionCore {
+            readyCore { core, failure in
+                let report: ([String: Any]) -> Void = { result in
+                    // Only native-owned outcome/reason codes. The result can also contain a peripheral ID and name.
+                    let outcome = result["outcome"] as? String ?? "unknown"
+                    let reason = result["error"] as? String ?? "none"
+                    let stage = result["stage"] as? String ?? "none"
+                    let invalidated = result["invalidated"].map { "\($0)" } ?? "none"
+                    let native = result["nativeDomain"].map { "\($0):\(result["nativeCode"] ?? "")" } ?? "none"
+                    Self.trace("pick_result outcome=\(outcome) error=\(reason) stage=\(stage) invalidated=\(invalidated) native=\(native)")
+                    completion(result)
+                }
+                guard let core else { return report(failure) }
+                core.pick(preferKnownExcluding: exclude, completion: report)
             }
             return
         }
@@ -262,6 +269,50 @@ final class OmiAccessorySession: NSObject {
         Self.trace("pick_result outcome=unavailable error=unsupported")
         completion(["outcome": "unavailable", "error": "unsupported"])
     }
+
+    /// How long a pick waits for the session's activation (or a fresh session's) before it gives up.
+    static let activationWait: TimeInterval = 3
+
+    #if canImport(AccessorySetupKit)
+    /// Hands [done] a session that can show the picker. A pick used to fail at once with
+    /// `session_inactive` when it came before activation, or at any time after iOS invalidated the
+    /// one session created at launch (it was never created again, so every Connect in that process
+    /// failed). Now a pending activation is waited for, and a session that is invalidated, or still
+    /// not active after the wait, is replaced by a fresh one once. On failure [done] gets nil and the
+    /// result Dart reports: the stage it stopped at, the invalidation, and the native error's
+    /// domain and code (nothing personal).
+    @available(iOS 18.0, *)
+    private func readyCore(
+        replaced: Bool = false,
+        waited: Bool = false,
+        _ done: @escaping (OmiAccessorySessionCore?, [String: Any]) -> Void
+    ) {
+        guard let current = core as? OmiAccessorySessionCore else {
+            return done(nil, ["outcome": "unavailable", "error": "unsupported"])
+        }
+        if current.isReady { return done(current, [:]) }
+        if !current.invalidated && !waited {
+            Self.trace("pick_waiting_for_activation replaced=\(replaced)")
+            current.whenSettled(timeout: Self.activationWait) { [weak self] in
+                self?.readyCore(replaced: replaced, waited: true, done)
+            }
+            return
+        }
+        guard !replaced else {
+            var failure = current.failureDetails()
+            failure["stage"] = current.invalidated ? "reactivation_invalidated" : "reactivation_timeout"
+            return done(nil, failure)
+        }
+        Self.trace("session_reactivating invalidated=\(current.invalidated)")
+        // The fresh session is in place before the old one ends, so a pick waiting on the old one
+        // waits on this one instead of starting another.
+        let fresh = OmiAccessorySessionCore(owner: self)
+        core = fresh
+        current.invalidate()
+        fresh.activate()
+        readyCore(replaced: true, waited: false, done)
+    }
+    #endif
 
     func remove(bluetoothId: String, completion: @escaping ([String: Any]) -> Void) {
         #if canImport(AccessorySetupKit)
@@ -280,7 +331,13 @@ private final class OmiAccessorySessionCore {
     private weak var owner: OmiAccessorySession?
     private let session = ASAccessorySession()
     private var active = false
-    private var invalidated = false
+    private(set) var invalidated = false
+    /// The error the invalidation carried (domain and code are reported; iOS has sent none so far).
+    private var invalidationError: NSError?
+    /// Picks waiting for activation or invalidation ([whenSettled]).
+    private var settleWaiters: [() -> Void] = []
+
+    var isReady: Bool { active && !invalidated }
 
     private enum Operation {
         case migrating([OmiSavedPeripheral])
@@ -344,13 +401,16 @@ private final class OmiAccessorySessionCore {
             activationTimeout?.cancel()
             rememberKnown()
             startMigrationIfNeeded()
+            settle()
         case .invalidated:
             OmiAccessorySession.trace("session_invalidated")
             active = false
             invalidated = true
+            invalidationError = event.error as NSError?
             NSLog("[OmiAccessorySetup] session invalidated: \(String(describing: event.error))")
             finishOperation(error: event.error)
             owner?.allowCentral(reason: "session_invalidated")
+            settle()
         case .migrationComplete:
             rememberKnown()
             if case .migrating = operation { finishMigration(reason: "migration_complete") }
@@ -416,6 +476,46 @@ private final class OmiAccessorySessionCore {
 
     private var authorizedIds: Set<String> {
         Set(session.accessories.compactMap { $0.bluetoothIdentifier?.uuidString.uppercased() })
+    }
+
+    /// Runs [block] once activation or invalidation arrives, or after [timeout]; at once when one
+    /// already did.
+    func whenSettled(timeout: TimeInterval, _ block: @escaping () -> Void) {
+        if active || invalidated { return block() }
+        var ran = false
+        let once = {
+            guard !ran else { return }
+            ran = true
+            block()
+        }
+        settleWaiters.append(once)
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: once)
+    }
+
+    private func settle() {
+        let waiters = settleWaiters
+        settleWaiters.removeAll()
+        waiters.forEach { $0() }
+    }
+
+    /// Ends this session before a fresh one replaces it (a no-op when iOS already invalidated it).
+    func invalidate() {
+        activationTimeout?.cancel()
+        if !invalidated { session.invalidate() }
+        invalidated = true
+        active = false
+        settle()
+    }
+
+    /// What a pick that could not use this session reports: the invalidation and the native error's
+    /// domain and code, when iOS supplied one.
+    func failureDetails() -> [String: Any] {
+        var result: [String: Any] = ["outcome": "unavailable", "error": "session_inactive", "invalidated": invalidated]
+        if let error = invalidationError {
+            result["nativeDomain"] = error.domain
+            result["nativeCode"] = error.code
+        }
+        return result
     }
 
     // MARK: Migration
@@ -530,13 +630,15 @@ private final class OmiAccessorySessionCore {
     func pick(preferKnownExcluding exclude: [String]?, completion: @escaping ([String: Any]) -> Void) {
         OmiAccessorySession.trace("pick_requested active=\(active) invalidated=\(invalidated)")
         guard active, !invalidated else {
-            completion(["outcome": "unavailable", "error": "session_inactive"])
+            var failure = failureDetails()
+            failure["stage"] = "pick_inactive"
+            completion(failure)
             return
         }
         switch operation {
         case .migrating:
             NSLog("[OmiAccessorySetup] pick refused: migration in progress")
-            completion(["outcome": "unavailable", "error": "busy_migrating"])
+            completion(["outcome": "unavailable", "error": "busy_migrating", "stage": "migrating"])
             return
         case .picking(let previous):
             if let requested = pickerRequestedAt, Date().timeIntervalSince(requested) < Self.supersedeWindow {
@@ -640,6 +742,10 @@ private final class OmiAccessorySessionCore {
                     completion([
                         "outcome": setupError != nil ? "failed" : "unavailable",
                         "error": Self.errorCode(failure),
+                        "stage": setupError != nil ? "setup" : invalidated ? "picker_invalidated" : "show_picker",
+                        "invalidated": invalidated,
+                        "nativeDomain": failure.domain,
+                        "nativeCode": failure.code,
                     ])
                 }
                 return
@@ -771,7 +877,7 @@ private final class OmiAccessorySessionCore {
 
 /// Channel `com.omi/accessory_setup` (Dart: `lib/services/devices/accessory_setup.dart`):
 /// - `status` → `{supported, active, centralAllowed, accessories: [{bluetoothId, name, state, serviceUuid?, companyId?}]}`
-/// - `pick {preferKnownExcluding?: [id]}` → `{outcome: picked|cancelled|failed|unavailable, bluetoothId?, name?, serviceUuid?, companyId?, known?, error?}`
+/// - `pick {preferKnownExcluding?: [id]}` → `{outcome: picked|cancelled|failed|unavailable, bluetoothId?, name?, serviceUuid?, companyId?, known?, error?, stage?, invalidated?, nativeDomain?, nativeCode?}`
 /// - `remove {bluetoothId}` → `{removed, found, error?}`
 /// - `nearby {ids: [id], seconds}` → `{id: rssi}` for those near the phone (0 = already linked to it)
 /// - native → Dart `onEvent {event: accessoryAdded|accessoryChanged|accessoryRemoved|migrationFinished, …}`

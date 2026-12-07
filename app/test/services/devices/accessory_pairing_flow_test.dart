@@ -45,6 +45,40 @@ void main() {
     expect(connects, 0);
   });
 
+  test('a picker the session could not open, even after reactivating, ends on pickerUnavailable; Try again picks again',
+      () async {
+    final picks = <AccessoryPick>[
+      AccessoryPick.fromNative({
+        'outcome': 'unavailable',
+        'error': 'session_inactive',
+        'stage': 'reactivation_invalidated',
+        'invalidated': true,
+      }),
+      _picked('ID-1'),
+    ];
+    final reported = <AccessoryPick>[];
+    final connected = <String>[];
+    final flow = AccessoryPairingFlow(
+      pick: (_) async => picks.removeAt(0),
+      connect: (device) async {
+        connected.add(device.id);
+        return true;
+      },
+      onPick: reported.add,
+    );
+    await flow.start();
+    expect(flow.phase, AccessoryPairingPhase.failed);
+    expect(flow.failure, AccessoryPairingFailure.pickerUnavailable);
+    expect(flow.canRetrySame, isFalse, reason: 'nothing was picked, so Try again opens the picker');
+    expect(connected, isEmpty);
+    expect(reported.single.analyticsProperties['stage'], 'reactivation_invalidated');
+    expect(reported.single.analyticsProperties['invalidated'], true);
+
+    await flow.start();
+    expect(flow.phase, AccessoryPairingPhase.connected);
+    expect(connected, ['ID-1']);
+  });
+
   test('every failure ends on a retryable failed phase with its reason', () async {
     for (final (pick, failure) in [
       (const AccessoryPick(AccessoryPickOutcome.unavailable), AccessoryPairingFailure.pickerUnavailable),
