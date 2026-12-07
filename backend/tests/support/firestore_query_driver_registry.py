@@ -4402,6 +4402,7 @@ _add(
             'discard': (None, 'privacy callback runs per row after the query'),
             'client': (None, 'defaults to the shared Firestore client'),
             'wake': (None, 'task creator runs per row after the query'),
+            'settle_parked': (None, 'settlement callback runs per row after the query'),
         },
         patchers=(
             _stub('utils.enrichment.outbox._mutate', None),

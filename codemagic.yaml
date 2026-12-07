@@ -84,6 +84,10 @@ workflows:
         script: |
           dart run build_runner build --delete-conflicting-outputs
 
+      - name: Verify generated production environment
+        script: |
+          bash scripts/verify_prod_env.sh
+
       - name: Installs pod
         script: |
           cd ios && pod install --repo-update
@@ -287,6 +291,10 @@ workflows:
         script: |
           dart run build_runner build --delete-conflicting-outputs
 
+      - name: Verify generated production environment
+        script: |
+          bash scripts/verify_prod_env.sh
+
       - name: Resolve next version from TestFlight + App Store + Play Store
         script: |
           set -euo pipefail
@@ -478,6 +486,10 @@ workflows:
       - name: Run build runner
         script: |
           dart run build_runner build --delete-conflicting-outputs
+
+      - name: Verify generated production environment
+        script: |
+          bash scripts/verify_prod_env.sh
 
       - name: Installs pod
         script: |
@@ -878,6 +890,11 @@ workflows:
       - name: Run build runner
         script: |
           dart run build_runner build --delete-conflicting-outputs
+
+      - name: Verify generated production environment
+        script: |
+          bash scripts/verify_prod_env.sh
+
       - name: Build AAB with Flutter
         script: |
           set -euo pipefail
@@ -1077,6 +1094,10 @@ workflows:
       - name: Run build runner
         script: |
           dart run build_runner build --delete-conflicting-outputs
+
+      - name: Verify generated production environment
+        script: |
+          bash scripts/verify_prod_env.sh
 
       - name: Installs pod
         script: |
@@ -1736,6 +1757,11 @@ workflows:
       - name: Run build runner
         script: |
           dart run build_runner build --delete-conflicting-outputs
+
+      - name: Verify generated production environment
+        script: |
+          bash scripts/verify_prod_env.sh
+
       - name: Patch Android app with Shorebird
         script: |
           set -euo pipefail

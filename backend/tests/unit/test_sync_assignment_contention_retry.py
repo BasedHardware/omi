@@ -23,7 +23,7 @@ from tests.unit.test_conversation_persistence_transaction_expiry import _FakeFir
 from tests.unit.test_sync_cross_job_assignment import chunk
 from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD as MARKER
 from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_FIELD as FIELD
-from utils.sync import assignment
+from utils.sync import assignment, processing_hold
 
 EXTRACTIONS = {'version': 1, 'delegated_by_user': [], 'commitments_by_others': [], 'observed_issue_or_blocker': None}
 
@@ -95,6 +95,41 @@ def sdk_assignment(monkeypatch):
 
 def persist(store):
     return conversations_db.assign_sync_conversation('synthetic-unit', chunk('canonical', 1000), firestore_client=store)
+
+
+@pytest.mark.parametrize(
+    ('created', 'go_candidate', 'retired'),
+    [
+        (True, True, ['donor', 'rollover']),
+        (False, True, ['canonical', 'donor', 'rollover']),
+        (True, False, ['canonical', 'donor', 'rollover']),
+    ],
+)
+def test_fresh_held_go_assignment_skips_only_the_new_canonical_quiet_probe(
+    sdk_assignment, monkeypatch, created, go_candidate, retired
+):
+    store, _ = sdk_assignment()
+    probes = []
+
+    def assign(transaction, _user_ref, incoming, *, absorbed, **_kwargs):
+        conversation = {
+            **incoming,
+            processing_hold.FIELD: {'held': True, processing_hold.GO_CANDIDATE: go_candidate},
+            '_sync_size_rollover_rows': [({'id': 'rollover'}, None)],
+        }
+        transaction.set(store.doc_ref, conversation)
+        absorbed.append('donor')
+        return conversation, created, []
+
+    monkeypatch.setattr(assignment, 'assign_in_transaction', assign)
+    monkeypatch.setattr(
+        conversations_db, 'stop_quiet_check_for_conversation', lambda _uid, cid, **_kwargs: probes.append(cid)
+    )
+    conversations_db.assign_sync_conversation(
+        'synthetic-unit', chunk('canonical', 1000), firestore_client=store, defer_index=lambda *_args: None
+    )
+
+    assert probes == retired
 
 
 @pytest.mark.parametrize('flag', [None, 'false'])

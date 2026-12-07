@@ -128,6 +128,7 @@ def test_fallback_merger_refuses_unknown_requirements_before_reading_or_writing(
 # requirements. Restrict exclusions to their current owners so a new producer
 # cannot borrow a projector-only name to evade the registry.
 NON_INTAKE_VERSION_FIELDS = {
+    'database/batch_pipeline_purge.py': {'opened_at_version'},
     'database/batch_pipeline_projection_session.py': {'lineage_quarantine_version', 'quarantine_version'},
     'database/batch_pipeline_projection_release.py': {'lineage_quarantine_version', 'projection_release_version'},
     'database/batch_pipeline_projection_privacy.py': {'privacy_quarantine_version'},

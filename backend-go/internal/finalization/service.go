@@ -13,7 +13,6 @@ import (
 type Service struct {
 	InterruptedHandback InterruptedNotesHandback
 	ConfirmNotesReceipt CommittedNotesLookup
-	AdmitNotesV2        bool
 
 	Queue        *queue.Store
 	Outbox       Outbox
@@ -112,11 +111,15 @@ func enqueueIntent(ctx context.Context, scope *queue.Scope, in Intent) (queue.Jo
 	if err != nil {
 		return queue.Job{}, err
 	}
-	existing, err := readIntent(job)
-	if err != nil || job.Kind != Kind || existing != in {
+	if !matchesEnqueuedIntent(job, in) {
 		return queue.Job{}, ErrInvalid
 	}
 	return job, nil
+}
+
+func matchesEnqueuedIntent(job queue.Job, in Intent) bool {
+	existing, err := readIntent(job)
+	return err == nil && job.Kind == Kind && existing == in
 }
 
 // Work loads the bound row, persists structure, and commits fanout before

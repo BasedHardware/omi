@@ -112,7 +112,7 @@ def _changes_answer(write: Any, fields: frozenset[str]) -> bool:
     # An upsert can change document existence even when its field mask is only
     # metadata. Only a masked update whose precondition proves existence may be
     # excluded, and only when no mask or transform path is a privacy field.
-    if write.delete or not _proves_existence(write) or not Write.pb(write).HasField('update_mask'):
+    if not write.update.name or not _proves_existence(write) or not Write.pb(write).HasField('update_mask'):
         return True
     paths = [*write.update_mask.field_paths, *(t.field_path for t in write.update_transforms)]
     return any(path.split('.', 1)[0].strip('`') in fields for path in paths)

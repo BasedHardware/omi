@@ -16,7 +16,7 @@ _MUTATE = reprocess._mutate
 
 @pytest.fixture
 def state(monkeypatch):
-    from utils.enrichment import scan as enrichment_scan
+    from utils.enrichment import custody, scan as enrichment_scan
 
     rows, tasks = {}, []
     # Relative epoch clocks exercise coalescing independently of wall-clock
@@ -24,7 +24,7 @@ def state(monkeypatch):
     monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '0')
     monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')
 
-    def mutate(key, operation):
+    def mutate(key, operation, **_kwargs):
         new, result = operation(deepcopy(rows.get(key)))
         if new is None:
             rows.pop(key, None)
@@ -32,9 +32,32 @@ def state(monkeypatch):
             rows[key] = deepcopy(new)
         return result
 
+    def fenced_mutation(
+        key,
+        operation,
+        *,
+        wake_token,
+        stale,
+        blocked,
+        client,
+        committed_version=None,
+        live_user_out=None,
+        live_generation_out=None,
+        observed_version=None,
+    ):
+        def apply(old):
+            if not old or old.get('task_token') != wake_token:
+                return old, stale
+            if custody.discard_blocked(key, wake_token=wake_token):
+                return None, blocked
+            return operation(old, None, None)
+
+        return mutate(key, apply)
+
     monkeypatch.setattr(reprocess, 'owns_runtime', lambda: True)
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setattr(reprocess, '_mutate', mutate)
+    monkeypatch.setattr(custody, 'mutate_with_privacy_fence', fenced_mutation)
     monkeypatch.setattr(reprocess, '_enqueue', lambda row: tasks.append(deepcopy(row)))
     monkeypatch.setattr(reprocess, '_wake_exists', lambda *_: False)
     monkeypatch.setattr(enrichment_scan, 'begin', lambda *_: (None, None))
@@ -363,7 +386,7 @@ def test_ownership_park_releases_only_after_python_decision(state, sweep_query, 
     else:
         reprocess.mark('u', 'c', 'en', now=0)
     key = reprocess.key('u', 'c\0effects' if effects_only else 'c')
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _, **_kwargs: False)
     wake = tasks[-1]['task_token']
     worlds = {
         'c': {'status': 'completed', 'sync_bridge_pending': {'target_id': 'target'}},
@@ -437,6 +460,27 @@ def test_ownership_park_releases_only_after_python_decision(state, sweep_query, 
         checkpoint.assert_called_once_with('u', 'c', 'effects-input')
     else:
         assert calls == ['process', 'process']
+
+
+def test_sweep_releases_and_repairs_ownership_in_one_write(state, sweep_query, monkeypatch):
+    rows, _ = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    key = reprocess.key('u', 'c')
+    rows[key] = reprocess.park_for_ownership(rows[key], now=600)
+    old_token = rows[key]['task_token']
+    monkeypatch.setattr(sweep_query, 'stream', lambda: [SimpleNamespace(id=key, to_dict=lambda: deepcopy(rows[key]))])
+    monkeypatch.setattr(reprocess, '_ownership_released', lambda *_: True)
+    mutate = Mock(wraps=reprocess._mutate)
+    monkeypatch.setattr(reprocess, '_mutate', mutate)
+    wake = Mock()
+
+    assert reprocess.sweep(now=rows[key]['due_at'], wake=wake, cursor=False)['repaired'] == 1
+    mutate.assert_called_once()
+    wake.assert_called_once()
+    assert wake.call_args.args[0] == rows[key]
+    assert rows[key]['task_token'] != old_token
+    assert rows[key]['wake_check_after'] > rows[key]['due_at']
+    assert not reprocess.ownership_parked(rows[key])
 
 
 @pytest.mark.parametrize('field', ['queue', 'handler', 'audience', 'invoker_sa'])
@@ -681,7 +725,7 @@ def test_live_request_heartbeats_same_owner_token_without_a_replacement_wake(sta
     renewed = threading.Event()
     mutate = reprocess._mutate
 
-    def observe(document_id, operation):
+    def observe(document_id, operation, **_kwargs):
         result = mutate(document_id, operation)
         if rows.get(key, {}).get('lease_until', 0) > 300:
             renewed.set()
@@ -1188,16 +1232,48 @@ def test_later_revision_retains_settle_and_repeat_work_ceilings(state, monkeypat
 @pytest.mark.parametrize('claimed', [False, True])
 @pytest.mark.parametrize('engine', ['pending', 'go'])
 def test_python_sync_refuses_foreign_finalization_before_processing(pipeline, monkeypatch, claimed, engine):
+    from utils.sync import go_finalization
+
     read = Mock(return_value={'id': 'c', 'finalization_engine': engine, 'finalization_owner_epoch': 1})
     monkeypatch.setattr(pipeline.conversations_db, 'get_conversation', read)
+    admit = Mock(return_value=False)
+    monkeypatch.setattr(go_finalization, 'admit_pending', admit)
     processor = Mock()
     monkeypatch.setattr(pipeline, 'process_conversation', processor)
     context = {} if claimed else None
     token = pipeline.PROCESS_CONTEXT.set(context)
     try:
-        with pytest.raises(pipeline.processing_hold.ProcessingDeferred, match='finalization_owned_elsewhere'):
+        expected = (
+            reprocess.FirstSummaryCallbackPending
+            if engine == 'pending'
+            else pipeline.processing_hold.ProcessingDeferred
+        )
+        with pytest.raises(expected):
             pipeline._reprocess_conversation_after_update('u', 'c', 'en')
     finally:
         pipeline.PROCESS_CONTEXT.reset(token)
     read.assert_called_once_with('u', 'c', include_transcript_decode_status=True)
+    assert admit.call_count == (1 if engine == 'pending' else 0)
     processor.assert_not_called()
+
+
+@pytest.mark.parametrize('with_snapshot', [False, True])
+def test_staged_wake_retries_admission_without_optional_field_on_old_worker(monkeypatch, with_snapshot):
+    from utils.sync import go_finalization
+
+    endpoint = ('https://worker.invalid', 'fixture')
+    post = Mock(side_effect=[400, 400, 200] if with_snapshot else [400, 200])
+    monkeypatch.setattr(go_finalization, '_post', post)
+    monkeypatch.setattr(go_finalization, '_control_endpoint', lambda: endpoint)
+    pending = {'finalization_owner_epoch': 1, 'sync_content_revision': 2, 'outbox_wake': 'original-token'}
+    body = {'owner': 'u', 'conversation': 'c', 'pending_epoch': 1, 'source_revision': 2}
+    wake = dict(body, outbox_wake='original-token')
+    expected = [wake, body]
+    if with_snapshot:
+        snapshot = {'update_time': '2026-12-05T00:00:00+00:00', 'due_at': 2000}
+        pending['outbox_snapshot'] = snapshot
+        expected.insert(0, dict(wake, outbox_snapshot=snapshot))
+
+    assert go_finalization.admit_pending('u', 'c', pending) is False
+    assert [entry.args[:2] for entry in post.call_args_list] == [endpoint] * len(expected)
+    assert [entry.args[-1] for entry in post.call_args_list] == expected

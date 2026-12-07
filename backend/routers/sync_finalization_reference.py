@@ -7,14 +7,15 @@ An ambiguous side effect remains reserved for drain reconciliation.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from hashlib import sha256
 from math import isfinite
 import os
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, AsyncIterator, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
@@ -27,7 +28,34 @@ from utils.conversations.minimum_derived import intentional_short_clip_minimum
 from utils.conversations.reprocess_contract import DERIVED_EFFECTS_TRANSCRIPT_FIELD, derived_effects_transcript_digest
 from utils.llm.known_spellings import spelling_context_run
 
-router = APIRouter()
+
+def _reference_identity() -> tuple[str, str]:
+    return (
+        os.getenv('WORKER_SYNC_FINALIZATION_REFERENCE_AUDIENCE', ''),
+        os.getenv('WORKER_SYNC_FINALIZATION_REFERENCE_CALLER', ''),
+    )
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    if all(value.strip() for value in _reference_identity()):
+        from utils.llm.gateway_client import feature_auto_lane_id
+        from utils.llm.model_config import feature_request_timeout
+        from utils.llm.providers import get_or_create_omi_gateway_llm
+
+        # Build the cached managed transport before the first notes request.
+        # Request handlers still resolve funding, BYOK, and attribution.
+        feature = 'conv_discard'
+        timeout = feature_request_timeout(feature)
+        get_or_create_omi_gateway_llm(
+            feature_auto_lane_id(feature),
+            options={'request_timeout': timeout} if timeout is not None else None,
+            feature=feature,
+        )
+    yield
+
+
+router = APIRouter(lifespan=_lifespan)
 Identifier = Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9_-]{1,256}$')]
 Positive = Annotated[int, Field(strict=True, gt=0)]
 RECEIPTS = 'go_sync_reference_operations'
@@ -41,7 +69,9 @@ def _notes_source_projection(conversation) -> dict:
 
     payload = conversation.model_dump()
     payload['status'] = 'completed'
-    span = write_span(payload, arrival_at=datetime.now(timezone.utc))
+    # The bound conversation already carries intake's arrival. Legacy rows
+    # without that stamp must not acquire a processing-time arrival.
+    span = write_span(payload)
     return {
         **{key: value.isoformat() if isinstance(value, datetime) else value for key, value in span.items()},
         'content_word_units': content_units(conversation.transcript_segments),
@@ -49,18 +79,20 @@ def _notes_source_projection(conversation) -> dict:
 
 
 def _empty_discard_home(uid, row, source):
+    from models.conversation_emoji import relevance_discard_emoji
     from utils.home_feed.projection import stamp
 
+    emoji = relevance_discard_emoji()
     structured = {**(row.get('structured') or {})}
     structured['title'] = structured.get('title', '') if row.get('title_locked') else ''
     structured['overview'] = row.get('user_overview') or ''
     structured['sections'] = []
-    structured.setdefault('emoji', '💬')
+    structured['emoji'] = emoji
     final = {**row, 'structured': structured}
     start = source['recorded_start']
     final['recorded_start'] = datetime.fromisoformat(start) if start else None
     fields = stamp(uid, final, 'conversation')
-    return {key: value.isoformat() if isinstance(value, datetime) else value for key, value in fields.items()}
+    return emoji, {key: value.isoformat() if isinstance(value, datetime) else value for key, value in fields.items()}
 
 
 def _notes_title_evidence(stored: dict, conversation) -> dict | None:
@@ -105,11 +137,8 @@ class ReferenceRequest(BaseModel):
 
 
 def _authorize(request: Request) -> int:
-    return verify_configured_cloud_tasks_oidc(
-        request,
-        audience=os.getenv('WORKER_SYNC_FINALIZATION_REFERENCE_AUDIENCE', ''),
-        invoker_sa=os.getenv('WORKER_SYNC_FINALIZATION_REFERENCE_CALLER', ''),
-    )
+    audience, invoker = _reference_identity()
+    return verify_configured_cloud_tasks_oidc(request, audience=audience, invoker_sa=invoker)
 
 
 def _owns(row: dict, job: dict, req: ReferenceRequest) -> bool:
@@ -542,9 +571,9 @@ def _adapt(client, req: ReferenceRequest):
         plan['source_projection']['title_evidence'] = _notes_title_evidence(stored, conversation)
         minimum = plan.get('minimum') or {}
         if minimum.get('discarded') and minimum.get('reason') == 'empty_transcript':
-            plan['source_projection']['empty_discard_home'] = _empty_discard_home(
-                req.owner, stored, plan['source_projection']
-            )
+            emoji, home = _empty_discard_home(req.owner, stored, plan['source_projection'])
+            minimum['emoji'] = emoji
+            plan['source_projection']['empty_discard_home'] = home
         plan['terminal_family_enabled'] = terminal_settled.serving(req.owner)
         plan['open_loops_enabled'] = open_loops_enabled()
         plan['inline_fanout'] = True
@@ -556,15 +585,15 @@ def _adapt(client, req: ReferenceRequest):
         conversation = deserialize_conversation({**row, 'id': req.conversation})
         digest = derived_effects_transcript_digest(conversation.transcript_segments)
         outputs: dict[str, Any] = {DERIVED_EFFECTS_TRANSCRIPT_FIELD: digest}
+        effect_source = GoConversationEffectSource(
+            req.conversation, req.sync_revision, stored['finalization_owner_epoch'], req.job, req.revision
+        )
         if stored.get('go_sync_minimum_revision') == req.sync_revision:
             # The minimum extracts no new actions. Let the ordinary task writer
             # reconcile any previous refresh obligations before stamping it.
             conversation.structured.action_items = []
-            apply_settled_enrichment(req.owner, conversation, include_vector=False)
+            apply_settled_enrichment(req.owner, conversation, include_vector=False, effect_source=effect_source)
         else:
-            effect_source = GoConversationEffectSource(
-                req.conversation, req.sync_revision, stored['finalization_owner_epoch'], req.job, req.revision
-            )
             apply_eager_sync_enrichment(req.owner, conversation, effect_source=effect_source)
             outputs.update(
                 apps_results=[result.model_dump() for result in conversation.apps_results],

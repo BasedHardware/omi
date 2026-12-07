@@ -160,12 +160,16 @@ export function ledgerDayGap(
     ].map((v) => v.trim())
   );
   versions.delete(LEDGER_BASIS);
+  // margin_daily marks a current-version day not current only while it still
+  // holds pre-Option-A saas_* cost rows (not restated since 2026-12-06).
+  if (!margin.currentBasis && !versions.size)
+    return "old method (pre-Option A SaaS rows, not yet restated)";
   if (!margin.currentBasis || versions.size)
     return `old method (basis ${
       Array.from(versions).sort().join(", ") || margin.basisVersion || "none"
     })`;
   if (!margin.complete)
-    return "incomplete (billing_export, llm_openai or saas_product_runtime missing)";
+    return "incomplete (billing_export, llm_openai, mercury or stripe_fees_subscription missing)";
   // in_margin_basis implies in_all_in from this basis on; a row breaking that
   // would stack variable cost outside the all-in total.
   if (

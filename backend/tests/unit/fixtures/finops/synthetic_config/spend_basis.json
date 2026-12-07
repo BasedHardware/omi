@@ -165,9 +165,9 @@
       "in_margin_basis": false
     },
     "saas_engineering_tooling": {
-      "basis_class": "fixed",
+      "basis_class": "memo",
       "class_rule": null,
-      "in_all_in": true,
+      "in_all_in": false,
       "in_margin_basis": false
     },
     "saas_one_time": {
@@ -177,21 +177,21 @@
       "in_margin_basis": false
     },
     "saas_posthog": {
-      "basis_class": "fixed",
+      "basis_class": "memo",
       "class_rule": null,
-      "in_all_in": true,
+      "in_all_in": false,
       "in_margin_basis": false
     },
     "saas_product_runtime": {
-      "basis_class": "fixed",
+      "basis_class": "memo",
       "class_rule": null,
-      "in_all_in": true,
+      "in_all_in": false,
       "in_margin_basis": false
     },
     "saas_unknown": {
-      "basis_class": "fixed",
+      "basis_class": "memo",
       "class_rule": null,
-      "in_all_in": true,
+      "in_all_in": false,
       "in_margin_basis": false
     },
     "stripe_fees_other": {

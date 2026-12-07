@@ -309,6 +309,18 @@ describe("ledger → TV groups", () => {
     expect(stacked).toBeCloseTo(last.allInTotal as number, 6);
   });
 
+  it("names a current-version day margin_daily holds back for pre-Option A SaaS rows", () => {
+    const l = ledger(2);
+    const [d0] = days(2);
+    l.margin[0] = marginDay(d0, { currentBasis: false });
+    const rows = ledgerCostFrame(l, 2);
+    expect(rows.map((r) => r.gap)).toEqual([
+      "old method (pre-Option A SaaS rows, not yet restated)",
+      null,
+    ]);
+    expect(rows[0].total).toBeNull();
+  });
+
   it("renders an old-basis or incomplete day as a gap, never old numbers or $0", () => {
     const l = ledger(4);
     const [d0, d1, d2] = days(4);
@@ -328,7 +340,7 @@ describe("ledger → TV groups", () => {
     const rows = ledgerCostFrame(l, 4);
     expect(rows.map((r) => r.gap)).toEqual([
       "old method (basis 2026-11-06.1)",
-      "incomplete (billing_export, llm_openai or saas_product_runtime missing)",
+      "incomplete (billing_export, llm_openai, mercury or stripe_fees_subscription missing)",
       "no ledger rows",
       null,
     ]);

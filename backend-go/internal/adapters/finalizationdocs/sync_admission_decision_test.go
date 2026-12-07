@@ -11,6 +11,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 // TestBackfillPlannedSyncIntent locks the pure admission decision. It does not
@@ -154,16 +155,17 @@ func TestBackfillSyncBindingShape(t *testing.T) {
 	intent := finalization.Intent{
 		Ref: ref, JobID: "job", Trigger: rules.SyncUpdate, OwnerEpoch: 3, Revision: 5, SourceRevision: 9,
 	}
-	got := syncBinding(intent, now)
+	got := syncBinding(intent, now, "pinned-authority")
 	wantTop := document{
 		"status": string(rules.Processing), "finalization_engine": "go", "finalization_owner_epoch": int64(3),
-		"finalization_job_id": "job", "finalization_revision": int64(5),
+		"finalization_job_id": "job", "finalization_revision": int64(5), pinAuthorityField: docstore.DeleteField,
 	}
 	wantCustody := document{
 		"generation": foldedGeneration, "job_id": "job", "uid": ref.Owner, "conversation_id": ref.ID,
 		"source_revision": int64(9), "processing_trigger": string(rules.SyncUpdate), "status": queued,
 		"finalization_engine": "go", "finalization_owner_epoch": int64(3), "finalization_revision": int64(5),
 		"schema_version": int64(1), "created_at": now, "updated_at": now, "dispatch_generation": int64(1),
+		pinAuthorityField: "pinned-authority",
 	}
 	if len(got) != len(wantTop)+1 {
 		t.Fatalf("syncBinding() keys = %#v, want %d fields plus custody", got, len(wantTop))

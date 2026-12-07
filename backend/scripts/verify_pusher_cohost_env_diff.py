@@ -277,6 +277,8 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     | _BATCH_PIPELINE_LISTEN_ONLY,
     "prod": frozenset(
         {
+            # SCA-6184 preserves the epoch on Listen during A4. Pusher does not run the late-sweep reconciler.
+            "FIRESTORE_MIGRATION_EPOCH",
             # SCA-6392: Pusher leaves these unbound and defaults both behaviors
             # off at startup pending their scoped admission. Listen keeps its bindings.
             "BATCH_READY_COUNT_CAP_ENABLED",
