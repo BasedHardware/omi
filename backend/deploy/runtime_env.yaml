@@ -4806,6 +4806,9 @@ environments:
               env_var: MCP_OAUTH_CLAUDE_REDIRECT_URIS
               category: oauth_metadata
             NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+              value: 'true'
+              category: ops_kill
             SYNC_DURABLE_STATUS_RECONCILIATION: {value: 'true', category: rollout}
             SYNC_TASKS_OIDC_AUDIENCE:
               env_var: SYNC_TASKS_HANDLER_URL
@@ -5433,6 +5436,9 @@ environments:
               value: based-hardware
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
             NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+              value: 'true'
+              category: ops_kill
             SYNC_BACKFILL_ORDER: {value: newest, category: rollout}
             SYNC_BACKFILL_ORDER_PERCENT: {value: '100', category: rollout}
             SYNC_BACKFILL_ROUTING_ENABLED: {value: 'true', category: rollout}
@@ -6073,6 +6079,9 @@ environments:
               value: '100'
               category: ops_kill
             NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+              value: 'true'
+              category: ops_kill
             SYNC_BACKFILL_ORDER: {value: newest, category: rollout}
             SYNC_BACKFILL_ORDER_PERCENT: {value: '0', category: rollout}
             SYNC_BACKFILL_ROUTING_ENABLED: {value: 'true', category: rollout}
@@ -6691,6 +6700,9 @@ environments:
             GOOGLE_CLOUD_PROJECT:
               value: based-hardware
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
+            BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+              value: 'true'
+              category: ops_kill
             SYNC_ASSIGNMENT_CONTENTION_RETRY_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
@@ -7260,6 +7272,9 @@ environments:
             GOOGLE_CLOUD_PROJECT:
               value: based-hardware
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
+            BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+              value: 'true'
+              category: ops_kill
             SYNC_ASSIGNMENT_CONTENTION_RETRY_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'false', category: rollout}

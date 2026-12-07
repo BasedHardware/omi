@@ -12,6 +12,9 @@ from utils.observability.fallback import record_fallback
 
 INTAKE_SILENCE_DROP_ENV = 'BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED'
 VAD_TIMEOUT_SECONDS = 5.0
+# A timed-out run_blocking call cannot stop its worker. Keep the abandoned scan
+# bounded by limiting full-unit VAD to at most the request's five seconds of audio.
+MAX_VAD_SCAN_SECONDS = 5.0
 VAD_SPEECH = Histogram(
     'omi_batch_pipeline_intake_vad_speech_seconds',
     'Strict local VAD speech seconds per successfully measured intake unit',
@@ -42,5 +45,7 @@ async def inspect_intake_audio(item, wav, *, fallback='normal_admission'):
 
 
 async def silence_duration(item, wav):
+    if item.duration_seconds > MAX_VAD_SCAN_SECONDS:
+        return None
     inspected = await inspect_intake_audio(item, wav)
     return inspected[1] if inspected is not None and not inspected[2] else None
