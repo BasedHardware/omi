@@ -53,9 +53,14 @@ Per-app HS256 JWTs use issuer `omi-plugin-transport/v1`, audience = app ID,
 | --- | --- | --- |
 | `setup` | 10 minutes, consumed once | Registered HTTPS service and account |
 | `status` | 10 minutes, repeatable read | Connected-state boolean for that account |
-| `delivery` | 10 minutes | Account, POST path, canonical JSON SHA-256 |
+| `delivery` | 10 minutes | Account, request path, method, body SHA-256 (canonical JSON, or raw bytes for audio) |
 | `audio` | 7 days maximum | Account and one conversation; fresh access checked on HEAD/GET |
 | `zapier-connection` | Until disconnect or replacement | Account and current Zapier connection ID in Redis |
+
+Signed deliveries for a registered app: finalized-conversation webhooks, chat-tool
+calls (`utils/retrieval/tools/app_tools.py`), realtime transcript webhooks
+(canonical JSON) and realtime audio-bytes webhooks (SHA-256 of the exact body).
+A chat tool whose endpoint is off the registered origin is not called.
 
 Setup/status URL parameter: `omi_token`. Delivery header:
 `X-Omi-Plugin-Authorization` (raw JWT). Canonical JSON is UTF-8 encoding of
@@ -84,6 +89,48 @@ contract, tested against the actual backend signer. The models-only plugin SDK
 is not expanded into an auth/worker framework. No unsigned fallback is accepted
 by this new service. Old unregistered apps retain their existing behavior; this
 does not retroactively secure all other plugins.
+
+## Standalone OAuth plugins
+
+`plugins/*/omi_plugin_auth.py` is one module copied unchanged into each standalone
+app that holds per-account third-party credentials (Twitter tools, Slack, Google
+Calendar, Notion, Dropbox, Linear, Whoop, Hive, ClickUp); each app directory deploys
+on its own. `plugins/test_omi_plugin_auth.py` keeps the copies identical and drives
+every app's real routes against this signer
+(`bash scripts/run-plugin-account-binding-tests.sh`). The plugin is configured with
+`OMI_PLUGIN_APP_ID` and `OMI_PLUGIN_SIGNING_KEY`, the same values registered here.
+
+- `/tools/*` and backend webhooks require one delivery token whose subject equals
+  the account the route acts on (body `uid` or query `uid`).
+- A settings page or OAuth start needs an unused `setup` grant for the account
+  (one use per plugin process) or the app's session cookie (HttpOnly, Secure,
+  SameSite=Lax, 24 hours). The grant starts that session. Settings writes, API-key
+  connect and disconnect (POST) require it. Slack and ClickUp gate their page and
+  OAuth start this way and keep their own post-OAuth settings cookie for writes.
+- OAuth `state` is random and held in a signed, account-bound cookie for the
+  browser that started the flow (and server-side per account where the app already
+  stores state). The callback takes the account from that cookie.
+- The setup-status route (`setup_completed_url`) answers only a `status` grant for
+  the account (`omi_token`, reusable until it expires; the backend's setup checks
+  and the Omi app send one) or that account's session.
+- Fails closed: 503 when unconfigured, 401 on a missing or mismatched credential.
+  There is no unsigned mode.
+
+Rollout order for these apps, so live plugins keep working. Plugins deploy only by
+manual workflow dispatch, so each step finishes before the next starts:
+
+1. Generate a distinct random key (≥ 32 bytes) per app. Add each app to the
+   backend's `OMI_PLUGIN_TRANSPORT_JSON` (`base_url` = the plugin's HTTPS origin)
+   on every service that runs chat tools, realtime/conversation fanout, app setup
+   checks or the OAuth token endpoint. Old plugins ignore the extra header and
+   `omi_token`.
+2. Deploy the backend that signs chat-tool and realtime calls and sends setup and
+   status grants; confirm the serving revision.
+3. On each plugin service set `OMI_PLUGIN_APP_ID` and `OMI_PLUGIN_SIGNING_KEY`,
+   then deploy the plugin.
+
+Users reopen each app's settings from Omi once to get the new session; the
+previous Twitter disconnect secret (`TWITTER_TOOLS_SECRET`) is no longer read.
 
 ## Configuration and rollout boundary
 

@@ -88,8 +88,8 @@ When creating/updating the Omi app, use these URLs:
 | `/` | Home page / setup UI |
 | `/auth/notion?uid=<uid>` | Start OAuth flow |
 | `/auth/notion/callback` | OAuth callback |
-| `/setup/notion?uid=<uid>` | Check setup status |
-| `/disconnect?uid=<uid>` | Disconnect account |
+| `/setup/notion?uid=<uid>&omi_token=<grant>` | Check setup status (needs the status grant Omi sends) |
+| `/disconnect?uid=<uid>` (POST) | Disconnect account (needs the settings session opened from Omi) |
 | `/health` | Health check |
 | `/.well-known/omi-tools.json` | Chat tools manifest |
 
@@ -107,6 +107,8 @@ When creating/updating the Omi app, use these URLs:
 |----------|-------------|----------|
 | `NOTION_CLIENT_ID` | Notion OAuth Client ID | Yes |
 | `NOTION_CLIENT_SECRET` | Notion OAuth Client Secret | Yes |
+| `OMI_PLUGIN_APP_ID` | This app's Omi app ID, as registered in the backend's `OMI_PLUGIN_TRANSPORT_JSON` | Yes |
+| `OMI_PLUGIN_SIGNING_KEY` | The 32+ byte key registered for this app in `OMI_PLUGIN_TRANSPORT_JSON`. Unset, chat tools and settings fail closed (`omi_plugin_auth.py`) | Yes |
 | `NOTION_REDIRECT_URI` | OAuth callback URL | Yes |
 | `PORT` | Server port (default: 8080) | No |
 | `REDIS_URL` | Redis connection URL | No (uses file storage if not set) |
