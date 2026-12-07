@@ -233,9 +233,16 @@ class RecordingTransferCoordinator {
   Future<void>? _manualRingSync;
   int _manualRingGeneration = 0;
 
+  /// A Sync the user started that has not yet finished a clean backlog pass. While it is set, later
+  /// passes (the cooldown retry after a rate limit or a dropped connection, a reconnect, the
+  /// watchdog) keep uploading even with automatic upload off. Without it, a Custom STT user's Sync
+  /// ended at the first 429 and nothing resumed it, with the backlog still on the phone (#27618).
+  bool _userSyncOwed = false;
+
   void cancelManualRingSync() {
     _manualRingGeneration++;
     _manualRingSync = null;
+    _userSyncOwed = false;
   }
 
   /// The pass that currently owns the transfer seam, if any, including an
@@ -704,6 +711,10 @@ class RecordingTransferCoordinator {
         (trigger == WakeTrigger.periodic && periodicGeneration != _periodicGeneration) ||
         (trigger == WakeTrigger.manualRingUpload && manualRingGeneration != _manualRingGeneration);
     if (expired()) return;
+    final userStarted = trigger == WakeTrigger.userRetry || trigger == WakeTrigger.manualRingUpload;
+    // Set before any early return or await: a pass that is deferred, fails, throws or times out
+    // leaves the user's Sync owed.
+    if (userStarted) _userSyncOwed = true;
     if (_abandonedPassRunning) {
       _scheduleRetry('an abandoned pass has not exited yet');
       return;
@@ -739,8 +750,7 @@ class RecordingTransferCoordinator {
       await _refreshPending();
       if (expired()) return;
 
-      final mayUpload =
-          trigger == WakeTrigger.userRetry || trigger == WakeTrigger.manualRingUpload || _autoUploadEnabled();
+      final mayUpload = userStarted || _userSyncOwed || _autoUploadEnabled();
       if (!mayUpload) UploadTrace.instance.noteGate('auto_upload_off');
       if (!mayUpload) {
         if (reconcileFailed) _scheduleRetry('reconcile pass failed');
@@ -828,6 +838,9 @@ class RecordingTransferCoordinator {
         return;
       }
       if (!result.heldOnly) _failureStreak = 0;
+      // A clean pass over the whole backlog finishes the user's Sync. A live-capture-only drain
+      // (background, parked uplink, thermal pacing) leaves the backlog, so the Sync stays owed.
+      if (backlog) _userSyncOwed = false;
     } catch (error, stackTrace) {
       Logger.debug('RecordingTransferCoordinator: $trigger pass failed: $error\n$stackTrace');
       if (expired()) return;
