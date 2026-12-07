@@ -335,7 +335,9 @@ extension _CaptureUplinkPolicy on CaptureController {
     _publishCaptureChange();
     _startKeepAliveServices();
     _kickLiveRecovery('locked_uplink_unpark');
-    unawaited(coordinator.wake(WakeTrigger.parkedUplinkUnparked));
+    if (shouldResumeParkedUplinkBacklog(reason)) {
+      unawaited(coordinator.wake(WakeTrigger.parkedUplinkUnparked));
+    }
   }
 
   /// While parked the uplink returns the moment durable custody stops holding every frame.

@@ -143,7 +143,8 @@ void main() {
     );
   });
 
-  SyncUploadGate abortableUploadGate(Completer<void> started, Completer<void> aborted) => SyncUploadGate(
+  SyncUploadGate abortableUploadGate(Completer<void> started, Completer<void> aborted, {Completer<void>? finish}) =>
+      SyncUploadGate(
         limiter: SyncRateLimiter.instance,
         uploader: (files,
             {onUploadProgress,
@@ -167,6 +168,16 @@ void main() {
             geolocation,
             required abortTrigger}) async {
           if (!started.isCompleted) started.complete();
+          if (finish != null) {
+            await Future.any<void>([
+              finish.future,
+              abortTrigger.then<void>((_) {
+                if (!aborted.isCompleted) aborted.complete();
+                throw http.RequestAbortedException();
+              }),
+            ]);
+            return UploadFilesResult.queued('accepted');
+          }
           await abortTrigger;
           if (!aborted.isCompleted) aborted.complete();
           throw http.RequestAbortedException();
@@ -260,10 +271,11 @@ void main() {
     expect(await file.exists(), isTrue);
   });
 
-  test('parked burst deadline aborts its active upload and leaves its WAL retryable', () async {
+  test('parked burst lets an active upload finish after its budget', () async {
     final started = Completer<void>();
     final aborted = Completer<void>();
-    final phone = LocalWalSyncImpl(listener, uploadGate: abortableUploadGate(started, aborted));
+    final finish = Completer<void>();
+    final phone = LocalWalSyncImpl(listener, uploadGate: abortableUploadGate(started, aborted, finish: finish));
     final wal = _makeWal(
       timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000 - 120,
       filePath: 'audio_park_burst.bin',
@@ -273,10 +285,12 @@ void main() {
 
     final pass = phone.syncParkedBurst(burstBudget: const Duration(milliseconds: 300));
     await started.future;
-    await aborted.future;
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    expect(aborted.isCompleted, isFalse, reason: 'the burst budget must not abort a batch already in flight');
+    finish.complete();
     await pass;
 
-    expect(wal.status, WalStatus.miss);
+    expect(wal.status, WalStatus.uploaded);
     expect(wal.isSyncing, isFalse);
     expect(await file.exists(), isTrue);
   });

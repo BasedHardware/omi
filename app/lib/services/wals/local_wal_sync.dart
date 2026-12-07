@@ -3737,36 +3737,29 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   /// Uploads pending phone WALs within a bounded burst window during a parked
   /// background uplink so large historical backlogs yield back to radio sleep.
-  /// Aborts an in-flight upload at the deadline and bypasses the budget under retention risk.
+  /// Stops starting batches at the deadline and bypasses the budget under retention risk.
   Future<SyncLocalFilesResponse?> syncParkedBurst({
     IWalSyncProgressListener? progress,
     required Duration burstBudget,
-  }) {
-    final burstAbort = retentionRisk == null ? Completer<void>() : null;
-    final deadline = burstAbort == null
-        ? null
-        : Timer(burstBudget, () {
-            if (!burstAbort.isCompleted) burstAbort.complete();
-          });
-    return _syncAll(
-      progress: progress,
-      liveCaptureOnly: false,
-      burstAbort: burstAbort,
-    ).whenComplete(() => deadline?.cancel());
-  }
+  }) =>
+      _syncAll(
+        progress: progress,
+        liveCaptureOnly: false,
+        burstDeadline: retentionRisk == null ? _now().add(burstBudget) : null,
+      );
 
   Future<SyncLocalFilesResponse?> _syncAll({
     IWalSyncProgressListener? progress,
     required bool liveCaptureOnly,
     Duration? maxCaptureAge,
-    Completer<void>? burstAbort,
+    DateTime? burstDeadline,
   }) async {
     bool withinAge(Wal wal, int nowSeconds) =>
         maxCaptureAge == null || nowSeconds - wal.timerStart <= maxCaptureAge.inSeconds;
     final generation = _sessionGeneration;
     final cancellationEpoch = _syncCancellationEpoch;
     bool passCancelled() => cancellationEpoch != _syncCancellationEpoch;
-    bool burstExpired() => burstAbort?.isCompleted ?? false;
+    bool burstExpired() => burstDeadline != null && !_now().isBefore(burstDeadline);
     // Start the pass before yielding to queued IO. A cancel during the flush
     // belongs to this pass and must never be cleared when the flush completes.
     _isCancelled = false;
@@ -3856,6 +3849,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
     int batchesCompleted = 0;
     int batchesFailed = 0;
+    // Let one batch finish even when preparation used the whole burst window;
+    // aborting and retrying a large multipart body every burst can make no progress.
+    bool burstBudgetReached() => (batchesCompleted + batchesFailed) > 0 && burstExpired();
     int corruptedCount = 0;
     // Consecutive 5xx refusals without server pacing guidance. Each unmetered
     // retry spends a full multipart body upload against a server that just
@@ -3885,7 +3881,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       (_, countedAt) => countedAt < shareWindowStart,
     );
     while (true) {
-      if (!_isCurrent(generation) || passCancelled() || burstExpired()) break;
+      if (!_isCurrent(generation) || passCancelled() || burstBudgetReached()) break;
       // Re-snapshot between batches so a newly captured WAL can preempt an
       // hours-long historical drain without waiting for the original list.
       final batchNowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
@@ -4126,7 +4122,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         )) {
           return resp;
         }
-        if (!_isCurrent(generation) || passCancelled() || burstExpired()) {
+        if (!_isCurrent(generation) || passCancelled() || burstBudgetReached()) {
           for (final wal in batchWals) {
             wal.isSyncing = false;
           }
@@ -4165,8 +4161,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         clearEndTagForUncommittedPrefix(batchWals.first, _wals);
         final uploadAbort = Completer<void>();
         _activeUploadAbortSignals.add(uploadAbort);
-        final abortTrigger =
-            burstAbort == null ? uploadAbort.future : Future.any<void>([uploadAbort.future, burstAbort.future]);
         late final UploadFilesResult result;
         try {
           result = await _uploadGate.upload(
@@ -4181,7 +4175,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
             geolocation: batchWals.first.geolocation,
             telemetrySource: _uploadTelemetrySource(batchWals),
             heldForUser: batchWals.any((wal) => wal.holdForUser),
-            abortTrigger: abortTrigger,
+            abortTrigger: uploadAbort.future,
           );
         } finally {
           _activeUploadAbortSignals.remove(uploadAbort);
@@ -4367,7 +4361,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           break;
         }
       } catch (e) {
-        if (passCancelled() || burstExpired()) {
+        if (passCancelled()) {
           for (final wal in batchWals) {
             wal.isSyncing = false;
             wal.syncStartedAt = null;
