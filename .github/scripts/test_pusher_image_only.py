@@ -321,6 +321,39 @@ class ImageOnlyTest(unittest.TestCase):
         self.assertEqual([ops[-1]["value"] for ops in patches], [CANDIDATE, control.BASELINE])
         self.assertTrue(all([op["op"] for op in ops] == ["test"] * 4 + ["replace"] for ops in patches))
 
+    def test_sca_6392_rollback_restores_exact_digest_from_protected_promotion(self):
+        prior = control.SCA_6392_BASELINE
+        self.fake.target["spec"]["template"]["spec"]["containers"][1]["image"] = prior
+        forward_packet = self.promote_packet() | {"prior_image": prior}
+        forward = self.result("promote") | control.evidence_binding(forward_packet)
+        control.execute("promote", forward_packet, self.live, forward, writer=self.writer)
+        self.assertEqual(forward["live_inverse_server_dry_run"], "PASS")
+
+        reverse_packet = packet_for("rollback") | {"prior_image": prior, "promotion": {"run_id": forward["run_id"]}}
+        receipt = forward | {"schema": 2, "stage": "complete", "status": "PASS"}
+        valid = self.result("rollback") | {"run_id": 101} | control.evidence_binding(reverse_packet)
+        self.command.return_value = prior.split("@")[1]
+        with (
+            patch.object(control, "workflow_run_metadata", return_value={"head_sha": WORKFLOW_SHA}),
+            patch.object(control, "run_approvals", return_value=["release"]),
+            patch.object(control, "download_receipt", return_value=receipt),
+        ):
+            receipt["mode"] = "helm"
+            with self.assertRaisesRegex(helper.Refused, "protected_promotion_mismatch"):
+                control.execute("rollback", reverse_packet, self.live, dict(valid), writer=self.writer)
+            receipt["mode"] = "promote"
+            original_hash = receipt["serving_template_sha256"]
+            receipt["serving_template_sha256"] = "f" * 64
+            with self.assertRaisesRegex(helper.Refused, "protected_promotion_state_changed"):
+                control.execute("rollback", reverse_packet, self.live, dict(valid), writer=self.writer)
+            receipt["serving_template_sha256"] = original_hash
+            self.assertEqual(len(live_patches(self.fake)), 1)
+            control.execute("rollback", reverse_packet, self.live, valid, writer=self.writer)
+
+        self.assertEqual(valid["serving_image"], prior)
+        self.assertEqual(valid["live_inverse_server_dry_run"], "PASS")
+        self.assertEqual([ops[-1]["value"] for ops in live_patches(self.fake)], [CANDIDATE, prior])
+
     def test_promote_and_canary_refuse_when_the_effective_environment_differs(self):
         self.environment.side_effect = helper.Refused("effective_environment_differs")
         for mode in ("canary", "promote"):
@@ -871,6 +904,19 @@ class EvidenceGateTest(unittest.TestCase):
                 with patch.object(control, "workflow_run_metadata", return_value=dispatch), self.assertRaises(helper.Refused):
                     control.validate_packet(packet, "promote", WORKFLOW_SHA, 100)
 
+    def test_sca_6392_packet_requires_protected_promotion_for_rollback(self):
+        prior = control.SCA_6392_BASELINE
+        packet = packet_for("rollback") | {"prior_image": prior}
+        with patch.object(control, "workflow_run_metadata", return_value={"status": "in_progress"}) as fetch:
+            with self.assertRaisesRegex(helper.Refused, "protected_evidence_mismatch"):
+                control.validate_packet(packet, "rollback", WORKFLOW_SHA, 100)
+            fetch.assert_not_called()
+            packet["promotion"] = {"run_id": 99}
+            control.validate_packet(packet, "rollback", WORKFLOW_SHA, 100)
+            control.validate_packet(packet_for("preview") | {"prior_image": prior}, "preview", WORKFLOW_SHA, 100)
+            with self.assertRaisesRegex(helper.Refused, "protected_evidence_mismatch"):
+                control.validate_packet(packet | {"prior_image": CANDIDATE}, "rollback", WORKFLOW_SHA, 100)
+
     def metadata_answers(self, metadata, workflow_ids):
         def answer(args, reason):
             if reason == "evidence_workflow_unavailable":
@@ -1348,10 +1394,19 @@ class CanaryOnlyWorkflowTest(unittest.TestCase):
         self.assertIn("CANARY_ONLY: ${{ inputs.pusher_canary_only }}", self.job)
 
     def test_every_promote_step_is_gated_but_canary_steps_are_not(self):
+        after_helm_attempt = {
+            "Record exact live production Pusher deployment receipt",
+            "Reverify live finalization alert route after production rollout",
+            "Verify final production Pusher matches the canary-qualified candidate",
+        }
         for name in self.PROMOTE_STEPS:
             with self.subTest(step=name):
-                self.assertIn(name, self.blocks)
-                self.assertIn("env.CANARY_ONLY != 'true'", self.blocks[name])
+                gate = (
+                    "steps.deploy-gke.outputs.pusher_helm_attempted == 'true'"
+                    if name in after_helm_attempt
+                    else "env.CANARY_ONLY != 'true'"
+                )
+                self.assertIn(gate, self.blocks[name])
         for name in (
             "Create isolated production Pusher and listener canary",
             "Prove the canary inverse admission at one replica",
