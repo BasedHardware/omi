@@ -1072,6 +1072,45 @@ void main() {
       expect(result?.newConversationIds, ['recovered']);
       expect(wal.status, WalStatus.synced);
     });
+
+    test('a paced live-capture drain (maxCaptureAge) uploads only audio inside the age (SCA-7171)', () async {
+      final now = DateTime.utc(2026, 12, 6, 12);
+      final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
+      final uploaded = <String>[];
+      final sync = LocalWalSyncImpl(
+        listener,
+        now: () => now,
+        uploadGate: SyncUploadGate(
+          limiter: SyncRateLimiter.instance,
+          uploader: (files,
+              {onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation}) async {
+            uploaded.addAll(files.map((f) => f.uri.pathSegments.last));
+            return UploadFilesResult.queued('job-${uploaded.length}');
+          },
+          fairUseStatusLoader: () async => {'stage': 'none'},
+        ),
+      );
+      final recent = _makeWal(timerStart: nowSeconds - 120, filePath: 'paced_recent.bin');
+      final older = _makeWal(timerStart: nowSeconds - 3600, filePath: 'paced_older.bin');
+      for (final wal in [recent, older]) {
+        await File('${tempDir.path}/${wal.filePath}').writeAsBytes([1, 0, 0, 0, 0xAA]);
+      }
+      sync.testWals = [recent, older];
+
+      await sync.syncLiveCaptureOnly(maxCaptureAge: const Duration(minutes: 10));
+      expect(uploaded, ['paced_recent.bin']);
+      expect(older.status, WalStatus.miss, reason: 'the older live audio waits for an unpaced pass');
+
+      await sync.syncLiveCaptureOnly();
+      expect(uploaded, ['paced_recent.bin', 'paced_older.bin']);
+    });
   });
 
   test('after restart one session honors a 30-minute custody wait while the other uploads', () async {

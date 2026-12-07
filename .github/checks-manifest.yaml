@@ -677,6 +677,11 @@ checks:
     triggers: ["app/android/gradle.properties", ".github/scripts/test_android_gradle_repository_retry.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Mobile PR Checks run 47433285034 attempt 1 died resolving the Flutter tools plugin classpath from repo.maven.apache.org on repeated HTTP 429s after the old five-attempt/75 s Gradle retry budget, and attempt 2 of the same commit passed; the retry window must outlast the throttle yet still fit the tightest Android Gradle job ceiling with the measured cold setup, cold build and Flutter's second attempt"
+  - id: android-maven-central-mirror-contract
+    command: ["python3", ".github/scripts/test_android_maven_mirror.py"]
+    triggers: [".github/scripts/maven-central-mirror.init.gradle", ".github/scripts/test_android_maven_mirror.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Runs 47567234494 job 145821981299 and 47689365217 job 146209601359 failed Android checks on HTTP 429 from repo.maven.apache.org for different artifacts (Kotlin plugin classpath, then a Robolectric runtime dependency); both passed on a rerun, and the checked-in retry window (#27429) either spent 26 minutes on retries or ran out, so every Android Gradle job must resolve Maven Central through Google's mirror, including Flutter's included build"
   - id: android-emulator-acceptance-contract
     command: ["python3", "app/scripts/android_startup_smoke_test.py"]
     triggers: ["app/scripts/android_emulator.py", "app/scripts/android_startup_smoke.py", "app/scripts/android_startup_smoke_test.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
@@ -1429,6 +1434,11 @@ checks:
     triggers: ["app/scripts/mobile_release_identity.py", "app/scripts/mobile_release_identity_test.py", "codemagic.yaml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "platform-specific Codemagic tags must resolve one strict version/build/source identity before a mobile publisher or Flutter build runs"
+  - id: mobile-prod-env-guard
+    command: ["bash", "app/scripts/verify_prod_env_test.sh"]
+    triggers: ["app/scripts/verify_prod_env.sh", "app/scripts/verify_prod_env_test.sh", "codemagic.yaml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-7158: cached Envied output with a null API_BASE_URL reached iOS release compilation; the production guard must fail before native build steps"
   - id: android-foreground-service-start-contract
     command: ["python3", "app/scripts/patch_flutter_foreground_task_test.py"]
     triggers: ["app/scripts/patch_flutter_foreground_task.py", "app/scripts/patch_flutter_foreground_task_test.py", "app/android/build.gradle", ".github/checks-manifest.yaml"]
