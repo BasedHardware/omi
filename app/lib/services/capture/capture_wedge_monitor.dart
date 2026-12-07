@@ -1085,7 +1085,8 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     // Native ingress health treats a subscribed link with no audio
     // notifications as quiet, not actionRequired, so it never starts its own
     // recovery for this stall. Defer only while a CCCD recovery is already
-    // in progress; otherwise the existing BLE retry is the recovery.
+    // in progress; otherwise the existing BLE retry is the recovery. CV1 3.0.18+
+    // never reaches here: its silent link is ordinary silence (audioPausesInSilence).
     if (episode.trigger == triggerConnectedNoBytes) {
       return _cccdRecoveryDevices.contains(episode.deviceId);
     }

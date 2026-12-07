@@ -38,6 +38,8 @@ void main() {
     test('CV1 firmware 3.0.18 and later pauses audio in silence', () {
       expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Omi CV 1')), isTrue);
       expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Omi CV 1', firmware: '3.0.18')), isTrue);
+      expect(DeviceUtils.pausesAudioInSilence(device(DeviceType.omi, 'Unknown')), isTrue,
+          reason: 'a failed model read falls back to the advertised CV1 name');
     });
 
     test('earlier or unknown CV1 firmware and other devices stream continuously', () {

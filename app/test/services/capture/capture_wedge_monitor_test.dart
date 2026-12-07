@@ -847,6 +847,19 @@ void main() {
       monitor.dispose();
     });
 
+    test('a pendant that pauses audio in silence is not declared when silent since connect', () async {
+      final monitor = makeMonitor(withRetry: true);
+      monitor.onCaptureSessionConnected(deviceId: 'pendant-9', source: 'omi', audioPausesInSilence: true);
+
+      now = now.add(const Duration(hours: 2));
+      monitor.runConnectedWatchdog();
+      await pumpEventQueue();
+
+      expect(forEvent('Capture Wedge Detected'), isEmpty);
+      expect(retriedDevices, isEmpty);
+      monitor.dispose();
+    });
+
     test('a pendant that pauses audio in silence still declares bytes sent without a transcript', () async {
       final monitor = makeMonitor(withRetry: true);
       final handle =
