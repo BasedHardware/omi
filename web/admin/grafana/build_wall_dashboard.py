@@ -575,10 +575,14 @@ def variable_margin_stat():
                                           "thresholds": {"mode": "absolute", "steps": [
                                               {"color": STATUS_BAD, "value": None},
                                               {"color": STATUS_GOOD, "value": MARGIN_GOAL_PCT}]}},
-                             "overrides": []},
+                             # Trial-adj is a labelled forecast beside the headline; its absence is a
+                             # short dash, so a half-width tile never wraps a second "no margin".
+                             "overrides": [prop("Trial-adj", ("noValue", "—"))]},
              "options": {"reduceOptions": {"calcs": ["last"], "fields": "", "values": False},
+                         # Side by side, label above value, like every other stat on the wall:
+                         # "horizontal" stacks the two values as rows and overflows the 3-row tile.
                          "textMode": "value_and_name", "colorMode": "value", "graphMode": "area",
-                         "justifyMode": "center", "orientation": "horizontal", "wideLayout": False,
+                         "justifyMode": "center", "orientation": "vertical", "wideLayout": False,
                          "showPercentChange": False,
                          "text": {"titleSize": STAT_LABEL_SIZE, "valueSize": STAT_VALUE_SIZE}},
              "timeFrom": "62d", "hideTimeOverride": True}

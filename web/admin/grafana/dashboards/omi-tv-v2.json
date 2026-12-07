@@ -4155,7 +4155,20 @@
             ]
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Trial-adj"
+            },
+            "properties": [
+              {
+                "id": "noValue",
+                "value": "\u2014"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {
@@ -4169,7 +4182,7 @@
         "colorMode": "value",
         "graphMode": "area",
         "justifyMode": "center",
-        "orientation": "horizontal",
+        "orientation": "vertical",
         "wideLayout": false,
         "showPercentChange": false,
         "text": {

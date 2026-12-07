@@ -531,6 +531,10 @@ class WallV2Contract(unittest.TestCase):
         self.assertEqual(tile["options"]["reduceOptions"]["calcs"], ["last"])
         self.assertNotIn("lastNotNull", tile["options"]["reduceOptions"]["calcs"])
         self.assertEqual(tile["fieldConfig"]["defaults"]["noValue"], "no margin")
+        # Two values side by side (label above value) fit the 3-row tile; stacked rows overlap.
+        self.assertEqual(tile["options"]["orientation"], "vertical")
+        trial = next(o for o in tile["fieldConfig"]["overrides"] if o["matcher"]["options"] == "Trial-adj")
+        self.assertIn({"id": "noValue", "value": "—"}, trial["properties"])
         source = next(p for p in board["panels"] if p["targets"][0]["root_selector"] == "frames.variableMarginSource")
         self.assertEqual(source["gridPos"]["y"], tile["gridPos"]["y"] + tile["gridPos"]["h"])
         self.assertEqual(source["gridPos"]["w"], tile["gridPos"]["w"])
