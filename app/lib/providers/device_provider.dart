@@ -1287,7 +1287,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   Future<void> reconnectSavedDeviceFromUser(String trigger) async {
     updateConnectingStatus(true);
     try {
-      await ServiceManager.instance().device.reconnectSavedDevice(trigger);
+      await ServiceManager.instance().device.reconnectSavedDevice(trigger, userInitiated: true);
     } finally {
       updateConnectingStatus(false);
     }
