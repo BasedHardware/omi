@@ -982,6 +982,16 @@ async def test_timed_out_intake_vad_does_not_occupy_record_language_pool(monkeyp
 
 
 @pytest.mark.asyncio
+async def test_long_intake_audio_skips_non_cancellable_full_unit_vad(monkeypatch):
+    inspect = Mock(side_effect=AssertionError('long units must bypass full-unit VAD'))
+    monkeypatch.setattr(intake_silence, 'inspect_audio', inspect)
+
+    item = SimpleNamespace(duration_seconds=intake_silence.MAX_VAD_SCAN_SECONDS + 0.01)
+    assert await intake_silence.silence_duration(item, b'') is None
+    inspect.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_sampled_all_silent_upload_skips_fallback_and_language_probe(vad_intake, monkeypatch):
     store, _, classify, probe = vad_intake
     monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
