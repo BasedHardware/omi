@@ -57,7 +57,7 @@ from utils.batch_pipeline import record_wal_duplicate, record_wal_settle_shadow
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
-from utils.sync import designed_refusal
+from utils.sync import capture_receipt_telemetry, designed_refusal
 from utils.sync.stage import current_stage
 from utils.sync.capture_manifest import RECOVERY_HEADER, verify_coverage_recovery_handle
 from utils.sync.record_token_lease import handoff_committed
@@ -148,6 +148,10 @@ def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str =
         # Designed custody wait: mark the request's own final 503 for the rollout guard,
         # using the trace bound by the handler. The failure reasons stay unmarked and count.
         designed_refusal.mark_designed_refusal(f'record_wait_{reason.value}')
+    # Route-scoped attribution for SCA-7276: carry the answer vocabulary on the
+    # response itself. A wrapper that replaces this 503 drops it and the event
+    # reports ``unknown`` instead of a reason that no longer describes the answer.
+    capture_receipt_telemetry.mark(response, reason=reason.value, branch=path, memo=memo)
     response.coverage_wait = reason is RecordUploadWait.AUDIO_COVERAGE_UNPROVEN
     return response
 
@@ -556,6 +560,10 @@ async def registered_record_response(
             # Storage and integrity refusals keep the original on the phone
             # and allow a later paced retry. Only a merged donor parks it.
             record_wal_metrics.answers.labels('refused').inc()
+            # The recovery handoff writes the exact originals and failed; keep
+            # the coverage wait's reason/memo, but attribute the write failure
+            # separately from a genuine coverage miss (SCA-7276).
+            capture_receipt_telemetry.rebranch(response, 'exact_original_write')
         else:
             if held is not None:
                 handoff_committed()
@@ -668,7 +676,12 @@ async def _answer_registered_upload(
             )
         except Exception:
             record_wal_metrics.answers.labels('refused').inc()
-            return _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content)
+            # The exact-original write failed; this is not a proven coverage miss.
+            # Keep the same 503 body, client retention and existing log line, but
+            # name the branch so SCA-7276 can separate the two conditions.
+            response = _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content)
+            capture_receipt_telemetry.rebranch(response, 'exact_original_write')
+            return response
         if held is not None:
             handoff_committed()
             if held.get('status') == 'completed':
