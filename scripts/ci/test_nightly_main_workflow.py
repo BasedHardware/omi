@@ -186,10 +186,7 @@ class WorkflowTests(unittest.TestCase):
         policies = [re.findall(r"fromJSON\('\[([0-9,]+)\]'\)", job) for job in
                     (dispatcher["route"], worker["admit"], ui["priority"])]
         self.assertEqual(policies, [["20745917,43514161,9387252"]] * 3)
-        # A reusable call reserves the ceiling for validation; only its
-        # merge-group coordinators request a write token.
-        self.assertEqual(re.findall(r"(?m)^      ([a-z-]+): write$", dispatcher["standard"]), ["actions"])
-        self.assertNotIn(": write", (WORKFLOWS / "mobile-app-checks.yml").read_text().split("\njobs:\n", 1)[0])
+        self.assertNotIn(": write", dispatcher["standard"])
         self.assertIn("issues: read", dispatcher["standard"])
         self.assertNotIn("issues: write", (WORKFLOWS / "mobile-app-checks.yml").read_text())
         for name in ("changes", "mobile-release-eligibility"):

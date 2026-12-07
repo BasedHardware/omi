@@ -1421,104 +1421,6 @@ jobs:
   # Selected Dart coverage must succeed, including on cheap-tier forks. Other
   # conditional jobs may be skipped for inapplicable or deferred heavy coverage.
   # The shared detector must succeed on non-queue paths; queue variants validate local scope.
-  cancel-failed-generated-files-merge-group:
-    name: "Cancel merge-group run (Generated Files failure)"
-    runs-on: ubuntu-latest
-    needs: generated-files-merge-group
-    if: ${{ github.event_name == 'merge_group' && failure() }}
-    timeout-minutes: 1
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel this merge-group run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-
-  cancel-failed-analyze-and-test-merge-group:
-    name: "Cancel merge-group run (Dart Analyze & Tests failure)"
-    runs-on: ubuntu-latest
-    needs: analyze-and-test-merge-group
-    if: ${{ github.event_name == 'merge_group' && failure() }}
-    timeout-minutes: 1
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel this merge-group run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-
-  cancel-failed-journeys-hermetic-merge-group:
-    name: "Cancel merge-group run (Seeded Journeys failure)"
-    runs-on: ubuntu-latest
-    needs: journeys-hermetic-merge-group
-    if: ${{ github.event_name == 'merge_group' && failure() }}
-    timeout-minutes: 1
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel this merge-group run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-
-  cancel-failed-android-compile-smoke-merge-group:
-    name: "Cancel merge-group run (Android Compile Smoke failure)"
-    runs-on: ubuntu-latest
-    needs: android-compile-smoke-merge-group
-    if: ${{ github.event_name == 'merge_group' && failure() }}
-    timeout-minutes: 1
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel this merge-group run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-
-  cancel-failed-android-unit-tests-merge-group:
-    name: "Cancel merge-group run (Android JVM Unit Tests failure)"
-    runs-on: ubuntu-latest
-    needs: android-unit-tests-merge-group
-    if: ${{ github.event_name == 'merge_group' && failure() }}
-    timeout-minutes: 1
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel this merge-group run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-
-  cancel-failed-android-emulator-checks-merge-group:
-    name: "Cancel merge-group run (Android Emulator Acceptance failure)"
-    runs-on: ubuntu-latest
-    needs: android-emulator-checks-merge-group
-    if: ${{ github.event_name == 'merge_group' && failure() }}
-    timeout-minutes: 1
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel this merge-group run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-
-  cancel-failed-ios-compile-check-merge-group:
-    name: "Cancel merge-group run (iOS Compile Check failure)"
-    runs-on: ubuntu-latest
-    needs: ios-compile-check-merge-group
-    if: ${{ github.event_name == 'merge_group' && failure() }}
-    timeout-minutes: 1
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel this merge-group run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-
   mobile-release-eligibility:
     name: Mobile Release Eligibility
     outputs:
@@ -1550,7 +1452,6 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Aggregate conditional mobile checks
-        if: ${{ github.event_name == 'merge_group' || !cancelled() }}
         id: aggregate
         env:
           EVENT_NAME: ${{ github.event_name }}

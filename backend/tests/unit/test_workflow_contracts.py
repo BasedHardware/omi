@@ -1151,30 +1151,6 @@ def _mobile_eligibility_env(**overrides: str) -> dict[str, str]:
     "workflow, gate_id, gate_name, work_ids, scope_env, result_prefixes",
     [
         (
-            "mobile-app-checks.yml",
-            "mobile-release-eligibility",
-            "Mobile Release Eligibility",
-            [
-                "generated-files-merge-group",
-                "analyze-and-test-merge-group",
-                "journeys-hermetic-merge-group",
-                "android-compile-smoke-merge-group",
-                "android-unit-tests-merge-group",
-                "android-emulator-checks-merge-group",
-                "ios-compile-check-merge-group",
-            ],
-            {"CHANGES_RESULT": "skipped"},
-            [
-                "MG_GENERATED_FILES",
-                "MG_ANALYZE_AND_TEST",
-                "MG_JOURNEYS_HERMETIC",
-                "MG_ANDROID_COMPILE_SMOKE",
-                "MG_ANDROID_UNIT_TESTS",
-                "MG_ANDROID_EMULATOR_CHECKS",
-                "MG_IOS_COMPILE_CHECK",
-            ],
-        ),
-        (
             "backend-hermetic-e2e.yml",
             "merge-gate",
             "Backend Hermetic Merge Gate",
