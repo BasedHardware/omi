@@ -1829,18 +1829,10 @@ async def test_v2_pusher_result_includes_rejected_generation(monkeypatch):
     }
 
 
-@pytest.mark.anyio
-@pytest.mark.parametrize(('final_attempt', 'expect_completion'), [(False, False), (True, True)])
-async def test_a_webhook_stuck_on_5xx_only_strands_the_conversation_while_retries_remain(
-    monkeypatch, final_attempt, expect_completion
-):
-    """Runs the real finalizer over the real fanout with an app endpoint answering 530.
+def _stub_real_finalizer_over_failing_webhook(monkeypatch, status_code):
+    """Real finalizer and real fanout; one installed app's webhook answers ``status_code``.
 
-    A third-party endpoint that has been down for days (webhook health only
-    auto-disables after 72h) failed every attempt of the durable job, so the
-    conversation dead-lettered and its capture journey ended in `failure`. The
-    terminal attempt dead-letters whatever the delivery does, so it drops the
-    delivery and completes the conversation instead.
+    Returns the webhook client and the fanout-completion mock.
     """
 
     async def inline_run_blocking(_executor, func, *args, **kwargs):
@@ -1866,7 +1858,7 @@ async def test_a_webhook_stuck_on_5xx_only_strands_the_conversation_while_retrie
         external_integration=SimpleNamespace(webhook_url='https://app.test/hook'),
         triggers_on_conversation_creation=lambda: True,
     )
-    response = MagicMock(status_code=530, text='origin unreachable')
+    response = MagicMock(status_code=status_code, text='origin unreachable')
     client = AsyncMock()
     client.post = AsyncMock(return_value=response)
 
@@ -1900,6 +1892,25 @@ async def test_a_webhook_stuck_on_5xx_only_strands_the_conversation_while_retrie
     monkeypatch.setattr(app_integrations, 'record_app_webhook_failure', MagicMock(return_value=0))
     monkeypatch.setattr(app_integrations, '_handle_webhook_health_action', MagicMock())
 
+    return client, completed
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(('final_attempt', 'expect_completion'), [(False, False), (True, True)])
+async def test_a_webhook_stuck_on_5xx_only_strands_the_conversation_while_retries_remain(
+    monkeypatch, final_attempt, expect_completion
+):
+    """Runs the real finalizer over the real fanout with an app endpoint answering 530.
+
+    A third-party endpoint that has been down for days (webhook health only
+    auto-disables after 72h) failed every attempt of the durable job, so the
+    conversation dead-lettered and its capture journey ended in `failure`. The
+    terminal attempt dead-letters whatever the delivery does, so it drops the
+    delivery and completes the conversation instead.
+    """
+
+    client, completed = _stub_real_finalizer_over_failing_webhook(monkeypatch, 530)
+
     async def finalize():
         return await persisted_finalizer.finalize_persisted_conversation(
             'uid-1',
@@ -1918,6 +1929,104 @@ async def test_a_webhook_stuck_on_5xx_only_strands_the_conversation_while_retrie
             await finalize()
         completed.assert_not_called()
     assert client.post.await_count == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('generation_handoff', [False, True])
+async def test_a_webhook_answering_503_for_the_whole_budget_drops_on_the_delivery_that_would_dead_letter(
+    monkeypatch, caplog, generation_handoff
+):
+    """SCA-6940: drive the Cloud Tasks handler, real finalizer and real fanout through the full budget.
+
+    An installed app answering 503 for hours raised ExternalIntegrationFanoutError,
+    which classified as a deterministic processing failure and dead-lettered at
+    the 4-attempt burst while the drop guard waited for the 5th: 20 conversations
+    ended before meeting receipt, keyframes and episode work. A retryable app
+    delivery now keeps the full budget, and the delivery that would dead-letter
+    drops it and completes the job. With ``generation_handoff`` reconciliation
+    reissued each task, so the Cloud Tasks retry header is always 0 and only the
+    durable attempt count carries the budget.
+    """
+    max_attempts = 5
+    client, fanout_completed = _stub_real_finalizer_over_failing_webhook(monkeypatch, 503)
+    state = {'attempt_count': 0}
+
+    def mark_retryable(job_id, generation, lease_epoch, reason, **kwargs):
+        assert reason == 'transient_processing_failed'
+        state['attempt_count'] += 1
+        return True
+
+    monkeypatch.setattr(finalization_router, 'run_blocking', _inline_run_blocking)
+    monkeypatch.setattr(finalization_router, 'try_acquire_job_run_lock', lambda key: 'lock-token')
+    monkeypatch.setattr(finalization_router, 'release_job_run_lock', lambda key, token: None)
+    monkeypatch.setattr(finalization_router, '_durable_attempt_cap_enabled', lambda: True)
+    monkeypatch.setattr(
+        jobs_db,
+        'claim_finalization_job',
+        lambda *args, **kwargs: {'status': 'claimed', 'lease_epoch': 3, 'attempt_count': state['attempt_count']},
+    )
+    monkeypatch.setattr(
+        jobs_db,
+        'get_finalization_job',
+        lambda job_id: {'uid': 'uid-1', 'conversation_id': 'conversation-1', 'created_at': 'accepted-at'},
+    )
+    monkeypatch.setattr(jobs_db, 'mark_finalization_retryable', mark_retryable)
+    job_completed = MagicMock(return_value=True)
+    monkeypatch.setattr(jobs_db, 'mark_finalization_completed', job_completed)
+    dead_letter = MagicMock(return_value='dead_letter')
+    monkeypatch.setattr(finalization_router, 'final_attempt_failed', dead_letter)
+    monkeypatch.setattr(finalization_router, 'record_capture_finalization_terminal', MagicMock())
+    monkeypatch.setattr(finalization_router, 'record_conversation_finalization_client_terminal', MagicMock())
+    monkeypatch.setattr(
+        finalization_router, 'get_listen_finalization_tasks_max_attempts_for_worker', lambda: max_attempts
+    )
+
+    statuses = []
+    with caplog.at_level(logging.INFO, logger=app_integrations.logger.name):
+        for delivery in range(max_attempts):
+            response = await finalization_router.run_listen_finalization_job(
+                _Request({'job_id': 'job-1', 'dispatch_generation': 2 + (delivery if generation_handoff else 0)}),
+                task_retry_count=0 if generation_handoff else delivery,
+            )
+            statuses.append((response.status_code, json.loads(response.body)['status']))
+
+    assert statuses == [(500, 'retry')] * (max_attempts - 1) + [(200, 'done')]
+    dead_letter.assert_not_called()
+    job_completed.assert_called_once()
+    fanout_completed.assert_called_once()
+    assert client.post.await_count == max_attempts
+    drops = [r for r in caplog.records if 'durable webhook delivery dropped on final attempt' in r.getMessage()]
+    assert len(drops) == 1
+
+
+def test_retryable_app_delivery_failure_keeps_the_full_attempt_budget():
+    from config.conversation_processing_retry import TRANSIENT_PROCESSING_FAILURE
+    from utils.conversations.processing_retry import processing_failure_code
+
+    try:
+        try:
+            raise app_integrations.ExternalIntegrationFanoutError('1 durable integration deliveries failed')
+        except app_integrations.ExternalIntegrationFanoutError as cause:
+            raise ConversationFinalizationError('processing_failed') from cause
+    except ConversationFinalizationError as error:
+        assert processing_failure_code(error) == TRANSIENT_PROCESSING_FAILURE
+
+
+@pytest.mark.parametrize('max_attempts', [3, 4, 5, 8])
+def test_drop_guard_and_dead_letter_agree_on_every_attempt_on_both_workers(monkeypatch, max_attempts):
+    """The fanout's `final_attempt` must be true exactly where a fanout failure dead-letters."""
+    from config.conversation_processing_retry import TRANSIENT_PROCESSING_FAILURE, finalization_attempt_is_terminal
+
+    monkeypatch.setattr(
+        finalization_router, 'get_listen_finalization_tasks_max_attempts_for_worker', lambda: max_attempts
+    )
+    monkeypatch.setattr(pusher_finalization, 'get_listen_finalization_tasks_max_attempts', lambda: max_attempts)
+    for failed in range(max_attempts):
+        dead_letters = finalization_attempt_is_terminal(failed + 1, max_attempts, TRANSIENT_PROCESSING_FAILURE)
+        for task_retry_count in {0, failed}:
+            assert finalization_router._integration_delivery_is_final(task_retry_count, failed) is dead_letters
+        assert pusher_finalization._attempt_is_terminal(failed, TRANSIENT_PROCESSING_FAILURE) is dead_letters
+        assert dead_letters is (failed + 1 >= max_attempts)
 
 
 @pytest.mark.anyio

@@ -16,8 +16,8 @@ from utils.llm.finalization_notes_operation import finalization_notes_operation
 from utils.llm.gateway_error_contract import byok_failure_class_of
 from utils.metrics import LISTEN_FINALIZATION_RETRIES_TOTAL
 from config.conversation_processing_retry import (
-    DETERMINISTIC_PROCESSING_FAILURE,
-    PROCESSING_BURST_ATTEMPTS,
+    TRANSIENT_PROCESSING_FAILURE,
+    finalization_attempt_is_terminal,
 )
 from utils.conversations.processing_retry import processing_failure_code
 from utils.conversations import lifecycle as lifecycle_service
@@ -49,13 +49,22 @@ def _processing_attempt_number(failed_processing_attempts: int) -> int:
     return max(int(failed_processing_attempts), 0) + 1
 
 
-def _finalization_attempt_decision(attempt_count: int, *, reason: str):
-    return decide_attempt(
-        attempt_count=_processing_attempt_number(attempt_count),
-        outcome=ProcessOutcome.retry(reason, reason=reason),
-        policy=QueuePolicy(max_attempts=get_listen_finalization_tasks_max_attempts()),
+def _attempt_is_terminal(attempt_count: int, failure_code: str) -> bool:
+    """One terminality rule for the dead-letter decision and the fanout's drop guard.
+
+    The queue substrate owns the attempt budget; the shared processing rule adds
+    the deterministic burst, so both must agree or a guard keyed on one misses
+    the dead-letter decided by the other.
+    """
+    this_try = _processing_attempt_number(attempt_count)
+    max_attempts = get_listen_finalization_tasks_max_attempts()
+    budget_spent = decide_attempt(
+        attempt_count=this_try,
+        outcome=ProcessOutcome.retry(failure_code, reason=failure_code),
+        policy=QueuePolicy(max_attempts=max_attempts),
         now=datetime.now(timezone.utc),
-    )
+    ).terminal
+    return budget_spent or finalization_attempt_is_terminal(this_try, max_attempts, failure_code)
 
 
 async def process_conversation_task(
@@ -131,9 +140,7 @@ async def process_conversation_task(
         if job_id is None or generation is None or lease_epoch is None:
             return 'conflict'
         this_try = _processing_attempt_number(attempt_count)
-        terminal = _finalization_attempt_decision(attempt_count, reason=failure_code).terminal or (
-            failure_code == DETERMINISTIC_PROCESSING_FAILURE and this_try >= PROCESSING_BURST_ATTEMPTS
-        )
+        terminal = _attempt_is_terminal(attempt_count, failure_code)
         try:
             if terminal:
                 return await run_blocking(
@@ -238,7 +245,9 @@ async def process_conversation_task(
                 finalization_job_id=job_id,
                 dispatch_generation=generation,
                 lease_epoch=lease_epoch,
-                final_attempt=_finalization_attempt_decision(attempt_count, reason='finalization_preflight').terminal,
+                # A retryable app-delivery failure classifies transient: drop it
+                # on exactly the attempt where it would otherwise dead-letter.
+                final_attempt=_attempt_is_terminal(attempt_count, TRANSIENT_PROCESSING_FAILURE),
             )
 
         if disposition == ConversationFinalizationDisposition.deferred:

@@ -399,6 +399,61 @@ class TestDurableExternalIntegrationFanout:
         attempt.succeed.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_finalization_transport_error_remains_retryable(self):
+        app = _make_app('app-1', 'https://app.test/hook')
+        app.triggers_on_conversation_creation.return_value = True
+        conversation = types.SimpleNamespace(
+            id='conversation-1', discarded=False, is_locked=False, source=None, client_platform='ios'
+        )
+        client = AsyncMock()
+        client.post = AsyncMock(side_effect=app_integrations.httpx.ConnectError('connection refused'))
+        attempt = MagicMock()
+
+        with patch.object(app_integrations, 'get_available_apps', return_value=[app]), patch.object(
+            app_integrations, 'get_webhook_client', return_value=client
+        ), patch.object(app_integrations, 'conversation_to_dict', return_value={}), patch.object(
+            app_integrations, 'ClientJourneyAttempt', return_value=attempt
+        ), pytest.raises(
+            app_integrations.ExternalIntegrationFanoutError
+        ):
+            await app_integrations.trigger_external_integrations(
+                'uid-1', conversation, idempotency_key='fanout-1', require_delivery=True
+            )
+
+        attempt.fail.assert_called_once_with('provider_error')
+        client.post.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_invalid_plugin_transport_config_is_not_retryable_delivery_failure(self, monkeypatch):
+        from config.conversation_processing_retry import RetryableDependencyFailure
+
+        monkeypatch.setenv('OMI_PLUGIN_TRANSPORT_JSON', '{')
+        app = _make_app('app-1', 'https://app.test/hook')
+        app.triggers_on_conversation_creation.return_value = True
+        conversation = types.SimpleNamespace(id='conversation-1', discarded=False, is_locked=False, source=None)
+        client = AsyncMock()
+        circuit_breaker = MagicMock()
+        circuit_breaker.allow_request.return_value = True
+
+        with patch.object(app_integrations, 'get_available_apps', return_value=[app]), patch.object(
+            app_integrations, 'get_webhook_client', return_value=client
+        ), patch.object(app_integrations, 'conversation_to_dict', return_value={}), patch.object(
+            app_integrations, 'get_webhook_circuit_breaker', return_value=circuit_breaker
+        ), patch.object(
+            app_integrations, 'record_app_webhook_failure'
+        ) as record_failure, pytest.raises(
+            RuntimeError, match='JSONDecodeError'
+        ) as raised:
+            await app_integrations.trigger_external_integrations(
+                'uid-1', conversation, idempotency_key='fanout-1', require_delivery=True
+            )
+
+        assert not isinstance(raised.value, RetryableDependencyFailure)
+        client.post.assert_not_awaited()
+        circuit_breaker.record_failure.assert_not_called()
+        record_failure.assert_not_called()
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize('status_code', [400, 401, 404])
     async def test_permanent_delivery_rejection_does_not_fail_finalization(self, status_code):
         """A user's broken app (expired token, deleted target) must not strand the conversation."""

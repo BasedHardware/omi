@@ -11,7 +11,7 @@ from utils.llm.finalization_notes_operation import finalization_notes_operation
 from utils.enrichment.retry_reason import expected_retry_reason
 from fastapi.responses import JSONResponse
 
-from config.conversation_processing_retry import DETERMINISTIC_PROCESSING_FAILURE, PROCESSING_BURST_ATTEMPTS
+from config.conversation_processing_retry import TRANSIENT_PROCESSING_FAILURE, finalization_attempt_is_terminal
 from config.listen_finalization import durable_attempt_cap_enabled as _durable_attempt_cap_enabled
 
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
@@ -66,6 +66,26 @@ def _parse_task_payload(payload: Any) -> tuple[str, int] | None:
     return job_id, generation
 
 
+def _this_attempt(task_retry_count: int, failed_attempts: int) -> int:
+    # Cloud Tasks resets its retry header when reconciliation issues a new
+    # dispatch generation. The job's failed-processing count survives that
+    # handoff and is the authoritative budget (as on the pusher path).
+    return max(task_retry_count, failed_attempts) + 1
+
+
+def _integration_delivery_is_final(task_retry_count: int, failed_attempts: int) -> bool:
+    """Whether a failed app delivery on this attempt would dead-letter the job.
+
+    A retryable delivery failure classifies as transient, so the same rule
+    `_retry_or_dead_letter` applies tells the fanout to drop it instead.
+    """
+    return finalization_attempt_is_terminal(
+        _this_attempt(task_retry_count, failed_attempts),
+        get_listen_finalization_tasks_max_attempts_for_worker(),
+        TRANSIENT_PROCESSING_FAILURE,
+    )
+
+
 async def _retry_or_dead_letter(
     job_id: str,
     dispatch_generation: int,
@@ -82,13 +102,8 @@ async def _retry_or_dead_letter(
     (this delivery stays retryable).
     """
     max_attempts = get_listen_finalization_tasks_max_attempts_for_worker()
-    # Cloud Tasks resets its retry header when reconciliation issues a new
-    # dispatch generation. The job's failed-processing count survives that
-    # handoff and is the authoritative budget (as on the pusher path).
-    this_attempt = max(task_retry_count, failed_attempts) + 1
-    if this_attempt >= max_attempts or (
-        reason == DETERMINISTIC_PROCESSING_FAILURE and this_attempt >= PROCESSING_BURST_ATTEMPTS
-    ):
+    this_attempt = _this_attempt(task_retry_count, failed_attempts)
+    if finalization_attempt_is_terminal(this_attempt, max_attempts, reason):
         return await run_blocking(
             db_executor,
             final_attempt_failed,
@@ -296,8 +311,7 @@ async def run_listen_finalization_job(
                     lease_epoch=claimed_lease_epoch,
                     trigger=trigger,
                     background_flex_eligible=trigger is ProcessingTrigger.CAPTURE_END,
-                    final_attempt=max(task_retry_count, failed_attempts)
-                    >= get_listen_finalization_tasks_max_attempts_for_worker() - 1,
+                    final_attempt=_integration_delivery_is_final(task_retry_count, failed_attempts),
                 )
         except ConversationFinalizationError as error:
             if recovery_minimum_terminal_enabled() and isinstance(error.__cause__, RecoveryStructureUnavailableError):
