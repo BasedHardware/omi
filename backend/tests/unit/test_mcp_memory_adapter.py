@@ -3,7 +3,10 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 import utils.memory.memory_service as service_mod
+from models.memories import compute_veracity
 from utils.mcp_server.handlers import memories
 from utils.memory.default_read_rollout import MemoryReadDecision
 from utils.mcp_memories import (
@@ -220,3 +223,25 @@ def test_hosted_compatibility_list_reports_partial_read_budget(monkeypatch):
     assert result['scan_truncated'] is True
     assert result['returned_count'] == result['scanned_count'] == 1
     assert result['memories'][0]['id'] == 'partial'
+
+
+@pytest.mark.parametrize('capture', [0.65, 0.8, None])
+def test_mcp_read_confidence_projects_present_evidence_without_priors(capture):
+    evidence = [] if capture is None else [{'capture_confidence': capture, 'independence_group': 'one'}]
+    memory = {'capture_confidence': None, 'veracity': None, 'evidence': evidence}
+    payload = memories._memory_list_payload(memory)
+    assert payload['capture_confidence'] == capture
+    assert payload['veracity'] == (compute_veracity(evidence) if evidence else None)
+    assert memory['capture_confidence'] is None
+
+
+def test_mcp_confidence_keeps_populated_values_and_uses_first_numeric_evidence():
+    evidence = [{'capture_confidence': None}, {'capture_confidence': 0.65}, {'capture_confidence': 0.8}]
+    assert memories._project_confidence({'evidence': evidence, 'veracity': 0.9}) == {
+        'capture_confidence': 0.65,
+        'veracity': 0.9,
+    }
+    assert memories._project_confidence({'evidence': evidence, 'capture_confidence': 0.2, 'veracity': 0.9}) == {
+        'capture_confidence': 0.2,
+        'veracity': 0.9,
+    }

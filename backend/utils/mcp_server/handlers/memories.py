@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple, cast
 from fastapi import HTTPException
 
 from database._client import db
-from models.memories import MemoryDB, Memory, MemoryCategory
+from models.memories import MemoryDB, Memory, MemoryCategory, SubjectAttribution, compute_veracity
 from testing.parity_pack_v0.live_capture import capture_memory_write
 from utils.llm.memories import identify_category_for_memory
 from utils.memory.memory_api_contract import MemoryApiExposure, memory_api_payload, memory_provenance_timestamps
@@ -48,6 +48,32 @@ from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBu
 from utils.other.endpoints import check_rate_limit_context, check_rate_limit_inline
 
 logger = logging.getLogger(__name__)
+
+
+def _project_confidence(memory: Dict[str, Any]) -> Dict[str, Any]:
+    """Use evidence as displayed by the read adapter without changing stored values."""
+    capture = memory.get('capture_confidence')
+    veracity = memory.get('veracity')
+    evidence = [row for row in memory.get('evidence') or [] if isinstance(row, dict)]
+    evidence_capture = next(
+        (row['capture_confidence'] for row in evidence if type(row.get('capture_confidence')) in (int, float)),
+        None,
+    )
+    if evidence_capture is not None:
+        if capture is None:
+            capture = evidence_capture
+        if veracity is None:
+            veracity = compute_veracity(evidence, memory.get('subject_attribution') or SubjectAttribution.unknown)
+    return {'capture_confidence': capture, 'veracity': veracity}
+
+
+def _memory_list_payload(memory: Dict[str, Any]) -> Dict[str, Any]:
+    projected = {key: value for key, value in _project_confidence(memory).items() if value is not None}
+    return {**memory, **memory_provenance_timestamps(memory), **projected}
+
+
+def _memory_search_fields(memory: Dict[str, Any]) -> Dict[str, Any]:
+    return {**memory_provenance_timestamps(memory), **_project_confidence(memory)}
 
 
 def _log_grant_denial(tool: str, grant: Any) -> None:
@@ -438,7 +464,7 @@ def memories_page_core(
             position={"uml": resume_uml},
             filters=filters,
         )
-    result["memories"] = [{**memory, **memory_provenance_timestamps(memory)} for memory in result["memories"]]
+    result["memories"] = [_memory_list_payload(memory) for memory in result["memories"]]
     result["effective_limit"] = limit
     return result
 
@@ -745,7 +771,7 @@ def search_memories(
 
 def search_memories_core(uid: str, query: str, *, limit: int) -> Dict[str, Any]:
     """Shared authorized-by-caller search; eligibility remains in MemoryService."""
-    rows = MemoryService(db_client=db).search_mcp(uid, query, limit=limit)
+    rows = MemoryService(db_client=db).search_mcp(uid, query, limit=limit, project_fields=_memory_search_fields)
     result = {"memories": rows, "effective_limit": min(limit, 20), "search_coverage": "eligible_indexed_memories"}
     if not rows:
         result["message"] = "No eligible indexed matches. This does not establish absence; use the memory list."
