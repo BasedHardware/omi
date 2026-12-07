@@ -529,7 +529,7 @@ def test_publication_order_keeps_failed_spend_visible_to_gap_fill(modules, monke
     monkeypatch.setattr(loader.load_mercury, 'load', lambda *a, **kw: {})
     for name in ('load_stripe_fees', 'load_vendor_balance', 'load_modulate_modelled'):
         monkeypatch.setattr(loader, name, lambda *a, **kw: {})
-    monkeypatch.setattr(loader, 'load_spend_daily', lambda *a: order.append('spend') or {})
+    monkeypatch.setattr(loader, 'load_spend_daily', lambda *a, **kw: order.append('spend') or {})
     monkeypatch.setattr(loader, 'load_replace', lambda name, *a, **kw: order.append(name) or 0)
     import sys
 
@@ -540,7 +540,7 @@ def test_publication_order_keeps_failed_spend_visible_to_gap_fill(modules, monke
     assert order[0] == 'spend' and order[-1] == 'unit_cost_daily'
 
 
-def test_spend_only_load_never_writes_unit_cost_or_plan_revenue(modules, monkeypatch, tmp_path):
+def test_spend_only_load_writes_no_unit_cost_drivers_or_mrr_rows(modules, monkeypatch, tmp_path):
     loader = modules.loader
     order = []
     monkeypatch.setattr(loader, 'assert_writer_identity', lambda: 'test-writer')
@@ -551,7 +551,7 @@ def test_spend_only_load_never_writes_unit_cost_or_plan_revenue(modules, monkeyp
     monkeypatch.setattr(loader, 'load_vendor_balance', lambda *a, **kw: pytest.fail('no vendor balance'))
     for name in ('load_stripe_fees', 'load_modulate_modelled'):
         monkeypatch.setattr(loader, name, lambda *a, n=name, **kw: order.append(n) or {})
-    monkeypatch.setattr(loader, 'load_spend_daily', lambda *a: order.append('spend') or {})
+    monkeypatch.setattr(loader, 'load_spend_daily', lambda *a, **kw: order.append('spend') or {})
     monkeypatch.setattr(
         loader, 'refresh_settled_plan_allocations', lambda *a, **kw: order.append('plan_allocations') or {}
     )
@@ -563,6 +563,88 @@ def test_spend_only_load_never_writes_unit_cost_or_plan_revenue(modules, monkeyp
     monkeypatch.setattr(sys, 'argv', argv)
     loader.main()
     assert order == ['mercury', 'load_stripe_fees', 'load_modulate_modelled', 'spend', 'plan_allocations']
+
+
+def _replacing_spend(order, dates):
+    def load(*a, replaced=None, **kw):
+        order.append('spend')
+        replaced.update(dates)
+        return {}
+
+    return load
+
+
+def test_daily_run_repins_plan_allocations_for_restated_spend_dates(modules, monkeypatch, tmp_path):
+    loader = modules.loader
+    order, refreshed = [], []
+    monkeypatch.setattr(loader, 'assert_writer_identity', lambda: 'test-writer')
+    monkeypatch.setattr(loader, 'ensure_dataset', lambda: None)
+    monkeypatch.setattr(loader, 'ensure_table', lambda _: None)
+    names = ('unit_cost_daily', 'unit_cost_reconciliation', 'plan_revenue_daily', 'unit_cost_user_day')
+    monkeypatch.setattr(loader, 'build_rows', lambda *a: ({name: [] for name in names}, [DAY]))
+    monkeypatch.setattr(loader.load_mercury, 'load', lambda *a, **kw: {})
+    for name in ('load_stripe_fees', 'load_vendor_balance', 'load_modulate_modelled'):
+        monkeypatch.setattr(loader, name, lambda *a, **kw: {})
+    monkeypatch.setattr(loader, 'load_spend_daily', _replacing_spend(order, ['2026-10-20', DAY]))
+    monkeypatch.setattr(loader, 'preserve_existing_plan_trials', lambda rows, *a: rows)
+    monkeypatch.setattr(
+        loader,
+        'refresh_settled_plan_allocations',
+        lambda dates, *a: order.append('plan_allocations') or refreshed.append(dates) or {},
+    )
+    monkeypatch.setattr(loader, 'load_replace', lambda name, *a, **kw: order.append(name) or 0)
+    import sys
+
+    monkeypatch.setattr(
+        sys, 'argv', ['load_bigquery.py', '--raw', str(tmp_path), '--derived', str(tmp_path), '--run-id', 'r']
+    )
+    loader.main()
+    # The run allocates its own date; the restated Mercury-window date is re-pinned after it.
+    assert refreshed == [['2026-10-20']]
+    assert order[-2:] == ['unit_cost_daily', 'plan_allocations']
+
+
+def test_spend_only_repins_every_replaced_spend_date(modules, monkeypatch, tmp_path):
+    loader = modules.loader
+    order, refreshed = [], []
+    monkeypatch.setattr(loader, 'assert_writer_identity', lambda: 'test-writer')
+    monkeypatch.setattr(loader, 'ensure_dataset', lambda: None)
+    monkeypatch.setattr(loader, 'ensure_table', lambda _: None)
+    monkeypatch.setattr(loader.load_mercury, 'load', lambda *a, **kw: {})
+    for name in ('load_stripe_fees', 'load_modulate_modelled', 'update_plan_revenue_trials'):
+        monkeypatch.setattr(loader, name, lambda *a, **kw: {})
+    monkeypatch.setattr(loader, 'load_spend_daily', _replacing_spend(order, ['2026-10-20']))
+    monkeypatch.setattr(loader, 'refresh_settled_plan_allocations', lambda dates, *a: refreshed.append(dates) or {})
+    write(tmp_path / 'spend_daily.json', {'modelled_window': [DAY], 'rows': []})
+    import sys
+
+    argv = ['load_bigquery.py', '--raw', str(tmp_path), '--derived', str(tmp_path), '--run-id', 'r', '--spend-only']
+    monkeypatch.setattr(sys, 'argv', argv)
+    loader.main()
+    assert refreshed == [['2026-10-20', DAY]]
+
+
+def test_load_spend_daily_reports_each_replaced_date(modules, tmp_path):
+    replay(modules, tmp_path)
+    replaced = set()
+    modules.loader.load_spend_daily(
+        FIXTURE, tmp_path, 'run', 't', lambda _: None, lambda *a, **kw: 0, replaced=replaced
+    )
+    artifact = json.loads((tmp_path / 'spend_daily.json').read_text())
+    assert replaced and replaced == {day for dates in artifact['scopes'].values() for day in dates}
+
+
+def test_margin_daily_gaps_dates_holding_pre_option_a_saas_cost_rows(modules):
+    loader = modules.loader
+    ddl = loader.MARGIN_DAILY_VIEW.format(
+        p=loader.PROJECT, ds=loader.DATASET, v=loader.MARGIN_BASIS_VERSION, dpm=loader.MARGIN_DAYS_PER_MONTH
+    )
+    guard = "COUNTIF(STARTS_WITH(line, 'saas_') AND (in_all_in OR in_margin_basis)) = 0"
+    # current_basis and every summed total carry the guard, so usable, the settled plan
+    # allocations (m.current_basis) and the TV wall (currentBasis) all gap such a date.
+    assert ddl.count(guard) == 5
+    assert ("%s) AS current_basis" % guard) in ddl
+    assert "{cur}" not in ddl
 
 
 def test_margin_daily_view_is_replaced_after_every_spend_load(modules, monkeypatch, tmp_path):
@@ -830,7 +912,11 @@ def test_margin_daily_never_sums_a_mixed_basis_day_and_needs_the_stripe_split(mo
     monkeypatch.setattr(modules.loader, 'bq', lambda args, stdin=None: queries.append(stdin) or '')
     modules.loader.ensure_table('margin_daily')
     sql = queries[0]
-    assert "IF(LOGICAL_AND(basis_version = '2026-11-28.1'), SUM(IF(in_margin_basis, usd, 0)), NULL)" in sql
+    current = (
+        "(LOGICAL_AND(basis_version = '2026-11-28.1')"
+        " AND COUNTIF(STARTS_WITH(line, 'saas_') AND (in_all_in OR in_margin_basis)) = 0)"
+    )
+    assert "IF(%s, SUM(IF(in_margin_basis, usd, 0)), NULL)" % current in sql
     assert "COUNTIF(source = 'mercury') > 0" in sql
     assert "COUNTIF(line = 'stripe_fees_subscription') > 0 AS complete" in sql
     assert "saas_product_runtime" not in sql

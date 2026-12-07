@@ -21,6 +21,7 @@ Tables (all partitioned by `date`, no partition expiry):
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict
 import csv
 import datetime as dt
 from decimal import Decimal, InvalidOperation
@@ -241,6 +242,14 @@ SPEND_SOURCES = {
 # in_all_in, memo = neither. Revenue = reported cash MRR / 30.44 (ruling h).
 MARGIN_BASIS_VERSION = "2026-11-28.1"
 MARGIN_DAYS_PER_MONTH = 30.44
+# Option A (David 2026-12-06) makes every saas_* line memo without changing the basis
+# version string, so a saas_* row flagged all-in or variable can only be a pre-Option-A
+# row on a date no run has restated. Such a date is not current: every reader (usable,
+# the settled plan allocations, the TV wall) gaps it until a spend load restates it.
+MARGIN_CURRENT_BASIS = (
+    "(LOGICAL_AND(basis_version = '{v}')"
+    " AND COUNTIF(STARTS_WITH(line, 'saas_') AND (in_all_in OR in_margin_basis)) = 0)"
+)
 MARGIN_DAILY_VIEW = """
 CREATE OR REPLACE VIEW `{p}.{ds}.margin_daily`
 OPTIONS (description = "Settled daily margin from spend_daily (basis {v}, Option A 2026-12-06): variable = in_margin_basis, fixed_cloud = in_all_in non-variable non-SaaS, all-in = in_all_in, memo = basis_class memo (cross-checks excluded); revenue = plan_revenue_daily MRR / {dpm}; trial-adjusted adds plan_revenue_daily.trial_credit_usd_day (from 2026-11-08). Written by backend/scripts/finops/load_bigquery.py (SCA-5490).")
@@ -252,20 +261,21 @@ WITH spend AS (
 ), cost AS (
   SELECT date,
          STRING_AGG(DISTINCT basis_version, ', ' ORDER BY basis_version) AS basis_version,
-         LOGICAL_AND(basis_version = '{v}') AS current_basis,
+         {cur} AS current_basis,
          COUNTIF(source = 'billing_export') > 0 AND COUNTIF(line = 'llm_openai') > 0
            AND COUNTIF(source = 'mercury') > 0
            AND COUNTIF(line = 'stripe_fees_subscription') > 0 AS complete,
-         -- A day mixing basis versions is never summed: old and new rows mean different things.
+         -- A day mixing basis versions, or holding a pre-Option-A saas_* cost row, is never
+         -- summed: old and new rows mean different things.
          -- Keep all_in_usd equal to SUM(IF(in_all_in, usd, 0)) so spend_daily, margin_daily,
          -- settled_plan_costs, and the TV wall stack-vs-totals gate always agree on every date;
          -- fixed_cloud_usd isolates Prod Fixed Cloud (excluding any legacy saas_* fixed rows).
-         IF(LOGICAL_AND(basis_version = '{v}'), SUM(IF(in_margin_basis, usd, 0)), NULL) AS variable_usd,
-         IF(LOGICAL_AND(basis_version = '{v}'), SUM(IF(in_all_in, usd, 0)), NULL) AS all_in_usd,
-         IF(LOGICAL_AND(basis_version = '{v}'),
+         IF({cur}, SUM(IF(in_margin_basis, usd, 0)), NULL) AS variable_usd,
+         IF({cur}, SUM(IF(in_all_in, usd, 0)), NULL) AS all_in_usd,
+         IF({cur},
             SUM(IF(in_all_in AND NOT in_margin_basis AND NOT STARTS_WITH(line, 'saas_'), usd, 0)),
             NULL) AS fixed_cloud_usd,
-         IF(LOGICAL_AND(basis_version = '{v}'), SUM(IF(basis_class = 'memo', usd, 0)), NULL) AS memo_usd,
+         IF({cur}, SUM(IF(basis_class = 'memo', usd, 0)), NULL) AS memo_usd,
          MAX(computed_at) AS computed_at
   FROM spend GROUP BY date
 ), revenue AS (
@@ -309,7 +319,7 @@ SELECT date, basis_version, current_basis, complete, variable_usd, all_in_usd, m
        IF(trial_usable, 100 * (1 - SAFE_DIVIDE(variable_usd, revenue_day_usd + trial_credit_usd_day)), NULL) AS trial_adjusted_variable_margin_pct,
        IF(trial_usable_7d = 7, 100 * (1 - SAFE_DIVIDE(variable_sum_7d, revenue_sum_7d + trial_credit_sum_7d)), NULL) AS trial_adjusted_variable_margin_pct_7d
 FROM windowed
-"""
+""".replace("{cur}", MARGIN_CURRENT_BASIS)
 
 
 RECOGNIZED_NOTE = "billing period"
@@ -346,8 +356,16 @@ def check_recognition_boundary(rows: list[dict], query=None) -> None:
 
 
 def load_spend_daily(
-    raw: pathlib.Path, derived: pathlib.Path, run_id: str, computed_at: str, ensure_table, load_replace, query=None
+    raw: pathlib.Path,
+    derived: pathlib.Path,
+    run_id: str,
+    computed_at: str,
+    ensure_table,
+    load_replace,
+    query=None,
+    replaced: set | None = None,
 ) -> dict:
+    """Replace each producer's spend dates; add every replaced date to `replaced` when given."""
     from assemble_spend_daily import assemble, read
 
     path = derived / "spend_daily.json"
@@ -408,6 +426,8 @@ DELETE FROM `{p}.{ds}.spend_daily` WHERE status = 'provisional' AND date < DATE(
             after_insert=housekeeping,
             related=companion if source == "billing_export" else None,
         )
+        if replaced is not None:
+            replaced.update(dates)
     ensure_table("plan_revenue_daily")  # the view joins it; creates the schema only, never rows
     ensure_table("margin_daily")  # the view over the rows just loaded
     result = {"spend_daily": loaded}
@@ -1012,14 +1032,13 @@ def update_plan_revenue_trials(raw: pathlib.Path, ensure_table_fn, bq_fn) -> dic
 
 
 def refresh_settled_plan_allocations(dates: list[str], bq_fn, load_replace_fn) -> dict[str, int]:
-    """Re-pin unit_cost_daily ledger_*_total plan allocations for restated spend-only dates.
+    """Re-pin unit_cost_daily ledger_*_total plan allocations for restated spend dates.
 
-    Spend-only restatements change spend_daily classifications (and thus settlement_revision)
-    without running the full unit-cost job. Recomputing ONLY ledger_variable_total and
+    A spend load restates spend_daily rows (and thus settlement_revision) on dates the run's
+    own unit-cost rows do not cover: the whole Mercury window, or a --spend-only backfill. Recomputing ONLY ledger_variable_total and
     ledger_all_in_total under each date's existing (run_id, computed_at) keeps Margin by plan
     reconciled without modifying base unit-cost driver rows or historical MRR rows.
     """
-    from collections import defaultdict
     from settled_plan_costs import (
         ALL_IN_COMPONENT,
         MAX_BYTES,
@@ -1146,13 +1165,20 @@ def main() -> None:
     ensure_table("plan_revenue_daily")
     if a.spend_only:
         loaded.update(update_plan_revenue_trials(pathlib.Path(a.raw), ensure_table, bq))
+    replaced: set[str] = set()
     loaded.update(
         load_spend_daily(
-            pathlib.Path(a.raw), pathlib.Path(a.derived), a.run_id, computed_at, ensure_table, load_replace
+            pathlib.Path(a.raw),
+            pathlib.Path(a.derived),
+            a.run_id,
+            computed_at,
+            ensure_table,
+            load_replace,
+            replaced=replaced,
         )
     )
     if a.spend_only:
-        loaded.update(refresh_settled_plan_allocations(dates, bq, load_replace))
+        loaded.update(refresh_settled_plan_allocations(sorted(replaced | set(dates)), bq, load_replace))
     # Publish the discoverable unit-cost total last. Gap-fill checks its run_id
     # against spend's billing rows, so a failed spend load cannot hide a hole.
     for name in ("unit_cost_reconciliation", "plan_revenue_daily", "unit_cost_user_day", "unit_cost_daily"):
@@ -1165,6 +1191,10 @@ def main() -> None:
         if name == "unit_cost_daily":
             rows = rows + load_allocations(bq, PROJECT, DATASET, rows, a.run_id, computed_at)
         loaded[name] = load_replace(name, rows, dates)
+    if not a.spend_only:
+        # This run allocated its own dates above; re-pin the other dates whose spend rows it
+        # restated (the Mercury window), or their settlement_revision no longer matches.
+        loaded.update(refresh_settled_plan_allocations(sorted(replaced - set(dates)), bq, load_replace))
     print(
         json.dumps(
             {"run_id": a.run_id, "dates": dates, "rows_loaded": loaded, "dataset": "%s.%s" % (PROJECT, DATASET)},

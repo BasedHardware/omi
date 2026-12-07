@@ -325,6 +325,14 @@ def test_pull_trial_conversion_emits_fallback_telemetry_on_skip(tmp_path, monkey
     assert events == ['permission_unavailable', 'http_error', 'error']
 
 
+def test_trial_fallback_logs_when_the_shared_emitter_is_absent(monkeypatch, capsys):
+    ps = load('pull_stripe')
+    # The FinOps job image ships only scripts/finops: the shared emitter cannot import there.
+    monkeypatch.setitem(sys.modules, 'utils.observability.fallback', None)
+    ps._record_trial_fallback('permission_unavailable')
+    assert 'stripe_trial_conversion -> skipped reason=permission_unavailable' in capsys.readouterr().err
+
+
 def test_refresh_settled_plan_allocations_repins_ledger_rows_only():
     loader = load('load_bigquery')
     unit_rows = [

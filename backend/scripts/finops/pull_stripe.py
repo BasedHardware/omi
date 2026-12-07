@@ -727,6 +727,9 @@ def _record_trial_fallback(reason: str) -> None:
     try:
         from utils.observability.fallback import record_fallback
     except ImportError:
+        # The FinOps job image ships only scripts/finops, so the shared emitter is absent
+        # there; never drop the degraded outcome silently.
+        sys.stderr.write("WARNING finops fallback stripe_trial_conversion -> skipped reason=%s\n" % reason)
         return
     record_fallback(
         component="other",
