@@ -460,7 +460,10 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   head, ends the head's hold and counts `outcome="pulled_back"`. `v3_set_aside_reason` then reads
   `pulled_back` for that head: it is seeded first again, the owner parks on it as before the change, and
   it is not set aside again while it stays owed. The time check cannot see a placed neighbour, so without
-  this the head would be set aside and pulled back once a day. It leaves the list once it lands.
+  this the head would be set aside and pulled back once a day. Its entry in `v3_size_quarantine_at` is
+  then the pull time, not a hold. It leaves the list on the next park after it lands, or after it became
+  pending again later than the pull (a new obligation). A marked head keeps a place on the list of 64
+  but takes none of the 32 head places.
 - **Hold.** The head joins `v3_size_quarantine` with a 24 hour hold and `v3_set_aside_reason` records why.
   It stays `v3_pending`. After the hold it is seeded again and stays listed, unheld; if it overflows the
   same way it is set aside on that attempt. Heads take at most 32 of the 64 slots. The skips and the

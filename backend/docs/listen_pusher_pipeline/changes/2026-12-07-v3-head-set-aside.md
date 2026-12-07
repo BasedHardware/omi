@@ -44,6 +44,8 @@ for the narrow case that can be proven from the pass itself:
   `pulled_back` in `v3_set_aside_reason`. Such a head is seeded first again, parks the owner as before
   the change, and is not set aside again while it stays owed. Without the mark it would read as alone
   after every hold, be set aside on its first repeat and be pulled back by the next pass, once a day.
+  The mark keeps the pull time. It is dropped on the next park after the recording lands, or after it
+  became pending again later than the pull. A marked head takes none of the 32 head places.
 - **Set aside like a size quarantine.** Same list, same 24 hour hold, same skips in seeding, the pass
   chain and the sweep, same pruning of ids that stopped being pending. Heads take at most 32 of the 64
   slots. `v3_set_aside_reason` records why each head is listed. The recording stays `v3_pending`. When

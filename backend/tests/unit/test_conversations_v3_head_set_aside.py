@@ -848,7 +848,8 @@ def test_a_set_aside_head_a_load_pulled_back_in_is_released_counted_and_not_set_
     # The hold is over: the head is seeded first again and the owner waits out the backoff, as before the change.
     assert store.size_quarantined('u') == frozenset() and store.backoff_state('u')[0] is not None
     assert held[LIST] == ['a'] and held[WHY] == {'a': store.PULLED_BACK}
-    assert 'a' not in held[store.SIZE_QUARANTINE_AT_FIELD]
+    # Its stamp is now when it was pulled back, not a hold.
+    assert datetime.now(timezone.utc) - held[store.SIZE_QUARANTINE_AT_FIELD]['a'] < timedelta(minutes=1)
     # It is never set aside again while it stays owed, and its time is not read for it either.
     checks = []
     monkeypatch.setattr(store, '_head_check', lambda *a: checks.append(a) or ('alone', None))
@@ -928,3 +929,52 @@ async def test_a_head_the_next_seed_pulls_back_in_is_not_set_aside_day_after_day
         before[1] + 1,
         before[2] + 1,
     )
+
+
+def test_a_pull_back_mark_does_not_outlive_its_recording_landing(lease, switched_on):
+    timed(lease, 'a')
+    timed(lease, 'b', 1)
+    held = lease.rows[LEASE]
+    run_out(held)
+    assert store.record_blocked('u', 'token', BUDGET, pulled=('a',))
+    park(times=2)
+    assert held[WHY] == {'a': store.PULLED_BACK}  # Owed since before the pull: the mark stands.
+    # It landed, and a late file made it pending again before any park saw it land: a new obligation. The mark
+    # was about the old one, so the next park forgets it and the head can earn a run of its own again.
+    held[store.SIZE_QUARANTINE_AT_FIELD]['a'] -= timedelta(hours=3)  # Pulled back three hours ago.
+    lease.rows[C + 'a']['v3_pending_since'] = datetime.now(timezone.utc) - timedelta(hours=2)
+    park()
+    assert held[LIST] == [] and held[WHY] == {} and store.size_quarantined('u') == frozenset()
+    run_out(held)
+    assert held[LIST] == ['a'] and held[WHY] == {'a': BUDGET} and store.size_quarantined('u') == {'a'}
+
+
+def test_a_pull_back_whose_park_lands_after_the_hold_lapsed_still_marks_the_head(lease, switched_on):
+    timed(lease, 'a')
+    timed(lease, 'b', 1)
+    held = lease.rows[LEASE]
+    run_out(held)
+    before = counted(BUDGET, 'pulled_back'), counted(BUDGET, 'set_aside')
+    # The load pulled the head in while it was held; the park commits just after the 24 hour hold ran out.
+    held[store.SIZE_QUARANTINE_AT_FIELD]['a'] -= store.SIZE_QUARANTINE_HOLD
+    assert store.record_blocked('u', 'token', BUDGET, pulled=('a',))
+    assert held[WHY] == {'a': store.PULLED_BACK} and counted(BUDGET, 'pulled_back') == before[0] + 1
+    # Marking it twice counts once.
+    assert store.record_blocked('u', 'token', BUDGET, pulled=('a',))
+    assert counted(BUDGET, 'pulled_back') == before[0] + 1
+    park()
+    assert store.size_quarantined('u') == frozenset() and counted(BUDGET, 'set_aside') == before[1]
+
+
+def test_pulled_back_heads_do_not_use_up_the_heads_share_of_the_list(lease, switched_on, monkeypatch):
+    monkeypatch.setattr(store, 'HEAD_SET_ASIDE_MAX', 1)
+    for hours, rid in enumerate('hab'):
+        timed(lease, rid, hours)
+    held = lease.rows[LEASE]
+    held.update(hold('h'))
+    held[WHY] = {'h': store.PULLED_BACK}
+    full = counted(BUDGET, 'full')
+    run_out(held)
+    # The marked head keeps its place on the list of 64, but not one of the heads' places.
+    assert held[LIST] == ['h', 'a'] and held[WHY] == {'h': store.PULLED_BACK, 'a': BUDGET}
+    assert counted(BUDGET, 'full') == full and store.size_quarantined('u') == {'a'}

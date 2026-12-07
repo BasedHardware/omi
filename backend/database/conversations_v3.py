@@ -503,7 +503,8 @@ SET_ASIDE_REASON_FIELD = 'v3_set_aside_reason'
 # ... or, in place of the reason, that a later load pulled the held head back in (its fence, _heads_met) and
 # overflowed: the hold ended there, and the head is not set aside again while it stays owed. The time check
 # reads only pending recordings, so it would call the head alone after every hold and the next pass would pull
-# it straight back.
+# it straight back. Its stamp is then when it was pulled back: a recording that became pending again after that
+# is a new obligation and loses the mark. A marked id is not held and takes none of HEAD_SET_ASIDE_MAX.
 PULLED_BACK = 'pulled_back'
 FOREVER = datetime.max.replace(tzinfo=timezone.utc)
 
@@ -537,7 +538,7 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
     # the park is today's exactly, with no extra read and no list change.
     pulling = bool(pulled) and reason in HEAD_SET_ASIDE_REASONS and head_set_aside_filters()
     pruning = heading or pulling or (reason == 'document_too_large' and size_quarantine_filters())
-    settled, before = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {})
+    settled, before, owed = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {}, {})
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
     verdict, pended = _head_check(client, uid, head) if due else (None, None)
@@ -566,16 +567,28 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
         stamps = dict(row.get(SIZE_QUARANTINE_AT_FIELD) or {})
         reasons = dict(row.get(SET_ASIDE_REASON_FIELD) or {})
         live = _held_ids(row, now) if pruning else frozenset(stored)
+        # A pull-back mark from before the recording last became pending leaves the list like a settled id.
+        gone = settled | {
+            rid
+            for rid, why in reasons.items()
+            if why == PULLED_BACK
+            and isinstance(owed.get(rid), datetime)
+            and isinstance(stamps.get(rid), datetime)
+            and owed[rid] > stamps[rid]
+        }
         # Lapsed holds leave the list with settled ids: a lapsed id is being re-attempted, not held.
-        held = [rid for rid in stored if rid not in settled and rid in live]
+        held = [rid for rid in stored if rid not in gone and rid in live]
         # A lapsed head stays listed, unheld: failing the same way sets it aside again, whatever parked meanwhile.
-        lapsed = [rid for rid in stored if rid in reasons and rid not in settled and rid not in live]
+        lapsed = [rid for rid in stored if rid in reasons and rid not in gone and rid not in live]
         lapsed = lapsed if pruning and head_set_aside_enabled() else []
         outcome, added = None, [rid for rid in dict.fromkeys(quarantine) if rid not in held]
-        # Held heads this park's load pulled back in: released, and kept on the list as not to be set aside again.
-        back = [rid for rid in held if pulling and rid in pulled and rid in reasons]
+        # Heads this park's load pulled back in (held then, perhaps lapsed since): released, and kept on the list
+        # as not to be set aside again.
+        back = [
+            rid for rid in (*held, *lapsed) if pulling and rid in pulled and reasons.get(rid) in HEAD_SET_ASIDE_REASONS
+        ]
         for rid in back:
-            stamps.pop(rid)
+            stamps[rid] = now
             reasons[rid] = PULLED_BACK
         if back:
             outcome = PULLED_BACK
@@ -590,7 +603,8 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
             ripe = relisted or (passes >= HEAD_SET_ASIDE_PASSES and now - since >= HEAD_SET_ASIDE_SPAN)
             ripe = ripe and reasons.get(head) != PULLED_BACK
             others = [rid for rid in (*held, *lapsed) if rid != head]
-            room = len(others) < SIZE_QUARANTINE_MAX and sum(rid in reasons for rid in others) < HEAD_SET_ASIDE_MAX
+            heads = sum(reasons.get(rid) in HEAD_SET_ASIDE_REASONS for rid in others)
+            room = len(others) < SIZE_QUARANTINE_MAX and heads < HEAD_SET_ASIDE_MAX
             if ripe and verdict == 'alone':
                 # No room: left parked, and reported on every park until there is.
                 outcome = 'set_aside' if room else 'full'
@@ -754,13 +768,14 @@ def _heads_met(client, uid, coll, state, held, rows, page):
 def _settled_quarantine(client, uid, ref):
     """Held quarantine ids that are no longer v3_pending (landed, deleted or repaired): one field read each.
 
-    Also returns the lease row it read. Best effort: a failed read keeps every held id and gives an empty row,
-    so the park transaction still records its backoff.
+    Also returns the lease row it read and when each id still pending became so. Best effort: a failed read keeps
+    every held id and gives an empty row, so the park transaction still records its backoff.
     """
     try:
         row = ref.get().to_dict() or {}
         held = frozenset(row.get(SIZE_QUARANTINE_FIELD) or ())
-        return held - _still_pending(client, uid, held), row
+        owed = _pending_since(client, uid, held)
+        return held - owed.keys(), row, owed
     except Exception as error:
         logger.warning('event=v3_size_quarantine_prune outcome=error exception_type=%s', type(error).__name__)
         record_fallback(
@@ -771,16 +786,23 @@ def _settled_quarantine(client, uid, ref):
             outcome='degraded',
             log=logger,
         )
-        return frozenset(), {}
+        return frozenset(), {}, {}
+
+
+def _pending_since(client, uid, ids):
+    """The ids among ``ids`` whose recording is still v3_pending, with when each became so: one field-masked
+    BatchGet, none when empty."""
+    if not ids:
+        return {}
+    coll = user_conversations(client, uid)
+    refs = [coll.document(rid) for rid in sorted(ids)]
+    snapshots = client.get_all(refs, field_paths=['v3_pending', 'v3_pending_since'])
+    rows = {s.id: s.to_dict() or {} for s in snapshots if s.exists}
+    return {rid: row.get('v3_pending_since') for rid, row in rows.items() if row.get('v3_pending') is True}
 
 
 def _still_pending(client, uid, ids):
-    """The ids among ``ids`` whose recording is still v3_pending: one field-masked BatchGet, none when empty."""
-    if not ids:
-        return frozenset()
-    coll = user_conversations(client, uid)
-    snapshots = client.get_all([coll.document(rid) for rid in sorted(ids)], field_paths=['v3_pending'])
-    return frozenset(s.id for s in snapshots if s.exists and (s.to_dict() or {}).get('v3_pending') is True)
+    return frozenset(_pending_since(client, uid, ids))
 
 
 def held_quarantine(uid, *, firestore_client=None):
@@ -799,8 +821,10 @@ def held_quarantine(uid, *, firestore_client=None):
 def _held_ids(row, now):
     """The lease's quarantined ids whose hold has not lapsed (SIZE_QUARANTINE_HOLD since they were set aside)."""
     stamps = row.get(SIZE_QUARANTINE_AT_FIELD) or {}
-    # An id set aside as a head is held only while that switch is on; the size ones follow their own.
-    released = () if head_set_aside_enabled() else row.get(SET_ASIDE_REASON_FIELD) or ()
+    # An id set aside as a head is held only while that switch is on; the size ones follow their own. One a load
+    # pulled back in is never held.
+    reasons = row.get(SET_ASIDE_REASON_FIELD) or {}
+    released = {rid for rid, why in reasons.items() if why == PULLED_BACK} if head_set_aside_enabled() else reasons
     return frozenset(
         rid
         for rid in row.get(SIZE_QUARANTINE_FIELD) or ()
