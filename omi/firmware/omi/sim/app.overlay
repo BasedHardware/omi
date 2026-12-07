@@ -44,6 +44,8 @@
         #gpio-cells = <2>;
         rising-edge;
         falling-edge;
+        high-level;
+        low-level;
     };
 
     sdcard_en_pin: sdcard-en {
