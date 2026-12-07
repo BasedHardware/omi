@@ -79,9 +79,11 @@ class RecordingLifecycleTelemetry {
 
   /// Remembers where the pendant audio start for this recording stopped, so a
   /// later start failure names the step instead of failing silently. The last
-  /// attempt wins. It carries no ids and never changes capture behavior.
-  void noteStartStep(RecordingStartStep step) {
-    if (_recordingId == null || _source?.startsWith('pendant') != true) return;
+  /// attempt wins. [recordingId] is the recording the attempt began under: an
+  /// attempt that outlives it, or that began with none, writes nothing. The
+  /// step carries no ids and never changes capture behavior.
+  void noteStartStep(RecordingStartStep step, {required String? recordingId}) {
+    if (recordingId == null || recordingId != _recordingId || _source?.startsWith('pendant') != true) return;
     _startStep = step;
   }
 

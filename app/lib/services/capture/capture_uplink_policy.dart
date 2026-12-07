@@ -117,10 +117,13 @@ extension _CaptureUplinkPolicy on CaptureController {
   }
 
   /// Names the step a pendant audio start stopped at; `Recording Start Failed` reports it.
-  void _noteStartStep(RecordingStartStep step) => _recordingTelemetry.noteStartStep(step);
+  /// [stepsOf] is the recording the attempt began under: null for a check-only entry, and a
+  /// recording that has since ended takes no step from an attempt that outlived it.
+  void _noteStartStep(RecordingStartStep step, String? stepsOf) =>
+      _recordingTelemetry.noteStartStep(step, recordingId: stepsOf);
 
-  bool _audioStartStopped(RecordingStartStep step) {
-    _noteStartStep(step);
+  bool _audioStartStopped(RecordingStartStep step, String? stepsOf) {
+    _noteStartStep(step, stepsOf);
     return false;
   }
 
@@ -169,7 +172,7 @@ extension _CaptureUplinkPolicy on CaptureController {
         if (!_committedUplinkAdmitted) continue;
         await _ensureDeviceSocketConnection();
         if (!_committedUplinkAdmitted) continue;
-        if (_bleBytesStream == null) await _initiateDeviceAudioStreaming();
+        if (_bleBytesStream == null) await _initiateDeviceAudioStreaming(activeRecordingId);
         if (_committedUplinkAdmitted &&
             recordingState == RecordingState.deviceRecord &&
             (!_usesNativeIngress || _ingressPort?.supportsIngressHealth == false)) {
@@ -236,7 +239,7 @@ extension _CaptureUplinkPolicy on CaptureController {
     if (!_admitsCapture(revision)) return;
     await _ensureDeviceSocketConnection();
     if (!_admitsCapture(revision)) return;
-    await _initiateDeviceAudioStreaming();
+    await _initiateDeviceAudioStreaming(activeRecordingId);
     if (!_admitsCapture(revision) || (_bleBytesStream == null && !SyncWakeScope.syncOnly)) return;
     updateRecordingState(RecordingState.deviceRecord);
     _publishCaptureChange();

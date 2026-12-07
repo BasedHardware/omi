@@ -194,8 +194,8 @@ void main() {
     test('names the step the pendant start last stopped at', () {
       final failed = failures((telemetry) {
         telemetry.prepare(source: 'pendant_live');
-        telemetry.noteStartStep(RecordingStartStep.syncFenced);
-        telemetry.noteStartStep(RecordingStartStep.noConnection);
+        telemetry.noteStartStep(RecordingStartStep.syncFenced, recordingId: telemetry.recordingId);
+        telemetry.noteStartStep(RecordingStartStep.noConnection, recordingId: telemetry.recordingId);
         telemetry.failStart(failureClass: 'capture_unavailable');
       });
       expect(failed.single['failure_class'], 'capture_unavailable');
@@ -205,10 +205,10 @@ void main() {
     test('a session that closes before audio is confirmed keeps its step', () {
       final failed = failures((telemetry) {
         telemetry.prepare(source: 'pendant_live');
-        telemetry.noteStartStep(RecordingStartStep.captureMuted);
+        telemetry.noteStartStep(RecordingStartStep.captureMuted, recordingId: telemetry.recordingId);
         telemetry.complete(reason: 'device_disconnected');
         telemetry.prepare(source: 'pendant_batch');
-        telemetry.noteStartStep(RecordingStartStep.awaitingAudio);
+        telemetry.noteStartStep(RecordingStartStep.awaitingAudio, recordingId: telemetry.recordingId);
         telemetry.complete(reason: 'device_disconnected');
       });
       expect(failed.map((event) => (event['failure_class'], event['failure_step'])), [
@@ -219,20 +219,36 @@ void main() {
 
     test('does not leak into the next recording, a phone recording or an unprepared session', () {
       final failed = failures((telemetry) {
-        telemetry.noteStartStep(RecordingStartStep.noDevice);
+        telemetry.noteStartStep(RecordingStartStep.noDevice, recordingId: telemetry.recordingId);
         telemetry.prepare(source: 'pendant_live');
         telemetry.failStart(failureClass: 'capture_unavailable');
         telemetry.prepare(source: 'pendant_live');
-        telemetry.noteStartStep(RecordingStartStep.callActive);
+        telemetry.noteStartStep(RecordingStartStep.callActive, recordingId: telemetry.recordingId);
         telemetry.failStart(failureClass: 'capture_unavailable');
         telemetry.prepare(source: 'pendant_live');
         telemetry.failStart(failureClass: 'capture_unavailable');
         telemetry.prepare(source: 'phone_mic_live');
-        telemetry.noteStartStep(RecordingStartStep.captureMuted);
+        telemetry.noteStartStep(RecordingStartStep.captureMuted, recordingId: telemetry.recordingId);
         telemetry.failStart(failureClass: 'capture_unavailable');
       });
       expect(failed.map((event) => event['failure_step']), [null, 'call_active', null, null]);
       expect(failed.where((event) => event.containsKey('failure_step')), hasLength(1));
+    });
+
+    test('an attempt that began under another recording, or under none, writes nothing', () {
+      final failed = failures((telemetry) {
+        final first = telemetry.prepare(source: 'pendant_live');
+        telemetry.noteStartStep(RecordingStartStep.syncFenced, recordingId: first);
+        telemetry.failStart(failureClass: 'capture_unavailable');
+        final second = telemetry.prepare(source: 'pendant_live');
+        expect(second, isNot(first));
+        telemetry.noteStartStep(RecordingStartStep.awaitingAudio, recordingId: second);
+        // The first recording's attempt ends late, and a check-only entry carries no recording.
+        telemetry.noteStartStep(RecordingStartStep.deviceChanged, recordingId: first);
+        telemetry.noteStartStep(RecordingStartStep.pendantSuspended, recordingId: null);
+        telemetry.complete(reason: 'device_disconnected');
+      });
+      expect(failed.map((event) => event['failure_step']), ['sync_fenced', 'awaiting_audio']);
     });
 
     test('is a closed set of wire names', () {

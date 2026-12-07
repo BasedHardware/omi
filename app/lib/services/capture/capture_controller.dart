@@ -2475,13 +2475,14 @@ class CaptureController extends ChangeNotifier
     }
   }
 
-  Future<bool> streamAudioToWs(String deviceId, BleAudioCodec codec, {int? deviceRevision}) async {
+  Future<bool> streamAudioToWs(String deviceId, BleAudioCodec codec, String? stepsOf, {int? deviceRevision}) async {
     final revision = _preferences.capturePolicy.revision;
-    if (_audioStartBlock(revision, deviceRevision) case final step?) return _audioStartStopped(step);
+    if (_audioStartBlock(revision, deviceRevision) case final step?) return _audioStartStopped(step, stepsOf);
     Logger.debug('streamAudioToWs in capture_provider');
     _localPreview.pendantCodec = codec;
     final subscription = await _getBleAudioBytesListener(
       deviceId,
+      stepsOf,
       onAudioBytesReceived: (List<int> value) {
         if (_captureControllerDisposed ||
             !_admitsCapture(revision) ||
@@ -2556,7 +2557,7 @@ class CaptureController extends ChangeNotifier
     );
     if (_audioStartBlock(revision, deviceRevision) case final step?) {
       await subscription?.cancel();
-      return _audioStartStopped(step);
+      return _audioStartStopped(step, stepsOf);
     }
     if (subscription == null) return false;
     _startMetricsTracking();
@@ -2710,18 +2711,19 @@ class CaptureController extends ChangeNotifier
     }
   }
 
-  Future<void> _resetState() async {
+  Future<void> _resetState({bool recordStartStep = true}) async {
+    final stepsOf = recordStartStep ? activeRecordingId : null;
     Logger.debug('resetState');
     await _cleanupCurrentState();
     if (_pendantStartBlock(owner: false) case final step?) {
       notifyListeners();
-      return _noteStartStep(step);
+      return _noteStartStep(step, stepsOf);
     }
 
     // Always try to stream audio if a device is present
     await _ensureDeviceSocketConnection();
-    if (_omiCallActive) return _noteStartStep(RecordingStartStep.callActive);
-    await _initiateDeviceAudioStreaming();
+    if (_omiCallActive) return _noteStartStep(RecordingStartStep.callActive, stepsOf);
+    await _initiateDeviceAudioStreaming(stepsOf);
     if (_omiCallActive) return;
 
     // Additionally, stream photos if the device supports it
@@ -2768,16 +2770,17 @@ class CaptureController extends ChangeNotifier
   }
 
   Future<StreamSubscription?> _getBleAudioBytesListener(
-    String deviceId, {
+    String deviceId,
+    String? stepsOf, {
     required void Function(List<int>) onAudioBytesReceived,
   }) async {
     var connection = await _ensureDeviceConnection(deviceId);
     if (connection == null || _fenceUplinkForSync()) {
-      _noteStartStep(connection == null ? RecordingStartStep.noConnection : RecordingStartStep.syncFenced);
+      _noteStartStep(connection == null ? RecordingStartStep.noConnection : RecordingStartStep.syncFenced, stepsOf);
       return null;
     }
     final subscription = await connection.getBleAudioBytesListener(onAudioBytesReceived: onAudioBytesReceived);
-    if (subscription == null) _noteStartStep(RecordingStartStep.audioSubscribeFailed);
+    if (subscription == null) _noteStartStep(RecordingStartStep.audioSubscribeFailed, stepsOf);
     return subscription;
   }
 
@@ -2842,26 +2845,27 @@ class CaptureController extends ChangeNotifier
     }
   }
 
-  Future<void> _initiateDeviceAudioStreaming() async {
-    if (_fenceUplinkForSync()) return _noteStartStep(RecordingStartStep.syncFenced);
+  Future<void> _initiateDeviceAudioStreaming(String? stepsOf) async {
+    void note(RecordingStartStep step) => _noteStartStep(step, stepsOf);
+    if (_fenceUplinkForSync()) return note(RecordingStartStep.syncFenced);
     final device = _recordingDevice;
-    if (device == null || device.id.isEmpty) return _noteStartStep(RecordingStartStep.noDevice);
-    if (_pendantStartBlock() case final step?) return _noteStartStep(step);
+    if (device == null || device.id.isEmpty) return note(RecordingStartStep.noDevice);
+    if (_pendantStartBlock() case final step?) return note(step);
     final deviceId = device.id;
     final deviceRevision = _deviceIdentityRevision;
     const changed = RecordingStartStep.deviceChanged;
     final connection = await _ensureDeviceConnection(deviceId);
-    if (connection == null) return _noteStartStep(RecordingStartStep.noConnection);
-    if (_deviceIdentityStale(deviceRevision)) return _noteStartStep(changed);
+    if (connection == null) return note(RecordingStartStep.noConnection);
+    if (_deviceIdentityStale(deviceRevision)) return note(changed);
     final codec = await _getAudioCodec(deviceId);
-    if (_recordingDevice?.id != deviceId || _deviceIdentityStale(deviceRevision)) return _noteStartStep(changed);
-    if (_pendantStartBlock(omiCall: false) case final step?) return _noteStartStep(step);
+    if (_recordingDevice?.id != deviceId || _deviceIdentityStale(deviceRevision)) return note(changed);
+    if (_pendantStartBlock(omiCall: false) case final step?) return note(step);
     await _wal.getSyncs().phone.configureDeviceAudio(codec, deviceId, device);
-    if (_deviceIdentityStale(deviceRevision)) return _noteStartStep(changed);
-    if (_omiCallActive) return _noteStartStep(RecordingStartStep.callActive);
+    if (_deviceIdentityStale(deviceRevision)) return note(changed);
+    if (_omiCallActive) return note(RecordingStartStep.callActive);
     await _saveNativeBleStreamConfig(device, codec);
-    if (_deviceIdentityStale(deviceRevision)) return _noteStartStep(changed);
-    if (!_capture.stagedReadModel.pendantOwns) return _noteStartStep(RecordingStartStep.pendantNotOwner);
+    if (_deviceIdentityStale(deviceRevision)) return note(changed);
+    if (!_capture.stagedReadModel.pendantOwns) return note(RecordingStartStep.pendantNotOwner);
     await _setIngressAuthorized(!_preferences.capturePolicy.muted);
     await _audioSubscriptionErrors?.cancel();
     final transport = connection.transport;
@@ -2874,7 +2878,7 @@ class CaptureController extends ChangeNotifier
         : null;
 
     final pd = await device.getDeviceInfo(connection);
-    if (_deviceIdentityStale(deviceRevision)) return _noteStartStep(changed);
+    if (_deviceIdentityStale(deviceRevision)) return note(changed);
     final deviceModel = pd.modelNumber.isNotEmpty ? pd.modelNumber : "Omi";
     if (device.type == DeviceType.omi || device.type == DeviceType.openglass) {
       _activeSource = BleDeviceSource(codec: codec, deviceId: deviceId, deviceModel: deviceModel);
@@ -2882,16 +2886,16 @@ class CaptureController extends ChangeNotifier
     _wal.getSyncs().phone.setDeviceInfo(deviceId, deviceModel);
 
     await streamButton(deviceId);
-    if (_deviceIdentityStale(deviceRevision)) return _noteStartStep(changed);
+    if (_deviceIdentityStale(deviceRevision)) return note(changed);
     final priorBytesStream = _bleBytesStream;
-    final foregroundAudioReady = await streamAudioToWs(deviceId, codec, deviceRevision: deviceRevision);
+    final foregroundAudioReady = await streamAudioToWs(deviceId, codec, stepsOf, deviceRevision: deviceRevision);
     if (_recordingDevice?.id != deviceId) {
       final installed = _bleBytesStream;
       if (installed != null && !identical(installed, priorBytesStream)) {
         _bleBytesStream = null;
         await installed.cancel();
       }
-      return _noteStartStep(changed);
+      return note(changed);
     }
     if (foregroundAudioReady) {
       await _preferences.saveBool('nativeBleForegroundReady', true);
@@ -2908,8 +2912,8 @@ class CaptureController extends ChangeNotifier
       _offlineSessionStartSeconds = _now().millisecondsSinceEpoch ~/ 1000;
       _offlineMuteStartedAt = isPaused ? _nowSeconds : null;
     }
-    if (_deviceIdentityStale(deviceRevision)) return _noteStartStep(changed);
-    _noteStartStep(RecordingStartStep.awaitingAudio);
+    if (_deviceIdentityStale(deviceRevision)) return note(changed);
+    note(RecordingStartStep.awaitingAudio);
     updateRecordingState(isPaused ? RecordingState.pause : RecordingState.deviceRecord);
     if (connection is LimitlessDeviceConnection && connection.supportsCustomLiveRecovery) {
       _limitlessAudioConnection = connection;
@@ -3443,7 +3447,7 @@ class CaptureController extends ChangeNotifier
       return;
     }
     await _ensureDeviceSocketConnection();
-    await _initiateDeviceAudioStreaming();
+    await _initiateDeviceAudioStreaming(activeRecordingId);
   }
 
   @visibleForTesting
@@ -3515,7 +3519,7 @@ class CaptureController extends ChangeNotifier
     await _resetStateVariables();
     // A fresh start must verify its own ingress or explicitly commit a muted start.
     if (deviceRequested) updateRecordingState(RecordingState.initialising);
-    await _resetState();
+    await _resetState(recordStartStep: deviceRequested);
 
     if (deferForCall && (_omiCallActive || callEpoch != _callCaptureEpoch)) return null;
     if (deviceRequested) _commitMutedStartAsPaused();
@@ -4933,7 +4937,7 @@ class CaptureController extends ChangeNotifier
         },
         stopBleStream: ({bool disableNativeBackground = false}) =>
             _closeBleStream(disableNativeBackground: disableNativeBackground),
-        startBleStream: () => _initiateDeviceAudioStreaming(),
+        startBleStream: () => _initiateDeviceAudioStreaming(activeRecordingId),
         openSocket: (spec) async {
           if (spec.ensureOnly && _canReuseTranscriptionSocket) return;
           await _initiateWebsocket(

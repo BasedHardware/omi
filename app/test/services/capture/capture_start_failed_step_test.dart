@@ -5,10 +5,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
 import 'package:omi/services/capture/capture_policy.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/recording_lifecycle_telemetry.dart';
+import 'package:omi/services/wals/sync_wake_scope.dart';
 import 'package:omi/utils/enums.dart';
 
 import '../../support/capture/capture_replay_world.dart';
@@ -37,6 +39,38 @@ class _RefusingConnection extends ScriptedDeviceConnection {
   Future<StreamSubscription?> getBleAudioBytesListener(
           {required void Function(List<int>) onAudioBytesReceived}) async =>
       null;
+}
+
+/// The pendant identity changes while the audio subscription is opening.
+class _SwappedConnection extends ScriptedDeviceConnection {
+  _SwappedConnection(this.swap);
+  final void Function() swap;
+
+  @override
+  Future<StreamSubscription?> getBleAudioBytesListener({
+    required void Function(List<int>) onAudioBytesReceived,
+  }) {
+    swap();
+    return super.getBleAudioBytesListener(onAudioBytesReceived: onAudioBytesReceived);
+  }
+}
+
+/// Holds one audio subscription request open until the test releases it, then refuses it.
+class _HeldConnection extends ScriptedDeviceConnection {
+  Completer<void>? hold;
+  final held = Completer<void>();
+
+  @override
+  Future<StreamSubscription?> getBleAudioBytesListener({
+    required void Function(List<int>) onAudioBytesReceived,
+  }) async {
+    final gate = hold;
+    if (gate == null) return super.getBleAudioBytesListener(onAudioBytesReceived: onAudioBytesReceived);
+    hold = null;
+    held.complete();
+    await gate.future;
+    return null;
+  }
 }
 
 /// A pendant start that ends without a recording used to say only
@@ -77,6 +111,21 @@ void main() {
   Future<void> connect() async {
     await world.controller.streamDeviceRecording(device: pendant);
     await world.settle();
+  }
+
+  /// Raises a sync pass the first time the start asks for the pendant link, as a wake mid-start does.
+  Completer<void> raiseSyncPassMidStart(ScriptedDeviceConnection connection) {
+    final release = Completer<void>();
+    Future<void>? pass;
+    world.deviceConnectionOverride = (_) async {
+      pass ??= SyncWakeScope.run(() => release.future);
+      return connection;
+    };
+    addTearDown(() async {
+      if (!release.isCompleted) release.complete();
+      await pass;
+    });
+    return release;
   }
 
   test('no BLE connection for the pendant fails with no_connection', () async {
@@ -146,5 +195,111 @@ void main() {
     final failure = startFailures().single;
     expect(failure['failure_class'], 'capture_unavailable');
     expect(failure['failure_step'], 'audio_subscribe_failed');
+  });
+
+  test('a pendant that changes while its audio subscription opens fails with device_changed', () async {
+    await boot();
+    final connection = _SwappedConnection(() => world.controller.updateRecordingDevice(null));
+    world.deviceConnection = connection;
+
+    await connect();
+
+    expect(connection.openAudioSubscriptions, 0, reason: 'the stale subscription is still cancelled');
+    final failure = startFailures().first;
+    expect(failure['failure_class'], 'capture_unavailable');
+    expect(failure['failure_step'], 'device_changed');
+  });
+
+  test('a call that begins while the start reads the codec fails with call_active', () async {
+    await boot();
+    world.deviceConnection = ScriptedDeviceConnection();
+    world.audioCodecRead = (_) async {
+      world.omiCall.value = PhoneCallState.active;
+      return null;
+    };
+
+    await connect();
+
+    expect(world.deviceConnection!.openAudioSubscriptions, 0, reason: 'the call still keeps the pendant silent');
+    final failure = startFailures().first;
+    expect(failure['failure_step'], 'call_active');
+  });
+
+  test('a sync pass that rises mid-start names sync_fenced if the session ends first', () async {
+    await boot();
+    final connection = ScriptedDeviceConnection();
+    raiseSyncPassMidStart(connection);
+
+    await connect();
+    expect(connection.openAudioSubscriptions, 0, reason: 'the fence still holds the uplink');
+    expect(startFailures(), isEmpty, reason: 'the start is deferred, not failed');
+
+    await world.controller.stopStreamDeviceRecording(cleanDevice: true);
+    await world.settle();
+
+    final failure = startFailures().single;
+    expect(failure['failure_class'], 'pipeline_closed');
+    expect(failure['failure_step'], 'sync_fenced');
+  });
+
+  test('opening Home during reconnect grace keeps the step of the retained recording', () async {
+    await boot(nativeIngress: true);
+    world.deviceConnection = ScriptedDeviceConnection();
+    await connect();
+    final recording = world.controller.activeRecordingId;
+
+    // The link drops and the recording is retained for the reconnect window.
+    world.controller.updateRecordingDevice(null, reconnectDeviceId: pendant.id);
+    await world.settle();
+    expect(world.controller.activeRecordingId, recording);
+    expect(startFailures(), isEmpty);
+
+    // HomePage asks on every entry with no device: a check, not a start.
+    await world.controller.streamDeviceRecording();
+    await world.settle();
+    expect(world.controller.activeRecordingId, recording);
+
+    await world.elapse(const Duration(seconds: 121));
+    await world.controller.streamDeviceRecording();
+    await world.settle();
+
+    final failure = startFailures().single;
+    expect(failure['recording_id'], recording);
+    expect(failure['failure_class'], 'pipeline_closed');
+    expect(failure['failure_step'], 'awaiting_audio');
+  });
+
+  test('a stale start attempt does not rename the step of the next recording', () async {
+    await boot(nativeIngress: true);
+    final connection = _HeldConnection();
+    final pass = raiseSyncPassMidStart(connection);
+
+    // Recording one is fenced by the pass. The re-drive after the pass is held inside its audio subscription.
+    await connect();
+    final first = world.controller.activeRecordingId;
+    final release = Completer<void>();
+    connection.hold = release;
+    pass.complete();
+    await connection.held.future;
+
+    await world.controller.stopStreamDeviceRecording(cleanDevice: true);
+    await world.settle();
+    world.deviceConnectionOverride = null;
+    world.deviceConnection = connection;
+    await connect();
+    final second = world.controller.activeRecordingId;
+    expect(second, isNot(first));
+    expect(world.controller.recordingState, RecordingState.deviceRecord);
+
+    // The held attempt of recording one now ends: refused subscription, changed pendant.
+    release.complete();
+    await world.settle();
+    await world.controller.stopStreamDeviceRecording(cleanDevice: true);
+    await world.settle();
+
+    expect(startFailures().map((failure) => (failure['recording_id'], failure['failure_step'])), [
+      (first, 'sync_fenced'),
+      (second, 'awaiting_audio'),
+    ]);
   });
 }
