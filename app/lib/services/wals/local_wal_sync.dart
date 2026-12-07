@@ -3752,7 +3752,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   /// Uploads pending phone WALs within a bounded burst window during a parked
   /// background uplink so large historical backlogs yield back to radio sleep.
-  /// Always finishes the in-flight batch and bypasses the budget under retention risk.
+  /// Always finishes the in-flight batch and bypasses the budget under a retention risk that can
+  /// refuse audio. The count cap refuses none, so its backlog keeps the budget.
   Future<SyncLocalFilesResponse?> syncParkedBurst({
     IWalSyncProgressListener? progress,
     required Duration burstBudget,
@@ -3887,7 +3888,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     _drainGroupCountedAt.removeWhere(
       (_, countedAt) => countedAt < shareWindowStart,
     );
-    final burstDeadline = burstBudget != null && retentionRisk == null ? _now().add(burstBudget) : null;
+    final burstDeadline = burstBudget != null && retentionRisk?.refusesAudio != true ? _now().add(burstBudget) : null;
     while (true) {
       if (!_isCurrent(generation) || passCancelled()) break;
       if (burstDeadline != null && (batchesCompleted + batchesFailed) > 0 && !_now().isBefore(burstDeadline)) break;

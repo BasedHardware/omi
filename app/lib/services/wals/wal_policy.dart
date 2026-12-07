@@ -225,6 +225,14 @@ class WalRetentionRisk {
   final int blockedCount;
 
   final String reason;
+
+  /// The reason [maxRetainedCaptureWalCount] raises. It is a warning only: no frame is refused for it.
+  static const countCapReason = 'count_cap';
+
+  /// True when this risk can refuse new audio (disk reserve, unknown free space), so the disk must be
+  /// freed now. The count cap never refuses a frame: under it audio stays durably admitted and a
+  /// parked uplink (locked_uplink_park) keeps uploading only in its bursts.
+  bool get refusesAudio => reason != countCapReason;
 }
 
 /// The capture manifest is immutable per conversation, so claiming one for a
