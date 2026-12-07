@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-connect-picker-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Connect, Add Device on an iOS 26.2 simulator whose accessory session iOS invalidated (no AccessorySetupKit host). Left main, right this branch: the same failure line and Try Again. The change is native: the branch replaces the invalidated session and reports the stage; the simulator cannot show Apple's picker.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
