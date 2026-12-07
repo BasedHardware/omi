@@ -22,6 +22,7 @@ from database.batch_engine_pin import EnginePin, GoAdmissionRequired, read_pin, 
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.batch_pipeline_staging import artifact_id, retire_upload_reservation
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
+from utils.batch_pipeline.go_transport import GoAdmissionUnavailable, read_workerd_receipt
 from utils.batch_pipeline.provider_stt_admission import PARAKEET_MODEL, SttRoute
 
 RESPONSES = {
@@ -33,10 +34,6 @@ RESPONSES = {
 }
 GO_STATUS_PREFIX = 'bp_go_'
 _HANDLE = re.compile(r'[A-Za-z0-9_-]{1,128}')
-
-
-class GoAdmissionUnavailable(RuntimeError):
-    """No public success receipt can be issued."""
 
 
 class _AdmissionTransaction:
@@ -250,15 +247,6 @@ def protect_staging(store, envelope: dict) -> None:
                 tx.put('artifacts', key, {**row, 'go_content_id': content_id})
 
     store.run(protect)
-
-
-def read_workerd_receipt(response: httpx.Response, limit: int) -> bytearray:
-    body = bytearray()
-    for chunk in response.iter_bytes(chunk_size=limit + 1):
-        if len(body) + len(chunk) > limit:
-            raise ValueError('workerd receipt exceeds the response limit')
-        body.extend(chunk)
-    return body
 
 
 def submit(envelope: dict, *, send=None, token=None) -> dict:

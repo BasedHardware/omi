@@ -16,7 +16,7 @@ from google.oauth2.id_token import fetch_id_token
 
 from config.go_batch import session_cohort_contains, session_edge_key, workerd_endpoint
 from database.batch_engine_pin import EnginePin
-from utils.batch_pipeline.go_engine import GoAdmissionUnavailable, read_workerd_receipt
+from utils.batch_pipeline.go_transport import GoAdmissionUnavailable, read_workerd_receipt
 
 ADMISSION_PATH = '/internal/batch/session-admissions'
 MAX_ADMISSION_BYTES = 156 << 20  # Leave headroom below workerd's 160 MiB body cap.
