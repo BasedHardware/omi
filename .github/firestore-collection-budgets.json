@@ -31,6 +31,16 @@
   },
   "budgets": [
     {
+      "collection": "batch_pipeline_privacy_custody_transfers",
+      "owner": "Goal: Pipeline / SCA-6348",
+      "unit": "one bounded custody-manifest disposition apply or A4 verification pass (<= 1000 rows)",
+      "reads_per_unit_budget": 3000,
+      "reads_per_day_budget": 30000,
+      "basis": "planning-bound",
+      "source": "backend/scripts/reconcile_batch_privacy_migration_epoch.py and backend/scripts/redrive_batch_privacy_migration_epoch.py: operator-only collection for SCA-6348 migration-epoch custody disposition ledgers (<= 1000 bounded pre-epoch rows, zero steady-state live traffic). Each disposition apply performs at most 1 preflight read, 1 ledger readback, and 1 transaction read (<= 3 reads/row, <= 3000 reads/pass); each A4 verification pass scans the epoch cohort plus 1 point read per disposed row (<= 2001 reads/pass). Planning bound allows up to 10 operator passes/day (30000 reads/day).",
+      "reviewed": "2026-12-06"
+    },
+    {
       "collection": "record_projection_maintenance",
       "owner": "Goal: Pipeline / SCA-6562",
       "unit": "one enabled terminal-marker sweep invocation",
