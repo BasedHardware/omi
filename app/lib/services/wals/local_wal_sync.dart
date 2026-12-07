@@ -65,6 +65,7 @@ import 'package:omi/services/wals/batch_ring_proof.dart';
 import 'package:omi/services/wals/mobile_batch_upload_hold.dart';
 import 'package:omi/services/wals/mobile_held_wal_signal.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
+import 'package:omi/services/experiments/background_sync_pacing_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/cv1_wal_repair.dart';
 import 'package:omi/services/experiments/cv1_wal_repair_gate.dart';
@@ -234,6 +235,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   final Future<bool> Function()? _orphanRecoveryOffOverride;
   final bool Function()? _orphanForegroundOverride;
   final void Function(Map<String, Object?>)? _orphanTelemetryOverride;
+  final bool Function()? _appInBackgroundOverride;
+
+  /// Background ticks between pendant-tail drains while the ring holds the tail
+  /// (three 10-second ticks), where the foreground and an unheld tail use one.
+  static const _ringHeldTailDrainTicks = 3;
+  int _tailDrainTicks = 0;
 
   static const stopTailDrainEnabled = !bool.fromEnvironment(
     'OMI_WAL_STOP_TAIL_DRAIN_OFF',
@@ -670,6 +677,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     void Function(Map<String, Object?>)? orphanReclaimTelemetry,
     bool Function()? orphanForeground,
     void Function(Map<String, Object?>)? orphanTelemetry,
+    bool Function()? appInBackground,
     SyncUploadGate? uploadGate,
     SyncJobPoller? jobPoller,
     WalBacklogTelemetry? backlogTelemetry,
@@ -703,6 +711,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         _orphanReclaimTelemetry = orphanReclaimTelemetry,
         _orphanForegroundOverride = orphanForeground,
         _orphanTelemetryOverride = orphanTelemetry,
+        _appInBackgroundOverride = appInBackground,
         _jobPollerOverride = jobPoller,
         _backlogTelemetry = backlogTelemetry ?? WalBacklogTelemetry(),
         _uploadGateOverride = uploadGate,
@@ -907,7 +916,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       if (_walReady.isCompleted && !_initialIndexAdmissionPending) {
         _heldWalSignal.hourly(_wals, _now());
       }
-      await _logTickFailure('pendant drain', _drainPendantTail(generation));
+      if (_drainPendantTailThisTick()) {
+        await _logTickFailure('pendant drain', _drainPendantTail(generation));
+      }
       await _logTickFailure('phone-mic drain', _drainPhoneTail(generation));
       _maybeRecoverOrphanAudio();
     });
@@ -920,6 +931,55 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   Future<void> _logTickFailure(String tick, Future<void> work) => work.catchError((Object e) {
         Logger.debug('LocalWalSync: periodic $tick failed: $e');
       });
+
+  /// True while the app is paused or detached. `inactive` (Control Center, app
+  /// switcher) still has the user's attention and keeps the ordinary cadence.
+  bool get _appInBackground {
+    final override = _appInBackgroundOverride;
+    if (override != null) return override();
+    try {
+      final state = WidgetsBinding.instance.lifecycleState;
+      return state == AppLifecycleState.paused || state == AppLifecycleState.detached;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Whether the ring still holds the buffered pendant tail: every pendant
+  /// frame arrived as live audio on a connection whose live-persist grant is
+  /// intact, so the ring keeps it until the phone durably flushes it
+  /// (PENDANT_RING_CUSTODY.md section 3).
+  bool get _pendantTailHeldByRing {
+    final device = _deviceId;
+    if (device == null) return false;
+    for (final frame in _frames) {
+      if (!_isPendantFrame(frame)) continue;
+      final epoch = frame.connectionEpoch;
+      if (epoch == null || !_custody.livePersistActive(device, epoch)) return false;
+    }
+    return true;
+  }
+
+  /// True while the phone is already refusing audio: a blocked storage write
+  /// or an engaged disk reserve. The ordinary 10-second drain is what retries
+  /// the write there, and the tail never grows toward the frame count the
+  /// drop guard in [onFrameCaptured] discards at.
+  bool get _pendantStorageUnderPressure =>
+      _pendantBlockedByStorage || (_retentionRisk != null && _retentionRisk!.reason != 'count_cap');
+
+  /// In the background the pendant tail drains every third tick only while the
+  /// ring holds it; every other tick drains, as before. A skipped tick leaves
+  /// its frames buffered for the next one and never drops them.
+  bool _drainPendantTailThisTick() {
+    if (!BackgroundSyncPacingGate.enabled ||
+        !_appInBackground ||
+        !_pendantTailHeldByRing ||
+        _pendantStorageUnderPressure) {
+      _tailDrainTicks = 0;
+      return true;
+    }
+    return _tailDrainTicks++ % _ringHeldTailDrainTicks == 0;
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {

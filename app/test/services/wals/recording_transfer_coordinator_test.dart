@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/services/experiments/background_sync_pacing_gate.dart';
+import 'package:omi/services/wals/backlog_pacing.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/sync_wake_scope.dart';
 import 'package:omi/utils/reliability_experiments.dart';
@@ -393,6 +395,7 @@ void main() {
             return const RecordingTransferDrainResult.skipped();
           },
           autoUploadEnabled: () => true,
+          backlogPacing: _FakeBacklogPacing(BacklogPacing.normal),
         );
         addTearDown(coordinator.dispose);
         coordinator.setForeground(foreground);
@@ -637,7 +640,7 @@ void main() {
       expect(harness.drainedWalIds, ['wal-1', 'due-mobile-batch']);
     });
 
-    for (final trigger in [WakeTrigger.mobileBatchReady, WakeTrigger.liveTailDurable, WakeTrigger.periodic]) {
+    for (final trigger in [WakeTrigger.mobileBatchReady, WakeTrigger.periodic]) {
       test('${trigger.name}: a phone file that closes during the second background pass', () async {
         final harness = _TransferHarness(backlog: ['file-1']);
         addTearDown(harness.dispose);
@@ -674,6 +677,250 @@ void main() {
         }
       });
     }
+
+    test('liveTailDurable: a phone file that closes during a background pass drains when the window closes', () async {
+      final harness = _TransferHarness(backlog: ['file-1']);
+      addTearDown(harness.dispose);
+      harness.coordinator.setForeground(false);
+
+      final firstGate = harness.drainGate = Completer<void>();
+      final first = harness.coordinator.wake(WakeTrigger.liveTailDurable);
+      while (harness.liveCaptureDrainPasses < 1) {
+        await _settle();
+      }
+      harness.backlog.add('file-2');
+      final second = harness.coordinator.wake(WakeTrigger.liveTailDurable);
+      // The last file of the recording: nothing closes after it to wake the coordinator again.
+      harness.backlog.add('file-3');
+      final third = harness.coordinator.wake(WakeTrigger.liveTailDurable);
+      firstGate.complete();
+      await Future.wait([first, second, third]);
+      await harness.coordinator.waitUntilIdle();
+      expect(harness.drainedWalIds, ['file-1'], reason: 'both later files wait for the window');
+      expect(harness.backlog, ['file-2', 'file-3']);
+
+      harness.scheduledLiveTailWindows.single.callback();
+      await harness.coordinator.waitUntilIdle();
+
+      expect(harness.drainedWalIds, ['file-1', 'file-2', 'file-3'],
+          reason: 'one deferred pass drains everything the window held');
+      expect(harness.liveCaptureDrainPasses, 2);
+      expect(harness.discoveryPasses, 0, reason: 'a ready phone file never starts device discovery');
+      expect(harness.backlog, isEmpty);
+    });
+
+    group('background sync pacing', () {
+      setUp(() {
+        // Production reads the kill switch from PostHog; these tests answer it directly.
+        BackgroundSyncPacingGate.readFlag = (_) => false;
+      });
+
+      tearDown(() {
+        BackgroundSyncPacingGate.readFlag = null;
+      });
+
+      test('background durable live tails drain at once, then at most once a minute', () async {
+        final harness = _TransferHarness(backlog: ['file-1']);
+        addTearDown(harness.dispose);
+        harness.coordinator.setForeground(false);
+
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        expect(harness.drainedWalIds, ['file-1']);
+        expect(harness.scheduledLiveTailWindows.single.delay, const Duration(minutes: 1));
+
+        harness.backlog.add('file-2');
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        harness.backlog.add('file-3');
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        await harness.coordinator.waitUntilIdle();
+        expect(harness.drainedWalIds, ['file-1'], reason: 'nothing drains inside the window');
+        expect(harness.backlog, ['file-2', 'file-3']);
+
+        harness.scheduledLiveTailWindows.first.callback();
+        await harness.coordinator.waitUntilIdle();
+
+        expect(harness.drainedWalIds, ['file-1', 'file-2', 'file-3']);
+        expect(harness.liveCaptureDrainPasses, 2);
+        expect(harness.scheduledLiveTailWindows, hasLength(2), reason: 'the deferred pass opens the next window');
+      });
+
+      test('a window that closes with nothing new starts no pass', () async {
+        final harness = _TransferHarness();
+        addTearDown(harness.dispose);
+        harness.coordinator.setForeground(false);
+
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        harness.scheduledLiveTailWindows.single.callback();
+        await harness.coordinator.waitUntilIdle();
+
+        expect(harness.liveCaptureDrainPasses, 1);
+        expect(harness.scheduledLiveTailWindows, hasLength(1));
+      });
+
+      test("a file that closes while the window's pass is still running drains right after it", () async {
+        final harness = _TransferHarness(backlog: ['file-1']);
+        addTearDown(harness.dispose);
+        harness.coordinator.setForeground(false);
+        final gate = harness.drainGate = Completer<void>();
+
+        final first = harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        while (harness.liveCaptureDrainPasses < 1) {
+          await _settle();
+        }
+        harness.backlog.add('file-2');
+        // Joins the running pass; the window that closes here re-arms behind it.
+        unawaited(harness.coordinator.wake(WakeTrigger.liveTailDurable));
+        harness.scheduledLiveTailWindows.first.callback();
+        expect(harness.scheduledLiveTailWindows, hasLength(2),
+            reason: 'the closed window re-arms behind the running pass');
+
+        gate.complete();
+        await first;
+        await harness.coordinator.waitUntilIdle();
+
+        expect(harness.drainedWalIds, ['file-1', 'file-2']);
+        expect(harness.liveCaptureDrainPasses, 2);
+        expect(harness.maximumConcurrentDrains, 1);
+      });
+
+      test('a warm unplugged phone stretches the next background live-tail window to five minutes', () async {
+        final pacing = _FakeBacklogPacing(BacklogPacing.paced);
+        final harness = _TransferHarness(backlogPacing: pacing);
+        addTearDown(harness.dispose);
+        harness.coordinator.setForeground(false);
+
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        expect(harness.scheduledLiveTailWindows.single.delay, const Duration(minutes: 1),
+            reason: 'the reading taken as a window opens sizes the next one');
+        expect(harness.coordinator.backgroundBacklogInterval, const Duration(minutes: 5));
+
+        harness.backlog.add('file-2');
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        harness.scheduledLiveTailWindows.first.callback();
+        await harness.coordinator.waitUntilIdle();
+
+        expect(harness.drainedWalIds, ['wal-1', 'file-2']);
+        expect(harness.scheduledLiveTailWindows.last.delay, const Duration(minutes: 5));
+
+        pacing.value = BacklogPacing.normal;
+        harness.backlog.add('file-3');
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        harness.scheduledLiveTailWindows.last.callback();
+        await harness.coordinator.waitUntilIdle();
+
+        expect(harness.drainedWalIds, ['wal-1', 'file-2', 'file-3']);
+        expect(harness.coordinator.backgroundBacklogInterval, const Duration(minutes: 1),
+            reason: 'the cooler reading is in');
+        expect(harness.scheduledLiveTailWindows.last.delay, const Duration(minutes: 5),
+            reason: 'an open window keeps the interval it was armed with');
+
+        harness.backlog.add('file-4');
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        harness.scheduledLiveTailWindows.last.callback();
+        await harness.coordinator.waitUntilIdle();
+
+        expect(harness.drainedWalIds, ['wal-1', 'file-2', 'file-3', 'file-4']);
+        expect(harness.scheduledLiveTailWindows.last.delay, const Duration(minutes: 1),
+            reason: 'a cooler phone returns to one minute');
+      });
+
+      test('a pacing read that fails keeps the window at one minute', () async {
+        final harness = _TransferHarness(backlogPacing: _FailingBacklogPacing());
+        addTearDown(harness.dispose);
+        harness.coordinator.setForeground(false);
+
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        harness.backlog.add('file-2');
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        harness.scheduledLiveTailWindows.single.callback();
+        await harness.coordinator.waitUntilIdle();
+
+        expect(harness.coordinator.backgroundBacklogInterval, const Duration(minutes: 1));
+        expect(harness.scheduledLiveTailWindows, hasLength(2));
+        expect(harness.scheduledLiveTailWindows.last.delay, const Duration(minutes: 1));
+        expect(harness.drainedWalIds, ['wal-1', 'file-2']);
+      });
+
+      test('the foreground drops the window, and its wake drains what the window held', () async {
+        final harness = _TransferHarness();
+        addTearDown(harness.dispose);
+        harness.coordinator.setForeground(false);
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        harness.backlog.add('file-2');
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        final droppedWindow = harness.scheduledLiveTailWindows.single;
+
+        harness.coordinator.setForeground(true);
+        await harness.coordinator.wake(WakeTrigger.foregrounded);
+        expect(harness.drainedWalIds, ['wal-1', 'file-2']);
+        expect(harness.drainPasses, 1, reason: 'a foreground pass drains the whole backlog');
+        expect(harness.discoveryPasses, 1);
+
+        droppedWindow.callback();
+        await harness.coordinator.waitUntilIdle();
+        expect(harness.liveCaptureDrainPasses, 1, reason: 'the dropped window cannot start a pass');
+      });
+
+      test('foreground durable live tails are never paced', () async {
+        final harness = _TransferHarness(backlog: []);
+        addTearDown(harness.dispose);
+        for (final file in ['file-1', 'file-2', 'file-3']) {
+          harness.backlog.add(file);
+          await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        }
+
+        expect(harness.drainedWalIds, ['file-1', 'file-2', 'file-3']);
+        expect(harness.liveCaptureDrainPasses, 3, reason: 'every foreground live tail gets its own pass');
+        expect(harness.scheduledLiveTailWindows, isEmpty);
+      });
+
+      test('a ready mobile batch is not held by an open live-tail window', () async {
+        final harness = _TransferHarness();
+        addTearDown(harness.dispose);
+        harness.coordinator.setForeground(false);
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+
+        harness.backlog.add('due-mobile-batch');
+        await harness.coordinator.wake(WakeTrigger.mobileBatchReady);
+
+        expect(harness.drainedWalIds, ['wal-1', 'due-mobile-batch']);
+      });
+
+      test('the kill switch returns every background durable live tail to its own pass', () async {
+        BackgroundSyncPacingGate.readFlag = (_) => true;
+        final harness = _TransferHarness(backlog: ['file-1']);
+        addTearDown(harness.dispose);
+        harness.coordinator.setForeground(false);
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        expect(harness.drainedWalIds, ['file-1']);
+        harness.backlog.add('file-2');
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        expect(harness.drainedWalIds, ['file-1', 'file-2'], reason: 'no window holds the second file');
+        harness.backlog.add('file-3');
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+
+        expect(harness.drainedWalIds, ['file-1', 'file-2', 'file-3']);
+        expect(harness.liveCaptureDrainPasses, 3, reason: 'every background live tail gets its own pass');
+        expect(harness.scheduledLiveTailWindows, isEmpty);
+      });
+
+      test('dispose invalidates a pending live-tail window so it cannot start another pass', () async {
+        final harness = _TransferHarness();
+        addTearDown(harness.dispose);
+        harness.coordinator.setForeground(false);
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        harness.backlog.add('file-2');
+        await harness.coordinator.wake(WakeTrigger.liveTailDurable);
+        final pending = harness.scheduledLiveTailWindows.single;
+
+        harness.coordinator.dispose();
+        pending.callback();
+        await harness.coordinator.waitUntilIdle();
+
+        expect(harness.drainedWalIds, ['wal-1']);
+        expect(harness.backlog, ['file-2']);
+      });
+    });
 
     test('startup resumes a pending backlog once without loss or duplication', () async {
       final sharedBacklog = <String>['pending-wal'];
@@ -809,6 +1056,7 @@ class _TransferHarness {
     List<String>? backlog,
     List<String>? drainedWalIds,
     AcquireTransferLease? acquireTransferLease,
+    BacklogPacingSource? backlogPacing,
   })  : _autoUploadEnabled = autoUploadEnabled,
         backlog = backlog ?? <String>['wal-1'],
         drainedWalIds = drainedWalIds ?? <String>[] {
@@ -825,6 +1073,9 @@ class _TransferHarness {
       initiallyConnected: true,
       clock: () => DateTime.utc(2026, 1, 1),
       scheduleCooldown: (delay, callback) => scheduledCooldowns.add(_ScheduledCooldown(delay, callback)),
+      scheduleLiveTailWindow: (delay, callback) => scheduledLiveTailWindows.add(_ScheduledCooldown(delay, callback)),
+      // The production source reads the phone battery channel; a plain reading keeps the harness off it.
+      backlogPacing: backlogPacing ?? _FakeBacklogPacing(BacklogPacing.normal),
       acquireTransferLease: acquireTransferLease,
       onConnectivityRestored: () async {
         retryBudgetResets++;
@@ -839,6 +1090,7 @@ class _TransferHarness {
   final List<String> backlog;
   final List<String> drainedWalIds;
   final List<_ScheduledCooldown> scheduledCooldowns = [];
+  final List<_ScheduledCooldown> scheduledLiveTailWindows = [];
   late final RecordingTransferCoordinator coordinator;
 
   Completer<void>? reconcileGate;
@@ -936,4 +1188,18 @@ class _TransferHarness {
     await connectivity.close();
     await network.close();
   }
+}
+
+class _FakeBacklogPacing implements BacklogPacingSource {
+  _FakeBacklogPacing(this.value);
+
+  BacklogPacing value;
+
+  @override
+  Future<BacklogPacing> read() async => value;
+}
+
+class _FailingBacklogPacing implements BacklogPacingSource {
+  @override
+  Future<BacklogPacing> read() async => throw StateError('power snapshot unavailable');
 }

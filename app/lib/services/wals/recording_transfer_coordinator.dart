@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/reliability_experiments.dart';
+import 'package:omi/services/experiments/background_sync_pacing_gate.dart';
+import 'package:omi/services/wals/backlog_pacing.dart';
 import 'package:omi/services/wals/sync_wake_scope.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/upload_trace.dart';
@@ -99,6 +101,9 @@ class RecordingTransferCoordinator {
     DateTime Function()? clock,
     RecordingTransferCooldownScheduler? scheduleCooldown,
     RecordingTransferTimeoutScheduler? scheduleTimeout,
+    RecordingTransferTimeoutScheduler? scheduleLiveTailWindow,
+    BacklogPacingSource? backlogPacing,
+    BacklogPacingPolicy backlogPacingPolicy = const BacklogPacingPolicy(),
     void Function()? onTransferAdmitted,
     AcquireTransferLease? acquireTransferLease,
     RecordingTransferPass? onConnectivityRestored,
@@ -124,6 +129,9 @@ class RecordingTransferCoordinator {
         _hasPendingWork = hasPendingWork,
         _hasAcceptedJobs = hasAcceptedJobs,
         _onPassTimedOut = onPassTimedOut {
+    _scheduleLiveTailWindow = scheduleLiveTailWindow;
+    _backlogPacingSource = backlogPacing ?? _backlogPacingSource;
+    _pacingPolicy = backlogPacingPolicy;
     _configured = true;
     _listenToConnectivity(connectivityChanges, initiallyConnected, networkChanges);
     _armWatchdog();
@@ -179,6 +187,10 @@ class RecordingTransferCoordinator {
   final DateTime Function() _clock;
   RecordingTransferCooldownScheduler? _scheduleCooldown;
   RecordingTransferTimeoutScheduler? _scheduleTimeout;
+  RecordingTransferTimeoutScheduler? _scheduleLiveTailWindow;
+  BacklogPacingSource _backlogPacingSource = const PhoneBacklogPacingSource();
+  BacklogPacingPolicy _pacingPolicy = const BacklogPacingPolicy();
+  BacklogPacing _backlogPacing = BacklogPacing.normal;
   void Function()? _onTransferAdmitted;
   AcquireTransferLease? _acquireTransferLease;
   RecordingTransferPass? _onConnectivityRestored;
@@ -214,10 +226,14 @@ class RecordingTransferCoordinator {
   StreamSubscription<void>? _networkChangeSubscription;
   Timer? _watchdogTimer;
   Timer? _cooldownTimer;
+  Timer? _liveTailWindowTimer;
   Future<void>? _inFlight;
   WakeTrigger? _pendingWake;
   WakeTrigger? _wakeBeforeConfigured;
   bool _configured = false;
+  int _liveTailWindowGeneration = 0;
+  bool _liveTailWindowOpen = false;
+  bool _liveTailDeferred = false;
   final _foregroundState = ValueNotifier(true);
   ValueListenable<bool> get foregroundState => _foregroundState;
   bool get _foreground => _foregroundState.value;
@@ -256,6 +272,10 @@ class RecordingTransferCoordinator {
   /// [waitUntilIdle] rather than a wall-clock sleep.
   bool get hasInFlight => _inFlight != null;
 
+  /// How far apart background sync wakes may start. One minute, or five when
+  /// the phone is unplugged and warm; see [BacklogPacing].
+  Duration get backgroundBacklogInterval => _pacingPolicy.interval(_backlogPacing);
+
   /// Completes when no recovery pass is running, including wakes chained from
   /// [_pendingWake]. Bounded: a stuck pass fails instead of hanging teardown.
   Future<void> waitUntilIdle({int maxTurns = 32}) async {
@@ -291,6 +311,7 @@ class RecordingTransferCoordinator {
     bool Function()? hasPendingWork,
     bool Function()? hasAcceptedJobs,
     RecordingTransferPassTimedOut? onPassTimedOut,
+    BacklogPacingSource? backlogPacing,
   }) {
     _reconcile = reconcile;
     _discover = discover;
@@ -298,6 +319,7 @@ class RecordingTransferCoordinator {
     _drain = drain;
     _drainLiveCapture = drainLiveCapture;
     _autoUploadEnabled = autoUploadEnabled;
+    _backlogPacingSource = backlogPacing ?? _backlogPacingSource;
     _onTransferAdmitted = onTransferAdmitted ?? _onTransferAdmitted;
     _acquireTransferLease = acquireTransferLease ?? _acquireTransferLease;
     _onConnectivityRestored = onConnectivityRestored ?? _onConnectivityRestored;
@@ -357,6 +379,12 @@ class RecordingTransferCoordinator {
   void setForeground(bool isForeground) {
     if (!isForeground && !_announcesReadyPhoneFile(_pendingWake)) {
       _pendingWake = null;
+    }
+    if (isForeground) {
+      // Foreground passes are never paced. The foregrounded wake that follows
+      // drains every phone file a deferred live-tail wake announced.
+      _cancelLiveTailWindow();
+      _liveTailDeferred = false;
     }
     _foregroundState.value = isForeground;
   }
@@ -421,6 +449,18 @@ class RecordingTransferCoordinator {
       return Future.value();
     }
 
+    // Every durable live tail wakes us. In the background the first wake of a
+    // [backgroundBacklogInterval] window starts a pass; the rest wait for the
+    // window to close and then run as one pass over everything that accumulated.
+    if (!_foreground && trigger == WakeTrigger.liveTailDurable && BackgroundSyncPacingGate.enabled) {
+      if (_liveTailWindowOpen) {
+        _liveTailDeferred = true;
+        final active = _inFlight;
+        return active ?? Future.value();
+      }
+      _openLiveTailWindow();
+    }
+
     final active = _inFlight;
     if (active != null) {
       UploadTrace.instance.noteGate('in_flight');
@@ -440,6 +480,50 @@ class RecordingTransferCoordinator {
       }
     }).ignore();
     return pass;
+  }
+
+  /// Arms the background live-tail window and samples the pacing that will
+  /// size the next one. This window keeps the interval it was armed with.
+  void _openLiveTailWindow() {
+    _liveTailWindowTimer?.cancel();
+    _liveTailWindowOpen = true;
+    final generation = ++_liveTailWindowGeneration;
+    void elapsed() => _closeLiveTailWindow(generation);
+    final scheduler = _scheduleLiveTailWindow;
+    final interval = backgroundBacklogInterval;
+    if (scheduler != null) {
+      scheduler(interval, elapsed);
+    } else {
+      _liveTailWindowTimer = Timer(interval, elapsed);
+    }
+    unawaited(_readBacklogPacing());
+  }
+
+  void _closeLiveTailWindow(int generation) {
+    if (generation != _liveTailWindowGeneration) return;
+    _liveTailWindowTimer = null;
+    _liveTailWindowOpen = false;
+    if (!_liveTailDeferred) return;
+    _liveTailDeferred = false;
+    unawaited(_wakeUpload(WakeTrigger.liveTailDurable));
+  }
+
+  void _cancelLiveTailWindow() {
+    // Invalidate injected-scheduler callbacks too: those timers are not held
+    // in [_liveTailWindowTimer], so cancelling the native timer is not enough.
+    _liveTailWindowGeneration++;
+    _liveTailWindowTimer?.cancel();
+    _liveTailWindowTimer = null;
+    _liveTailWindowOpen = false;
+  }
+
+  Future<void> _readBacklogPacing() async {
+    // The source already answers normal for an unavailable reading.
+    try {
+      _backlogPacing = await _backlogPacingSource.read();
+    } catch (_) {
+      _backlogPacing = BacklogPacing.normal;
+    }
   }
 
   /// The wakes for one phone file that has just become uploadable. Nothing wakes the coordinator for that
@@ -757,5 +841,7 @@ class RecordingTransferCoordinator {
     _watchdogTimer = null;
     _cooldownTimer?.cancel();
     _cooldownTimer = null;
+    _cancelLiveTailWindow();
+    _liveTailDeferred = false;
   }
 }

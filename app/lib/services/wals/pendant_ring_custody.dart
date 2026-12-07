@@ -1094,6 +1094,15 @@ class PendantRingCustody {
 
   bool hasConnection(String deviceId, int epoch) => _state(deviceId, epoch)?.connected ?? false;
 
+  /// Whether the [epoch] connection holds its live-persist grant with intact
+  /// evidence. While it does, the ring keeps every live record the phone has
+  /// not durably flushed (section 3), so a caller may hold that audio in memory
+  /// longer; a caller may never use it to drop audio.
+  bool livePersistActive(String deviceId, int epoch) {
+    final state = _state(deviceId, epoch);
+    return state != null && state.connected && state.liveEnabled && !state.evidenceBroken && !state.incarnationInvalid;
+  }
+
   int? acknowledgedReadSeqFor(String deviceId, int epoch, int ringId) {
     final state = _state(deviceId, epoch);
     return state != null && !state.incarnationInvalid && state.checkpoint.ringId == ringId

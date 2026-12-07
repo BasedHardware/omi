@@ -9,6 +9,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/experiments/background_sync_pacing_gate.dart';
 import 'package:omi/services/wals.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -237,6 +238,133 @@ void main() {
     syncs.finished.complete(null);
     await sync;
     await tester.pump(const Duration(milliseconds: 100));
+  });
+
+  /// A provider for an empty screen. Its pacing answer and background interval
+  /// are handed in directly instead of being read from PostHog and the phone.
+  SyncProvider offscreenProvider(_Syncs syncs, ValueNotifier<bool> foreground, {required bool pacingEnabled}) {
+    BackgroundSyncPacingGate.readFlag = (_) => !pacingEnabled;
+    addTearDown(() => BackgroundSyncPacingGate.readFlag = null);
+    final provider = SyncProvider(
+      walService: _WalService(syncs),
+      uploadGate: _gate(),
+      startBackgroundSync: false,
+      foregroundState: foreground,
+      backgroundPublishInterval: () => const Duration(minutes: 1),
+    );
+    addTearDown(provider.dispose);
+    addTearDown(foreground.dispose);
+    return provider;
+  }
+
+  testWidgets('a minute of background WAL events costs one inventory read and no loading flash', (tester) async {
+    final syncs = _Syncs([]);
+    final provider = offscreenProvider(syncs, ValueNotifier(false), pacingEnabled: true);
+    await provider.initialized;
+    var notifications = 0;
+    provider.addListener(() => notifications++);
+    syncs.inventoryReads = notifications = 0;
+    final blocked = syncs.blockedRead = Completer<List<Wal>>();
+
+    for (var second = 0; second < 59; second++) {
+      provider.onWalUpdated();
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(syncs.inventoryReads, 0, reason: 'nobody is watching, so the refresh can wait');
+    await tester.pump(const Duration(seconds: 1));
+    expect(syncs.inventoryReads, 1, reason: 'a minute of events is one inventory read');
+    expect(notifications, 0, reason: 'a background refresh sends no loading flash');
+    syncs.blockedRead = null;
+    blocked.complete([]);
+    await tester.pump();
+    expect(notifications, 1, reason: 'the finished refresh still publishes');
+
+    for (var second = 0; second < 59; second++) {
+      provider.onWalUpdated();
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(syncs.inventoryReads, 1, reason: 'the next minute of events is still being coalesced');
+    await tester.pump(const Duration(seconds: 1));
+    expect(syncs.inventoryReads, 2);
+    expect(notifications, 2);
+  });
+
+  testWidgets('the foreground publishes at once what a background window was holding', (tester) async {
+    final syncs = _Syncs([]);
+    final foreground = ValueNotifier(false);
+    final provider = offscreenProvider(syncs, foreground, pacingEnabled: true);
+    await provider.initialized;
+    syncs.inventoryReads = 0;
+
+    provider.onWalUpdated();
+    await tester.pump(const Duration(seconds: 30));
+    expect(syncs.inventoryReads, 0, reason: 'half of a background window has elapsed');
+    foreground.value = true;
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(syncs.inventoryReads, 1, reason: 'a screen that just came back never waits out a background window');
+
+    foreground.value = false;
+    provider.onWalUpdated();
+    await tester.pump(const Duration(seconds: 59));
+    expect(syncs.inventoryReads, 1, reason: 'off screen again, the window is a minute again');
+    await tester.pump(const Duration(seconds: 1));
+    expect(syncs.inventoryReads, 2);
+  });
+
+  testWidgets('background sync progress publishes once a minute and catches up on return', (tester) async {
+    final syncs = _Syncs([]);
+    final foreground = ValueNotifier(false);
+    final provider = offscreenProvider(syncs, foreground, pacingEnabled: true);
+    await provider.initialized;
+    late Future<void> sync;
+    sync = provider.syncWals();
+    await tester.pump();
+    expect(syncs.entered.isCompleted, isTrue);
+    var notifications = 0;
+    provider.addListener(() => notifications++);
+    void report(double percentage) => provider.onWalSyncedProgress(
+          percentage,
+          phase: SyncPhase.uploadingToCloud,
+          speedKBps: 12,
+          currentFile: 1,
+          totalFiles: 10,
+          uploadedBytes: 100,
+          totalBytesToUpload: 1000,
+        );
+    report(0.1);
+    await tester.pump();
+    notifications = 0;
+
+    for (var second = 1; second <= 30; second++) {
+      report(0.1 + second / 1000);
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(notifications, 0, reason: 'progress on an empty screen publishes nothing for a minute');
+    expect(provider.syncState.progress, closeTo(0.1 + 30 / 1000, 1e-9), reason: 'the state itself stays current');
+    await tester.pump(const Duration(seconds: 30));
+    expect(notifications, 1, reason: 'the window closes into a single publication');
+
+    report(0.5);
+    await tester.pump(const Duration(seconds: 20));
+    expect(notifications, 1);
+    foreground.value = true;
+    expect(notifications, 2, reason: 'the first frame after return shows the progress the window held back');
+    syncs.finished.complete(null);
+    await sync;
+  });
+
+  testWidgets('the pacing kill switch keeps the 100 ms window off screen', (tester) async {
+    final syncs = _Syncs([]);
+    final provider = offscreenProvider(syncs, ValueNotifier(false), pacingEnabled: false);
+    await provider.initialized;
+    var notifications = 0;
+    provider.addListener(() => notifications++);
+    syncs.inventoryReads = notifications = 0;
+
+    provider.onWalUpdated();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(syncs.inventoryReads, 1);
+    expect(notifications, 2, reason: 'loading, then the finished refresh, exactly as before');
   });
 
   for (final semantics in [false, true]) {

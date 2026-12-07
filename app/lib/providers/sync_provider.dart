@@ -23,6 +23,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/capture/capture_stall_detector.dart';
 import 'package:omi/services/connectivity_service.dart';
+import 'package:omi/services/experiments/background_sync_pacing_gate.dart';
 import 'package:omi/services/experiments/pendant_ring_drain_gate.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/services.dart';
@@ -150,6 +151,28 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   Future<void>? _walUpdateRefresh;
   bool _walUpdatePending = false;
   Timer? _progressNotifyTimer;
+  final ValueListenable<bool> _foregroundState;
+  final Duration Function() _backgroundPublishInterval;
+
+  /// Sync state publishes 100 ms after an event in the foreground. In the
+  /// background nobody is watching, so the interval is the coordinator's
+  /// [RecordingTransferCoordinator.backgroundBacklogInterval] instead.
+  Duration _publishInterval() => _publishesPromptly ? _uiPublishInterval : _backgroundPublishInterval();
+  bool get _publishesPromptly => _foregroundState.value || !BackgroundSyncPacingGate.enabled;
+
+  /// Re-arms whatever a background interval was still holding, so the first
+  /// frame the user returns to is current.
+  void _onForegroundChanged() {
+    if (_isDisposed || !_publishesPromptly) return;
+    final walUpdate = _walUpdateTimer != null;
+    final progress = _progressNotifyTimer != null;
+    _walUpdateTimer?.cancel();
+    _walUpdateTimer = null;
+    _progressNotifyTimer?.cancel();
+    _progressNotifyTimer = null;
+    if (walUpdate) _scheduleWalUpdate();
+    if (progress && _syncState.isSyncing) notifyListeners();
+  }
 
   @override
   void notifyListeners() {
@@ -430,6 +453,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     @visibleForTesting Future<void> Function(WakeTrigger trigger)? wakeTransfer,
     @visibleForTesting SyncTransferKeepAlive? keepAlive,
     @visibleForTesting CaptureWedgeMonitor? captureWedgeMonitor,
+    @visibleForTesting ValueListenable<bool>? foregroundState,
+    @visibleForTesting Duration Function()? backgroundPublishInterval,
   })  : _walServiceOverride = walService,
         _uploadGate = uploadGate ?? SyncUploadGate.instance,
         _startBackgroundSync = startBackgroundSync,
@@ -437,7 +462,11 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         _startRecovery = startRecovery ?? (() => RecordingTransferCoordinator.instance.wake(WakeTrigger.startup)),
         _wakeTransfer = wakeTransfer ?? ((trigger) => RecordingTransferCoordinator.instance.wake(trigger)),
         _keepAlive = keepAlive ?? SyncTransferKeepAlive.instance,
+        _foregroundState = foregroundState ?? RecordingTransferCoordinator.instance.foregroundState,
+        _backgroundPublishInterval =
+            backgroundPublishInterval ?? (() => RecordingTransferCoordinator.instance.backgroundBacklogInterval),
         _captureWedgeMonitor = captureWedgeMonitor ?? CaptureWedgeMonitor.instance {
+    _foregroundState.addListener(_onForegroundChanged);
     _walService.subscribe(this, this);
     _audioPlayerUtils.addListener(_onAudioPlayerStateChanged);
     _rateLimitWasActive = SyncRateLimiter.instance.isLimited;
@@ -828,7 +857,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       // supersede any queued background read.
       _cancelQueuedWalUpdates();
       _isLoadingWals = true;
-      notifyListeners();
+      // Nobody is watching a background "loading" flash; the finished refresh still publishes.
+      if (_publishesPromptly) notifyListeners();
 
       final wals = await _walService.getSyncs().getAllWals();
       if (!_isCurrent(generation)) return;
@@ -1562,7 +1592,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   void _scheduleWalUpdate() {
     if (_isDisposed || !_walUpdatePending || _walUpdateTimer != null || _walUpdateRefresh != null) return;
     final generation = _sessionGeneration;
-    _walUpdateTimer = Timer(_uiPublishInterval, () {
+    _walUpdateTimer = Timer(_publishInterval(), () {
       _walUpdateTimer = null;
       if (!_isCurrent(generation) || _walUpdateRefresh != null) return;
       final refresh = _refreshWals(generation);
@@ -1665,7 +1695,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     }
     _syncState = next;
     final generation = _admittedWorkGeneration;
-    _progressNotifyTimer ??= Timer(_uiPublishInterval, () {
+    _progressNotifyTimer ??= Timer(_publishInterval(), () {
       _progressNotifyTimer = null;
       if (_isCurrent(generation) && _syncState.isSyncing) notifyListeners();
     });
@@ -1765,6 +1795,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   @override
   void dispose() {
+    _foregroundState.removeListener(_onForegroundChanged);
     _endPhaseWork();
     _derived?.dispose();
     _cancelQueuedWalUpdates();

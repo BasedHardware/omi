@@ -474,4 +474,52 @@ void main() {
     expect(captured.any(sync.isFrameDurable), isFalse, reason: 'a superseded generation never counts');
     gate = false;
   });
+
+  group('livePersistActive', () {
+    // Wave 5B background pacing keeps live audio in memory for up to 30 seconds
+    // only while this reads true, so every way a connection stops vouching for
+    // its tail has to read false.
+    test('is true only for a connected epoch holding an intact live-persist grant', () async {
+      final custody = manager();
+      expect(custody.livePersistActive('dev', 1), isFalse, reason: 'no connection has begun');
+
+      await custody.beginConnection('dev', 1, info(42), effectiveCaps: 0x0F);
+      expect(custody.livePersistActive('dev', 1), isFalse, reason: 'connected, but the app has not opted in');
+
+      custody.setLivePersistEnabled('dev', 1, true);
+      expect(custody.livePersistActive('dev', 1), isTrue);
+      expect(custody.livePersistActive('dev', 2), isFalse, reason: 'another epoch of the same pendant');
+      expect(custody.livePersistActive('other', 1), isFalse, reason: 'another pendant');
+
+      custody.setLivePersistEnabled('dev', 1, false);
+      expect(custody.livePersistActive('dev', 1), isFalse,
+          reason: 'the grant belongs to one connection and is revocable');
+    });
+
+    for (final (reason, lose) in [
+      (
+        'the connection ends',
+        (PendantRingCustody custody) => custody.endConnection('dev', 1),
+      ),
+      (
+        'a live mark names another ring',
+        (PendantRingCustody custody) => custody.observeLiveMark('dev', 1, mark(43, 0, 0)),
+      ),
+      (
+        'the live evidence breaks',
+        (PendantRingCustody custody) => custody.noteMismatch('dev', 1),
+      ),
+    ]) {
+      test('reads false once $reason', () async {
+        final custody = manager();
+        await custody.beginConnection('dev', 1, info(42), effectiveCaps: 0x0F);
+        custody.setLivePersistEnabled('dev', 1, true);
+        expect(custody.livePersistActive('dev', 1), isTrue);
+
+        lose(custody);
+
+        expect(custody.livePersistActive('dev', 1), isFalse);
+      });
+    }
+  });
 }
