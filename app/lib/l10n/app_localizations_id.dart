@@ -9064,6 +9064,17 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncStatusWaiting => 'Menunggu sinkronisasi';
 
   @override
+  String get syncStatusAutoUploadOff => 'Unggah otomatis nonaktif';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Unggah otomatis nonaktif karena Anda memakai penyedia transkripsi sendiri. “Sinkronkan” mengirim rekaman ini ke Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Unggah otomatis nonaktif karena “Sinkronisasi otomatis” dimatikan. “Sinkronkan” mengirim rekaman ini ke Omi.';
+
+  @override
   String get syncStatusRetrying => 'Gagal diproses — mencoba lagi';
 
   @override

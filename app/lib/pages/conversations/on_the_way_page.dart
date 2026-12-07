@@ -25,6 +25,7 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
+import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
 /// Recordings on their way to becoming conversations, opened from the device's Catching up
@@ -93,8 +94,11 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         final now = widget.clock?.call() ?? clock.now();
         final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
         final localeName = OmiDateFormat.of(context).localeName;
+        final uploadOff = autoUploadOff();
         final work = _PendingWork.collect(p, processing, store.pending, l,
-            nowSeconds: nowSeconds, heldStatus: (capturedAt) => heldRecordingStatus(l, localeName, capturedAt, now));
+            nowSeconds: nowSeconds,
+            uploadOff: uploadOff,
+            heldStatus: (capturedAt) => heldRecordingStatus(l, localeName, capturedAt, now));
         final stalled = p.derivedWals.stalledUploadsAt(nowSeconds: nowSeconds);
         // Recordings that failed or were refused recover without the user; they are not rows
         // here, but they keep the page from claiming everything is synced.
@@ -122,9 +126,12 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                 child: Text(
                   pipeline.transferring
                       ? l.onTheWayMovingFromOmi
-                      : online
-                          ? l.onTheWayUploadsByItself
-                          : l.onTheWayUploadsWhenOnline,
+                      // Nothing uploads by itself while automatic upload is off: say that instead.
+                      : uploadOff != null && work.waitsForManualSync
+                          ? autoUploadOffLine(uploadOff, l)
+                          : online
+                              ? l.onTheWayUploadsByItself
+                              : l.onTheWayUploadsWhenOnline,
                   style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
                 ),
               ),
@@ -262,6 +269,9 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         statuses[day] = items.firstWhere((i) => i.needsAttention).label;
       } else if (items.any((i) => i.moving)) {
         statuses[day] = l.onTheWayDayUploading;
+      } else if (items.any((i) => i.waitsForManualSync)) {
+        // Not Next or Queued: no upload drain takes these.
+        statuses[day] = l.syncStatusAutoUploadOff;
       } else if (items.any((i) => i.step == 1)) {
         waiting.add(day);
       } else {
@@ -295,7 +305,9 @@ class _PendingWork {
   /// not a row.
   factory _PendingWork.collect(
       SyncProvider p, List<ServerConversation> processing, List<PendingWorkItem> serverWork, AppLocalizations l,
-      {required int nowSeconds, required String Function(DateTime capturedAt) heldStatus}) {
+      {required int nowSeconds,
+      required AutoUploadOff? uploadOff,
+      required String Function(DateTime capturedAt) heldStatus}) {
     final processingIds = {for (final c in processing) c.id};
     final walRows = p.derivedWals.pendingWorkAt(nowSeconds: nowSeconds);
     // Stalled uploads are listed under Needs attention; their still-processing server
@@ -348,7 +360,11 @@ class _PendingWork {
         // (ruling David 2026-11-29): only the Offline Sync inventory lists them. They still upload.
         continue;
       } else {
-        item = _PendingItem.block(block, start: start, label: _syncingLabel(block, l), step: 1);
+        item = _PendingItem.block(block,
+            start: start,
+            label: _syncingLabel(block, l, uploadOff),
+            step: 1,
+            waitsForManualSync: uploadOff != null && block.wals.any(walWaitsForManualSync));
       }
       addRecord(item);
     }
@@ -388,11 +404,14 @@ class _PendingWork {
 
   bool get isEmpty => dated.isEmpty && undated.isEmpty;
 
-  static String _syncingLabel(RecordingBlock block, AppLocalizations l) {
+  /// A recording on the phone waits for a manual Sync because automatic upload is off.
+  bool get waitsForManualSync => [...dated, ...undated].any((i) => i.waitsForManualSync);
+
+  static String _syncingLabel(RecordingBlock block, AppLocalizations l, AutoUploadOff? uploadOff) {
     final onDevice = walIsOnDevice(block.representative);
     final moving = block.state == WalSyncDisplayState.syncing;
     if (onDevice) return moving ? l.syncCardDownloadingTitle : l.syncStatusOnDevice;
-    return moving ? l.syncCardUploadingTitle : l.syncStatusWaiting;
+    return moving ? l.syncCardUploadingTitle : walWaitingLabel(block.wals, l, uploadOff);
   }
 }
 
@@ -408,10 +427,15 @@ class _PendingItem {
         isRecording = true,
         recordingCount = 1,
         isServer = true,
+        waitsForManualSync = false,
         allowanceHeldUntil = 0;
 
   _PendingItem.block(RecordingBlock block,
-      {required this.start, required this.label, required this.step, this.allowanceHeldUntil = 0})
+      {required this.start,
+      required this.label,
+      required this.step,
+      this.allowanceHeldUntil = 0,
+      this.waitsForManualSync = false})
       : seconds = block.seconds,
         moving = block.state == WalSyncDisplayState.syncing,
         isRecording = true,
@@ -426,6 +450,7 @@ class _PendingItem {
         isRecording = false,
         recordingCount = 0,
         isServer = false,
+        waitsForManualSync = false,
         allowanceHeldUntil = 0;
 
   /// Server-reported work's start, or null when missing or implausible.
@@ -447,6 +472,7 @@ class _PendingItem {
         isRecording = true,
         recordingCount = work.recordingCount,
         isServer = true,
+        waitsForManualSync = false,
         allowanceHeldUntil = 0;
 
   final DateTime? start;
@@ -460,6 +486,9 @@ class _PendingItem {
   final bool isRecording;
   final int recordingCount;
   final bool isServer;
+
+  /// On the phone with automatic upload off: only the user's Sync sends it.
+  final bool waitsForManualSync;
 
   /// 1: still syncing, 2: transcribing, 3: writing the conversation, 0: failed or refused.
   final int step;

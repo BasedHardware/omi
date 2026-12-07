@@ -9054,6 +9054,17 @@ class AppLocalizationsEt extends AppLocalizations {
   String get syncStatusWaiting => 'Ootab sünkroonimist';
 
   @override
+  String get syncStatusAutoUploadOff => 'Automaatne üleslaadimine on väljas';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automaatne üleslaadimine on väljas, sest kasutate oma transkriptsiooniteenust. „Sünkrooni“ saadab need salvestised Omi-sse.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automaatne üleslaadimine on väljas, sest „Automaatne sünkroonimine“ on välja lülitatud. „Sünkrooni“ saadab need salvestised Omi-sse.';
+
+  @override
   String get syncStatusRetrying => 'Töötlemine ebaõnnestus — proovin uuesti';
 
   @override

@@ -9082,6 +9082,17 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncStatusWaiting => 'Gaida sinhronizāciju';
 
   @override
+  String get syncStatusAutoUploadOff => 'Automātiskā augšupielāde izslēgta';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automātiskā augšupielāde ir izslēgta, jo izmantojat savu transkripcijas pakalpojumu. “Sinhronizēt” nosūta šos ierakstus uz Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automātiskā augšupielāde ir izslēgta, jo “Automātiska sinhronizācija” ir izslēgta. “Sinhronizēt” nosūta šos ierakstus uz Omi.';
+
+  @override
   String get syncStatusRetrying => 'Neizdevās apstrādāt — mēģina vēlreiz';
 
   @override

@@ -1,0 +1,50 @@
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/sync/offline_sync_amounts.dart';
+
+/// Why recordings on the phone do not upload by themselves.
+enum AutoUploadOff {
+  /// A transcription provider other than Omi is selected: uploads wait for a manual Sync.
+  customStt('custom_transcription_provider'),
+
+  /// The Auto-Sync switch in device settings is off.
+  autoSyncOff('auto_sync_off');
+
+  const AutoUploadOff(this.diagnosticsName);
+
+  final String diagnosticsName;
+}
+
+/// Null while uploads start by themselves. The transfer coordinator's `autoUploadEnabled` and the
+/// sync screens read this one answer, so a status never promises an upload the app will not start.
+AutoUploadOff? autoUploadOff() {
+  final prefs = SharedPreferencesUtil();
+  if (prefs.useCustomStt) return AutoUploadOff.customStt;
+  if (!prefs.autoSyncOfflineRecordings) return AutoUploadOff.autoSyncOff;
+  return null;
+}
+
+/// A recording on the phone that only a manual Sync moves while automatic upload is off: never
+/// attempted, bound for the cloud, not a backup copy of a saved conversation, not held for the user.
+bool walWaitsForManualSync(Wal wal) =>
+    wal.status == WalStatus.miss &&
+    wal.syncDisplayState == WalSyncDisplayState.waiting &&
+    !walIsOnDevice(wal) &&
+    !wal.onDeviceOnly &&
+    !wal.holdForUser &&
+    !walIsConversationCopy(wal);
+
+/// Diagnostics export fields: the transcription mode (never a provider name or key) and whether
+/// uploads start by themselves, with the reason when they do not.
+Map<String, Object?> autoUploadDiagnosticsFields() {
+  final prefs = SharedPreferencesUtil();
+  final off = autoUploadOff();
+  return {
+    'transcription_mode': !prefs.useCustomStt
+        ? 'omi'
+        : prefs.onDeviceSttSelected
+            ? 'on_device'
+            : 'custom_provider',
+    'automatic_upload': {'enabled': off == null, 'off_reason': off?.diagnosticsName},
+  };
+}

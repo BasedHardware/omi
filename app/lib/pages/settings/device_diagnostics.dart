@@ -28,6 +28,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/share_sheet.dart';
+import 'package:omi/utils/sync/auto_upload_gate.dart';
 
 class DeviceDiagnostics extends StatefulWidget {
   final String deviceId;
@@ -165,6 +166,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       'hardware_revision': device?.hardwareRevision,
       'firmware': device?.firmwareRevision,
       'ring_custody': ringCustody,
+      ...autoUploadDiagnosticsFields(),
       'timezone_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
       // Live readings, only valid while the link is up: onDeviceDisconnected() forces
       // isCharging false on link loss, so report null (unknown) instead of a stale snapshot.

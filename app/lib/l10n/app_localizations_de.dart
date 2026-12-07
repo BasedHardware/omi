@@ -9136,6 +9136,17 @@ class AppLocalizationsDe extends AppLocalizations {
   String get syncStatusWaiting => 'Wartet auf Synchronisierung';
 
   @override
+  String get syncStatusAutoUploadOff => 'Automatischer Upload aus';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Der automatische Upload ist aus, weil du einen eigenen Transkriptionsanbieter verwendest. „Synchronisieren“ sendet diese Aufnahmen an Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Der automatische Upload ist aus, weil „Automatische Synchronisierung“ ausgeschaltet ist. „Synchronisieren“ sendet diese Aufnahmen an Omi.';
+
+  @override
   String get syncStatusRetrying => 'Verarbeitung fehlgeschlagen — wird wiederholt';
 
   @override

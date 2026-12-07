@@ -9060,6 +9060,17 @@ class AppLocalizationsFa extends AppLocalizations {
   String get syncStatusWaiting => 'در انتظار همگام‌سازی';
 
   @override
+  String get syncStatusAutoUploadOff => 'بارگذاری خودکار خاموش است';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'بارگذاری خودکار خاموش است چون از سرویس رونویسی خودتان استفاده می‌کنید. «همگام‌سازی» این ضبط‌ها را به Omi می‌فرستد.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'بارگذاری خودکار خاموش است چون «همگام‌سازی خودکار» خاموش است. «همگام‌سازی» این ضبط‌ها را به Omi می‌فرستد.';
+
+  @override
   String get syncStatusRetrying => 'پردازش ناموفق — تلاش مجدد';
 
   @override
