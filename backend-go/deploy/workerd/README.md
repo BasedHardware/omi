@@ -185,7 +185,11 @@ For rollback after arming, close and drain Go admission and finish armed deletio
 deploying `go_queue_erase_required: false`. Verify the flag on all deletion runtimes and drain
 in-flight work from their older revisions. Release can then clear `WORKERD_ERASE_ENABLED`
 and set `WORKERD_ERASE_ROLLBACK_DISARMED=true` for the protected rollback to the recorded
-pre-listener Helm revision. Clear the rollback variable after the operation. If no prior
+pre-listener Helm revision. While the listener is enabled, install and rollback must
+preserve its IP, TLS Secret, audience and caller subject. To change any of them, use
+the same executor disarm and listener-off rollback, then install and verify the new
+listener before arming the executor again. Clear the rollback variable after the
+rollback. If no prior
 revision exists, Release uses the reviewed first-install removal procedure after the same
 disarm checks.
 

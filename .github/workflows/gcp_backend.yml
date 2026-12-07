@@ -1233,17 +1233,24 @@ jobs:
           live_values="$(helm -n "$NAMESPACE" get values "$RELEASE" --all -o json)"
           live_intake="$(jq -r '.intake.enabled // false' <<< "$live_values")"
           if [[ "$RELEASE" == prod-omi-workerd && "$(jq -r '.erase.enabled // false' <<< "$live_values")" == true ]]; then
-            if [[ "$ACTION" == install && -z "$RELEASE_VALUES" ]]; then
-              echo '::error::Refusing to remove the running queue-erase listener during install.' >&2
-              exit 1
-            fi
+            target_values='{}'
             if [[ "$ACTION" == rollback ]]; then
               [[ "$REQUESTED_REVISION" =~ ^[1-9][0-9]*$ ]] || exit 1
               target_values="$(helm -n "$NAMESPACE" get values "$RELEASE" --revision "$REQUESTED_REVISION" --all -o json)"
-              if [[ "$(jq -r '.erase.enabled // false' <<< "$target_values")" != true && "$ERASE_ROLLBACK_DISARMED" != true ]]; then
-                echo '::error::Refusing to roll back to a revision without the queue-erase listener.' >&2
+            elif [[ -n "$RELEASE_VALUES" ]]; then
+              # Workerd protected values are generated as JSON before the Helm steps.
+              target_values="$(cat "$RELEASE_VALUES")"
+            fi
+            if ! jq -e --argjson live "$live_values" '
+              def listener: .erase | {enabled, loadBalancerIP, tlsSecret, audience, callerSubject};
+              (.erase.enabled == true) and (listener == ($live | listener))
+            ' <<< "$target_values" >/dev/null; then
+              # After executor disarm, restore a listener-off revision before changing its inputs.
+              [[ "$ACTION" == rollback && "$ERASE_ROLLBACK_DISARMED" == true &&
+                 "$(jq -r '.erase.enabled | if . == null then false else . end' <<< "$target_values")" == false ]] || {
+                echo '::error::Refusing to change or remove the running queue-erase listener. Disarm the executor and roll back to a listener-off revision first.' >&2
                 exit 1
-              fi
+              }
             fi
           fi
           if [[ "$live_intake" != false ]]; then
