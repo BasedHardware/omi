@@ -119,6 +119,7 @@ class LockedUplinkPark {
     required void Function(String reason) onUnpark,
     required Future<void> Function() sealAndFlush,
     required this.wake,
+    this.burstWake,
   })  : _scheduling = scheduling,
         _now = now,
         _inputs = inputs,
@@ -146,6 +147,10 @@ class LockedUplinkPark {
 
   /// Offers sealed WALs for upload (production: the transfer coordinator's mobileBatchReady wake).
   Future<void> Function() wake;
+
+  /// Offers the burst window's uploads (production: the coordinator's parkedUplinkBurst wake, which
+  /// also drains historical backlog held back while parked). Null bursts through [wake].
+  Future<void> Function()? burstWake;
 
   DateTime? _pausedSince;
   bool _parked = false;
@@ -236,7 +241,7 @@ class LockedUplinkPark {
     _recheck?.cancel();
     _recheck = null;
     _burst = _scheduling.periodic(burstInterval, (_) {
-      if (evaluate() == null) unawaited(_safeWake());
+      if (evaluate() == null) unawaited(_safeWake(burst: true));
     });
     Logger.debug('[Capture] locked_uplink_park: parked');
     _onPark();
@@ -278,9 +283,9 @@ class LockedUplinkPark {
     await _safeWake();
   }
 
-  Future<void> _safeWake() async {
+  Future<void> _safeWake({bool burst = false}) async {
     try {
-      await wake();
+      await (burst ? burstWake ?? wake : wake)();
     } catch (error) {
       Logger.debug('[Capture] locked_uplink_park: burst wake failed: $error');
     }

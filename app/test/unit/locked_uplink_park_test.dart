@@ -8,6 +8,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
+import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
@@ -232,6 +233,19 @@ void main() {
       expect(h.park.parked, isTrue);
     });
 
+    test('bursts use the burst wake when one is set; the unpark tail keeps the plain wake', () async {
+      final h = _Harness();
+      h.park.burstWake = () async => h.log.add('burst');
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      h.log.clear();
+      await h.elapse(LockedUplinkPark.burstInterval);
+      expect(h.log, ['burst']);
+      h.park.appResumed();
+      await pumpEventQueue();
+      expect(h.log, ['burst', 'seal', 'unpark:app_resumed', 'wake']);
+    });
+
     test('bursts every 150 s while parked', () async {
       final h = _Harness();
       h.park.appPaused();
@@ -421,7 +435,9 @@ void main() {
       events = <String>[];
       nextSeq = 0;
       controllerDisposedInTest = false;
-      world.controller.lockedUplinkParkForTesting.wake = () async => events.add('burst');
+      final park = world.controller.lockedUplinkParkForTesting;
+      park.wake = () async => events.add('wake');
+      park.burstWake = () async => events.add('burst');
       emitSequentialAudio(20);
       await world.settle();
     });
@@ -504,6 +520,19 @@ void main() {
       expect(events, ['burst', 'burst']);
     });
 
+    test('parking holds background historical uploads until the uplink returns (SCA-7213)', () async {
+      final coordinator = RecordingTransferCoordinator.instance;
+      expect(coordinator.holdsBacklogForParkedUplink, isNull);
+      await lockAndPark();
+      final hold = coordinator.holdsBacklogForParkedUplink;
+      expect(hold, isNotNull);
+      expect(hold!(), isTrue);
+      world.controller.onAppLifecycleChanged(AppLifecycleState.resumed);
+      await world.settle();
+      expect(coordinator.holdsBacklogForParkedUplink, isNull);
+      expect(hold(), isFalse, reason: 'a stale hold never outlives its park');
+    });
+
     test('a brief app switch under 30 s keeps the socket', () async {
       final socket = world.socket!;
       world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
@@ -533,7 +562,7 @@ void main() {
       expect(world.sockets.length, sockets + 1);
       expect(world.controller.transcriptServiceReady, isTrue);
       expect(world.controller.systemSurfaceBatchCapture, isFalse);
-      expect(events, ['burst']);
+      expect(events, ['wake'], reason: 'the unpark tail upload');
     });
 
     test('a pendant button unparks and re-arms the reconnect', () async {
@@ -543,7 +572,7 @@ void main() {
       expect(world.controller.keepAliveScheduledForTesting, isTrue);
       await world.elapse(const Duration(seconds: 25));
       expect(world.controller.transcriptServiceReady, isTrue);
-      expect(events.first, 'burst');
+      expect(events.first, 'wake');
     });
 
     test('a voice question unparks and holds the park while it runs', () async {

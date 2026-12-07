@@ -824,6 +824,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       failed: (result?.localUploadFailures ?? 0) > 0,
       needsReconciliation: uploadedWals.isNotEmpty,
       heldOnly: heldOnly,
+      refreshed: true,
     );
   }
 
