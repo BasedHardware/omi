@@ -21,7 +21,9 @@ import 'package:omi/services/wals/wal.dart';
   bool? serverCancelPaused,
 }) {
   final selected = wals.toList();
-  final states = selected.map((w) => w.syncDisplayState).toList();
+  // A server-held upload is listed as synced, but deleting it still erases its server job: it is
+  // confirmed as the upload it is.
+  final states = selected.map((w) => w.serverHeld ? WalSyncDisplayState.uploaded : w.syncDisplayState).toList();
   final allOnServer = states.every((s) => s == WalSyncDisplayState.uploaded || s == WalSyncDisplayState.synced);
   if (states.contains(WalSyncDisplayState.synced)) {
     final keepsConversation = l10n.deleteRecordingKeepsConversation;

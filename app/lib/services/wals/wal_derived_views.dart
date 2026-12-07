@@ -320,6 +320,7 @@ class WalDerivedViews {
 
   List<Wal> _list(int bucket, {bool newest = false}) => _buckets[bucket].list(newest ? _newestFirst : _byOrder);
   int get legacyPendingCount => _buckets[0].members.length;
+  int get syncedCount => _buckets[1].members.length;
   int get corruptedCount => _buckets[2].members.length;
   int get deletableCount => _buckets[5].members.length;
   List<Wal> get legacyPending => _list(0);
@@ -451,13 +452,14 @@ class _ViewEntry {
         start = w.timerStart,
         hiddenId = !_onDevice(w) && (w.status == WalStatus.uploaded || w.status == WalStatus.synced) ? w.id : null,
         membership = [
+          // The Pending and Synced lists of the single-file sync page. A server-held upload is listed as synced.
           w.status != WalStatus.synced &&
               w.status != WalStatus.uploadRejected &&
               w.status != WalStatus.corrupted &&
               w.status != WalStatus.outsideRecoveryWindow &&
               w.status != WalStatus.unsupportedAudio &&
-              (w.status == WalStatus.miss || w.status == WalStatus.uploaded || w.isSyncing),
-          w.status == WalStatus.synced,
+              (w.status == WalStatus.miss || (w.status == WalStatus.uploaded && !w.serverHeld) || w.isSyncing),
+          w.status == WalStatus.synced || (w.status == WalStatus.uploaded && w.serverHeld && !w.isSyncing),
           w.status == WalStatus.corrupted ||
               w.status == WalStatus.outsideRecoveryWindow ||
               w.status == WalStatus.unsupportedAudio,

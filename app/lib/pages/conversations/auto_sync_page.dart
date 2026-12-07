@@ -840,7 +840,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   }
 
   (Color, String) _rowLabel(Wal wal) {
-    if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
+    if (wal.status == WalStatus.uploaded && !wal.serverHeld && !wal.countsAsPendingWork()) {
       return (OmiColors.textSecondary, context.l10n.syncDetailsTranscribing);
     }
     final state = wal.syncDisplayState;

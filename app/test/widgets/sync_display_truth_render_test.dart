@@ -73,8 +73,9 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   List<Wal> get filteredByStatusWals => [...missingWals, ...uploadedWals];
   @override
-  List<Wal> walsForDisplayFilter(WalDisplayFilter filter) =>
-      filter == WalDisplayFilter.pending ? wals.where((w) => w.status != WalStatus.synced).toList() : wals;
+  List<Wal> walsForDisplayFilter(WalDisplayFilter filter) => wals
+      .where((w) => (w.syncDisplayState == WalSyncDisplayState.synced) == (filter == WalDisplayFilter.synced))
+      .toList();
   @override
   Future<void> refreshWals() async {}
   @override
@@ -374,6 +375,40 @@ void main() {
       await _pump(tester, const AutoSyncPage(), WalStatus.uploaded,
           recordings: [upload(3600, 120, held: true), upload(1800, 300)]);
       expect(find.text('Transcribing · 5m'), findsOneWidget);
+    });
+
+    testWidgets('Offline Sync lists it under Synced, not Pending, and leaves it out of the Pending total',
+        (tester) async {
+      // Only held uploads: nothing is pending, and both are listed as synced recordings.
+      await _pump(tester, const AutoSyncPage(), WalStatus.uploaded,
+          recordings: [upload(3600, 120, held: true), upload(40 * 86400, 600, held: true, uploadedAgo: 39 * 86400)]);
+      expect(find.text('All recordings synced'), findsOneWidget);
+      expect(find.text('Pending'), findsOneWidget, reason: 'no amount beside Pending');
+      expect(find.textContaining('Pending ·'), findsNothing);
+      expect(find.text('No pending recordings'), findsOneWidget);
+      expect(find.text('Transcribing'), findsNothing);
+      expect(find.text('Processed'), findsNothing);
+      await tester.tap(find.text('Synced'));
+      await tester.pump();
+      expect(find.text('Processed'), findsNWidgets(2));
+      expect(find.text('Transcribing'), findsNothing);
+      expect(find.text('No synced recordings yet'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      // With an upload the server is still working on: Pending holds that one only, with its own length.
+      await _pump(tester, const AutoSyncPage(), WalStatus.uploaded,
+          recordings: [upload(3600, 120, held: true), upload(1800, 300)]);
+      expect(find.text('Pending · 5m'), findsOneWidget);
+      expect(find.text('Transcribing'), findsOneWidget);
+      expect(find.textContaining('· 2m'), findsNothing, reason: 'the held recording is not in the Pending list');
+      expect(find.text('Processed'), findsNothing);
+      await tester.tap(find.text('Synced'));
+      await tester.pump();
+      expect(find.text('Processed'), findsOneWidget);
+      expect(find.textContaining('· 2m'), findsOneWidget);
+      expect(find.text('Transcribing'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 }

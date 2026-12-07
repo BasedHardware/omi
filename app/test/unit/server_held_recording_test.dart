@@ -1,12 +1,16 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/conversations/recording_blocks.dart';
+import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
 import 'package:omi/pages/settings/device/device_catching_up_card.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
@@ -280,6 +284,44 @@ void main() {
       // Reconciliation still sees it, and it is still the phone's copy.
       expect(views.uploaded, containsAll([held, active]));
       expect(held.status, WalStatus.uploaded);
+    });
+
+    test('a held recording is listed as synced, not pending', () {
+      final held = uploaded('held.bin', length: 120)..serverHeld = true;
+      final active = uploaded('active.bin', length: 30);
+      expect(held.syncDisplayState, WalSyncDisplayState.synced);
+      expect(active.syncDisplayState, WalSyncDisplayState.uploaded);
+      expect(RecordingBlock([held]).state, WalSyncDisplayState.synced);
+
+      // The single-file sync page's Pending and Synced lists and their counts.
+      final views = WalDerivedViews([held, active], clock: () => now);
+      addTearDown(views.dispose);
+      expect(views.legacyPending, [active]);
+      expect(views.legacyPendingCount, 1);
+      expect(views.synced, [held]);
+      expect(views.syncedCount, 1);
+      expect(views.displayCounts[WalSyncDisplayState.synced], 1);
+      expect(views.displayCounts[WalSyncDisplayState.uploaded], 1);
+
+      // A plain processing answer puts it back with the pending recordings.
+      held.serverHeld = false;
+      views.refresh();
+      expect(held.syncDisplayState, WalSyncDisplayState.uploaded);
+      expect(views.legacyPending, containsAll([held, active]));
+      expect(views.synced, isEmpty);
+      expect(views.syncedCount, 0);
+    });
+
+    test('deleting a held recording is still confirmed as deleting an upload', () {
+      final en = lookupAppLocalizations(const Locale('en'));
+      final held = uploaded('held.bin')..serverHeld = true;
+      final plain = uploaded('plain.bin');
+      final heldCopy = walDeleteConfirmation(en, [held], notUploadedMessage: 'fallback', serverCancelPaused: false);
+      final plainCopy = walDeleteConfirmation(en, [plain], notUploadedMessage: 'fallback', serverCancelPaused: false);
+      expect(heldCopy.title, en.deleteFromServerTitle);
+      expect(heldCopy.title, plainCopy.title);
+      expect(heldCopy.message, plainCopy.message);
+      expect(heldCopy.message, isNot(en.deleteRecordingKeepsConversation));
     });
 
     test('a held recording older than a day is not listed as stalled either', () {

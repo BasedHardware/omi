@@ -73,7 +73,7 @@ class WalListItem extends StatelessWidget {
 
   (Color, String) _rowStatus(BuildContext context, bool hasError) {
     final l = context.l10n;
-    if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
+    if (wal.status == WalStatus.uploaded && !wal.serverHeld && !wal.countsAsPendingWork()) {
       return (OmiColors.textSecondary, l.syncDetailsTranscribing);
     }
     final state = wal.syncDisplayState;

@@ -35,8 +35,12 @@ settles the recording through the normal paths. A held recording stays `uploaded
 with its job handle and its file, and it is asked about again no sooner than the
 server's hint and `SyncJobPoller.heldPollInterval` (six hours). It leaves the
 pending inventory above, the stalled-upload list and the sheet's "Uploaded files
-awaiting results" count; "Audio files" still counts it. The mark is display only:
-custody, deletion, retries and the backlog telemetry never read it.
+awaiting results" count; "Audio files" still counts it. Its display state
+(`Wal.syncDisplayState`) is `synced`, so Offline Sync lists it on the Synced tab
+as "Processed" and not on the Pending tab, and Recording Info reads "Processed".
+The mark is display only: custody, deletion, retries and the backlog telemetry
+never read it, and deleting the recording is still confirmed as deleting an
+upload, because its server job goes too.
 
 Drops are non-manual disconnect rows in the observed seven-day window, including
 rows whose reconnect time is still unknown. Only completed non-manual disconnects
