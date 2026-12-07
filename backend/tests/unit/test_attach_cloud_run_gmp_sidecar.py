@@ -1398,6 +1398,17 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         assert kept(name), name
     assert not kept('omi_pipeline_record_wait_unreviewed_total')
     assert not kept('omi_batch_projection_native_audio_prefetch_unreviewed_total')
+    for name in ('sync', 'backend_sync'):
+        collector = yaml.safe_load((root / f'backend/deploy/cloud_run_gmp_{name}.yaml').read_text())
+        rules = collector['spec']['endpoints'][0]['metricRelabeling']
+        for counter in ('tool_calls', 'tool_truncated_results', 'memory_window_end', 'transcript_pages'):
+            assert kept(f'omi_mcp_{counter}_total'), (name, counter)
+        for histogram in ('tool_duration_seconds', 'tool_response_chars', 'request_duration_seconds'):
+            for sample in ('bucket', 'count', 'sum'):
+                assert kept(f'omi_mcp_{histogram}_{sample}'), (name, histogram, sample)
+        assert not kept('omi_mcp_tool_calls_created')
+        assert not kept('omi_mcp_unreviewed_total')
+    rules = endpoint['metricRelabeling']
     # Pre-unit holds and strict election must survive every later drop rule.
     for name in (
         'omi_batch_upload_coalescing_total',
