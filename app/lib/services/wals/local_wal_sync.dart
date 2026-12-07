@@ -618,8 +618,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     final generation = _sessionGeneration;
     _receiptWaiter ??= ReceiptWaiter(
       fetch: _receiptWaitFetcherOverride,
-      // A server-held job never leaves a receipt note: waiting on it would only loop. It stays on
-      // the paced status poll ([SyncJobPoller.heldPollInterval]).
       jobs: () => {
         for (final w in _indexInventory.uploaded)
           if (_activeWals.containsIdentity(w) && w.jobId?.isNotEmpty == true && !w.serverHeld) w.jobId!,
