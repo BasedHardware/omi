@@ -442,8 +442,10 @@ base/head for a compare. "On Home" means the server's Home routes returned the c
 own client-side filtering is not modelled.
 
 **CI.** The advisory job "Pipeline Lab Scenarios" (`.github/workflows/backend-hermetic-e2e.yml`) runs every
-committed scenario with `--jobs 4 --repeat 2 --stt replay` on every backend pull request and merge-queue run,
-writes the summary to the job page and uploads the run directory (artifact `pipeline-lab-scenarios`):
+committed scenario with `--jobs 4 --repeat 2 --stt replay` on merge-queue, nightly reusable, scheduled and
+manual runs; it skips pull requests and main pushes because it is not part of the merge gate. PR #27100
+separately removes the workflow-level main-push trigger. The job writes the summary to the job page and
+uploads the run directory (artifact `pipeline-lab-scenarios`):
 download it and run `view` on it. It fails closed: it skips the scenarios only when the hermetic scope job
 succeeded and answered exactly "no backend change" (the job then says "not run", with a notice); a failed or
 unknown scope runs the full suite with a warning; and a run passes only when `scenario summary DIR

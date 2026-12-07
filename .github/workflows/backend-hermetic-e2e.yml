@@ -10,8 +10,7 @@ on:
         required: false
         default: ''
   pull_request:
-    branches: main
-  push:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: main
   schedule:
     - cron: '53 4 * * *'
@@ -24,15 +23,9 @@ permissions:
   issues: read
 
 concurrency:
-  # PRs cancel their own older runs. Main pushes share one ref-keyed group
-  # with cancel-in-progress false: the running gauntlet finishes and only the
-  # newest pending main SHA runs next, so a burst of merges no longer queues
-  # a full superseded suite for every intermediate SHA. The daily cron,
-  # manual dispatches and merge-queue attempts keep per-run groups: sharing
-  # the push group would let a cron evict the newest pending push run (or a
-  # push evict the day's gauntlet), and a cancelled push check fails
-  # scripts/pre_push_ci_verified.py for that SHA.
-  group: backend-hermetic-e2e-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  # PRs cancel their own older runs. Scheduled, manual, merge-queue and
+  # nightly runs keep per-run groups.
+  group: backend-hermetic-e2e-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -99,7 +92,10 @@ jobs:
     # so a slow-but-recovering checkout no longer eats the test budget.
     timeout-minutes: 20
     needs: scope
-    if: github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true')
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true'))
+      }}
 
     steps: &merge_group_hermetic_e2e_steps
       - name: Checkout code
@@ -172,7 +168,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: scope
-    if: github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_listen == 'true')
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_listen == 'true'))
+      }}
 
     steps: &merge_group_listen_pusher_stack_gauntlet_steps
       - name: Checkout code
@@ -287,7 +286,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: scope
-    if: github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_sync == 'true')
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true' && needs.scope.outputs.full_ci == 'true' && needs.scope.outputs.run_sync == 'true'))
+      }}
 
     steps: &merge_group_sync_cloud_tasks_stack_gauntlet_steps
       - name: Checkout code
@@ -391,8 +393,10 @@ jobs:
   # capture -> Finish -> Home scenarios on a local Firestore emulator and Redis, STT from committed
   # cassettes (--stt replay), LLM answers from the lab's fake gateway; no secrets, no network peers
   # beyond loopback.
-  # Runs on every pull request and merge-queue run and always reports, failing closed:
-  # - on PRs, it skips the scenarios only when the scope job succeeded and said exactly applies=false
+  # This remains available on merge-queue, nightly, scheduled and manual runs, but skips pull requests and
+  # main pushes: it is advisory and is not part of the merge gate, branch protection or any ruleset. When it
+  # runs, it always reports, failing closed:
+  # - when it runs, it skips the scenarios only when the scope job succeeded and said exactly applies=false
   #   (no change under backend/, package.json, package-lock.json or this workflow); the summary and a
   #   notice say so ("not run", never "passed"). A failed, cancelled or skipped scope job, or an empty
   #   or unexpected output, runs the full suite and warns. Merge groups resolve the same scope locally
@@ -407,7 +411,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: scope
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'push' }}
     # The lab starts its own Firestore emulator (multi-project, one project per run) and uses this Redis
     # (one leased database per run; scenario/stack.py), so no apt install is needed.
     services:
@@ -598,7 +602,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: scope
-    if: needs.scope.outputs.applies == 'true' && (inputs.nightly_main_sha != '' || github.event_name == 'push' || github.event_name == 'schedule')
+    if: needs.scope.outputs.applies == 'true' && (inputs.nightly_main_sha != '' || github.event_name == 'schedule')
 
     steps:
       - name: Checkout code
@@ -713,20 +717,17 @@ jobs:
       selected: ${{ steps.merge_group_scope.outputs.applies == 'false' && steps.merge_group_scope.outputs.full_ci == 'true' && steps.merge_group_scope.outputs.run_sync == 'false' && 'false' || 'true' }}
     steps: *merge_group_sync_cloud_tasks_stack_gauntlet_steps
 
+
   merge-gate:
     name: Backend Hermetic Merge Gate
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    # `!cancelled()` rather than `always()`: with cancel-in-progress above, a
-    # superseding push cancels this run mid-flight, and under `always()` the
-    # gate still executed against `cancelled` upstream results and reported a
-    # hard red with no code cause (3 of the last 4 re-run-to-green cycles on
-    # this workflow were exactly that). A cancelled run's verdict belongs to
-    # the superseding run, so the gate must go neutral, not red.
-    if: ${{ !cancelled() }}
+    # Draft pull requests defer this gate until ready_for_review.
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() }}
     needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet, hermetic-e2e-merge-group, listen-pusher-stack-gauntlet-merge-group, sync-cloud-tasks-stack-gauntlet-merge-group]
     steps:
       - name: Fail closed on selected hermetic checks
+        if: ${{ always() }}
         env:
           EVENT_NAME: ${{ github.event_name }}
           SCOPE_RESULT: ${{ needs.scope.result }}
@@ -831,7 +832,7 @@ jobs:
   post-merge-failure-issues:
     name: Post-merge hermetic failure issues
     needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet, replay-harness-phase0a-gauntlet]
-    if: ${{ always() && inputs.nightly_main_sha == '' && (github.event_name == 'push' || github.event_name == 'schedule') }}
+    if: ${{ always() && inputs.nightly_main_sha == '' && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
