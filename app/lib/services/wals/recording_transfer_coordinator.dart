@@ -721,6 +721,21 @@ class RecordingTransferCoordinator {
         trigger != WakeTrigger.liveTailDurable &&
         (_foreground || backlogWake);
     try {
+      final heldForPark = !_foreground && _holdsBacklogForParkedUplink(trigger);
+      if (heldForPark) {
+        // The live uplink is parked so Wi-Fi can sleep across the 150 s interval.
+        // Skip HTTP reconcile and all background uploads (both historical and newly
+        // sealed live-capture WALs); device custody discovery still runs on backlog
+        // wakes and all audio uploads together on the next parkedUplinkBurst or unpark.
+        if (canDrainBacklog()) {
+          await _discover();
+          if (expired()) return;
+          await _refreshPending();
+          if (expired()) return;
+        }
+        UploadTrace.instance.noteGate('background');
+        return;
+      }
       if (trigger == WakeTrigger.connectivityRestored) {
         await _onConnectivityRestored?.call();
         if (expired()) return;
@@ -748,12 +763,6 @@ class RecordingTransferCoordinator {
       }
 
       var backlog = canDrainBacklog();
-      if (backlog && !_foreground && _holdsBacklogForParkedUplink(trigger)) {
-        // The live uplink is parked so the radio can sleep; historical audio is safe on disk and
-        // uploads in the next parked burst (or at unpark). Fresh phone audio still drains now.
-        UploadTrace.instance.noteGate('background');
-        backlog = false;
-      }
       final backlogPaced = _backlogPaced;
       if (backlog && !_foreground && backlogPaced != null) {
         // Hot or unplugged in Low Power Mode: upload only recent phone audio; the backlog waits for a
@@ -835,9 +844,13 @@ class RecordingTransferCoordinator {
     }
   }
 
-  /// The user's own ring upload and the parked burst itself are never held.
+  /// User-initiated uploads and the parked burst itself are never held.
   bool _holdsBacklogForParkedUplink(WakeTrigger trigger) {
-    if (trigger == WakeTrigger.manualRingUpload || trigger == WakeTrigger.parkedUplinkBurst) return false;
+    if (trigger == WakeTrigger.manualRingUpload ||
+        trigger == WakeTrigger.userRetry ||
+        trigger == WakeTrigger.parkedUplinkBurst) {
+      return false;
+    }
     final holds = holdsBacklogForParkedUplink;
     if (holds == null) return false;
     try {
