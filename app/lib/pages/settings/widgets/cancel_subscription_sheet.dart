@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 
@@ -357,10 +359,7 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
           ),
         ],
       ),
-      // Like the trial paywall's footer: at accessibility sizes the pinned text stops growing, so the offer
-      // terms, Stay and Cancel Subscription all fit on the first screen and the consequences keep room.
-      actions: MediaQuery.withClampedTextScaling(
-        maxScaleFactor: _actionsMaxScale,
+      actions: _BoundedActions(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -409,9 +408,43 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
   }
 }
 
-/// The final step's pinned actions stop growing here (AX5 body text draws at 29pt instead of 53pt):
-/// the same cap as the trial paywall's pinned footer.
+/// The last step's pinned actions, like the trial paywall's footer: at accessibility sizes their text stops
+/// growing at [_actionsMaxScale], and they take at most [_actionsMaxShare] of the height under the app bar.
+/// If a long translation still does not fit, the offer terms, Stay and Cancel Subscription shrink together as
+/// one block, so Cancel is never pushed off screen or cut. The title and consequences above keep full size.
+class _BoundedActions extends StatelessWidget {
+  const _BoundedActions({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final toolbar = Theme.of(context).appBarTheme.toolbarHeight ?? kToolbarHeight;
+    // LeaveFlowStepScaffold pads its actions by sm above, md below and xl at the sides, inside the safe area.
+    final room =
+        media.size.height - media.padding.vertical - media.viewInsets.bottom - toolbar - OmiSpacing.sm - OmiSpacing.md;
+    final width = media.size.width - media.padding.horizontal - 2 * OmiSpacing.xl;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: math.max(0, room * _actionsMaxShare)),
+      child: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: _actionsMaxScale,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: SizedBox(width: math.max(0, width), child: child),
+        ),
+      ),
+    );
+  }
+}
+
+/// The last step's pinned text stops growing here (AX5 body text draws at 29pt instead of 53pt): the same cap
+/// as the trial paywall's pinned footer.
 const _actionsMaxScale = 1.7;
+
+/// The pinned actions' share of the height under the app bar. English at the cap fits unscaled on a 320x568
+/// phone (about 385 of 398 pt); the title keeps the rest.
+const _actionsMaxShare = 0.85;
 
 class _Reason {
   final String key;
