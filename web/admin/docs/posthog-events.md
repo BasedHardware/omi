@@ -157,7 +157,9 @@ Chat and product analytics stay on PostHog. The admin reliability reader's repla
 **PostHog is for product analytics only.** Debugging and health signals
 (failures, retries, health samples, wedge/stuck/coverage observations) go to the
 client telemetry collector (#21449) and Prometheus, not to PostHog. Ruling:
-David Zhang, 2026-11-23 (SCA-3665); budget under $500 a month.
+David Zhang, 2026-11-23 (SCA-3665). The savings target is under $500 a month
+on the vendor billing projection. David set a standing $700/month ceiling
+on December 7, 2026 (SCA-3921).
 
 The ingestion config lives in
 [`contracts/analytics/posthog.json`](../../../contracts/analytics/posthog.json):
@@ -175,8 +177,7 @@ To change sampling:
    `PostHog estimate: $X/mo (base $Y/mo, delta $Z)` and fails when an event kept
    at 100% has no measured estimate or no reader, when a debug/ops event is
    kept above 2% without an unexpired waiver signed by David Zhang, when the
-   estimate exceeds `budget.monthly_usd` (a `budget.waiver` raises it to its
-   `monthly_usd` only while it is signed by David Zhang and unexpired), when
+   estimate exceeds the standing ceiling in `budget.monthly_usd`, when
    `feature_flags.measured_requests_per_day` is missing, or when a warehouse
    schema full-refreshes more than 1M rows per run. It also prints the
    estimate at flags = 0.
