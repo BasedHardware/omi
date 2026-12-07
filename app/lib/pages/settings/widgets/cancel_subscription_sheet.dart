@@ -215,14 +215,13 @@ class _CancelFeedbackStep extends StatelessWidget {
             ),
         ],
       ),
-      actions: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          OmiButton(label: l10n.continueButton, expand: true, onPressed: next),
-          const SizedBox(height: OmiSpacing.xs),
-          // Wraps instead of cutting to "Skip for N…" at the largest text size.
-          OmiButton.tertiary(label: l10n.skipForNow, expand: true, maxLines: null, onPressed: next),
-        ],
+      // One action: Skip for Now while the field is empty, Continue once there is feedback. Both go on.
+      actions: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: flow.details,
+        builder: (context, value, _) => value.text.trim().isEmpty
+            // Wraps instead of cutting to "Skip for N…" at the largest text size.
+            ? OmiButton.tertiary(label: l10n.skipForNow, expand: true, maxLines: null, onPressed: next)
+            : OmiButton(label: l10n.continueButton, expand: true, maxLines: null, onPressed: next),
       ),
     );
   }
@@ -334,14 +333,6 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
       canPop: !_busy,
       body: Column(
         children: [
-          if (offer != null) ...[
-            LeaveFlowNotice(
-              icon: FontAwesomeIcons.tag,
-              text: context.l10n.retentionOfferBody(_monthlyPrice(offer), offer.durationMonths),
-              color: OmiColors.success,
-            ),
-            const SizedBox(height: OmiSpacing.xs),
-          ],
           LeaveFlowNotice(
             icon: FontAwesomeIcons.circleInfo,
             text: context.l10n.cancelBillingPeriodInfo(renewalDate),
@@ -366,42 +357,61 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
           ),
         ],
       ),
-      actions: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (offer != null)
-            OmiButton(
-              label: context.l10n.retentionOfferAccept(offer.percentOff),
+      // Like the trial paywall's footer: at accessibility sizes the pinned text stops growing, so the offer
+      // terms, Stay and Cancel Subscription all fit on the first screen and the consequences keep room.
+      actions: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: _actionsMaxScale,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // The offer's price sits right above the button that takes it, pinned at every text size.
+            if (offer != null) ...[
+              LeaveFlowOfferLine(
+                key: const ValueKey('cancel_retention_offer_terms'),
+                icon: FontAwesomeIcons.tag,
+                text: context.l10n.retentionOfferBody(_monthlyPrice(offer), offer.durationMonths),
+              ),
+              const SizedBox(height: OmiSpacing.sm),
+            ],
+            if (offer != null)
+              OmiButton(
+                key: const ValueKey('cancel_stay_offer'),
+                label: context.l10n.retentionOfferAccept(offer.percentOff),
+                expand: true,
+                maxLines: null,
+                isLoading: _isAcceptingOffer,
+                onPressed: _busy ? null : _acceptOffer,
+              )
+            else
+              OmiButton(
+                label: context.l10n.keepSubscription,
+                expand: true,
+                maxLines: null,
+                onPressed: _isCancelling
+                    ? null
+                    : () {
+                        PlatformManager.instance.analytics.subscriptionCancelKeptPlan(step: 3, reason: _flow.reason);
+                        _flow.exit.close(context, false);
+                      },
+              ),
+            const SizedBox(height: OmiSpacing.xs),
+            OmiButton.destructive(
+              label: context.l10n.cancelSubscription,
               expand: true,
               maxLines: null,
-              isLoading: _isAcceptingOffer,
-              onPressed: _busy ? null : _acceptOffer,
-            )
-          else
-            OmiButton(
-              label: context.l10n.keepSubscription,
-              expand: true,
-              maxLines: null,
-              onPressed: _isCancelling
-                  ? null
-                  : () {
-                      PlatformManager.instance.analytics.subscriptionCancelKeptPlan(step: 3, reason: _flow.reason);
-                      _flow.exit.close(context, false);
-                    },
+              isLoading: _isCancelling,
+              onPressed: _isAcceptingOffer ? null : _confirmCancel,
             ),
-          const SizedBox(height: OmiSpacing.xs),
-          OmiButton.destructive(
-            label: context.l10n.cancelSubscription,
-            expand: true,
-            maxLines: null,
-            isLoading: _isCancelling,
-            onPressed: _isAcceptingOffer ? null : _confirmCancel,
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
+
+/// The final step's pinned actions stop growing here (AX5 body text draws at 29pt instead of 53pt):
+/// the same cap as the trial paywall's pinned footer.
+const _actionsMaxScale = 1.7;
 
 class _Reason {
   final String key;
