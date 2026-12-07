@@ -77,6 +77,7 @@ import 'package:omi/services/wals/sync_job_policy.dart';
 import 'package:omi/services/wals/sync_upload_batch.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/on_device/on_device_overflow_intake.dart';
+import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/backend/http/api/conversations.dart'
     show syncWalCoverageIsPaced, syncWalCoverageRecoveryDue, syncWalHasAnyCoverageWaits, syncWalHasUnresolvedCoverage;
@@ -582,6 +583,24 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       (_uploadGate.hasActiveRecordingWaits &&
           !syncWalCoverageRecoveryDue(wal.filePath) &&
           _uploadGate.isRecordingWaiting(recordingGroup: recordingWaitGroupKey(wal), filePath: wal.filePath));
+
+  /// The long record wait keeps a recording out of the automatic drain only. A deliberate
+  /// single-recording upload and the daily coverage recovery still go through.
+  bool _recordWaitHolds(Wal wal, int nowSeconds) =>
+      wal.recordWaitHolds(nowSeconds) && !syncWalCoverageRecoveryDue(wal.filePath);
+
+  /// Keeps each recording's record-wait streak in step with the answer its upload just got.
+  /// The gate's own pre-dispatch wait is not an answer and changes nothing.
+  void _noteUploadAnswer(Iterable<Wal> wals, SyncUploadHttpException e) {
+    if (e is SyncRecordingWaitException) return;
+    final recordWait = isRecordingScopedSyncWaitReasonCode(e.reasonCode);
+    final longest = (e.recordingWaitSeconds ?? 0) >= RecordingWaitDeferrals.maxServerWaitSeconds;
+    final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
+    for (final wal in wals) {
+      if (wal.status != WalStatus.miss) continue;
+      recordWait ? wal.noteRecordWait(nowSeconds: nowSeconds, longestServerHint: longest) : wal.clearRecordWait();
+    }
+  }
 
   Future<void> _sleep(Duration duration) => (_sleepOverride ?? Future<void>.delayed)(duration);
 
@@ -3843,6 +3862,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
               !_isDiscardedRecording(wal) &&
               (!attemptedBaseIds.contains(wal.id) || !attemptedWalIds.contains(walAttemptKey(wal))) &&
               (!checkWait || !_isRecordingWaiting(wal)) &&
+              !_recordWaitHolds(wal, batchNowSeconds) &&
               (wal.status != WalStatus.uploadRejected || refusalRetries < walMaxRefusalRetriesPerDrain))
             wal,
       ];
@@ -4112,6 +4132,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           heldForUser: batchWals.any((wal) => wal.holdForUser),
         );
 
+        for (final wal in batchWals) {
+          wal.clearRecordWait();
+        }
         _observeNativeUpload(batchWals);
         UploadTrace.instance.accepted(oldest.id);
         UploadHealth.instance.recordAccepted();
@@ -4237,6 +4260,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         }
         final scopedWait = isRecordingScopedSyncWaitReasonCode(e.reasonCode);
         if (e is SyncRecordingWaitException) clockRecoveryAttempted = false;
+        _noteUploadAnswer(batchWals, e);
         if (!definitive && !scopedWait) batchesFailed++;
         final authenticationFailed = e.statusCode == 401 || e.statusCode == 403;
         _observeUploadHealth(e, definitive: definitive, scopedWait: scopedWait);
@@ -4515,6 +4539,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         telemetrySource: _uploadTelemetrySource([walToSync]),
         heldForUser: walToSync.holdForUser,
       );
+      walToSync.clearRecordWait();
       // The server took it: a later retry of this file starts a fresh trace.
       UploadTrace.instance.accepted(walToSync.id);
       UploadHealth.instance.recordAccepted();
@@ -4628,6 +4653,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         definitive: false,
         scopedWait: isRecordingScopedSyncWaitReasonCode(e.reasonCode),
       );
+      _noteUploadAnswer([walToSync], e);
       if (e.statusCode == 401 || e.statusCode == 403) {
         walToSync.retryCount = walMaxAutoRetries;
         walToSync.lastRetryAt = _now().millisecondsSinceEpoch ~/ 1000;

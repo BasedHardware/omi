@@ -70,6 +70,8 @@ Wal _fullyPopulated() => Wal(
       allowanceHeldUntil: 5,
       keptForTranscriptRecovery: true,
       clockRun: 'run',
+      recordWaitAnswers: 2,
+      recordWaitUntil: 6,
       clockRecoveryValidBatches: 11,
       uploadRejectionReason: WalUploadRejection.serverRefused,
     );
@@ -126,6 +128,8 @@ final _mutations = <String, void Function(Wal)>{
   'allowance_held_until': (w) => w.allowanceHeldUntil = 9,
   'kept_for_transcript_recovery': (w) => w.keptForTranscriptRecovery = false,
   'clock_run': (w) => w.clockRun = 'run-2',
+  'record_wait_answers': (w) => w.noteRecordWait(nowSeconds: 1, longestServerHint: false),
+  'record_wait_until': (w) => w.noteRecordWait(nowSeconds: 100, longestServerHint: true),
 };
 
 Wal _diskWal(int timerStart) => Wal(
