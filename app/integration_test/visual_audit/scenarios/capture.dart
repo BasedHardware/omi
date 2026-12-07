@@ -23,6 +23,7 @@ import 'package:omi/pages/home/widgets/battery_info_widget.dart';
 import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/app_update/app_update_notice.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/capture/home_row_telemetry.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
@@ -179,9 +180,9 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   @override
   Future<void> finishCapture() async {}
   @override
-  Future<void> pauseCapture() async {}
+  Future<void> pauseCapture({CaptureMuteSource source = CaptureMuteSource.other}) async {}
   @override
-  Future<void> resumeCapture() async {}
+  Future<void> resumeCapture({CaptureMuteSource source = CaptureMuteSource.other}) async {}
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

@@ -80,6 +80,7 @@ import 'package:omi/providers/speaker_tag_prompts_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/finish_outcome.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
@@ -296,9 +297,14 @@ class _LiveCapture extends CaptureProvider {
   /// Taps on End: the pendant double-tap's action, without draining a real capture.
   int endCalls = 0;
   int pauseCalls = 0;
+  CaptureMuteSource? pauseSource;
 
   @override
-  Future<void> pauseCapture() async => pauseCalls++;
+  Future<void> pauseCapture({CaptureMuteSource source = CaptureMuteSource.other}) async {
+    pauseCalls++;
+    pauseSource = source;
+  }
+
   String? endedLiveId;
 
   int finishCalls = 0;
@@ -1943,6 +1949,7 @@ void main() {
       await tester.tap(pause);
       await tester.pump(const Duration(milliseconds: 300));
       expect(home.capture.pauseCalls, 1);
+      expect(home.capture.pauseSource, CaptureMuteSource.liveBar);
       expect(tester.getSize(end).width, lessThanOrEqualTo(320 * 0.45 + 2));
       expect(tester.getSize(end).height, 56);
       // Filtered Home cannot show Processing, so a successful End stays on detail.
