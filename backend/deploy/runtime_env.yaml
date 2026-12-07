@@ -6740,9 +6740,6 @@ environments:
             OMI_LLM_GATEWAY_SERVICE_TOKEN:
               secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
               version: latest
-            GO_QUEUE_ERASE_RECOVERY_DATABASE_URL:
-              secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
-              version: '2'
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
