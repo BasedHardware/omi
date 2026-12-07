@@ -1,0 +1,4 @@
+{
+  "change": "The pairing window now opens on iPhones that had Omi installed before the new pairing flow",
+  "platforms": ["ios"]
+}

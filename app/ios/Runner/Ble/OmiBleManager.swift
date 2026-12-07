@@ -442,6 +442,50 @@ final class OmiBleManager: NSObject {
     /// on the first powered-on state.
     private var deferredConnects: [String] = []
 
+    // MARK: - Accessory picker
+
+    private var centralReleasedForPicker = false
+    private var pickerRestoreWaiters: [() -> Void] = []
+
+    /// Steps the central aside so Apple's accessory picker can open (`OmiAccessoryPickerPolicy`), and
+    /// only when nothing uses it; a connected, connecting or saved device keeps it.
+    func releaseCentralForPicker() -> OmiAccessoryPickerPolicy.Central {
+        let decision = OmiAccessoryPickerPolicy.central(
+            exists: centralManager != nil, alreadyReleased: centralReleasedForPicker,
+            authorization: CBManager.authorization,
+            links: peripherals.count, savedDevices: savedReconnect.count + deferredConnects.count,
+            scanning: isScanning || pendingScan != nil || presenceProbe != nil
+                || !savedScanTargets.isEmpty || !diagnosticScanTargets.isEmpty
+        )
+        if decision == .released, let central = centralManager {
+            central.delegate = nil
+            centralManager = nil
+            centralReleasedForPicker = true
+            appendLifecycleEvent("central_released_for_picker")
+            NSLog("[OmiBle] CBCentralManager released for the accessory picker")
+        }
+        return decision
+    }
+
+    /// Recreates the central released for the picker. [done] runs once it has reported its state (2 s
+    /// at most), so a connect asked right after the pick meets a ready central; at once otherwise.
+    func restoreCentralAfterPicker(_ done: @escaping () -> Void) {
+        guard centralReleasedForPicker else {
+            done()
+            return
+        }
+        centralReleasedForPicker = false
+        pickerRestoreWaiters.append(done)
+        createCentralManager()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.finishPickerRestore() }
+    }
+
+    private func finishPickerRestore() {
+        let waiters = pickerRestoreWaiters
+        pickerRestoreWaiters.removeAll()
+        waiters.forEach { $0() }
+    }
+
     func markBackgroundTelemetryStart() {
         audioBatches.setBackground(bleAudioBackgroundWindowEnabled)
         guard !isBackgroundTelemetryWindowActive else { return }
@@ -1937,6 +1981,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
             NSLog("[OmiBle] Executing queued scan (timeout=\(pending.timeout))")
             startScan(timeout: pending.timeout, serviceUuids: pending.serviceUuids)
         }
+        finishPickerRestore()
     }
 
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {

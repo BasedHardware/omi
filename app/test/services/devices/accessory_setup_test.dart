@@ -234,6 +234,54 @@ void main() {
           AccessoryPick.fromNative({'outcome': 'cancelled'}).analyticsProperties.containsKey('picker_retry'), isFalse);
     });
 
+    test('a pick says which 550 refused it, the Bluetooth permission it met and what its central did', () {
+      final refused = AccessoryPick.fromNative({
+        'outcome': 'unavailable',
+        'error': 'ASErrorDomain:550',
+        'stage': 'show_picker',
+        'nativeDomain': 'ASErrorDomain',
+        'nativeCode': 550,
+        'central': 'busy',
+        'bluetooth': 'allowed',
+        'refusal': 'central_alive',
+      });
+      expect(refused.analyticsProperties['picker_refusal'], 'central_alive');
+      expect(refused.analyticsProperties['picker_central'], 'busy');
+      expect(refused.analyticsProperties['bluetooth_permission'], 'allowed');
+
+      final picked = AccessoryPick.fromNative({
+        'outcome': 'picked',
+        'bluetoothId': 'aa-bb',
+        'serviceUuid': '19B10000-E8F2-537E-4F6C-D104768A1214',
+        'central': 'released',
+        'bluetooth': 'denied',
+      });
+      expect(picked.outcome, AccessoryPickOutcome.picked);
+      expect(picked.analyticsProperties['picker_central'], 'released');
+      expect(picked.analyticsProperties['bluetooth_permission'], 'denied');
+      expect(picked.analyticsProperties.containsKey('picker_refusal'), isFalse);
+
+      final cancelled =
+          AccessoryPick.fromNative({'outcome': 'cancelled', 'central': 'kept', 'bluetooth': 'not_determined'});
+      expect(cancelled.analyticsProperties['picker_central'], 'kept');
+      expect(cancelled.analyticsProperties['bluetooth_permission'], 'not_determined');
+
+      // Only known values reach analytics.
+      final odd = AccessoryPick.fromNative({
+        'outcome': 'unavailable',
+        'central': 'AA-BB-private',
+        'bluetooth': 'some new state',
+        'refusal': 'CBManagers active with global permissions',
+      });
+      expect(odd.analyticsProperties['picker_central'], 'unknown');
+      expect(odd.analyticsProperties['bluetooth_permission'], 'unknown');
+      expect(odd.analyticsProperties['picker_refusal'], 'other');
+      final plain = AccessoryPick.fromNative({'outcome': 'unavailable', 'error': 'session_inactive'});
+      for (final key in ['picker_central', 'bluetooth_permission', 'picker_refusal']) {
+        expect(plain.analyticsProperties.containsKey(key), isFalse);
+      }
+    });
+
     test('other outcomes', () {
       expect(AccessoryPick.fromNative({'outcome': 'cancelled'}).outcome, AccessoryPickOutcome.cancelled);
       expect(AccessoryPick.fromNative({'outcome': 'failed', 'error': 'ASErrorDomain:150'}).error, 'ASErrorDomain:150');

@@ -101,6 +101,9 @@ class AccessoryPick {
     this.appState,
     this.sessionLaunch,
     this.retry,
+    this.central,
+    this.bluetooth,
+    this.refusal,
   });
 
   final AccessoryPickOutcome outcome;
@@ -112,8 +115,8 @@ class AccessoryPick {
   final bool known;
   final String? error;
 
-  /// Where a pick that showed no picker stopped: `show_picker` when iOS refused the sheet (550 = the
-  /// app counted as not in front), `pick_inactive` when the session was not active.
+  /// Where a pick that showed no picker stopped: `show_picker` when iOS refused the sheet (550, see
+  /// [refusal]), `pick_inactive` when the session was not active.
   final String? stage;
 
   /// Whether iOS had invalidated the accessory session when the pick failed.
@@ -133,6 +136,19 @@ class AccessoryPick {
   /// The second request after iOS refused the sheet with 550: `asked`, `shown` or `failed`.
   final String? retry;
 
+  /// What the pick did with the app's Bluetooth central: `released` for the sheet (iOS refuses the
+  /// sheet over a live one while the old app-wide Bluetooth permission is answered), `kept` (never
+  /// answered, nothing to do), `busy` (a device uses it, so it stayed) or `none`.
+  final String? central;
+
+  /// The app-wide Bluetooth permission from before the picker, at the pick: `not_determined`,
+  /// `allowed`, `denied` or `restricted`.
+  final String? bluetooth;
+
+  /// Which 550 iOS answered: `central_alive` (a live central with that permission answered) or
+  /// `not_active` (the app was not active).
+  final String? refusal;
+
   // Keep channel exception descriptions and any future free-form reasons out of analytics.
   static final _askError = RegExp(r'^ASErrorDomain:-?[0-9]{1,10}$');
   static const _reasons = {
@@ -150,6 +166,9 @@ class AccessoryPick {
   static const _appStates = {'active', 'inactive', 'background', 'unknown'};
   static const _launches = {'user_launch', 'background_launch', 'unknown'};
   static const _retries = {'asked', 'shown', 'failed'};
+  static const _centrals = {'released', 'kept', 'busy', 'none'};
+  static const _bluetooth = {'not_determined', 'allowed', 'denied', 'restricted', 'unknown'};
+  static const _refusals = {'central_alive', 'not_active', 'other'};
   static const _nativeDomains = {'ASErrorDomain', 'NSCocoaErrorDomain', 'NSOSStatusErrorDomain', 'CBErrorDomain'};
 
   Map<String, Object> get analyticsProperties {
@@ -166,6 +185,9 @@ class AccessoryPick {
       if (appState != null) 'picker_app_state': _appStates.contains(appState) ? appState! : 'unknown',
       if (sessionLaunch != null) 'session_launch': _launches.contains(sessionLaunch) ? sessionLaunch! : 'unknown',
       if (retry != null) 'picker_retry': _retries.contains(retry) ? retry! : 'unknown',
+      if (central != null) 'picker_central': _centrals.contains(central) ? central! : 'unknown',
+      if (bluetooth != null) 'bluetooth_permission': _bluetooth.contains(bluetooth) ? bluetooth! : 'unknown',
+      if (refusal != null) 'picker_refusal': _refusals.contains(refusal) ? refusal! : 'other',
     };
   }
 
@@ -183,6 +205,9 @@ class AccessoryPick {
     final appState = result?['appState'];
     final sessionLaunch = result?['sessionLaunch'] is String ? result!['sessionLaunch'] as String : null;
     final retry = result?['retry'] is String ? result!['retry'] as String : null;
+    final central = result?['central'] is String ? result!['central'] as String : null;
+    final bluetooth = result?['bluetooth'] is String ? result!['bluetooth'] as String : null;
+    final refusal = result?['refusal'];
     AccessoryPick failure(AccessoryPickOutcome outcome) => AccessoryPick(
           outcome,
           error: error,
@@ -193,6 +218,9 @@ class AccessoryPick {
           appState: appState is String ? appState : null,
           sessionLaunch: sessionLaunch,
           retry: retry,
+          central: central,
+          bluetooth: bluetooth,
+          refusal: refusal is String ? refusal : null,
         );
     switch (outcome) {
       case 'picked':
@@ -209,6 +237,8 @@ class AccessoryPick {
           known: result?['known'] == true,
           sessionLaunch: sessionLaunch,
           retry: retry,
+          central: central,
+          bluetooth: bluetooth,
           device: BtDevice(
             name: name == null || name.isEmpty ? _defaultName(type) : name,
             id: id.toUpperCase(),
@@ -218,7 +248,14 @@ class AccessoryPick {
           ),
         );
       case 'cancelled':
-        return AccessoryPick(AccessoryPickOutcome.cancelled, error: error, sessionLaunch: sessionLaunch, retry: retry);
+        return AccessoryPick(
+          AccessoryPickOutcome.cancelled,
+          error: error,
+          sessionLaunch: sessionLaunch,
+          retry: retry,
+          central: central,
+          bluetooth: bluetooth,
+        );
       case 'failed':
         return failure(AccessoryPickOutcome.failed);
       default:

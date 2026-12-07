@@ -257,8 +257,10 @@ final class OmiAccessorySession: NSObject {
                 let appState = result["appState"] as? String ?? "none"
                 let retry = result["retry"] as? String ?? "none"
                 let launch = result["sessionLaunch"] as? String ?? "none"
+                let central = result["central"] as? String ?? "none"
+                let refusal = result["refusal"] as? String ?? "none"
                 Self.trace(
-                    "pick_result outcome=\(outcome) error=\(reason) stage=\(stage) app_state=\(appState) launch=\(launch) retry=\(retry)"
+                    "pick_result outcome=\(outcome) error=\(reason) stage=\(stage) app_state=\(appState) launch=\(launch) retry=\(retry) central=\(central) refusal=\(refusal)"
                 )
                 completion(result)
             }
@@ -308,6 +310,9 @@ private final class OmiAccessorySessionCore {
     private static let pickerRestricted = 550
     /// How long a refused pick waits for the app to become active before it asks once more.
     private static let restrictedWait: TimeInterval = 2
+    /// What the current pick did with the central, and the app-wide Bluetooth permission it met.
+    private var pickCentral = OmiAccessoryPickerPolicy.Central.none
+    private var pickBluetooth = "unknown"
 
     private enum Operation {
         case migrating([OmiSavedPeripheral])
@@ -663,13 +668,21 @@ private final class OmiAccessorySessionCore {
             settings.discoveryTimeout = .long
             session.pickerDisplaySettings = settings
         }
-        OmiAccessorySession.trace("show_picker app_state=\(pickAppState)")
+        // iOS refuses the sheet (550) while the app-wide Bluetooth permission from before the picker is
+        // answered and a central is alive, on every tap (#27486). An idle central steps aside for the
+        // sheet and is back when the pick ends; one a device uses stays.
+        pickBluetooth = OmiAccessoryPickerPolicy.name(CBManager.authorization)
+        pickCentral = OmiBleManager.shared.releaseCentralForPicker()
+        OmiAccessorySession.trace(
+            "show_picker app_state=\(pickAppState) bluetooth=\(pickBluetooth) central=\(pickCentral.rawValue)"
+        )
         showPicker(items, generation: pickGeneration, retried: false)
     }
 
-    /// Asks for the sheet. iOS refuses it with 550 when it counts the app as not in front; production
-    /// picks failed this way on every tap while the app was in use (#27486). The first 550 of a pick
-    /// waits up to [restrictedWait] for the app to become active, then asks once more.
+    /// Asks for the sheet. iOS refuses it with 550 when the app is not active as the request runs (a
+    /// sheet still closing, a system prompt up); the other 550, a live central, is dealt with before
+    /// this (`pick`, #27486). The first 550 of a pick waits up to [restrictedWait] for the app to
+    /// become active, then asks once more.
     private func showPicker(_ items: [ASPickerDisplayItem], generation: Int, retried: Bool) {
         session.showPicker(for: items) { [weak self] error in
             guard let self, let error else { return }
@@ -741,9 +754,20 @@ private final class OmiAccessorySessionCore {
     /// Ends a pick. The picker reports the chosen accessory before it dismisses.
     private func finishOperation(error: Error?) {
         switch operation {
-        case .picking(let completion):
+        case .picking(let report):
             operation = nil
             pickerRequestedAt = nil
+            let central = pickCentral.rawValue
+            let bluetooth = pickBluetooth
+            pickCentral = .none
+            // The central released for the sheet is back, and has reported its state, before Dart hears
+            // the result and asks to connect.
+            let completion: ([String: Any]) -> Void = { result in
+                var result = result
+                result["central"] = central
+                result["bluetooth"] = bluetooth
+                OmiBleManager.shared.restoreCentralAfterPicker { report(result) }
+            }
             discoveredForPick = []
             let picked = pickedAccessory
             pickedAccessory = nil
@@ -774,6 +798,7 @@ private final class OmiAccessorySessionCore {
                     result["error"] = Self.errorCode(failure)
                     result["nativeDomain"] = failure.domain
                     result["nativeCode"] = failure.code
+                    if let refusal = OmiAccessoryPickerPolicy.refusal(failure) { result["refusal"] = refusal }
                     completion(result)
                 }
                 return
@@ -907,7 +932,7 @@ private final class OmiAccessorySessionCore {
 
 /// Channel `com.omi/accessory_setup` (Dart: `lib/services/devices/accessory_setup.dart`):
 /// - `status` → `{supported, active, centralAllowed, accessories: [{bluetoothId, name, state, serviceUuid?, companyId?}]}`
-/// - `pick {preferKnownExcluding?: [id]}` → `{outcome: picked|cancelled|failed|unavailable, bluetoothId?, name?, serviceUuid?, companyId?, known?, error?, stage?, invalidated?, appState?, sessionLaunch?, retry?, nativeDomain?, nativeCode?}`
+/// - `pick {preferKnownExcluding?: [id]}` → `{outcome: picked|cancelled|failed|unavailable, bluetoothId?, name?, serviceUuid?, companyId?, known?, error?, stage?, invalidated?, appState?, sessionLaunch?, retry?, nativeDomain?, nativeCode?, central?, bluetooth?, refusal?}`
 /// - `remove {bluetoothId}` → `{removed, found, error?}`
 /// - `nearby {ids: [id], seconds}` → `{id: rssi}` for those near the phone (0 = already linked to it)
 /// - native → Dart `onEvent {event: accessoryAdded|accessoryChanged|accessoryRemoved|migrationFinished, …}`
