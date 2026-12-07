@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, List, Optional, cast
 from fastapi import HTTPException
 from google.api_core.exceptions import FailedPrecondition
 
+from database import transcript_multipart
 import database.conversations as conversations_db
 import database.mcp_conversation_pages as mcp_conversation_pages
 import database.vector_db as vector_db
@@ -93,9 +94,13 @@ def conversation_cards_page_core(
     if cursor_token is not None:
         if offset != 0:
             raise ToolExecutionError("cursor and offset are mutually exclusive.", code=-32602)
-        after = conversation_keyset_position(decode_cursor(cursor_token, kind=cursor_kind, uid=uid, filters=filters))
+        position = decode_cursor(cursor_token, kind=cursor_kind, uid=uid, filters=filters)
+        if cursor_kind == 'rest_get_conversations' and 'offset' in position:
+            offset = offset_position(position)
+        else:
+            after = conversation_keyset_position(position)
 
-    if cursor_token is None and offset != 0:
+    if offset != 0:
         try:
             fetched = mcp_conversation_pages.get_mcp_conversation_cards(
                 uid,
@@ -110,14 +115,18 @@ def conversation_cards_page_core(
         except FailedPrecondition as e:
             raise_conversation_index_error(e)
         resume = None
-        if len(fetched) > limit and fetched[limit - 1].get("created_at") is not None:
-            last = fetched[limit - 1]
-            resume = encode_cursor(
-                kind=cursor_kind,
-                uid=uid,
-                position={"ts": serialize_timestamp(last["created_at"]), "id": last["id"]},
-                filters=filters,
-            )
+        if len(fetched) > limit or (budget is not None and budget.truncated):
+            if fetched:
+                resume = conversation_list_cursor_after(
+                    uid,
+                    fetched[min(limit, len(fetched)) - 1],
+                    cursor_kind=cursor_kind,
+                    start_dt=start_dt,
+                    end_dt=end_dt,
+                    categories=valid_categories,
+                )
+            if resume is None and budget is not None and budget.truncated:
+                resume = cursor_token or rest_conversation_retry_cursor(uid, offset, start_dt, end_dt, valid_categories)
         return [transcribing_hold.project(row) for row in fetched[:limit]], resume
 
     try:
@@ -129,12 +138,15 @@ def conversation_cards_page_core(
             end_date=end_dt,
             categories=valid_categories,
             extra_field_paths=extra_field_paths,
+            **({'budget': budget} if budget is not None else {}),
         )
     except FailedPrecondition as e:
         raise_conversation_index_error(e)
 
     next_cursor = None
-    if resume is not None:
+    if budget is not None and budget.truncated and resume == after:
+        next_cursor = cursor_token or rest_conversation_retry_cursor(uid, offset, start_dt, end_dt, valid_categories)
+    elif resume is not None:
         next_cursor = encode_cursor(
             kind=cursor_kind,
             uid=uid,
@@ -178,6 +190,16 @@ def conversation_list_cursor_after(
     )
 
 
+def rest_conversation_retry_cursor(uid: str, offset: int, start_dt: Any, end_dt: Any, categories: List[str]) -> str:
+    start_dt, end_dt = _utc_search_window(start_dt, end_dt)
+    return encode_cursor(
+        kind='rest_get_conversations',
+        uid=uid,
+        position={'offset': offset},
+        filters=_card_page_filters(start_dt, end_dt, categories),
+    )
+
+
 class CardTranscripts:
     """Transcript documents for a page of list cards, read in small batches as cards are admitted.
 
@@ -192,9 +214,11 @@ class CardTranscripts:
         cards: List[Dict[str, Any]],
         chunk: int,
         on_batch: Optional[Callable[[List[Dict[str, Any]]], None]] = None,
+        budget: Optional[ListReadBudget] = None,
     ):
         self._uid = uid
         self._on_batch = on_batch
+        self._budget = budget
         self._ids = [str(card.get("id")) for card in cards]
         self._chunk = max(1, chunk)
         self._rows: Dict[str, Optional[Dict[str, Any]]] = {}
@@ -203,12 +227,22 @@ class CardTranscripts:
         cid = self._ids[index]
         if cid not in self._rows:
             batch = [i for i in self._ids[index : index + self._chunk] if i not in self._rows]
-            rows = conversations_db.get_mcp_conversations_by_id(
-                self._uid, batch, include_transcript=True, include_discarded=False
-            )
+            if self._budget is not None:
+                self._budget.check()
+            budget_options: Dict[str, Any] = {'budget': self._budget} if self._budget is not None else {}
+            with transcript_multipart.use_document_budget(self._budget):
+                rows = conversations_db.get_mcp_conversations_by_id(
+                    self._uid,
+                    batch,
+                    include_transcript=True,
+                    include_discarded=False,
+                    **budget_options,
+                )
             found = {str(row.get("id")): transcribing_hold.project(row) for row in rows}
             if self._on_batch is not None and found:
                 self._on_batch(list(found.values()))
+            if self._budget is not None:
+                self._budget.check()
             for i in batch:
                 self._rows[i] = found.get(i)
         return self._rows[cid]
@@ -237,17 +271,18 @@ def fetch_conversation_for_detail(
     """Shared bounded detail read (card+transcript projection, no photos)."""
     if not is_safe_conversation_id(conversation_id):
         return None
+    revision_options: Dict[str, Any] = (
+        {'expected_transcript_revision': expected_transcript_revision}
+        if expected_transcript_revision is not None
+        else {}
+    )
     conversations = conversations_db.get_mcp_conversations_by_id(
         uid,
         [str(conversation_id)],
         include_transcript=True,
         include_discarded=False,
         extra_field_paths=extra_field_paths,
-        **(
-            {'expected_transcript_revision': expected_transcript_revision}
-            if expected_transcript_revision is not None
-            else {}
-        ),
+        **revision_options,
     )
     return transcribing_hold.project(conversations[0]) if conversations else None
 

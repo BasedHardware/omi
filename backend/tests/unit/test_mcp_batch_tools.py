@@ -13,7 +13,7 @@ import json
 import sys
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -1286,7 +1286,7 @@ class TestMemoryKeysetPage:
         service.read.return_value = []
         with self._read_auth(), patch.object(memories_handler, 'MemoryService', return_value=service):
             sse.execute_tool(UID, 'get_memories', {'limit': 5}, _memory_ctx())
-        service.read.assert_called_once_with(UID, limit=100, offset=0)
+        service.read.assert_called_once_with(UID, limit=100, offset=0, budget=ANY)
         service.read_mcp_filtered.assert_not_called()
         service.read_page.assert_not_called()
 

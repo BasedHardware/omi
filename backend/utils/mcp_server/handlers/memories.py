@@ -1,6 +1,7 @@
 """Memory tool handlers for the hosted MCP server."""
 
 import logging
+import time
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 from fastapi import HTTPException
@@ -43,7 +44,7 @@ from utils.mcp_server.errors import (
     stable_error_code,
     tool_error_from_http,
 )
-from utils.other.list_budget import ListReadBudget
+from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget
 from utils.other.endpoints import check_rate_limit_context, check_rate_limit_inline
 
 logger = logging.getLogger(__name__)
@@ -243,6 +244,7 @@ def get_memories(
         sort=sort,
         categories=valid_categories,
         cursor_kind="get_memories",
+        budget=ListReadBudget(deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS),
     )
 
 

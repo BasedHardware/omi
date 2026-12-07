@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
-from database.released_memory_projection import projected_stream_list, projected_stream_iter
+from database.released_memory_projection import projected_stream_iter
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
@@ -184,6 +184,7 @@ def get_mcp_conversation_cards_page(
     categories: Optional[List[str]] = None,
     firestore_client: Any = None,
     extra_field_paths: Optional[Sequence[str]] = None,
+    budget: Optional[ListReadBudget] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[Tuple[Any, str]]]:
     """Keyset page ordered ``(created_at DESC, __name__ DESC)`` for MCP lists.
 
@@ -238,33 +239,34 @@ def get_mcp_conversation_cards_page(
             if not isinstance(after_id, str) or not after_id.strip() or '/' in after_id:
                 raise ValueError('conversation keyset doc id is invalid')
             query = query.start_after({'created_at': after_ts, '__name__': collection.document(after_id)})
-        raw_docs = projected_stream_list(query, surface='mcp_cards')
-        if not raw_docs:
-            exhausted = True
+        fetched = 0
+        try:
+            for doc in projected_stream_iter(query, budget, surface='mcp_cards'):
+                fetched += 1
+                scanned += 1
+                raw = doc.to_dict() or {}
+                doc_created_at = raw.get('created_at')
+                if doc_created_at is None:
+                    # A tombstoned row with no created_at can't seed a resumable
+                    # keyset position (the next start_after would carry a None
+                    # timestamp and raise above). Stop the scan here instead of
+                    # handing back a cursor the following page would reject.
+                    exhausted = True
+                    break
+                last_position = (doc_created_at, doc.id)
+                conversation = document_data_with_revision(doc)
+                if conversation is None:
+                    continue
+                if not is_visible_conversation(conversation, presentation=True):
+                    continue
+                conversation.setdefault('id', doc.id)
+                visible.append(conversation)
+                visible_positions.append(last_position)
+        except ListReadBudgetExhausted:
             break
-        scanned += len(raw_docs)
-        for doc in raw_docs:
-            raw = doc.to_dict() or {}
-            doc_created_at = raw.get('created_at')
-            if doc_created_at is None:
-                # A tombstoned row with no created_at can't seed a resumable
-                # keyset position (the next start_after would carry a None
-                # timestamp and raise above). Stop the scan here instead of
-                # handing back a cursor the following page would reject.
-                exhausted = True
-                break
-            last_position = (doc_created_at, doc.id)
-            conversation = document_data_with_revision(doc)
-            if conversation is None:
-                continue
-            if not is_visible_conversation(conversation, presentation=True):
-                continue
-            conversation.setdefault('id', doc.id)
-            visible.append(conversation)
-            visible_positions.append(last_position)
         if exhausted:
             break
-        if len(raw_docs) < window_size:
+        if fetched < window_size:
             exhausted = True
             break
     page = visible[:limit]

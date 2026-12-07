@@ -3409,6 +3409,7 @@ def get_mcp_conversations_by_id(
     firestore_client: Any = None,
     extra_field_paths: Optional[List[str]] = None,
     expected_transcript_revision: Optional[str] = None,
+    budget: Optional[ListReadBudget] = None,
 ) -> List[Dict[str, Any]]:
     """Return MCP card fields and transcript. An empty expected revision is a legacy inline cursor."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -3421,8 +3422,10 @@ def get_mcp_conversations_by_id(
         field_paths.extend(transcribing_hold.READ_FIELDS)
     if extra_field_paths:
         field_paths.extend(extra_field_paths)
-    deadline = transcript_multipart.ReadDeadline.start()
-    docs = client.get_all(doc_refs, field_paths=list(dict.fromkeys(field_paths)))
+    deadline = transcript_multipart.ReadDeadline.start(
+        budget.rpc_timeout() if budget is not None else transcript_multipart.READ_ATTEMPT_SECONDS
+    )
+    docs = budgeted_get_all(client, doc_refs, budget, field_paths=list(dict.fromkeys(field_paths)))
     conversations_by_id: Dict[str, Dict[str, Any]] = {}
     for doc in docs:
         if not doc.exists:
