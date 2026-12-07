@@ -3979,7 +3979,8 @@
             "on_phone_banner",
             "held_recording",
             "held_recording_detail",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "held_audio"
           ]
         },
         "currentPlan": {
@@ -4086,7 +4087,8 @@
             "on_phone_banner",
             "held_recording",
             "held_recording_detail",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "held_audio"
           ]
         }
       },
@@ -4903,7 +4905,8 @@
             "on_phone_banner",
             "held_recording",
             "held_recording_detail",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "held_audio"
           ]
         }
       },

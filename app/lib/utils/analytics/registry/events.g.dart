@@ -2605,7 +2605,8 @@ enum PaywallOpenedSource {
   onPhoneBanner("on_phone_banner"),
   heldRecording("held_recording"),
   heldRecordingDetail("held_recording_detail"),
-  freeMinutesWarning("free_minutes_warning");
+  freeMinutesWarning("free_minutes_warning"),
+  heldAudio("held_audio");
   const PaywallOpenedSource(this.wireName);
   final String wireName;
 }
@@ -2698,7 +2699,8 @@ enum UpgradePlanSelectedSource {
   onPhoneBanner("on_phone_banner"),
   heldRecording("held_recording"),
   heldRecordingDetail("held_recording_detail"),
-  freeMinutesWarning("free_minutes_warning");
+  freeMinutesWarning("free_minutes_warning"),
+  heldAudio("held_audio");
   const UpgradePlanSelectedSource(this.wireName);
   final String wireName;
 }
@@ -3332,7 +3334,8 @@ enum PaywallVariantShownSource {
   onPhoneBanner("on_phone_banner"),
   heldRecording("held_recording"),
   heldRecordingDetail("held_recording_detail"),
-  freeMinutesWarning("free_minutes_warning");
+  freeMinutesWarning("free_minutes_warning"),
+  heldAudio("held_audio");
   const PaywallVariantShownSource(this.wireName);
   final String wireName;
 }
