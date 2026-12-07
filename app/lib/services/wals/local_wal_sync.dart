@@ -221,6 +221,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   bool _appBackground = false;
   int _pendantTicksSinceDrain = 0;
   DateTime? _lastOrphanRecoveryWake;
+  bool _lastOrphanRecoveryCancelled = false;
 
   /// When the last live audio frame was buffered; the orphan census backs off while audio streams.
   DateTime? _lastLiveFrameAt;
@@ -3730,10 +3731,20 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   }) =>
       _syncAll(progress: progress, liveCaptureOnly: true, maxCaptureAge: maxCaptureAge);
 
+  /// Uploads pending phone WALs within a bounded burst window during a parked
+  /// background uplink so large historical backlogs yield back to radio sleep.
+  /// Always finishes the in-flight batch and bypasses the budget under retention risk.
+  Future<SyncLocalFilesResponse?> syncParkedBurst({
+    IWalSyncProgressListener? progress,
+    required Duration burstBudget,
+  }) =>
+      _syncAll(progress: progress, liveCaptureOnly: false, burstBudget: burstBudget);
+
   Future<SyncLocalFilesResponse?> _syncAll({
     IWalSyncProgressListener? progress,
     required bool liveCaptureOnly,
     Duration? maxCaptureAge,
+    Duration? burstBudget,
   }) async {
     bool withinAge(Wal wal, int nowSeconds) =>
         maxCaptureAge == null || nowSeconds - wal.timerStart <= maxCaptureAge.inSeconds;
@@ -3857,8 +3868,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     _drainGroupCountedAt.removeWhere(
       (_, countedAt) => countedAt < shareWindowStart,
     );
+    final burstDeadline = burstBudget != null && retentionRisk == null ? _now().add(burstBudget) : null;
     while (true) {
       if (!_isCurrent(generation) || passCancelled()) break;
+      if (burstDeadline != null && batchesCompleted > 0 && !_now().isBefore(burstDeadline)) break;
       // Re-snapshot between batches so a newly captured WAL can preempt an
       // hours-long historical drain without waiting for the original list.
       final batchNowSeconds = _now().millisecondsSinceEpoch ~/ 1000;

@@ -630,6 +630,17 @@ void main() {
     expect(events.single['result'], 'completed');
   });
 
+  test('background-cancelled scheduled census restores the recovery due clock', () async {
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(realCensus: true, reclaimOff: () async => true, events: events);
+    expect(sync.orphanRecoveryDueNow, isTrue);
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    sync.didChangeAppLifecycleState(AppLifecycleState.hidden);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(events.any((e) => e['result'] == 'background'), isTrue);
+    expect(sync.orphanRecoveryDueNow, isTrue, reason: 'cancelled census must not consume the 15-min cooldown');
+  });
+
   final receiptFrames = List.generate(50, (i) => [i]);
 
   Future<void> captureReceiptAudio(

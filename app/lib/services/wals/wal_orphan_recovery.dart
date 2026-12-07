@@ -88,6 +88,14 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     unawaited(SharedPreferencesUtil().saveInt(_orphanRecoveryWakePrefKey, at.millisecondsSinceEpoch));
   }
 
+  void _restoreOrphanRecoveryWake(DateTime? previous) {
+    _lastOrphanRecoveryWake = previous;
+    unawaited(SharedPreferencesUtil().saveInt(
+      _orphanRecoveryWakePrefKey,
+      previous?.millisecondsSinceEpoch ?? 0,
+    ));
+  }
+
   RecordingCensusCancellation _beginOrphanCensus() {
     final cancellation = RecordingCensusCancellation();
     _orphanCensusCancellations.add(cancellation);
@@ -122,8 +130,14 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       }
       return;
     }
+    final previousWake = _effectiveOrphanRecoveryWake();
     _recordOrphanRecoveryWake(now);
-    unawaited(recoverOrphanAudio().then((census) => reclaimOrphanAudio(reuseCensus: census)));
+    unawaited(recoverOrphanAudio().then((census) {
+      if (census == null && _lastOrphanRecoveryCancelled && _lastOrphanRecoveryWake == now) {
+        _restoreOrphanRecoveryWake(previousWake);
+      }
+      return reclaimOrphanAudio(reuseCensus: census);
+    }));
   }
 
   /// Explicit recovery pass, separate from startup admission/native intake.
@@ -147,6 +161,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     SharedPreferences? auditPrefs;
     final counts = <String, int>{};
     var result = 'completed', published = false;
+    _lastOrphanRecoveryCancelled = false;
     final cancellation = _beginOrphanCensus();
     String? fence() {
       if (!_isCurrent(generation) || uid.isEmpty || uid != SharedPreferencesUtil().uid) return 'generation_changed';
@@ -388,6 +403,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       result = published ? 'completed' : fence() ?? result;
     } on RecordingCensusCancelled {
       // The app left the foreground mid-walk; the fence would discard the result.
+      _lastOrphanRecoveryCancelled = !published;
       result = fence() ?? 'background';
     } catch (_) {
       result = 'failed';

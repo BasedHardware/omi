@@ -1071,6 +1071,35 @@ void main() {
       expect(harness.drainPasses, 2);
       expect(harness.scheduledCooldowns, isEmpty);
     });
+
+    test('parkedUplinkBurst uses drainParkedBurst in background when configured', () async {
+      var parkedBurstDrains = 0;
+      var ordinaryDrains = 0;
+      final coordinator = RecordingTransferCoordinator(
+        reconcile: () async {},
+        discover: () async {},
+        refreshPending: () async {},
+        drain: () async {
+          ordinaryDrains++;
+          return const RecordingTransferDrainResult(attempted: true, failed: false, needsReconciliation: false);
+        },
+        drainParkedBurst: () async {
+          parkedBurstDrains++;
+          return const RecordingTransferDrainResult(attempted: true, failed: false, needsReconciliation: false);
+        },
+        autoUploadEnabled: () => true,
+      );
+      addTearDown(coordinator.dispose);
+      coordinator.setForeground(false);
+      await coordinator.wake(WakeTrigger.parkedUplinkBurst);
+      expect(parkedBurstDrains, 1);
+      expect(ordinaryDrains, 0);
+
+      coordinator.setForeground(true);
+      await coordinator.wake(WakeTrigger.parkedUplinkBurst);
+      expect(parkedBurstDrains, 1);
+      expect(ordinaryDrains, 1, reason: 'foreground burst uses ordinary drain');
+    });
   });
 
   group('post-drain refresh (SCA-7213)', () {

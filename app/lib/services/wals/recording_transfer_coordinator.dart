@@ -109,6 +109,7 @@ class RecordingTransferCoordinator {
     required RecordingTransferPass refreshPending,
     required RecordingTransferDrain drain,
     RecordingTransferDrain? drainLiveCapture,
+    RecordingTransferDrain? drainParkedBurst,
     required bool Function() autoUploadEnabled,
     Stream<bool>? connectivityChanges,
     bool initiallyConnected = true,
@@ -132,6 +133,7 @@ class RecordingTransferCoordinator {
         _refreshPending = refreshPending,
         _drain = drain,
         _drainLiveCapture = drainLiveCapture,
+        _drainParkedBurst = drainParkedBurst,
         _autoUploadEnabled = autoUploadEnabled,
         _clock = clock ?? DateTime.now,
         _scheduleCooldown = scheduleCooldown,
@@ -201,6 +203,7 @@ class RecordingTransferCoordinator {
   RecordingTransferPass _refreshPending;
   RecordingTransferDrain _drain;
   RecordingTransferDrain? _drainLiveCapture;
+  RecordingTransferDrain? _drainParkedBurst;
   bool Function() _autoUploadEnabled;
   final DateTime Function() _clock;
   RecordingTransferCooldownScheduler? _scheduleCooldown;
@@ -320,6 +323,7 @@ class RecordingTransferCoordinator {
     required RecordingTransferPass refreshPending,
     required RecordingTransferDrain drain,
     RecordingTransferDrain? drainLiveCapture,
+    RecordingTransferDrain? drainParkedBurst,
     required bool Function() autoUploadEnabled,
     required Stream<bool> connectivityChanges,
     required bool initiallyConnected,
@@ -337,6 +341,7 @@ class RecordingTransferCoordinator {
     _refreshPending = refreshPending;
     _drain = drain;
     _drainLiveCapture = drainLiveCapture;
+    _drainParkedBurst = drainParkedBurst;
     _autoUploadEnabled = autoUploadEnabled;
     _onTransferAdmitted = onTransferAdmitted ?? _onTransferAdmitted;
     _acquireTransferLease = acquireTransferLease ?? _acquireTransferLease;
@@ -746,7 +751,7 @@ class RecordingTransferCoordinator {
       if (backlog && !_foreground && _holdsBacklogForParkedUplink(trigger)) {
         // The live uplink is parked so the radio can sleep; historical audio is safe on disk and
         // uploads in the next parked burst (or at unpark). Fresh phone audio still drains now.
-        UploadTrace.instance.noteGate('uplink_parked');
+        UploadTrace.instance.noteGate('background');
         backlog = false;
       }
       final backlogPaced = _backlogPaced;
@@ -760,7 +765,9 @@ class RecordingTransferCoordinator {
           backlog = false;
         }
       }
-      final drain = backlog ? _drain : _drainLiveCapture;
+      final drain = backlog
+          ? (trigger == WakeTrigger.parkedUplinkBurst && !_foreground ? (_drainParkedBurst ?? _drain) : _drain)
+          : _drainLiveCapture;
       if (drain == null) return;
       final RecordingTransferDrainResult result;
       // A multipart upload can take minutes. Check already accepted jobs on

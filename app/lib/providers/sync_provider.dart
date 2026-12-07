@@ -621,6 +621,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         refreshPending: () => _refreshWals(_admittedWorkGeneration),
         drain: _drainEligibleWals,
         drainLiveCapture: _drainLiveCaptureWals,
+        drainParkedBurst: _drainParkedBurstWals,
         autoUploadEnabled: () =>
             !SharedPreferencesUtil().useCustomStt && SharedPreferencesUtil().autoSyncOfflineRecordings,
         connectivityChanges: ConnectivityService().onConnectionChange,
@@ -724,8 +725,16 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     if (_deviceSyncs?.usesIndependentRingDrain != true) await syncs.refreshWalsFromDevice();
   }
 
+  /// Time budget per parked-uplink burst pass so large historical backlogs yield back to
+  /// radio sleep instead of streaming across multiple 150 s park intervals.
+  static const parkedUplinkBurstBudget = Duration(seconds: 20);
+
   Future<RecordingTransferDrainResult> _drainEligibleWals() async {
     return _drainWals(liveCaptureOnly: false);
+  }
+
+  Future<RecordingTransferDrainResult> _drainParkedBurstWals() async {
+    return _drainWals(liveCaptureOnly: false, burstBudget: parkedUplinkBurstBudget);
   }
 
   @visibleForTesting
@@ -753,7 +762,11 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     return _drainWals(liveCaptureOnly: true, maxCaptureAge: paced ? BacklogPacing.pacedCaptureAge : null);
   }
 
-  Future<RecordingTransferDrainResult> _drainWals({required bool liveCaptureOnly, Duration? maxCaptureAge}) async {
+  Future<RecordingTransferDrainResult> _drainWals({
+    required bool liveCaptureOnly,
+    Duration? maxCaptureAge,
+    Duration? burstBudget,
+  }) async {
     final generation = _admittedWorkGeneration;
     if (!_isCurrent(generation) || _syncState.isProcessing) {
       return const RecordingTransferDrainResult.contended();
@@ -805,7 +818,12 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     final result = await _performSync(
       operation: () {
         final syncs = _walService.getSyncs();
-        if (!liveCaptureOnly) return syncs.syncAll(progress: this);
+        if (!liveCaptureOnly) {
+          if (burstBudget != null && syncs is WalSyncs) {
+            return syncs.phone.syncParkedBurst(progress: this, burstBudget: burstBudget);
+          }
+          return syncs.syncAll(progress: this);
+        }
         // Dynamic dispatch: alternate WAL implementations predate [maxCaptureAge].
         return maxCaptureAge == null
             ? syncs.syncLiveCaptureOnly(progress: this)
