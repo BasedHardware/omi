@@ -87,6 +87,64 @@ class UIEvidenceTests(unittest.TestCase):
         self.assertIn(message, result.stderr)
         self.assertIn(CHECK.CONTRACT, result.stderr)
 
+    def run_bloat_check(self, base: str = "origin/main") -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT_DIR / "check_ui_evidence_bloat.py"), "--base", base],
+            cwd=self.root, env=CHECK.clean_git_env(), capture_output=True, text=True, check=False,
+        )
+
+    def test_bloat_allows_only_this_prs_small_evidence_set(self) -> None:
+        self.add_image(".agent-artifacts/ui-evidence/older-pr/screenshot.png")
+        self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.add_image()
+        self.write(".agent-artifacts/ui-evidence/test-branch/nested/extra\nview.png", "screenshot")
+        self.commit()
+        result = self.run_bloat_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_bloat_rejects_multiple_top_level_directories(self) -> None:
+        self.add_image()
+        self.add_image(".agent-artifacts/ui-evidence/another-pr/screenshot.png")
+        self.commit()
+        result = self.run_bloat_check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("touches 2 top-level evidence directories (limit 1)", result.stderr)
+        self.assertIn("'another-pr', 'test-branch'", result.stderr)
+        self.assertIn("Remove unrelated .agent-artifacts/ui-evidence/ history", result.stderr)
+
+    def test_bloat_caps_additions_and_edits_at_50_and_excludes_deletions(self) -> None:
+        directory = ".agent-artifacts/ui-evidence/test-branch"
+        self.write(f"{directory}/existing.png", "old")
+        self.write(f"{directory}/delete.png", "old")
+        self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("rm", f"{directory}/delete.png")
+        self.write(f"{directory}/existing.png", "new")
+        for number in range(49):
+            self.write(f"{directory}/added-{number}.png", "screenshot")
+        self.commit()
+        result = self.run_bloat_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        self.write(f"{directory}/added-49.png", "screenshot")
+        self.commit()
+        result = self.run_bloat_check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("adds or modifies 51 evidence files (limit 50)", result.stderr)
+
+    def test_bloat_checks_both_directories_of_a_move_and_fails_on_missing_base(self) -> None:
+        self.write(IMAGE, "screenshot")
+        self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        (self.root / ".agent-artifacts/ui-evidence/another-pr").mkdir()
+        self.git("mv", IMAGE, ".agent-artifacts/ui-evidence/another-pr/moved.png")
+        self.commit()
+        result = self.run_bloat_check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("touches 2 top-level evidence directories (limit 1)", result.stderr)
+        self.assertNotEqual(self.run_bloat_check("missing-base").returncode, 0)
+
     def test_no_ui_passes_without_body(self) -> None:
         self.write("README.md", "updated\n")
         self.commit()

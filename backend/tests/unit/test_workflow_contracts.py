@@ -521,7 +521,7 @@ def test_expensive_pr_contracts_cancel_only_superseded_pull_request_runs():
         "|| (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-" in backend_unit_tests
     )
     assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in backend_unit_tests
-    # openapi-contract keeps per-run main isolation: its runs are cheap and
+    # openapi-contract keeps per-run manual isolation: its runs are cheap and
     # path-filtered, and its pending-run accounting is not release evidence.
     openapi_contract = (repo / ".github/workflows/openapi-contract.yml").read_text(encoding="utf-8")
     assert "concurrency:" in openapi_contract
@@ -1271,7 +1271,9 @@ def test_mobile_ios_compile_check_is_path_gated_simulator_unsigned_and_secret_fr
     # `pull_request: branches: main` skipped the entire run for #14358.
     header = mobile_checks.split("jobs:", 1)[0]
     dispatcher = yaml.safe_load((BACKEND_DIR.parent / ".github/workflows/mobile-pr-checks.yml").read_text())
-    assert dispatcher[True]["pull_request"] is None
+    pull_request = dispatcher[True]["pull_request"] or {}
+    assert "branches" not in pull_request
+    assert "ready_for_review" in pull_request.get("types", [])
     assert dispatcher["jobs"]["standard"]["uses"] == "./.github/workflows/mobile-app-checks.yml"
     assert "pull_request:" not in header
     assert "push:" not in header

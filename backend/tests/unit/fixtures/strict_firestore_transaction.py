@@ -78,6 +78,7 @@ class StrictFirestoreSnapshot:
     def __init__(self, data: dict[str, Any] | None):
         self._data = deepcopy(data)
         self.exists = data is not None
+        self.read_time = None
         self.reference: Any = None
 
     @property

@@ -110,6 +110,12 @@ OAUTH_REDIRECT_URL=http://localhost:8000/auth/callback
 # Secret used to sign the omi_slack_settings cookie (required for settings writes)
 SLACK_SETTINGS_SECRET=your_random_secret
 
+# Backend-signed calls (omi_plugin_auth.py): this app's Omi app ID and the 32+ byte key
+# registered for it in the backend's OMI_PLUGIN_TRANSPORT_JSON. Unset, /webhook and the
+# /api/* chat tools fail closed.
+OMI_PLUGIN_APP_ID=your_omi_app_id
+OMI_PLUGIN_SIGNING_KEY=your_registered_signing_key
+
 # OpenAI API Key (for AI channel matching & message extraction)
 OPENAI_API_KEY=your_openai_key
 
@@ -338,7 +344,7 @@ slack/
 | `/` | GET | Homepage with channel selection (mobile-first) |
 | `/auth` | GET | Start Slack OAuth flow |
 | `/auth/callback` | GET | OAuth callback handler |
-| `/setup-completed` | GET | Check if user authenticated |
+| `/setup-completed` | GET | Check if user authenticated (needs the status grant Omi sends) |
 | `/webhook` | POST | Real-time transcript processor |
 | `/update-channel` | POST | Update selected default channel |
 | `/refresh-channels` | POST | Refresh channel list |

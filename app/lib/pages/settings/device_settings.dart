@@ -34,6 +34,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/rayban_meta_connection.dart';
@@ -942,9 +943,9 @@ extension _DeviceLiveSections on _DeviceSettingsState {
     try {
       OmiHaptics.medium();
       if (capture.isPaused) {
-        await capture.resumeCapture();
+        await capture.resumeCapture(source: CaptureMuteSource.deviceSettings);
       } else {
-        await capture.pauseCapture();
+        await capture.pauseCapture(source: CaptureMuteSource.deviceSettings);
       }
     } catch (_) {
       if (mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);

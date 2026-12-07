@@ -12,6 +12,7 @@ import 'package:omi/pages/chat/chat_route.dart';
 import 'package:omi/pages/chat/page.dart';
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/utils/enums.dart';
@@ -221,7 +222,9 @@ class QuickActionsService {
 
   void _toggleMute(BuildContext context, {required bool mute}) {
     final captureProvider = Provider.of<CaptureProvider>(context, listen: false);
-    final toggle = mute ? captureProvider.pauseCapture() : captureProvider.resumeCapture();
+    final toggle = mute
+        ? captureProvider.pauseCapture(source: CaptureMuteSource.quickAction)
+        : captureProvider.resumeCapture(source: CaptureMuteSource.quickAction);
     // The shortcut has no screen to report on; keep a failed pendant write out of the uncaught handler.
     unawaited(toggle.catchError((Object error, StackTrace stack) {
       Logger.debug('QuickActions: ${mute ? 'mute' : 'unmute'} failed: $error');

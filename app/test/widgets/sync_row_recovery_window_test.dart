@@ -204,6 +204,16 @@ void main() {
     expect(find.text('Conversation created'), findsNothing);
   });
 
+  testWidgets('a backup copy the server keeps answering with the record wait reads On this phone', (tester) async {
+    await pumpRow(tester, makeWal(WalStatus.miss)..noteRecordWait(nowSeconds: 1700000100, longestServerHint: false));
+    expect(find.text('On this phone'), findsOneWidget);
+    expect(find.text('Waiting to sync'), findsNothing);
+
+    await pumpRow(tester, makeWal(WalStatus.miss));
+    expect(find.text('Waiting to sync'), findsOneWidget);
+    expect(find.text('On this phone'), findsNothing);
+  });
+
   testWidgets('the row explains the rejection and offers no Retry', (tester) async {
     await pumpRow(tester, makeWal(WalStatus.outsideRecoveryWindow));
 

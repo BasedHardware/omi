@@ -26,6 +26,14 @@ When ready recordings coexist with expired uploads, both Offline Sync banners
 keep the ready amount and Sync action; the expired recording retains its
 unavailable row and details route.
 
+A phone recording the server last answered with the record wait
+(`record_capture_pending`, `Wal.recordWaitCopy`) is a backup copy
+of a conversation the server's own record holds. It is counted with the other
+copies under "Backup copies of saved conversations", leaves "Waiting on this
+phone", the Offline Sync headline, the device tile and On the Way, and is never
+labelled Next or Queued. It is not called saved: the server has not proven the
+copy adds nothing. Any other answer puts it back under waiting.
+
 Drops are non-manual disconnect rows in the observed seven-day window, including
 rows whose reconnect time is still unknown. Only completed non-manual disconnects
 contribute reconnect latency. Audio-recovery stamps and failed connect attempts

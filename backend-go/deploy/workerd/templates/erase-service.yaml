@@ -1,0 +1,18 @@
+{{- if .Values.erase.enabled }}
+{{- include "workerd.validateErase" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-erase
+  annotations:
+    networking.gke.io/load-balancer-type: "Internal"
+spec:
+  type: LoadBalancer
+  loadBalancerIP: {{ .Values.erase.loadBalancerIP | quote }}
+  selector:
+    {{- include "workerd.labels" . | nindent 4 }}
+  ports:
+    - name: https
+      port: 443
+      targetPort: erase
+{{- end }}

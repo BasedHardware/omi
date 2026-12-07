@@ -94,6 +94,9 @@ CONTRACT = """UI evidence contract:
 - captured_by: agent|human; source: visual-audit|playwright-e2e|screencapture|manual.
 - Every added image must have a valid filename and be listed in its sibling evidence.json.
 - Image contents are not inspected.
+- Mobile Flutter renders: use `app/test/helpers/render_shells.dart` (`pumpHomeShell`, `pumpOnboardingShell`,
+  `pumpSheetOnShell`, `--dart-define=OMI_RENDER_OUTPUT=<dir>`) so Home, onboarding, and sheets render in
+  realistic app context instead of bare Scaffolds.
 Remediation:
 1. Save a screenshot with the filename above and add its entry to the sibling evidence.json.
 2. git add .agent-artifacts/ui-evidence/<pr-number-or-branch-slug>/ and commit the evidence.

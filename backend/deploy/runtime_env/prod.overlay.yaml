@@ -3,6 +3,8 @@ environment: prod
 compute_project: based-hardware
 data_plane_project: based-hardware
 overlay:
+  # Arm after the protected listener and executor recovery route pass readback.
+  go_queue_erase_required: false
   # v3 kill switch on every writer: 'off' stops new v3 admission (marked rows keep draining), 'on' admits
   # by stage. Re-enabled 2026-11-18 after the v3-app admission gate (#25658) and commit hardening (#25661).
   conversations_v3: 'on'
@@ -628,6 +630,9 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: &workerd_erase_recovery_v2
+            secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+            version: '2'
           # Nik-only allowlist for #26771 (one owner tag), widening is Nik's call.
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
@@ -677,6 +682,7 @@ overlay:
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
+          FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           # SCA-3846 1% step (David 2026-12-04, anx ev-3a751acf; 1->10->100 pre-authorized). Rollback: MODE off.
           # omi-deployer latches it off on an sca3846-trip/v1 TRIP (infra/rollout/from_segments_guard).
@@ -1168,6 +1174,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
           # Nik-only allowlist for #26771 (one owner tag), widening is Nik's call.
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
@@ -1181,6 +1188,7 @@ overlay:
         env:
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+          FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
@@ -1646,6 +1654,7 @@ overlay:
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync-backfill:
         secrets:
+          GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
           # Nik-only allowlist for #26771 (one owner tag), widening is Nik's call.
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
@@ -1690,6 +1699,7 @@ overlay:
         env:
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+          FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           # SCA-4084: set to 'off' to roll back Fast Finish on this carrier.
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
@@ -2114,6 +2124,7 @@ overlay:
       backend-integration:
         # Approved recovery-only binding; op1 pre-binds and verifies access before deploy.
         secrets:
+          GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
           # Nik-only allowlist for #26771 (one owner tag), widening is Nik's call.
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
@@ -2142,6 +2153,7 @@ overlay:
         env:
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+          FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           TYPESENSE_HOST_PORT: {value: '443', category: rollout}
           SYNC_LINEAGE_RESOLVE_ENABLED: {value: 'true', category: rollout}
@@ -2520,11 +2532,13 @@ overlay:
         derive_from: backend-integration
         # These logging controls are carried by integration only; strip them from the inherited pump env.
         forbidden_env:
+        - GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
         - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED
         - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT
         - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED
         # SCA-3508 (c'): the pump has no certificate site; the binding would only widen the epoch drain.
         - BPP_CERT_MODE
+        - FIRESTORE_MIGRATION_EPOCH
         env:
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}

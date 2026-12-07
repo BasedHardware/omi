@@ -129,9 +129,9 @@ checks:
     reason: "UI changes require a tracked screenshot reference or an explicit UI-Evidence: none declaration; added screenshots must follow the shared UI evidence filename and manifest contract"
   - id: ui-evidence-tests
     command: ["python3", ".github/scripts/test_check_ui_evidence.py"]
-    triggers: [".github/scripts/check_ui_evidence.py", ".github/scripts/test_check_ui_evidence.py", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
+    triggers: [".github/scripts/check_ui_evidence.py", ".github/scripts/check_ui_evidence_bloat.py", ".github/scripts/test_check_ui_evidence.py", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
     lanes: ["local", "ci"]
-    reason: "Hermetic Git fixtures cover UI screenshot presence, tracked HEAD references, filename/manifest validation, the explicit escape, and deleted-only UI changes"
+    reason: "Hermetic Git fixtures cover UI screenshot presence, tracked HEAD references, filename/manifest validation, deleted-only UI changes, and PR evidence scope and file limits"
   - id: firestore-index-guard
     command: ["python3", "backend/scripts/run_firestore_index_guard.py"]
     triggers: ["@firestore-index-guard", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py", ".github/actions/release-eligibility/action.yml"]
@@ -1952,11 +1952,11 @@ checks:
     triggers: ["plugins/omi-twitter-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "process_segments persisted a nullable TweetDetector result and then attempted += on a null legacy accumulator; the hermetic suite covers bare triggers, legacy state recovery, multi-segment collection, posting/reset, and passive listening"
-  - id: twitter-chat-tools-disconnect-auth-tests
-    command: ["python3", "plugins/omi-twitter-chat-tools-app/test_twitter_link_auth.py"]
-    triggers: ["plugins/omi-twitter-chat-tools-app/**", ".github/checks-manifest.yaml"]
+  - id: plugin-account-binding-tests
+    command: ["bash", "scripts/run-plugin-account-binding-tests.sh"]
+    triggers: ["plugins/*/omi_plugin_auth.py", "plugins/test_omi_plugin_auth.py", "plugins/omi-twitter-chat-tools-app/**", "plugins/omi-slack-app/**", "plugins/omi-google-calendar-app/**", "plugins/omi-notion-app/**", "plugins/omi-dropbox-app/**", "plugins/omi-linear-app/**", "plugins/omi-whoop-app/**", "plugins/omi-hive-app/**", "plugins/omi-clickup-app/**", "backend/utils/plugin_transport.py", "scripts/run-plugin-account-binding-tests.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "GET /disconnect deleted Twitter tokens for any uid in the query string; the suite rejects a missing or wrong HMAC and only then allows delete_twitter_tokens"
+    reason: "standalone plugin chat tools, webhooks and settings routes act only for the account the backend signed or the signed-in settings session; drive every bound app's real routes against the backend signer"
   - id: twitter-chat-tools-max-results-tests
     command: ["python3", "plugins/omi-twitter-chat-tools-app/test_max_results.py"]
     triggers: ["plugins/omi-twitter-chat-tools-app/**", ".github/checks-manifest.yaml"]
@@ -2113,6 +2113,8 @@ checks:
     lanes: ["local", "ci"]
     reason: "the MCP tools page hand-paraphrased all 26 advertised tools and had already lagged the registry (missing fields/summary_only/cursor/timezone parameters on conversation and screen-activity tools); the tool inventory (name, description, scope) is now generated from TOOL_SPECS so an undocumented new tool fails the drift check"
 exempt:
+  - path: ".github/scripts/check_ui_evidence_bloat.py"
+    reason: "PR Hygiene enforces this guard only in CI so local draft pushes remain available; ui-evidence-tests covers the Git diff and limits"
   - path: "backend/scripts/check_cloud_run_env_drift.py"
     reason: "named only in backend-emulator-proofs.yml's path filter (a proof imports it, #26303); no workflow invokes it as a check"
   - path: ".github/scripts/check-desktop-beta-freshness.py"

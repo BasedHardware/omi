@@ -2169,8 +2169,8 @@ class AnalyticsManager {
   }
 
   // Homepage Events
-  void recordingMuteToggled({required bool isMuted, required String recordingType}) {
-    track('Recording Mute Toggled', properties: {'is_muted': isMuted, 'recording_type': recordingType});
+  void recordingMuteToggled({required bool muted, required String recordingType, required String source}) {
+    track('Recording Mute Toggled', properties: {'is_muted': muted, 'recording_type': recordingType, 'source': source});
   }
 
   void deletedConversationsFilterToggled(bool showDeleted) {

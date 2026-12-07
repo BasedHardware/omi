@@ -606,7 +606,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
 
   Widget _blockRow(RecordingBlock block, DateTime? start) {
     final state = block.state;
-    final (color, label) = _rowLabel(block.representative);
+    final (color, label) = _rowLabel(block.representative, block: block.wals);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => _showBlockFiles(block, start),
@@ -839,7 +839,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     );
   }
 
-  (Color, String) _rowLabel(Wal wal) {
+  (Color, String) _rowLabel(Wal wal, {List<Wal>? block}) {
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       return (OmiColors.textSecondary, context.l10n.syncDetailsTranscribing);
     }
@@ -852,6 +852,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       label = phase == SyncPhase.downloadingFromDevice
           ? context.l10n.syncStatusDownloadingFromDevice
           : context.l10n.syncStatusOnDevice;
+    }
+    // A backup copy of a saved conversation is kept on the phone; it is not waiting its turn.
+    if (state == WalSyncDisplayState.waiting && (block ?? [wal]).every(walIsConversationCopy)) {
+      label = context.l10n.storageOnThisPhone;
     }
     return (color, label);
   }

@@ -287,12 +287,7 @@ async def run_listen_finalization_job(
 
         try:
             trigger = trigger_for_finalization_job(job)
-            with finalization_notes_operation(
-                job_id,
-                job.get('notes_gateway_protocol'),
-                job.get('created_at'),
-                handback=claim.get('interrupted_notes_receipt'),
-            ):
+            with finalization_notes_operation(job_id, job.get('notes_gateway_protocol'), job.get('created_at')):
                 disposition = await finalize_persisted_conversation(
                     job['uid'],
                     job['conversation_id'],

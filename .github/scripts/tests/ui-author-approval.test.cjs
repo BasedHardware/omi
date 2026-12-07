@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const {decision, swiftUI} = require('../ui-author-approval.cjs');
-const actor = {id:9387252};
-const nik = {id:43514161};
+const actor = {id:9387252,login:'Git-on-my-level'};
+const nik = {id:43514161,login:'kodjima33'};
 const peter = {id:20745917};
 const pr = {user:{id:1},head:{sha:'a'.repeat(40)},commits:1,changed_files:1};
 const ui = [{filename:'app/lib/pages/home.dart'}];
@@ -46,6 +46,22 @@ test('newest head command wins across either approver regardless of API order', 
 test('API truncation fails closed even with approval', () => {
   assert.equal(decision({...pr,commits:250},ui,[],[approve]).allowed,false);
   assert.equal(decision({...pr,changed_files:3001},ui,[],[approve]).allowed,false);
+});
+test('issue-comment filtering matches the implementation approver IDs', () => {
+  const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
+  const source = readFileSync(join(__dirname,'../ui-author-approval.cjs'),'utf8');
+  const resolveJob = workflow.split('  resolve:\n')[1].split('\n  guard:\n')[0];
+  const declarations = Object.fromEntries([...source.matchAll(/const (NIK_ID|ACTOR_ID) = (\d+);/g)]
+    .map(([,name,id]) => [name,Number(id)]));
+  assert.deepEqual(Object.keys(declarations).sort(),['ACTOR_ID','NIK_ID']);
+  assert.match(source,/const APPROVER_IDS = new Set\(\[NIK_ID, ACTOR_ID\]\)/);
+  assert.match(resolveJob,/github\.event_name == 'issue_comment'/);
+  assert.match(resolveJob,/github\.event\.issue\.pull_request/);
+  assert.match(resolveJob,/github\.event\.comment\.user\.id/);
+  assert.match(workflow,/issue_comment:\n    types: \[created, edited, deleted\]/);
+  const workflowIds = resolveJob.match(/fromJSON\('(\[[0-9,]+\])'\)/);
+  assert.ok(workflowIds,'issue-comment condition must list the allowed approver IDs');
+  assert.deepEqual(JSON.parse(workflowIds[1]).sort((a,b) => a-b),Object.values(declarations).sort((a,b) => a-b));
 });
 const run = require('../ui-author-approval.cjs');
 function fixture() {
@@ -776,8 +792,8 @@ const {carryCandidate} = require('../ui-author-approval.cjs');
 const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40);
 const cmd = (id, verb, sha, user = nik) => ({id, user, body:`/${verb}-ui ${sha}`});
 test('R29 carry candidate: newest approver command must approve an earlier head', () => {
-  assert.equal(carryCandidate([cmd(1,'approve',A)],B),A);
-  assert.equal(carryCandidate([cmd(1,'approve',A,actor)],B),A);
+  assert.deepEqual(carryCandidate([cmd(1,'approve',A)],B),{sha:A,login:nik.login});
+  assert.deepEqual(carryCandidate([cmd(1,'approve',A),cmd(2,'approve',C,actor)],B),{sha:C,login:actor.login});
   assert.equal(carryCandidate([cmd(2,'reject',C),cmd(1,'approve',A)],B),null);
   assert.equal(carryCandidate([cmd(1,'approve',A),cmd(2,'reject',B)],B),null);
   assert.equal(carryCandidate([cmd(1,'approve',A),cmd(2,'approve',B)],B),null);
@@ -785,13 +801,7 @@ test('R29 carry candidate: newest approver command must approve an earlier head'
   assert.equal(carryCandidate([],B),null);
   assert.equal(carryCandidate([{id:1,user:nik,body:`/approve-ui ${A} please`}],B),null);
 });
-test('decision uses a carried approval only without a current-head command', () => {
-  const p = {...pr,user:actor};
-  assert.equal(decision(p,ui,[],[],true).allowed,true);
-  assert.equal(decision(p,ui,[],[{...approve,body:`/reject-ui ${pr.head.sha}`}],true).allowed,false);
-  assert.equal(decision({...p,commits:250},ui,[],[],true).allowed,false);
-});
-function carryFixture({rangeFiles, status = 'ahead'}) {
+function carryFixture({rangeFiles, status = 'ahead', ahead_by = 1, behind_by = 0, total_commits = ahead_by}) {
   const f = fixture();
   const approved = f.p.head.sha;
   f.p.head = {sha:B};
@@ -799,26 +809,48 @@ function carryFixture({rangeFiles, status = 'ahead'}) {
   f.github.rest.repos.compareCommitsWithBasehead = async args => {
     f.calls.push(args);
     if (args.basehead === `${approved}...${B}`) {
-      return {data:{files:rangeFiles,commits:[{sha:B}],total_commits:1,status}};
+      return {data:{files:rangeFiles,commits:[{sha:B}],total_commits,status,ahead_by,behind_by}};
+    }
+    if (args.basehead === `${'b'.repeat(40)}...${'f'.repeat(40)}`) {
+      return {data:{status:'ahead',files:[],commits:[{sha:B}],total_commits:1}};
     }
     return {data:{files:ui,commits:[{sha:B}],total_commits:1}};
   };
   return {...f,approved};
 }
-test('R29 workflow carries approval across a descendant head with no UI change', async () => {
-  const f = carryFixture({rangeFiles:[{filename:'backend/router.py'}]});
-  await run(f);
-  assert.equal(f.statuses.at(-1).state,'success');
-  assert.ok(f.calls.some(c => c.basehead === `${f.approved}...${B}`));
-  assert.equal(f.comments[1].filter(c => c.user.type === 'Bot').length,0);
+test('R29 workflow carries approval across a backend fix or a non-UI merge from main', async () => {
+  for (const [ahead_by, rangeFiles] of [
+    [1, [{filename:'backend/router.py'}]],
+    [3, [{filename:'backend/router.py'}, {filename:'docs/guide.md'}]],
+  ]) {
+    const f = carryFixture({ahead_by,rangeFiles});
+    await run(f);
+    assert.equal(f.statuses.at(-1).state,'success');
+    assert.equal(f.statuses.at(-1).description,'Approved by kodjima33 (carried from aaaaaaa; no gated UI changes)');
+    assert.deepEqual(f.calls.map(c => c.basehead),[`${f.p.base.sha}...${B}`,`${f.approved}...${B}`]);
+    assert.equal(f.comments[1].filter(c => c.user.type === 'Bot').length,0);
+  }
 });
-test('R29 carry refuses UI changes, rebases, unreadable ranges and later rejects', async () => {
+test('merge-group status reports the carried approval', async () => {
+  const f = carryFixture({rangeFiles:[{filename:'backend/router.py'}]});
+  await run.evaluateMergeGroup({github:f.github,context:mergeGroupContext(f)});
+  assert.equal(f.statuses.at(-1).state,'success');
+  assert.equal(f.statuses.at(-1).description,'Approved by kodjima33 (carried from aaaaaaa; no gated UI changes)');
+});
+test('a current-head command takes precedence over a prior approval', async () => {
+  for (const [verb, expected] of [['approve','success'],['reject','failure']]) {
+    const f = carryFixture({rangeFiles:[{filename:'backend/router.py'}]});
+    f.comments[1].push(cmd(2,verb,B,actor));
+    await run(f);
+    assert.equal(f.statuses.at(-1).state,expected);
+    assert.doesNotMatch(f.statuses.at(-1).description,/carried/);
+    assert.deepEqual(f.calls.map(c => c.basehead),[`${f.p.base.sha}...${B}`]);
+  }
+});
+test('R29 carry refuses gated UI changes and a later reject suppresses all carry', async () => {
   for (const [label, opts] of [
     ['ui', {rangeFiles:[{filename:'app/lib/pages/home.dart'}]}],
     ['renamed-ui', {rangeFiles:[{filename:'archive/x',previous_filename:'app/lib/widgets/x.dart'}]}],
-    ['rebase', {rangeFiles:[{filename:'backend/router.py'}],status:'diverged'}],
-    ['behind', {rangeFiles:[],status:'behind'}],
-    ['truncated', {rangeFiles:Array(300).fill({filename:'backend/router.py'})}],
   ]) {
     const f = carryFixture(opts);
     await run(f);
@@ -828,6 +860,36 @@ test('R29 carry refuses UI changes, rebases, unreadable ranges and later rejects
   f.comments[1].push(cmd(2,'reject',f.approved));
   await run(f);
   assert.equal(f.statuses.at(-1).state,'failure');
+  assert.deepEqual(f.calls.map(c => c.basehead),[`${f.p.base.sha}...${B}`]);
+});
+test('incomplete or unsafe Compare evidence cannot fall through to PR-owned UI equivalence', async () => {
+  const nonUI = {filename:'backend/router.py'};
+  for (const [label, range] of [
+    ['behind', {status:'behind',ahead_by:0,behind_by:1,total_commits:0}],
+    ['contradictory ancestry', {behind_by:1}],
+    ['missing ancestry', {behind_by:undefined}],
+    ['diverged with inconsistent counts', {status:'diverged',behind_by:0}],
+    ['file cap', {files:Array.from({length:300},(_, i) => ({filename:`backend/${i}.py`}))}],
+    ['missing files', {files:undefined}],
+    ['malformed filename', {files:[{}]}],
+    ['commit cap', {ahead_by:250,total_commits:250}],
+    ['gate script', {files:[{filename:'.github/scripts/ui-author-approval.cjs'}]}],
+    ['renamed workflow', {files:[{filename:'archive/approval.yml',status:'renamed',
+      previous_filename:'.github/workflows/ui-author-approval.yml'}]}],
+    ['API failure', null],
+  ]) {
+    const same = [home('@@ -1 +1 @@\n+Text(a)')];
+    const f = contentFixture({approvedFiles:same,headFiles:same});
+    const compare = f.github.rest.repos.compareCommitsWithBasehead;
+    f.github.rest.repos.compareCommitsWithBasehead = async args => {
+      if (args.basehead !== `${f.approved}...${B}`) return compare(args);
+      if (range === null) throw new Error('Compare unavailable');
+      return {data:{status:'ahead',ahead_by:1,behind_by:0,total_commits:1,files:[nonUI],...range}};
+    };
+    await run(f);
+    assert.equal(f.statuses.at(-1).state,'failure',label);
+    assert.deepEqual(f.calls.map(c => c.basehead),[`${f.p.base.sha}...${B}`],label);
+  }
 });
 test('R29 carry scans Swift in the range by content', async () => {
   const f = carryFixture({rangeFiles:[{filename:'desktop/macos/Desktop/Sources/Chrome/Custom.swift'}]});
@@ -839,10 +901,13 @@ test('R29 carry scans Swift in the range by content', async () => {
 
 // David 2026-11-28: the PR's own UI hunks decide, not ancestry.
 function contentFixture({approvedFiles, headFiles}) {
-  const f = carryFixture({rangeFiles:[{filename:'app/lib/pages/home.dart'}], status:'diverged'});
+  const f = carryFixture({rangeFiles:[]});
   f.github.rest.repos.compareCommitsWithBasehead = async args => {
     f.calls.push(args);
-    const [, head] = args.basehead.split('...');
+    const [base, head] = args.basehead.split('...');
+    if (base === f.approved || base === B) {
+      return {data:{files:[],commits:[{sha:head}],total_commits:1,status:'diverged',ahead_by:1,behind_by:1}};
+    }
     const files = head === f.approved ? approvedFiles : head === B ? headFiles
       : [{filename:'app/lib/pages/home.dart'}];
     return {data:{files,commits:[{sha:head}],total_commits:1,status:'diverged'}};
@@ -857,7 +922,40 @@ test('a rebase keeps the approval when the PR UI hunks are the same at moved lin
   });
   await run(f);
   assert.equal(f.statuses.at(-1).state,'success');
+  assert.equal(f.statuses.at(-1).description,'Approved by kodjima33 (carried from aaaaaaa; same PR UI changes)');
   assert.ok(f.calls.some(c => c.basehead === `${f.p.base.sha}...${f.approved}`));
+});
+test('a main merge with upstream UI changes must prove the same PR-owned edits', async () => {
+  const same = [home('@@ -1 +1 @@\n+Text(a)')];
+  const f = contentFixture({approvedFiles:same,headFiles:same});
+  const compare = f.github.rest.repos.compareCommitsWithBasehead;
+  f.github.rest.repos.compareCommitsWithBasehead = async args => {
+    const response = await compare(args);
+    if (args.basehead === `${f.approved}...${B}`) {
+      Object.assign(response.data,{status:'ahead',behind_by:0,ahead_by:3,total_commits:3,
+        files:[{filename:'app/lib/widgets/upstream.dart'}]});
+    }
+    return response;
+  };
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'success');
+  assert.equal(f.statuses.at(-1).description,'Approved by kodjima33 (carried from aaaaaaa; same PR UI changes)');
+  assert.ok(f.calls.some(c => c.basehead === `${f.p.base.sha}...${f.approved}`));
+});
+test('a gate edit on the approved side of a true rebase blocks even identical PR UI hunks', async () => {
+  const same = [home('@@ -1 +1 @@\n+Text(a)')];
+  const f = contentFixture({approvedFiles:same,headFiles:same});
+  const compare = f.github.rest.repos.compareCommitsWithBasehead;
+  f.github.rest.repos.compareCommitsWithBasehead = async args => {
+    const response = await compare(args);
+    if (args.basehead === `${B}...${f.approved}`) {
+      response.data.files = [{filename:'.github/workflows/ui-author-approval.yml'}];
+    }
+    return response;
+  };
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'failure');
+  assert.ok(!f.calls.some(c => c.basehead === `${f.p.base.sha}...${f.approved}`));
 });
 test('content carry refuses edited, added, removed, unreadable and patchless UI changes', async () => {
   for (const [label, approvedFiles, headFiles] of [
@@ -893,7 +991,7 @@ test('a stack carry compares the PR UI change against main, not the lane tip', a
     f.calls.push(args);
     const [base, head] = args.basehead.split('...');
     const files = base === main ? (head === f.approved ? approvedFromMain : lane) : [home('@@ -1 +1 @@\n+Text(a)')];
-    return {data:{files,commits:[{sha:head}],total_commits:1,status:'diverged'}};
+    return {data:{files,commits:[{sha:head}],total_commits:1,status:'diverged',ahead_by:1,behind_by:1}};
   };
   await run(f).catch(() => {});
   assert.equal(f.statuses.at(-1).state,'failure','UI the lane added after the approval refuses the carry');

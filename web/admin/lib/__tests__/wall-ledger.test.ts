@@ -11,7 +11,9 @@ import {
 } from "../services/finops-ledger";
 import { settledLedgerPlans } from "../wall-ledger-plans";
 import {
+  FIXED_GROUPS,
   LEDGER_REFRESH_MS,
+  VARIABLE_GROUPS,
   ledgerAllInByDay,
   ledgerCostFrame,
   ledgerDayGap,
@@ -228,14 +230,17 @@ describe("ledger → TV groups", () => {
     expect(g("stt_deepgram", "variable")).toBe("stt");
     expect(g("pinecone", "variable")).toBe("feesPinecone");
     expect(g("infra_non_gcp", "fixed")).toBe("saasInfra");
+    // Basis 2026-11-28.1 (the serving writer) flags these fixed and in_all_in:
+    // they are SaaS & infra and count in the totals, as the writer sums them.
     for (const saas of [
       "saas_product_runtime",
       "saas_engineering_tooling",
       "saas_unknown",
       "saas_posthog",
-      "saas_new_class",
     ])
-      expect(g(saas, "fixed")).toBe("otherFixed");
+      expect(g(saas, "fixed")).toBe("saasInfra");
+    // An unclassified SaaS class and a retired line still fall back by flags.
+    expect(g("saas_new_class", "fixed")).toBe("otherFixed");
     expect(g("saas_company_overhead", "memo")).toBeNull();
     expect(g("saas_one_time", "memo")).toBeNull();
     // A removed line is unknown now: its flags place it.
@@ -267,6 +272,15 @@ describe("ledger → TV groups", () => {
       days(3).map((d) => `${d}T00:00:00Z`)
     );
     const last = rows.at(-1)!;
+    // Complete-day empty-group contract: a group with no spend lines is null,
+    // never a fabricated 0; `gap: null` is what tells a consumer the day's
+    // groups are final. The recorded Grafana run (test_fixtures/
+    // cost_panel_grafana_frames.json; verify_cost_panel_local.py's
+    // ledgerCostFrame-shaped rows) consumes exactly this shape: otherFixed and
+    // otherVariable null on every complete day, and a null group stacks as no
+    // height. A gap day carries null for every cost field (see the gap test).
+    expect(last.otherFixed).toBeNull();
+    expect(last.gap).toBeNull();
     expect(last).toMatchObject({
       costSource: "ledger",
       gap: null,
@@ -277,8 +291,8 @@ describe("ledger → TV groups", () => {
       feesPinecone: 35,
       otherVariable: 7,
       gcpFixed: 120,
-      saasInfra: 30,
-      otherFixed: 50,
+      saasInfra: 80,
+      otherFixed: null,
       variableTotal: 307,
       allInTotal: 507,
       total: 507,
@@ -309,6 +323,18 @@ describe("ledger → TV groups", () => {
     expect(stacked).toBeCloseTo(last.allInTotal as number, 6);
   });
 
+  it("names a current-version day margin_daily holds back for pre-Option A SaaS rows", () => {
+    const l = ledger(2);
+    const [d0] = days(2);
+    l.margin[0] = marginDay(d0, { currentBasis: false });
+    const rows = ledgerCostFrame(l, 2);
+    expect(rows.map((r) => r.gap)).toEqual([
+      "old method (pre-Option A SaaS rows, not yet restated)",
+      null,
+    ]);
+    expect(rows[0].total).toBeNull();
+  });
+
   it("renders an old-basis or incomplete day as a gap, never old numbers or $0", () => {
     const l = ledger(4);
     const [d0, d1, d2] = days(4);
@@ -328,12 +354,22 @@ describe("ledger → TV groups", () => {
     const rows = ledgerCostFrame(l, 4);
     expect(rows.map((r) => r.gap)).toEqual([
       "old method (basis 2026-11-06.1)",
-      "incomplete (billing_export, llm_openai or saas_product_runtime missing)",
+      "incomplete (billing_export, llm_openai, mercury or stripe_fees_subscription missing)",
       "no ledger rows",
       null,
     ]);
+    // A gap day is unknown cost, so every group and total stays null: the
+    // complete-day null (no lines in a group) never leaks as $0 here.
     for (const r of rows.slice(0, 3))
-      for (const k of ["gcpUsage", "llm", "total", "variableTotal", "openai"])
+      for (const k of [
+        ...VARIABLE_GROUPS,
+        ...FIXED_GROUPS,
+        "total",
+        "variableTotal",
+        "allInTotal",
+        "memoTotal",
+        "openai",
+      ])
         expect(r[k]).toBeNull();
     // Revenue is not a cost basis: an old-method cost day keeps its revenue.
     expect(rows[0].revenuePerDay).toBe(1000);

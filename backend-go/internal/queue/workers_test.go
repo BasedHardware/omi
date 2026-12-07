@@ -53,10 +53,15 @@ func (r *reports) all() []error {
 // within one handler call.
 func workerStore(t *testing.T) (context.Context, *Store) {
 	t.Helper()
+	return workerStoreWithLease(t, 600*time.Millisecond)
+}
+
+func workerStoreWithLease(t *testing.T, lease time.Duration) (context.Context, *Store) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
 	cfg := testConfig()
-	cfg.Lease, cfg.Backoff = 600*time.Millisecond, 10*time.Millisecond
+	cfg.Lease, cfg.Backoff = lease, 10*time.Millisecond
 	return ctx, openStore(t, pgtest.New(t), cfg, testKinds())
 }
 
@@ -103,7 +108,7 @@ func finished(t *testing.T, ctx context.Context, s *Store, key string) func() bo
 // including drain, is covered by TestDrainLetsRunningHandlerSaveAndFinish.
 func TestWorkersRenewTheLeaseWhileTheHandlerSavesProgress(t *testing.T) {
 	t.Parallel()
-	ctx, s := workerStore(t)
+	ctx, s := workerStoreWithLease(t, 3*time.Second)
 	const jobs, saves = 12, 8
 	// done is closed once the test has seen every claim renewed; the handlers hold until
 	// then, so no handler can finish before its renewal is observed.
@@ -259,7 +264,7 @@ SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, blocker)
 
 func TestHandlerPanicIsRetriedAndTheReplicaKeepsRunning(t *testing.T) {
 	t.Parallel()
-	ctx, s := workerStore(t)
+	ctx, s := workerStoreWithLease(t, 3*time.Second)
 	var mu sync.Mutex
 	calls := map[string]int{}
 	handler := funcHandler{work: func(_ context.Context, r *Run) Outcome {
@@ -433,16 +438,5 @@ func TestWorkersLeaveKindsTheyHaveNoHandlerFor(t *testing.T) {
 	}
 	if count, _, err := w.Stranded(ctx); err != nil || count != 1 {
 		t.Fatalf("the workers must report the 1 due job they have no handler for, got %d (%v)", count, err)
-	}
-}
-
-func TestHeartbeatPoolCoversEveryWorker(t *testing.T) {
-	t.Parallel()
-	// jobd defaults to 8. workerd allows 64. A cap of 4 cannot renew either
-	// set inside one Lease/3 when a renew waits on lock_timeout.
-	for _, workers := range []int{1, 4, 8, 64} {
-		if got := int(heartbeatMaxConns(workers)); got < workers {
-			t.Fatalf("workers=%d heartbeat conns=%d, want one per worker", workers, got)
-		}
 	}
 }

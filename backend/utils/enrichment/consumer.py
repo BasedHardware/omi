@@ -38,7 +38,7 @@ from database.outbox import Claim, OutboxKind, Outcome
 from config.sync_reprocess import empty_output_backoff_seconds
 from utils.enrichment.outbox import EMPTY_OUTPUT_DEFER_REASON, LIVE_DEFER_SECONDS, V3_CUSTODY_MAX_DEFERS
 from utils.observability.reasons import ConsumerReason, RetryReason
-from utils.workers.consumer import Result, Role
+from utils.workers.consumer import Result, Role, run_push
 from utils.sync import processing_hold
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
 from database.firestore_transaction_retry import is_transaction_retry_failure
@@ -122,6 +122,13 @@ def _callback_pending(cause: str, now: float) -> Result:
     """Every callback_pending 409 names its cause: one reason covers four different waits."""
     logger.info('event=enrichment_consumer outcome=retry reason=callback_pending cause=%s', cause)
     return Result(Outcome.RETRY, RetryReason.CALLBACK_PENDING, available_at=now)
+
+
+def _dependency_retry(error: Exception) -> Result | None:
+    if not _transient_dependency(error):
+        return None
+    logger.warning('event=enrichment_consumer outcome=retry reason=dependency exception_type=%s', type(error).__name__)
+    return Result(Outcome.RETRY, RetryReason.DEPENDENCY_WARMING, available_at=time.time())
 
 
 def _empty_output_deferred(empty_at: float) -> Result:
@@ -208,6 +215,35 @@ class EnrichmentConsumer:
 
         return enrich_conversation
 
+    def run_push(self, row_id: str, wake_token: str, *, now: float) -> Result:
+        from database.outbox_firestore import FirestoreEnrichmentOutbox, StagedGoAdmission
+
+        if self._process is not None or not isinstance(self.outbox, FirestoreEnrichmentOutbox):
+            return run_push(self, self.outbox, row_id, wake_token, now=now)
+
+        def claim_key(key, token, lease_seconds, *, now):
+            claimed = self.outbox.claim_key(key, token, lease_seconds, now=now, pin_ready_go=True)
+            if not isinstance(claimed, StagedGoAdmission):
+                return claimed
+
+            from utils.rollout.go_finalization_admission import record_admission
+            from utils.sync.go_finalization import admit_pending
+
+            if 'hold_outcome' in claimed.pin:
+                processing_hold.record(claimed.pin['hold_outcome'])
+                record_admission('go', 'admitted')
+            try:
+                released = admit_pending(claimed.uid, claimed.conversation_id, claimed.pin)
+            except Exception as error:
+                retry = _dependency_retry(error)
+                if retry is None:
+                    raise
+                return retry
+            cause = 'go_hold_admission_declined' if released else 'go_finalization_admission_unresolved'
+            return _callback_pending(cause, now)
+
+        return run_push(self, self.outbox, row_id, wake_token, now=now, claim_key=claim_key)
+
     def process(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
         # Covers every store/gateway call below, including the effects-only path and the empty-output strike.
         # A consumer-side write that already moved ownership makes the release refuse, so that settles STALE.
@@ -219,12 +255,10 @@ class EnrichmentConsumer:
                 if (claim.payload.get('v3_custody_defers') or 0) >= V3_CUSTODY_MAX_DEFERS:
                     return Result(Outcome.DISCARDED, reason)
                 return Result(Outcome.DEFERRED, reason, available_at=time.time() + LIVE_DEFER_SECONDS)
-            if not _transient_dependency(error):
+            retry = _dependency_retry(error)
+            if retry is None:
                 raise
-            logger.warning(
-                'event=enrichment_consumer outcome=retry reason=dependency exception_type=%s', type(error).__name__
-            )
-            return Result(Outcome.RETRY, RetryReason.DEPENDENCY_WARMING, available_at=time.time())
+            return retry
 
     def _deliver(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
         from config.summary_guarantee import ADMITTED_OWNER, preserves_admitted
@@ -286,6 +320,10 @@ class EnrichmentConsumer:
                 sync_hold_requested=bool(row.get('sync_hold_requested')),
                 first_pending_at=row['first_pending_at'],
             )
+            held_source = getattr(claim, 'held_source', None)
+            if self._process is None and held_source is not None and not first_week_forced:
+                context['held_source_snapshot'] = held_source
+                context['held_go_pin'] = getattr(claim, 'held_go_pin', None)
         summary_seen = superseded = empty_blocked = False
         retry_revision = None
         lost = threading.Event()
@@ -318,11 +356,12 @@ class EnrichmentConsumer:
                     )
                     blocked = bool(context and context.get('blocked_reason'))
                     custody = bool(context and (context.get('redirect_to') or context.get('defer_reason')))
-                    if context and context.get('hold_skipped'):
-                        discarded = True
-                    if output is None and preserves_admitted(row) and not discarded and not blocked and not custody:
+                    settled = discarded or bool(
+                        context and (context.get('hold_skipped') or context.get('completed_go_revision'))
+                    )
+                    if output is None and preserves_admitted(row) and not settled and not blocked and not custody:
                         return _callback_pending('admitted_no_output', now)
-                    if output is not None and not summary_seen and not discarded and not blocked:
+                    if output is not None and not summary_seen and not settled and not blocked:
                         raise summary_delivery.SummaryOutputUnavailable('first-summary output is empty')
         except processing_hold.ProcessingDeferred as error:
             return Result(
