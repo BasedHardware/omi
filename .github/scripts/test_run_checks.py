@@ -30,9 +30,11 @@ from run_checks import (
     check_jobs,
     command_for_check,
     command_for_host,
+    commit_message,
     detect_platform,
     execute_checks,
     execute_parallel_checks,
+    first_parent_commits,
     head_blob,
     load_durations,
     load_manifest,
@@ -1252,6 +1254,287 @@ chmod +x "{bash_path(python, bash)}"
                 f"compose check received {recorded_lines[0]!r}, expected {str(compose)!r}",
             )
             self.assertIn("--check", recorded_lines[1:])
+
+
+class PushRangePrBodyTests(unittest.TestCase):
+    """--pr-body-per-commit: a multi-merge push range binds each first-parent
+    commit to its own merged PR body.
+
+    Runs 47715710257 (attempt 2) and 47722645000 evaluated the whole push
+    range against the tip commit's PR body alone: #27599's fix: commits lost
+    their `Failure-Class: new` to missing_declaration and #27612's four
+    Line-Count-Exception declarations were never read. These tests pin the
+    per-commit association and the unchanged refusal of an undeclared change.
+    """
+
+    def _git(self, root: Path, *args: str) -> str:
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        result = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                *args,
+            ],
+            check=True,
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        return result.stdout.strip()
+
+    def _commit(self, root: Path, relpath: str, content: str, message: str) -> str:
+        path = root / relpath
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        self._git(root, "add", relpath)
+        self._git(root, "commit", "-qm", message)
+        return self._git(root, "rev-parse", "HEAD")
+
+    def _prepare_range_fixture(self, root: Path) -> tuple[Path, Path]:
+        """A repo whose body-check records every (--base, --head, body, files) it sees."""
+        records = root / "records.jsonl"
+        checks_dir = root / "checks"
+        checks_dir.mkdir(parents=True)
+        (checks_dir / "body-check.py").write_text(
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "args = sys.argv[1:]\n"
+            "record = {args[i].lstrip('-'): args[i + 1] for i in range(0, len(args), 2)}\n"
+            "for key in ('body', 'files'):\n"
+            "    record[key] = Path(record[key]).read_text(encoding='utf-8')\n"
+            f"Path({json.dumps(str(records))}).open('a', encoding='utf-8').write(json.dumps(record) + '\\n')\n"
+            "raise SystemExit(0 if 'Decl-OK:' in record['body'] else 1)\n",
+            encoding="utf-8",
+        )
+        (checks_dir / "source-check.py").write_text(
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "args = sys.argv[1:]\n"
+            "record = {args[i].lstrip('-'): args[i + 1] for i in range(0, len(args), 2)}\n"
+            "record['files'] = Path(record['files']).read_text(encoding='utf-8')\n"
+            f"Path({json.dumps(str(records))}).open('a', encoding='utf-8').write(json.dumps(record) + '\\n')\n",
+            encoding="utf-8",
+        )
+        manifest = root / ".github/checks-manifest.yaml"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(
+            "checks:\n"
+            "  - id: body-check\n"
+            '    command: ["python3", "checks/body-check.py", "--body", "{pr_body_file}", "--base", "{base}", "--head", "{head}", "--files", "{changed_files}"]\n'
+            '    triggers: ["all"]\n'
+            '    lanes: ["local", "ci"]\n'
+            "    requires_pr_body: true\n"
+            "    reason: fixture pr-body check\n"
+            "  - id: source-check\n"
+            '    command: ["python3", "checks/source-check.py", "--files", "{changed_files}", "--base", "{base}", "--head", "{head}"]\n'
+            '    triggers: ["all"]\n'
+            '    lanes: ["local", "ci"]\n'
+            "    reason: fixture range check\n",
+            encoding="utf-8",
+        )
+        return manifest, records
+
+    def _run_push_range(self, root: Path, manifest: Path, base: str, *extra: str) -> subprocess.CompletedProcess[str]:
+        runner = REPO_ROOT / ".github/scripts/run_checks.py"
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        env["OMI_CHECKS_JOBS"] = "1"
+        # Keep the resolver offline: with no repository or token each commit
+        # keeps its own commit message as the evaluated body.
+        env["GITHUB_TOKEN"] = ""
+        env["GITHUB_REPOSITORY"] = ""
+        return subprocess.run(
+            [
+                sys.executable,
+                str(runner),
+                "--root",
+                str(root),
+                "--manifest",
+                str(manifest),
+                "--lane",
+                "ci",
+                "--platform",
+                "linux",
+                "--base",
+                base,
+                "--head",
+                "HEAD",
+                "--pr-body-per-commit",
+                *extra,
+            ],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+    def _records(self, records: Path) -> list[dict[str, str]]:
+        return [json.loads(line) for line in records.read_text(encoding="utf-8").splitlines()]
+
+    def test_per_commit_bodies_base_head_and_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest, records = self._prepare_range_fixture(root)
+            self._git(root, "init", "-q", str(root))
+            self._git(root, "add", ".")
+            self._git(root, "commit", "-qm", "base fixture")
+            base = self._git(root, "rev-parse", "HEAD")
+            sha_a = self._commit(
+                root, "backend/alpha.py", "alpha = 1\n", "feat: add alpha (#101)\n\nDecl-OK: alpha\n"
+            )
+            sha_b = self._commit(
+                root, "backend/beta.py", "beta = 1\n", "fix: repair beta (#102)\n\nDecl-OK: beta\n"
+            )
+            result = self._run_push_range(root, manifest, base)
+            seen = self._records(records)
+
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        body_runs = [record for record in seen if "body" in record]
+        self.assertEqual(len(body_runs), 2)
+        self.assertEqual(body_runs[0]["body"], "feat: add alpha (#101)\n\nDecl-OK: alpha")
+        self.assertEqual(body_runs[1]["body"], "fix: repair beta (#102)\n\nDecl-OK: beta")
+        # Each commit is evaluated as its own change: its own parent as base and
+        # its own diff as the changed-files list, never the whole push range.
+        self.assertEqual(body_runs[0]["base"], f"{sha_a}^")
+        self.assertEqual(body_runs[0]["head"], sha_a)
+        self.assertEqual(body_runs[0]["files"], "backend/alpha.py\n")
+        self.assertEqual(body_runs[1]["base"], f"{sha_b}^")
+        self.assertEqual(body_runs[1]["head"], sha_b)
+        self.assertEqual(body_runs[1]["files"], "backend/beta.py\n")
+        # Checks that consume no PR metadata still run once over the whole range.
+        source_runs = [record for record in seen if "body" not in record]
+        self.assertEqual(len(source_runs), 1)
+        self.assertEqual(source_runs[0]["base"], base)
+        self.assertEqual(source_runs[0]["head"], "HEAD")
+        self.assertEqual(
+            sorted(source_runs[0]["files"].splitlines()), ["backend/alpha.py", "backend/beta.py"]
+        )
+
+    def test_per_commit_refuses_commit_whose_body_lacks_the_declaration(self) -> None:
+        """The control half of the contract: undeclared changes stay refused."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest, records = self._prepare_range_fixture(root)
+            self._git(root, "init", "-q", str(root))
+            self._git(root, "add", ".")
+            self._git(root, "commit", "-qm", "base fixture")
+            base = self._git(root, "rev-parse", "HEAD")
+            self._commit(root, "backend/alpha.py", "alpha = 1\n", "feat: add alpha (#101)\n\nDecl-OK: alpha\n")
+            sha_b = self._commit(root, "backend/beta.py", "beta = 1\n", "fix: repair beta (#102)\n")
+            result = self._run_push_range(root, manifest, base)
+            seen = self._records(records)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"failing commits: {sha_b[:12]}", result.stderr)
+        body_runs = [record for record in seen if "body" in record]
+        self.assertEqual(len(body_runs), 2)
+        # The declared commit was honored; the undeclared one was refused on its
+        # own body rather than rescued by the range's other PR.
+        self.assertIn("Decl-OK: alpha", body_runs[0]["body"])
+        self.assertNotIn("Decl-OK:", body_runs[1]["body"])
+
+    def test_per_commit_uses_the_live_merged_pr_body(self) -> None:
+        """(#NNNN) subjects resolve each commit's own live body, tip or not."""
+        bodies = {"101": "Decl-OK: alpha", "102": "Decl-OK: beta"}
+
+        def fake_resolver(message: str, *, repository: str, token: str) -> str:
+            for number, body in bodies.items():
+                if f"(#{number})" in message:
+                    return body
+            return message
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest, records = self._prepare_range_fixture(root)
+            self._git(root, "init", "-q", str(root))
+            self._git(root, "add", ".")
+            self._git(root, "commit", "-qm", "base fixture")
+            base = self._git(root, "rev-parse", "HEAD")
+            self._commit(root, "backend/alpha.py", "alpha = 1\n", "feat: add alpha (#101)\n")
+            self._commit(root, "backend/beta.py", "beta = 1\n", "fix: repair beta (#102)\n")
+
+            runner = REPO_ROOT / ".github/scripts/run_checks.py"
+            argv = [
+                str(runner),
+                "--root",
+                str(root),
+                "--manifest",
+                str(manifest),
+                "--lane",
+                "ci",
+                "--platform",
+                "linux",
+                "--base",
+                base,
+                "--head",
+                "HEAD",
+                "--pr-body-per-commit",
+                "--check-id",
+                "body-check",
+            ]
+            import run_checks
+
+            with (
+                patch.object(sys, "argv", argv),
+                patch("run_checks.resolve_main_push_body", side_effect=fake_resolver),
+                redirect_stdout(StringIO()),
+            ):
+                result = run_checks.main()
+            seen = self._records(records)
+
+        self.assertEqual(result, 0)
+        body_runs = [record for record in seen if "body" in record]
+        self.assertEqual([record["body"] for record in body_runs], ["Decl-OK: alpha", "Decl-OK: beta"])
+
+    def test_per_commit_lists_a_real_merge_commit_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "seed.txt").write_text("seed\n", encoding="utf-8")
+            self._git(root, "init", "-q", str(root))
+            self._git(root, "add", ".")
+            self._git(root, "commit", "-qm", "base fixture")
+            base = self._git(root, "rev-parse", "HEAD")
+            default_branch = self._git(root, "branch", "--show-current")
+            self._git(root, "checkout", "-qb", "pr-branch")
+            self._commit(root, "backend/branch.py", "branch = 1\n", "fix: branch work\n")
+            self._git(root, "checkout", "-q", default_branch)
+            self._git(
+                root,
+                "merge",
+                "--no-ff",
+                "-m",
+                "Merge pull request #50 from omi/pr-branch",
+                "pr-branch",
+            )
+            merge_sha = self._git(root, "rev-parse", "HEAD")
+            tip = self._commit(root, "backend/tip.py", "tip = 1\n", "feat: tip (#101)\n")
+
+            commits = first_parent_commits(root, base, "HEAD")
+            self.assertEqual(commits, [merge_sha, tip])
+            self.assertIn(
+                "Merge pull request #50", commit_message(root, merge_sha)
+            )
+
+    def test_per_commit_rejects_conflicting_body_flags(self) -> None:
+        runner = REPO_ROOT / ".github/scripts/run_checks.py"
+        for flags in (("--pr-body-file", "x.txt"), ("--skip-pr-body-checks",)):
+            with self.subTest(flags=flags):
+                result = subprocess.run(
+                    [sys.executable, str(runner), "--lane", "ci", "--pr-body-per-commit", *flags],
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("--pr-body-per-commit cannot combine", result.stderr)
 
 
 class PlatformTests(unittest.TestCase):
