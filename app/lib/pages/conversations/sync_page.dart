@@ -102,6 +102,9 @@ class WalListItem extends StatelessWidget {
         // Which refusal it was, in On the Way's words.
         return (OmiColors.textTertiary, walAttentionLabel(state, l, rejectionReason: wal.uploadRejectionReason));
       case WalSyncDisplayState.waiting:
+        // A backup copy of a saved conversation is kept on the phone; it is not waiting its turn.
+        if (walIsConversationCopy(wal)) return (OmiColors.textTertiary, l.storageOnThisPhone);
+        return (OmiColors.textTertiary, l.syncStatusWaiting);
       case WalSyncDisplayState.syncing:
         return (OmiColors.textTertiary, l.syncStatusWaiting);
     }

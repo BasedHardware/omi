@@ -1250,7 +1250,8 @@ void main() {
       for (var answers = 1; answers <= 4; answers++) {
         await sync.syncAll();
         expect(posts, hasLength(answers));
-        expect(copy.recordWaitAnswers, answers);
+        expect(copy.recordWaitCopy, isTrue);
+        expect(copy.recordWaitLongAnswers, answers);
         expect(copy.status, WalStatus.miss);
         if (answers < 4) {
           expect(copy.recordWaitUntil, 0);
@@ -1276,7 +1277,8 @@ void main() {
       expect(posts, hasLength(5));
       expect(copy.status, WalStatus.uploaded);
       expect(copy.jobId, 'accepted');
-      expect(copy.recordWaitAnswers, 0);
+      expect(copy.recordWaitCopy, isFalse);
+      expect(copy.recordWaitLongAnswers, 0);
       expect(copy.recordWaitUntil, 0);
     });
 
@@ -1291,7 +1293,7 @@ void main() {
 
       final restarted = ledger()..testWals = await WalFileManager.loadWals();
       final restored = restarted.testWals.single;
-      expect(restored.recordWaitAnswers, 4);
+      expect(restored.recordWaitLongAnswers, 4);
       now = now.add(const Duration(hours: 2));
       await restarted.syncAll();
       expect(posts, hasLength(4));
@@ -1310,8 +1312,34 @@ void main() {
         now = now.add(const Duration(minutes: 6));
       }
       expect(posts, hasLength(6));
-      expect(copy.recordWaitAnswers, 4);
+      expect(copy.recordWaitCopy, isTrue);
+      expect(copy.recordWaitLongAnswers, 0);
       expect(copy.recordWaitUntil, 0);
+    });
+
+    test('three 30 second answers then one 30 minute answer do not start the six hour wait', () async {
+      // What prod sends while a live conversation finishes: short hints, then the first compared answer.
+      answer = () => const SyncUploadHttpException(503, 'Custody pending',
+          reasonCode: recordCapturePending, recordingWaitSeconds: 30);
+      final sync = ledger();
+      final copy = await seed(sync);
+      for (var i = 0; i < 3; i++) {
+        await sync.syncAll();
+        now = now.add(const Duration(minutes: 6));
+      }
+      expect(posts, hasLength(3));
+
+      answer = () => recordWait;
+      await sync.syncAll();
+      expect(posts, hasLength(4));
+      expect(copy.recordWaitLongAnswers, 1);
+      expect(copy.recordWaitUntil, 0);
+
+      now = now.add(const Duration(minutes: 30));
+      await sync.syncAll();
+      expect(posts, hasLength(5), reason: 'the copy is posted again after the 30 minute hint, not after six hours');
+      expect(copy.recordWaitLongAnswers, 2);
+      expect(copy.recordWaitHolds(now.millisecondsSinceEpoch ~/ 1000), isFalse);
     });
 
     test('a new recording still uploads while a copy waits its six hours', () async {
@@ -1333,9 +1361,9 @@ void main() {
       expect(posts, hasLength(5));
       expect(posts.last, ['fresh.bin']);
       expect(fresh.status, WalStatus.uploaded);
-      expect(fresh.recordWaitAnswers, 0);
+      expect(fresh.recordWaitCopy, isFalse);
       expect(copy.status, WalStatus.miss);
-      expect(copy.recordWaitAnswers, 4);
+      expect(copy.recordWaitLongAnswers, 4);
     });
 
     test('a different answer resets the streak', () async {
@@ -1345,16 +1373,17 @@ void main() {
         await sync.syncAll();
         now = now.add(const Duration(minutes: 30));
       }
-      expect(copy.recordWaitAnswers, 3);
+      expect(copy.recordWaitLongAnswers, 3);
 
       answer = () => const SyncUploadHttpException(502, 'Bad gateway');
       await sync.syncAll();
-      expect(copy.recordWaitAnswers, 0);
+      expect(copy.recordWaitCopy, isFalse);
+      expect(copy.recordWaitLongAnswers, 0);
 
       answer = () => recordWait;
       now = now.add(const Duration(minutes: 30));
       await sync.syncAll();
-      expect(copy.recordWaitAnswers, 1);
+      expect(copy.recordWaitLongAnswers, 1);
       expect(copy.recordWaitUntil, 0, reason: 'the count starts again');
     });
   });

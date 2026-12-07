@@ -108,9 +108,10 @@ const int walMaxAutoRetries = 3;
 /// single-file upload back to back (400s engage neither the 429 limiter nor the 5xx pause).
 const int walMaxRefusalRetriesPerDrain = 25;
 
-/// Record waits in a row before the phone slows its re-posts of one recording, and how long it
-/// then waits between them. The server repeats a compared answer for six hours and never hints
-/// more than 30 minutes, so without this the same file is posted again every half hour for good.
+/// Record waits in a row that carry the server's longest hint before the phone slows its re-posts
+/// of one recording, and how long it then waits between them. The server repeats a compared answer
+/// for six hours and never hints more than 30 minutes, so without this the same file is posted
+/// again every half hour for good.
 const int walRecordWaitLongAfterAnswers = 3;
 const int walRecordWaitLongSeconds = 6 * 60 * 60;
 

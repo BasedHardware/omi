@@ -270,7 +270,8 @@ class Wal implements CustodyIndexRow {
     _changing();
     _status = value;
     if (value != WalStatus.miss) {
-      _recordWaitAnswers = 0;
+      _recordWaitCopy = false;
+      _recordWaitLongAnswers = 0;
       _recordWaitUntil = 0;
     }
     _changed();
@@ -848,14 +849,19 @@ class Wal implements CustodyIndexRow {
     _changed();
   }
 
-  /// Consecutive `record_capture_pending` answers to this recording's upload: the
-  /// server's own record of the conversation holds the audio and it will not take
-  /// the phone copy until it can prove nothing is missing. Above zero the recording
-  /// is shown as a backup copy being checked, never as waiting its turn. Any other
-  /// answer, an acceptance or a status change clears it. Display and pacing only:
-  /// custody, deletion and retention never read it.
-  int _recordWaitAnswers;
-  int get recordWaitAnswers => _recordWaitAnswers;
+  /// The server's last answer to this recording's upload was `record_capture_pending`:
+  /// its own record of the conversation holds the audio and it will not take the
+  /// phone copy until it can prove nothing is missing. The recording is then shown
+  /// as a backup copy being checked, never as waiting its turn. Any other answer, an
+  /// acceptance or a status change clears it. Display only: custody, deletion and
+  /// retention never read it.
+  bool _recordWaitCopy;
+  bool get recordWaitCopy => _recordWaitCopy;
+
+  /// How many of those answers in a row carried the server's longest hint. An answer
+  /// with a shorter hint (a fresh check that can still pass) starts the count again.
+  int _recordWaitLongAnswers;
+  int get recordWaitLongAnswers => _recordWaitLongAnswers;
 
   /// Unix seconds before which the automatic drain leaves this recording out
   /// ([walRecordWaitLongSeconds] after the answer that set it); 0 when unset.
@@ -865,25 +871,29 @@ class Wal implements CustodyIndexRow {
   /// Records one `record_capture_pending` answer. The server asks for its longest
   /// wait only for bytes it has already compared, so from the fourth answer in a
   /// row that carries that hint the phone waits [walRecordWaitLongSeconds]
-  /// before posting the same file again.
+  /// before posting the same file again. A shorter hint ends that wait and starts the count again.
   void noteRecordWait({required int nowSeconds, required bool longestServerHint}) {
-    final until = longestServerHint && _recordWaitAnswers >= walRecordWaitLongAfterAnswers
-        ? nowSeconds + walRecordWaitLongSeconds
-        : 0;
     // The count only has to tell "past the third"; capping it keeps a recording refused for
     // weeks from rewriting its row on every answer.
-    final answers = _recordWaitAnswers > walRecordWaitLongAfterAnswers ? _recordWaitAnswers : _recordWaitAnswers + 1;
-    if (answers == _recordWaitAnswers && until == _recordWaitUntil) return;
+    final longAnswers = !longestServerHint
+        ? 0
+        : (_recordWaitLongAnswers > walRecordWaitLongAfterAnswers
+            ? _recordWaitLongAnswers
+            : _recordWaitLongAnswers + 1);
+    final until = longAnswers > walRecordWaitLongAfterAnswers ? nowSeconds + walRecordWaitLongSeconds : 0;
+    if (_recordWaitCopy && longAnswers == _recordWaitLongAnswers && until == _recordWaitUntil) return;
     _changing();
-    _recordWaitAnswers = answers;
+    _recordWaitCopy = true;
+    _recordWaitLongAnswers = longAnswers;
     _recordWaitUntil = until;
     _changed();
   }
 
   void clearRecordWait() {
-    if (_recordWaitAnswers == 0 && _recordWaitUntil == 0) return;
+    if (!_recordWaitCopy && _recordWaitLongAnswers == 0 && _recordWaitUntil == 0) return;
     _changing();
-    _recordWaitAnswers = 0;
+    _recordWaitCopy = false;
+    _recordWaitLongAnswers = 0;
     _recordWaitUntil = 0;
     _changed();
   }
@@ -1147,7 +1157,8 @@ class Wal implements CustodyIndexRow {
     int syncedAt = 0,
     bool keptForTranscriptRecovery = false,
     String? clockRun,
-    int recordWaitAnswers = 0,
+    bool recordWaitCopy = false,
+    int recordWaitLongAnswers = 0,
     int recordWaitUntil = 0,
     String? uploadRejectionReason,
     int uploadRejectionStatusCode = 400,
@@ -1210,9 +1221,10 @@ class Wal implements CustodyIndexRow {
         _syncedAt = syncedAt,
         _keptForTranscriptRecovery = keptForTranscriptRecovery,
         _clockRun = clockRun,
-        _recordWaitAnswers = status == WalStatus.miss && recordWaitAnswers > 0 ? recordWaitAnswers : 0,
-        _recordWaitUntil =
-            status == WalStatus.miss && recordWaitAnswers > 0 && recordWaitUntil > 0 ? recordWaitUntil : 0,
+        _recordWaitCopy = status == WalStatus.miss && recordWaitCopy,
+        _recordWaitLongAnswers =
+            status == WalStatus.miss && recordWaitCopy && recordWaitLongAnswers > 0 ? recordWaitLongAnswers : 0,
+        _recordWaitUntil = status == WalStatus.miss && recordWaitCopy && recordWaitUntil > 0 ? recordWaitUntil : 0,
         _uploadRejectionReason = uploadRejectionReason,
         _uploadRejectionStatusCode = uploadRejectionStatusCode,
         _uploadRejectedAt = uploadRejectedAt,
@@ -1295,7 +1307,8 @@ class Wal implements CustodyIndexRow {
       syncedAt: json['synced_at'] ?? 0,
       keptForTranscriptRecovery: json['kept_for_transcript_recovery'] == true,
       clockRun: json['clock_run'] as String?,
-      recordWaitAnswers: json['record_wait_answers'] is int ? json['record_wait_answers'] as int : 0,
+      recordWaitCopy: json['record_wait_copy'] == true,
+      recordWaitLongAnswers: json['record_wait_long_answers'] is int ? json['record_wait_long_answers'] as int : 0,
       recordWaitUntil: json['record_wait_until'] is int ? json['record_wait_until'] as int : 0,
       uploadRejectionReason: json['upload_rejection_reason'] == null
           ? null
@@ -1373,7 +1386,8 @@ class Wal implements CustodyIndexRow {
       'synced_at': syncedAt,
       if (keptForTranscriptRecovery) 'kept_for_transcript_recovery': true,
       if (clockRun != null) 'clock_run': clockRun,
-      if (recordWaitAnswers > 0) 'record_wait_answers': recordWaitAnswers,
+      if (recordWaitCopy) 'record_wait_copy': true,
+      if (recordWaitLongAnswers > 0) 'record_wait_long_answers': recordWaitLongAnswers,
       if (recordWaitUntil > 0) 'record_wait_until': recordWaitUntil,
       if (uploadRejectionReason != null) 'upload_rejection_reason': uploadRejectionReason,
       'upload_rejection_status_code': uploadRejectionStatusCode,
@@ -1453,7 +1467,8 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, keptForAllowance ? 1 : 0);
     h = _mixFingerprint(h, keptForTranscriptRecovery ? 1 : 0);
     h = _mixFingerprint(h, clockRun?.hashCode ?? 0);
-    h = _mixFingerprint(h, recordWaitAnswers);
+    h = _mixFingerprint(h, recordWaitCopy ? 1 : 0);
+    h = _mixFingerprint(h, recordWaitLongAnswers);
     h = _mixFingerprint(h, recordWaitUntil);
     h = _mixFingerprint(h, uploadRejectionReason?.hashCode ?? 0);
     h = _mixFingerprint(h, uploadRejectionStatusCode);
