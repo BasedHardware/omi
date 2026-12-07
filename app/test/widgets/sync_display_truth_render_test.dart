@@ -472,4 +472,85 @@ void main() {
     expect(find.text('Waiting to sync'), findsNWidgets(2));
     expect(tester.takeException(), isNull);
   });
+
+  // The refused backup copy rule and the server-held rule on one phone.
+  testWidgets('a refused backup copy next to a server-held recording: neither waits, neither is called done',
+      (tester) async {
+    final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
+    List<Wal> phone() => [
+          Wal(
+            timerStart: nowSeconds - 7200,
+            codec: BleAudioCodec.opus,
+            seconds: 60,
+            status: WalStatus.miss,
+            storage: WalStorage.disk,
+            device: 'synthetic',
+          )..noteRecordWait(nowSeconds: nowSeconds, longestServerHint: false),
+          Wal(
+            timerStart: nowSeconds - 3600,
+            codec: BleAudioCodec.opus,
+            seconds: 120,
+            status: WalStatus.uploaded,
+            storage: WalStorage.disk,
+            device: 'synthetic',
+            uploadedAt: nowSeconds - 3000,
+            serverHeld: true,
+          )..jobId = 'job-held',
+        ];
+
+    await _pump(tester, const AutoSyncPage(), WalStatus.miss, recordings: phone());
+    expect(find.text('No new recordings to sync'), findsOneWidget);
+    expect(find.text('All recordings synced'), findsNothing);
+    expect(find.textContaining('ready to sync'), findsNothing);
+    expect(find.textContaining('Transcribing'), findsNothing);
+    expect(find.text('Uploads waiting on the server'), findsNothing);
+    // Pending tab: the copy only, no amount beside Pending.
+    expect(find.text('Pending'), findsOneWidget);
+    expect(find.textContaining('Pending ·'), findsNothing);
+    expect(find.text('On this phone'), findsOneWidget);
+    expect(find.text('Waiting to sync'), findsNothing);
+    expect(find.text('Transcription unavailable'), findsNothing);
+    expect(find.textContaining('· 2m'), findsNothing, reason: 'the held recording is not in the Pending list');
+    // Synced tab: the held recording only.
+    await tester.tap(find.text('Synced'));
+    await tester.pump();
+    expect(find.text('Transcription unavailable'), findsOneWidget);
+    expect(find.textContaining('· 2m'), findsOneWidget);
+    expect(find.text('On this phone'), findsNothing);
+    expect(find.text('Processed'), findsNothing);
+    expect(find.text('No new recordings to sync'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    // Sync details: the copy under backup copies, nothing waiting, nothing transcribing.
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final sync = _Sync(phone());
+    final device = _Device();
+    addTearDown(sync.dispose);
+    addTearDown(device.dispose);
+    await _pump(
+        tester,
+        Scaffold(
+            appBar: AppBar(title: const Text('Sync details')),
+            body: SyncDetailsSheet(sync: sync, device: device, onHowSyncingWorks: () {})),
+        WalStatus.miss);
+    expect(find.text('Backup copies of saved conversations'), findsOneWidget);
+    expect(find.text('1m'), findsOneWidget);
+    expect(find.text('2m'), findsNothing);
+    await tester.tap(find.text('Copy details for support'));
+    await tester.pump();
+    expect(copied, contains('Waiting on this phone: 0s'));
+    expect(copied, contains('Backup copies of saved conversations: 1m'));
+    expect(copied, contains('Transcribing: 0s'));
+    expect(copied, isNot(contains('Uploaded files awaiting results')));
+    expect(copied, contains('Audio files: 2'));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 5));
+  });
 }

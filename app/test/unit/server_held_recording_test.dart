@@ -360,6 +360,57 @@ void main() {
       final stale = Wal.fromJson({...uploaded('c.bin').toJson(), 'status': 'miss', 'server_held': true});
       expect(stale.serverHeld, isFalse);
     });
+
+    // The record wait belongs to a recording waiting on the phone and the held mark to an uploaded
+    // one, so a saved row that names both keeps only the fields of its own status.
+    test('record-wait fields and the held mark are saved and loaded without mixing', () {
+      final at = seconds();
+      const waitKeys = ['record_wait_copy', 'record_wait_long_answers', 'record_wait_until'];
+      final both = {
+        'record_wait_copy': true,
+        'record_wait_long_answers': 4,
+        'record_wait_until': at + 3600,
+        'server_held': true,
+      };
+
+      final held = Wal.fromJson({...uploaded('a.bin').toJson(), ...both});
+      expect(held.serverHeld, isTrue);
+      expect(held.recordWaitCopy, isFalse);
+      expect(held.recordWaitLongAnswers, 0);
+      expect(held.recordWaitUntil, 0);
+      expect(held.toJson()['server_held'], isTrue);
+      for (final key in waitKeys) {
+        expect(held.toJson().containsKey(key), isFalse, reason: key);
+      }
+      expect(Wal.fromJson(held.toJson()).persistentFingerprint, held.persistentFingerprint);
+
+      final copy = Wal.fromJson({...uploaded('b.bin').toJson(), 'status': 'miss', ...both});
+      expect(copy.serverHeld, isFalse);
+      expect(copy.recordWaitCopy, isTrue);
+      expect(copy.recordWaitLongAnswers, 4);
+      expect(copy.recordWaitUntil, at + 3600);
+      expect(copy.recordWaitHolds(at), isTrue);
+      expect(walIsConversationCopy(copy), isTrue);
+      expect(copy.toJson().containsKey('server_held'), isFalse);
+      expect(Wal.fromJson(copy.toJson()).persistentFingerprint, copy.persistentFingerprint);
+
+      // One recording through both: refused copy, accepted and then held, requeued and refused again.
+      final wal = Wal.fromJson(copy.toJson())..status = WalStatus.uploaded;
+      wal.serverHeld = true;
+      final afterHold = Wal.fromJson(wal.toJson());
+      expect(afterHold.serverHeld, isTrue);
+      expect(afterHold.recordWaitCopy, isFalse);
+      expect(afterHold.recordWaitLongAnswers, 0);
+      expect(afterHold.recordWaitUntil, 0);
+      afterHold.status = WalStatus.miss;
+      afterHold.noteRecordWait(nowSeconds: at, longestServerHint: true);
+      final afterRefusal = Wal.fromJson(afterHold.toJson());
+      expect(afterRefusal.serverHeld, isFalse);
+      expect(afterRefusal.recordWaitCopy, isTrue);
+      expect(afterRefusal.recordWaitLongAnswers, 1);
+      expect(afterRefusal.recordWaitUntil, 0);
+      expect(afterRefusal.persistentFingerprint, afterHold.persistentFingerprint);
+    });
   });
 
   group('display', () {
