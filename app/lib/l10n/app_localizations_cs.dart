@@ -9057,6 +9057,17 @@ class AppLocalizationsCs extends AppLocalizations {
   String get syncStatusWaiting => 'Čeká na synchronizaci';
 
   @override
+  String get syncStatusAutoUploadOff => 'Automatické nahrávání vypnuto';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automatické nahrávání je vypnuté, protože používáte vlastního poskytovatele přepisu. „Synchronizovat“ odešle tyto nahrávky do Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automatické nahrávání je vypnuté, protože je vypnutá volba „Automatická synchronizace“. „Synchronizovat“ odešle tyto nahrávky do Omi.';
+
+  @override
   String get syncStatusRetrying => 'Zpracování selhalo — opakuji';
 
   @override

@@ -129,9 +129,9 @@ checks:
     reason: "UI changes require a tracked screenshot reference or an explicit UI-Evidence: none declaration; added screenshots must follow the shared UI evidence filename and manifest contract"
   - id: ui-evidence-tests
     command: ["python3", ".github/scripts/test_check_ui_evidence.py"]
-    triggers: [".github/scripts/check_ui_evidence.py", ".github/scripts/test_check_ui_evidence.py", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
+    triggers: [".github/scripts/check_ui_evidence.py", ".github/scripts/check_ui_evidence_bloat.py", ".github/scripts/test_check_ui_evidence.py", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
     lanes: ["local", "ci"]
-    reason: "Hermetic Git fixtures cover UI screenshot presence, tracked HEAD references, filename/manifest validation, the explicit escape, and deleted-only UI changes"
+    reason: "Hermetic Git fixtures cover UI screenshot presence, tracked HEAD references, filename/manifest validation, deleted-only UI changes, and PR evidence scope and file limits"
   - id: firestore-index-guard
     command: ["python3", "backend/scripts/run_firestore_index_guard.py"]
     triggers: ["@firestore-index-guard", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py", ".github/actions/release-eligibility/action.yml"]
@@ -1466,7 +1466,7 @@ checks:
     reason: "#9843 Ticket 02: macOS-only manifest checks must have an executable CI route"
   - id: checkout-currency-format
     command: ["python3", "backend/scripts/generate_checkout_currency_format.py", "--check"]
-    triggers: ["backend/scripts/generate_checkout_currency_format.py", "backend/config/checkout_currency_format.json", "app/lib/utils/checkout_currency_format.dart", ".github/workflows/repo-checks.yml", ".github/checks-manifest.yaml"]
+    triggers: ["backend/scripts/generate_checkout_currency_format.py", "backend/config/checkout_currency_format.json", "app/lib/utils/checkout_currency_format.dart", ".github/actions/release-eligibility/action.yml", ".github/workflows/repo-checks.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "PR #26074 review: on Node 26 (ICU 78) the shared Checkout display table renders HUF, COP, IDR, PKR and RSD differently, so an unpinned regeneration would silently change the app's price strings and the server's table validation"
@@ -2113,6 +2113,8 @@ checks:
     lanes: ["local", "ci"]
     reason: "the MCP tools page hand-paraphrased all 26 advertised tools and had already lagged the registry (missing fields/summary_only/cursor/timezone parameters on conversation and screen-activity tools); the tool inventory (name, description, scope) is now generated from TOOL_SPECS so an undocumented new tool fails the drift check"
 exempt:
+  - path: ".github/scripts/check_ui_evidence_bloat.py"
+    reason: "PR Hygiene enforces this guard only in CI so local draft pushes remain available; ui-evidence-tests covers the Git diff and limits"
   - path: "backend/scripts/check_cloud_run_env_drift.py"
     reason: "named only in backend-emulator-proofs.yml's path filter (a proof imports it, #26303); no workflow invokes it as a check"
   - path: ".github/scripts/check-desktop-beta-freshness.py"

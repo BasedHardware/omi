@@ -9110,6 +9110,17 @@ class AppLocalizationsIt extends AppLocalizations {
   String get syncStatusWaiting => 'In attesa di sincronizzazione';
 
   @override
+  String get syncStatusAutoUploadOff => 'Caricamento automatico disattivato';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Il caricamento automatico è disattivato perché usi un tuo fornitore di trascrizione. «Sincronizza» invia queste registrazioni a Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Il caricamento automatico è disattivato perché «Sincronizzazione automatica» è disattivata. «Sincronizza» invia queste registrazioni a Omi.';
+
+  @override
   String get syncStatusRetrying => 'Elaborazione non riuscita — nuovo tentativo';
 
   @override

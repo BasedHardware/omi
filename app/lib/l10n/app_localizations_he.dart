@@ -8989,6 +8989,17 @@ class AppLocalizationsHe extends AppLocalizations {
   String get syncStatusWaiting => 'ממתין לסנכרון';
 
   @override
+  String get syncStatusAutoUploadOff => 'ההעלאה האוטומטית כבויה';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'ההעלאה האוטומטית כבויה כי אתה משתמש בספק תמלול משלך. ״סינכרון״ שולח את ההקלטות האלה אל Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'ההעלאה האוטומטית כבויה כי ״סנכרון אוטומטי״ כבוי. ״סינכרון״ שולח את ההקלטות האלה אל Omi.';
+
+  @override
   String get syncStatusRetrying => 'העיבוד נכשל — מנסה שוב';
 
   @override

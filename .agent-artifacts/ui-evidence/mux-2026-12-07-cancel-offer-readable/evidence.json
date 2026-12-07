@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-cancel-final-offer-terms.png",
+      "platform": "mobile-ios",
+      "description": "Cancel flow last step with the 50% off offer, BEFORE main vs AFTER, light, dark, largest text. AFTER: offer terms in primary text in the pinned footer above Stay for 50% off; Cancel Subscription on one line.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-cancel-reasons-enabled.png",
+      "platform": "mobile-ios",
+      "description": "Cancel reasons step before a choice, BEFORE vs AFTER, light, dark, largest text. AFTER: reason labels in primary text.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-cancel-feedback-empty.png",
+      "platform": "mobile-ios",
+      "description": "Cancel feedback step with an empty field, BEFORE vs AFTER, light, dark, largest text. AFTER: only Skip for Now.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-cancel-feedback-filled.png",
+      "platform": "mobile-ios",
+      "description": "Cancel feedback step with typed feedback, BEFORE vs AFTER, light, dark, largest text. AFTER: only Continue.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-cancel-final-tagalog-ax.png",
+      "platform": "mobile-ios",
+      "description": "Cancel last step in Tagalog on iPhone 17 Pro, default and largest text, light and dark, after the footer bound: terms, Stay and Cancel Subscription all whole on screen.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

@@ -9144,6 +9144,17 @@ class AppLocalizationsFr extends AppLocalizations {
   String get syncStatusWaiting => 'En attente de synchronisation';
 
   @override
+  String get syncStatusAutoUploadOff => 'Envoi automatique désactivé';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'L\'envoi automatique est désactivé, car vous utilisez votre propre fournisseur de transcription. « Synchroniser » envoie ces enregistrements à Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'L\'envoi automatique est désactivé, car « Synchronisation automatique » est désactivée. « Synchroniser » envoie ces enregistrements à Omi.';
+
+  @override
   String get syncStatusRetrying => 'Échec du traitement — nouvelle tentative';
 
   @override

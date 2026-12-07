@@ -163,8 +163,15 @@ extension _WalJobCompletion on LocalWalSyncImpl {
               // Parked behind the monthly allowance: keep when it will process for the UI.
               final heldUntil =
                   s.reasonCode == 'allowance_held' && (s.retryAfter ?? 0) > 0 ? nowSecs + s.retryAfter! : 0;
+              // Held for good on the server: the phone keeps its copy and this handle, and the
+              // recording stops reading as waiting. Any other pending answer clears the mark.
+              final serverHeld = s.serverHeld;
               for (final w in members) {
                 if (!_stillUploadedUnder(w, jobId)) continue;
+                if (w.serverHeld != serverHeld) {
+                  w.serverHeld = serverHeld;
+                  changed = true;
+                }
                 if (nowSecs - w.jobPendingConfirmedAt >= 60) {
                   w.jobPendingConfirmedAt = nowSecs;
                   changed = true;
@@ -180,6 +187,7 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 'memberWalIds': memberWalIds,
                 'outcome': 'non_terminal',
                 'serverStatus': s.status,
+                if (s.reasonCode != null) 'reasonCode': s.reasonCode,
                 'processedSegments': s.processedSegments,
                 'totalSegments': s.totalSegments,
               });
