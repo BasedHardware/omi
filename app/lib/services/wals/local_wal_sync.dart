@@ -3871,7 +3871,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     final burstDeadline = burstBudget != null && retentionRisk == null ? _now().add(burstBudget) : null;
     while (true) {
       if (!_isCurrent(generation) || passCancelled()) break;
-      if (burstDeadline != null && batchesCompleted > 0 && !_now().isBefore(burstDeadline)) break;
+      if (burstDeadline != null && (batchesCompleted + batchesFailed) > 0 && !_now().isBefore(burstDeadline)) break;
       // Re-snapshot between batches so a newly captured WAL can preempt an
       // hours-long historical drain without waiting for the original list.
       final batchNowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
