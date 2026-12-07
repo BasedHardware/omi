@@ -1005,6 +1005,120 @@ void main() {
       expect(harness.scheduledCooldowns, isEmpty, reason: 'not a retry signal');
     });
   });
+
+  group('locked_uplink_park backlog hold (SCA-7213)', () {
+    test('a parked uplink holds background backlog and drains fresh phone audio only', () async {
+      final harness = _TransferHarness();
+      addTearDown(harness.dispose);
+      harness.coordinator.holdsBacklogForParkedUplink = () => true;
+      harness.coordinator.setForeground(false);
+      for (final trigger in [WakeTrigger.ringChunkDurable, WakeTrigger.watchdog, WakeTrigger.periodic]) {
+        harness.backlog.add('wal-${trigger.name}');
+        await harness.coordinator.wake(trigger);
+      }
+      expect(harness.drainPasses, 0);
+      expect(harness.liveCaptureDrainPasses, 3);
+      expect(harness.discoveryPasses, 3, reason: 'device custody discovery is never held');
+    });
+
+    test('the parked burst drains the held backlog without device discovery', () async {
+      final harness = _TransferHarness();
+      addTearDown(harness.dispose);
+      harness.coordinator.holdsBacklogForParkedUplink = () => true;
+      harness.coordinator.setForeground(false);
+      await harness.coordinator.wake(WakeTrigger.parkedUplinkBurst);
+      expect(harness.drainPasses, 1);
+      expect(harness.liveCaptureDrainPasses, 0);
+      expect(harness.discoveryPasses, 0);
+    });
+
+    test('the parked burst still respects thermal pacing', () async {
+      final harness = _TransferHarness(backlogPaced: () async => true);
+      addTearDown(harness.dispose);
+      harness.coordinator.holdsBacklogForParkedUplink = () => true;
+      harness.coordinator.setForeground(false);
+      await harness.coordinator.wake(WakeTrigger.parkedUplinkBurst);
+      expect(harness.drainPasses, 0);
+      expect(harness.liveCaptureDrainPasses, 1);
+    });
+
+    test('manual ring upload, the foreground and an unparked uplink are never held', () async {
+      var parked = true;
+      final harness = _TransferHarness();
+      addTearDown(harness.dispose);
+      harness.coordinator.holdsBacklogForParkedUplink = () => parked;
+      await harness.coordinator.wake(WakeTrigger.deviceConnected);
+      expect(harness.drainPasses, 1, reason: 'foreground');
+      harness.coordinator.setForeground(false);
+      harness.backlog.add('wal-2');
+      await harness.coordinator.wake(WakeTrigger.manualRingUpload);
+      expect(harness.drainPasses, 2, reason: 'user-requested');
+      parked = false;
+      harness.backlog.add('wal-3');
+      await harness.coordinator.wake(WakeTrigger.watchdog);
+      expect(harness.drainPasses, 3, reason: 'unparked');
+    });
+
+    test('no hold installed or a failing hold read drains normally', () async {
+      final harness = _TransferHarness();
+      addTearDown(harness.dispose);
+      harness.coordinator.setForeground(false);
+      await harness.coordinator.wake(WakeTrigger.watchdog);
+      expect(harness.drainPasses, 1);
+      harness.coordinator.holdsBacklogForParkedUplink = () => throw StateError('disposed');
+      harness.backlog.add('wal-2');
+      await harness.coordinator.wake(WakeTrigger.watchdog);
+      expect(harness.drainPasses, 2);
+      expect(harness.scheduledCooldowns, isEmpty);
+    });
+
+    test('parkedUplinkBurst uses drainParkedBurst in background when configured', () async {
+      var parkedBurstDrains = 0;
+      var ordinaryDrains = 0;
+      final coordinator = RecordingTransferCoordinator(
+        reconcile: () async {},
+        discover: () async {},
+        refreshPending: () async {},
+        drain: () async {
+          ordinaryDrains++;
+          return const RecordingTransferDrainResult(attempted: true, failed: false, needsReconciliation: false);
+        },
+        drainParkedBurst: () async {
+          parkedBurstDrains++;
+          return const RecordingTransferDrainResult(attempted: true, failed: false, needsReconciliation: false);
+        },
+        autoUploadEnabled: () => true,
+      );
+      addTearDown(coordinator.dispose);
+      coordinator.setForeground(false);
+      await coordinator.wake(WakeTrigger.parkedUplinkBurst);
+      expect(parkedBurstDrains, 1);
+      expect(ordinaryDrains, 0);
+
+      coordinator.setForeground(true);
+      await coordinator.wake(WakeTrigger.parkedUplinkBurst);
+      expect(parkedBurstDrains, 1);
+      expect(ordinaryDrains, 1, reason: 'foreground burst uses ordinary drain');
+    });
+  });
+
+  group('post-drain refresh (SCA-7213)', () {
+    test('a drain that already refreshed is not followed by a second identical refresh', () async {
+      final harness = _TransferHarness()..drainRefreshes = true;
+      addTearDown(harness.dispose);
+      await harness.coordinator.wake(WakeTrigger.foregrounded);
+      expect(harness.drainPasses, 1);
+      expect(harness.pendingRefreshes, 1, reason: 'only the pre-drain snapshot');
+    });
+
+    test('a drain that did not refresh is still followed by one', () async {
+      final harness = _TransferHarness();
+      addTearDown(harness.dispose);
+      await harness.coordinator.wake(WakeTrigger.foregrounded);
+      expect(harness.drainPasses, 1);
+      expect(harness.pendingRefreshes, 2);
+    });
+  });
 }
 
 Future<void> _settle() => Future<void>.delayed(Duration.zero);
@@ -1089,6 +1203,7 @@ class _TransferHarness {
   bool drainThrows = false;
   bool drainNeedsReconciliation = false;
   bool drainContended = false;
+  bool drainRefreshes = false;
   bool uploadedWalAwaitingReconcile = false;
   bool reconciledUploadedWal = false;
   bool reofferedUploadedWal = false;
@@ -1166,7 +1281,12 @@ class _TransferHarness {
       drainedWalIds.addAll(claimed);
       backlog.removeWhere(claimed.contains);
       walState = 'uploaded';
-      return const RecordingTransferDrainResult(attempted: true, failed: false, needsReconciliation: false);
+      return RecordingTransferDrainResult(
+        attempted: true,
+        failed: false,
+        needsReconciliation: false,
+        refreshed: drainRefreshes,
+      );
     } finally {
       _concurrentDrains--;
     }

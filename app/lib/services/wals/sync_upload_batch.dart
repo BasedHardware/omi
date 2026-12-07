@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -297,8 +298,51 @@ String? _walLocationBatchKey(Wal wal) {
 /// recording session, batch family and location — exactly the tuple
 /// [nextSyncUploadBatch] groups a batch by. The drain's per-recording share
 /// cap counts batches with this key.
-String recordingGroupKey(Wal wal) =>
-    '${wal.conversationId}|${wal.recordingSessionId}|${isMobileStandardBatchWal(wal)}|${_walLocationBatchKey(wal) ?? ''}';
+///
+/// The drain asks for this key for every pending WAL on every batch turn, so
+/// it is memoized per WAL and recomputed whenever any input changed.
+String recordingGroupKey(Wal wal) {
+  final filePath = wal.filePath;
+  final geolocation = wal.geolocation;
+  final memo = _recordingGroupKeys[wal];
+  if (memo != null && memo.matches(wal, filePath, geolocation)) return memo.key;
+  final key =
+      '${wal.conversationId}|${wal.recordingSessionId}|${isMobileStandardBatchWal(wal)}|${_walLocationBatchKey(wal) ?? ''}';
+  // Without a file path the batch family comes from the WAL's generated name; keep that uncached.
+  if (filePath != null && filePath.isNotEmpty) {
+    _recordingGroupKeys[wal] = _RecordingGroupKeyMemo(wal, filePath, geolocation, key);
+  }
+  return key;
+}
+
+final _recordingGroupKeys = Expando<_RecordingGroupKeyMemo>('recordingGroupKey');
+
+class _RecordingGroupKeyMemo {
+  _RecordingGroupKeyMemo(Wal wal, this.filePath, this.geolocation, this.key)
+      : conversationId = wal.conversationId,
+        recordingSessionId = wal.recordingSessionId,
+        latitude = geolocation?.latitude,
+        longitude = geolocation?.longitude,
+        timeMicros = geolocation?.time?.microsecondsSinceEpoch;
+
+  final String? conversationId;
+  final String? recordingSessionId;
+  final String filePath;
+  final Geolocation? geolocation;
+  final double? latitude;
+  final double? longitude;
+  final int? timeMicros;
+  final String key;
+
+  bool matches(Wal wal, String? currentPath, Geolocation? currentGeolocation) =>
+      currentPath == filePath &&
+      wal.conversationId == conversationId &&
+      wal.recordingSessionId == recordingSessionId &&
+      identical(currentGeolocation, geolocation) &&
+      currentGeolocation?.latitude == latitude &&
+      currentGeolocation?.longitude == longitude &&
+      currentGeolocation?.time?.microsecondsSinceEpoch == timeMicros;
+}
 
 /// Legacy WALs without a session ID can share a conversation with unrelated
 /// audio. The upload gate paces those by the individual submitted file names.

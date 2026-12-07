@@ -15,6 +15,7 @@ import 'package:omi/services/capture/local_stt_custody.dart';
 import 'package:omi/services/freemium_transcription_service.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
 import 'dart:async';
+import 'dart:developer' as developer;
 
 import 'package:omi/services/capture/uplink_silence_timer.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
@@ -428,6 +429,10 @@ class CaptureController extends ChangeNotifier
   Timer? _keepAliveTimer;
   final _liveRecovery = _LiveRecoveryState();
   late final _lockedPark = _newLockedUplinkPark();
+
+  /// One closure per controller, so an unpark clears only the hold this controller installed.
+  late final bool Function() _parkedUplinkBacklogHold = _parkHoldsHistoricalUploads;
+
   @visibleForTesting
   LockedUplinkPark get lockedUplinkParkForTesting => _lockedPark;
 
@@ -3352,6 +3357,10 @@ class CaptureController extends ChangeNotifier
     _keepAliveTimer = null;
     _liveRecovery.kickTimer?.cancel();
     _lockedPark.close();
+    final coordinator = RecordingTransferCoordinator.instance;
+    if (identical(coordinator.holdsBacklogForParkedUplink, _parkedUplinkBacklogHold)) {
+      coordinator.holdsBacklogForParkedUplink = null;
+    }
     _continuityTimer?.cancel();
     _continuityTimer = null;
     unawaited(_sessionOwner?.close());
