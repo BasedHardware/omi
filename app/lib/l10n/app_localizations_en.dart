@@ -9053,6 +9053,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syncStatusWaiting => 'Waiting to sync';
 
   @override
+  String get syncStatusAutoUploadOff => 'Automatic upload off';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automatic upload is off because you use your own transcription provider. Sync sends these recordings to Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automatic upload is off because Auto-Sync is turned off. Sync sends these recordings to Omi.';
+
+  @override
   String get syncStatusRetrying => 'Couldn’t process — retrying';
 
   @override

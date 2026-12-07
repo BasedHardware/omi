@@ -9082,6 +9082,17 @@ class AppLocalizationsNl extends AppLocalizations {
   String get syncStatusWaiting => 'Wacht op synchronisatie';
 
   @override
+  String get syncStatusAutoUploadOff => 'Automatisch uploaden staat uit';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automatisch uploaden staat uit omdat je je eigen transcriptieprovider gebruikt. ‘Synchroniseren’ stuurt deze opnames naar Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automatisch uploaden staat uit omdat ‘Automatisch synchroniseren’ uit staat. ‘Synchroniseren’ stuurt deze opnames naar Omi.';
+
+  @override
   String get syncStatusRetrying => 'Verwerken mislukt — opnieuw proberen';
 
   @override

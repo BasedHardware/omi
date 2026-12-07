@@ -9064,6 +9064,17 @@ class AppLocalizationsSv extends AppLocalizations {
   String get syncStatusWaiting => 'Väntar på synkronisering';
 
   @override
+  String get syncStatusAutoUploadOff => 'Automatisk uppladdning är av';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automatisk uppladdning är av eftersom du använder din egen transkriberingsleverantör. ”Synkronisera” skickar dessa inspelningar till Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automatisk uppladdning är av eftersom ”Automatisk synkronisering” är avstängd. ”Synkronisera” skickar dessa inspelningar till Omi.';
+
+  @override
   String get syncStatusRetrying => 'Kunde inte bearbetas — försöker igen';
 
   @override

@@ -392,6 +392,41 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('support bundle says the transcription mode and why automatic upload is off', (tester) async {
+    Future<Map<String, dynamic>> bundleWith(Map<String, Object> prefs) async {
+      SharedPreferences.setMockInitialValues({
+        'authToken': 'synthetic-bearer',
+        'tokenExpirationTime': DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch,
+        ...prefs,
+      });
+      await SharedPreferencesUtil.init();
+      await pumpPage(tester);
+      await openSupportDialog(tester);
+      final json = tester.widget<SelectableText>(find.byType(SelectableText)).data!;
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(json, isNot(contains('deepgram')), reason: 'no provider name');
+      expect(json, isNot(contains('synthetic-key')), reason: 'no key');
+      return jsonDecode(json) as Map<String, dynamic>;
+    }
+
+    final omi = await bundleWith(const {});
+    expect(omi['transcription_mode'], 'omi');
+    expect(omi['automatic_upload'], {'enabled': true, 'off_reason': null});
+
+    final custom = await bundleWith({
+      'customSttConfig': jsonEncode({'provider': 'deepgramLive', 'api_key': 'synthetic-key'}),
+    });
+    expect(custom['transcription_mode'], 'custom_provider');
+    expect(custom['automatic_upload'], {'enabled': false, 'off_reason': 'custom_transcription_provider'});
+
+    final switchedOff = await bundleWith(const {'autoSyncOfflineRecordings': false});
+    expect(switchedOff['transcription_mode'], 'omi');
+    expect(switchedOff['automatic_upload'], {'enabled': false, 'off_reason': 'auto_sync_off'});
+    expect(_CannedUpload.requests, 0);
+  });
+
   testWidgets('support bundle preserves an unknown anchor while counting unrecovered drops', (tester) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     mockBleHostApi(

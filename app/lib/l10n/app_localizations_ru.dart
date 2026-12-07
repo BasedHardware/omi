@@ -9090,6 +9090,17 @@ class AppLocalizationsRu extends AppLocalizations {
   String get syncStatusWaiting => 'Ожидает синхронизации';
 
   @override
+  String get syncStatusAutoUploadOff => 'Автозагрузка выключена';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Автозагрузка выключена, потому что вы используете собственный сервис транскрипции. Кнопка «Синхронизация» отправляет эти записи в Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Автозагрузка выключена, потому что «Автосинхронизация» выключена. Кнопка «Синхронизация» отправляет эти записи в Omi.';
+
+  @override
   String get syncStatusRetrying => 'Не удалось обработать — повтор';
 
   @override

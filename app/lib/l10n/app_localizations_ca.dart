@@ -9110,6 +9110,17 @@ class AppLocalizationsCa extends AppLocalizations {
   String get syncStatusWaiting => 'Esperant a sincronitzar';
 
   @override
+  String get syncStatusAutoUploadOff => 'Pujada automàtica desactivada';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'La pujada automàtica està desactivada perquè utilitzes el teu propi proveïdor de transcripció. «Sincronitzar» envia aquests enregistraments a Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'La pujada automàtica està desactivada perquè «Sincronització automàtica» està desactivada. «Sincronitzar» envia aquests enregistraments a Omi.';
+
+  @override
   String get syncStatusRetrying => 'No s\'ha pogut processar — reintentant';
 
   @override

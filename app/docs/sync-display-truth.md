@@ -59,6 +59,23 @@ phone", the Offline Sync headline, the device tile and On the Way, and is never
 labelled Next or Queued. It is not called saved: the server has not proven the
 copy adds nothing. Any other answer puts it back under waiting.
 
+A phone recording is not waiting to sync while automatic upload is off.
+`autoUploadOff()` (`utils/sync/auto_upload_gate.dart`) is the one answer the
+upload coordinator and the pages both read: a custom transcription provider
+first, then the Auto-Sync switch. While it names a reason, a phone-held
+recording that was never attempted reads "Automatic upload off" on Offline
+Sync, the single-file page, On the Way and the device tile
+(`AudioPipelineState.autoUploadOff`, ahead of "Waiting for internet"). The two
+Offline Sync pages add one line naming the reason and the Sync action; On the
+Way has no Sync action, so it drops its "Uploads by itself" line and shows only
+the status. While a Sync runs (`autoUploadOffShown`), every surface goes back
+to "Waiting to sync" and "Uploading": the recordings behind the current batch
+are on their way. Audio still on the device reads "On your device" on both
+Offline Sync pages while the gate is off; backup copies, on-device-only and
+held recordings keep their own status. The Sync action and its confirmation are
+unchanged. Diagnostics export carries the same answer as `transcription_mode`
+and `automatic_upload`, never the provider name or a key.
+
 Drops are non-manual disconnect rows in the observed seven-day window, including
 rows whose reconnect time is still unknown. Only completed non-manual disconnects
 contribute reconnect latency. Audio-recovery stamps and failed connect attempts
