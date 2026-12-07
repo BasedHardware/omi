@@ -54,14 +54,41 @@ void main() {
     expect(autoUploadOffShown(syncing: false), isNull);
   });
 
-  test('only a never-tried recording on the phone, bound for the cloud, waits for a manual Sync', () {
+  test('a recording on the phone, bound for the cloud, waits for a manual Sync', () {
     expect(walWaitsForManualSync(_wal()), isTrue);
     expect(walWaitsForManualSync(_wal(storage: WalStorage.sdcard)), isFalse, reason: 'still on the device');
     expect(walWaitsForManualSync(_wal(status: WalStatus.uploaded)), isFalse);
     expect(walWaitsForManualSync(_wal()..onDeviceOnly = true), isFalse, reason: 'transcribed on the phone');
     expect(walWaitsForManualSync(_wal()..holdForUser = true), isFalse, reason: 'held for the user');
     expect(walWaitsForManualSync(_wal()..conversationId = 'c1'), isFalse, reason: 'backup copy');
-    expect(walWaitsForManualSync(_wal()..retryCount = 1), isFalse, reason: 'already tried: retrying');
+  });
+
+  test('so does one a Sync already tried: no automatic retry comes for it', () {
+    for (var tries = 1; tries < walMaxAutoRetries; tries++) {
+      expect(walWaitsForManualSync(_wal()..retryCount = tries), isTrue, reason: '$tries tries');
+    }
+    expect(walWaitsForManualSync(_wal()..retryCount = walMaxAutoRetries), isFalse, reason: 'failed for good');
+    expect(walWaitsForManualSync(_wal(status: WalStatus.uploadRejected)..retryCount = 1), isFalse, reason: 'refused');
+    expect(
+        walWaitsForManualSync(_wal()
+          ..retryCount = 1
+          ..onDeviceOnly = true),
+        isFalse,
+        reason: 'transcribed on the phone');
+    expect(
+        walWaitsForManualSync(_wal()
+          ..retryCount = 1
+          ..holdForUser = true),
+        isFalse,
+        reason: 'held for the user');
+    expect(
+        walWaitsForManualSync(_wal()
+          ..retryCount = 1
+          ..conversationId = 'c1'),
+        isFalse,
+        reason: 'backup copy');
+    expect(walWaitsForManualSync(_wal(storage: WalStorage.sdcard)..retryCount = 1), isFalse,
+        reason: 'still on the device');
   });
 
   group('diagnostics export', () {

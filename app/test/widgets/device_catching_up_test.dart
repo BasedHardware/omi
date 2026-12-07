@@ -337,6 +337,33 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
+    // A manual Sync tried it once and it failed: nothing retries it while automatic upload is off.
+    testWidgets('a recording a Sync already tried reads Automatic upload off, never Uploading', (tester) async {
+      for (final prefs in <Map<String, Object>>[
+        customStt,
+        const {'autoSyncOfflineRecordings': false}
+      ]) {
+        await pump(tester, _Sync(wals: [_phone(minutes: 20)..retryCount = 1]), prefs: prefs);
+        expect(find.descendant(of: off, matching: find.text('Automatic upload off')), findsOneWidget, reason: '$prefs');
+        expect(valueOf(tester, off), '20m');
+        expect(find.text('Uploading'), findsNothing, reason: '$prefs');
+        expect(find.byKey(const Key('device_stat_uploading')), findsNothing, reason: '$prefs');
+        await tester.tap(off);
+        await tester.pumpAndSettle();
+        expect(find.byType(OnTheWayPage), findsOneWidget);
+        expect(find.text('Automatic upload off'), findsOneWidget, reason: 'On the Way says the same: $prefs');
+        expect(find.text('Waiting to sync'), findsNothing, reason: '$prefs');
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('with automatic upload on, a recording due a retry is still uploading', (tester) async {
+      await pump(tester, _Sync(wals: [_phone(minutes: 20)..retryCount = 1]));
+      expect(off, findsNothing);
+      expect(valueOf(tester, find.byKey(const Key('device_stat_uploading'))), '20m');
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets('a backup copy of a saved conversation shows no tile for it', (tester) async {
       await pump(tester, _Sync(wals: [_phone(minutes: 20, conversationId: 'conv-1')]), prefs: customStt);
       expect(off, findsNothing);

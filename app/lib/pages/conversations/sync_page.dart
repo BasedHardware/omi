@@ -93,6 +93,8 @@ class WalListItem extends StatelessWidget {
       case WalSyncDisplayState.uploaded:
         return (OmiColors.textSecondary, l.syncDetailsTranscribing);
       case WalSyncDisplayState.retrying:
+        // No retry starts by itself while automatic upload is off.
+        if (uploadOff != null && walWaitsForManualSync(wal)) return (OmiColors.textTertiary, l.syncStatusAutoUploadOff);
         return (OmiColors.textSecondary, l.syncStatusRetrying);
       case WalSyncDisplayState.failed:
         return (OmiColors.danger, l.syncStatusFailed);
