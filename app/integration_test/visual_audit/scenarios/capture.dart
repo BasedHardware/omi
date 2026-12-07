@@ -41,7 +41,7 @@ import 'package:omi/widgets/upgrade_alert.dart';
 import '../fakes.dart';
 import '../harness.dart';
 
-enum AuditLive { idle, pendant, pendantPaused, phone, phonePaused, phoneAfterPendant, pendantOutage }
+enum AuditLive { idle, pendant, pendantPaused, phone, phonePaused, phoneAfterPendant, pendantOutage, pendantNoAudio }
 
 /// A capture provider reporting one fixed live state, with a short transcript.
 class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
@@ -73,8 +73,11 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   String? get activeRecordingId => null;
   @override
   bool get pendantCaptureVerified => true;
+
+  /// The no-audio variant: the pendant is connected but its audio stopped arriving and recovery
+  /// is exhausted.
   @override
-  bool get pendantCaptureActionRequired => false;
+  bool get pendantCaptureActionRequired => live == AuditLive.pendantNoAudio;
   @override
   bool get pendantReconnectInFlight => false;
   @override
@@ -83,7 +86,11 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   /// The outage variant: the pendant streams but the server said transcription cannot run.
   bool get _outage => live == AuditLive.pendantOutage;
 
-  bool get _pendant => live == AuditLive.pendant || live == AuditLive.pendantPaused || live == AuditLive.pendantOutage;
+  bool get _pendant =>
+      live == AuditLive.pendant ||
+      live == AuditLive.pendantPaused ||
+      live == AuditLive.pendantOutage ||
+      live == AuditLive.pendantNoAudio;
   bool get _phone => !_pendant && live != AuditLive.idle;
 
   @override
@@ -91,7 +98,7 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   @override
   RecordingState get recordingState => switch (live) {
         AuditLive.idle => RecordingState.stop,
-        AuditLive.pendant || AuditLive.pendantOutage => RecordingState.deviceRecord,
+        AuditLive.pendant || AuditLive.pendantOutage || AuditLive.pendantNoAudio => RecordingState.deviceRecord,
         AuditLive.pendantPaused || AuditLive.phonePaused => RecordingState.pause,
         _ => RecordingState.record,
       };
@@ -356,7 +363,10 @@ const _updateNotes = '• Faster sync for long recordings\n• Fixes for Bluetoo
 Future<void> _runLivePage(AuditRun a, AuditLive live) async {
   await a.pump(const LiveEpisodePage(), scaffold: false, providers: [
     ChangeNotifierProvider<CaptureProvider>.value(value: AuditCaptureProvider(live)),
-    if (live == AuditLive.pendant || live == AuditLive.pendantPaused || live == AuditLive.pendantOutage)
+    if (live == AuditLive.pendant ||
+        live == AuditLive.pendantPaused ||
+        live == AuditLive.pendantOutage ||
+        live == AuditLive.pendantNoAudio)
       ChangeNotifierProvider<DeviceProvider>.value(
           value: AuditDeviceProvider(connected: true, battery: 72, device: auditPendant)),
   ]);
@@ -508,6 +518,29 @@ final captureScenarios = <AuditScenario>[
     },
   ),
   AuditScenario(
+    id: 'home-feed-live-not-transcribing',
+    title: 'Home while the pendant records but transcription is down',
+    page: _home,
+    state: 'Pendant connected and recording; the server said it cannot transcribe, so audio is kept '
+        'and transcribed later. Neutral: the accent live dot, no amber',
+    run: (a) => _runFeed(a, live: AuditLive.pendantOutage),
+  ),
+  AuditScenario(
+    id: 'home-feed-live-no-audio',
+    title: 'Home while the pendant is connected but its audio stopped',
+    page: _home,
+    state: 'Pendant connected; its audio never arrives and recovery is exhausted. The one amber '
+        'state: the dot and outline turn amber, with Reconnect',
+    run: (a) => _runFeed(a, live: AuditLive.pendantNoAudio),
+  ),
+  AuditScenario(
+    id: 'home-feed-live-paused',
+    title: 'Home while the pendant is paused',
+    page: _home,
+    state: 'Pendant connected and paused by the user; a grey dot',
+    run: (a) => _runFeed(a, live: AuditLive.pendantPaused),
+  ),
+  AuditScenario(
     id: 'home-header',
     title: 'Home, nothing recording, pendant connected',
     page: _home,
@@ -637,6 +670,14 @@ final captureScenarios = <AuditScenario>[
       expect(find.byKey(const Key('activity_attention_upload_stalled')), findsNothing);
       await a.shot('Settings › Activity log: the sustained sync stall sits under Processing history');
     },
+  ),
+  AuditScenario(
+    id: 'conversation-live-no-audio',
+    title: 'Live page, pendant connected but no audio',
+    page: _live,
+    state: 'The pendant is connected but its audio stopped and recovery is exhausted: the header '
+        'reads No audio from pendant with an amber dot',
+    run: (a) => _runLivePage(a, AuditLive.pendantNoAudio),
   ),
   AuditScenario(
     id: 'conversation-live-outage',

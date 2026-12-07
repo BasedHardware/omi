@@ -197,7 +197,7 @@ class _PhoneSetupVerifyPageState extends State<PhoneSetupVerifyPage> with Single
         content = iconRow(Icons.check, context.l10n.statusVerifiedLabel, OmiColors.success);
       case _VerifyStatus.missedCall:
         bgColor = OmiColors.surface1;
-        content = iconRow(Icons.phone_missed, context.l10n.statusCallMissed, OmiColors.warning);
+        content = iconRow(Icons.phone_missed, context.l10n.statusCallMissed, OmiColors.textSecondary);
       case _VerifyStatus.timedOut:
         bgColor = OmiColors.dangerSurface;
         content = iconRow(Icons.error_outline, context.l10n.statusTimedOut, OmiColors.danger);

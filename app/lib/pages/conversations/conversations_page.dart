@@ -852,7 +852,8 @@ class _ConversationsPageState extends State<ConversationsPage>
           PhoneCallState.active || PhoneCallState.connecting || PhoneCallState.ringing => true,
           _ => false,
         });
-    final usage = context.watch<UsageProvider?>()?.subscription;
+    final usageProvider = context.watch<UsageProvider?>();
+    final usage = usageProvider?.subscription;
     final held =
         defaultView ? lockedHeldRecordings(usage?.heldAudio, usage?.processingBacklog) : const <HeldAudioRecording>[];
     final heldMore = defaultView ? lockedHeldMore(usage?.heldAudio, usage?.processingBacklog) : 0;
@@ -901,7 +902,9 @@ class _ConversationsPageState extends State<ConversationsPage>
 
     if (defaultView) HomeRowsHealth.note(model.rows.length);
 
-    if (allowanceExhaustionReason(usage) == null || !model.rows.any((row) => row is HomeLockedRow)) {
+    if (usageProvider?.showSubscriptionUI != true ||
+        allowanceExhaustionReason(usage) == null ||
+        !model.rows.any((row) => row is HomeLockedRow)) {
       _heldAllowancePresentation = null;
     } else {
       _heldAllowancePresentation ??= AllowanceBlockPresentation();

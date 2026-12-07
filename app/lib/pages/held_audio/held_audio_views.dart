@@ -104,7 +104,7 @@ class HeldRecordingLockedRow extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.sm),
                 child: Row(
                   children: [
-                    Icon(Icons.lock_outline, size: 20, color: OmiColors.warning),
+                    Icon(Icons.lock_outline, size: 20, color: OmiColors.textPrimary),
                     const SizedBox(width: OmiSpacing.sm),
                     Expanded(
                       child: Column(

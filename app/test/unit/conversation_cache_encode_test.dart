@@ -65,6 +65,8 @@ void main() {
     expect(stored.structured.emoji, '💬');
     expect(stored.structured.category, 'work');
     expect(stored.transcriptSegments, isEmpty);
+    expect(stored.transcriptSegmentsLoaded, isFalse);
+    expect(stored.hasOwnerSpeech, isNull);
   });
 
   test('a row the phone transcribed keeps its segments when they are its only record of it', () {
@@ -79,8 +81,10 @@ void main() {
     final dropped = ServerConversation.fromJson(jsonDecode(encoded[1]) as Map<String, dynamic>);
 
     expect(kept.transcriptSegments, hasLength(60));
+    expect(kept.transcriptSegmentsLoaded, isTrue);
     expect(OnDeviceProvenance.fromConversation(kept)?.engine, 'fixture-engine');
     expect(dropped.transcriptSegments, isEmpty);
+    expect(dropped.transcriptSegmentsLoaded, isFalse);
     expect(OnDeviceProvenance.fromConversation(dropped)?.engine, 'fixture-engine');
   });
 
