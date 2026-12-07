@@ -440,7 +440,7 @@ def admit(
             'live' if binding.native_record else 'receipt',
             overlap_units,
             overlap_samples,
-    )
+        )
     created_units = int(outcome.pop('_created_units', 0) or 0)
     if created_units:
         upload_metrics.CREATED.labels(upload_metrics.bounded_class((intake or {}).get('upload_entitlement'))).inc(
