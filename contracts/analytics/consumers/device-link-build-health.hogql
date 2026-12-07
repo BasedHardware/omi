@@ -1,4 +1,6 @@
--- Device link health by app build (pendant BLE). Substitute a UTC window [start_utc, end_utc).
+-- Device link health by app build (pendant BLE). Substitute full UTC-day bounds [start_utc, end_utc)
+-- (both UTC midnights). `properties.day` is the emitter's device-local YYYY-MM-DD observation
+-- date; compare its calendar date with the UTC date bounds, not the event arrival timestamp.
 -- One row per platform and build. A row is a device-day from Mobile Device Health Daily that ran a
 -- single app build all day (day_app_build has one entry) with at least 10 connected minutes.
 -- Connected time is connected_seconds (schema 3: established links only). Schema-2 rows are left out:
@@ -40,8 +42,8 @@ FROM (
         properties.connected_no_audio_seconds IS NOT NULL AS has_noaudio
     FROM events
     WHERE event = 'Mobile Device Health Daily'
-        AND timestamp >= toDateTime('{start_utc}', 'UTC')
-        AND timestamp < toDateTime('{end_utc}', 'UTC')
+        AND toDate(toString(properties.day)) >= toDate(toDateTime('{start_utc}', 'UTC'))
+        AND toDate(toString(properties.day)) < toDate(toDateTime('{end_utc}', 'UTC'))
         AND JSONLength(toString(properties.day_app_build)) = 1
         AND toFloat(properties.connected_seconds) >= 600
 )
