@@ -1,6 +1,8 @@
 name: Repo Checks
 
 on:
+  push:
+    branches: [main]
   # Nightly calls run these same jobs against one immutable main snapshot.
   workflow_call:
     inputs:
@@ -19,9 +21,9 @@ permissions:
 
 concurrency:
   # PR Metadata now owns body and label edits, so every Repo Checks run is a
-  # code lane. PR runs cancel their own older run; main keeps the newest pending
-  # deterministic-check run without cancelling the active one.
-  group: repo-checks-${{ github.event.pull_request.number || github.ref }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  # code lane. Each main push range must be checked independently so a newer
+  # push cannot replace a pending range before its PR bodies are evaluated.
+  group: repo-checks-${{ github.event.pull_request.number || (github.event_name == 'push' && format('push-{0}', github.run_id)) || github.ref }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -73,9 +75,64 @@ jobs:
         id: changes
         uses: ./.github/actions/detect-changes
 
+  main-push-manifest:
+    name: Main-push deterministic manifest
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: changes
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version-file: backend/.python-version
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
+        with:
+          version: "0.11.13"
+          enable-cache: true
+          cache-dependency-glob: backend/openapi-requirements.txt
+
+      - name: Install runtime environment validator dependency
+        run: uv pip install --system pyyaml==6.0.1
+
+      - name: Set up Java for manifest-selected Firestore checks
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Bun for manifest-selected web/app checks
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - name: Set up Node for the manifest-selected checkout currency table check
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.0'
+
+      - name: Run main-push deterministic check manifest
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DIFF_BASE: ${{ needs.changes.outputs.diff_base }}
+        run: |
+          python3 .github/scripts/run_checks.py --lane ci \
+            --base "$DIFF_BASE" --head "$GITHUB_SHA" \
+            --pr-body-per-commit --repository "$GITHUB_REPOSITORY" --keep-going
+
   hygiene:
     name: Hygiene
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'push'
     runs-on: ubuntu-latest
     needs: changes
     steps:
@@ -181,7 +238,7 @@ jobs:
     name: Formatting
     runs-on: ubuntu-latest
     needs: changes
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.has_format == 'true'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.has_format == 'true' && github.event_name != 'push'
     steps:
       - name: Checkout code
         uses: actions/checkout@v7

@@ -1441,6 +1441,64 @@ class PushRangePrBodyTests(unittest.TestCase):
         self.assertIn("Decl-OK: alpha", body_runs[0]["body"])
         self.assertNotIn("Decl-OK:", body_runs[1]["body"])
 
+    def test_live_pr_body_without_declaration_stays_refused(self) -> None:
+        """A live PR body without its declaration cannot borrow an earlier PR's."""
+        bodies = {"101": "Decl-OK: alpha", "102": "A control PR body without a declaration"}
+
+        def fake_resolver(message: str, *, repository: str, token: str) -> str:
+            for number, body in bodies.items():
+                if f"(#{number})" in message:
+                    return body
+            return message
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest, records = self._prepare_range_fixture(root)
+            self._git(root, "init", "-q", str(root))
+            self._git(root, "add", ".")
+            self._git(root, "commit", "-qm", "base fixture")
+            base = self._git(root, "rev-parse", "HEAD")
+            self._commit(root, "backend/alpha.py", "alpha = 1\n", "feat: add alpha (#101)\n")
+            sha_b = self._commit(root, "backend/beta.py", "beta = 1\n", "fix: repair beta (#102)\n")
+
+            runner = REPO_ROOT / ".github/scripts/run_checks.py"
+            argv = [
+                str(runner),
+                "--root",
+                str(root),
+                "--manifest",
+                str(manifest),
+                "--lane",
+                "ci",
+                "--platform",
+                "linux",
+                "--base",
+                base,
+                "--head",
+                "HEAD",
+                "--pr-body-per-commit",
+                "--repository",
+                "BasedHardware/omi",
+                "--check-id",
+                "body-check",
+            ]
+            import run_checks
+
+            stderr = StringIO()
+            with (
+                patch.object(sys, "argv", argv),
+                patch("run_checks.resolve_main_push_body", side_effect=fake_resolver),
+                redirect_stdout(StringIO()),
+                redirect_stderr(stderr),
+            ):
+                result = run_checks.main()
+            seen = self._records(records)
+
+        self.assertEqual(result, 1)
+        self.assertIn(f"failing commits: {sha_b[:12]}", stderr.getvalue())
+        body_runs = [record for record in seen if "body" in record]
+        self.assertEqual([record["body"] for record in body_runs], list(bodies.values()))
+
     def test_per_commit_uses_the_live_merged_pr_body(self) -> None:
         """(#NNNN) subjects resolve each commit's own live body, tip or not."""
         bodies = {"101": "Decl-OK: alpha", "102": "Decl-OK: beta"}

@@ -104,6 +104,32 @@ class BudgetTests(unittest.TestCase):
         self.save(data)
         self.assertEqual(validate(self.root, self.base), [])
 
+    def test_push_trigger_with_guarded_existing_job_does_not_add_pr_budget(self):
+        baseline = WORKFLOW.replace(
+            "  test:\n    runs-on: ubuntu-latest",
+            "  test:\n    if: github.event_name != 'pull_request' || !github.event.pull_request.draft\n"
+            "    runs-on: ubuntu-latest",
+        )
+        self.path.write_text(baseline)
+        refresh(self.root)
+        self.base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+
+        updated = baseline.replace(
+            "  pull_request:\n    branches: main\n",
+            "  pull_request:\n    branches: main\n  push:\n    branches: [main]\n",
+        ).replace(
+            "    if: github.event_name != 'pull_request' || !github.event.pull_request.draft",
+            "    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) "
+            "&& github.event_name != 'push'",
+        )
+        self.path.write_text(updated)
+        refresh(self.root)
+        data = json.loads((self.root / ".github/ci-budget.yaml").read_text())
+        data["workflows"]["fixture.yml"]["rationale"] = "A dedicated push-only job owns the added trigger"
+        data["jobs"]["fixture.yml/test"]["rationale"] = "The existing job explicitly excludes new push events"
+        self.save(data)
+        self.assertEqual(validate(self.root, self.base), [])
+
     def test_draft_guard_defers_heavy_check_until_ready_without_budget_expansion(self):
         updated = WORKFLOW.replace(
             "  pull_request:\n    branches: main",
