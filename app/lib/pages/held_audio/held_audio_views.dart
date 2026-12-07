@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/settings/widgets/plans/contextual_plans.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -53,21 +54,25 @@ bool _heldAudioPlanWait = false;
 
 Future<void> _openHeldAudioPlans(BuildContext context) async {
   if (_heldAudioPlanWait) return;
-  final usage = context.read<UsageProvider>();
-  // Right after app start the plan may not be read yet, and the router offers the trial only to a
-  // reader it knows is eligible. Join that read briefly; without it the plans sheet opens as before.
-  if (usage.subscription == null) {
-    _heldAudioPlanWait = true;
-    try {
-      await usage.fetchSubscription().timeout(const Duration(seconds: 3), onTimeout: () {});
-    } finally {
-      _heldAudioPlanWait = false;
+  // Held as the one paywall on its way from the tap until it appears: the cap offer this row queues
+  // waits on the same plan read and stands down instead of opening a second paywall.
+  await PaywallPacing.present(() async {
+    final usage = context.read<UsageProvider>();
+    // Right after app start the plan may not be read yet, and the router offers the trial only to a
+    // reader it knows is eligible. Join that read briefly; without it the plans sheet opens as before.
+    if (usage.subscription == null) {
+      _heldAudioPlanWait = true;
+      try {
+        await usage.fetchSubscription().timeout(const Duration(seconds: 3), onTimeout: () {});
+      } finally {
+        _heldAudioPlanWait = false;
+      }
+      if (!context.mounted || ModalRoute.of(context)?.isCurrent == false) return;
     }
+    if (await PaywallRouter.openVariant(context, source: 'held_audio')) return;
     if (!context.mounted) return;
-  }
-  if (await PaywallRouter.openVariant(context, source: 'held_audio')) return;
-  if (!context.mounted) return;
-  await openContextualPlans(context, source: 'held_audio', trigger: 'usage_budget');
+    await openContextualPlans(context, source: 'held_audio', trigger: 'usage_budget');
+  });
 }
 
 /// The current Basic limit is useful for the Upgrade action on a confirmed hold.
