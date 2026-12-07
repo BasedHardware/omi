@@ -116,6 +116,34 @@ extension _CaptureUplinkPolicy on CaptureController {
     return true;
   }
 
+  /// Names the step a pendant audio start stopped at; `Recording Start Failed` reports it.
+  void _noteStartStep(RecordingStartStep step) => _recordingTelemetry.noteStartStep(step);
+
+  bool _audioStartStopped(RecordingStartStep step) {
+    _noteStartStep(step);
+    return false;
+  }
+
+  /// The ownership or call state that keeps the pendant from streaming, if any.
+  RecordingStartStep? _pendantStartBlock({bool owner = true, bool omiCall = true}) {
+    final staged = _capture.stagedReadModel;
+    if (_pendantSuspension != null) return RecordingStartStep.pendantSuspended;
+    if (owner && !staged.pendantOwns) return RecordingStartStep.pendantNotOwner;
+    if (staged.callActive || (omiCall && _omiCallActive)) return RecordingStartStep.callActive;
+    return null;
+  }
+
+  /// Why the capture policy, a call or a changed pendant refuses audio now, if anything does.
+  RecordingStartStep? _audioStartBlock(int revision, int? deviceRevision) {
+    if (!_admitsCapture(revision)) {
+      final muted = _preferences.capturePolicy.muted;
+      return muted ? RecordingStartStep.captureMuted : RecordingStartStep.capturePolicyChanged;
+    }
+    if (_omiCallActive) return RecordingStartStep.callActive;
+    if (_deviceIdentityStale(deviceRevision)) return RecordingStartStep.deviceChanged;
+    return null;
+  }
+
   bool get _committedUplinkAdmitted =>
       !_captureControllerDisposed &&
       _capture.readModel.phase == CapturePhase.pendantLive &&

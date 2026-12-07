@@ -182,6 +182,76 @@ void main() {
     expect(events.where((event) => event['stage'] == 'audio'), isEmpty);
   });
 
+  group('failure_step', () {
+    List<Map<String, dynamic>> failures(void Function(RecordingLifecycleTelemetry telemetry) run) {
+      final failed = <Map<String, dynamic>>[];
+      run(RecordingLifecycleTelemetry(emitter: (name, properties) {
+        if (name == RecordingLifecycleTelemetry.startFailedEvent) failed.add(properties);
+      }));
+      return failed;
+    }
+
+    test('names the step the pendant start last stopped at', () {
+      final failed = failures((telemetry) {
+        telemetry.prepare(source: 'pendant_live');
+        telemetry.noteStartStep(RecordingStartStep.syncFenced);
+        telemetry.noteStartStep(RecordingStartStep.noConnection);
+        telemetry.failStart(failureClass: 'capture_unavailable');
+      });
+      expect(failed.single['failure_class'], 'capture_unavailable');
+      expect(failed.single['failure_step'], 'no_connection');
+    });
+
+    test('a session that closes before audio is confirmed keeps its step', () {
+      final failed = failures((telemetry) {
+        telemetry.prepare(source: 'pendant_live');
+        telemetry.noteStartStep(RecordingStartStep.captureMuted);
+        telemetry.complete(reason: 'device_disconnected');
+        telemetry.prepare(source: 'pendant_batch');
+        telemetry.noteStartStep(RecordingStartStep.awaitingAudio);
+        telemetry.complete(reason: 'device_disconnected');
+      });
+      expect(failed.map((event) => (event['failure_class'], event['failure_step'])), [
+        ('pipeline_closed', 'capture_muted'),
+        ('pipeline_closed', 'awaiting_audio'),
+      ]);
+    });
+
+    test('does not leak into the next recording, a phone recording or an unprepared session', () {
+      final failed = failures((telemetry) {
+        telemetry.noteStartStep(RecordingStartStep.noDevice);
+        telemetry.prepare(source: 'pendant_live');
+        telemetry.failStart(failureClass: 'capture_unavailable');
+        telemetry.prepare(source: 'pendant_live');
+        telemetry.noteStartStep(RecordingStartStep.callActive);
+        telemetry.failStart(failureClass: 'capture_unavailable');
+        telemetry.prepare(source: 'pendant_live');
+        telemetry.failStart(failureClass: 'capture_unavailable');
+        telemetry.prepare(source: 'phone_mic_live');
+        telemetry.noteStartStep(RecordingStartStep.captureMuted);
+        telemetry.failStart(failureClass: 'capture_unavailable');
+      });
+      expect(failed.map((event) => event['failure_step']), [null, 'call_active', null, null]);
+      expect(failed.where((event) => event.containsKey('failure_step')), hasLength(1));
+    });
+
+    test('is a closed set of wire names', () {
+      expect(RecordingStartStep.values.map((step) => step.wireName), [
+        'sync_fenced',
+        'no_device',
+        'pendant_suspended',
+        'pendant_not_owner',
+        'call_active',
+        'no_connection',
+        'device_changed',
+        'capture_muted',
+        'capture_policy_changed',
+        'audio_subscribe_failed',
+        'awaiting_audio',
+      ]);
+    });
+  });
+
   test('failStart without a prepared session emits nothing', () {
     final events = <({String name, Map<String, dynamic> properties})>[];
     final telemetry = RecordingLifecycleTelemetry(
