@@ -28,6 +28,13 @@
       "description": "Cancel feedback step with typed feedback, BEFORE vs AFTER, light, dark, largest text. AFTER: only Continue.",
       "captured_by": "agent",
       "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-cancel-final-tagalog-ax.png",
+      "platform": "mobile-ios",
+      "description": "Cancel last step in Tagalog on iPhone 17 Pro, default and largest text, light and dark, after the footer bound: terms, Stay and Cancel Subscription all whole on screen.",
+      "captured_by": "agent",
+      "source": "screencapture"
     }
   ]
 }
