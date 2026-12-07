@@ -221,7 +221,7 @@ class SavedPendantReconnect {
     _delaySeconds = (_delaySeconds * 2).clamp(5, 300);
   }
 
-  Future<void> ensure(String trigger) async {
+  Future<void> ensure(String trigger, {bool userInitiated = false}) async {
     if (!_active) return;
     try {
       final handoff = _syncTarget();
@@ -255,7 +255,7 @@ class SavedPendantReconnect {
         await configure(id, false);
         if (!current()) return;
         _emit(trigger, _attempt, 'skipped:kill_switch', _elapsed);
-        if (trigger == 'launch' && !connected(id)) await connect(id, true);
+        if ((trigger == 'launch' || userInitiated) && !connected(id)) await connect(id, true);
         return;
       }
       await configure(id, true);
