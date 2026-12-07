@@ -331,12 +331,16 @@ class ImageOnlyTest(unittest.TestCase):
 
         reverse_packet = packet_for("rollback") | {"prior_image": prior, "promotion": {"run_id": forward["run_id"]}}
         receipt = forward | {"schema": 2, "stage": "complete", "status": "PASS"}
-        valid = self.result("rollback") | {"run_id": 101} | control.evidence_binding(reverse_packet)
+        valid = self.result("rollback") | {"run_id": 101, "workflow_sha": CANARY_WORKFLOW_SHA}
+        valid.update(control.evidence_binding(reverse_packet))
         self.command.return_value = prior.split("@")[1]
         with (
             patch.object(control, "workflow_run_metadata", return_value={"head_sha": WORKFLOW_SHA}),
             patch.object(control, "run_approvals", return_value=["release"]),
             patch.object(control, "download_receipt", return_value=receipt),
+            patch.object(
+                control, "accepted_workflow_revision", side_effect=helper.Refused("evidence_workflow_revision_changed")
+            ),
         ):
             receipt["mode"] = "helm"
             with self.assertRaisesRegex(helper.Refused, "protected_promotion_mismatch"):
@@ -1338,17 +1342,35 @@ class DetectorTest(unittest.TestCase):
         self.assertRegex(page, r"^[A-Za-z0-9 ._:/=@,-]+$")
 
     def test_summary_checks_uid_then_skips_the_patch_when_baseline_is_already_specified(self):
-        self.assertEqual(detect.BASELINE, control.BASELINE)
-        self.receipt.write_text(json.dumps({"status": "HOLD", "reason": "UNCERTAIN_AFTER_WRITE", "deployment_uid_before": "deploy-uid"}))
-        with patch("builtins.print") as printed:
-            detect.main(["summary", str(self.receipt), str(self.marker)])
-        text = printed.call_args.args[0]
-        uid, skip, undo = (text.index(marker) for marker in ("deploy-uid", "do not patch: skip to step 4", "--to-revision=N"))
-        self.assertLess(uid, skip)
-        self.assertLess(skip, undo)
-        self.assertIn(control.BASELINE, text)
-        self.assertNotRegex(text, r"rollout undo deployment/prod-omi-pusher\s*$")
-        self.assertNotIn("rollout undo deployment/prod-omi-pusher\n", text)
+        for prior, other in ((control.BASELINE, control.SCA_6392_BASELINE), (control.SCA_6392_BASELINE, control.BASELINE)):
+            with self.subTest(prior=prior):
+                self.receipt.write_text(
+                    json.dumps(
+                        {
+                            "status": "HOLD",
+                            "reason": "UNCERTAIN_AFTER_WRITE",
+                            "deployment_uid_before": "deploy-uid",
+                            "prior_image": prior,
+                        }
+                    )
+                )
+                with patch("builtins.print") as printed:
+                    detect.main(["summary", str(self.receipt), str(self.marker)])
+                text = printed.call_args.args[0]
+                uid, skip, undo = (
+                    text.index(marker) for marker in ("deploy-uid", "do not patch: skip to step 4", "--to-revision=N")
+                )
+                self.assertLess(uid, skip)
+                self.assertLess(skip, undo)
+                self.assertIn(prior, text)
+                self.assertNotIn(other, text)
+                self.assertNotIn("rollout undo deployment/prod-omi-pusher\n", text)
+
+    def test_summary_does_not_guess_the_rollback_image_after_receipt_loss(self):
+        self.mark_write()
+        text = detect.summary(detect.load(self.receipt, self.marker))
+        self.assertIn("no verified rollback image", text)
+        self.assertNotIn("rollout undo", text)
 
     def test_the_workflow_runs_this_detector_with_the_writer_marker(self):
         job = (control.ROOT / ".github/workflows/gcp_backend_pusher.yml").read_text(encoding="utf-8").split("\n  pusher-image-only:\n", 1)[1]

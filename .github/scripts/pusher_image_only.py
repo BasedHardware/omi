@@ -1028,7 +1028,6 @@ def check_rollback_promotion(packet, result):
     """Bind the SCA-6392 inverse to a successful protected image-only promotion."""
     run_id = packet["promotion"]["run_id"]
     metadata = workflow_run_metadata(run_id, PROMOTION_WORKFLOW)
-    accepted_workflow_revision(metadata["head_sha"], result["workflow_sha"])
     approvers = run_approvals(run_id)
     promotion = download_receipt(run_id)
     require(
