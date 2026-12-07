@@ -47,7 +47,7 @@ SUMMARY = SimpleNamespace(structured={'overview': 'Synthetic committed summary'}
 def rows(state, monkeypatch):  # noqa: F811
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
     monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id, **_kwargs: False)
     from database import conversations as conversations_db
 
     monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', lambda *_args, **_kwargs: {})
@@ -96,6 +96,113 @@ def test_callback_pending_is_a_409_retry_that_keeps_the_wake(rows, client, monke
     assert response.status_code == 409
     assert response.json() == {'status': 'retry', 'reason': 'callback_pending'}
     assert rows[0][KEY]['lease_until'] == 0 and rows[0][KEY]['task_token'] == token  # the queue retry reclaims
+
+
+@pytest.mark.parametrize(
+    'endpoint, kind, processed_body',
+    [
+        ('/v2/enrichment/run', 'enrichment', {'status': 'done', 'reason': 'processed'}),
+        ('/v1/conversation-finalization-jobs/run', 'sync_reprocess', {'status': 'processed'}),
+    ],
+)
+@pytest.mark.parametrize('structured', [SUMMARY.structured, {}], ids=['summary', 'empty-projection'])
+def test_pending_go_admission_retries_then_retires_after_go_completes(
+    rows, client, sweep_query, monkeypatch, endpoint, kind, processed_body, structured
+):
+    from utils.sync import go_finalization
+
+    state_rows, tasks = rows
+    source = {'finalization_engine': 'pending', 'finalization_owner_epoch': 1, 'sync_content_revision': 3}
+    monkeypatch.setattr(callback.conversations_db, 'get_conversation', lambda *_args, **_kwargs: dict(source))
+    monkeypatch.setattr(callback.conversations_db, 'get_conversation_raw_snapshot', lambda *_args, **_kwargs: source)
+    monkeypatch.setattr(callback, 'deserialize_conversation', lambda _: SimpleNamespace(structured=structured))
+    monkeypatch.setattr(batch_enrichment, 'discard_blocked', lambda _row_id: False)
+    empty_failure = Mock(return_value=EmptyFailureOutcome.OWNER_MISMATCH)
+    monkeypatch.setattr(summary_processing, 'record_empty_failure', empty_failure)
+    process = Mock()
+    monkeypatch.setattr(callback, 'process_conversation', process)
+    now = 600.0
+    monkeypatch.setattr(time, 'time', lambda: now)
+    monkeypatch.setattr(
+        sweep_query, 'stream', lambda: [SimpleNamespace(id=KEY, to_dict=lambda: deepcopy(state_rows[KEY]))]
+    )
+
+    def bind(_uid, _cid, _row):
+        source.update(finalization_engine='go', finalization_owner_epoch=2)
+        return False
+
+    admit = Mock(return_value=False)
+    monkeypatch.setattr(go_finalization, 'admit_pending', admit)
+    state_rows[KEY]['summary_deadline_at'] = 1800.0
+    original = deepcopy(state_rows[KEY])
+    payload = {'kind': kind, 'key': KEY, 'task_token': original['task_token']}
+
+    assert client.post(endpoint, json=payload).status_code == 409
+    assert state_rows[KEY]['task_token'] == original['task_token']
+    now = max(now, state_rows[KEY]['lease_until'])
+    admit.side_effect = bind
+    assert client.post(endpoint, json=payload).status_code == 409
+    assert admit.call_count == 2
+    now = max(now, state_rows[KEY]['lease_until'])
+    assert client.post(endpoint, json=payload).json()['status'] == 'deferred'
+    assert reprocess.ownership_parked(state_rows[KEY])
+    for field in ('document_id', 'uid', 'conversation_id', 'first_pending_at', 'summary_deadline_at', 'dispatch'):
+        assert state_rows[KEY].get(field) == original.get(field)
+    assert len(tasks) == 1
+
+    now = state_rows[KEY]['due_at']
+    source['go_finalization_custody'] = {
+        'status': 'completed',
+        'fanout_status': 'completed',
+        'go_fanout_sync_revision': 2,
+    }
+    assert reprocess.sweep(now=now)['repaired'] == 0
+    assert len(tasks) == 1
+
+    now = state_rows[KEY]['due_at']
+    source['go_finalization_custody']['go_fanout_sync_revision'] = 3
+    assert reprocess.sweep(now=now)['repaired'] == 1
+    assert tasks[-1]['task_token'] != original['task_token']
+    resumed_payload = {**payload, 'task_token': tasks[-1]['task_token']}
+    assert client.post(endpoint, json=payload).json()['status'] == 'stale'
+    assert client.post(endpoint, json=resumed_payload).json() == processed_body
+    if structured:
+        assert state_rows[KEY]['dormant'] and state_rows[KEY]['summary_seen']
+    else:
+        assert KEY not in state_rows
+    empty_failure.assert_not_called()
+    process.assert_not_called()
+
+
+def test_enrichment_handback_requires_the_interrupted_notes_receipt(rows, client, world, monkeypatch):
+    from models.finalization_owner import NotesHandbackUnavailable
+    from utils.conversations import interrupted_notes
+
+    source = world.add(
+        'c',
+        0,
+        10,
+        finalization_engine='python',
+        finalization_owner_epoch=3,
+        sync_content_revision=3,
+        go_finalization_custody={'interrupted_notes_receipt': {}},
+    )
+    monkeypatch.setattr(callback.conversations_db, 'get_conversation', lambda *_args, **_kwargs: source)
+    monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
+    monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_args: True)
+    resume = Mock(side_effect=NotesHandbackUnavailable('fixture receipt unavailable'))
+    process = Mock()
+    monkeypatch.setattr(interrupted_notes, 'resume_interrupted_notes', resume)
+    monkeypatch.setattr(callback, 'process_conversation', process)
+    monkeypatch.setattr(time, 'time', lambda: 600.0)
+    token = rows[0][KEY]['task_token']
+
+    result = client.post('/v2/enrichment/run', json={'kind': 'enrichment', 'key': KEY, 'task_token': token})
+
+    assert result.json() == {'status': 'deferred', 'reason': 'not_due'}
+    resume.assert_called_once_with('u', 'c', source)
+    assert reprocess.ownership_parked(rows[0][KEY])
+    process.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -1095,7 +1202,7 @@ def test_unbound_backfill_effects_keep_lane_for_repair_on_a_fresh_host(split_bin
 
 def test_not_due_wake_rearms_and_answers_200_not_due(state, monkeypatch):  # noqa: F811
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id, **_kwargs: False)
     reprocess.mark('u', 'c', 'en', now=time.time())  # settles 600s from now
     state_rows, tasks = state
     app = FastAPI()
@@ -1791,7 +1898,8 @@ def test_claim_contention_is_409_and_leaves_custody_untouched(rows, client, monk
     state = deepcopy(rows[0][KEY])
     monkeypatch.setenv('ENRICHMENT_DELIVERY_BUDGET_SECONDS', budget)
 
-    def contended(_row_id):
+    def contended(_row_id, *, wake_token):
+        assert wake_token == state['task_token']
         deadline = firestore_transaction_retry._retry_deadline.get()
         assert (deadline is not None) == (budget != '0')
         raise Aborted('privacy read contention')

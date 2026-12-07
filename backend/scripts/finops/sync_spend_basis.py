@@ -35,11 +35,11 @@ TAXONOMY = {
     'stripe_fees_subscription': (True, True, 'stripe_fees'),
     'stripe_fees_other': (False, False, None),
     'pinecone': (True, True, 'pinecone'),
-    'saas_product_runtime': (True, False, None),
-    'saas_engineering_tooling': (True, False, None),
+    'saas_product_runtime': (False, False, None),  # David 2026-12-06 Option A (monthly P&L memo)
+    'saas_engineering_tooling': (False, False, None),  # David 2026-12-06 Split A cleanup / Option A (memo)
     'saas_coding_plans': (False, False, None),
-    'saas_unknown': (True, False, None),
-    'saas_posthog': (True, False, None),
+    'saas_unknown': (False, False, None),  # David 2026-12-06 Split A cleanup / Option A (memo)
+    'saas_posthog': (False, False, None),  # David 2026-12-06 Option A (monthly P&L memo)
     'saas_company_overhead': (False, False, None),  # ruling 18 class memo
     'saas_one_time': (False, False, None),  # ruling 18: one-time software is a memo
     'infra_non_gcp': (True, False, 'Infra non-GCP (Cloudflare, Hetzner)'),

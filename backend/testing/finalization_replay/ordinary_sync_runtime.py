@@ -9,7 +9,6 @@ import re
 from selectors import DefaultSelector, EVENT_READ
 import subprocess
 from unittest.mock import patch
-from uuid import UUID
 
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
@@ -18,12 +17,17 @@ from database.apps import PUBLIC_APPROVED_APPS_CACHE_KEY
 from database.cache import get_memory_cache
 from database.redis_db import delete_generic_cache
 from models.conversation import Structured
+from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD, EPOCH_FIELD
 from routers.sync_finalization_reference import ReferenceRequest, _adapt
 from testing.finalization_replay import reference as reference_module
+from testing.finalization_replay import r7_held
+from testing.finalization_replay.r7_assignment import memo_rotation
 from testing.finalization_replay.corpus import FIXED_DATE, unpack
 from testing.finalization_replay.driver import _observe
 from testing.finalization_replay.firestore_proxy import FirestoreProxy
+from testing.finalization_replay.gateway_v2 import ledger_path
 from testing.finalization_replay.metrics import suspend_meter
+from testing.finalization_replay.read_sources import ReadSources
 from testing.finalization_replay.reference import _run as _run_python_job
 from testing.finalization_replay.ordinary_sync_retry import UNREADABLE, check_ciphertext, retry_to_park
 from testing.finalization_replay.speaker_trace import record_speaker_trace
@@ -62,22 +66,20 @@ def _python_sync(state):
     return 'discarded' if result.discarded else result.status.value
 
 
-def _seed_worker_intent(state):
-    job_id = str(UUID(bytes=sha256(f'listen-finalization:{state.uid}:{state.cid}:1'.encode()).digest()[:16], version=4))
-    owner = {'finalization_engine': 'go', 'finalization_owner_epoch': 1, 'finalization_revision': 1}
-    state.conversation.update(owner | {'finalization_job_id': job_id, 'status': 'processing'})
-    job = state.client.collection('conversation_finalization_jobs').document(job_id)
-    job.create(
-        owner
-        | {
-            'status': 'queued',
-            'schema_version': 1,
-            'uid': state.uid,
-            'conversation_id': state.cid,
-            'processing_trigger': 'sync_update',
+def _seed_pending_sync_owner(state):
+    # Model the stored creation-time decision. Workerd owns the transition
+    # from this pending fence to folded custody and the durable SQL job.
+    state.conversation.update(
+        {
+            ENGINE_FIELD: 'pending',
+            EPOCH_FIELD: 1,
+            'go_finalization_pin_authority': {
+                'generation': 0,
+                'protection': state.case['document'].get('data_protection_level', 'enhanced'),
+                'expires_at': datetime.now(timezone.utc) + timedelta(minutes=5),
+            },
         }
     )
-    return job
 
 
 class UnexpectedGoOutcome(RuntimeError):
@@ -91,6 +93,7 @@ def _apply_go_checkpoint(state, lifecycle, proxy):
 
     with suspend_meter():
         state.capture_before_erasure()
+        state.replay_provider_calls_before_erasure = len(state.provider_calls)
         now = datetime.now(timezone.utc)
         # The fixture supplies a live marker. The serving Go endpoint checks
         # the claim, reads the marker and commits queue erasure itself.
@@ -104,8 +107,11 @@ def _apply_go_checkpoint(state, lifecycle, proxy):
             }
         )
     cost = state.before_erasure['cost']['firestore_operations']
-    for key, count in proxy.counts().items():
+    state.replay_firestore_before_erasure = proxy.counts()
+    for key, count in state.replay_firestore_before_erasure.items():
         cost[key] += count
+    if hasattr(state, 'held_assignment'):
+        state.before_erasure['go_batch_privacy_operation_sources'] = proxy.privacy_sources.rows()
 
 
 def _run_go_replay(state, binary, database, key, url, proxy, wait_for_background):
@@ -162,34 +168,55 @@ def _run_go_replay(state, binary, database, key, url, proxy, wait_for_background
 def _go_sync(state, binary, database, key, url, firestore_proxy, wait_for_background):
     with suspend_meter():
         original = state.conversation.get().to_dict() if state.case['name'] == UNREADABLE else None
-        job = _seed_worker_intent(state)
+        _seed_pending_sync_owner(state)
     firestore_proxy.reset()
     process = _run_go_replay(state, binary, database, key, url, firestore_proxy, wait_for_background)
+    _add_go_operations(state, firestore_proxy)
+    return _observe_go_result(state, process, firestore_proxy, original)
+
+
+def _add_go_operations(state, firestore_proxy):
     state.add_firestore_operations(**firestore_proxy.counts())
     state.firestore_operation_sources = firestore_proxy.operation_sources()
+    state.go_read_sources = firestore_proxy.read_sources.rows()
     for bucket, count in firestore_proxy.home_receipt_trace().items():
         value = {'set_true': True, 'set_false': False, 'deleted': 'deleted'}.get(bucket)
         for _ in range(count):
             state.record_home_dirty_receipt_write(value)
+
+
+def _observe_go_result(state, process, firestore_proxy, original):
     result = re.search(r'^ORDINARY_SYNC_RESULT=(\w+)$', process.stdout, re.MULTILINE)
     cause = re.search(r'^ORDINARY_SYNC_CAUSE=(\w+)$', process.stdout, re.MULTILINE)
     if process.returncode or result is None:
         details = '\n'.join((process.stdout + process.stderr).splitlines()[-12:])[-2000:]
         raise RuntimeError(f'workerd worker replay failed (exit {process.returncode}): {details}')
+    binding = re.search(r'^ORDINARY_SYNC_BINDING=([^,]+),(\d+),(\d+)$', process.stdout, re.MULTILINE)
+    if binding is None:
+        raise UnexpectedGoOutcome('serving sync replay had no admission binding')
+    job_id, revision, epoch = binding.groups()
     with suspend_meter():
-        row = job.get().to_dict() or {}
+        final = state.conversation.get().to_dict()
+    row = (final or {}).get(CUSTODY_FIELD) or {}
+    if not state.replay_fence and (
+        row.get('job_id') != job_id
+        or row.get('finalization_revision') != int(revision)
+        or row.get(EPOCH_FIELD) != int(epoch)
+    ):
+        raise UnexpectedGoOutcome('serving sync replay custody differed from its admission binding')
     fanout = row.get('fanout_key', '')
     state.admitted = {
-        'job_id': job.id,
+        'job_id': job_id,
         'fanout_key': fanout,
         'own_key': False,
-        'engine': row.get('finalization_engine', ''),
-        'owner_epoch': row.get('finalization_owner_epoch', 0),
-        'revision': row.get('finalization_revision', 0),
+        'engine': 'go',
+        'owner_epoch': int(epoch),
+        'revision': int(revision),
     }
     state.queue_fanout_key = fanout
     state.go_evidence = {
         'firestore_rpc_failures': firestore_proxy.rpc_failures(),
+        'batch_privacy_operation_sources': firestore_proxy.privacy_sources.rows(),
         'job': {
             'state': row.get('status', ''),
             'outcome': result[1],
@@ -197,9 +224,8 @@ def _go_sync(state, binary, database, key, url, firestore_proxy, wait_for_backgr
         },
     }
     if state.replay_fence:
-        with suspend_meter():
-            if result[1] != 'fenced' or state.conversation.get().exists or state.provider_calls:
-                raise UnexpectedGoOutcome('missing row did not fence without provider work')
+        if result[1] != 'fenced' or final is not None or state.provider_calls:
+            raise UnexpectedGoOutcome('missing row did not fence without provider work')
         return 'fenced'
     if result[1] != 'success':
         if (
@@ -210,19 +236,43 @@ def _go_sync(state, binary, database, key, url, firestore_proxy, wait_for_backgr
             and row.get('status') == 'dead_letter'
         ):
             with suspend_meter():
-                check_ciphertext(original, state.conversation.get().to_dict())
+                check_ciphertext(original, final)
             state.go_evidence['ciphertext_kept'] = True
             return result[1]
         raise UnexpectedGoOutcome
-    with suspend_meter():
-        final = state.conversation.get().to_dict()
+    trace = re.search(r'^ORDINARY_SYNC_SPEAKER_TRACE=(.+)$', process.stdout, re.MULTILINE)
+    if trace is not None:
+        speaker_trace = json.loads(trace[1])
+        if speaker_trace['exits']:
+            state.speaker_trace = speaker_trace
     status = 'discarded' if final.get('discarded') else final['status']
     if state.replay_erase:
         receipt = re.search(r'^ORDINARY_SYNC_ERASED=(\d+),(\d+)$', process.stdout, re.MULTILINE)
         if status != 'completed' or receipt is None:
             raise UnexpectedGoOutcome('serving erasure had no completed queue receipt')
+        # Measure Workerd from the live marker through queue erasure. The
+        # reference purge below makes its own authorized Firestore mutations.
+        before = state.replay_firestore_before_erasure
+        after = firestore_proxy.counts()
+        state.go_evidence['post_erasure'] = {
+            'writes': sum(after[key] - before[key] for key in ('writes', 'deletes')),
+            'provider_calls': len(state.provider_calls) - state.replay_provider_calls_before_erasure,
+        }
         erasure = reference_module.erase_reference(state)
         erasure['jobs_for_uid'], erasure['tenants_for_uid'] = map(int, receipt.groups())
+        if hasattr(state, 'held_delivery'):
+            retained = state.held_delivery.read_outbox()
+            if (
+                not erasure['user_document_absent']
+                or not erasure['conversation_absent']
+                or erasure['jobs_for_uid'] != 0
+                or erasure['tenants_for_uid'] != 0
+                or retained.get('uid')
+                or retained.get('conversation_id')
+                or retained.get('dispatch')
+            ):
+                raise UnexpectedGoOutcome('serving wipe retained source or outbox custody')
+            state.held_assignment['wipe_confirmed'] = True
         state.effects['erasure'] = erasure
         state.go_evidence['erasure'] = erasure
         with suspend_meter():
@@ -284,7 +334,9 @@ def _observe_sync(state, run, leaves, url):
         wait_for_background()
 
 
-def run_cases(states, side, binary, database, key, worker_backend, server, client, url):
+def run_cases(
+    states, side, binary, database, key, worker_backend, server, client, url, *, bridge=None, held_transport=None
+):
     with patch.object(analytics, 'datetime', HourlyUsageReplayClock):
         if side == 'go':
             server.reference = _receiver(client)
@@ -300,7 +352,44 @@ def run_cases(states, side, binary, database, key, worker_backend, server, clien
                 return _python_sync(state)
             privacy_document_path = f"batch_pipeline_privacy/{sha256(state.uid.encode('utf-8')).hexdigest()}"
             with FirestoreProxy(emulator_endpoint(), privacy_document_path, state.home_dirty_receipt_path) as proxy:
-                return _go_sync(state, binary, database, key, url, proxy, wait_for_background)
+
+                def before_erase():
+                    wait_for_background()
+                    if bridge:
+                        bridge.drain()
+                        state.gateway_before_erasure = bridge.case.erasure_counters()
+
+                if held_transport:
+
+                    def checkpoint(event):
+                        if event == 'erase':
+                            before_erase()
+                        _apply_go_checkpoint(state, event, proxy)
+
+                    try:
+                        output = r7_held.run_worker(
+                            state,
+                            binary,
+                            database,
+                            key,
+                            url,
+                            proxy,
+                            state.held_delivery,
+                            wait_for_background,
+                            checkpoint,
+                            *held_transport,
+                        )
+                    finally:
+                        _add_go_operations(state, proxy)
+                    if state.held_assignment.get('byok_serving_refusal'):
+                        state.go_evidence['serving_refused'] = True
+                        state.go_evidence['batch_privacy_operation_sources'] = proxy.privacy_sources.rows()
+                        with suspend_meter():
+                            final = state.conversation.get().to_dict()
+                        return 'discarded' if final.get('discarded') else final['status']
+                    process = subprocess.CompletedProcess([], 0, output, '')
+                    return _observe_go_result(state, process, proxy, getattr(state, 'expected_ciphertext', None))
+                return _go_sync(state, binary, database, key, url, proxy, before_erase)
 
         outputs = []
         for state in states:
@@ -311,9 +400,36 @@ def run_cases(states, side, binary, database, key, worker_backend, server, clien
             server.errors.clear()
             state.replay_side = side
             with ExitStack() as leaves:
+                gateway_case = bridge.begin_case() if bridge else None
+                if gateway_case:
+                    state.read_sources = ReadSources()
+                    state.replay_token_calls = []
+                    documents = state.documents
+                    leaves.enter_context(
+                        patch.object(
+                            state,
+                            'documents',
+                            lambda: {path: row for path, row in documents().items() if not ledger_path(path)},
+                        )
+                    )
 
                 def run_paired_lifecycle(target):
-                    status = _observe_sync(target, invoke, leaves, url)
+                    try:
+                        if held_transport:
+                            leaves.enter_context(r7_held.fixture_controls(target))
+                            target.held_delivery = r7_held.HeldDelivery(
+                                target, *r7_held.assign_and_enqueue(target, leaves)
+                            )
+                            with suspend_meter():
+                                target.privacy_after_assignment = target.batch_privacy_snapshot()
+                        status = _observe_sync(target, invoke, leaves, url)
+                    except Exception as error:
+                        if held_transport:
+                            print(f"{target.case['name']}: {type(error).__name__}: {error}")
+                        raise
+                    finally:
+                        if gateway_case and not gateway_case.drained:
+                            bridge.drain()
                     if side == 'python' and target.replay_erase:
                         if status != 'completed':
                             raise RuntimeError('serving Python replay did not complete before erasure')
@@ -326,6 +442,29 @@ def run_cases(states, side, binary, database, key, worker_backend, server, clien
             if getattr(state, 'diag_missing_module', None):
                 out['errors'][side] = f'ModuleNotFoundError: {state.diag_missing_module}'
             if side in out:
+                if gateway_case:
+                    out[side]['gateway_r7'] = gateway_case.evidence(state.cost()['firestore_operations'])
+                    out[side]['gateway_r7']['own_key_fixture'] = bool(state.case.get('own_key'))
+                    if hasattr(state, 'gateway_before_erasure'):
+                        after = gateway_case.erasure_counters()
+                        activity = out[side]['go_evidence']['post_erasure']
+                        for counter, before in state.gateway_before_erasure.items():
+                            activity[counter] = max(activity[counter], after[counter] - before)
+                    out[side]['firestore_read_sources'] = state.read_sources.rows() + getattr(
+                        state, 'go_read_sources', []
+                    )
+                    if held_transport:
+                        out[side]['held_assignment'] = getattr(state, 'held_assignment', None)
+                        out[side]['replay_entrypoints'] = [r7_held.ENTRYPOINT] if not out['errors'] else []
+                        if privacy := out[side].get('batch_pipeline_privacy'):
+                            out[side]['privacy_memo_witness'] = {
+                                'assignment_phase': memo_rotation(privacy['seed'], state.privacy_after_assignment),
+                                'lifecycle_phase': memo_rotation(state.privacy_after_assignment, privacy['final']),
+                            }
+                    else:
+                        out[side]['replay_entrypoints'] = ['go_serving_sync_admission_from_seeded_pending']
+                    if state.replay_erase:
+                        out[side]['replay_entrypoints'].extend(['go_serving_queue_erase', 'go_fixture_erase_tail'])
                 out[side]['ordinary_sync_diagnostic'] = True
                 if state.case['name'] == 'kept-with-effects':
                     out[side]['observed_notes_output'] = _observed_notes_output(out[side])

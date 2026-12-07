@@ -14,6 +14,9 @@ from testing.finalization_replay.metrics import (
     query_document_name,
 )
 
+from testing.finalization_replay.read_sources import ReadSources
+from testing.finalization_replay.r7_privacy_trace import PrivacySources
+
 # Bound loopback calls to less than the worker subprocess timeout. grpcio
 # 1.66 returns a finite-looking seconds value (~9e18) when the incoming RPC
 # has no deadline. Passing that value to another RPC immediately expires it.
@@ -122,6 +125,8 @@ class FirestoreProxy:
             }
             self._home_receipt_trace = {'set_true': 0, 'set_false': 0, 'deleted': 0, 'other_write': 0}
             self._operation_sources = {}
+            self.read_sources = ReadSources()
+            self.privacy_sources = PrivacySources()
             self._rpc_failures = {}
 
     def counts(self):
@@ -184,18 +189,20 @@ class FirestoreProxy:
         with self._lock:
             self._home_receipt_trace[bucket] += 1
 
-    def _record_request(self, method, request, count_rpc=True):
+    def _record_request(self, method, request, count_rpc=True, call_site=''):
+        privacy_reads = batch_privacy_read_count(self.privacy_document_path, method, request)
         self._add(
             rpc_calls=int(count_rpc),
             query_requests=int(method in _QUERIES),
             document_reads=int(method == 'get_document'),
-            batch_pipeline_privacy_document_reads=batch_privacy_read_count(self.privacy_document_path, method, request),
+            batch_pipeline_privacy_document_reads=privacy_reads,
         )
+        self.privacy_sources.record('reads', call_site, privacy_reads)
         if method == 'get_document':
-            self._record_operation_source(getattr(request, 'name', ''), 'reads')
+            self._record_read(getattr(request, 'name', ''), call_site)
         if method in {'commit', 'batch_write', 'write'}:
             writes = getattr(request, 'writes', ())
-            self._record_writes(writes)
+            self._record_writes(writes, call_site)
         elif method in {'create_document', 'update_document', 'delete_document'}:
             if method == 'delete_document':
                 deletes, writes = 1, 0
@@ -205,12 +212,13 @@ class FirestoreProxy:
             name = direct_write_document_name(method, request)
             self._record_operation_source(name, 'deletes' if deletes else 'writes')
             if self._is_privacy_document(name):
+                self.privacy_sources.record('deletes' if deletes else 'writes', call_site)
                 self._add(
                     batch_pipeline_privacy_document_deletes=deletes,
                     batch_pipeline_privacy_document_writes=writes,
                 )
 
-    def _record_writes(self, writes):
+    def _record_writes(self, writes, call_site):
         deletes = sum(bool(getattr(write, 'delete', '')) for write in writes)
         count = len(writes)
         privacy_deletes = sum(
@@ -219,6 +227,8 @@ class FirestoreProxy:
         privacy_writes = sum(
             not bool(getattr(write, 'delete', '')) and self._is_privacy_document(_write_path(write)) for write in writes
         )
+        self.privacy_sources.record('deletes', call_site, privacy_deletes)
+        self.privacy_sources.record('writes', call_site, privacy_writes)
         self._add(
             writes=count - deletes,
             deletes=deletes,
@@ -229,7 +239,11 @@ class FirestoreProxy:
             is_delete = bool(getattr(write, 'delete', ''))
             self._record_operation_source(_write_path(write), 'deletes' if is_delete else 'writes')
 
-    def _record_response(self, method, raw):
+    def _record_read(self, name, call_site):
+        self._record_operation_source(name, 'reads')
+        self.read_sources.record(name, call_site)
+
+    def _record_response(self, method, raw, call_site=''):
         response_type = _RESPONSE_TYPES.get(method)
         if response_type is None:
             return
@@ -245,20 +259,20 @@ class FirestoreProxy:
                 )
             if result == 'found':
                 self._add(document_reads=1)
-                self._record_operation_source(getattr(response.found, 'name', ''), 'reads')
+                self._record_read(getattr(response.found, 'name', ''), call_site)
             elif result == 'missing':
                 self._add(document_reads=1)
-                self._record_operation_source(getattr(response, 'missing', ''), 'reads')
+                self._record_read(getattr(response, 'missing', ''), call_site)
         elif method == 'run_query':
             name = query_document_name(response)
             if name:
                 self._add(query_documents=1)
-                self._record_operation_source(name, 'reads')
+                self._record_read(name, call_site)
         elif method == 'list_documents':
             documents = getattr(response, 'documents', ())
             self._add(query_documents=len(documents))
             for document in documents:
-                self._record_operation_source(getattr(document, 'name', ''), 'reads')
+                self._record_read(getattr(document, 'name', ''), call_site)
 
     def _record_committed_home_writes(self, method, request, response):
         if method in {'commit', 'batch_write'}:
@@ -302,13 +316,14 @@ class FirestoreProxy:
             def serve(request_bytes, context):
                 try:
                     request = request_type.deserialize(request_bytes)
-                    self._record_request(method, request)
+                    call_site = dict(context.invocation_metadata()).get('x-omi-replay-read-site', '')
+                    self._record_request(method, request, call_site=call_site)
                     call = self._channel.unary_stream(
                         path, request_serializer=lambda value: value, response_deserializer=lambda value: value
                     )
                     kwargs = _forward_options(context)
                     for response in call(request_bytes, **kwargs):
-                        self._record_response(method, response)
+                        self._record_response(method, response, call_site)
                         yield response
                 except grpc.RpcError as error:
                     self._record_rpc_failure(method, error.code())
@@ -323,6 +338,7 @@ class FirestoreProxy:
             def serve(requests, context):
                 pending_requests = []
                 pending_lock = Lock()
+                call_site = dict(context.invocation_metadata()).get('x-omi-replay-read-site', '')
 
                 def forwarding_requests():
                     rpc_recorded = False
@@ -331,7 +347,7 @@ class FirestoreProxy:
                         if not rpc_recorded:
                             self._add(rpc_calls=1)
                             rpc_recorded = True
-                        self._record_request(method, request, count_rpc=False)
+                        self._record_request(method, request, count_rpc=False, call_site=call_site)
                         if method == 'write':
                             with pending_lock:
                                 pending_requests.append(request)
@@ -360,13 +376,14 @@ class FirestoreProxy:
         def serve(request_bytes, context):
             try:
                 request = request_type.deserialize(request_bytes)
-                self._record_request(method, request)
+                call_site = dict(context.invocation_metadata()).get('x-omi-replay-read-site', '')
+                self._record_request(method, request, call_site=call_site)
                 call = self._channel.unary_unary(
                     path, request_serializer=lambda value: value, response_deserializer=lambda value: value
                 )
                 kwargs = _forward_options(context)
                 response = call(request_bytes, **kwargs)
-                self._record_response(method, response)
+                self._record_response(method, response, call_site)
                 self._record_committed_home_writes(method, request, response)
                 return response
             except grpc.RpcError as error:

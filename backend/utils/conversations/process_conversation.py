@@ -15,7 +15,6 @@ from utils.processing_backlog import defer_estimate
 import os
 import time
 import json
-import random
 import re
 import sys
 import uuid
@@ -101,7 +100,7 @@ from utils.conversations.relevance_salience import finish_home_salience
 from utils.conversations.relevance_content import exclude_from_derived, noise_hidden_from_home
 from utils.conversations.relevance_media_metrics import observe_owner_memory_admission
 from utils.conversations import admission as life_graph_admission, l1_admission
-from utils.llm.finalization_notes_operation import interrupted_notes_active, notes_input_revision
+from utils.llm.finalization_notes_operation import notes_input_revision
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
 from utils.conversations.minimum_derived import is_server_minimum
@@ -722,7 +721,9 @@ def _get_structured_steps(
                 main_conv.finished_at,
             )
         if decision.discard:
-            return Structured(emoji=random.choice(['🧠', '🎉'])), True
+            from models.conversation_emoji import relevance_discard_emoji
+
+            return Structured(emoji=relevance_discard_emoji()), True
 
         yield
         require_request_budget()
@@ -2356,10 +2357,18 @@ def _conversation_people(uid: str, conversation: Conversation) -> list[Person]:
 
 
 def apply_settled_enrichment(
-    uid: str, conversation: Conversation, *, include_vector: bool = True, people: Sequence[Person] | None = None
+    uid: str,
+    conversation: Conversation,
+    *,
+    include_vector: bool = True,
+    people: Sequence[Person] | None = None,
+    effect_source: ConversationEffectSource | None = None,
 ) -> None:
     """Apply canonical enrichment and refresh the vector for demand enrichment by default."""
-    extract_memories(uid, conversation)
+    if effect_source is None:
+        extract_memories(uid, conversation)
+    else:
+        extract_memories(uid, conversation, effect_source=effect_source)
     if people is None:
         people = _conversation_people(uid, conversation)
     _save_action_items(uid, conversation, people, ProcessingTrigger.SYNC_UPDATE)
@@ -2373,7 +2382,7 @@ def apply_eager_sync_enrichment(
     """Generate the ordinary sync effects for a revision reserved by workerd."""
     people = _conversation_people(uid, conversation)
     trigger_conversation_apps(uid, conversation, is_reprocess=True, people=people)
-    apply_settled_enrichment(uid, conversation, include_vector=False, people=people)
+    apply_settled_enrichment(uid, conversation, include_vector=False, people=people, effect_source=effect_source)
     update_goal_progress(uid, conversation)
     ai_profile_refresh.refresh_for_finalization(uid, effect_source=effect_source)
 
@@ -3005,12 +3014,6 @@ def _process_conversation_steps(
             return lifecycle_service.persist_processed_conversation(
                 uid, payload, smart_merge_refresh=smart_merge_refresh
             )
-        if interrupted_notes_active():
-            if finalization_fence is None:
-                raise RuntimeError('interrupted notes requires a finalization lease')
-            return lifecycle_service.persist_processed_conversation(
-                uid, payload, interrupted_notes_fence=finalization_fence
-            )
         return lifecycle_service.persist_processed_conversation(uid, payload)
 
     if historical_minimum.short_circuits(conversation, trigger):
@@ -3127,11 +3130,7 @@ def _process_conversation_steps(
 
     yield
     require_request_budget()
-    person_ids = conversation.get_person_ids()
-    people: List[Person] = []
-    if person_ids:
-        people_data = call_from_segments_enrichment(users_db.get_people_by_ids, uid, list(set(person_ids)))
-        people = Person.deserialize_many_safe(people_data)
+    people = call_from_segments_enrichment(_conversation_people, uid, conversation)
 
     decisions: list[RelevanceDecision] = []
     llm_hashes: dict[str, str] = {}
@@ -3155,9 +3154,7 @@ def _process_conversation_steps(
         relevance_observer=decisions.append,
         recovery_transcript_decoded=recovery_transcript_decoded,
         recovery_minimum_fallback_observer=_mark_recovery_minimum_fallback,
-        llm_hashes=(
-            None if interrupted_notes_active() or v3_policy.explicit_retry(conversation, trigger) else llm_hashes
-        ),
+        llm_hashes=None if v3_policy.explicit_retry(conversation, trigger) else llm_hashes,
         open_loop_out=open_loop_sink,
         meeting_context_override=meeting_context_override,
         finalization_fence=finalization_fence,

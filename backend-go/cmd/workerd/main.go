@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/api/idtoken"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -77,7 +79,7 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 		store.Close()
 		return errors.New("could not verify PostgreSQL queue schema; check connectivity and migration state")
 	}
-	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store)
+	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store, logger)
 	if err != nil {
 		endStartup()
 		store.Close()
@@ -125,7 +127,12 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 
 	return serve(ctx, cfg, store, workers, registry, func(ctx context.Context) {
 		runWorkerMaintenance(ctx, logger, &maintenance, sessionLog)
-	}, maintenance.finalizationStatusHandler(cfg), eraseServer)
+	}, func(mux *http.ServeMux) {
+		if status := maintenance.finalizationStatusHandler(cfg); status != nil {
+			mux.Handle("POST "+finalizationStatusPath, status)
+		}
+		maintenance.registerSyncFinalizationControls(mux, cfg, idtoken.Validate)
+	}, eraseServer)
 }
 
 // workerParent stays live when the signal context is cancelled. Drain cancels

@@ -21,7 +21,7 @@ from utils.conversations.v3 import metrics as v3_metrics
 from utils.observability.delivery import summary_terminal_outcome
 from utils.sync import processing_hold, bridge_pending
 from config.refactor_modes import serving_for, shadow_or_serve
-from config.summary_guarantee import first_week_enabled, first_week_open
+from config.summary_guarantee import first_week_enabled, first_week_open, first_week_window_can_open
 import copy
 import hashlib
 import json
@@ -33,10 +33,12 @@ import zlib
 from collections.abc import Mapping
 from functools import partial, wraps
 from datetime import datetime, timedelta, timezone
+from time import time
 from typing import List, Optional, Dict, Any, Callable, Literal, Tuple, overload
 from database import chat_edits
 from database import users as users_db
 from database.dream_dirty import after_write
+from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from google.api_core.exceptions import AlreadyExists, Conflict, FailedPrecondition, NotFound
 from database.conversation_queue_flow import stage_conversation_flow
@@ -53,6 +55,7 @@ from database.audio_file_projection import finalize_audio_file_group as _finaliz
 from models.note_claims import claim_references_segment
 from models.client_processing import PROJECTION_FAMILY_FIELDS
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
+from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, current_handback
 from models.conversation_enums import ConversationStatus, PostProcessingModel, PostProcessingStatus
 from models.conversation_photo import ConversationPhoto
 from models.capture_window_proof import CaptureWindowProof
@@ -398,13 +401,7 @@ def _first_week_created_epoch(data: Mapping[str, Any]) -> Optional[float]:
 def _first_week_for_write(
     data: Dict[str, Any], uid: str, conversation_state: Optional[Mapping[str, Any]] = None
 ) -> Optional[dict]:
-    """Resolve the paid-start window once per conversation write, outside the codec.
-
-    The codec is also reached by partial writes, so this only resolves for a write
-    that could stamp a first obligation. The subscription read is the existing
-    60 s cached one; a missing paid-start epoch returns None and leaves today's
-    deadline, lane and age gate in place (SCA-4790).
-    """
+    """Resolve the cached paid-start window for writes that can stamp a first-summary obligation."""
     if 'first_week_summary' in data or not isinstance(data.get('structured'), dict):
         return None
     if data.get('processing_tier') == 'historical' or (
@@ -423,8 +420,12 @@ def _first_week_for_write(
     created_at = _first_week_created_epoch(created_from)
     if created_at is None:
         return None
+    # A qualifying paid start cannot be later than the conversation's creation.
+    # Once even that latest possible window has closed, skip the subscription read.
+    if not first_week_window_can_open(created_at, now=time()):
+        return None
     stamp = users_db.first_week_stamp_for(uid, created_at)
-    if stamp and not first_week_open({'first_week_summary': stamp}, now=datetime.now(timezone.utc).timestamp()):
+    if stamp and not first_week_open({'first_week_summary': stamp}, now=time()):
         return None
     return stamp
 
@@ -816,6 +817,7 @@ def prepare_conversation_for_read(
     *,
     firestore_client: Any = None,
     read_budget: Optional[ListReadBudget] = None,
+    defer_home_title: bool = False,
 ) -> Optional[Dict[str, Any]]:
     if not conversation_data:
         return None
@@ -853,6 +855,7 @@ def prepare_conversation_for_read(
             conversation_recorded_time.hydrate(decrypted),
             firestore_client=firestore_client,
             read_budget=read_budget,
+            defer_home_title=defer_home_title,
         )
 
     # Handle standard level with potential compression
@@ -884,7 +887,11 @@ def prepare_conversation_for_read(
     _reveal_match_scores_for_read(data, uid)
 
     return project_home(
-        uid, conversation_recorded_time.hydrate(data), firestore_client=firestore_client, read_budget=read_budget
+        uid,
+        conversation_recorded_time.hydrate(data),
+        firestore_client=firestore_client,
+        read_budget=read_budget,
+        defer_home_title=defer_home_title,
     )
 
 
@@ -1997,7 +2004,6 @@ def persist_processing_result_with_lifecycle(
     smart_merge_refresh: tuple[int, str] | None = None,
     expected_capture_group: tuple[str, int] | None = None,
     capture_group_notes_refresh: tuple[str, str] | None = None,
-    interrupted_notes_fence: tuple[str, int, int] | None = None,
 ) -> bool:
     """Merge a processor result into its conversation.
 
@@ -2011,16 +2017,7 @@ def persist_processing_result_with_lifecycle(
     independent of observers.
     """
     from database.conversations_v3_fence import permits, wake_repairs
-    from database.interrupted_notes_handback import interrupted_notes_resume
-    from database.conversation_effect_fence import (
-        ConversationEffectFenced,
-        require_active_account,
-        require_conversation_not_tombstoned,
-    )
-    from models.finalization_owner import CUSTODY_FIELD
-    from utils.llm.finalization_notes_operation import INTERRUPTED_APPLIED_REVISION_FIELD
-    from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
-    from database.conversation_processing_result import privacy_neutral_update, stamp_native_visibility, update_fields
+    from database.conversation_processing_result import privacy_neutral_update, stamp_native_visibility
     from database.recurring_voice_privacy import filter_processing_write
 
     conversation_data.pop('updated_at', None)
@@ -2084,29 +2081,30 @@ def persist_processing_result_with_lifecycle(
         existing = existing_snapshot.to_dict() or {}
         if not python_owns_finalization(existing):
             return declined('foreign_owner')
-        if interrupted_notes_fence is not None:
-            job_id, dispatch_generation, lease_epoch = interrupted_notes_fence
-            job = (
-                db.collection(FINALIZATION_JOBS_COLLECTION).document(job_id).get(transaction=transaction).to_dict()
-                or {}
-            )
-            if (
-                job.get('uid') != uid
-                or job.get('conversation_id') != conversation_data['id']
-                or job.get('dispatch_generation') != dispatch_generation
-                or job.get('lease_epoch') != lease_epoch
-                or job.get('status') != 'leased'
-                or interrupted_notes_resume(job_id, job, existing) is None
-            ):
-                return declined('interrupted_notes_owner_changed')
-            try:
-                require_active_account(transaction, db, uid)
-                require_conversation_not_tombstoned(transaction, db, uid, conversation_data['id'])
-            except ConversationEffectFenced:
-                return declined('interrupted_notes_source_unavailable')
         multipart = transcript_multipart.is_multipart(existing.get('transcript_segments'))
         if multipart and existing.get('is_locked'):
             return declined('locked', transient=True)
+        handback = current_handback()
+        if handback is not None:
+            marker = account_deletion_document(uid, firestore_client=db).get(transaction=transaction)
+            if account_deletion_marker_blocks_access(
+                marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
+            ):
+                return declined('deleted')
+            if (
+                user_ref.collection('deleted_conversations')
+                .document(conversation_data['id'])
+                .get(transaction=transaction)
+                .exists
+            ):
+                return declined('deleted')
+            try:
+                current = HandedBackNotes.from_row(uid, conversation_data['id'], existing)
+            except NotesHandbackUnavailable:
+                return declined('foreign_owner')
+            if current != handback:
+                return declined('processing_owner_changed', transient=True)
+            write_data['go_finalization_custody'] = {'interrupted_notes_receipt': {'reconciled': True}}
         if existing.get('arrival_at'):
             write_data['arrival_at'] = existing['arrival_at']
         if expected_capture_group is not None:
@@ -2355,18 +2353,15 @@ def persist_processing_result_with_lifecycle(
         ):
             home_visibility_index.stamp(write_data, existing)
         _stage_multipart_processing(transaction, user_ref, conversation_ref, plan)
-        if masked_writes_enabled():
+        if masked_writes_enabled() or family_enabled:
+            # Processing materializes the model's False default. Preserve an
+            # absent STT marker when that default carries no authority change.
+            if 'uses_custom_stt' not in existing and write_data.get('uses_custom_stt') is False:
+                write_data.pop('uses_custom_stt')
             # Existence was checked above in this transaction (SCA-3508 step a).
             transaction.update(conversation_ref, privacy_neutral_update(write_data, existing))
-        elif family_enabled:
-            transaction.update(conversation_ref, update_fields(write_data))
         else:
             transaction.set(conversation_ref, write_data, merge=True)
-        if interrupted_notes_fence is not None:
-            transaction.update(
-                conversation_ref,
-                {f'{CUSTODY_FIELD}.{INTERRUPTED_APPLIED_REVISION_FIELD}': existing['sync_content_revision']},
-            )
         if notes_refresh_state_write is not None:
             state_document, state_update = notes_refresh_state_write
             transaction.set(state_document, state_update)
@@ -2495,8 +2490,6 @@ def _mark_transcript_decode_status(uid: str, conversation_data: dict) -> None:
 
 
 @transcript_multipart.bounded_read_attempt
-@prepare_for_read(decrypt_func=prepare_conversation_for_read)
-@with_photos(get_conversation_photos)
 def get_conversation(
     uid,
     conversation_id,
@@ -2504,14 +2497,36 @@ def get_conversation(
     firestore_client: Any = None,
     read_site: FirestoreReadSite = FirestoreReadSite.UNATTRIBUTED,
     include_transcript_decode_status: bool = False,
+    source_snapshot: 'firestore.DocumentSnapshot | None' = None,
+    defer_home_title: bool = False,
 ):
-    client = firestore_client if firestore_client is not None else db
-    user_ref = client.collection('users').document(uid)
-    conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
-    conversation_data = document_data_with_revision(conversation_ref.get())
-    record_document_read(
-        read_site, FirestoreReadOutcome.HIT if conversation_data is not None else FirestoreReadOutcome.MISS
+    data = _get_conversation_with_photos(
+        uid,
+        conversation_id,
+        firestore_client=firestore_client,
+        read_site=read_site,
+        include_transcript_decode_status=include_transcript_decode_status,
+        source_snapshot=source_snapshot,
     )
+    return prepare_conversation_for_read(data, uid, defer_home_title=defer_home_title)
+
+
+@with_photos(get_conversation_photos)
+def _get_conversation_with_photos(
+    uid,
+    conversation_id,
+    *,
+    firestore_client: Any,
+    read_site: FirestoreReadSite,
+    include_transcript_decode_status: bool,
+    source_snapshot: 'firestore.DocumentSnapshot | None',
+):
+    snapshot = source_snapshot
+    if snapshot is None:
+        owner = (firestore_client if firestore_client is not None else db).collection('users').document(uid)
+        snapshot = owner.collection(conversations_collection).document(conversation_id).get()
+        record_document_read(read_site, FirestoreReadOutcome.HIT if snapshot.exists else FirestoreReadOutcome.MISS)
+    conversation_data = document_data_with_revision(snapshot)
     if conversation_data is not None and include_transcript_decode_status:
         _mark_transcript_decode_status(uid, conversation_data)
     return conversation_data
@@ -6092,6 +6107,7 @@ def assign_sync_conversation(
     timing: bool = False,
     defer_index: Callable[[str, str, list[str]], None] | None = None,
     absorb_contained_processed_donor: bool = False,
+    can_pin_go_source: Callable[[], bool] | None = None,
 ):
     """Atomically choose, create or append a sync conversation; ``timing`` logs bounded sub-phases.
 
@@ -6102,7 +6118,7 @@ def assign_sync_conversation(
     from utils.conversations.recorded_time import write_span
 
     incoming = {**incoming, **write_span(incoming, arrival_at=datetime.now(timezone.utc))}
-    from utils.sync.assignment import assign_in_transaction
+    from utils.sync.assignment import SyncAssignmentCreateRequiresLookup, assign_in_transaction
     from config.sync_lineage import sync_lineage_resolve_enabled
     from utils.sync.intake_completion import log_assignment_observations
 
@@ -6146,7 +6162,7 @@ def assign_sync_conversation(
     attempted: dict[str, str] = {}
 
     @track_queue_transaction(firestore.transactional)
-    def assign(transaction, full_ids=frozenset()):
+    def assign(transaction, full_ids=frozenset(), *, try_source_create=False):
         clock.attempt()
         score_snapshots.clear()
         # Projection guards only read; after_assign only writes in this transaction.
@@ -6169,6 +6185,13 @@ def assign_sync_conversation(
             job = client.collection(f'batch_pipeline_{current_stage()}_jobs').document(segment)
             return (job.get(transaction=transaction).to_dict() or {},)
 
+        def capture_go_pin_authority():
+            from utils.sync.go_finalization import pin_authority
+
+            if can_pin_go_source is None or not can_pin_go_source():
+                return None
+            return pin_authority(transaction, client, uid)
+
         with clock.timed('plan'):
             planned = assign_in_transaction(
                 transaction,
@@ -6183,9 +6206,13 @@ def assign_sync_conversation(
                 live_candidate_ids=discovery.candidate_ids,
                 absorbed=absorbed,
                 absorb_contained_processed_donor=absorb_contained_processed_donor,
+                go_pin_authority=capture_go_pin_authority if can_pin_go_source is not None else None,
+                **({'try_source_create': True} if try_source_create else {}),
                 **({'record_obligations': record_obligations} if incoming.get('_batch_replace_live') else {}),
                 **discovery.plan_kwargs(),
             )
+        if try_source_create and not planned[1]:
+            raise SyncAssignmentCreateRequiresLookup()
         # Remember the candidate before the transaction commits.
         attempted['canonical'] = planned[0]['id']
         if after_assign is not None:
@@ -6208,15 +6235,32 @@ def assign_sync_conversation(
             uid, [target_id, candidate_id, *discovery.candidate_ids], writer=EpochWriter.SYNC
         ) as epoch:
             result = discovery.run(
-                lambda full_ids: run_sync_assignment(client, assign, full_ids, retry_contention=retry_contention),
+                lambda full_ids: run_sync_assignment(
+                    client,
+                    assign,
+                    full_ids,
+                    retry_contention=retry_contention,
+                    try_source_create=(
+                        can_pin_go_source is not None
+                        and processing_hold.enabled()
+                        and not (candidate_id or target_id or lineage_eligible or discovery.candidate_ids)
+                    ),
+                ),
                 lambda: attempted.get('canonical'),
                 discover_live_candidates,
             )
-            epoch.add(result[0].get('id'), *absorbed)
-        conversation = result[0]
+            conversation, created, _ = result
+            epoch.add(conversation.get('id'), *absorbed)
         log_assignment_observations(conversation, lineage_eligible=lineage_eligible)
         output_ids = [conversation['id'], *(row['id'] for row, _ in conversation.get('_sync_size_rollover_rows', []))]
-        for retired_id in sorted({*output_ids, *absorbed}):
+        retired_ids = {*output_ids, *absorbed}
+        hold = conversation.get(processing_hold.FIELD)
+        if created and isinstance(hold, dict) and hold.get(processing_hold.GO_CANDIDATE) is True:
+            # This assignment created a completed, held source. A listen quiet
+            # check needs an existing in-progress source. A stale wake for an
+            # earlier incarnation will recheck the current lifecycle before use.
+            retired_ids.discard(conversation['id'])
+        for retired_id in sorted(retired_ids):
             stop_quiet_check_for_conversation(uid, retired_id, firestore_client=client)
         if defer_index is not None:
             # Coalesce the lineage's retryable donor deletes once per flush.
@@ -6443,20 +6487,23 @@ def complete_sync_processing_hold(
     *,
     automatic: bool = True,
     firestore_client: Any = None,
+    go_hold: dict | None = None,
+    go_source: Mapping[str, Any] | None = None,
 ) -> bool:
-    """Finish a hold epoch only after processing and its existing effects succeeded.
+    """Finish a hold after Python processing or transfer the owed work to Go.
 
-    A failure before this receipt leaves normal worker retries owed. A newer
-    append wins; completing an older run cannot clear its quiet/max-hold clock.
+    Transfer clears the hold and writes the pending owner pin together.
+    A newer append wins and keeps its quiet window.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
+    user_ref = client.collection('users').document(uid)
+    ref = user_ref.collection('conversations').document(conversation_id)
 
     deletion = client.collection('account_deletions').document(uid)
 
     @firestore.transactional
-    def finish(transaction):
-        existing = ref.get(transaction=transaction).to_dict() or {}
+    def finish(transaction, observed=None):
+        existing = observed if observed is not None else ref.get(transaction=transaction).to_dict() or {}
         if not python_owns_finalization(existing):
             return False
         deleting = deletion.get(transaction=transaction)
@@ -6471,11 +6518,52 @@ def complete_sync_processing_hold(
         ):
             return False
         state = dict(existing.get(processing_hold.FIELD) or {})
-        if snapshot is not None:
-            state = processing_hold.completion_patch(existing, snapshot, automatic=automatic)
+        if go_hold is not None:
+            from models.finalization_owner import PIN_AUTHORITY_FIELD
+            from utils.sync.go_finalization import eligible_held_source, pin_authority
+
+            if (
+                type(expected_revision) is not int
+                or expected_revision <= 0
+                or state != go_hold
+                or not eligible_held_source(existing)
+                or user_ref.collection('deleted_conversations')
+                .document(conversation_id)
+                .get(transaction=transaction)
+                .exists
+            ):
+                return False
+        updates = processing_hold.settlement_patch(
+            existing,
+            snapshot,
+            automatic=automatic,
+            for_go=go_hold is not None,
+            accepted=summary_delivery.ACCEPT_CONTEXT.get(),
+        )
+        if go_hold is not None:
+            authority = pin_authority(transaction, client, uid)
+            if authority is None:
+                return False
+            updates[PIN_AUTHORITY_FIELD] = authority
+        if observed is None:
+            transaction.update(ref, updates)
         else:
-            state.update(pending_since=None, held=False, unprocessed_donor=False)
-        transaction.update(ref, {processing_hold.FIELD: state})
+            transaction.update(ref, updates, option=firestore.LastUpdateOption(observed['updated_at']))
         return True
 
+    if (
+        go_hold is not None
+        and go_source is not None
+        and go_source.get('id') == conversation_id
+        and go_source.get('owner_uid', uid) == uid
+        and isinstance(go_source.get('updated_at'), datetime)
+    ):
+        # The callback already read this exact source. Enroll both deletion
+        # authorities live and use the source's server version at commit.
+        try:
+            return run_transactional(client, finish, go_source)
+        except (FailedPrecondition, NotFound):
+            # A concurrent metadata update can be compatible with the same
+            # hold. Re-evaluate the normal predicates against the current row.
+            pass
     return run_transactional(client, finish)

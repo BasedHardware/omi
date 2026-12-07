@@ -30,8 +30,8 @@ from utils.llm.meeting_notes_rich_prompts import NotesFrameImage
 from utils.llm.notes_output_contract import check_notes, nested_bullet_count, repair_notes
 from utils.llm.notes_identity import NotesIdentity
 from utils.llm.gateway_client import GatewayContextChatOpenAI
+from config.finalization_notes import admit_v2_notes
 from utils.llm.finalization_notes_operation import (
-    admit_v2_notes,
     finalization_notes_operation,
     notes_v2_operation_id,
 )
