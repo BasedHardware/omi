@@ -13,6 +13,8 @@ from typing import Optional, Dict, Any, List, Tuple
 
 import requests
 from dotenv import load_dotenv
+import asyncio
+
 from fastapi import Depends, FastAPI, HTTPException, Request, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -28,6 +30,7 @@ from db import (
     get_user_settings,
 )
 from omi_plugin_auth import (
+    auth_ready,
     clear_oauth,
     finish_oauth,
     page_account,
@@ -436,7 +439,7 @@ async def home(request: Request, uid: Optional[str] = None, omi_token: Optional[
             "authenticated": False,
             "error": "Missing user ID"
         })
-    if page_account(request, uid, omi_token) is None:
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
         return signin_required_page("Linear")
     
     tokens = get_linear_tokens(uid)
@@ -468,7 +471,7 @@ async def linear_auth(request: Request, uid: str, omi_token: Optional[str] = Non
     """Initiate Linear OAuth flow for the signed-in account."""
     if not uid:
         raise HTTPException(status_code=400, detail="User ID is required")
-    if page_account(request, uid, omi_token) is None:
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
         return signin_required_page("Linear")
 
     # A random state bound to this account and browser; never the uid itself.
@@ -1454,6 +1457,7 @@ async def get_omi_tools_manifest():
 
 @app.get("/health")
 async def health_check():
+    await asyncio.to_thread(auth_ready)
     """Health check endpoint."""
     return {"status": "healthy", "service": "linear-omi-integration"}
 

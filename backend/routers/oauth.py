@@ -13,8 +13,8 @@ import httpx
 from database.apps import get_app_by_id_db
 from utils.executors import critical_executor, db_executor, run_blocking
 from utils.other.endpoints import enforce_account_deletion_http_access
-from utils.http_client import safe_request_target, get_auth_client, UnsafeWebhookURLError
-from utils.plugin_transport import plugin_transport
+from utils.http_client import safe_request_target, get_auth_client, get_pinned_delivery_client, UnsafeWebhookURLError
+from utils.plugin_transport import plugin_transport, replace_query_params
 from database.redis_db import enable_app, increase_app_installs_count
 from utils.apps import is_user_app_enabled, get_is_user_paid_app, is_tester
 from models.app import App as AppModel, ActionType
@@ -218,13 +218,15 @@ async def oauth_token(
         if app.works_externally() and app.external_integration.setup_completed_url:
             try:
                 setup_url = app.external_integration.setup_completed_url
-                if transport:
-                    setup_url = transport.setup_url(setup_url, uid, 'status')
+                setup_url = (
+                    transport.setup_url(setup_url, uid, 'status')
+                    if transport
+                    else replace_query_params(setup_url, uid=uid)
+                )
                 pinned_url, pin_kwargs = await run_blocking(db_executor, safe_request_target, setup_url)
-                client = get_auth_client()
-                separator = '&' if '?' in pinned_url else '?'
+                client = get_pinned_delivery_client() if transport else get_auth_client()
                 res = await client.get(
-                    f'{pinned_url}{separator}uid={uid}',
+                    pinned_url,
                     headers=pin_kwargs['headers'],
                     extensions=pin_kwargs['extensions'],
                     follow_redirects=False,

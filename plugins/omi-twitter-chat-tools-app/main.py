@@ -16,6 +16,8 @@ from urllib.parse import quote, urlencode
 
 import requests
 from dotenv import load_dotenv
+import asyncio
+
 from fastapi import Depends, FastAPI, Request, Query, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
@@ -32,6 +34,7 @@ from db import (
 )
 from models import ChatToolResponse
 from omi_plugin_auth import (
+    auth_ready,
     clear_oauth,
     finish_oauth,
     page_account,
@@ -1020,7 +1023,7 @@ async def root(request: Request, uid: str = Query(None), omi_token: str = Query(
             }
         }
 
-    if page_account(request, uid, omi_token) is None:
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
         return signin_required_page("Twitter")
 
     tokens = get_twitter_tokens(uid)
@@ -1110,7 +1113,7 @@ async def root(request: Request, uid: str = Query(None), omi_token: str = Query(
 @app.get("/auth/twitter")
 async def twitter_auth(request: Request, uid: str = Query(...), omi_token: str = Query(None)):
     """Start Twitter OAuth2 flow with PKCE for the signed-in account."""
-    if page_account(request, uid, omi_token) is None:
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
         return signin_required_page("Twitter")
     if not TWITTER_CLIENT_ID:
         raise HTTPException(status_code=500, detail="Twitter OAuth credentials not configured")
@@ -1310,6 +1313,7 @@ async def disconnect(request: Request, uid: str = Query(...)):
 
 @app.get("/health")
 async def health_check():
+    await asyncio.to_thread(auth_ready)
     """Health check endpoint."""
     return {"status": "healthy", "service": "twitter-omi"}
 

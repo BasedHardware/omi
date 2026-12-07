@@ -23,8 +23,10 @@ import json
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 import types
 from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit
 from unittest import mock
 
 import pytest
@@ -35,7 +37,6 @@ PLUGINS = Path(__file__).resolve().parent
 REPO = PLUGINS.parent
 REFERENCE = PLUGINS / "omi-twitter-chat-tools-app" / "omi_plugin_auth.py"
 APP_ID = "synthetic-plugin-app"
-KEY = "synthetic-plugin-signing-key-at-least-32-bytes"
 BASE = "https://plugin.example.invalid"
 UID = "user-a"
 OTHER = "user-b"
@@ -60,15 +61,28 @@ def _load_by_path(name: str, path: Path):
     return module
 
 
-transport_module = _load_by_path("backend_plugin_transport", REPO / "backend" / "utils" / "plugin_transport.py")
-SIGNER = transport_module.PluginTransport(APP_ID, BASE, KEY)
+sys.path.insert(0, str(REPO))
+from backend.testing.plugin_transport_test_keys import K1, K2, config_for, encoded, keyring
+from backend.utils.plugin_transport import PluginTransport
+from plugin_transport_wire import DELIVERY_HEADER, ISSUER, canonical_payload, query_digest
+
+SIGNER = PluginTransport(APP_ID, BASE)
 auth = _load_by_path("omi_plugin_auth_under_test", REFERENCE)
 
 
 @pytest.fixture(autouse=True)
-def configured(monkeypatch):
+def configured(monkeypatch, tmp_path):
+    for name, value in config_for().items():
+        monkeypatch.setenv(name, value)
     monkeypatch.setenv("OMI_PLUGIN_APP_ID", APP_ID)
-    monkeypatch.setenv("OMI_PLUGIN_SIGNING_KEY", KEY)
+    monkeypatch.setenv("OMI_PLUGIN_COOKIE_SECRET", encoded(b"c" * 32))
+    monkeypatch.setenv("OMI_PLUGIN_REPLAY_DB_PATH", str(tmp_path / "replay.sqlite"))
+    monkeypatch.delenv("OMI_PLUGIN_REPLAY_REDIS_URL", raising=False)
+
+
+def _launch_token(path, uid=UID, scope="setup"):
+    url = SIGNER.setup_url(BASE + path, uid, scope)
+    return parse_qs(urlsplit(url).query)["omi_token"][0]
 
 
 def _signed(path: str, body, uid: str = UID, method: str = "POST", query: str = "") -> dict:
@@ -96,20 +110,35 @@ def test_every_bound_app_carries_an_identical_copy():
     assert set(copies) == BOUND_APPS
     reference = REFERENCE.read_bytes()
     assert {name for name, content in copies.items() if content != reference} == set()
+    wire = (REPO / "backend/utils/plugin_transport_wire.py").read_bytes()
+    roots = [PLUGINS, PLUGINS / "omi-pcloud-app", *(PLUGINS / app for app in BOUND_APPS)]
+    assert all((root / "plugin_transport_wire.py").read_bytes() == wire for root in roots)
 
 
-def _module_app() -> FastAPI:
+def _module_app(verifier=auth) -> FastAPI:
     app = FastAPI()
 
-    @app.post("/tools/act", dependencies=[Depends(auth.require_tool_call)])
+    @app.get("/tools/{name}")
+    async def read_tool(arguments: dict = Depends(verifier.require_tool_call)):
+        return arguments
+
+    @app.get("/settings")
+    def settings(request: Request, uid: str, omi_token: str | None = None):
+        if verifier.page_account(request, uid, omi_token) is None:
+            raise verifier.HTTPException(401)
+        from fastapi.responses import JSONResponse
+
+        return verifier.start_session(JSONResponse({"uid": uid}), uid)
+
+    @app.post("/tools/act", dependencies=[Depends(verifier.require_tool_call)])
     async def act(request: Request):
         return {"uid": (await request.json())["uid"]}
 
-    @app.post("/webhook", dependencies=[Depends(auth.require_query_delivery)])
+    @app.post("/webhook", dependencies=[Depends(verifier.require_query_delivery)])
     async def webhook(uid: str):
         return {"uid": uid}
 
-    @app.post("/audio", dependencies=[Depends(auth.require_query_raw_delivery)])
+    @app.post("/audio", dependencies=[Depends(verifier.require_query_raw_delivery)])
     async def audio(uid: str):
         return {"uid": uid}
 
@@ -125,9 +154,8 @@ def test_signed_tool_call_is_accepted():
     assert response.status_code == 200 and response.json() == {"uid": UID}
 
 
-@pytest.mark.parametrize(
-    "headers, body",
-    [
+def test_unsigned_or_mismatched_tool_calls_are_rejected():
+    for headers, body in [
         ({}, BODY),
         (_signed("/tools/act", BODY, uid=OTHER), BODY),
         (_signed("/tools/act", {**BODY, "uid": OTHER}, uid=OTHER), BODY),
@@ -135,64 +163,75 @@ def test_signed_tool_call_is_accepted():
         (_signed("/tools/act", {**BODY, "uid": OTHER}), {**BODY, "uid": OTHER}),
         (_signed("/tools/other", BODY), BODY),
         (_signed("/tools/act", BODY, method="PUT"), BODY),
-        ({"X-Omi-Plugin-Authorization": "not-a-token"}, BODY),
-    ],
-)
-def test_unsigned_or_mismatched_tool_calls_are_rejected(headers, body):
-    assert _post_json(MODULE_CLIENT, "/tools/act", body, headers).status_code == 401
+        ({DELIVERY_HEADER: "not-a-token"}, BODY),
+    ]:
+        assert _post_json(MODULE_CLIENT, "/tools/act", body, headers).status_code == 401
 
 
-def _forge(claims: dict, key: str = KEY, alg: str = "HS256") -> str:
+def _forge(claims: dict, *, key=K1, alg: str = "EdDSA", headers=None) -> str:
     import jwt
 
-    if alg == "none":
-        header = auth._b64encode(json.dumps({"alg": "none", "typ": "JWT"}).encode())
-        payload = auth._b64encode(json.dumps(claims).encode())
-        return f"{header}.{payload}."
-    return jwt.encode(claims, key, algorithm=alg)
+    return jwt.encode(claims, key, algorithm=alg, headers=headers if headers is not None else {"kid": "k1"})
 
 
 def _delivery_claims(**overrides) -> dict:
     now = int(time.time())
-    claims = {
-        "iss": auth.ISSUER,
+    return {
+        "iss": ISSUER,
         "aud": APP_ID,
         "sub": UID,
         "scope": "delivery",
         "iat": now,
-        "exp": now + 600,
-        "jti": "j",
+        "exp": now + 60,
+        "jti": "synthetic-unique-id",
         "path": "/tools/act",
         "method": "POST",
-        "sha256": hashlib.sha256(auth.canonical_json(BODY)).hexdigest(),
+        "sha256": hashlib.sha256(canonical_payload(BODY)).hexdigest(),
+        "query_sha256": query_digest([]),
+        "idempotency_key": None,
+        **overrides,
     }
-    claims.update(overrides)
-    return claims
 
 
 @pytest.mark.parametrize(
-    "token",
+    "claims, signing",
     [
-        _forge(_delivery_claims(exp=int(time.time()) - 3600)),
-        _forge(_delivery_claims(aud="another-app")),
-        _forge(_delivery_claims(iss="someone-else")),
-        _forge(_delivery_claims(scope="setup")),
-        _forge(_delivery_claims(), key="a-different-key-that-is-also-32-bytes-long"),
-        _forge(_delivery_claims(), alg="none"),
-        _forge(_delivery_claims(), alg="HS512"),
+        ({"iat": 5, "exp": 65}, {}),
+        ({"aud": "another-app"}, {}),
+        ({"aud": [APP_ID]}, {}),
+        ({"iss": "someone-else"}, {}),
+        ({"scope": "setup"}, {}),
+        ({"sub": ""}, {}),
+        ({"iat": True}, {}),
+        ({"exp": "later"}, {}),
+        ({}, {"key": K2}),
+        ({}, {"key": None, "alg": "none"}),
+        ({}, {"key": b"s" * 32, "alg": "HS256"}),
+        ({}, {"headers": {}}),
+        ({}, {"headers": {"kid": "unregistered"}}),
+        ({}, {"headers": {"kid": "k1", "typ": "different"}}),
     ],
 )
-def test_forged_expired_or_misdirected_tokens_are_rejected(token):
-    response = _post_json(MODULE_CLIENT, "/tools/act", BODY, {"X-Omi-Plugin-Authorization": token})
+def test_forged_expired_or_misdirected_tokens_are_rejected(claims, signing):
+    token = _forge(_delivery_claims(**claims), **signing)
+    response = _post_json(MODULE_CLIENT, "/tools/act", BODY, {DELIVERY_HEADER: token})
     assert response.status_code == 401
 
 
+@pytest.mark.parametrize("iat_offset, exp_offset", [(0, 61), (16, 60), (-75, -16)])
+def test_delivery_ttl_and_clock_skew_are_bounded(iat_offset, exp_offset):
+    now = int(time.time())
+    token = _forge(_delivery_claims(iat=now + iat_offset, exp=now + exp_offset))
+    assert _post_json(MODULE_CLIENT, "/tools/act", BODY, {DELIVERY_HEADER: token}).status_code == 401
+
+
 def test_unconfigured_plugin_fails_closed(monkeypatch):
-    monkeypatch.delenv("OMI_PLUGIN_SIGNING_KEY")
+    headers = _signed("/tools/act", BODY)
+    monkeypatch.delenv("OMI_PLUGIN_VERIFY_KEYS")
     assert _post_json(MODULE_CLIENT, "/tools/act", BODY).status_code == 503
-    assert _post_json(MODULE_CLIENT, "/tools/act", BODY, _signed("/tools/act", BODY)).status_code == 503
-    monkeypatch.setenv("OMI_PLUGIN_SIGNING_KEY", "too-short")
-    assert _post_json(MODULE_CLIENT, "/tools/act", BODY, _signed("/tools/act", BODY)).status_code == 503
+    assert _post_json(MODULE_CLIENT, "/tools/act", BODY, headers).status_code == 503
+    monkeypatch.setenv("OMI_PLUGIN_VERIFY_KEYS", "malformed")
+    assert _post_json(MODULE_CLIENT, "/tools/act", BODY, headers).status_code == 503
 
 
 def test_no_environment_setting_accepts_an_unsigned_call(monkeypatch):
@@ -212,18 +251,70 @@ def test_query_account_webhook_binds_the_query_uid():
     assert _post_json(MODULE_CLIENT, "/webhook", body, None, {"uid": UID}).status_code == 401
 
 
-def test_raw_audio_webhook_binds_the_exact_bytes():
+def test_raw_audio_webhook_binds_the_exact_bytes_and_sample_rate():
     data = b"\x00\x01\x02audio"
-    headers = SIGNER.raw_delivery_headers(UID, f"{BASE}/audio?uid={UID}", data)
-    ok = MODULE_CLIENT.post("/audio", content=data, headers=headers, params={"uid": UID})
-    assert ok.status_code == 200
-    tampered = MODULE_CLIENT.post("/audio", content=data + b"x", headers=headers, params={"uid": UID})
-    assert tampered.status_code == 401
+    url = f"/audio?uid={UID}&sample_rate=16000"
+    headers = SIGNER.raw_delivery_headers(UID, BASE + url, data)
+    assert MODULE_CLIENT.post(url.replace("16000", "32000"), content=data, headers=headers).status_code == 401
+    assert MODULE_CLIENT.post(url, content=data + b"x", headers=headers).status_code == 401
+    assert MODULE_CLIENT.post(url + f"&uid={UID}", content=data, headers=headers).status_code == 401
+    assert MODULE_CLIENT.post(url, content=data, headers=headers).status_code == 200
+    assert MODULE_CLIENT.post(url, content=data, headers=headers).status_code == 401
+
+
+def test_get_tool_binds_encoded_path_ordered_query_and_empty_body():
+    url = f"/tools/%61ct?tag=first&tag=&tag=last&uid={UID}&text=h%C3%A9llo"
+    headers = SIGNER.delivery_headers(UID, BASE + url, None, "GET")
+    assert MODULE_CLIENT.get(url.replace("%61ct", "act"), headers=headers).status_code == 401
+    assert MODULE_CLIENT.get(url.replace("first&tag=&tag=last", "last&tag=&tag=first"), headers=headers).status_code == 401
+    assert MODULE_CLIENT.request("GET", url, headers=headers, content=b"{}").status_code == 401
+    response = MODULE_CLIENT.get(url, headers=headers)
+    assert response.status_code == 200 and response.json()["text"] == "héllo"
+
+
+def test_bound_idempotency_and_single_signature_header():
+    url = BASE + "/tools/act"
+    headers = SIGNER.delivery_headers(UID, url, BODY, idempotency_key="one")
+    assert _post_json(MODULE_CLIENT, "/tools/act", BODY, headers).status_code == 401
+    signature = headers[DELIVERY_HEADER]
+    duplicate = MODULE_CLIENT.post(
+        "/tools/act", json=BODY,
+        headers=[(DELIVERY_HEADER, signature), (DELIVERY_HEADER, signature), ("X-Omi-Idempotency-Key", "one")],
+    )
+    assert duplicate.status_code == 401
+    duplicate_key = MODULE_CLIENT.post(
+        "/tools/act", json=BODY,
+        headers=[(DELIVERY_HEADER, signature), ("X-Omi-Idempotency-Key", "one"), ("X-Omi-Idempotency-Key", "one")],
+    )
+    assert duplicate_key.status_code == 401
+    assert _post_json(MODULE_CLIENT, "/tools/act", BODY, {**headers, "X-Omi-Idempotency-Key": "one"}).status_code == 200
+
+
+def test_shared_replay_store_survives_verifier_restart_and_fails_closed(monkeypatch, tmp_path):
+    other = _load_by_path("second_verifier", REFERENCE)
+    headers = _signed("/tools/act", BODY)
+    launch = SIGNER.setup_url(BASE + "/settings?theme=", UID)
+    with TestClient(_module_app(auth), base_url=BASE) as first, TestClient(_module_app(other), base_url=BASE) as second:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            attempts = [pool.submit(_post_json, client, "/tools/act", BODY, headers) for client in (first, second)]
+            assert sorted(attempt.result().status_code for attempt in attempts) == [200, 401]
+        assert first.get(launch).status_code == 200
+        assert first.get(launch).status_code == 200
+        assert second.get(launch).status_code == 401
+
+    restarted = _load_by_path("restarted_verifier", REFERENCE)
+    with TestClient(_module_app(restarted), base_url=BASE) as client:
+        assert _post_json(client, "/tools/act", BODY, headers).status_code == 401
+        assert client.get(launch).status_code == 401
+        monkeypatch.setenv("OMI_PLUGIN_REPLAY_DB_PATH", str(tmp_path / "missing" / "nonce.sqlite"))
+        assert _post_json(client, "/tools/act", BODY, _signed("/tools/act", BODY)).status_code == 503
+        assert client.get(SIGNER.setup_url(BASE + "/settings", UID)).status_code == 503
 
 
 class _Req:
-    def __init__(self, cookies=None):
+    def __init__(self, cookies=None, *, path="/settings", query=()):
         self.cookies = cookies or {}
+        self.scope = {"raw_path": path.encode(), "query_string": urlencode(query).encode()}
 
 
 class _Resp:
@@ -238,17 +329,18 @@ class _Resp:
         self.cookies.pop(name, None)
 
 
-def test_settings_page_needs_a_fresh_grant_or_the_session():
-    grant = SIGNER.token(UID, "setup")
+def test_settings_page_needs_a_fresh_grant_or_the_session(monkeypatch):
+    grant = _launch_token("/settings")
+    request = _Req(query=[("uid", UID), ("omi_token", grant)])
     assert auth.page_account(_Req(), UID, None) is None
-    assert auth.page_account(_Req(), UID, grant) == UID
-    assert auth.page_account(_Req(), OTHER, grant) is None
-    assert auth.page_account(_Req(), UID, SIGNER.token(UID, "status")) is None
-    assert auth.page_account(_Req(), UID, SIGNER.token(UID, "setup", ttl=-120)) is None
-    assert auth.page_account(_Req(), UID, grant) is None, "a setup grant starts one session only"
+    assert auth.page_account(request, OTHER, grant) is None
+    assert auth.page_account(_Req(path="/other", query=[("uid", UID), ("omi_token", grant)]), UID, grant) is None
+    assert auth.page_account(request, UID, grant) == UID
+    assert auth.page_account(request, UID, grant) is None
 
     response = auth.start_session(_Resp(), UID)
     session = {auth.SESSION_COOKIE: response.cookies[auth.SESSION_COOKIE]}
+    monkeypatch.setenv("OMI_PLUGIN_VERIFY_KEYS", keyring(k2=K2))
     assert auth.page_account(_Req(session), UID, None) == UID
     assert auth.page_account(_Req(session), OTHER, None) is None
 
@@ -260,7 +352,7 @@ def test_session_is_required_for_the_same_account():
         (_Req(), UID),
         (_Req(session), OTHER),
         (_Req({auth.SESSION_COOKIE: session[auth.SESSION_COOKIE] + "0"}), UID),
-        (_Req({auth.SESSION_COOKIE: f"{auth._b64encode(OTHER.encode())}.9999999999.00"}), OTHER),
+        (_Req({auth.SESSION_COOKIE: f"{encoded(OTHER.encode())}.9999999999.00"}), OTHER),
         (_Req({auth.SESSION_COOKIE: "x.٣.y"}), UID),
     ]:
         with pytest.raises(auth.HTTPException) as raised:
@@ -271,29 +363,25 @@ def test_session_is_required_for_the_same_account():
             auth.require_session(_Req(session), UID)
 
 
-class _StatusReq(_Req):
-    def __init__(self, query=None, cookies=None):
-        super().__init__(cookies)
-        from starlette.datastructures import QueryParams
-
-        self.query_params = QueryParams(query or [])
-
-
 def test_setup_status_needs_a_status_grant_or_the_session():
-    grant = SIGNER.token(UID, "status")
-    assert auth.require_status(_StatusReq([("omi_token", grant)]), UID) == UID
-    assert auth.require_status(_StatusReq([("omi_token", grant)]), UID) == UID, "the app polls the same URL"
+    grant = _launch_token("/status", scope="status")
+    params = [("uid", UID), ("omi_token", grant)]
+    status = _Req(path="/status", query=params)
+    assert auth.require_status(status, UID) == UID
+    assert auth.require_status(_Req(path="/status", query=list(reversed(params))), UID) == UID
+
     session = {auth.SESSION_COOKIE: auth.start_session(_Resp(), UID).cookies[auth.SESSION_COOKIE]}
-    assert auth.require_status(_StatusReq(cookies=session), UID) == UID
+    assert auth.require_status(_Req(session), UID) == UID
     for request, uid in [
-        (_StatusReq(), UID),
-        (_StatusReq([("omi_token", grant)]), OTHER),
-        (_StatusReq([("omi_token", grant)]), None),
-        (_StatusReq([("omi_token", SIGNER.token(UID, "setup"))]), UID),
-        (_StatusReq([("omi_token", SIGNER.token(UID, "status", ttl=-120))]), UID),
-        (_StatusReq([("omi_token", grant), ("omi_token", grant)]), UID),
-        (_StatusReq([("omi_token", "not-a-token")]), UID),
-        (_StatusReq(cookies=session), OTHER),
+        (_Req(), UID),
+        (status, OTHER),
+        (status, None),
+        (_Req(path="/other", query=params), UID),
+        (_Req(path="/status", query=[("uid", UID), ("omi_token", _launch_token("/status"))]), UID),
+        (_Req(path="/status", query=[*params, ("omi_token", grant)]), UID),
+        (_Req(path="/status", query=[*params, ("uid", UID)]), UID),
+        (_Req(path="/status", query=[*params, ("theme", "")]), UID),
+        (_Req(session), OTHER),
     ]:
         with pytest.raises(auth.HTTPException) as raised:
             auth.require_status(request, uid)
@@ -544,16 +632,16 @@ def test_setup_status_discloses_nothing_without_a_status_grant(bound_app):
     client = TestClient(module.app, follow_redirects=False)
     for params in (
         {"uid": UID},
-        {"uid": UID, "omi_token": SIGNER.token(OTHER, "status")},
-        {"uid": UID, "omi_token": SIGNER.token(UID, "setup")},
-        {"uid": UID, "omi_token": SIGNER.token(UID, "status", ttl=-120)},
+        {"uid": UID, "omi_token": _launch_token(path, OTHER, "status")},
+        {"uid": UID, "omi_token": _launch_token(path)},
+        {"uid": UID, "omi_token": "expired-or-invalid"},
     ):
         denied = client.get(path, params=params)
         assert denied.status_code == 401, (name, path, params, denied.status_code)
         assert "is_setup_completed" not in denied.text, (name, path)
-    # The backend's setup check: the status URL it builds, then its own uid appended.
     url = SIGNER.setup_url(BASE + path, UID, "status")
-    allowed = client.get(url.removeprefix(BASE) + f"&uid={UID}")
+    assert client.get(url.removeprefix(BASE) + f"&uid={UID}").status_code == 401
+    allowed = client.get(url.removeprefix(BASE))
     assert allowed.status_code == 200, (name, path, allowed.status_code, allowed.text)
     assert "is_setup_completed" in allowed.json(), (name, path)
 
@@ -583,9 +671,9 @@ def test_settings_pages_need_a_grant_or_the_session(bound_app):
     for path in PAGE_ROUTES.get(name, []):
         client = TestClient(module.app, follow_redirects=False)
         assert client.get(path, params={"uid": UID}).status_code == 401, (name, path)
-        bad_grant = SIGNER.token(OTHER, "setup")
+        bad_grant = _launch_token(path, OTHER)
         assert client.get(path, params={"uid": UID, "omi_token": bad_grant}).status_code == 401, (name, path)
-        granted = client.get(path, params={"uid": UID, "omi_token": SIGNER.token(UID, "setup")})
+        granted = client.get(path, params={"uid": UID, "omi_token": _launch_token(path)})
         assert granted.status_code not in (401, 403, 503), (name, path, granted.status_code)
         assert app_auth.SESSION_COOKIE in granted.cookies, (name, path)
 
