@@ -292,17 +292,32 @@ abstract final class DeviceDropoffSignals {
         if (window['start'] is int)
           (start: window['start'] as int, end: window['end'] is int ? window['end'] as int : end)
     ];
+    // A backward clock step between an unmute and the next mute leaves two
+    // spans that overlap. Merge them so no moment is counted twice.
+    final clipped = [
+      for (final window in windows)
+        if (window.start < end && window.end > start)
+          (start: window.start.clamp(start, end), end: window.end.clamp(start, end))
+    ]..sort((a, b) => a.start.compareTo(b.start));
+    final merged = <({int start, int end})>[];
+    for (final window in clipped) {
+      if (merged.isEmpty || window.start > merged.last.end) {
+        merged.add(window);
+      } else if (window.end > merged.last.end) {
+        merged[merged.length - 1] = (start: merged.last.start, end: window.end);
+      }
+    }
     var mutedMs = 0;
     for (final session in sessions) {
       final from = session.start.clamp(start, end);
       final to = session.end.clamp(start, end);
-      for (final window in windows) {
+      for (final window in merged) {
         final overlap = window.end.clamp(from, to) - window.start.clamp(from, to);
         if (overlap > 0) mutedMs += overlap;
       }
     }
     return {
-      'connected_muted_seconds': mutedMs ~/ 1000,
+      'connected_muted_seconds': mutedMs.clamp(0, end - start) ~/ 1000,
       'muted_at_day_end': windows.any((window) => window.start < end && window.end >= end),
     };
   }

@@ -366,11 +366,15 @@ extension _CaptureLiveRecovery on CaptureController {
   }
 
   /// `Recording Mute Toggled`, once per mute or unmute that took effect, whichever path asked.
+  /// The pendant's own state is read mid-transition (a phone recording handing back to the
+  /// pendant), before the new owner is published: it is always the device, and every other
+  /// path reads the staged owner.
   void _reportMuteToggled(CaptureMuteSource source, {required bool wasPaused}) {
     if (isPaused == wasPaused) return;
+    final phone = source != CaptureMuteSource.pendantState && _capture.stagedReadModel.liveOwnerName == 'phone';
     PlatformManager.instance.analytics.recordingMuteToggled(
       muted: isPaused,
-      recordingType: _capture.readModel.liveOwnerName == 'phone' ? 'phone' : 'device',
+      recordingType: phone ? 'phone' : 'device',
       source: source.wireName,
     );
   }

@@ -6,6 +6,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/audio_sources/audio_source.dart';
+import 'package:omi/services/audio_sources/microphone_input.dart';
 import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
@@ -13,28 +15,46 @@ import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
 import '../../support/recording_analytics.dart';
 
+class _Microphone implements MicrophoneInput {
+  @override
+  Future<void> start(void Function(WalFrame) consume, void Function() interrupted,
+      {required bool Function() admits}) async {}
+
+  @override
+  Future<void> stop() async {}
+}
+
 void main() {
   late Directory directory;
   late CaptureReplayWorld world;
   late RecordingAnalytics analytics;
+  bool? reportedMute;
   final pendant = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
 
-  setUp(() async {
+  // Boots the world and starts counting events. [pendantLive] starts the pendant recording first.
+  Future<void> boot({required bool pendantLive}) async {
     directory = await Directory.systemTemp.createTemp('capture_mute_source_');
+    reportedMute = null;
     world = await CaptureReplayWorld.boot(
       tempDir: directory,
       pendantCodec: BleAudioCodec.opus,
-      deviceMuteReader: (_) async => null,
+      initialPrefs: {'uid': 'owner'},
+      microphoneInput: _Microphone.new,
+      deviceMuteReader: (_) async => reportedMute,
       deviceMuteWriter: (_, __) async {},
     );
     world.deviceConnection = ScriptedDeviceConnection();
-    await world.controller.streamDeviceRecording(device: pendant);
-    await world.settle();
+    if (pendantLive) {
+      await world.controller.streamDeviceRecording(device: pendant);
+      await world.settle();
+    }
     AnalyticsManager.resetForTesting();
     analytics = RecordingAnalytics();
     AnalyticsManager.configure(analytics.adapter);
     await AnalyticsManager.init();
-  });
+  }
+
+  setUp(() => boot(pendantLive: true));
   tearDown(() async {
     await world.dispose();
     AnalyticsManager.resetForTesting();
@@ -126,6 +146,24 @@ void main() {
     expect(await toggles(), [toggled(true, 'pendant_state')]);
     expect(await world.controller.applyReconnectMute(deviceMuted: false), isFalse);
     expect(await toggles(), [toggled(true, 'pendant_state'), toggled(false, 'pendant_state')]);
+  });
+
+  test('a pendant mute found when a phone recording hands back is a device mute, not a phone one', () async {
+    // Start over with the phone recording first, then the pendant connecting under it.
+    await world.dispose();
+    directory.deleteSync(recursive: true);
+    await boot(pendantLive: false);
+    await world.controller.startPhoneMic();
+    await world.settle();
+    await world.controller.streamDeviceRecording(device: pendant);
+    await world.settle();
+    expect(world.controller.liveCaptureSource, 'phone');
+    // The pendant was muted on the device while the phone recorded. Its state is read while the
+    // phone still owns the published capture.
+    reportedMute = true;
+    await world.controller.stopPhoneMic();
+    expect(await toggles(), [toggled(true, 'pendant_state')]);
+    expect(world.controller.isPaused, isTrue);
   });
 
   test('every app caller of the mute API names its source', () {

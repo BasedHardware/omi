@@ -148,6 +148,24 @@ void main() {
       expect(result['muted_at_day_end'], isTrue);
     });
 
+    test('overlapping spans from a backward clock step count once and never exceed the link', () {
+      // Unmuted at 05:00, the clock stepped back to 04:30, muted again until 05:30.
+      final stepped = muteRollup([
+        window(start + 4 * _hour, start + 5 * _hour),
+        window(start + 4 * _hour + 30 * _minute, start + 5 * _hour + 30 * _minute),
+      ]);
+      expect(stepped['connected_muted_seconds'], 90 * 60);
+      // Out of order, nested and repeated spans over the whole link are still the link, 3 h.
+      final repeated = muteRollup([
+        window(start + 2 * _hour, start + 7 * _hour),
+        window(start, start + 8 * _hour),
+        window(start + 3 * _hour, start + 6 * _hour),
+        window(start + 5 * _hour),
+      ]);
+      expect(repeated['connected_muted_seconds'], 3 * 3600);
+      expect(repeated['muted_at_day_end'], isTrue);
+    });
+
     test('never muted is zero and false, not absent', () {
       final result = muteRollup(const []);
       expect(result['connected_muted_seconds'], 0);
