@@ -1466,7 +1466,7 @@ checks:
     reason: "#9843 Ticket 02: macOS-only manifest checks must have an executable CI route"
   - id: checkout-currency-format
     command: ["python3", "backend/scripts/generate_checkout_currency_format.py", "--check"]
-    triggers: ["backend/scripts/generate_checkout_currency_format.py", "backend/config/checkout_currency_format.json", "app/lib/utils/checkout_currency_format.dart", ".github/workflows/repo-checks.yml", ".github/checks-manifest.yaml"]
+    triggers: ["backend/scripts/generate_checkout_currency_format.py", "backend/config/checkout_currency_format.json", "app/lib/utils/checkout_currency_format.dart", ".github/actions/release-eligibility/action.yml", ".github/workflows/repo-checks.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "PR #26074 review: on Node 26 (ICU 78) the shared Checkout display table renders HUF, COP, IDR, PKR and RSD differently, so an unpinned regeneration would silently change the app's price strings and the server's table validation"
