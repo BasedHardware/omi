@@ -70,6 +70,8 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   int get needsAttentionWalsCount => 0;
   @override
+  List<Wal> get retryableAttentionWals => const [];
+  @override
   StorageAmounts get storageAmounts => StorageAmounts.of(const []);
   @override
   bool get syncCompleted => false;
@@ -238,6 +240,34 @@ void main() {
     });
   });
 
+  // The footnote says failed recordings keep retrying in the background. Nothing retries by itself
+  // while automatic upload is off, so On the Way does not say it then.
+  group('On the Way footnote', () {
+    final footnote = find.byKey(const Key('on_the_way_footnote'));
+
+    testWidgets('hidden while automatic upload is off, in both modes', (tester) async {
+      for (final prefs in <Map<String, Object>>[_customStt, _autoSyncOff]) {
+        await _pump(tester, await _onTheWay(), prefs, recordings: [_phone(1800), _phone(3 * 3600)..retryCount = 1]);
+        expect(footnote, findsNothing, reason: '$prefs');
+        expect(find.textContaining('keep retrying'), findsNothing, reason: '$prefs');
+        expect(find.text(_status), findsOneWidget, reason: '$prefs');
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('shown as today in default mode and while a Sync runs', (tester) async {
+      await _pump(tester, await _onTheWay(), const {});
+      expect(footnote, findsOneWidget);
+      expect(find.textContaining('keep retrying in the background'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      await _pump(tester, await _onTheWay(), _customStt, syncing: true);
+      expect(footnote, findsOneWidget, reason: 'a Sync is running: its failures are retried by that Sync');
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   group('Offline Sync, Auto-Sync switched off', () {
     testWidgets('rows and the line name the switch', (tester) async {
       await _pump(tester, const AutoSyncPage(), _autoSyncOff);
@@ -245,6 +275,104 @@ void main() {
       expect(find.text(_status), findsNWidgets(2));
       expect(find.text(_autoSyncLine), findsOneWidget);
       expect(find.text(_customLine), findsNothing);
+    });
+  });
+
+  // A manual Sync tried the recording and it failed short of the retry limit. With automatic upload
+  // on, the app retries it; with it off nothing does, so "retrying" and "Waiting to sync" are false.
+  group('a recording a Sync already tried', () {
+    const retrying = 'Couldn’t process — retrying';
+    Wal tried(int ago, {int tries = 1}) => _phone(ago)..retryCount = tries;
+
+    testWidgets('custom provider: both pages say automatic upload is off, with the line', (tester) async {
+      for (final page in <Widget>[const AutoSyncPage(), const SyncPage()]) {
+        await _pump(tester, page, _customStt, recordings: [tried(1800), tried(3 * 3600, tries: 2)]);
+        expect(find.text(_status), findsNWidgets(2), reason: '$page');
+        expect(find.text(retrying), findsNothing, reason: '$page');
+        expect(find.text('Waiting to sync'), findsNothing, reason: '$page');
+        expect(find.text(_customLine), findsOneWidget, reason: '$page');
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('Auto-Sync off: both pages say automatic upload is off and name the switch', (tester) async {
+      for (final page in <Widget>[const AutoSyncPage(), const SyncPage()]) {
+        await _pump(tester, page, _autoSyncOff, recordings: [tried(1800)]);
+        expect(find.text(_status), findsOneWidget, reason: '$page');
+        expect(find.text(retrying), findsNothing, reason: '$page');
+        expect(find.text(_autoSyncLine), findsOneWidget, reason: '$page');
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('On the Way says the same in both modes and promises no upload', (tester) async {
+      for (final prefs in <Map<String, Object>>[_customStt, _autoSyncOff]) {
+        await _pump(tester, await _onTheWay(), prefs, recordings: [tried(1800)]);
+        expect(find.text(_status), findsOneWidget, reason: '$prefs');
+        expect(find.text('Waiting to sync'), findsNothing, reason: '$prefs');
+        expect(find.textContaining('Uploads by itself'), findsNothing, reason: '$prefs');
+        expect(find.text('Next'), findsNothing, reason: '$prefs');
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('the row keeps its own retry action', (tester) async {
+      await _pump(tester, const SyncPage(), _customStt, recordings: [tried(1800)]);
+      expect(find.text('Try Again'), findsOneWidget);
+    });
+
+    testWidgets('while a Sync runs it reads as it does today', (tester) async {
+      for (final page in <Widget>[const AutoSyncPage(), const SyncPage()]) {
+        await _pump(tester, page, _customStt, recordings: [tried(1800)], syncing: true);
+        expect(find.text(_status), findsNothing, reason: '$page');
+        expect(find.textContaining('Automatic upload is off'), findsNothing, reason: '$page');
+        expect(find.text(retrying), findsOneWidget, reason: '$page');
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('failed for good, refused, kept on the phone, held and backup copies keep their wording',
+        (tester) async {
+      final refused = _phone(2 * 3600)
+        ..status = WalStatus.uploadRejected
+        ..retryCount = 1;
+      final keep = <Wal>[
+        tried(1800, tries: 3),
+        refused,
+        tried(3 * 3600)..onDeviceOnly = true,
+        tried(4 * 3600)..holdForUser = true,
+        tried(5 * 3600)..conversationId = 'conv-1',
+      ];
+      for (final page in <Widget>[const AutoSyncPage(), const SyncPage()]) {
+        final labels = <List<String>>[];
+        for (final prefs in <Map<String, Object>>[const {}, _customStt]) {
+          await _pump(tester, page, prefs, recordings: keep);
+          expect(find.text(_status), findsNothing, reason: '$page $prefs');
+          expect(find.textContaining('Automatic upload is off'), findsNothing, reason: '$page $prefs');
+          labels.add([
+            for (final text in tester.widgetList<Text>(find.byType(Text)))
+              if (text.data != null) text.data!
+          ]);
+          await tester.pumpWidget(const SizedBox.shrink());
+        }
+        expect(labels[1], labels[0], reason: 'custom mode words these rows as default mode does: $page');
+        expect(labels[0], contains('Failed — tap Retry'), reason: '$page');
+      }
+    });
+
+    testWidgets('Omi transcription with Auto-Sync on: unchanged, it retries by itself', (tester) async {
+      for (final page in <Widget>[const AutoSyncPage(), const SyncPage()]) {
+        await _pump(tester, page, const {}, recordings: [tried(1800)]);
+        expect(find.text(retrying), findsOneWidget, reason: '$page');
+        expect(find.textContaining('Automatic upload'), findsNothing, reason: '$page');
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+      await _pump(tester, await _onTheWay(), const {}, recordings: [tried(1800)]);
+      expect(find.textContaining('Uploads by itself'), findsOneWidget);
+      expect(find.text('Next'), findsOneWidget);
+      expect(find.textContaining('Automatic upload'), findsNothing);
     });
   });
 

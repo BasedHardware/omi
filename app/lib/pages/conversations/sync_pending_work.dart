@@ -43,7 +43,7 @@ String walAttentionLabel(WalSyncDisplayState state, AppLocalizations l, {String?
       _ => l.syncStatusFailed,
     };
 
-/// The status of a recording no upload was tried for. "Waiting to sync" promises the app sends it
+/// The status of a recording no upload is running for. "Waiting to sync" promises the app sends it
 /// by itself; with automatic upload [off], a recording on the phone waits for the user's Sync.
 String walWaitingLabel(Iterable<Wal> wals, AppLocalizations l, AutoUploadOff? off) =>
     off != null && wals.any(walWaitsForManualSync) ? l.syncStatusAutoUploadOff : l.syncStatusWaiting;
