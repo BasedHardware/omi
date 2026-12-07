@@ -132,7 +132,9 @@ PORT=8080
 # This app's Omi app ID and the 32+ byte key registered for it in the backend's
 # OMI_PLUGIN_TRANSPORT_JSON. See omi_plugin_auth.py.
 OMI_PLUGIN_APP_ID=
-OMI_PLUGIN_SIGNING_KEY=
+OMI_PLUGIN_VERIFY_KEYS=
+OMI_PLUGIN_COOKIE_SECRET=
+OMI_PLUGIN_REPLAY_REDIS_URL=
 
 # Redis (optional - for production use)
 # If not set, the app will use file-based storage
@@ -264,3 +266,6 @@ For issues or feature requests, please open an issue on GitHub or contact the Om
 Made with ❤️ for Omi
 
 
+
+Deployment requires a stable `OMI_PLUGIN_COOKIE_SECRET` and one replay store.
+See [Plugin Transport v2](../../backend/docs/plugin-transport.md) for configuration.

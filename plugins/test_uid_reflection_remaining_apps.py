@@ -128,6 +128,7 @@ def _stub_modules_for(app_main: Path):
     # Account binding is covered by test_omi_plugin_auth.py; here every check passes
     # so the handlers render and the reflected values can be inspected.
     plugin_auth = types.ModuleType('omi_plugin_auth')
+    plugin_auth.auth_ready = lambda: None
     plugin_auth.page_account = lambda request, uid, omi_token=None: uid
     plugin_auth.require_session = lambda request, uid: uid
     plugin_auth.require_status = lambda request, uid: uid

@@ -1,6 +1,10 @@
 """Reviewed payload sites, including values/keys and duplicate sites. Never refresh in a test."""
 
 FIELD_SITES = {
+    # Plugin Transport v2 scope TTL map; unrelated to conversation or job status.
+    'utils/plugin_transport_wire.py': [
+        ('<module>', 'status', '600', ('audio', 'delivery', 'setup', 'status')),
+    ],
     # Redis End receipt outcomes are independent of conversation and job status.
     'utils/conversations/end_checkpoint_receipt.py': [
         ('receipt', 'status', 'status', ('conversation_id', 'segments', 'status', 'through_s')),
