@@ -172,6 +172,18 @@ def test_emulator_endpoint_refuses_cloud_and_invalid_ports(monkeypatch, endpoint
         emulator_endpoint()
 
 
+def emulator_proof_paths(root):
+    """The proof scope list lives with the scope resolver, not in the trigger."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "backend_unit_scope", root / ".github/actions/ci-tier/backend_unit_scope.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return list(module.PATH_PRESETS["emulator-proofs"])
+
+
 def test_existing_emulator_ci_selects_and_runs_replay():
     import yaml
 
@@ -179,12 +191,7 @@ def test_existing_emulator_ci_selects_and_runs_replay():
     workflow = yaml.load((root / '.github/workflows/backend-emulator-proofs.yml').read_text(), Loader=yaml.BaseLoader)
     assert 'push' not in workflow['on']
     assert 'paths' not in workflow['on']['pull_request']  # the scope job decides; a filter would drop the check
-    scope_paths = Path('.github/actions/ci-tier/backend_emulator_proof_paths.txt')
-    paths = [
-        line.strip()
-        for line in (root / scope_paths).read_text().splitlines()
-        if line.strip() and not line.strip().startswith('#')
-    ]
+    paths = emulator_proof_paths(root)
     assert 'backend/testing/replay_harness/**' in paths
     assert 'backend/tests/integration/test_replay_harness_firestore.py' in paths
     assert 'backend/utils/batch_pipeline/**' in paths

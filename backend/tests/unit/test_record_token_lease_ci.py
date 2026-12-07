@@ -17,12 +17,15 @@ def test_transaction_and_lifecycle_proofs_are_in_the_emulator_ci_lane():
         'backend/tests/integration/test_record_custody_append_emulator.py',
         'backend/tests/unit/test_record_seal_nojob_emulator.py',
     ]
-    scope_paths = ROOT / '.github/actions/ci-tier/backend_emulator_proof_paths.txt'
-    paths = [
-        line.strip()
-        for line in scope_paths.read_text().splitlines()
-        if line.strip() and not line.strip().startswith('#')
-    ]
+    # The proof scope list lives with the scope resolver, not in the trigger.
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        'backend_unit_scope', ROOT / '.github/actions/ci-tier/backend_unit_scope.py'
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    paths = list(module.PATH_PRESETS['emulator-proofs'])
     assert 'paths' not in events['pull_request']  # the scope job decides; a filter would drop the required check
     for path in files:
         assert path.removeprefix('backend/') in runner

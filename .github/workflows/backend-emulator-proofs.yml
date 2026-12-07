@@ -24,10 +24,10 @@ on:
         required: false
         default: ''
   # Every pull request starts this workflow so the required "Backend emulator
-  # proofs" check always reports. The proof scope lives in
-  # .github/actions/ci-tier/backend_emulator_proof_paths.txt and is resolved by
-  # the scope step: an eligible change runs the proofs, and a path-ineligible
-  # change reports the same check with every proof step skipped. A `paths` filter
+  # proofs" check always reports. The proof scope is the `emulator-proofs` preset
+  # in .github/actions/ci-tier/backend_unit_scope.py, resolved by the scope step:
+  # an eligible change runs the proofs, and a path-ineligible change reports the
+  # same check with every proof step skipped. A `paths` filter
   # here cannot do that -- a filtered-out pull request leaves the required check
   # absent, which blocks admission (#27478, SCA-6392).
   pull_request:
@@ -127,7 +127,7 @@ jobs:
         run: |
           python3 .github/actions/ci-tier/backend_unit_scope.py \
             --workflow .github/workflows/backend-emulator-proofs.yml \
-            --paths-file .github/actions/ci-tier/backend_emulator_proof_paths.txt \
+            --paths-preset emulator-proofs \
             --merge-group-filter pull_request
 
       # Keep this job successful for out-of-scope groups so its check reports

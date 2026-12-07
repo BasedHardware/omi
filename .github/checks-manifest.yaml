@@ -1051,7 +1051,7 @@ checks:
     reason: "weekly audit must skip unused jobs, detect over-budget p50, and update one tracking issue"
   - id: backend-unit-scope-contract
     command: ["python3", ".github/actions/ci-tier/test_backend_unit_scope.py"]
-    triggers: [".github/actions/ci-tier/backend_unit_scope.py", ".github/actions/ci-tier/test_backend_unit_scope.py", ".github/actions/ci-tier/backend_emulator_proof_paths.txt", ".github/workflows/backend-unit-tests.yml", ".github/workflows/backend-emulator-proofs.yml", ".github/checks-manifest.yaml"]
+    triggers: [".github/actions/ci-tier/backend_unit_scope.py", ".github/actions/ci-tier/test_backend_unit_scope.py", ".github/workflows/backend-unit-tests.yml", ".github/workflows/backend-emulator-proofs.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the Backend unit suite check reports on every pull request and merge group so it can be required; PR scope uses the workflow's push paths, queue scope uses exact NUL-delimited paths, and unresolved diffs or queue labels fail closed"
   - id: backend-hermetic-scope-fixtures
@@ -2116,7 +2116,7 @@ exempt:
   - path: ".github/scripts/check_ui_evidence_bloat.py"
     reason: "PR Hygiene enforces this guard only in CI so local draft pushes remain available; ui-evidence-tests covers the Git diff and limits"
   - path: "backend/scripts/check_cloud_run_env_drift.py"
-    reason: "named only in the emulator proofs' path list, .github/actions/ci-tier/backend_emulator_proof_paths.txt (a proof imports it, #26303); no workflow invokes it as a check"
+    reason: "named only in the emulator proofs' path preset inside .github/actions/ci-tier/backend_unit_scope.py (a proof imports it, #26303); no workflow invokes it as a check"
   - path: ".github/scripts/check-desktop-beta-freshness.py"
     reason: "hourly doctor job hits the public beta appcast; behavioral coverage is desktop-beta-freshness-tests"
   - path: ".github/scripts/check-desktop-prod-promotion-policy.py"

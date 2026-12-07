@@ -18,7 +18,7 @@ scope = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(scope)
 TEXT = WORKFLOW.read_text(encoding="utf-8")
 EMULATOR = WORKFLOW.with_name("backend-emulator-proofs.yml").read_text(encoding="utf-8")
-EMULATOR_PATHS = scope.paths_file(str(HERE / "backend_emulator_proof_paths.txt"))
+EMULATOR_PATHS = scope.EMULATOR_PROOF_PATHS
 
 
 def gh(files, code=0):
@@ -75,7 +75,7 @@ class Scope(unittest.TestCase):
     def test_emulator_group_uses_existing_paths(self):
         self.assertIsNotNone(EMULATOR_PATHS)
         self.assertIn("backend/testing/replay_harness/**", EMULATOR_PATHS)
-        self.assertIn(".github/actions/ci-tier/backend_emulator_proof_paths.txt", EMULATOR_PATHS)
+        self.assertEqual(scope.PATH_PRESETS["emulator-proofs"], EMULATOR_PATHS)
         for paths, expected in (
             (["firebase.json"], True),
             (["backend/database/users.py", "archive/users.py"], True),
@@ -103,12 +103,11 @@ class Scope(unittest.TestCase):
                                           path_patterns=EMULATOR_PATHS, pull_request_files=paths)
                 self.assertEqual(applies, expected)
 
-    def test_an_unreadable_paths_file_fails_closed(self):
-        self.assertIsNone(scope.paths_file("/nonexistent/paths.txt"))
-        applies, _ = scope.decide("pull_request", EMULATOR, "BasedHardware/omi", "7",
-                                  path_patterns=scope.paths_file("/nonexistent/paths.txt"),
-                                  pull_request_files=["README.md"])
+    def test_an_empty_policy_fails_closed(self):
+        applies, reason = scope.decide("pull_request", EMULATOR, "BasedHardware/omi", "7",
+                                       path_patterns=(), pull_request_files=["README.md"])
         self.assertTrue(applies)
+        self.assertIn("no paths found", reason)
 
     def test_merge_group_file_reader_preserves_unicode_and_newline_paths(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -241,7 +240,7 @@ class EmulatorWorkflow(unittest.TestCase):
         self.assertIn("\n      - id: scope\n", EMULATOR)
         self.assertIn("if: steps.scope.outputs.applies != 'false'", EMULATOR)
         self.assertIn("steps.pr-diff.outputs.changed_files_file", EMULATOR)
-        self.assertIn("--paths-file .github/actions/ci-tier/backend_emulator_proof_paths.txt", EMULATOR)
+        self.assertIn("--paths-preset emulator-proofs", EMULATOR)
         self.assertNotIn("steps.merge-group-scope", EMULATOR)      # one decision for both events
 
     def test_token_permissions_stay_read_only(self):
@@ -266,7 +265,7 @@ class EmulatorWorkflow(unittest.TestCase):
                     [os.sys.executable, str(HERE / "backend_unit_scope.py"),
                      "--event", "pull_request",
                      "--workflow", str(WORKFLOW.with_name("backend-emulator-proofs.yml")),
-                     "--paths-file", str(HERE / "backend_emulator_proof_paths.txt"),
+                     "--paths-preset", "emulator-proofs",
                      "--merge-group-filter", "pull_request",
                      "--changed-files-file", str(changed)],
                     env=dict(os.environ, GITHUB_OUTPUT=str(output)),
