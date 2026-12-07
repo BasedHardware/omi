@@ -304,7 +304,6 @@ async def trigger_external_integrations(
 
         try:
             payload = dict(serialize_datetimes(conversation_dict))
-            payload.pop('_omi_backup_audio_token', None)
             headers = dict(pin_kwargs['headers'])
             if idempotency_key:
                 headers['X-Omi-Idempotency-Key'] = idempotency_key

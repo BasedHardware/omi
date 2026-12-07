@@ -740,7 +740,18 @@ class ZapierTransportTests(unittest.TestCase):
             cookie = self.http.cookies.get(security.CSRF_COOKIE)
             self.assertEqual(self.http.post('/zapier/connect', data=second).status_code, 200)
             self.http.cookies.set(security.CSRF_COOKIE, cookie)
-            self.assertEqual(self.http.post('/zapier/disconnect', data=second).status_code, 503)
+            self.assertEqual(self.http.post('/zapier/disconnect', data=second).status_code, 401)
+
+    def test_disconnect_revokes_locally_even_when_backend_issuer_is_unavailable(self):
+        token = self.connect()
+        data = self.setup_form()
+        with patch.object(conversation_created, 'get_omi') as get_omi:
+            get_omi.return_value.issue_zapier_connection.side_effect = ValueError('backend unavailable')
+            response = self.http.post('/zapier/disconnect', data=data)
+            get_omi.return_value.issue_zapier_connection.assert_not_called()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(plugin_db.get_zapier_user_status(self.uid), 'disabled')
+        self.assertEqual(self.http.get('/zapier/me', headers={'Authorization': f'Bearer {token}'}).status_code, 401)
 
     def test_malformed_credentials_never_enter_transition_fallback(self):
         with patch.object(conversation_created, 'get_zapier_user_status') as lookup:

@@ -676,6 +676,12 @@ def test_settings_pages_need_a_grant_or_the_session(bound_app):
         granted = client.get(path, params={"uid": UID, "omi_token": _launch_token(path)})
         assert granted.status_code not in (401, 403, 503), (name, path, granted.status_code)
         assert app_auth.SESSION_COOKIE in granted.cookies, (name, path)
+        # Opening a fresh grant with an existing same-account session must still consume that grant.
+        fresh_grant = _launch_token(path)
+        reused = client.get(path, params={"uid": UID, "omi_token": fresh_grant})
+        assert reused.status_code not in (401, 403, 503), (name, path, reused.status_code)
+        other_browser = TestClient(module.app, follow_redirects=False)
+        assert other_browser.get(path, params={"uid": UID, "omi_token": fresh_grant}).status_code == 401, (name, path)
 
 
 def test_oauth_callback_takes_the_account_from_the_starting_browser(bound_app):

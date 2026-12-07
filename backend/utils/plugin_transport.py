@@ -96,7 +96,6 @@ class PluginTransport:
             or actual.password is not None
             or '#' in url
             or not actual_path.startswith(expected_path.rstrip('/') + '/')
-            or not actual.path.startswith(expected.path.rstrip('/') + '/')
             or not _safe_path(actual_path)
         ):
             raise ValueError('Configured plugin endpoint does not match its trusted transport origin')

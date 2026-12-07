@@ -21,14 +21,16 @@ try:
     from .models import ZapierSubcribeModel, ZapierCreateConversation, ZapierActionCreateConversation
     from .security import (
         CONNECTION_PREFIX, CSRF_COOKIE, connection_digest, connection_slot, connection_uid,
-        delivery_uid, launch_uid, setup_form_binding, setup_form_uid, transport_health, zapier_api_uid,
+        consume_setup_nonce, delivery_uid, launch_uid, setup_form_binding, setup_form_claims,
+        transport_health, zapier_api_uid,
     )
 except (ImportError, ValueError):
     from zapier.client import get_zapier, get_omi
     from zapier.models import ZapierSubcribeModel, ZapierCreateConversation, ZapierActionCreateConversation
     from zapier.security import (
         CONNECTION_PREFIX, CSRF_COOKIE, connection_digest, connection_slot, connection_uid,
-        delivery_uid, launch_uid, setup_form_binding, setup_form_uid, transport_health, zapier_api_uid,
+        consume_setup_nonce, delivery_uid, launch_uid, setup_form_binding, setup_form_claims,
+        transport_health, zapier_api_uid,
     )
 
 router = APIRouter()
@@ -95,17 +97,25 @@ def setup_zapier_workflow(request: Request, uid: str = '', omi_token: str = ''):
 
 def _change_connection(request: Request, uid: str, omi_token: str, csrf: str, *, enable: bool):
     try:
-        uid = setup_form_uid(request, uid, omi_token, csrf)
+        claims = setup_form_claims(request, uid, omi_token, csrf)
+        uid = claims['sub']
     except HTTPException as exc:
         return _setup_link_error(request, exc)
     current = connection_slot(uid)
+    token = ''
+    if enable:
+        try:
+            token = get_omi().issue_zapier_connection(omi_token)
+            if connection_uid(token) != uid:
+                raise ValueError('Exchange returned the wrong account')
+        except (ValueError, RequestException, HTTPException):
+            raise HTTPException(status_code=503, detail='Zapier credential issuance is unavailable') from None
     try:
-        # Both mutations consume the same backend exchange nonce. Disconnect discards the bearer.
-        token = get_omi().issue_zapier_connection(omi_token)
-        if connection_uid(token) != uid:
-            raise ValueError('Exchange returned the wrong account')
-    except (ValueError, RequestException, HTTPException):
-        raise HTTPException(status_code=503, detail='Zapier credential issuance is unavailable') from None
+        consume_setup_nonce(claims)
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            return _setup_link_error(request, exc)
+        raise
     status = 'enabled' if enable else 'disabled'
     slot = connection_digest(token) if enable else CONNECTION_PREFIX + 'revoked:' + secrets.token_urlsafe(16)
     try:

@@ -252,13 +252,16 @@ def page_account(request: Request, uid: str | None, omi_token: str | None = None
     if not uid:
         return None
     current = session_uid(request)
-    if current is not None and _same(current, uid):
-        return uid
+    same_session = current is not None and _same(current, uid)
     token = query.get('omi_token')
-    if token and token == omi_token:
-        claims = _launch_claims(request, token, uid, 'setup')
-        if claims is not None and _consume_nonce(claims):
-            return uid
+    if token:
+        if token == omi_token:
+            claims = _launch_claims(request, token, uid, 'setup')
+            if claims is not None and (_consume_nonce(claims) or same_session):
+                return uid
+        return uid if same_session else None
+    if same_session:
+        return uid
     return None
 
 

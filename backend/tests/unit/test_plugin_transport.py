@@ -223,3 +223,10 @@ def test_audio_capability_removal_revokes_outstanding_grants(audio_boundary, inc
         boundary.backup_audio_manifest(APP, 'conversation-a', 'Bearer ' + token, include_audio=include_audio)
     assert rejected.value.status_code == 401
     assert calls == []
+
+
+def test_validate_url_accepts_registered_origin_root():
+    root_transport = PluginTransport(app_id=APP, base_url='https://plugin.example')
+    root_transport.validate_url('https://plugin.example')
+    root_transport.validate_url('https://plugin.example?uid=user-a')
+    root_transport.validate_url('https://plugin.example/')

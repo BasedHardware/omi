@@ -98,14 +98,30 @@ def setup_form_binding(token: str, csrf: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest() + '.' + csrf
 
 
-def setup_form_uid(request: Request, uid: str, token: str, csrf: str) -> str:
+def setup_form_claims(request: Request, uid: str, token: str, csrf: str) -> dict:
     claims = _verify(token, 'setup', _transport())
     cookie = request.cookies.get(CSRF_COOKIE, '')
     if claims['sub'] != uid or not csrf or not hmac.compare_digest(
         cookie.encode(), setup_form_binding(token, csrf).encode()
     ):
         raise _unauthorized()
-    return uid
+    return claims
+
+
+def setup_form_uid(request: Request, uid: str, token: str, csrf: str) -> str:
+    return setup_form_claims(request, uid, token, csrf)['sub']
+
+
+def consume_setup_nonce(claims: dict) -> None:
+    ttl = nonce_ttl(claims)
+    if ttl <= 0:
+        raise _unauthorized()
+    try:
+        consumed = r.set(nonce_key(claims), '1', nx=True, ex=ttl)
+    except RedisError:
+        raise _unavailable() from None
+    if not consumed:
+        raise _unauthorized()
 
 
 def connection_uid(token: str) -> str:

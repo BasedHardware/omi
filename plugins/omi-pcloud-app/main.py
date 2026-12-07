@@ -150,15 +150,22 @@ def setup(request: Request, uid: str | None = None, omi_token: str | None = None
     except ValueError:
         raise HTTPException(status_code=401, detail='Invalid pCloud setup query') from None
     if omi_token:
+        current = None
         if request.cookies.get(COOKIE):
             try:
                 current = session(request)
             except HTTPException:
                 current = None
-            if current and current['uid'] == uid:
-                return RedirectResponse('/setup/pcloud', status_code=303)
+        same_session = bool(current and current['uid'] == uid)
         claims = verify_launch(request, omi_token, uid, 'setup')
-        consume_delivery_nonce(claims)
+        try:
+            consume_delivery_nonce(claims)
+        except HTTPException as exc:
+            if exc.status_code == 401 and same_session:
+                return RedirectResponse('/setup/pcloud', status_code=303)
+            raise
+        if same_session:
+            return RedirectResponse('/setup/pcloud', status_code=303)
         sid = secrets.token_urlsafe(32)
         get_store().put(
             'session',
