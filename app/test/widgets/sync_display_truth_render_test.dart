@@ -297,4 +297,83 @@ void main() {
         recordings: [phone(7200, 9 * 3600, conversationId: 'conv-1'), phone(600, 20 * 60)]);
     expect(find.text('20m ready to sync'), findsOneWidget, reason: 'copies never inflate the ready amount');
   });
+
+  // The server answers `processing` + `batch_unit_held` for these forever; the phone keeps its copy.
+  group('a server-held upload is not shown as waiting', () {
+    Wal upload(int ago, int seconds, {bool held = false, int? uploadedAgo}) => Wal(
+          timerStart: now.subtract(Duration(seconds: ago)).millisecondsSinceEpoch ~/ 1000,
+          codec: BleAudioCodec.opus,
+          seconds: seconds,
+          status: WalStatus.uploaded,
+          storage: WalStorage.disk,
+          device: 'synthetic',
+          uploadedAt: now.subtract(Duration(seconds: uploadedAgo ?? 0)).millisecondsSinceEpoch ~/ 1000,
+          serverHeld: held,
+        )..jobId = 'job-$ago';
+
+    testWidgets('On the Way lists neither a day row nor a stalled row for it', (tester) async {
+      await _pump(tester, OnTheWayPage(clock: () => now, multiFileSync: true), WalStatus.uploaded,
+          recordings: [upload(3600, 120, held: true), upload(40 * 86400, 600, held: true, uploadedAgo: 39 * 86400)]);
+      expect(find.text('All recordings are synced'), findsOneWidget);
+      expect(find.byKey(const Key('on_the_way_days')), findsNothing);
+      expect(find.byKey(const Key('on_the_way_stalled_details')), findsNothing);
+      expect(find.text('Transcribing'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      // An upload still being worked on keeps its row, with its own audio only.
+      await _pump(tester, OnTheWayPage(clock: () => now, multiFileSync: true), WalStatus.uploaded,
+          recordings: [upload(3600, 120, held: true), upload(1800, 300)]);
+      expect(find.byKey(const Key('on_the_way_days')), findsOneWidget);
+      expect(find.text('Transcribing'), findsOneWidget);
+      expect(find.textContaining('5m'), findsOneWidget);
+      expect(find.textContaining('7m'), findsNothing);
+      expect(find.byKey(const Key('on_the_way_stalled_details')), findsNothing);
+    });
+
+    testWidgets('Sync details leaves it out of Transcribing and of the awaiting-results count', (tester) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      final sync = _Sync([upload(3600, 120, held: true), upload(7200, 240, held: true), upload(1800, 300)]);
+      final device = _Device();
+      addTearDown(sync.dispose);
+      addTearDown(device.dispose);
+      await _pump(
+          tester,
+          Scaffold(
+              appBar: AppBar(title: const Text('Sync details')),
+              body: SyncDetailsSheet(sync: sync, device: device, onHowSyncingWorks: () {})),
+          WalStatus.uploaded);
+      expect(find.text('Transcribing'), findsOneWidget);
+      expect(find.text('5m'), findsOneWidget);
+      expect(find.text('11m'), findsNothing);
+      await tester.tap(find.text('Copy details for support'));
+      await tester.pump();
+      expect(copied, contains('Transcribing: 5m'));
+      expect(copied, contains('Uploaded files awaiting results: 1'));
+      expect(copied, contains('Audio files: 3'), reason: 'the file total is unchanged');
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('the Offline Sync card is calm when only held uploads remain', (tester) async {
+      await _pump(tester, const AutoSyncPage(), WalStatus.uploaded,
+          recordings: [upload(3600, 120, held: true), upload(40 * 86400, 600, held: true, uploadedAgo: 39 * 86400)]);
+      expect(find.text('All recordings synced'), findsOneWidget);
+      expect(find.textContaining('Transcribing ·'), findsNothing);
+      expect(find.text('Processing on Omi…'), findsNothing);
+      expect(find.text('Uploads waiting on the server'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      await _pump(tester, const AutoSyncPage(), WalStatus.uploaded,
+          recordings: [upload(3600, 120, held: true), upload(1800, 300)]);
+      expect(find.text('Transcribing · 5m'), findsOneWidget);
+    });
+  });
 }

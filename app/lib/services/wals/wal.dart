@@ -269,6 +269,7 @@ class Wal implements CustodyIndexRow {
     if (_status == value) return;
     _changing();
     _status = value;
+    if (value != WalStatus.uploaded) _serverHeld = false;
     _changed();
   }
 
@@ -808,6 +809,20 @@ class Wal implements CustodyIndexRow {
     _changed();
   }
 
+  /// The server answered `processing` with reason `batch_unit_held` for this uploaded recording:
+  /// every unit it has not finished is held there for good (it heard audio, no recognizer produced
+  /// words). The phone keeps its copy and keeps asking, slowly; a later answer settles it or clears
+  /// the mark. Display only: a held recording is not shown as waiting. Custody, deletion and
+  /// retries never read it. It belongs to an uploaded handle and is cleared with it.
+  bool _serverHeld;
+  bool get serverHeld => _serverHeld;
+  set serverHeld(bool value) {
+    if (_serverHeld == value) return;
+    _changing();
+    _serverHeld = value;
+    _changed();
+  }
+
   /// Unix timestamp (seconds) when the server confirmed this recording synced
   /// (job resolved to [WalStatus.synced], or the live-stream ack completed it).
   /// 0 = unknown: records synced before this field existed, and WALs whose
@@ -1095,6 +1110,7 @@ class Wal implements CustodyIndexRow {
     int jobPendingConfirmedAt = 0,
     int allowanceHeldUntil = 0,
     bool keptForAllowance = false,
+    bool serverHeld = false,
     int syncedAt = 0,
     bool keptForTranscriptRecovery = false,
     String? clockRun,
@@ -1156,6 +1172,7 @@ class Wal implements CustodyIndexRow {
         _jobPendingConfirmedAt = jobPendingConfirmedAt,
         _allowanceHeldUntil = allowanceHeldUntil,
         _keptForAllowance = keptForAllowance,
+        _serverHeld = serverHeld && status == WalStatus.uploaded,
         _syncedAt = syncedAt,
         _keptForTranscriptRecovery = keptForTranscriptRecovery,
         _clockRun = clockRun,
@@ -1238,6 +1255,7 @@ class Wal implements CustodyIndexRow {
       jobPendingConfirmedAt: json['job_pending_confirmed_at'] ?? 0,
       allowanceHeldUntil: json['allowance_held_until'] is int ? json['allowance_held_until'] as int : 0,
       keptForAllowance: json['kept_for_allowance'] == true,
+      serverHeld: json['server_held'] == true,
       syncedAt: json['synced_at'] ?? 0,
       keptForTranscriptRecovery: json['kept_for_transcript_recovery'] == true,
       clockRun: json['clock_run'] as String?,
@@ -1314,6 +1332,7 @@ class Wal implements CustodyIndexRow {
       'job_pending_confirmed_at': jobPendingConfirmedAt,
       if (allowanceHeldUntil > 0) 'allowance_held_until': allowanceHeldUntil,
       if (keptForAllowance) 'kept_for_allowance': true,
+      if (serverHeld) 'server_held': true,
       'synced_at': syncedAt,
       if (keptForTranscriptRecovery) 'kept_for_transcript_recovery': true,
       if (clockRun != null) 'clock_run': clockRun,
@@ -1393,6 +1412,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, syncedAt);
     h = _mixFingerprint(h, allowanceHeldUntil);
     h = _mixFingerprint(h, keptForAllowance ? 1 : 0);
+    h = _mixFingerprint(h, serverHeld ? 1 : 0);
     h = _mixFingerprint(h, keptForTranscriptRecovery ? 1 : 0);
     h = _mixFingerprint(h, clockRun?.hashCode ?? 0);
     h = _mixFingerprint(h, uploadRejectionReason?.hashCode ?? 0);

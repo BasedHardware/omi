@@ -37,8 +37,10 @@ List<Wal> pendingWorkRows(Iterable<Wal> wals, {int? nowSeconds}) {
   return _pendingWorkRows(rows, hidden.contains, nowSeconds);
 }
 
-List<Wal> _pendingWorkRows(Iterable<Wal> rows, bool Function(String) hidden, int? nowSeconds) =>
-    _visibleSyncRows(rows.where((w) => w.countsAsPendingWork(nowSeconds: nowSeconds)).toList(), hidden);
+/// A server-held upload ([Wal.serverHeld]) is not waiting on anything the reader can watch: it
+/// leaves every pending amount and is not listed as stalled either. It stays `uploaded`.
+List<Wal> _pendingWorkRows(Iterable<Wal> rows, bool Function(String) hidden, int? nowSeconds) => _visibleSyncRows(
+    rows.where((w) => !w.serverHeld && w.countsAsPendingWork(nowSeconds: nowSeconds)).toList(), hidden);
 
 List<Wal> _visibleSyncRows(List<Wal> pending, bool Function(String) hidden) {
   final visible = pending.where((w) => !(_onDevice(w) && hidden(w.id))).toList();
@@ -345,7 +347,7 @@ class WalDerivedViews {
         (_pendingWorkComputedAt != null && now < _pendingWorkComputedAt!)) {
       _pendingWorkComputedAt = now;
       _stalledUploads = null;
-      final candidates = [...uploaded, ...syncing];
+      final candidates = [...uploaded.where((w) => !w.serverHeld), ...syncing];
       _pendingWork = List.unmodifiable(_pendingWorkRows(candidates, _hidden.containsKey, now));
       final deadlines = candidates.map((w) => w.pendingWorkExpiresAt).whereType<int>().where((t) => t > now);
       _pendingWorkDeadline = deadlines.isEmpty ? null : deadlines.reduce(min);
@@ -372,7 +374,8 @@ class WalDerivedViews {
   List<Wal> stalledUploadsAt({int? nowSeconds}) {
     pendingWorkAt(nowSeconds: nowSeconds);
     return _stalledUploads ??= List.unmodifiable(_visibleSyncRows(
-        uploaded.where((w) => !w.countsAsPendingWork(nowSeconds: nowSeconds)).toList(), _hidden.containsKey));
+        uploaded.where((w) => !w.serverHeld && !w.countsAsPendingWork(nowSeconds: nowSeconds)).toList(),
+        _hidden.containsKey));
   }
 
   Map<DateTime, int>? _pendingSecondsByDay;

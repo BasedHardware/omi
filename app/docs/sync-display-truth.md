@@ -26,6 +26,18 @@ When ready recordings coexist with expired uploads, both Offline Sync banners
 keep the ready amount and Sync action; the expired recording retains its
 unavailable row and details route.
 
+A server-held upload is not waiting. When the job status answer is `processing`
+with `reason_code: batch_unit_held`, every unit the server has not finished is
+held there for good (it heard audio and no recognizer produced words), and the
+answer never changes by itself. Reconciliation sets `Wal.serverHeld` (persisted
+as `server_held`) and any other pending answer clears it; a terminal answer still
+settles the recording through the normal paths. A held recording stays `uploaded`
+with its job handle and its file, and it is asked about again no sooner than the
+server's hint and `SyncJobPoller.heldPollInterval` (six hours). It leaves the
+pending inventory above, the stalled-upload list and the sheet's "Uploaded files
+awaiting results" count; "Audio files" still counts it. The mark is display only:
+custody, deletion, retries and the backlog telemetry never read it.
+
 Drops are non-manual disconnect rows in the observed seven-day window, including
 rows whose reconnect time is still unknown. Only completed non-manual disconnects
 contribute reconnect latency. Audio-recovery stamps and failed connect attempts
