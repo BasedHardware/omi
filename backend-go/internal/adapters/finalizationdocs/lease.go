@@ -37,7 +37,16 @@ func (s Store) BeginSync(ctx context.Context, g queue.Guarded, claim finalizatio
 	if !s.SyncOnly {
 		return false, nil, finalization.ErrInvalid
 	}
-	return s.beginJob(ctx, g, claim)
+	reconcile, source, err := s.beginJob(ctx, g, claim)
+	if errors.Is(err, errFoldedSourceMissing) {
+		// The fenced read proved the source and its folded job are absent.
+		// There is no Firestore lifecycle row for the stale-job handler to close.
+		return false, nil, queue.Classify(docstore.ErrMissing, queue.Fence(finalization.CauseStale))
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	return reconcile, source, err
 }
 
 func (s Store) beginJob(ctx context.Context, g queue.Guarded, claim finalization.Claim) (bool, map[string]any, error) {
@@ -106,9 +115,11 @@ func begin(tx *docstore.Tx, ref jobTarget, job document, claim finalization.Clai
 }
 
 type boundSnapshot struct {
-	ref docstore.Ref
-	row document
-	err error
+	ref     docstore.Ref
+	row     document
+	err     error
+	version time.Time
+	missing bool
 }
 
 type boundReader func() boundSnapshot
@@ -139,10 +150,7 @@ func (s Store) withJob(ctx context.Context, g queue.Guarded, claim finalization.
 		}
 		// The owner fence and the operation use the same transactional
 		// snapshots. A Firestore transaction retry gets a fresh reader.
-		bound := sync.OnceValue(func() boundSnapshot {
-			conversation, row, bindErr := boundConversation(tx, claim)
-			return boundSnapshot{ref: conversation, row: row, err: bindErr}
-		})
+		bound := sync.OnceValue(func() boundSnapshot { return boundConversation(tx, claim) })
 		if s.SyncOnly {
 			if ownerErr := requireSyncOwner(bound, job, claim); ownerErr != nil {
 				return ownerErr

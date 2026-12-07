@@ -2595,7 +2595,7 @@ class MemoryService:
                     return {
                         memory_id: status
                         for memory_id in normalized_ids
-                        if (status := self._canonical_status(uid, memory_id))
+                        if (status := self._canonical_status(uid, memory_id, budget=budget))
                     }
                 missing_ids: List[str] = []
                 for index, memory_id in enumerate(chunk):
@@ -2621,14 +2621,18 @@ class MemoryService:
                     return {
                         memory_id: status
                         for memory_id in normalized_ids
-                        if (status := self._canonical_status(uid, memory_id))
+                        if (status := self._canonical_status(uid, memory_id, budget=budget))
                     }
                 for index, memory_id in enumerate(missing_ids):
                     override_snapshot = (override_by_path or {}).get(override_refs[index].path)
                     if getattr(override_snapshot, "exists", False) is True:
                         statuses[memory_id] = self._present_override_status(override_snapshot)
             return statuses
-        return {memory_id: status for memory_id in normalized_ids if (status := self._canonical_status(uid, memory_id))}
+        return {
+            memory_id: status
+            for memory_id in normalized_ids
+            if (status := self._canonical_status(uid, memory_id, budget=budget))
+        }
 
     def _canonical_statuses_by_query(
         self,
@@ -2934,10 +2938,7 @@ class MemoryService:
             canonical = self._canonical_read(uid, authoritative=authoritative, **canonical_kwargs)
         except ListReadBudgetExhausted:
             if authoritative:
-                # Released search keeps the previous contract: a dead request
-                # budget returns an empty window. The budget is already flagged
-                # truncated (#11831).
-                return []
+                raise
             # The canonical keyset stopped on the shared request budget. Keep
             # merging historical rows through its own budgeted reader; that
             # reader stops on the same budget instead of streaming the canonical
@@ -2987,6 +2988,8 @@ class MemoryService:
                     budget=budget,
                     **({"index_state": read_state.index} if read_state is not None else {}),
                 )
+                if authoritative and budget is not None:
+                    budget.check()
                 merged = list(canonical)
                 identity_suppressed = 0
                 state_suppressed = 0
@@ -3043,6 +3046,8 @@ class MemoryService:
                     step=max(bounded_limit, window),
                 )
         except ListReadBudgetExhausted:
+            if authoritative:
+                raise
             # The shared request budget ended this read mid-merge. ``merged``
             # holds the last fully assembled round; keep the merged view from
             # the last completed round so the page stays an honest prefix.
@@ -3824,6 +3829,7 @@ class MemoryService:
         offset: int = 0,
         view: str = 'released',
         as_of: Optional[datetime] = None,
+        budget: Optional[ListReadBudget] = None,
     ) -> Dict[str, Any]:
         """Return one default-memory product view across both physical origins.
 
@@ -3859,6 +3865,9 @@ class MemoryService:
         }
         if as_of is not None:
             read_kwargs["as_of"] = as_of
+        if budget is not None:
+            budget.check()
+            read_kwargs["budget"] = budget
         # Search keeps the authoritative collection read. List reads are the
         # path that must not stream ``memory_items``.
         rows = self.read(uid, authoritative=True, **read_kwargs)
@@ -3868,6 +3877,8 @@ class MemoryService:
         query_tokens = {token for token in query_words if len(token) > 2} or query_words
         items: List[Dict[str, Any]] = []
         for memory in rows:
+            if budget is not None:
+                budget.check()
             # archive_requires_explicit_query: this default product search never
             # admits Archive, regardless of physical origin.
             if memory.is_locked:
@@ -3902,6 +3913,8 @@ class MemoryService:
                 }
             )
 
+        if budget is not None:
+            budget.check()
         total_count = len(items)
         paged = items[bounded_offset : bounded_offset + bounded_limit]
         return self._default_product_search_response(

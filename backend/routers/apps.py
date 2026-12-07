@@ -15,12 +15,13 @@ from html import escape
 from datetime import datetime, timezone
 
 import httpx
+import jwt
 from typing import List, Mapping, Optional
 from urllib.parse import urlparse
 from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from ulid import ULID
 from fastapi import APIRouter, Body, Depends, Form, UploadFile, File, HTTPException, Header, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from config import play_billing as play_billing_config
 from config.refactor_modes import default_off
@@ -1401,6 +1402,26 @@ def get_app_details(
 def get_plugin_backup_audio(app_id: str, conversation_id: str, request: Request, authorization: str = Header('')):
     """Internal, conversation-scoped plugin read; never accepts a query UID."""
     return backup_audio_manifest(app_id, conversation_id, authorization, include_audio=request.method == 'GET')
+
+
+@router.post('/v1/apps/{app_id}/zapier-connection', include_in_schema=False)
+def issue_zapier_connection(app_id: str, authorization: str = Header('')):
+    """Exchange a signed setup grant for a Zapier connection credential."""
+    try:
+        transport = plugin_transport(app_id)
+    except ValueError:
+        transport = None
+    if transport is None:
+        raise HTTPException(status_code=503, detail='Zapier transport is unavailable')
+
+    scheme, _, setup_token = authorization.partition(' ')
+    if scheme.lower() != 'bearer' or not setup_token:
+        raise HTTPException(status_code=401, detail='Zapier setup credential is required')
+    try:
+        token = transport.zapier_connection_token(setup_token)
+    except (ValueError, jwt.PyJWTError):
+        raise HTTPException(status_code=401, detail='Invalid or expired Zapier setup credential') from None
+    return JSONResponse({'token': token}, headers={'Cache-Control': 'no-store'})
 
 
 @router.get('/v1/app-categories', tags=['v1'], response_model=List[AppSelectOption])

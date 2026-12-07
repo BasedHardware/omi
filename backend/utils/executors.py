@@ -370,6 +370,16 @@ record_language_executor = MonitoredThreadPoolExecutor(
     wait_on_saturation=True,
     thread_name_prefix="record-language",
 )
+# Strict local intake VAD has a hard caller deadline, but running Python/native VAD
+# work cannot be stopped when that deadline expires. Keep abandoned scans away from
+# the record language pool so repeated timeouts cannot starve ordinary record work.
+intake_vad_executor = MonitoredThreadPoolExecutor(
+    name="intake_vad",
+    max_workers=4,
+    max_queue_size=0,
+    wait_on_saturation=True,
+    thread_name_prefix="intake-vad",
+)
 postprocess_executor = MonitoredThreadPoolExecutor(
     name="postprocess",
     # backend-integration raises this: its enrichment handler holds a thread per LLM-bound request.
@@ -441,6 +451,7 @@ _ALL_EXECUTORS = [
     from_segments_enrichment_executor,
     ios_from_segments_executor,
     record_language_executor,
+    intake_vad_executor,
     postprocess_executor,
     cleanup_executor,
     erasure_executor,

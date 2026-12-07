@@ -5,8 +5,13 @@ from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+import json
 import os
-from threading import Barrier, BoundedSemaphore, Event
+from pathlib import Path
+import socket
+import subprocess
+from threading import Barrier, BoundedSemaphore, Event, Thread
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -24,6 +29,7 @@ from llm_gateway.gateway.providers import FakeChatCompletionProvider, ProviderFa
 from llm_gateway.gateway.schemas import FailureClass, ProviderRef, RetryPolicy
 from llm_gateway.main import app
 from llm_gateway.routers import dependencies, openai_compatible
+from utils.llm.idempotency_request import NOTES_DAILY_USAGE_GATEWAY, NOTES_DAILY_USAGE_HEADER
 
 pytestmark = pytest.mark.integration
 POST = '/v1/chat/completions/operations'
@@ -72,6 +78,232 @@ def use_providers(monkeypatch, provider, fallback=None):
 
 def docs(db, headers, collection):
     return db.collection('users').document(headers['X-Omi-User-Uid']).collection(collection)
+
+
+def metered_success(provider_ref, **kwargs):
+    return fake_success_response(provider_ref, **kwargs) | {
+        'usage': {'prompt_tokens': 20, 'completion_tokens': 5, 'total_tokens': 25}
+    }
+
+
+@pytest.mark.parametrize('hold_on', [False, True], ids=['direct', 'quiet-hold'])
+def test_f6_workerd_handback_keeps_one_dispatch_and_rollup(db, headers, monkeypatch, hold_on):
+    """Interrupt real Go submission after gateway settlement and resume in Python."""
+    import uvicorn
+    from database import conversations as conversations_db, llm_usage
+    from database.llm_gateway_accounting import USER_DAYS_COLLECTION, _hashed_uid
+    from utils.conversations import interrupted_notes
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+    from utils.enrichment import callback
+    from utils.enrichment.retry_reason import FirstSummaryCallbackPending
+    from utils.llm import conversation_processing
+    from utils.llm.conversation_prompt_context import ConversationPromptPrefix
+    from utils.llm.finalization_notes_operation import notes_input_revision, notes_v2_operation_id
+    from utils.llm.usage_tracker import Features, track_usage
+    from utils.rollout import go_finalization_admission as rollout
+    from utils.sync import go_finalization, processing_hold
+
+    pg = urlsplit(os.getenv('TEST_DATABASE_URL', ''))
+    if pg.hostname != '127.0.0.1' or pg.scheme != 'postgres' or pg.query != 'sslmode=disable':
+        pytest.skip('requires isolated local Postgres with the Firestore emulator')
+    uid = headers['X-Omi-User-Uid']
+    monkeypatch.setattr(llm_usage, 'db', db)
+    project = f'demo-sync-replay-{uuid4().hex[:8]}'
+    source = firestore.Client(project=project, credentials=AnonymousCredentials())
+    monkeypatch.setattr(interrupted_notes, 'get_data_plane_firestore_client', lambda: source)
+    monkeypatch.setattr(conversations_db, 'db', source)
+    monkeypatch.setattr(conversations_db, 'get_firestore_client', lambda: source)
+    monkeypatch.setattr(conversations_db, 'stop_quiet_check_for_conversation', lambda *args, **kwargs: None)
+    monkeypatch.setenv('SYNC_PROCESSING_HOLD_ENABLED', 'true' if hold_on else 'false')
+    monkeypatch.setattr(go_finalization, '_control_endpoint', lambda: ('https://worker.example.invalid', 'fixture'))
+    byok_lookups = []
+
+    def is_byok_active(owner):
+        byok_lookups.append(owner)
+        return False
+
+    monkeypatch.setattr(go_finalization.users_db, 'is_byok_active', is_byok_active)
+    monkeypatch.setattr(rollout, '_switch', rollout._Switch(lambda: {'percents': {rollout.RAMP_NAME: 100}}))
+    monkeypatch.setattr(
+        rollout.policy, 'in_rollout_cohort', lambda owner, cohort, **_: owner == uid and cohort == rollout.COHORT
+    )
+    assert not go_finalization.select_new_source('outside-fixture-allowlist')
+    assert go_finalization.select_new_source(uid)
+    now = datetime.now(timezone.utc)
+    start = now - timedelta(minutes=1)
+    incoming = {
+        'id': 'capture',
+        'source': 'omi',
+        'status': 'completed',
+        'created_at': start,
+        'started_at': start,
+        'finished_at': now,
+        'data_protection_level': 'standard',
+        'transcript_segments': [
+            {
+                'id': 'first',
+                'start': 0.0,
+                'end': 20.0,
+                'speaker_id': 0,
+                'is_user': True,
+                'text': 'I will write the implementation plan this afternoon and send it to the team for review tomorrow.',
+            }
+        ],
+    }
+    assigned, created, _ = conversations_db.assign_sync_conversation(
+        uid,
+        incoming,
+        firestore_client=source,
+        can_pin_go_source=go_finalization.new_source_byok_check(uid),
+        defer_index=lambda *args: None,
+    )
+    assert created
+    row = source.collection('users').document(uid).collection('conversations').document(assigned['id'])
+    if hold_on:
+        assert not byok_lookups
+        original = row.get().to_dict()
+        hold = original[processing_hold.FIELD]
+        source_snapshot = processing_hold.content_snapshot(conversations_db.get_conversation(uid, row.id))
+        assert hold[processing_hold.GO_CANDIDATE] and 'finalization_engine' not in original
+        requests = []
+        admissions = []
+
+        def post(_origin, _audience, body):
+            # Observe both writes together at the HTTP boundary. The real Go
+            # handler below binds this same persisted pin.
+            pending = row.get().to_dict()
+            assert (pending['finalization_engine'], pending['finalization_owner_epoch']) == ('pending', 1)
+            assert pending[processing_hold.FIELD]['held'] is False
+            assert pending[processing_hold.FIELD]['pending_since'] is None
+            assert pending[processing_hold.FIELD][processing_hold.GO_PENDING_FULL_SNAPSHOT] == source_snapshot
+            assert 'full_snapshot' not in pending[processing_hold.FIELD]
+            requests.append(body)
+            return 200
+
+        quiet_at = hold['last_content_at'] + processing_hold.quiet_seconds()
+        clock = [quiet_at - 1]
+        context = {'sync_hold': True, 'first_pending_at': hold['pending_since']}
+        with monkeypatch.context() as entered:
+            entered.setattr(callback, 'time', SimpleNamespace(time=lambda: clock[0]))
+            entered.setattr(callback.capture_end_db, 'proven', lambda *args: False)
+            entered.setattr(go_finalization, '_post', post)
+            entered.setattr(go_finalization, 'record_admission', lambda *args: admissions.append(args))
+            token = PROCESS_CONTEXT.set(context)
+            try:
+                assert callback.enrich_conversation(uid, row.id, 'en') is None
+                assert context['defer_reason'] == 'quiet_wait' and not requests and not admissions
+                assert not byok_lookups
+                assert row.get().to_dict() == original
+                clock[0] = quiet_at
+                with pytest.raises(FirstSummaryCallbackPending):
+                    callback.enrich_conversation(uid, row.id, 'en')
+            finally:
+                PROCESS_CONTEXT.reset(token)
+        assert requests == [dict(owner=uid, conversation=row.id, pending_epoch=1, source_revision=1)]
+        assert admissions == [('go', 'admitted')]
+    else:
+        assert assigned['finalization_engine'] == 'pending'
+    assert byok_lookups == [uid]
+
+    provider_ref = ProviderRef(provider='openai', model='fixture-notes')
+    provider = FakeChatCompletionProvider(
+        [
+            metered_success(
+                provider_ref,
+                content=json.dumps(
+                    {'title': 'Original Plan', 'overview': 'Original overview', 'emoji': '📝', 'category': 'work'}
+                ),
+            ),
+            metered_success(
+                provider_ref,
+                content=json.dumps(
+                    {'title': 'Updated Plan', 'overview': 'Updated overview', 'emoji': '📝', 'category': 'work'}
+                ),
+            ),
+        ]
+    )
+    use_providers(monkeypatch, provider)
+    monkeypatch.setenv('OMI_SHAPED_AGENT_MODE', 'on')
+    monkeypatch.setenv('OMI_LLM_GATEWAY_FEATURE_MODE', 'gateway')
+    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'off')
+    monkeypatch.setenv('NO_PROXY', '*')
+    monkeypatch.setenv('no_proxy', '*')
+    rollup = db.collection(USER_DAYS_COLLECTION).document(f'{now.date()}_{_hashed_uid(uid)}')
+    daily = docs(db, headers, 'llm_usage').document(now.date().isoformat())
+
+    def counts():
+        notes = daily.get().get('conv_structure')
+        return len(provider.calls), rollup.get().get('attempts'), sum(model['call_count'] for model in notes.values())
+
+    def recover(revision):
+        snapshot = row.get().to_dict()
+        assert snapshot['sync_content_revision'] == revision and snapshot['finalization_engine'] == 'python'
+        with interrupted_notes.resume_interrupted_notes(uid, row.id, snapshot):
+            with notes_input_revision(revision), track_usage(uid, Features.CONVERSATION_STRUCTURE):
+                notes = conversation_processing.get_conversation_notes(
+                    ConversationPromptPrefix(
+                        conversation_id=row.id, context=f'FULL TRANSCRIPT\nEvidence for revision {revision}'
+                    ),
+                    uid=uid,
+                    started_at=start,
+                    language_code='en',
+                    tz='UTC',
+                    task_intelligence_capture=False,
+                )
+            assert conversations_db.persist_processing_result_with_lifecycle(
+                uid,
+                {
+                    'id': row.id,
+                    'status': 'completed',
+                    'sync_content_revision': revision,
+                    'structured': notes.model_dump(),
+                },
+            )
+        return notes
+
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        origin = f'http://127.0.0.1:{listener.getsockname()[1]}'
+        monkeypatch.setenv('OMI_LLM_GATEWAY_URL', origin)
+        server = uvicorn.Server(uvicorn.Config(app, lifespan='off', log_level='error'))
+        thread = Thread(target=server.run, kwargs={'sockets': [listener]})
+        thread.start()
+        try:
+            result = subprocess.run(
+                ['go', 'test', '-race', '-count=1', '-run', '^TestInterruptedNotesHandbackReplay$', './cmd/workerd'],
+                cwd=Path(__file__).resolve().parents[3] / 'backend-go',
+                env={
+                    **os.environ,
+                    'OMI_F6_HANDOFF_FIXTURE': json.dumps(
+                        {'Project': project, 'Origin': origin, 'Key': '0' * 64, 'Owner': uid, 'Conversation': row.id}
+                    ),
+                },
+                text=True,
+                capture_output=True,
+                timeout=180,
+                check=False,
+            )
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert counts() == (1, 1, 1)
+            snapshot = row.get().to_dict()
+            marker = snapshot['go_finalization_custody']['interrupted_notes_receipt']
+            assert marker['operation_id'] == notes_v2_operation_id(snapshot['finalization_job_id'], 1)
+            if hold_on:
+                assert 'full_snapshot' not in snapshot[processing_hold.FIELD]
+                assert snapshot[processing_hold.FIELD][processing_hold.GO_PENDING_FULL_SNAPSHOT] == source_snapshot
+            assert recover(1).overview == 'Original overview'
+            assert row.get().get('go_finalization_custody.interrupted_notes_receipt.reconciled') is True
+            assert counts() == (1, 1, 1)
+            row.update({'sync_content_revision': 2})
+            assert recover(2).overview == 'Updated overview'
+            assert counts() == (2, 2, 2)
+            assert recover(2).overview == 'Updated overview'
+            assert counts() == (2, 2, 2)
+        finally:
+            server.should_exit = True
+            thread.join(timeout=15)
+            source.close()
+            assert not thread.is_alive()
 
 
 def test_replay_and_lookup_use_one_dispatch_across_clients(db, headers, monkeypatch):
@@ -572,9 +804,6 @@ async def test_v2_finalization_redelivery_and_admission_rollback(db, headers, mo
     job_id = intent['job_id']
     job = db.collection(FINALIZATION_JOBS_COLLECTION).document(job_id)
     assert job.get().get('notes_gateway_protocol') == 2
-    byok_claim = jobs.claim_finalization_job(job_id, 1, allow_byok=True, firestore_client=db)
-    assert byok_claim['status'] == 'not_actionable'
-    assert job.get().get('status') == 'queued'
     operations = []
     toss_response = failure == 'lost_response'
 
@@ -685,6 +914,7 @@ def test_v2_deletion_marker_prevents_result_and_rollup(db, headers, monkeypatch,
     from utils.llm.idempotency_request import NOTES_V2_ROUTE
 
     uid = headers['X-Omi-User-Uid']
+    headers[NOTES_DAILY_USAGE_HEADER] = NOTES_DAILY_USAGE_GATEWAY
 
     class DeleteAfterProvider(FakeChatCompletionProvider):
         async def create_chat_completion(self, request, **kwargs):
@@ -695,7 +925,7 @@ def test_v2_deletion_marker_prevents_result_and_rollup(db, headers, monkeypatch,
                 await asyncio.to_thread(purge_keyed_notes_attempts, uid, db)
             return response
 
-    provider = DeleteAfterProvider()
+    provider = DeleteAfterProvider([metered_success(ProviderRef(provider='openai', model='fixture-notes'))])
     use_providers(monkeypatch, provider)
     with TestClient(app) as client:
         first = client.post(NOTES_V2_ROUTE, json=BODY, headers=headers)
@@ -715,14 +945,19 @@ def test_v2_deletion_marker_prevents_result_and_rollup(db, headers, monkeypatch,
         assert not rows[0].reference.get().exists
     rollup = db.collection(USER_DAYS_COLLECTION).document(f'{datetime.now(timezone.utc).date()}_{_hashed_uid(uid)}')
     assert not rollup.get().exists
+    assert not list(docs(db, headers, 'llm_usage').stream())
 
 
-def test_v2_measures_firestore_cost_and_committed_post_collision(db, headers, monkeypatch):
+@pytest.mark.parametrize('project_daily_usage', [False, True], ids=['legacy', 'gateway-daily-usage'])
+def test_v2_measures_firestore_cost_and_committed_post_collision(db, headers, monkeypatch, project_daily_usage):
     from collections import Counter
     from utils.llm.idempotency_request import NOTES_V2_ROUTE
 
-    provider = FakeChatCompletionProvider()
+    provider = FakeChatCompletionProvider([metered_success(ProviderRef(provider='openai', model='fixture-notes'))])
     use_providers(monkeypatch, provider)
+    db.collection('users').document(headers['X-Omi-User-Uid']).set({'subscription': {'plan': 'pro'}})
+    if project_daily_usage:
+        headers[NOTES_DAILY_USAGE_HEADER] = NOTES_DAILY_USAGE_GATEWAY
     operations = Counter()
     api = db._firestore_api
     read = api.batch_get_documents
@@ -745,15 +980,33 @@ def test_v2_measures_firestore_cost_and_committed_post_collision(db, headers, mo
     with TestClient(app) as client:
         original = client.post(NOTES_V2_ROUTE, json=BODY, headers=headers)
         assert original.status_code == 200
-        assert operations == {'reads': 3, 'writes': 3}
+        assert operations == {'reads': 3, 'writes': 4 if project_daily_usage else 3}
         operations.clear()
-        result = client.post(NOTES_V2_ROUTE, json=BODY, headers=headers)
+        replay_headers = {**headers, NOTES_DAILY_USAGE_HEADER: NOTES_DAILY_USAGE_GATEWAY}
+        result = client.post(NOTES_V2_ROUTE, json=BODY, headers=replay_headers)
         assert result.status_code == 200 and result.content == original.content
         assert operations == {'reads': 3, 'writes': 0}
+        assert (
+            original.headers.get(NOTES_DAILY_USAGE_HEADER)
+            == result.headers.get(NOTES_DAILY_USAGE_HEADER)
+            == (NOTES_DAILY_USAGE_GATEWAY if project_daily_usage else None)
+        )
         changed = client.post(NOTES_V2_ROUTE, json={**BODY, 'temperature': 0.7}, headers=headers)
         assert changed.status_code == 409 and changed.json()['error']['code'] == 'idempotency_conflict'
     assert len(provider.calls) == 1
     assert (replays._value.get(), dispatches._value.get()) == (metrics_before[0] + 1, metrics_before[1] + 1)
+    daily = list(docs(db, headers, 'llm_usage').stream())
+    if project_daily_usage:
+        [usage] = daily
+        notes = {'omi:auto:conv-structure': {'call_count': 1, 'input_tokens': 20, 'output_tokens': 5}}
+        assert usage.get('conv_structure') == usage.get('plan_usage.architect.conv_structure') == notes
+        assert usage.get('plan_usage.architect._metadata') == {
+            'cost_status_counts': {'missing': 1},
+            'last_cost_status': 'missing',
+            'cost_exclusions': {'provider_cost_not_recorded': 1},
+        }
+    else:
+        assert not daily
 
 
 async def test_v2_provider_cancellation_settles_an_indeterminate_attempt(db, headers, monkeypatch):
@@ -800,31 +1053,51 @@ async def test_v2_provider_cancellation_settles_an_indeterminate_attempt(db, hea
     assert len(calls) == rollup.get().get('attempts') == 1
 
 
-async def test_v2_revisionless_retry_with_changed_prompt_does_not_dispatch(db, headers, monkeypatch):
-    from utils.llm.finalization_notes_operation import finalization_notes_operation, route_notes_operation
+def test_paid_notes_receipt_replays_once_and_is_erased_with_account(db, headers, monkeypatch):
+    from database import user_data_deletion
+    from database._client import delete_collection_recursive
+    from database.llm_gateway_accounting import ATTEMPTS_COLLECTION
+    from utils.llm.idempotency_request import NOTES_V2_ROUTE
 
-    provider = FakeChatCompletionProvider([ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT)])
+    uid = headers['X-Omi-User-Uid']
+    headers[NOTES_DAILY_USAGE_HEADER] = NOTES_DAILY_USAGE_GATEWAY
+    user = db.collection('users').document(uid)
+    user.set({'data_protection_level': 'standard'})
+    conversation = user.collection('conversations').document('paid-notes')
+    conversation.set({'status': 'completed'})
+    provider = FakeChatCompletionProvider([metered_success(ProviderRef(provider='openai', model='fixture-notes'))])
     use_providers(monkeypatch, provider)
-    headers.pop('Idempotency-Key')
-    now = datetime.now(timezone.utc)
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url='http://gateway.local',
-        event_hooks={'request': [route_notes_operation]},
-    ) as gateway:
-        with finalization_notes_operation('revisionless-fixture', 2, now):
-            first = await gateway.post('/v1/chat/completions', json=BODY, headers=headers)
-        assert first.status_code >= 500
-        with finalization_notes_operation('revisionless-fixture', 2, now):
-            retry = await gateway.post(
-                '/v1/chat/completions',
-                json={**BODY, 'messages': [{'role': 'user', 'content': 'timezone changed'}]},
-                headers=headers,
-            )
-        assert retry.status_code == 409
-        assert retry.json()['error']['code'] == 'idempotency_conflict'
-        assert retry.request.headers['Idempotency-Key'] == first.request.headers['Idempotency-Key']
+    monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: db)
+    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda *_args, **_kwargs: None)
+    monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda _uid: None)
+    attempts = db.collection(ATTEMPTS_COLLECTION).where(filter=firestore.FieldFilter('keyed_notes_owner', '==', uid))
+    receipt_url = f'{NOTES_V2_ROUTE}/{headers["Idempotency-Key"]}'
+
+    with TestClient(app) as gateway:
+        first = gateway.post(NOTES_V2_ROUTE, json=BODY, headers=headers)
+        replay = gateway.post(NOTES_V2_ROUTE, json=BODY, headers=headers)
+        receipt = gateway.get(receipt_url, headers=headers)
+        assert first.status_code == replay.status_code == receipt.status_code == 200
+        assert first.json() == replay.json()
+        assert receipt.headers['X-Omi-Idempotency-Key'] == headers['Idempotency-Key']
+        assert len(provider.calls) == 1
+        assert len(list(docs(db, headers, 'llm_usage').stream())) == 1
+        [attempt] = attempts.stream()
+        assert attempt.get('state') == 'committed'
+
+        marker = account_deletion_marker.account_deletion_document(uid, firestore_client=db)
+        marker.set({'wipe_status': 'running'})
+        assert user_data_deletion.purge_user_subtree(uid, db, delete_collection_recursive)['status'] == 'ok'
+        marker.update({'wipe_status': 'completed'})
+
+        assert gateway.post(NOTES_V2_ROUTE, json=BODY, headers=headers).status_code == 403
+        assert gateway.get(receipt_url, headers=headers).status_code == 403
+
     assert len(provider.calls) == 1
+    assert not user.get().exists and not conversation.get().exists
+    assert not list(docs(db, headers, 'llm_usage').stream())
+    assert not attempt.reference.get().exists and not list(attempts.stream())
 
 
 def test_v2_physical_expiry_is_dormant_and_preserves_the_attempt_fence(db, headers, monkeypatch):
@@ -865,212 +1138,3 @@ def test_v2_physical_expiry_is_dormant_and_preserves_the_attempt_fence(db, heade
         assert SEALED_RESULT_FIELD in fresh.reference.get().to_dict()
         assert http.post(NOTES_V2_ROUTE, json=BODY, headers=headers).status_code == 410
     assert len(provider.calls) == 2
-
-
-def test_interrupted_go_to_python_handback_uses_one_gateway_receipt(db, headers, monkeypatch):
-    import json
-    from pathlib import Path
-    import socket
-    import subprocess
-    from threading import Thread
-    import time
-
-    import httpx
-    import uvicorn
-
-    from database import conversation_finalization_jobs as jobs
-    from database import conversations as conversations_db
-    from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
-    from database.llm_gateway_accounting import USER_DAYS_COLLECTION, _hashed_uid
-    from models.finalization_owner import CUSTODY_FIELD, EPOCH_FIELD
-    from testing.hermetic_network import block_outbound_network
-    from utils.llm import conversation_processing as notes
-    from utils.llm.conversation_prompt_context import build_conversation_prompt_prefix
-    from utils.llm.finalization_notes_operation import (
-        INTERRUPTED_APPLIED_REVISION_FIELD,
-        INTERRUPTED_RECEIPT_FIELD,
-        finalization_notes_operation,
-        notes_input_revision,
-        notes_v2_operation_id,
-        recover_interrupted_notes,
-    )
-    from utils.llm.idempotency_request import NOTES_V2_ROUTE
-    from utils.llm.providers import get_or_create_omi_gateway_llm
-    from utils.llm.usage_tracker import Features, track_usage
-
-    if not os.getenv('TEST_DATABASE_URL'):
-        pytest.skip('run with backend-go/scripts/with-postgres.sh')
-
-    now = datetime.now(timezone.utc)
-    uid = headers['X-Omi-User-Uid']
-    user = db.collection('users').document(uid)
-    user.set({'data_protection_level': 'standard'})
-    row = user.collection('conversations').document('interrupted')
-    original_text = 'The fixture original notes input. ' * 20
-    row.set(
-        {
-            'id': row.id,
-            'status': 'completed',
-            'data_protection_level': 'standard',
-            'finalization_engine': 'pending',
-            EPOCH_FIELD: 1,
-            'sync_content_revision': 4,
-            'transcript_segments': [{'text': original_text}],
-            'created_at': now,
-        }
-    )
-
-    def completion(title):
-        return fake_success_response(
-            ProviderRef(provider='openai', model='fixture'),
-            content=json.dumps({'title': title, 'overview': f'The test fixture produced the {title.lower()} summary.'}),
-        )
-
-    provider = FakeChatCompletionProvider([completion('Original receipt'), completion('Revised receipt')])
-    use_providers(monkeypatch, provider)
-    rollup = db.collection(USER_DAYS_COLLECTION).document(f'{now.date()}_{_hashed_uid(uid)}')
-    monkeypatch.setattr(conversations_db, 'db', db)
-    monkeypatch.setenv('CONVERSATION_NOTES_AGENT_ENABLED', 'on')
-    monkeypatch.setenv('GOFLAGS', '-mod=readonly')
-
-    observed = []
-
-    async def gateway(scope, receive, send):
-        if scope['type'] == 'http':
-            from starlette.datastructures import Headers
-
-            gateway_headers = Headers(scope=scope)
-            observed.append(
-                (
-                    scope['method'],
-                    scope['path'],
-                    gateway_headers.get('x-omi-user-uid'),
-                    gateway_headers.get('x-omi-tenant-id'),
-                    gateway_headers.get('x-omi-service-caller'),
-                    gateway_headers.get('idempotency-key'),
-                )
-            )
-        await app(scope, receive, send)
-
-    listener = socket.socket()
-    listener.bind(('127.0.0.1', 0))
-    origin = f'http://127.0.0.1:{listener.getsockname()[1]}'
-    monkeypatch.setenv('OMI_LLM_GATEWAY_URL', origin)
-    server = uvicorn.Server(uvicorn.Config(gateway, lifespan='off', log_level='warning'))
-    thread = Thread(target=server.run, kwargs={'sockets': [listener]}, daemon=True)
-
-    def assert_counts(dispatches, attempts):
-        assert (len(provider.calls), rollup.get().get('attempts')) == (dispatches, attempts)
-
-    def apply(revision, text, expected_title):
-        claim = jobs.claim_finalization_job(job_id, 1, count_worker_claim=True, firestore_client=db)
-        assert claim['status'] == 'claimed', claim
-        lease = claim['lease_epoch']
-        marker = claim['interrupted_notes_receipt']
-        assert marker.input_revision == 4 and marker.operation_id == notes_v2_operation_id(job_id, 4)
-        prefix = build_conversation_prompt_prefix(
-            conversation_id=row.id, transcript=text, started_at=now, timezone_name='UTC', language_code='en'
-        )
-
-        async def resume():
-            with finalization_notes_operation(job_id, 2, claim['created_at'], handback=marker):
-                async with recover_interrupted_notes(uid, revision):
-                    with notes_input_revision(revision), track_usage(uid, Features.CONVERSATION_STRUCTURE):
-                        return await asyncio.to_thread(
-                            notes._get_shaped_conversation_notes,
-                            prefix,
-                            uid=uid,
-                            started_at=now,
-                            language_code='en',
-                            tz='UTC',
-                            task_intelligence_capture=False,
-                        )
-
-        output = asyncio.run(resume())
-        assert output.title == expected_title
-        assert conversations_db.persist_processing_result_with_lifecycle(
-            uid,
-            {'id': row.id, 'status': 'completed', 'structured': output.model_dump(), 'sync_content_revision': revision},
-            interrupted_notes_fence=(job_id, 1, lease),
-        )
-        current = row.get().to_dict()
-        assert current['structured']['overview'] == output.overview
-        assert expected_title.lower() in current['structured']['overview']
-        assert current[CUSTODY_FIELD][INTERRUPTED_APPLIED_REVISION_FIELD] == revision
-        return lease
-
-    with block_outbound_network():
-        thread.start()
-        try:
-            deadline = time.monotonic() + 10
-            while not server.started and thread.is_alive() and time.monotonic() < deadline:
-                time.sleep(0.02)
-            assert server.started
-            monkeypatch.setattr(
-                notes,
-                'get_llm',
-                lambda *_args, **_kwargs: get_or_create_omi_gateway_llm(
-                    'omi:auto:conv-structure', feature='conv_structure'
-                ),
-            )
-            result = subprocess.run(
-                [
-                    'go',
-                    'test',
-                    '-race',
-                    '-count=1',
-                    '-timeout=90s',
-                    '-run=^TestInterruptedNotesWithLiveGateway$',
-                    './cmd/workerd',
-                ],
-                cwd=Path(__file__).resolve().parents[3] / 'backend-go',
-                env={
-                    **os.environ,
-                    'OMI_HANDOFF_TEST_GATEWAY': origin,
-                    'OMI_HANDOFF_TEST_PROJECT': db.project,
-                    'OMI_HANDOFF_TEST_OWNER': uid,
-                    'GOPROXY': 'off',
-                },
-                capture_output=True,
-                text=True,
-                timeout=240,
-                check=False,
-            )
-            assert result.returncode == 0, result.stdout + result.stderr
-            assert_counts(1, 1)
-            transferred = row.get().to_dict()
-            job_id = transferred['finalization_job_id']
-            assert not transferred.get('structured', {}).get('title')
-            job = db.collection(FINALIZATION_JOBS_COLLECTION).document(job_id)
-            assert job.get().get(INTERRUPTED_RECEIPT_FIELD) == transferred[CUSTODY_FIELD][INTERRUPTED_RECEIPT_FIELD]
-            assert jobs.claim_finalization_job(job_id, 1, firestore_client=db)['status'] == 'not_actionable'
-            row.update({EPOCH_FIELD: 4})
-            assert (
-                jobs.claim_finalization_job(job_id, 1, count_worker_claim=True, firestore_client=db)['status']
-                == 'finalization_owned_elsewhere'
-            )
-            row.update({EPOCH_FIELD: 3})
-            old_key = notes_v2_operation_id(job_id, 4)
-            with httpx.Client(base_url=origin, timeout=5) as http:
-                foreign = {**headers, 'X-Omi-User-Uid': 'foreign-' + uid}
-                assert http.get(f'{NOTES_V2_ROUTE}/{old_key}', headers=foreign).status_code == 404
-                conflict = http.post(NOTES_V2_ROUTE, json=BODY, headers={**headers, 'Idempotency-Key': old_key})
-                assert conflict.status_code == 409 and conflict.json()['error']['code'] == 'idempotency_conflict'
-            lease = apply(4, original_text, 'Original receipt')
-            assert_counts(1, 1)
-            # A new sync append arrives before this interrupted job's fanout is acknowledged.
-            changed = original_text + ' Additional transcript evidence changed the source revision.'
-            row.update({'sync_content_revision': 5, 'transcript_segments': [{'text': changed}]})
-            assert jobs.mark_finalization_retryable(job_id, 1, lease, firestore_client=db)
-            apply(5, changed, 'Revised receipt')
-            assert_counts(2, 2)
-            own = [event for event in observed if event[2] == uid]
-            assert all(event[3:5] == (None, 'backend') for event in own)
-            assert ('GET', f'{NOTES_V2_ROUTE}/{old_key}', uid, None, 'backend', None) in own
-            assert own[-1] == ('POST', NOTES_V2_ROUTE, uid, None, 'backend', notes_v2_operation_id(job_id, 5))
-            print('interrupted handback: 1 provider dispatch, 1 rollup increment; changed revision totals: 2 and 2')
-        finally:
-            server.should_exit = True
-            thread.join(timeout=10)
-            listener.close()
-            assert not thread.is_alive()

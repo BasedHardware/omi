@@ -83,6 +83,7 @@ jobs:
             .github/actions/firestore-readiness
             backend/scripts
             backend/database
+            backend/deploy
 
       - name: Verify serving Firestore indexes
         uses: ./.github/firestore-workflow/.github/actions/firestore-readiness

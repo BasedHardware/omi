@@ -32,7 +32,7 @@ from utils.chat import initial_message_util
 from utils.chat_rating_triage import extract_rating_triage_fields
 from utils.llm.clients import get_llm
 from utils.llm.usage_tracker import Features, track_usage
-from utils.other import endpoints as auth
+from utils.other import chat_file_thumbnails, endpoints as auth
 from utils.product_metrics import record_product_event
 
 logger = logging.getLogger(__name__)
@@ -220,9 +220,13 @@ def get_messages(
     offset: int = Query(0, ge=0),
     uid: str = Depends(auth.get_current_user_uid),
 ):
+    messages = chat_file_thumbnails.sign_message_chat_thumbnails(
+        uid,
+        chat_db.get_messages(uid, app_id=app_id, chat_session_id=session_id, limit=limit, offset=offset),
+    )
     # One malformed/legacy stored row must not 500 the whole desktop history page.
     return Message.deserialize_many_safe(
-        chat_db.get_messages(uid, app_id=app_id, chat_session_id=session_id, limit=limit, offset=offset),
+        messages,
         on_error=lambda record, exc: logger.warning(
             'Skipping malformed desktop chat message %s for uid=%s: %s',
             record.get('id') if isinstance(record, dict) else None,
@@ -254,6 +258,7 @@ def reconcile_messages(
         )
     except chat_db.MessageReconcileCursorError as exc:
         raise HTTPException(status_code=400, detail='invalid message reconciliation cursor') from exc
+    messages = chat_file_thumbnails.sign_message_chat_thumbnails(uid, messages)
     # One malformed/legacy stored row must not 500 the reconcile page — guard it
     # the same way the sibling /v2/desktop/messages list does, so the desktop can
     # resume syncing past a poisoned row on the next page.

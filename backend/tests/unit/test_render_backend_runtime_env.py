@@ -783,25 +783,16 @@ def test_desktop_lever_output_tracks_manifest_value_and_escapes_deploy_delimiter
     'env_name,name', (('prod', 'FIRESTORE_DATABASE_ID'), ('dev', 'OMI_FIRESTORE_DATA_PLANE_DATABASE_ID'))
 )
 def test_desktop_firestore_database_output_passes_the_manifest_value_through(monkeypatch, tmp_path, env_name, name):
-    """SCA-6184: desktop-backend gets its Firestore database from the manifest; unset deploys nothing new."""
+    """SCA-6184: desktop-backend gets its Firestore database from the manifest, only under its environment's name."""
     state = tmp_path / 'state.json'
     monkeypatch.setattr('sys.argv', [str(_SCRIPT), '--env', env_name, '--desktop-state-output', str(state)])
     assert _MODULE['main']() == 0
-    empty = '__BACKEND_RUNTIME_ENV_firestore_database_env_vars__'
-    assert f'firestore_database_env_vars<<{empty}\n\n{empty}\n' in _read_workflow_outputs()
-    for key in _MODULE['DESKTOP_FIRESTORE_DATABASE_ENV_NAMES']:
-        assert key not in _MANIFEST['environments'][env_name]['desktop_backend']['env']
-
-    env_config = deepcopy(_MANIFEST['environments'][env_name])
-    env_config['desktop_backend']['env'][name] = {'value': 'omi-uc1', 'category': 'service_discovery'}
-    monkeypatch.setitem(
-        _MODULE['main'].__globals__, '_load_yaml', lambda _path: {'environments': {env_name: env_config}}
-    )
-    Path(os.environ['GITHUB_OUTPUT']).write_text('', encoding='utf-8')
-    assert _MODULE['main']() == 0
-    assert f'firestore_database_env_vars<<{empty}\n{name}=omi-uc1\n{empty}\n' in _read_workflow_outputs()
+    delimiter = '__BACKEND_RUNTIME_ENV_firestore_database_env_vars__'
+    assert f'firestore_database_env_vars<<{delimiter}\n{name}=omi-uc1\n{delimiter}\n' in _read_workflow_outputs()
     entries = json.loads(state.read_text())['services']['desktop-backend']['env']
     assert {'name': name, 'value': 'omi-uc1'} in entries
+    other = set(_MODULE['DESKTOP_FIRESTORE_DATABASE_ENV_NAMES']) - {name}
+    assert not other & set(_MANIFEST['environments'][env_name]['desktop_backend']['env'])
 
 
 def test_staged_desktop_production_controls_render_without_runtime_checkout(tmp_path):
@@ -1020,12 +1011,14 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
     # Nik 2026-12-01 (#26771): the settle-older owner list (his own owner tag only) mounts version 1 on every
     # builder runner; the projection pump inherits it from integration.
     settle_older = ('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', 'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '1')
+    recovery_dsn = ('GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', 'GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', '2')
     pinned = {
-        ('services', 'backend'): {(_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'), settle_older},
+        ('services', 'backend'): {(_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'), settle_older, recovery_dsn},
         **{
-            ('services', name): {settle_older}
-            for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration', 'backend-projection-pump')
+            ('services', name): {settle_older, recovery_dsn}
+            for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration')
         },
+        ('services', 'backend-projection-pump'): {settle_older},
     }
     prod = _MANIFEST['environments']['prod']
     for kind, baseline in (('services', service_baseline), ('jobs', job_baseline)):

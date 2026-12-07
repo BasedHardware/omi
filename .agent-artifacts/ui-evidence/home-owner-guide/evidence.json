@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-voice.png",
+      "platform": "mobile-ios",
+      "description": "Today and the live row precede voice setup, followed by two completed conversations on the first day of a seeded trial.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-home-guide.png",
+      "platform": "mobile-ios",
+      "description": "After dismissing voice setup, the device guide occupies the same slot below the live row and above the first completed conversation.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-home-dismissed.png",
+      "platform": "mobile-ios",
+      "description": "After both prompts are dismissed the conversation list remains on Home.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-activity-setting.png",
+      "platform": "mobile-ios",
+      "description": "Activity under Notifications & Display, reached from the Home gear.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-activity-feed.png",
+      "platform": "mobile-ios",
+      "description": "The Activity entry opens the feed with the seeded daily recap.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-returning-owner.png",
+      "platform": "mobile-ios",
+      "description": "The guide appears for an owner with a voice profile and a basic plan after 32 days away.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "007-mobile-ios-tutorial.png",
+      "platform": "mobile-ios",
+      "description": "Tapping the returning-owner guide opens the device tutorial.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "008-mobile-ios-profile-ready.png",
+      "platform": "mobile-ios",
+      "description": "A trial owner whose voice profile is already set up goes straight to the guide.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "009-mobile-ios-agent-onboarding.png",
+      "platform": "mobile-ios",
+      "description": "The real last onboarding step on iPhone 18 Pro simulator shows seven agent logos, two static example notifications, Choose an agent and Not Now.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "010-mobile-ios-shared-picker.png",
+      "platform": "mobile-ios",
+      "description": "Choose an agent opens the Settings agent picker with account state supplied by a loopback fixture.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "011-mobile-ios-agent-home.png",
+      "platform": "mobile-ios",
+      "description": "Home shows the AI prompt after Today and Live, ahead of the first completed conversation; opening it reaches the same picker.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

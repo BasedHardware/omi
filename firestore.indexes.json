@@ -7564,6 +7564,29 @@
       ]
     },
     {
+      "collectionGroup": "summary_auto_retry",
+      "fieldPath": "due_at",
+      "ttl": false,
+      "indexes": [
+        {
+          "queryScope": "COLLECTION",
+          "order": "ASCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "order": "DESCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "queryScope": "COLLECTION_GROUP",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "pipeline_ledger",
       "fieldPath": "stage",
       "ttl": false,

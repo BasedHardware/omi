@@ -18,13 +18,32 @@ for fragment in 'kind: Job'; do
   fi
 done
 
-# SCA-6184: the database switch renders only when set, and only in prod.
-[[ "$disabled" != *FIRESTORE_DATABASE_ID* ]] || { echo 'an unset firestoreDatabaseId rendered FIRESTORE_DATABASE_ID' >&2; exit 1; }
-[[ "$(render --set-string firestoreDatabaseId=omi-uc1)" == *'{name: FIRESTORE_DATABASE_ID, value: "omi-uc1"}'* ]] ||
-  { echo 'firestoreDatabaseId did not render FIRESTORE_DATABASE_ID' >&2; exit 1; }
+# SCA-6184: the database switch renders only when set, and only in prod. Prod values select omi-uc1.
+[[ "$(render --set-string firestoreDatabaseId=)" != *FIRESTORE_DATABASE_ID* ]] ||
+  { echo 'an unset firestoreDatabaseId rendered FIRESTORE_DATABASE_ID' >&2; exit 1; }
+[[ "$disabled" == *'{name: FIRESTORE_DATABASE_ID, value: "omi-uc1"}'* ]] ||
+  { echo 'prod values did not render FIRESTORE_DATABASE_ID=omi-uc1' >&2; exit 1; }
 if helm template dev-omi-workerd "$chart" --namespace dev-omi-backend --set-string "image.digest=$digest" \
     --set-string firestoreDatabaseId=omi-uc1 >/dev/null 2>&1; then
   echo 'firestoreDatabaseId rendered outside prod' >&2; exit 1
+fi
+
+# Dark installs leave the listener absent. An armed render must bind both
+# Firestore selectors and expose only the internal TLS service.
+[[ "$disabled" != *ERASE_PORT* && "$disabled" != *'-erase'* ]]
+erase=(--set erase.enabled=true --set-string erase.loadBalancerIP=10.0.0.42
+  --set-string erase.tlsSecret=workerd-erase-fixture --set-string erase.audience=fixture
+  --set-string erase.callerSubject=123456)
+erase_render="$(render "${erase[@]}")"
+for fragment in 'networking.gke.io/load-balancer-type: "Internal"' 'targetPort: erase' \
+    'secretName: "workerd-erase-fixture"' '{name: ERASE_FIRESTORE_DATABASE, value: "omi-uc1"}' \
+    '{name: FIRESTORE_DATABASE_ID, value: "omi-uc1"}'; do
+  [[ "$erase_render" == *"$fragment"* ]] || { echo "erase render missing $fragment" >&2; exit 1; }
+done
+if render "${erase[@]}" --set-string firestoreDatabaseId= >/dev/null 2>&1 ||
+   render "${erase[@]}" --set-string erase.tlsSecret= >/dev/null 2>&1; then
+  echo 'erase render accepted incomplete protected configuration' >&2
+  exit 1
 fi
 
 for switch in migration.enabled; do

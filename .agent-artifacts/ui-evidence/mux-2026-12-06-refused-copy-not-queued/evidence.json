@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-refused-copy-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Light, main (top) vs this change (bottom): Offline Sync card, Sync details, On the Way with only refused copies, On the Way with one new recording added",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-refused-copy-dark.png",
+      "platform": "mobile-ios",
+      "description": "Dark, main (top) vs this change (bottom): the same four screens",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-refused-copy-largest-text.png",
+      "platform": "mobile-ios",
+      "description": "Largest text, main (top) vs this change (bottom): the same four screens",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-refused-copy-with-new-recording.png",
+      "platform": "mobile-ios",
+      "description": "Light, main (top) vs this change (bottom): Offline Sync, Sync details and Settings > Device with one new recording next to the refused copies, and Settings > Device with refused copies only",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

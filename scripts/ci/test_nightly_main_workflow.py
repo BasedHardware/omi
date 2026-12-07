@@ -24,6 +24,13 @@ def jobs(text):
 # test suite. Calling it from the nightly graph would cross the no-writes
 # boundary. Its behavioral tests still run via backend-unit-tests.yml.
 PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
+# PR Metadata is event-only: it reads the live PR body and labels on edited,
+# labeled, and unlabeled events. The immutable nightly main snapshot has no PR
+# body or label context; Repo Checks still covers its code and hygiene lanes.
+PR_EVENT_ONLY_WORKFLOWS = {"pr-metadata.yml"}
+# Repo Checks' metadata job moved to the event-only workflow above; it must not
+# run from the pinned nightly reusable call that has no PR body or labels.
+REMOVED_NIGHTLY_JOBS = {"repo-checks.yml": {"metadata-preflight"}}
 
 MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
 
@@ -118,9 +125,18 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "timeout-minutes"): "30",
     ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "runs-on"): "ubuntu-latest",
-    ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "timeout-minutes"): "25",
+    # SCA-6903: Gradle's Maven Central 429 retry window is shared by every
+    # Android job (app/android/gradle.properties: 6 attempts from 10 s, 310 s)
+    # and Flutter retries a throttled build once. The measured cold path is
+    # ~11 min of runner/Flutter setup plus an 11-12 min cold Gradle build, so
+    # two throttled attempts can reach ~33 min and the old 25-min caps turned a
+    # recoverable throttle into a timeout. Every Android Gradle job takes the
+    # emulator job's 35-min ceiling; p50 stays 13.
+    ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "timeout-minutes"): "35",
+    ("mobile-app-checks.yml", "android-compile-smoke", "timeout-minutes"): "35",
+    ("mobile-app-checks.yml", "android-unit-tests", "timeout-minutes"): "35",
     ("mobile-app-checks.yml", "android-unit-tests-merge-group", "runs-on"): "ubuntu-latest",
-    ("mobile-app-checks.yml", "android-unit-tests-merge-group", "timeout-minutes"): "25",
+    ("mobile-app-checks.yml", "android-unit-tests-merge-group", "timeout-minutes"): "35",
     ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "timeout-minutes"): "35",
     ("mobile-app-checks.yml", "ios-compile-check-merge-group", "runs-on"): "macos-26",
@@ -147,7 +163,7 @@ class WorkflowTests(unittest.TestCase):
         for path in WORKFLOWS.glob("*.yml"):
             text = path.read_text()
             triggers = text.split("\njobs:\n", 1)[0]
-            if re.search(r"(?m)^  pull_request:", triggers) and path.name not in PR_SCHEMA_WRITERS:
+            if re.search(r"(?m)^  pull_request:", triggers) and path.name not in PR_SCHEMA_WRITERS | PR_EVENT_ONLY_WORKFLOWS:
                 if path.name == "mobile-pr-checks.yml":
                     self.assertIn("uses: ./.github/workflows/mobile-app-checks.yml", text)
                     expected.add("mobile-app-checks.yml")
@@ -234,7 +250,7 @@ class WorkflowTests(unittest.TestCase):
                 name for workflow, name, field in INTENTIONAL_BUDGET_CHANGES
                 if workflow == filename and field == "runs-on"
             }
-            self.assertEqual(set(before) | approved_jobs, set(after), filename)
+            self.assertEqual(set(before) - REMOVED_NIGHTLY_JOBS.get(filename, set()) | approved_jobs, set(after), filename)
             for name in after:
                 for field in ("runs-on", "timeout-minutes"):
                     pattern = rf"(?m)^    {field}:.*$"

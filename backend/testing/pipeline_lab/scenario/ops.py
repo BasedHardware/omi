@@ -577,7 +577,16 @@ class ScenarioOps(ProductV3Ops):
         landed = {capture_end.UNITS_LANDED_FIELD: self.scenario.at(rec.sealed_at or rec.audio[1]).timestamp()}
         await asyncio.to_thread(
             self._ref(uid, rec).update,
-            {'record_projection_revision': PROJECTION_REVISION, 'has_content': True, **landed},
+            {
+                'record_projection_revision': PROJECTION_REVISION,
+                'has_content': True,
+                **landed,
+                **(
+                    {'sync_live_target': True, 'clock': 'device', 'record_audio_closed': True}
+                    if self.scenario.batch_lane
+                    else {}
+                ),
+            },
         )
         projection = {}
         if wrote is not False:
@@ -594,6 +603,7 @@ class ScenarioOps(ProductV3Ops):
         if rec.appends_to:
             return await self._on_sync_append(uid, rec)
         row = self._row(rec, created=rec.audio[1] if rec.arrives_at is None else rec.arrives_at, status='completed')
+        row['sync_content_revision'] = 1  # The real assignment stamps this before recorded-time classification.
         if rec.receipt_file:
             import hashlib
 

@@ -34,12 +34,16 @@ type config struct {
 	quietRecovery                        bool
 	summaryRepair                        bool
 	notesDedupe                          bool
+	identityStage                        string
+	summaryLedgerTTL                     time.Duration
 	summaryMaxAge                        time.Duration
 	privateArchive, derivedArchive       string
 	objectBucket, objectKMSKey           string
 	retractionOrigin, retractionAudience string
 	referenceOrigin, referenceAudience   string
 	statusAudience, statusCaller         string
+	syncControlAudience                  string
+	syncAdmissionCaller, syncOperator    string
 }
 
 type lookupEnv func(string) (string, bool)
@@ -93,6 +97,8 @@ func readConfig(lookup lookupEnv, migrate bool) (config, error) {
 
 func (c *config) readWorkerConfig(lookup lookupEnv) error {
 	c.firestoreProject, _ = lookup("FIRESTORE_PROJECT")
+	stage, _ := lookup("OMI_ENV_STAGE")
+	c.identityStage = strings.ToLower(strings.TrimSpace(stage))
 	c.encryptionSecret, _ = lookup("ENCRYPTION_SECRET")
 	if !projectID.MatchString(c.firestoreProject) {
 		return errors.New("FIRESTORE_PROJECT must be a Google Cloud project ID")
@@ -120,10 +126,14 @@ func (c *config) readWorkerConfig(lookup lookupEnv) error {
 	if err := c.readFinalizationReference(lookup); err != nil {
 		return err
 	}
-	return c.readFinalizationStatus(lookup)
+	if err := c.readFinalizationStatus(lookup); err != nil {
+		return err
+	}
+	return c.readSyncFinalizationControls(lookup)
 }
 
 func (c *config) readFinalizationAdapters(lookup lookupEnv) error {
+	c.summaryLedgerTTL = pipelineLedgerTTL(lookup)
 	if raw, set := lookup("WORKER_QUIET_RECOVERY_ENABLED"); set {
 		enabled, err := strconv.ParseBool(raw)
 		if err != nil {
@@ -183,6 +193,22 @@ func (c *config) readFinalizationAdapters(lookup lookupEnv) error {
 	}
 	c.retractionOrigin, c.retractionAudience = origin, audience
 	return nil
+}
+
+// Match the Python pipeline ledger kill switch and terminal retention bounds.
+func pipelineLedgerTTL(lookup lookupEnv) time.Duration {
+	flag, _ := lookup("PIPELINE_LEDGER")
+	switch strings.ToLower(strings.TrimSpace(flag)) {
+	case "0", "false", "off", "no":
+		return 0
+	}
+	const minimum, maximum = 26 * 60 * 60, 7 * 24 * 60 * 60
+	raw, _ := lookup("PIPELINE_LEDGER_TERMINAL_TTL_SECONDS")
+	seconds, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		seconds = minimum
+	}
+	return time.Duration(max(minimum, min(maximum, seconds))) * time.Second
 }
 
 func (c *config) readObjectLake(lookup lookupEnv) error {

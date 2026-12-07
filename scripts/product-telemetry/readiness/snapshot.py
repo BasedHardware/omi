@@ -12,11 +12,12 @@ import conversation_text_latency as report
 def connection_args(parser):
     parser.add_argument("--project", required=True)
     parser.add_argument("--gcloud-configuration")
+    parser.add_argument("--database", default="(default)", help="Firestore database ID that serves production")
 
 
 class Snapshot(report.Firestore):
-    def __init__(self, read_at, start, cutoff, *, project, configuration):
-        super().__init__(project, report.token_source(configuration))
+    def __init__(self, read_at, start, cutoff, *, project, configuration, database="(default)"):
+        super().__init__(project, report.token_source(configuration), database=database)
         self.start = start
         self.cutoff = cutoff
         self.epoch = read_at
@@ -25,7 +26,8 @@ class Snapshot(report.Firestore):
     def _post(self, url, body):
         return super()._post(url, {**body, "readTime": self.read_at})
 
-    def conversation_rows(self, low, high):
+    def conversation_rows(self, low, high, fields=None):
+        """Rows created in the slice. ``fields`` replaces the readiness selection for another collector."""
         q = {
             "from": [{"collectionId": "conversations", "allDescendants": True}],
             "where": report._all_of(
@@ -33,7 +35,7 @@ class Snapshot(report.Firestore):
                 report._field_filter("created_at", "LESS_THAN", {"timestampValue": report._iso(high)}),
             ),
             "orderBy": [{"field": {"fieldPath": k}, "direction": "ASCENDING"} for k in ("created_at", "id")],
-            "select": {"fields": [{"fieldPath": k} for k in (*report.CONVERSATION_FIELDS, "source")]},
+            "select": {"fields": [{"fieldPath": k} for k in fields or (*report.CONVERSATION_FIELDS, "source")]},
             "limit": report.PAGE,
         }
         response = self._post(self.base + ":runQuery", {"structuredQuery": q})
@@ -44,8 +46,8 @@ class Snapshot(report.Firestore):
             middle = (low + high) // 2
             if middle <= low:
                 raise RuntimeError("Unpageable one-second time slice")
-            yield from self.conversation_rows(low, middle)
-            yield from self.conversation_rows(middle, high)
+            yield from self.conversation_rows(low, middle, fields)
+            yield from self.conversation_rows(middle, high, fields)
             return
         for doc in docs:
             parts = doc["name"].split("/documents/", 1)[1].split("/")

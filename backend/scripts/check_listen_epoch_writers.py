@@ -95,7 +95,7 @@ INVENTORY: dict[str, Writer] = {
     ),
     'backend/database/batch_pipeline_intake.py::admit': _writer(
         NOT_LIVE,
-        "Tx.put targets only batch-pipeline store collections (artifacts, scheduler jobs, intakes, content) at batch_pipeline_intake.py; intake silence settles a staged result into ordered merge, never a conversation doc",
+        "Admission patches conversations.record_lane_owner for record-origin uploads (batch_pipeline_intake.py:222-236), but that field is outside the socket's watched epoch fields; intake silence otherwise settles a staged result through batch-pipeline collections into ordered merge",
     ),
     'backend/database/batch_pipeline_coalescing.py::enqueue': _writer(
         NOT_LIVE,
@@ -693,6 +693,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/utils/sync/owner_cancel_legacy.py::_fence': _writer(
         NOT_LIVE,
         "Owner cancel of a held legacy sync upload: writes cap holds, the hold summary and the sync_content_ledger doc whose 'status' it sets (owner_cancel_legacy.py:120-146). No conversation row is written.",
+    ),
+    'backend/utils/sync/processing_hold.py::settlement_patch': _writer(
+        NOT_LIVE,
+        'Builds the hold and custody patch in memory. The held source and its wake are written by the caller.',
     ),
     'backend/utils/sync/pipeline.py::_reprocess_conversation_after_update': _writer(
         NOT_LIVE,

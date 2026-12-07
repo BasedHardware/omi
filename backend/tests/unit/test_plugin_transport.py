@@ -9,7 +9,13 @@ import pytest
 from fastapi import HTTPException
 
 from testing.import_isolation import load_module_fresh, stub_modules
-from utils.plugin_transport import PluginTransport, authorize_app_setup, plugin_transport, strip_launch_credentials
+from utils.plugin_transport import (
+    ZAPIER_CONNECTION_SCOPE,
+    PluginTransport,
+    authorize_app_setup,
+    plugin_transport,
+    strip_launch_credentials,
+)
 
 KEY = 'synthetic-transport-secret-with-32-bytes'
 APP = 'synthetic-pcloud'
@@ -31,12 +37,29 @@ def test_unregistered_legacy_app_is_unchanged(monkeypatch, raw):
         '{bad',
         json.dumps({APP: {'base_url': 'http://localhost', 'key': KEY}}),
         json.dumps({APP: {'base_url': 'https://backup.example.invalid', 'key': 'short'}}),
+        json.dumps(
+            {APP: {'base_url': TRANSPORT.base_url, 'key': KEY, 'health_path': '//other.example.invalid/health'}}
+        ),
     ],
 )
 def test_bad_registration_fails_closed(monkeypatch, raw):
     monkeypatch.setenv('OMI_PLUGIN_TRANSPORT_JSON', raw)
     with pytest.raises(ValueError):
         plugin_transport(APP)
+
+
+def test_health_url_uses_the_registered_app_path(monkeypatch):
+    monkeypatch.setenv(
+        'OMI_PLUGIN_TRANSPORT_JSON',
+        json.dumps(
+            {
+                APP: {'base_url': TRANSPORT.base_url, 'key': KEY},
+                'zapier': {'base_url': 'https://plugins.example.invalid/', 'key': KEY, 'health_path': '/zapier/health'},
+            }
+        ),
+    )
+    assert plugin_transport(APP).health_url() == TRANSPORT.base_url + '/health'
+    assert plugin_transport('zapier').health_url() == 'https://plugins.example.invalid/zapier/health'
 
 
 def test_setup_urls_are_per_account_deep_copies(monkeypatch):
@@ -89,6 +112,19 @@ def test_delivery_binds_body_path_and_principal():
     assert len(claims['sha256']) == 64
     with pytest.raises(ValueError):
         TRANSPORT.decode(headers['X-Omi-Plugin-Authorization'], 'setup')
+
+
+def test_zapier_connection_credential_is_distinct_from_the_setup_grant():
+    setup = TRANSPORT.token('user-a', 'setup')
+    token = TRANSPORT.zapier_connection_token(setup)
+    claims = TRANSPORT.decode(token, ZAPIER_CONNECTION_SCOPE)
+    assert claims['sub'] == 'user-a'
+    assert claims['jti'] != TRANSPORT.decode(setup, 'setup')['jti']
+    assert 'exp' not in claims
+    with pytest.raises(jwt.MissingRequiredClaimError):
+        TRANSPORT.decode(token, 'setup')
+    with pytest.raises(ValueError):
+        TRANSPORT.decode(setup, ZAPIER_CONNECTION_SCOPE)
 
 
 def test_owner_edit_cannot_persist_a_launch_capability(monkeypatch):

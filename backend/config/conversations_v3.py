@@ -218,10 +218,43 @@ def settle_on_landing_enabled(*, custom_timing: bool, cohesion: bool, derive: bo
 SETTLE_OLDER_OWNERS_ENV = 'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS'
 
 
+# Surgical pipeline quality (ruling: R-20261026-02). Each is a kill switch: on unless set to a false word, read
+# per call, so an env edit reverts its surface on the next pass with no deploy.
+SURGICAL_COHESION_ENV = 'CONVERSATIONS_V3_SURGICAL_COHESION'
+SETTLE_OLDER_DEFAULT_ENV = 'CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT'
+R20261026_02_GATE_ENV = 'CONVERSATIONS_R20261026_02_V3_GATE'
+QUALITY_GUARDS_ENV = 'CONVERSATIONS_V3_QUALITY_GUARDS'
+DAILY_SYNTHESIS_ENV = 'CONVERSATIONS_DAILY_SYNTHESIS_V2'
+
+
+def surgical_cohesion_enabled() -> bool:
+    """One wear stretch is one card (outline rule, sit-down join across people, no forced word floor) and the
+    outline reads clock times in the owner's capture timezone."""
+    return default_on(SURGICAL_COHESION_ENV)
+
+
+def r20261026_02_gate_enabled() -> bool:
+    """Hidden, media, background, bystander and noise cards stay out of every life-graph consumer."""
+    return default_on(R20261026_02_GATE_ENV)
+
+
+def quality_guards_enabled() -> bool:
+    """Zero-owner memory/task guard, non-owner repeat collapse and write-time hollow/fragment Home hide."""
+    return default_on(QUALITY_GUARDS_ENV)
+
+
+def daily_synthesis_enabled() -> bool:
+    """The admitted-only daily synthesis replaces the legacy daily summary prompt (fallback on any failure)."""
+    return default_on(DAILY_SYNTHESIS_ENV)
+
+
 def settle_older_owner(uid) -> bool:
     """Whether an older stretch of this owner's device-sync files settles on landing too (#26771): the hold, its
-    off-page sibling lookup and its settlement wakes. Default empty: off, and every pass is main's. Owner tags
+    off-page sibling lookup and its settlement wakes. On for every owner while
+    ``CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT`` is on (default); off restores the allowlist: owner tags
     (sha256(uid)[:12]) or ``*``, read per pass, so an env edit applies on the next one."""
+    if bool(uid) and default_on(SETTLE_OLDER_DEFAULT_ENV):
+        return True
     listed = {tag.strip().lower() for tag in os.getenv(SETTLE_OLDER_OWNERS_ENV, '').split(',')}
     listed.discard('')
     return bool(uid) and ('*' in listed or hashlib.sha256(str(uid).encode()).hexdigest()[:12] in listed)

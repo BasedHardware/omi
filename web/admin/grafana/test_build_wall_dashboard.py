@@ -109,7 +109,7 @@ class WallV2Contract(unittest.TestCase):
         self.assertTrue(all("people" not in n.lower() for n in names), names)
         headline = [t["root_selector"] for p in stats.values() for t in p["targets"]]
         for key in ["wau", "dau", "mau", "activation", "capture", "retained", "established",
-                    "mrr", "arpmau", "hardware", "netCost"]:
+                    "mrr", "arpmau", "hardware", "fixedCloud"]:
             self.assertIn(f"frames.{key}", headline)
 
     def test_each_stat_has_an_api_delta_strip_in_field_order(self):
@@ -199,7 +199,11 @@ class WallV2Contract(unittest.TestCase):
         from build_wall_dashboard import help_selector, help_texts
         board = load("omi-tv-v2")
         variables = {v["name"]: v for v in board["templating"]["list"]}
-        self.assertEqual(set(variables), {*help_texts(), "costTitle"})
+        self.assertEqual(set(variables), {*help_texts(), "costTitle", "costLabel"})
+        self.assertEqual(
+            variables["costLabel"]["query"]["infinityQuery"]["root_selector"],
+            help_selector("Fixed cloud", "All-in/day"),
+        )
         for name, (ledger, legacy) in help_texts().items():
             v = variables[name]
             # Hidden, out of the kiosk URL, re-read with the board's time range.
@@ -493,12 +497,21 @@ class WallV2Contract(unittest.TestCase):
         # stat names stay short (no wrap at 1440), the description carries scope.
         health = next(p for p in board["panels"] if p["title"] == "Health")
         blob = json.dumps(health, ensure_ascii=False)
-        self.assertIn("All-in/day", blob)
+        self.assertIn("Fixed cloud", blob)
         self.assertIn("Uptime", blob)
         from build_wall_dashboard import help_texts
+        fc_override = next(o for o in health["fieldConfig"]["overrides"] if o["matcher"]["options"] == "Fixed cloud")
+        fc_props = {p["id"]: p["value"] for p in fc_override["properties"]}
+        # The fixed-cloud target is private and the tile also serves the legacy
+        # all-in rollback, so no absolute cap is coloured here and no cap number
+        # reaches the checked-in board.
+        self.assertNotIn("thresholds", fc_props)
+        self.assertNotIn("color", fc_props)
+        self.assertNotIn("500", json.dumps(health))
         self.assertEqual(health["description"], "${healthHelp}")
         for text in help_texts()["healthHelp"]:  # ledger and rollback text alike
             self.assertIn("attempt-weighted", text)
+            self.assertNotIn("$500", text)
         self.assertNotIn('"Cost / day"', blob)
         self.assertNotIn('"Cost / user"', blob)
 
@@ -512,6 +525,13 @@ class WallV2Contract(unittest.TestCase):
         self.assertEqual(tile["type"], "stat")
         self.assertEqual(tile["targets"][0]["url"].rsplit("/", 1)[1], "health")
         self.assertEqual(tile["targets"][0]["root_selector"], "frames.variableMargin")
+        self.assertEqual([c["selector"] for c in tile["targets"][0]["columns"]], ["marginPct"])
+        self.assertEqual([c["text"] for c in tile["targets"][0]["columns"]], ["Variable margin"])
+        # Trial-adjusted margin is hidden until margin_daily emits a validated
+        # producer for the trial-adjustment columns; a null series never ships.
+        self.assertNotIn("trialAdjustedMarginPct", json.dumps(tile))
+        self.assertNotIn("Trial-adj", json.dumps(tile))
+        self.assertNotIn("transformations", tile)
         self.assertEqual(tile["options"]["graphMode"], "area")
         # The reducer is `last`, never `lastNotNull`: a day without an MRR book
         # snapshot nulls that day's margin, and the headline must show the

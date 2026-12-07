@@ -11,6 +11,7 @@ export 'conversation_page_headers.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'package:omi/services/wals/shared_capture_wire.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -45,6 +46,7 @@ import 'package:omi/services/phone_first/phone_first.dart';
 
 part 'sync_job_fetch.dart';
 part 'wal_receipt_lookup.dart';
+part 'shared_capture_receipt.dart';
 part 'conversation_home_list.dart';
 part 'conversation_search_decode.dart';
 
@@ -222,11 +224,14 @@ Future<List<ServerConversation>> getConversations({
   return result.items;
 }
 
+const _homeListTranscriptHeader = 'X-Omi-Home-List-Transcript';
+
 // Same as [getConversations] but reports whether the request actually
 // succeeded. An empty `items` with `ok == false` means the fetch failed
 // (no response / non-200, e.g. auth token not ready right after a cold
 // start) — which callers must NOT treat as "the user has no conversations".
 Future<({List<ServerConversation> items, bool ok, bool truncated})> getConversationsResult({
+  bool acceptHomeListTranscriptEvidence = false,
   Map<String, List<ServerConversation>> heldHomeEpisodes = const {},
   void Function(int)? onStorageCount,
   void Function(ConversationPageHeaders)? onPageHeaders,
@@ -268,6 +273,7 @@ Future<({List<ServerConversation> items, bool ok, bool truncated})> getConversat
       url: url,
       headers: {
         'X-Omi-Home-Ownership': '1',
+        if (acceptHomeListTranscriptEvidence) _homeListTranscriptHeader: '1',
         if (pairs.isNotEmpty) 'X-Omi-Home-Episode-Ids': pairs.join(','),
         if (homeMode != null) ConversationPageHeaders.homeModeHeader: homeMode,
       },
@@ -806,6 +812,7 @@ class ConversationApi {
   final ApiSend? _send;
 
   Future<ApiResult<List<ServerConversation>>> list({
+    bool acceptHomeListTranscriptEvidence = false,
     int limit = 50,
     int offset = 0,
     List<ConversationStatus> statuses = const [],
@@ -821,6 +828,7 @@ class ConversationApi {
     String? homeMode,
   }) =>
       _listHomeConversations(this,
+          acceptHomeListTranscriptEvidence: acceptHomeListTranscriptEvidence,
           limit: limit,
           offset: offset,
           cursor: cursor,
@@ -1184,20 +1192,16 @@ final _walCoverageWaits = WalCoverageWaits(
   (key, value) => SharedPreferencesUtil().saveString(key, value),
 );
 
+bool syncWalHasAnyCoverageWaits() => _walCoverageWaits.hasAnyTracked(SharedPreferencesUtil().uid);
+
 bool syncWalHasUnresolvedCoverage(String? filePath) =>
-    filePath != null &&
-    filePath.isNotEmpty &&
-    _walCoverageWaits.hasTrackedName(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+    _walCoverageWaits.hasTrackedFilePath(SharedPreferencesUtil().uid, filePath);
 
 bool syncWalCoverageRecoveryDue(String? filePath) =>
-    filePath != null &&
-    filePath.isNotEmpty &&
-    _walCoverageWaits.recoveryDue(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+    _walCoverageWaits.recoveryDueForFilePath(SharedPreferencesUtil().uid, filePath);
 
 bool syncWalCoverageIsPaced(String? filePath) =>
-    filePath != null &&
-    filePath.isNotEmpty &&
-    _walCoverageWaits.isPaced(SharedPreferencesUtil().uid, Uri.file(filePath).pathSegments.last);
+    _walCoverageWaits.isPacedFilePath(SharedPreferencesUtil().uid, filePath);
 
 Future<String?> _probeWalCoverage(
     String owner, String target, List<Map<String, String>> claims, String bundleKey, String? recordingSessionId) async {
@@ -1542,31 +1546,44 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     // Measurement only; absent when nothing was parked for this upload.
     final uploadTrace = files.isEmpty ? null : UploadTrace.instance.take(files.first.path);
     await attempt?.remember();
-    var response = await makeMultipartApiCall(
-      url: url,
-      files: files,
-      onAttemptBody: PhoneResourceObservations.instance.uploadAttempt,
-      headers: {
-        if (captureManifest != null) 'X-Omi-Sync-Capture-Manifest': captureManifest,
-        if (captureManifest != null) 'X-Omi-Wal-Retry': '1',
-        if (owner.isNotEmpty) WalCoverageWaits.header: '1',
-        if (recoveryGrant != null) WalCoverageWaits.recoveryHeader: recoveryGrant,
-        if (captureEvidence != null) 'X-Omi-Capture-Evidence': captureEvidence,
-        if (geolocation != null) 'X-Omi-Conversation-Geolocation': jsonEncode(geolocation.toJson()),
-        if (uploadTrace != null) 'X-Omi-Upload-Trace': uploadTrace.trace,
-        ...PhoneFirst.headers(),
-      },
-      headersAtSend: () {
-        if (SharedPreferencesUtil().uid != owner) {
-          throw const SyncUploadHttpException(401, 'Upload account changed');
-        }
-        return {
-          ...UploadTrace.instance.holdHeadersAtSend(uploadTrace, holdEnabled: MobileBatchUploadHoldGate.enabled()),
-          ...UploadTrace.instance.measurementHeadersAtSend(uploadTrace),
-        };
-      },
-      onUploadProgress: onUploadProgress,
-    );
+    final sparse = await _prepareSharedReceipt(owner, conversationId, captureEvidence, files);
+    Future<http.Response> send(_SparseUpload? plan) => makeMultipartApiCall(
+          url: plan == null
+              ? url
+              : Uri.parse('${Env.apiBaseUrl}v2/capture-receipts/upload').replace(queryParameters: query).toString(),
+          wireBytes: plan?.wireBytes ?? const {},
+          files: files,
+          onAttemptBody: PhoneResourceObservations.instance.uploadAttempt,
+          headers: {
+            if (plan != null) 'X-Omi-Shared-Receipt': plan.descriptor,
+            if (captureManifest != null) 'X-Omi-Sync-Capture-Manifest': captureManifest,
+            if (captureManifest != null) 'X-Omi-Wal-Retry': '1',
+            if (owner.isNotEmpty) WalCoverageWaits.header: '1',
+            if (recoveryGrant != null) WalCoverageWaits.recoveryHeader: recoveryGrant,
+            if (captureEvidence != null) 'X-Omi-Capture-Evidence': captureEvidence,
+            if (geolocation != null) 'X-Omi-Conversation-Geolocation': jsonEncode(geolocation.toJson()),
+            if (uploadTrace != null) 'X-Omi-Upload-Trace': uploadTrace.trace,
+            ...PhoneFirst.headers(),
+          },
+          headersAtSend: () {
+            if (SharedPreferencesUtil().uid != owner) {
+              throw const SyncUploadHttpException(401, 'Upload account changed');
+            }
+            return {
+              ...UploadTrace.instance.holdHeadersAtSend(uploadTrace, holdEnabled: MobileBatchUploadHoldGate.enabled()),
+              ...UploadTrace.instance.measurementHeadersAtSend(uploadTrace),
+            };
+          },
+          onUploadProgress: onUploadProgress,
+        );
+
+    var response = await send(sparse.wireBytes.isEmpty ? null : sparse);
+    if (sparse.wireBytes.isNotEmpty &&
+        (response.statusCode == 404 ||
+            response.statusCode == 405 ||
+            (response.statusCode == 409 && response.headers['x-omi-shared-receipt'] == 'miss'))) {
+      response = await send(null);
+    }
 
     if (SharedPreferencesUtil().uid != owner) {
       throw const SyncUploadHttpException(401, 'Upload account changed');
@@ -1773,7 +1790,7 @@ Future<SyncReceiptBatch> waitForSyncReceipts(List<String> jobs, Future<void> abo
     ..headers.addAll(headers)
     ..headers['Content-Type'] = 'application/json'
     // omi-perf-allow: history-json-on-ui -- the job ids being waited on, a handful per request
-    ..body = jsonEncode({'job_ids': jobs});
+    ..body = jsonEncode({'job_ids': jobs, 'polls_waiting_jobs': true});
   final stream = await HttpPoolManager.instance.sendStreaming(request, timeout: const Duration(seconds: 28));
   final response = await http.Response.fromStream(stream).timeout(const Duration(seconds: 5));
   if (response.statusCode == 429) {

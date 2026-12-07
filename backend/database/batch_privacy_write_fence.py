@@ -112,7 +112,7 @@ def _changes_answer(write: Any, fields: frozenset[str]) -> bool:
     # An upsert can change document existence even when its field mask is only
     # metadata. Only a masked update whose precondition proves existence may be
     # excluded, and only when no mask or transform path is a privacy field.
-    if write.delete or not _proves_existence(write) or not Write.pb(write).HasField('update_mask'):
+    if not write.update.name or not _proves_existence(write) or not Write.pb(write).HasField('update_mask'):
         return True
     paths = [*write.update_mask.field_paths, *(t.field_path for t in write.update_transforms)]
     return any(path.split('.', 1)[0].strip('`') in fields for path in paths)
@@ -257,13 +257,15 @@ def token_write(path: str) -> Write:
 def augment_commit(
     request: Any, *, invalidations: set[str] | None = None, sweep_counts: list[int] | None = None
 ) -> tuple[Any, int]:
-    writes = (request.get('writes') if isinstance(request, dict) else request.writes) or ()
+    # Normalize dictionary requests before comparing with the protobuf writes
+    # produced by the Home hook. The unchanged path still returns the original.
+    writes = [Write(write) for write in request.get('writes') or ()] if isinstance(request, dict) else request.writes
     count = len(writes)
     home_writes = augment_home_writes(writes)
     tokens = authority_tokens(writes)
     if invalidations is not None:
         invalidations.update(tokens)
-    if not tokens and len(home_writes) == count:
+    if not tokens and len(home_writes) == count and all(a == b for a, b in zip(writes, home_writes)):
         return request, count
     prepared = CommitRequest(request)
     del prepared.writes[:]

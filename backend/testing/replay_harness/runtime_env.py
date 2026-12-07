@@ -56,6 +56,12 @@ class RuntimeEnv:
         if any(name in settings and settings[name] != value for name, value in self.values.items()):
             raise ValueError('runtime env conflicts with hermetic replay settings')
         settings.update(self.values)
+        if self.service == 'pusher':
+            # Replay calls product helpers directly, without Pusher's startup
+            # defaults. Model those defaults locally while keeping the report
+            # based on the bindings that were actually rendered.
+            settings.setdefault('BATCH_READY_COUNT_CAP_ENABLED', 'false')
+            settings.setdefault('DELETION_MARKER_FOUND_CACHE', 'false')
 
 
 def allowed(name):

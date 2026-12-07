@@ -332,115 +332,50 @@ class _FreeMinutesRowState extends State<FreeMinutesRow> {
     }
   }
 
-  static final TextStyle _upgradeStyle = OmiType.subhead.copyWith(fontWeight: FontWeight.w600);
-
-  /// How [text] lays out in [width], as the row will draw it.
-  static ({double width, int lines}) _lines(BuildContext context, String text, TextStyle style, double width) {
-    final painter = TextPainter(
-      text: TextSpan(text: text, style: DefaultTextStyle.of(context).style.merge(style)),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-      locale: Localizations.maybeLocaleOf(context),
-    )..layout(maxWidth: width);
-    final result = (width: painter.width, lines: painter.computeLineMetrics().length);
-    painter.dispose();
-    return result;
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final warning = widget.warning;
-    final bodySize = OmiType.body.fontSize!;
-    final largeText = MediaQuery.textScalerOf(context).scale(bodySize) > bodySize * 1.3;
     final title = l10n.freeMinutesUsedTitle(warning.usedMinutes, warning.limitMinutes);
     // The month ends at a UTC midnight: the reader sees the day that is on their phone.
     final resets = l10n.freeMinutesResets(OmiDateFormat.of(context).monthDay(warning.resetsAt.toLocal()));
-    final metaStyle = OmiType.footnote.copyWith(color: OmiColors.textSecondary);
-    final message = Row(
-      children: [
-        ExcludeSemantics(
-          child: SizedBox.square(
-            dimension: HomeRowShell.tileExtent,
-            child: Icon(Icons.timelapse_rounded, size: 20, color: OmiColors.textTertiary),
-          ),
-        ),
-        const SizedBox(width: OmiSpacing.sm),
-        Expanded(
-          child: MergeSemantics(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(title, style: OmiType.body),
-                Text(resets, style: metaStyle),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-    final upgrade = OmiButton.secondary(
-      key: const ValueKey('free_minutes_upgrade'),
-      label: l10n.upgrade,
-      size: OmiButtonSize.compact,
-      pill: true,
-      // A long label wraps inside its share of the row instead of squeezing the numbers out.
-      maxLines: 2,
-      onPressed: () => _answer(upgrade: true),
-    );
-    final dismiss = OmiIconButton(
-      key: const ValueKey('free_minutes_dismiss'),
-      icon: const Icon(Icons.close_rounded, size: 18),
-      label: l10n.dismiss,
-      color: OmiColors.textTertiary,
-      onPressed: () => _answer(upgrade: false),
-    );
-    // No card of its own: the row sits on the page, on the lines the cards below keep their content
-    // on. The X keeps its 44 pt target; its glyph ends where the cards' content ends.
-    const gutter = OmiSpacing.md + 14;
+    final used = warning.limitMinutes <= 0 ? 1.0 : (warning.usedMinutes / warning.limitMinutes).clamp(0.0, 1.0);
     return HomeRowRenderObserver(
       shouldObserve: () => _inFront && !_answered && !FreeMinutesRow._shownThisSession.contains(_shownKey),
       onComposited: () => WidgetsBinding.instance.addPostFrameCallback((_) => _countShown()),
-      child: Padding(
+      // A Home row whose second line is the month's use as a bar: tap opens the plans, swipe answers it.
+      child: HomeRowShell(
         key: const ValueKey('free_minutes_row'),
-        padding: const EdgeInsetsDirectional.fromSTEB(gutter, OmiSpacing.xs, gutter - 13, 0),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            // Beside the copy while the sentence stays within two lines and the date on one; a
-            // longer language or larger text puts Upgrade under the copy instead of breaking words.
-            final labelWidth = _lines(context, l10n.upgrade, _upgradeStyle, double.infinity).width;
-            final buttonWidth = labelWidth + OmiSpacing.md * 2 + 2;
-            final copyWidth =
-                constraints.maxWidth - HomeRowShell.tileExtent - OmiSpacing.sm - OmiSpacing.xs - buttonWidth - 44;
-            final beside = !largeText &&
-                buttonWidth <= constraints.maxWidth * 0.4 &&
-                copyWidth > 0 &&
-                _lines(context, title, OmiType.body, copyWidth).lines <= 2 &&
-                _lines(context, resets, metaStyle, copyWidth).lines <= 1;
-            if (beside) {
-              return Row(
-                children: [
-                  Expanded(child: message),
-                  const SizedBox(width: OmiSpacing.xs),
-                  upgrade,
-                  dismiss,
-                ],
-              );
-            }
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [Expanded(child: message), dismiss],
+        tile: HomeRowTile(child: Icon(Icons.timelapse_rounded, size: 20, color: OmiColors.textPrimary)),
+        title: title,
+        titleMaxLines: 2,
+        subtitleWidget: Row(
+          children: [
+            Expanded(
+              child: ClipRRect(
+                borderRadius: OmiRadius.pillAll,
+                child: LinearProgressIndicator(
+                  key: const ValueKey('free_minutes_bar'),
+                  value: used,
+                  minHeight: 4,
+                  backgroundColor: OmiColors.surface3,
+                  color: OmiColors.textPrimary,
                 ),
-                Padding(padding: const EdgeInsetsDirectional.only(end: 13), child: upgrade),
-              ],
-            );
-          },
+              ),
+            ),
+            const SizedBox(width: OmiSpacing.xs),
+            // Shares the line with the bar: a long locale or large text shortens it instead of overflowing.
+            Flexible(
+              child: Text(resets, style: HomeRowShell.subtitleStyle, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          ],
         ),
+        semanticsLabel: '$title, $resets',
+        semanticsHint: l10n.upgrade,
+        trailing: HomeRowShell.chevron(),
+        onTap: () => _answer(upgrade: true),
+        onDismiss: () => _answer(upgrade: false),
+        dismissLabel: l10n.dismiss,
       ),
     );
   }

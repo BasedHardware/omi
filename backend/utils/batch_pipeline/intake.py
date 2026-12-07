@@ -65,10 +65,10 @@ from utils.batch_pipeline.capture_decode import (
 )
 from utils.batch_pipeline.future_capture_decode import decode_future_units
 from utils.sync import future_capture_request
+from utils.sync.clock_run import ESTIMATED_POLICY
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
 from utils.sync.receipt_clock import (
     POLICY as FUTURE_CLOCK_POLICY,
-    ESTIMATED_POLICY,
     FutureCaptureRefused,
     FutureCaptureRetry,
 )
@@ -83,8 +83,8 @@ from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.intake_silence import inspect_intake_audio, intake_silence_drop_enabled, silence_duration
 from utils.batch_pipeline.owner_cancel import cancelled_status
 from database.outbox import OutboxKind, outbox_for
-from utils.batch_pipeline import fresh_class, gpu_overflow
-from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
+from utils.batch_pipeline import fresh_class, gpu_overflow, live_receipt_overlap
+from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue, resolve_route
 from utils.batch_pipeline.route_selection import overflow_language as route_overflow_language, select_route
 from utils.sync import lanes, legacy_dark
 from utils.sync.legacy_dark import LegacySyncMode
@@ -216,8 +216,10 @@ def _terminally_held(job: dict) -> bool:
     Its encrypted artifacts stay server-side for a reviewed operator redrive, so
     a re-upload can neither change the outcome nor add a recovery path.
     """
-    return (job.get('state') == 'quarantined' and job.get('recovery_state') == 'failed_held') or (
-        job.get('state') == 'dead' and job.get('dead_letter_reason') == 'held_expired'
+    return (
+        job.get('state') == 'quarantine_parked'
+        or (job.get('state') == 'quarantined' and job.get('recovery_state') == 'failed_held')
+        or (job.get('state') == 'dead' and job.get('dead_letter_reason') == 'held_expired')
     )
 
 
@@ -694,6 +696,7 @@ def _select_intake_route(
     store: FirestoreStore,
     priority: int,
     sync_predecessor: bool,
+    batch_owned: bool = False,
 ) -> tuple[SttRoute, bool, str | None]:
     """Restore immediate overflow at the backend-sync upload boundary only."""
     saturated = (
@@ -709,6 +712,10 @@ def _select_intake_route(
         vendor_eligible=vendor_table and mode is not LegacySyncMode.ON,
         immediate_gpu_overflow=saturated,
     )
+    if known_unsupported_batch_language(language):
+        route = decision.route if decision.route.stt_route == 'provider' else resolve_route(language, byok=byok)
+        if route.stt_route == 'provider' and (mode is not LegacySyncMode.ON or batch_owned):
+            return route, True, None
     provider = mode is not LegacySyncMode.ON and decision.route.stt_route == 'provider'
     deferred = (
         None
@@ -766,7 +773,12 @@ async def _upload_languages(
         # while legacy drains or is dark) is not capability proof without single-language mode.
         inherited = None
         language = input_language = 'multi'
-    if mode is LegacySyncMode.ON and language_guard_enabled() and language_class(input_language) == 'unsupported':
+    if (
+        mode is LegacySyncMode.ON
+        and target.get('record_lane_owner') != 'batch_sync_v1'
+        and language_guard_enabled()
+        and language_class(input_language) == 'unsupported'
+    ):
         # Main's prerecorded language guard; with legacy draining or dark the C8
         # provider-STT route below serves unsupported speech instead of legacy.
         record_route('intake', input_language, 'multilingual')
@@ -1039,6 +1051,7 @@ async def accept_upload(
             store=store,
             priority=int(seed.priority),
             sync_predecessor=sync_predecessor and lane == lanes.SyncLane.FRESH.value,
+            batch_owned=target.get('record_lane_owner') == 'batch_sync_v1',
         )
         route_guarded_units = not provider and guarded_unit_provider_enabled()
         # Contract (c): admission records the route it actually takes. A unit that
@@ -1054,6 +1067,7 @@ async def accept_upload(
         # 'multi' languages.
         if (
             mode is LegacySyncMode.ON
+            and not provider
             and policy.live_record_enabled
             and (route.stt_route == 'provider' or language in {'', 'multi'})
         ):
@@ -1301,14 +1315,43 @@ async def accept_upload(
             )
             if silent_seconds is not None:
                 phase = 'stage_silence'
-                result_uri = await run_blocking(
-                    storage_executor,
-                    artifacts.stage_intake_silence,
-                    staged,
-                    silent_seconds,
-                    record_origin=record_origin,
-                )
-                silent_results[item.segment_id] = WorkResult(item.segment_id, result_uri, 'silence')
+                try:
+                    result_uri = await run_blocking(
+                        storage_executor,
+                        artifacts.stage_intake_silence,
+                        staged,
+                        silent_seconds,
+                        record_origin=record_origin,
+                    )
+                except Exception:
+                    record_fallback(
+                        component='sync_dispatch',
+                        from_mode='strict_vad',
+                        to_mode='normal_admission',
+                        reason='silence_result_staging_failed',
+                        outcome='degraded',
+                    )
+                    silent_seconds = None
+                    phase = 'language_probe'
+                    language_decision, _ = await _classify_unit(memo, store, item, input_language, unit.wav)
+                    proof = _frozen_language_proof(input_language, language_decision)
+                    await _route_guarded_unit(
+                        unit_routes,
+                        item.segment_id,
+                        proof['stt_language'],
+                        uid,
+                        policy,
+                        vendor_table,
+                        route_guarded_units,
+                    )
+                    repair_languages[item.segment_id] = proof
+                    packing.note(item.segment_id, unit, proof)
+                    staged = replace(
+                        staged,
+                        requires_compute_admission=(not provider and item.segment_id not in unit_routes),
+                    )
+                else:
+                    silent_results[item.segment_id] = WorkResult(item.segment_id, result_uri, 'silence')
             items.append(staged)
             phase = 'decode'
         if not items and serving_for('CAPTURE_COVERAGE_MODE', uid):
@@ -1339,6 +1382,25 @@ async def accept_upload(
         )
         intake_refusal = await _probe_upload_allowance(store, uid, policy, lane, items, source_aliases)
         accepted_at = time.time()
+        live_receipt_proof = None
+        if (
+            live_receipt_overlap.enabled()
+            and client_platform == 'ios'
+            and client_device_id
+            and upload_capture_trust(intake_context) == 'untrusted'
+            and not (intake_context or {}).get('capture_source_conversation_id')
+            and not (conversation_id or decode is not None or repair_job_id or _coalescing_group or source_aliases)
+        ):
+            items, live_receipt_proof = await run_blocking(
+                storage_executor,
+                live_receipt_overlap.prepare,
+                store,
+                artifacts,
+                items,
+                binding,
+                accepted_at,
+                kind='receipt',
+            )
         packing_observations = packing.observations(
             subscription=user.get('subscription'),
             protection=context,
@@ -1414,6 +1476,7 @@ async def accept_upload(
             coalescing_group=_coalescing_group,
             source_aliases=source_aliases,
             packing_observations=packing_observations,
+            **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
             intake_refusal=intake_refusal,
             tail_capture_received_at=(
                 tail_capture_received_at

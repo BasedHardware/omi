@@ -1,9 +1,11 @@
 """Admission protocol fencing and rollback with synthetic content identities."""
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import json
+import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -924,7 +926,7 @@ def _project_silence(memory, job, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('decision', ['disabled', 'error', 'timeout', 'speech'])
+@pytest.mark.parametrize('decision', ['disabled', 'error', 'timeout', 'speech', 'stage_error'])
 async def test_no_confident_silence_keeps_compute_admission(vad_intake, monkeypatch, decision):
     store, artifacts, classify, probe = vad_intake
     if decision == 'disabled':
@@ -933,6 +935,8 @@ async def test_no_confident_silence_keeps_compute_admission(vad_intake, monkeypa
         probe.side_effect = RuntimeError('synthetic VAD failure')
     elif decision == 'timeout':
         monkeypatch.setattr(intake_silence, 'VAD_TIMEOUT_SECONDS', 0)
+    elif decision == 'stage_error':
+        artifacts.stage_intake_silence.side_effect = RuntimeError('synthetic result staging failure')
     else:
         probe.return_value = [{'start': 0.0, 'end': 0.032}]
 
@@ -940,12 +944,41 @@ async def test_no_confident_silence_keeps_compute_admission(vad_intake, monkeypa
     assert response.status_code == 202
     assert json.loads(response.body)['status'] == 'queued'
     classify.assert_called_once()
-    artifacts.stage_intake_silence.assert_not_called()
+    if decision == 'stage_error':
+        artifacts.stage_intake_silence.assert_called_once()
+    else:
+        artifacts.stage_intake_silence.assert_not_called()
     job = next(value for (table, _), value in store.rows.items() if table == 'jobs')
     assert job['state'] == 'ready' and job['requires_compute_admission']
     assert 'cleanup_after' not in store.rows['artifacts', artifact_id(job['segment_id'], job['audio_uri'])]
     if decision in {'disabled', 'timeout'}:
         probe.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_timed_out_intake_vad_does_not_occupy_record_language_pool(monkeypatch):
+    from utils.executors import record_language_executor
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    started, release = threading.Event(), threading.Event()
+
+    def blocked_vad(*_):
+        started.set()
+        release.wait(timeout=2)
+        return None, 0.0, []
+
+    monkeypatch.setattr(intake_silence, 'intake_vad_executor', pool)
+    monkeypatch.setattr(intake_silence, 'inspect_audio', blocked_vad)
+    monkeypatch.setattr(intake_silence, 'VAD_TIMEOUT_SECONDS', 0.05)
+    monkeypatch.setattr(intake_silence, 'record_fallback', Mock())
+    try:
+        task = asyncio.create_task(intake_silence.inspect_intake_audio(object(), b''))
+        assert await asyncio.wait_for(asyncio.to_thread(started.wait), timeout=1)
+        assert await task is None
+        assert record_language_executor.submit(lambda: 'available').result(timeout=1) == 'available'
+    finally:
+        release.set()
+        pool.shutdown(wait=True)
 
 
 @pytest.mark.asyncio
@@ -977,3 +1010,26 @@ async def test_mixed_upload_keeps_speech_in_the_gpu_ring(vad_intake):
     jobs = sorted((row for (table, _), row in store.rows.items() if table == 'jobs'), key=lambda row: row['capture_at'])
     assert [job['state'] for job in jobs] == ['result_ready', 'ready']
     assert Scheduler(store).pull(1001.0)[0].item.segment_id == jobs[1]['segment_id']
+
+
+def test_batch_owned_upload_with_unsupported_language_uses_provider_even_with_legacy_on(cohort):
+    from config.policy import resolve_batch_policy
+    from utils.batch_pipeline.intake import _select_intake_route
+    from utils.sync.legacy_dark import LegacySyncMode
+
+    route, provider, overflow = _select_intake_route(
+        'ja',
+        uid='synthetic-owner',
+        byok=False,
+        policy=resolve_batch_policy('synthetic-owner'),
+        mode=LegacySyncMode.ON,
+        vendor_table=False,
+        store=MemoryStore(),
+        priority=0,
+        sync_predecessor=False,
+        batch_owned=True,
+    )
+    assert provider
+    assert route.stt_route == 'provider'
+    assert route.provider_reason == 'unsupported_language'
+    assert overflow is None

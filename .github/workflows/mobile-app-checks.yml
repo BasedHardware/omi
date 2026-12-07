@@ -312,6 +312,16 @@ jobs:
         working-directory: app
         run: dart run build_runner build --delete-conflicting-outputs
 
+      - name: Exercise live WAL receipt kill switch
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
+        working-directory: app
+        run: |
+          set -o pipefail
+          flutter test --no-pub --reporter json --dart-define=OMI_LIVE_WAL_RECEIPT_OFF=true \
+            --plain-name "receipt issuance kill switch still replays and retires existing receipts" \
+            test/unit/wal_orphan_recovery_test.dart |
+            python3 -c "import json,sys; rows=[json.loads(line) for line in sys.stdin if line.strip()]; name='receipt issuance kill switch still replays and retires existing receipts'; started={r['test']['id'] for r in rows if r.get('type') == 'testStart' and r.get('test',{}).get('name') == name and not r.get('test',{}).get('metadata',{}).get('skip',False)}; passed={r.get('testID') for r in rows if r.get('type') == 'testDone' and r.get('result') == 'success' and not r.get('skipped') and not r.get('hidden')}; matched=started & passed; print(f'matched {len(matched)} named test(s)'); sys.exit(not matched)"
+
       - name: Run analyzer ratchet
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
@@ -484,6 +494,12 @@ jobs:
           path: journey-evidence
           if-no-files-found: warn
 
+  # Gradle resolves its plugin classpath from Maven Central, which throttles the
+  # shared runner egress with HTTP 429. The properties are shared by every
+  # Android Gradle job, and two cold attempts (Flutter's own retry) can add
+  # up to 2 x 310 s of backoff, so every Android Gradle job carries the
+  # emulator job's 35-minute ceiling instead of a 25-minute one that cannot
+  # hold the measured cold path plus a throttle.
   android-compile-smoke:
     name: Android Compile Smoke
     runs-on: ubuntu-latest
@@ -491,7 +507,7 @@ jobs:
     if: >-
       !cancelled() && needs.changes.result == 'success'
       && (github.event_name != 'merge_group' && (github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')))
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       # Read by app/android/app/build.gradle (ndkVersion) and the NDK install
       # step below; test_mobile_ci_infra_guards.py keeps it equal to
@@ -593,6 +609,18 @@ jobs:
           cache-provider: basic
           cache-read-only: false
 
+      - name: Route Maven Central through its mirror
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
+        # Maven Central rate-limits shared runner egress with HTTP 429 (runs
+        # 47567234494/145821981299 and 47689365217/146209601359 both died
+        # resolving dependencies, then passed on a rerun of the same commit).
+        # The init script rewrites Central for the app build and Flutter's
+        # included build; local and Codemagic builds keep the canonical
+        # repositories.
+        run: |
+          install -D -m 0644 .github/scripts/maven-central-mirror.init.gradle \
+            "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/maven-central-mirror.init.gradle"
+
       - name: Restore pinned Android NDK
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         # Same corrupt-download flake as the emulator job hit (runs 39506049904,
@@ -663,7 +691,7 @@ jobs:
     if: >-
       !cancelled() && needs.changes.result == 'success'
       && (github.event_name != 'merge_group' && (github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')))
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       # Read by app/android/app/build.gradle (ndkVersion) and the NDK install
       # step below; test_mobile_ci_infra_guards.py keeps it equal to
@@ -742,7 +770,19 @@ jobs:
       # gradlew, gradle-wrapper.jar, and local.properties are gitignored.
       # On main they were created by the APK compile in the same job before
       # this Gradle task ran. The parallel job never compiles an APK, so
-      # generate those files only (`--config-only`).
+      # generate those files only (`--config-only`). Install the Maven Central
+      # mirror first: this Flutter invocation configures Gradle too.
+      - name: Route Maven Central through its mirror
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
+        # Maven Central answers shared runner egress with HTTP 429; run
+        # 47689365217/146209601359 died here downloading
+        # org.robolectric:nativeruntime-dist-compat and passed on a rerun. The
+        # init script routes the app and Flutter's included build through
+        # Google's mirror; local and Codemagic builds are untouched.
+        run: |
+          install -D -m 0644 .github/scripts/maven-central-mirror.init.gradle \
+            "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/maven-central-mirror.init.gradle"
+
       - name: Generate Android Gradle wrapper
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         working-directory: app
@@ -835,6 +875,16 @@ jobs:
         with:
           gradle-version: '8.14.2'
           cache-read-only: true
+      - name: Route Maven Central through its mirror
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
+        # Maven Central answers shared runner egress with HTTP 429; run
+        # 47433285034/145393685834 died configuring Flutter's included build on
+        # Kotlin artifacts and passed on a rerun. The init script routes the app
+        # and Flutter's included build through Google's mirror; local and
+        # Codemagic builds are untouched.
+        run: |
+          install -D -m 0644 .github/scripts/maven-central-mirror.init.gradle \
+            "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/maven-central-mirror.init.gradle"
       - name: Install acceptance build tools
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         run: |
@@ -1302,7 +1352,7 @@ jobs:
   android-compile-smoke-merge-group:
     name: Android Compile Smoke (merge group)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       # Read by app/android/app/build.gradle (ndkVersion) and the NDK install
       # step below; test_mobile_ci_infra_guards.py keeps it equal to
@@ -1317,7 +1367,7 @@ jobs:
   android-unit-tests-merge-group:
     name: Android JVM Unit Tests (merge group)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       # Read by app/android/app/build.gradle (ndkVersion) and the NDK install
       # step below; test_mobile_ci_infra_guards.py keeps it equal to

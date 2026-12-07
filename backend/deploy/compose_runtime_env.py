@@ -160,7 +160,8 @@ def _resolve_derived_services(env_config: ConfigDict) -> None:
         own = {key: value for key, value in config.items() if key != DERIVE_FROM_KEY}
         own_forbidden = list(dict.fromkeys(own.get('forbidden_env', [])))
         own_env = _as_config_dict(own.get('env')) or {}
-        conflict = sorted(set(own_forbidden) & set(own_env))
+        own_secrets = _as_config_dict(own.get('secrets')) or {}
+        conflict = sorted(set(own_forbidden) & (own_env.keys() | own_secrets.keys()))
         if conflict:
             raise ValueError(f'Cloud Run service {name} both declares and forbids env vars: {", ".join(conflict)}')
 
@@ -169,10 +170,11 @@ def _resolve_derived_services(env_config: ConfigDict) -> None:
         resolved_forbidden = list(dict.fromkeys([*inherited_forbidden, *own_forbidden]))
         if resolved_forbidden:
             resolved['forbidden_env'] = resolved_forbidden
-        resolved_env = _as_config_dict(resolved.get('env'))
-        if resolved_env is not None:
-            for key in own_forbidden:
-                resolved_env.pop(key, None)
+        for section in ('env', 'secrets'):
+            bindings = _as_config_dict(resolved.get(section))
+            if bindings is not None:
+                for key in own_forbidden:
+                    bindings.pop(key, None)
         services[name] = resolved
 
 

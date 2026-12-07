@@ -13,7 +13,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
+	"time"
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/api/option"
@@ -54,9 +56,20 @@ type CallError struct {
 	Kind ErrorKind
 	// Code is the gRPC status code name, for example "Unavailable".
 	Code string
+	// cause lets errors.Is see a context sentinel when the SDK surfaces cancel
+	// as codes.Canceled. Error() never includes it.
+	cause error
 }
 
 func (f *CallError) Error() string { return "docstore: " + f.Code }
+
+// Unwrap returns the context sentinel for a canceled or deadline status, or nil.
+func (f *CallError) Unwrap() error {
+	if f == nil {
+		return nil
+	}
+	return f.cause
+}
 
 // Config says which database to open.
 type Config struct {
@@ -95,6 +108,9 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 	}
 	var opts []option.ClientOption
 	if cfg.Emulator != "" {
+		if !emulatorLoopback(cfg.Emulator) {
+			return nil, errors.New("docstore: emulator host must be a literal loopback IP")
+		}
 		opts = append(opts, option.WithEndpoint(cfg.Emulator), option.WithoutAuthentication(),
 			option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
 	}
@@ -200,8 +216,10 @@ func (s *Store) ReadGuarded(ctx context.Context, live Live, owner, collection, i
 
 // Tx is one fenced transaction. Its methods are valid only inside the callback.
 type Tx struct {
-	store *Store
-	tx    *firestore.Transaction
+	store        *Store
+	tx           *firestore.Transaction
+	owner        string
+	privacyPaths map[string]struct{}
 }
 
 // Fenced runs fn in one transaction that has first read owner's deletion marker. It
@@ -236,7 +254,7 @@ func (s *Store) fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 	attempts := 0
 	err = s.client.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
 		attempts++
-		fenced := &Tx{store: s, tx: tx}
+		fenced := &Tx{store: s, tx: tx, owner: owner}
 		var fields map[string]any
 		exists, getErr := fenced.Get(marker, &fields)
 		if getErr != nil {
@@ -247,6 +265,9 @@ func (s *Store) fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 		}
 		if fnErr := fn(fenced); fnErr != nil {
 			return fnErr
+		}
+		if rotateErr := fenced.rotatePrivacyTokens(); rotateErr != nil {
+			return rotateErr
 		}
 		return live.Err()
 	}, options...)
@@ -262,16 +283,25 @@ func (t *Tx) Get(ref Ref, dst any) (bool, error) {
 
 // Create writes a new document. The transaction fails with ErrExists if one is there.
 func (t *Tx) Create(ref Ref, value any) error {
+	if err := t.notePrivacyWrite(ref, true, false, value); err != nil {
+		return err
+	}
 	return t.tx.Create(t.store.client.Doc(ref.path), value)
 }
 
 // Set writes a document, replacing any that is there.
 func (t *Tx) Set(ref Ref, value any) error {
+	if err := t.notePrivacyWrite(ref, true, false, value); err != nil {
+		return err
+	}
 	return t.tx.Set(t.store.client.Doc(ref.path), value)
 }
 
 // Merge writes the supplied fields, creating the document if absent.
 func (t *Tx) Merge(ref Ref, fields map[string]any) error {
+	if err := t.notePrivacyWrite(ref, true, true, fields); err != nil {
+		return err
+	}
 	return t.tx.Set(t.store.client.Doc(ref.path), fields, firestore.MergeAll)
 }
 
@@ -281,11 +311,25 @@ const DeleteField = firestore.Delete
 // Update changes the named fields of an existing document. The transaction fails with
 // ErrMissing if there is none, so an update can never bring back a deleted document.
 func (t *Tx) Update(ref Ref, fields map[string]any) error {
+	return t.UpdateAtVersion(ref, fields, time.Time{})
+}
+
+// UpdateAtVersion additionally requires the server version observed by the caller.
+// A zero version uses the ordinary existence precondition.
+func (t *Tx) UpdateAtVersion(ref Ref, fields map[string]any, version time.Time) error {
+	if len(fields) != 0 {
+		if err := t.notePrivacyWrite(ref, false, true, fields); err != nil {
+			return err
+		}
+	}
 	updates := make([]firestore.Update, 0, len(fields))
 	for path, value := range fields {
 		updates = append(updates, firestore.Update{Path: path, Value: value})
 	}
-	return t.tx.Update(t.store.client.Doc(ref.path), updates)
+	if version.IsZero() {
+		return t.tx.Update(t.store.client.Doc(ref.path), updates)
+	}
+	return t.tx.Update(t.store.client.Doc(ref.path), updates, firestore.LastUpdateTime(version))
 }
 
 // classify turns an SDK error into one of this package's errors. An error that fn returned
@@ -294,11 +338,10 @@ func classify(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, context.Canceled) {
-		return &CallError{Kind: KindTransient, Code: codes.Canceled.String()}
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return &CallError{Kind: KindTransient, Code: codes.DeadlineExceeded.String()}
+	// queue.FromError Aborts only on errors.Is(..., context.Canceled). Wrapping
+	// these in CallError makes a deploy or a deadline look like a store retry.
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
 	}
 	state, ok := status.FromError(err)
 	if !ok {
@@ -309,8 +352,11 @@ func classify(err error) error {
 		return ErrExists
 	case codes.NotFound:
 		return ErrMissing
-	case codes.Unavailable, codes.DeadlineExceeded, codes.Aborted, codes.ResourceExhausted, codes.Internal,
-		codes.Canceled, codes.Unknown:
+	case codes.Canceled:
+		return &CallError{Kind: KindTransient, Code: state.Code().String(), cause: context.Canceled}
+	case codes.DeadlineExceeded:
+		return &CallError{Kind: KindTransient, Code: state.Code().String(), cause: context.DeadlineExceeded}
+	case codes.Unavailable, codes.Aborted, codes.ResourceExhausted, codes.Internal, codes.Unknown:
 		return &CallError{Kind: KindTransient, Code: state.Code().String()}
 	case codes.InvalidArgument:
 		if limit := sizeRejection(state.Message()); limit != nil {
@@ -322,4 +368,15 @@ func classify(err error) error {
 		return &CallError{Kind: KindRejected, Code: state.Code().String()}
 	}
 	return &CallError{Kind: KindRejected, Code: state.Code().String()}
+}
+
+// emulatorLoopback accepts only a literal loopback IP, optionally with a port.
+// A name such as localhost is refused so an emulator setting cannot dial in the clear.
+func emulatorLoopback(addr string) bool {
+	host := addr
+	if split, _, err := net.SplitHostPort(addr); err == nil {
+		host = split
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

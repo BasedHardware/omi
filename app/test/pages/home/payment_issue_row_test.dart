@@ -151,16 +151,31 @@ void main() {
     return analytics.events.map((event) => event.$1).toList();
   }
 
-  testWidgets('a past_due renewal shows one row with Update', (tester) async {
+  final row = find.byKey(const ValueKey('payment_issue_row'));
+
+  /// A declined yearly renewal asks which way back when the row is tapped.
+  Future<void> openActions(WidgetTester tester) async {
+    await tester.ensureVisible(row);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a past_due renewal shows one row that opens Update', (tester) async {
+    tester.view.physicalSize = const Size(402, 300);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await _pump(tester, _response(issue: _pastDue));
 
     expect(find.byKey(const ValueKey('payment_issue_row')), findsOneWidget);
     expect(find.text('Your card was declined'), findsOneWidget);
     expect(find.text('Update it to get Omi Pro back'), findsOneWidget);
-    expect(find.text('Update'), findsOneWidget);
+    // A row like every Home row: the whole card is the action, no button on it.
+    expect(find.byType(OmiButton), findsNothing);
+    expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
+    await writeSurfaceRender(tester, 'home-row-payment');
   });
 
-  testWidgets('largest text keeps the copy readable and Update reachable on iPhone', (tester) async {
+  testWidgets('largest text keeps the copy readable and the row reachable on iPhone', (tester) async {
     tester.view.physicalSize = const Size(402, 874);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -168,13 +183,11 @@ void main() {
     await _pump(tester, _response(issue: _pastDue), portalUrl: 'https://billing.stripe.com/test', textScale: 3.2);
 
     expect(tester.takeException(), isNull);
-    final message = tester.getRect(find.text('Update it to get Omi Pro back'));
-    final update = tester.getRect(find.byKey(const ValueKey('payment_issue_update')));
-    expect(update.top, greaterThanOrEqualTo(message.bottom));
-    expect(update.right, lessThanOrEqualTo(402));
-    expect(update.bottom, lessThanOrEqualTo(874));
+    final rect = tester.getRect(row);
+    expect(rect.right, lessThanOrEqualTo(402));
+    expect(rect.bottom, lessThanOrEqualTo(874));
 
-    await tester.tap(find.byKey(const ValueKey('payment_issue_update')));
+    await tester.tap(row);
     await tester.pumpAndSettle();
     expect(find.text('portal https://billing.stripe.com/test'), findsOneWidget);
   });
@@ -220,12 +233,14 @@ void main() {
 
     testWidgets('a refresh that only adds Play setup hides Update and Switch to Monthly', (tester) async {
       final usage = await _pump(tester, _response(issue: _yearlyPastDue), portalUrl: 'https://billing.stripe.com/x');
-      expect(find.byKey(const ValueKey('payment_issue_update')), findsOneWidget);
-      expect(find.byKey(const ValueKey('payment_issue_monthly')), findsOneWidget);
+      expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
       usage.backend.current = _response(issue: _yearlyPastDue, play: playConfig);
       await usage.fetchSubscription(fresh: true);
       await tester.pumpAndSettle();
       expect(usage.buysThroughPlay, isTrue);
+      expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('payment_issue_update')), findsNothing);
       expect(find.byKey(const ValueKey('payment_issue_monthly')), findsNothing);
       expect(find.text('Your Omi Pro plan is paused.'), findsOneWidget);
@@ -238,6 +253,7 @@ void main() {
         charges++;
         return {'status': 'ok'};
       });
+      await openActions(tester);
       await tester.tap(find.byKey(const ValueKey('payment_issue_monthly')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('monthly_switch_confirm')), findsOneWidget);
@@ -254,7 +270,7 @@ void main() {
       final ready = Completer<void>();
       final usage = await _pump(tester, _response(issue: _pastDue),
           portalUrl: 'https://billing.stripe.com/test', portalReady: ready);
-      await tester.tap(find.byKey(const ValueKey('payment_issue_update')));
+      await tester.tap(row);
       await tester.pump();
       usage.backend.current = _response(issue: _pastDue, play: playConfig);
       await usage.fetchSubscription(fresh: true);
@@ -266,6 +282,7 @@ void main() {
 
     testWidgets('iOS ignores the Play setup: Update and Switch to Monthly stay', (tester) async {
       await _pump(tester, _response(issue: _yearlyPastDue, play: playConfig));
+      await openActions(tester);
       expect(find.byKey(const ValueKey('payment_issue_update')), findsOneWidget);
       expect(find.byKey(const ValueKey('payment_issue_monthly')), findsOneWidget);
       expect(find.text('Your Omi Pro plan is paused.'), findsNothing);
@@ -273,6 +290,7 @@ void main() {
 
     testWidgets('Android without Play setup keeps Update and Switch to Monthly', (tester) async {
       await _pump(tester, _response(issue: _yearlyPastDue));
+      await openActions(tester);
       expect(find.byKey(const ValueKey('payment_issue_update')), findsOneWidget);
       expect(find.byKey(const ValueKey('payment_issue_monthly')), findsOneWidget);
       expect(find.text('Your Omi Pro plan is paused.'), findsNothing);
@@ -304,7 +322,7 @@ void main() {
     final usage =
         await _pump(tester, _response(issue: _pastDue), portalUrl: 'https://billing.stripe.com/p/session/test');
 
-    await tester.tap(find.byKey(const ValueKey('payment_issue_update')));
+    await tester.tap(row);
     await tester.pumpAndSettle();
 
     expect(usage.portalOpens, 1);
@@ -321,7 +339,7 @@ void main() {
   testWidgets('a portal that cannot open keeps the row and says so', (tester) async {
     final usage = await _pump(tester, _response(issue: _pastDue));
 
-    await tester.tap(find.byKey(const ValueKey('payment_issue_update')));
+    await tester.tap(row);
     await tester.pumpAndSettle();
 
     expect(usage.portalOpens, 1);
@@ -350,20 +368,27 @@ void main() {
   });
 
   group('declined yearly renewal', () {
-    testWidgets('offers the plan monthly price next to Update', (tester) async {
+    testWidgets('offers the plan monthly price; the row asks Update or Switch to Monthly', (tester) async {
+      tester.view.physicalSize = const Size(402, 300);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await _pump(tester, _response(issue: _yearlyPastDue));
 
       expect(find.text('Your card was declined'), findsOneWidget);
       expect(find.text('Update it, or get Omi Pro back for US\$29.99 a month'), findsOneWidget);
-      expect(find.byKey(const ValueKey('payment_issue_monthly')), findsOneWidget);
-      expect(find.byKey(const ValueKey('payment_issue_update')), findsOneWidget);
-      expect(find.text('Switch to Monthly'), findsOneWidget);
-      // Default text: one line, Switch to Monthly then Update at the end.
-      final monthly = tester.getRect(find.byKey(const ValueKey('payment_issue_monthly')));
-      final update = tester.getRect(find.byKey(const ValueKey('payment_issue_update')));
-      expect(monthly.center.dy, closeTo(update.center.dy, 1));
-      expect(monthly.right, lessThan(update.left));
+      expect(find.byKey(const ValueKey('payment_issue_monthly')), findsNothing);
       expect(await events(tester), ['Subscription Payment Issue Shown', 'Subscription Payment Issue Monthly Shown']);
+
+      await writeSurfaceRender(tester, 'home-row-payment-monthly');
+      await openActions(tester);
+      expect(find.byKey(const ValueKey('payment_issue_update')), findsOneWidget);
+      expect(find.byKey(const ValueKey('payment_issue_monthly')), findsOneWidget);
+      expect(find.text('Switch to Monthly'), findsOneWidget);
+      // Update, the main way back, comes first.
+      expect(
+        tester.getRect(find.byKey(const ValueKey('payment_issue_update'))).top,
+        lessThan(tester.getRect(find.byKey(const ValueKey('payment_issue_monthly'))).top),
+      );
     });
 
     testWidgets('both actions stay on screen and separate for screen readers at the largest text', (tester) async {
@@ -375,6 +400,7 @@ void main() {
       // Home shows the row in its scrolling sliver list (conversations_page.dart), so at this size the
       // row may scroll; nothing inside it may clip and each action must scroll fully into view.
       await _pump(tester, _response(issue: _yearlyPastDue), textScale: 3.2, inHomeList: true);
+      await openActions(tester);
 
       expect(tester.takeException(), isNull);
       for (final key in ['payment_issue_monthly', 'payment_issue_update']) {
@@ -387,7 +413,7 @@ void main() {
       }
       expect(find.bySemanticsLabel('Switch to Monthly'), findsOneWidget);
       expect(find.bySemanticsLabel('Update'), findsOneWidget);
-      // Update, the primary, comes first so it stays clear of Home's pinned Ask bar.
+      // Update, the primary, comes first.
       expect(
         tester.getRect(find.byKey(const ValueKey('payment_issue_update'))).top,
         lessThan(tester.getRect(find.byKey(const ValueKey('payment_issue_monthly'))).top),
@@ -397,6 +423,7 @@ void main() {
 
     testWidgets('the sheet shows the plan, what is charged today and the replaced yearly charge', (tester) async {
       await _pump(tester, _response(issue: _yearlyPastDue));
+      await openActions(tester);
       await tester.tap(find.byKey(const ValueKey('payment_issue_monthly')));
       await tester.pumpAndSettle();
 
@@ -420,6 +447,7 @@ void main() {
         calls++;
         return {'error': true, 'status_code': 402};
       });
+      await openActions(tester);
       await tester.ensureVisible(find.byKey(const ValueKey('payment_issue_monthly')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('payment_issue_monthly')));
@@ -445,6 +473,7 @@ void main() {
         calls++;
         return {'status': 'switched'};
       });
+      await openActions(tester);
       await tester.tap(find.byKey(const ValueKey('payment_issue_monthly')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('monthly_switch_cancel')));
@@ -464,6 +493,7 @@ void main() {
         requests.add((priceId, expectedAmount));
         return answer.future;
       });
+      await openActions(tester);
       await tester.tap(find.byKey(const ValueKey('payment_issue_monthly')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('monthly_switch_confirm')));
@@ -496,6 +526,7 @@ void main() {
         calls++;
         return {'error': true, 'status_code': 402, 'detail': 'Your card was declined.'};
       });
+      await openActions(tester);
       await tester.tap(find.byKey(const ValueKey('payment_issue_monthly')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('monthly_switch_confirm')));
@@ -519,6 +550,7 @@ void main() {
       await _pump(tester, _response(issue: _yearlyPastDue),
           applyMonthlySwitch: ({required priceId, required expectedAmount}) async =>
               {'error': true, 'status_code': 409});
+      await openActions(tester);
       await tester.tap(find.byKey(const ValueKey('payment_issue_monthly')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('monthly_switch_confirm')));
@@ -562,6 +594,7 @@ void main() {
           calls++;
           return paymentErrorFromBody(status, body);
         });
+        await openActions(tester);
         await tester.tap(find.byKey(const ValueKey('payment_issue_monthly')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('monthly_switch_confirm')));
@@ -587,6 +620,7 @@ void main() {
         usage.backend.current = _response(plan: PlanType.unlimitedV2); // it landed; the answer was lost
         return null;
       });
+      await openActions(tester);
       await tester.tap(find.byKey(const ValueKey('payment_issue_monthly')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('monthly_switch_confirm')));
@@ -598,6 +632,7 @@ void main() {
     testWidgets('no answer and no change says so and keeps the retry', (tester) async {
       await _pump(tester, _response(issue: _yearlyPastDue),
           applyMonthlySwitch: ({required priceId, required expectedAmount}) async => null);
+      await openActions(tester);
       await tester.tap(find.byKey(const ValueKey('payment_issue_monthly')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('monthly_switch_confirm')));
@@ -628,8 +663,8 @@ void main() {
     final portalReady = Completer<void>();
     await _pump(tester, _response(issue: _pastDue),
         portalUrl: 'https://billing.stripe.com/test', portalReady: portalReady);
-    await tester.tap(find.byKey(const ValueKey('payment_issue_update')));
-    await tester.tap(find.byKey(const ValueKey('payment_issue_update')));
+    await tester.tap(row);
+    await tester.tap(row);
     portalReady.complete();
     await tester.pumpAndSettle();
 
@@ -646,7 +681,7 @@ void main() {
 
   testWidgets('a failed portal attempt has no opened event and keeps the visible issue', (tester) async {
     await _pump(tester, _response(issue: _pastDue));
-    await tester.tap(find.byKey(const ValueKey('payment_issue_update')));
+    await tester.tap(row);
     await tester.pumpAndSettle();
 
     expect(await events(tester), ['Subscription Payment Issue Shown', 'Subscription Payment Issue Update Tapped']);

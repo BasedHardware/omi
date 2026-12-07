@@ -723,9 +723,7 @@ class _PlansSheetState extends State<PlansSheet> {
               status,
               key: const ValueKey('plans_sheet_stripe_on_play_status'),
               textAlign: TextAlign.center,
-              style: cancelled && _renewalConfirmation == null
-                  ? OmiType.subhead.copyWith(color: OmiColors.warning)
-                  : secondary,
+              style: secondary,
             ),
             const SizedBox(height: OmiSpacing.xs),
             Text(
@@ -1122,7 +1120,7 @@ class _PlansSheetState extends State<PlansSheet> {
                           key: const ValueKey('plans_sheet_cancel_status'),
                           textAlign: TextAlign.center,
                           style: OmiType.subhead.copyWith(
-                            color: _renewalConfirmation == null ? OmiColors.warning : OmiColors.success,
+                            color: _renewalConfirmation == null ? OmiColors.textSecondary : OmiColors.success,
                           ),
                         ),
                         if (_renewalConfirmation == null && knownFutureEnd) ...[
@@ -1131,7 +1129,7 @@ class _PlansSheetState extends State<PlansSheet> {
                             l10n.resubscribeNowNoChargeUntil(renewalDate),
                             key: const ValueKey('plans_sheet_cancel_reassurance'),
                             textAlign: TextAlign.center,
-                            style: OmiType.subhead.copyWith(color: OmiColors.warning),
+                            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
                           ),
                         ],
                       ] else if (_renewalConfirmation != null) ...[
@@ -1280,7 +1278,7 @@ class _PlansSheetState extends State<PlansSheet> {
                           l10n.resubscribeFirstToChangePlans,
                           key: const ValueKey('plans_sheet_resubscribe_first'),
                           textAlign: TextAlign.center,
-                          style: OmiType.subhead.copyWith(color: OmiColors.warning),
+                          style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
                         ),
                         const SizedBox(height: OmiSpacing.sm),
                       ],

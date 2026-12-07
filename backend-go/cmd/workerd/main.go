@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/api/idtoken"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -65,7 +67,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		store.Close()
 		return errors.New("could not verify PostgreSQL queue schema; check connectivity and migration state")
 	}
-	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store)
+	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store, logger)
 	if err != nil {
 		endStartup()
 		store.Close()
@@ -76,8 +78,6 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 			logger.Warn("could not close finalization adapters")
 		}
 	}()
-	handlers := workerdHandlers(maintenance.family)
-
 	eraseServer, closeErase, err := openEraseServer(startup, cfg, store, logger)
 	endStartup()
 	if err != nil {
@@ -86,7 +86,12 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	}
 	defer closeErase()
 
-	workers, err := queue.Start(ctx, store, handlers, func(err error) {
+	// The signal context tells serve when to shut down. It must not be the
+	// parent passed to Start: that would cancel in-flight handlers before Drain
+	// can let them finish for SHUTDOWN_SECONDS.
+	workerCtx, cancelWorkers := workerParent(ctx)
+	defer cancelWorkers()
+	workers, err := queue.Start(workerCtx, store, workerdHandlers(maintenance.family), func(err error) {
 		reportQueueError(logger, "worker", err)
 	})
 	if err != nil {
@@ -98,5 +103,17 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 
 	return serve(ctx, cfg, store, workers, registry, func(ctx context.Context) {
 		maintenance.run(ctx, logger)
-	}, maintenance.finalizationStatusHandler(cfg), eraseServer)
+	}, func(mux *http.ServeMux) {
+		if status := maintenance.finalizationStatusHandler(cfg); status != nil {
+			mux.Handle("POST "+finalizationStatusPath, status)
+		}
+		maintenance.registerSyncFinalizationControls(mux, cfg, idtoken.Validate)
+	}, eraseServer)
+}
+
+// workerParent stays live when the signal context is cancelled. Drain cancels
+// handler contexts itself, after the grace, and only then refunds leases.
+// Values from the signal context are kept; its cancellation is not.
+func workerParent(signal context.Context) (context.Context, context.CancelFunc) {
+	return context.WithCancel(context.WithoutCancel(signal))
 }

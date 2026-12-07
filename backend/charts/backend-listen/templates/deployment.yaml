@@ -121,6 +121,14 @@ spec:
             - name: ROLLOUT_POD_TEMPLATE_HASH
               valueFrom:
                 fieldRef: {fieldPath: "metadata.labels['pod-template-hash']"}
+            - name: LISTEN_ROLLOUT_SLOT
+              value: {{ index (.Values.podLabels | default dict) "listen_rollout_slot" | default "a" | quote }}
+            - name: LISTEN_ROLLOUT_TRACK
+              valueFrom:
+                fieldRef: {fieldPath: "metadata.labels['track']"}
+            - name: LISTEN_ROLLOUT_NAMESPACE
+              valueFrom:
+                fieldRef: {fieldPath: metadata.namespace}
             {{- if (.Values.parakeetShapeCanary | default dict).enabled }}
             - name: PARAKEET_SHAPE_CANARY_FILE
               value: /var/run/parakeet-shape/route.json

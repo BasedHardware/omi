@@ -179,6 +179,8 @@ python main.py
 LINEAR_CLIENT_ID=your_client_id
 LINEAR_CLIENT_SECRET=your_client_secret
 LINEAR_REDIRECT_URI=https://your-domain.com/auth/linear/callback
+OMI_PLUGIN_APP_ID=      # This app's Omi app ID, as registered in the backend's OMI_PLUGIN_TRANSPORT_JSON
+OMI_PLUGIN_SIGNING_KEY= # The 32+ byte key registered for this app; unset, chat tools and settings fail closed
 PORT=8080
 REDIS_URL=  # Optional: for production use
 ```
@@ -235,6 +237,8 @@ Go to your service's **Variables** tab and add:
 | `LINEAR_CLIENT_ID`     | Your Linear OAuth Client ID                          |
 | `LINEAR_CLIENT_SECRET` | Your Linear OAuth Client Secret                      |
 | `LINEAR_REDIRECT_URI`  | `https://YOUR-APP.up.railway.app/auth/linear/callback` |
+| `OMI_PLUGIN_APP_ID`    | This app's Omi app ID, as registered in the backend's `OMI_PLUGIN_TRANSPORT_JSON` |
+| `OMI_PLUGIN_SIGNING_KEY` | The 32+ byte key registered for this app in `OMI_PLUGIN_TRANSPORT_JSON`. Unset, chat tools and settings fail closed (`omi_plugin_auth.py`) |
 
 > **Note:** Replace `YOUR-APP` with your actual Railway app domain (shown in Settings → Domains)
 
@@ -293,8 +297,8 @@ Update your app URLs in the Omi App Store:
 | `/health`                    | GET    | Health check                   |
 | `/auth/linear`               | GET    | Start OAuth flow               |
 | `/auth/linear/callback`      | GET    | OAuth callback                 |
-| `/setup/linear`              | GET    | Check setup status             |
-| `/disconnect`                | GET    | Disconnect account             |
+| `/setup/linear`              | GET    | Check setup status (needs the status grant Omi sends) |
+| `/disconnect`                | POST   | Disconnect account (needs the settings session opened from Omi) |
 | `/tools/create_issue`        | POST   | Chat tool: Create issue        |
 | `/tools/list_my_issues`      | POST   | Chat tool: List my issues      |
 | `/tools/update_issue_status` | POST   | Chat tool: Update status       |

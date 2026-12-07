@@ -37,7 +37,7 @@ import os
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
 WINDOW_HOURS = 48
@@ -53,6 +53,7 @@ DEFAULT_PROJECT_ID = "302298"
 QUERY_TIMEOUT_SECONDS = 240
 POLL_SECONDS = 3
 PLATFORM_OS = {"ios": "iOS", "android": "Android"}
+SAMPLE_PCT_SQL = "toFloatOrNull(toString(properties['omi_sample_pct']))"
 
 QueryRunner = Callable[[str], list]
 
@@ -66,10 +67,21 @@ class BuildStats:
     wedge_users: float
     pendant_users: int
     version: str | None
+    observed_pendant_users: int | None = None
+    observed_wedge_users: int | None = None
+    sampled_events: int = 0
 
     @property
     def rate(self) -> float | None:
         return self.wedge_users / self.pendant_users if self.pendant_users else None
+
+    @property
+    def raw_pendant_users(self) -> int:
+        return self.pendant_users if self.observed_pendant_users is None else self.observed_pendant_users
+
+    @property
+    def raw_wedge_users(self) -> int:
+        return int(round(self.wedge_users)) if self.observed_wedge_users is None else self.observed_wedge_users
 
 
 Stats = dict[tuple[str, str], BuildStats]
@@ -91,9 +103,10 @@ def _identifier(value: str) -> str:
 def wedge_query(hours: int = WINDOW_HOURS) -> str:
     triggers = ", ".join(_identifier(t) for t in CAPTURE_LOSS_TRIGGERS)
     return f"""
-SELECT os, build, sum(w) FROM (
+SELECT os, build, sum(w), count(), sum(sampled) AS sampled_events FROM (
   SELECT properties['$os'] AS os, toString(properties['$app_build']) AS build, person_id,
-         max(100.0 / greatest(coalesce(toFloatOrNull(toString(properties['omi_sample_pct'])), 100.0), 0.01)) AS w
+         max(100.0 / greatest(coalesce({SAMPLE_PCT_SQL}, 100.0), 0.01)) AS w,
+         countIf({SAMPLE_PCT_SQL} < 100) AS sampled
   FROM events
   WHERE event = 'Capture Wedge Detected' AND properties['trigger'] IN ({triggers})
     AND timestamp >= now() - INTERVAL {int(hours)} HOUR AND properties['$os'] IN ('iOS', 'Android')
@@ -103,24 +116,55 @@ GROUP BY os, build
 
 
 def pendant_query(hours: int = WINDOW_HOURS) -> str:
+    # Since 2026-11-23 `Device Session Ended` is sampled at 2% for 100% prod builds
+    # (100% for canaryBuilds), so reweight by 100 / omi_sample_pct alongside raw
+    # observed distinct users for the sample-size floor.
     return f"""
-SELECT properties['$os'] AS os, toString(properties['$app_build']) AS build,
-       any(properties['$app_version']), uniq(person_id)
-FROM events
-WHERE event = 'Device Session Ended' AND timestamp >= now() - INTERVAL {int(hours)} HOUR
-  AND properties['$os'] IN ('iOS', 'Android')
+SELECT os, build, any(ver), sum(w), count(), sum(sampled) AS sampled_events FROM (
+  SELECT properties['$os'] AS os, toString(properties['$app_build']) AS build, person_id,
+         any(properties['$app_version']) AS ver,
+         max(100.0 / greatest(coalesce({SAMPLE_PCT_SQL}, 100.0), 0.01)) AS w,
+         countIf({SAMPLE_PCT_SQL} < 100) AS sampled
+  FROM events
+  WHERE event = 'Device Session Ended' AND timestamp >= now() - INTERVAL {int(hours)} HOUR
+    AND properties['$os'] IN ('iOS', 'Android')
+  GROUP BY os, build, person_id)
 GROUP BY os, build
 """
 
 
 def build_stats(run: QueryRunner, hours: int = WINDOW_HOURS) -> Stats:
     stats: Stats = {}
-    for os_name, build, version, users in run(pendant_query(hours)):
-        stats[(str(os_name), str(build))] = BuildStats(0.0, int(users), version if isinstance(version, str) else None)
-    for os_name, build, weighted in run(wedge_query(hours)):
+    for row in run(pendant_query(hours)):
+        if len(row) >= 5:
+            os_name, build, version, weighted_users, observed_users = row[:5]
+            obs_p = int(observed_users or 0)
+        else:
+            os_name, build, version, weighted_users = row[:4]
+            obs_p = None
+        stats[(str(os_name), str(build))] = BuildStats(
+            0.0,
+            int(round(float(weighted_users or 0))),
+            version if isinstance(version, str) else None,
+            observed_pendant_users=obs_p,
+            sampled_events=int(row[5] or 0) if len(row) >= 6 else 0,
+        )
+    for row in run(wedge_query(hours)):
+        if len(row) >= 4:
+            os_name, build, weighted, observed_wedges = row[:4]
+            obs_w = int(observed_wedges or 0)
+        else:
+            os_name, build, weighted = row[:3]
+            obs_w = None
         key = (str(os_name), str(build))
-        row = stats.get(key, BuildStats(0.0, 0, None))
-        stats[key] = BuildStats(float(weighted or 0), row.pendant_users, row.version)
+        existing = stats.get(key, BuildStats(0.0, 0, None))
+        sampled_wedges = int(row[4] or 0) if len(row) >= 5 else 0
+        stats[key] = replace(
+            existing,
+            wedge_users=float(weighted or 0),
+            observed_wedge_users=obs_w,
+            sampled_events=existing.sampled_events + sampled_wedges,
+        )
     return stats
 
 
@@ -135,7 +179,7 @@ def previous_build(stats: Stats, os_name: str, build: str) -> tuple[str | None, 
     lower = [
         (key[1], row)
         for key, row in stats.items()
-        if key[0] == os_name and 0 <= _num(key[1]) < _num(build) and row.pendant_users >= MIN_PENDANT_USERS
+        if key[0] == os_name and 0 <= _num(key[1]) < _num(build) and row.raw_pendant_users >= MIN_PENDANT_USERS
     ]
     if not lower:
         return None, None
@@ -152,18 +196,20 @@ def judge(stats: Stats, os_name: str, build: str, hours: int = WINDOW_HOURS) -> 
         f"{os_name} {build} ({row.version}): {per_day:.0f} wedge users/day, "
         f"rate {100 * row.rate:.1f}% of {row.pendant_users} pendant users"
     ]
-    hold = per_day > USERS_PER_DAY_CAP
+    # Use raw observed user counts for sample-size floors so a single 2%-sampled
+    # user (weighted 50) never trips the floor or acts as a baseline.
+    hold = per_day > USERS_PER_DAY_CAP and row.raw_wedge_users >= int(MIN_RATIO_WEDGE_USERS)
     if hold:
         parts.append(f"over the {USERS_PER_DAY_CAP:.0f}/day cap")
     prev_build, prev = previous_build(stats, os_name, str(build))
-    if prev is not None and row.pendant_users >= MIN_PENDANT_USERS:
+    if prev is not None and row.raw_pendant_users >= MIN_PENDANT_USERS:
         prev_rate = prev.rate or 0.0
         parts.append(f"previous build {prev_build} rate {100 * prev_rate:.1f}%")
-        if row.rate > RATE_MULTIPLE * prev_rate and row.wedge_users >= MIN_RATIO_WEDGE_USERS:
+        if row.rate > RATE_MULTIPLE * prev_rate and row.raw_wedge_users >= MIN_RATIO_WEDGE_USERS:
             hold = True
             parts.append(f"more than {RATE_MULTIPLE:.0f}x the previous build")
-    elif row.pendant_users < MIN_PENDANT_USERS:
-        parts.append(f"thin sample (<{MIN_PENDANT_USERS} pendant users): rate not compared")
+    elif row.raw_pendant_users < MIN_PENDANT_USERS:
+        parts.append(f"thin sample (<{MIN_PENDANT_USERS} observed pendant users): rate not compared")
     return Verdict(hold, "; ".join(parts))
 
 
@@ -180,7 +226,7 @@ def _rows(payload: object) -> list:
 
 
 def posthog_runner(api_key: str, *, host: str = DEFAULT_HOST, project_id: str = DEFAULT_PROJECT_ID) -> QueryRunner:
-    """Runs HogQL with refresh=async and polls: blocking queries cap at ~10 s."""
+    """Run a fresh HogQL query asynchronously and poll for the result."""
     base = f"{host.rstrip('/')}/api/projects/{project_id}/query/"
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
 
@@ -194,7 +240,7 @@ def posthog_runner(api_key: str, *, host: str = DEFAULT_HOST, project_id: str = 
             raise CaptureHealthError(f"PostHog query failed: {exc}") from exc
 
     def run(hogql: str) -> list:
-        started = request(base, {"query": {"kind": "HogQLQuery", "query": hogql}, "refresh": "async"})
+        started = request(base, {"query": {"kind": "HogQLQuery", "query": hogql}, "refresh": "force_async"})
         if isinstance(started.get("results"), list):
             return _rows(started)
         query_id = (started.get("query_status") or {}).get("id")

@@ -21,6 +21,7 @@ import time
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD
 from utils.conversations import phase_shadow
 
+from config.record_wal_storage import canonical_regional_bucket
 from config.policy import resolve_batch_policy
 from config.audio_archive import derived_audio_bucket
 from config.record_wal_duplicate import SOURCE_FIELD
@@ -56,6 +57,7 @@ from config.batch_pipeline import (
     RECORD_DEAD_LETTER_SECONDS,
 )
 from database.conversations import claim_record_lane_owner, is_soft_deleted
+from utils.batch_pipeline import live_receipt_overlap
 from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
@@ -304,7 +306,7 @@ def retained_record_units(
     trim_divergent = overlap_trim_enabled()
     unit_frames = (UNIT_SECONDS if partial else unit_seconds) * 16000
     reference_limit = UNIT_REFERENCES if partial else MAX_REFERENCES
-    allowed = {private_cloud_sync_bucket, derived_audio_bucket()}
+    allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
     references, start, end, previous_pcm = [], None, None, b''
     capture_origin = None
     for chunk in chunks:
@@ -493,7 +495,7 @@ async def _manual_finish_admitted(
         _FAST_FINISH_STARTED[conversation_id] = None
         while len(_FAST_FINISH_STARTED) > _FAST_FINISH_STARTED_MAX:
             _FAST_FINISH_STARTED.pop(next(iter(_FAST_FINISH_STARTED)))
-        allowed = {private_cloud_sync_bucket, derived_audio_bucket()}
+        allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         # The manifest and attestation hold the same reference dicts; reading adds metadata to them.
         copied = [(start, duration, [dict(ref) for ref in refs]) for start, duration, refs in units]
 
@@ -771,6 +773,11 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         )
         staged.append(replace(item, audio_uri=uri, timing_store=batch_timing_store(refs)))
     source_attestation = attest(private_cloud_sync_bucket, uid, conversation_id, current, record_barrier, units, staged)
+    live_receipt_proof = None
+    if live_receipt_overlap.enabled() and live_receipt_overlap.live_candidate(current, binding):
+        staged, live_receipt_proof = await run_blocking(
+            storage_executor, live_receipt_overlap.prepare, store, artifacts, staged, binding, now, kind='live'
+        )
     admitted = await run_blocking(
         db_executor,
         admit_record_units,
@@ -783,6 +790,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         provider_outbox_factory=provider_outbox_factory,
         finish_route=finish_route,
         require_artifacts=True,
+        **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
         record_barrier=record_barrier,
         intake={
             'owner_id': uid,
