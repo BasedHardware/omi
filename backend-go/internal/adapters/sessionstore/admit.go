@@ -60,7 +60,9 @@ func validChunk(a queue.Admitting, c session.Chunk) bool {
 	case session.Silent:
 		return c.Object == (session.ObjectRef{}) && c.Route == ""
 	case session.Pending, session.Reserved, session.Complete, session.Failed:
-		return c.CaptureEnd > c.CaptureStart && c.Object.Generation > 0 && c.Object.URI != "" &&
+		hasObject := c.Object.Generation > 0 && c.Object.URI != ""
+		purgedReceipt := c.State == session.Failed && c.Object == (session.ObjectRef{})
+		return c.CaptureEnd > c.CaptureStart && (hasObject || purgedReceipt) &&
 			(c.Route == session.GPU || c.Route == session.Modulate || c.Route == session.Soniox)
 	}
 	return false
