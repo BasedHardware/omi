@@ -78,6 +78,10 @@ typedef RecordingTransferCooldownScheduler = void Function(Duration delay, void 
 typedef RecordingTransferTimeoutScheduler = void Function(Duration delay, void Function() callback);
 typedef AcquireTransferLease = Future<Future<void> Function()> Function();
 
+/// Whether a background backlog pass should drain only recent phone audio (thermal or unplugged
+/// low-power pacing, see backlog_pacing.dart). Null or false keeps the ordinary drain.
+typedef RecordingTransferBacklogPaced = Future<bool> Function();
+
 /// The single owner for recording recovery.
 ///
 /// Foreground, device reconnect, watchdog and periodic wakes discover and drain
@@ -106,6 +110,8 @@ class RecordingTransferCoordinator {
     bool Function()? hasPendingWork,
     bool Function()? hasAcceptedJobs,
     RecordingTransferPassTimedOut? onPassTimedOut,
+    RecordingTransferCooldownScheduler? scheduleDeferredWake,
+    RecordingTransferBacklogPaced? backlogPaced,
     this.passTimeLimit = defaultPassTimeLimit,
     this.fencedPassTimeLimit = defaultFencedPassTimeLimit,
     this.watchdogInterval = defaultWatchdogInterval,
@@ -123,7 +129,9 @@ class RecordingTransferCoordinator {
         _onConnectivityRestored = onConnectivityRestored,
         _hasPendingWork = hasPendingWork,
         _hasAcceptedJobs = hasAcceptedJobs,
-        _onPassTimedOut = onPassTimedOut {
+        _onPassTimedOut = onPassTimedOut,
+        _scheduleDeferredWake = scheduleDeferredWake,
+        _backlogPaced = backlogPaced {
     _configured = true;
     _listenToConnectivity(connectivityChanges, initiallyConnected, networkChanges);
     _armWatchdog();
@@ -137,6 +145,7 @@ class RecordingTransferCoordinator {
         _drainLiveCapture = _skippedDrain,
         _autoUploadEnabled = _disabled,
         _clock = DateTime.now,
+        _scheduleDeferredWake = null,
         passTimeLimit = defaultPassTimeLimit,
         fencedPassTimeLimit = defaultFencedPassTimeLimit,
         watchdogInterval = defaultWatchdogInterval;
@@ -148,6 +157,11 @@ class RecordingTransferCoordinator {
   /// Hard limit on a pass that fences live capture (OS-granted periodic window).
   static const defaultFencedPassTimeLimit = Duration(minutes: 10);
   static const defaultWatchdogInterval = Duration(minutes: 10);
+
+  /// In the background, live-tail wakes (one per sealed phone file, every few seconds while a pendant
+  /// streams) start at most one pass per this interval. Each file is already on disk; only its upload
+  /// waits, so the radio wakes once a minute instead of once per file.
+  static const backgroundLiveTailInterval = Duration(seconds: 60);
 
   /// Background retries stop after this many consecutive failures; the
   /// watchdog keeps waking at [watchdogInterval] after that.
@@ -186,6 +200,12 @@ class RecordingTransferCoordinator {
   bool Function()? _hasAcceptedJobs;
   Timer? _receiptTimer;
   RecordingTransferPassTimedOut? _onPassTimedOut;
+  final RecordingTransferCooldownScheduler? _scheduleDeferredWake;
+  RecordingTransferBacklogPaced? _backlogPaced;
+  DateTime? _lastLiveTailPassAt;
+  Timer? _liveTailTimer;
+  bool _liveTailDeferred = false;
+  int _liveTailGeneration = 0;
   void Function({String? deviceId, bool fromBle})? onRingWake;
   Future<bool> Function()? onManualRingWake;
   Future<void>? _manualRingSync;
@@ -291,6 +311,7 @@ class RecordingTransferCoordinator {
     bool Function()? hasPendingWork,
     bool Function()? hasAcceptedJobs,
     RecordingTransferPassTimedOut? onPassTimedOut,
+    RecordingTransferBacklogPaced? backlogPaced,
   }) {
     _reconcile = reconcile;
     _discover = discover;
@@ -305,6 +326,7 @@ class RecordingTransferCoordinator {
     _receiptTimer?.cancel();
     _hasAcceptedJobs = hasAcceptedJobs;
     _onPassTimedOut = onPassTimedOut ?? _onPassTimedOut;
+    _backlogPaced = backlogPaced ?? _backlogPaced;
     _configured = true;
     _listenToConnectivity(connectivityChanges, initiallyConnected, networkChanges);
     _armWatchdog();
@@ -359,6 +381,54 @@ class RecordingTransferCoordinator {
       _pendingWake = null;
     }
     _foregroundState.value = isForeground;
+    // A live tail deferred in the background uploads as soon as the user is back.
+    if (isForeground && _liveTailDeferred) {
+      _cancelDeferredLiveTail();
+      scheduleMicrotask(() => unawaited(_admitLiveTail()));
+    }
+  }
+
+  /// True while a background live-tail wake waits on the deferred timer.
+  @visibleForTesting
+  bool get hasDeferredLiveTail => _liveTailDeferred;
+
+  /// Background live-tail wakes within [backgroundLiveTailInterval] of the last admitted one wait on a
+  /// single deferred timer. Returns true when [trigger] was deferred.
+  bool _deferLiveTail(WakeTrigger trigger) {
+    if (trigger != WakeTrigger.liveTailDurable || _foreground || !_configured) return false;
+    final last = _lastLiveTailPassAt;
+    if (last == null) return false;
+    final elapsed = _clock().difference(last);
+    if (elapsed < Duration.zero || elapsed >= backgroundLiveTailInterval) return false;
+    if (_liveTailDeferred) return true;
+    _liveTailDeferred = true;
+    final generation = ++_liveTailGeneration;
+    void fire() {
+      if (generation != _liveTailGeneration) return;
+      _liveTailTimer = null;
+      unawaited(_admitLiveTail());
+    }
+
+    final delay = backgroundLiveTailInterval - elapsed;
+    final scheduler = _scheduleDeferredWake;
+    if (scheduler != null) {
+      scheduler(delay, fire);
+    } else {
+      _liveTailTimer = Timer(delay, fire);
+    }
+    return true;
+  }
+
+  Future<void> _admitLiveTail() {
+    _liveTailDeferred = false;
+    return _wakeUpload(WakeTrigger.liveTailDurable, coalesced: true);
+  }
+
+  void _cancelDeferredLiveTail() {
+    _liveTailGeneration++;
+    _liveTailDeferred = false;
+    _liveTailTimer?.cancel();
+    _liveTailTimer = null;
   }
 
   /// Coalesces concurrent events into a single extra serial pass. Five wakes
@@ -405,7 +475,9 @@ class RecordingTransferCoordinator {
     }
   }
 
-  Future<void> _wakeUpload(WakeTrigger trigger) {
+  Future<void> _wakeUpload(WakeTrigger trigger, {bool coalesced = false}) {
+    if (!coalesced && _deferLiveTail(trigger)) return _inFlight ?? Future.value();
+    if (trigger == WakeTrigger.liveTailDurable && _configured) _lastLiveTailPassAt = _clock();
     // Reconnect and periodic background wakes discover device storage and drain
     // backlog inside a sync-only scope. Other eligible background recovery is
     // limited to recent conversation-bound phone WALs. All are bounded in _run.
@@ -644,7 +716,19 @@ class RecordingTransferCoordinator {
         return;
       }
 
-      final drain = canDrainBacklog() ? _drain : _drainLiveCapture;
+      var backlog = canDrainBacklog();
+      final backlogPaced = _backlogPaced;
+      if (backlog && !_foreground && backlogPaced != null) {
+        // Hot or unplugged in Low Power Mode: upload only recent phone audio; the backlog waits for a
+        // cooler, charging or foreground moment (backlog_pacing.dart bounds the wait).
+        final paced = await _tryBacklogPaced(backlogPaced);
+        if (expired()) return;
+        if (paced) {
+          UploadTrace.instance.noteGate('thermal_paced');
+          backlog = false;
+        }
+      }
+      final drain = backlog ? _drain : _drainLiveCapture;
       if (drain == null) return;
       final RecordingTransferDrainResult result;
       // A multipart upload can take minutes. Check already accepted jobs on
@@ -707,6 +791,15 @@ class RecordingTransferCoordinator {
     }
   }
 
+  Future<bool> _tryBacklogPaced(RecordingTransferBacklogPaced paced) async {
+    try {
+      return await paced();
+    } catch (error) {
+      Logger.debug('RecordingTransferCoordinator: backlog pacing read failed, draining normally: $error');
+      return false;
+    }
+  }
+
   /// Runs a reconcile pass, reporting failure instead of propagating it.
   Future<bool> _tryReconcile() async {
     try {
@@ -757,5 +850,7 @@ class RecordingTransferCoordinator {
     _watchdogTimer = null;
     _cooldownTimer?.cancel();
     _cooldownTimer = null;
+    _cancelDeferredLiveTail();
+    _lastLiveTailPassAt = null;
   }
 }

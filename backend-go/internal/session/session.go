@@ -1,0 +1,175 @@
+// Package session defines the Go batch session log.
+package session
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"math"
+	"time"
+)
+
+// IdempotencyKey identifies an owner's chunk by capture time and content.
+type IdempotencyKey string
+
+// Key hashes a length-prefixed authenticated UID, binary64 capture start and
+// the SHA-256 of the audio bytes. Equal capture clocks have one representation.
+func Key(uid string, captureStart float64, content [sha256.Size]byte) IdempotencyKey {
+	h := sha256.New()
+	h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(uid))))
+	h.Write([]byte(uid))
+	h.Write(binary.BigEndian.AppendUint64(nil, math.Float64bits(captureStart+0)))
+	h.Write(content[:])
+	return IdempotencyKey(hex.EncodeToString(h.Sum(nil)))
+}
+
+// UploadID derives the public upload handle for the chunk key.
+func (k IdempotencyKey) UploadID() string { return "bp_go_" + string(k) }
+
+// State tracks a chunk from admission to settlement.
+type State string
+
+const (
+	// Silent marks a chunk admitted without speech.
+	Silent State = "silent"
+	// Pending marks a chunk awaiting compute.
+	Pending State = "pending"
+	// Reserved marks a chunk with an outstanding compute reservation.
+	Reserved State = "reserved"
+	// Complete marks a chunk with a successful settlement.
+	Complete State = "complete"
+	// Failed marks a chunk with a terminal failure.
+	Failed State = "failed"
+)
+
+// Route identifies the compute provider for a chunk.
+type Route string
+
+const (
+	// GPU routes a chunk to the GPU worker pool.
+	GPU Route = "gpu"
+	// Modulate routes a chunk to the reserved Modulate adapter.
+	Modulate Route = "modulate"
+	// Soniox routes a chunk to the reserved Soniox adapter.
+	Soniox Route = "soniox"
+)
+
+// ObjectRef identifies a version of a staged object.
+type ObjectRef struct {
+	URI        string
+	Generation int64
+}
+
+// Chunk capture clocks are seconds since Unix epoch. SpeechSeconds and Result
+// are populated at settlement. Result uses the existing batch worker JSON.
+type Chunk struct {
+	UID           string
+	Key           IdempotencyKey
+	SessionID     string
+	CaptureStart  float64
+	CaptureEnd    float64
+	ReceivedAt    time.Time
+	State         State
+	Route         Route
+	Object        ObjectRef
+	Metadata      json.RawMessage
+	Result        json.RawMessage
+	SpeechSeconds float64
+	Paid          bool
+}
+
+// Session tracks the publication state of a group of captured chunks.
+type Session struct {
+	UID                 string
+	ID                  string
+	ConversationID      string
+	Live                bool
+	CaptureStart        float64
+	CaptureEnd          float64
+	LastChunkAt         time.Time
+	DirtySince          time.Time
+	LastResultAt        time.Time
+	Revision            int64
+	Flushed             int64
+	DeletedAt           time.Time
+	SummaryAt           time.Time
+	Metadata            Metadata
+	Protection          string
+	FirstFlush          bool
+	Empty, DrainedEmpty bool
+	ConversationVersion time.Time
+}
+
+// OwnerUsage is incremented in the same transaction that settles a chunk.
+type OwnerUsage struct {
+	UID           string
+	SpeechSeconds float64
+	PaidCalls     int64
+}
+
+// Conversation identifies the document selected for a session.
+type Conversation struct {
+	ID         string
+	Live       bool
+	Protection string
+	Version    time.Time
+}
+
+// Result carries settled recognition output and usage evidence.
+type Result struct {
+	Payload       json.RawMessage
+	SpeechSeconds float64
+	Paid          bool
+	Failed        bool
+}
+
+var (
+	// ErrInvalid indicates invalid session input.
+	ErrInvalid = errors.New("session: invalid input")
+	// ErrAbsent indicates that the requested session or chunk is missing.
+	ErrAbsent = errors.New("session: row absent")
+	// ErrLease indicates a missing or superseded compute reservation.
+	ErrLease = errors.New("session: reservation absent or superseded")
+	// ErrDeleted indicates that the target conversation was deleted.
+	ErrDeleted = errors.New("session: conversation deleted")
+)
+
+// CaptureGap bounds the gap between chunks in one session.
+const CaptureGap = 2 * time.Minute
+
+// Metadata carries edge facts needed by compute and conversation publication.
+// The owner comes exclusively from the tenant scope.
+type Metadata struct {
+	EngineEpoch       int64        `json:"engine_epoch"`
+	PrivacyGeneration int64        `json:"privacy_generation"`
+	Language          string       `json:"language"`
+	Source            string       `json:"source"`
+	ClientDeviceID    string       `json:"client_device_id"`
+	ConversationID    string       `json:"conversation_id"`
+	Locked            bool         `json:"is_locked"`
+	Fresh             bool         `json:"fresh"`
+	UntrustedCapture  bool         `json:"untrusted_capture"`
+	VendorSpans       []SpeechSpan `json:"vendor_spans,omitempty"`
+	VendorSkip        bool         `json:"vendor_skip,omitempty"`
+}
+
+// SpeechSpan is a strict local VAD interval on a normalized chunk's clock.
+type SpeechSpan struct {
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+}
+
+// SpeechLength validates speech spans and returns their total duration.
+func SpeechLength(spans []SpeechSpan, duration float64) (float64, error) {
+	var seconds, previous float64
+	for _, span := range spans {
+		if !(span.Start >= previous && span.End > span.Start && span.End <= duration+1.0/16000) {
+			return 0, ErrInvalid
+		}
+		seconds += span.End - span.Start
+		previous = span.End
+	}
+	return seconds, nil
+}

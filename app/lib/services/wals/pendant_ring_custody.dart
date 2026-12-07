@@ -1118,6 +1118,19 @@ class PendantRingCustody {
     return s.ordinals.sourceMarks;
   }
 
+  /// The connected pendant's firmware ring is holding every live frame until the app writes it to disk
+  /// and sends ADVANCE: the same conditions as [sourceMarks] for the current session. While this holds,
+  /// a frame still in the phone's memory buffer is also on the pendant, so the phone may flush less often.
+  bool livePersistActive(String deviceId) {
+    final s = _devices[deviceId];
+    return s != null &&
+        s.connected &&
+        s.liveEnabled &&
+        !s.incarnationInvalid &&
+        !s.evidenceBroken &&
+        s.checkpoint.ringId != null;
+  }
+
   int? latestEpoch(String deviceId) {
     final s = _devices[deviceId];
     return (s != null && s.connected) ? s.epoch : null;

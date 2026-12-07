@@ -218,6 +218,7 @@ func (s *Store) ReadGuarded(ctx context.Context, live Live, owner, collection, i
 type Tx struct {
 	store        *Store
 	tx           *firestore.Transaction
+	owner        string
 	privacyPaths map[string]struct{}
 }
 
@@ -253,7 +254,7 @@ func (s *Store) fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 	attempts := 0
 	err = s.client.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
 		attempts++
-		fenced := &Tx{store: s, tx: tx}
+		fenced := &Tx{store: s, tx: tx, owner: owner}
 		var fields map[string]any
 		exists, getErr := fenced.Get(marker, &fields)
 		if getErr != nil {
