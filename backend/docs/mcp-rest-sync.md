@@ -146,6 +146,15 @@ feed, so also re-read held ids on your own cadence.
 Transcript documents are read in batches of 10 (REST) or 5 (MCP) as cards are
 admitted, so a page that stops early does not read the whole card page.
 
+For hosted MCP clients syncing newly ingested cards, call
+`get_conversations(ingested_since=...)` with an ISO 8601 timestamp and offset.
+Keep that timestamp on every continuation using `next_cursor`. Only the
+last page returns `next_ingested_since`; persist it for the next poll and
+deduplicate overlapping results by `id`. The feed covers new cards, while
+deletions use the deletion feed and edits require re-reading held IDs.
+Reconcile against a date-window list for cards that take over 24 hours to
+complete and for historical cards with no stored server arrival.
+
 ## Conversation card timestamps
 
 `started_at` is the capture time and is estimated when `clock` is

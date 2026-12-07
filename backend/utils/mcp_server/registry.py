@@ -563,7 +563,13 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
             "transcript_truncated is true with get_conversation_by_id(cursor=transcript_next_cursor), and remove "
             "deletions listed by get_deleted_conversations. Conversations are listed only once complete, ordered by "
             "created_at, so a long or late-synced one can appear behind cards you hold: each pass, re-read a few days "
-            "back from your newest card and dedupe by id. A page may hold fewer cards than limit. Follow next_cursor."
+            "back from your newest card and dedupe by id. A page may hold fewer cards than limit. Follow next_cursor. "
+            "For new cards, pass ingested_since and follow next_cursor with the same ingested_since until "
+            "next_ingested_since appears. Pass that UTC watermark as the next ingested_since, and dedupe by id "
+            "because the feed overlaps. It lists new cards rather than edits; cards processing more than 24 hours "
+            "can be missed, so reconcile with a date-window list. started_at is capture time and is estimated "
+            "when clock is estimated_device. arrival_at is first server storage, or a later reprocess for "
+            "conversations recorded before 2026-10-29."
         ),
         annotations=_read_annotations("Get conversations"),
         input_schema={
@@ -571,6 +577,12 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
             "properties": {
                 "fields": _FIELDS_INPUT,
                 "timezone": _TIMEZONE_INPUT,
+                "ingested_since": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Inclusive server arrival timestamp with an offset. Orders completed cards by "
+                    "ascending arrival. Mutually exclusive with start_date, end_date, categories and offset.",
+                },
                 "start_date": {
                     "type": "string",
                     "description": "created_at on/after midnight in timezone (YYYY-MM-DD), inclusive",
@@ -619,6 +631,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                 has_more={"type": "boolean"},
                 effective_limit={"type": "integer"},
                 next_cursor=_NEXT_CURSOR_OUTPUT,
+                next_ingested_since={"type": "string", "format": "date-time"},
             )
         ),
         scope="conversations.read",

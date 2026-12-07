@@ -1,9 +1,11 @@
 """Conversation tool handlers for the hosted MCP server."""
 
 import logging
+import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
-from utils.other.list_budget import ListReadBudget
+from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget
 
 from typing import Any, Callable, Dict, List, Optional, cast
 
@@ -47,7 +49,7 @@ from utils.mcp_server.cursors import (
 )
 from utils.mcp_server import search_views
 from utils.mcp_server.errors import ToolExecutionError, raise_conversation_index_error
-from utils.mcp_server.detail_cursors import decode_detail_cursor, encode_detail_cursor
+from utils.mcp_server.detail_cursors import decode_detail_cursor, encode_detail_cursor, open_mcp_cursor, seal_mcp_cursor
 from utils.mcp_server.helpers import (
     transcript_page,
     conversation_card,
@@ -314,6 +316,15 @@ def get_conversations(
     except ValueError as e:
         raise ToolExecutionError(str(e), code=-32602)
 
+    if arguments.get('updated_since') is not None:
+        raise ToolExecutionError('updated_since is unsupported for conversations.', code=-32602, http_status=400)
+    if arguments.get('ingested_since') is not None:
+        if start_date is not None or end_date is not None or categories_list or offset:
+            raise ToolExecutionError(
+                'ingested_since cannot be combined with start_date, end_date, categories, or offset.', code=-32602
+            )
+        return _ingested_conversations(uid, arguments, limit)
+
     start_dt, end_dt, zone = local_date_window(uid, start_date, end_date, arguments.get('timezone'))
 
     valid_categories: List[str] = []
@@ -340,11 +351,7 @@ def get_conversations(
         cursor_kind="get_conversations",
     )
 
-    cards = [select_card_fields(conversation_card(conversation), arguments.get("fields")) for conversation in page]
-    if transcript_filters is not None:
-        cards, stopped_after = _attach_list_transcripts(uid, cards, transcript_filters, zone)
-    else:
-        cards, stopped_after = _admit_list_cards(cards, zone)
+    cards, stopped_after = _render_conversation_cards(uid, page, arguments, zone, transcript_filters)
     if stopped_after is not None:
         next_cursor = conversation_list_cursor_after(
             uid,
@@ -360,6 +367,85 @@ def get_conversations(
                 code=-32602,
             )
 
+    return _conversation_list_result(cards, limit, next_cursor, zone)
+
+
+def _render_conversation_cards(uid, page, arguments, zone, transcript_filters):
+    cards = [select_card_fields(conversation_card(conversation), arguments.get("fields")) for conversation in page]
+    if transcript_filters is not None:
+        return _attach_list_transcripts(uid, cards, transcript_filters, zone)
+    return _admit_list_cards(cards, zone)
+
+
+def _ingest_timestamp(raw: Any) -> datetime:
+    if isinstance(raw, str):
+        try:
+            value, _ = conversation_keyset_position({'ts': raw, 'id': 'timestamp'})
+            if value.utcoffset() is not None:
+                return value if value.utcoffset() == timedelta(0) else value.astimezone(timezone.utc)
+        except (ToolExecutionError, OverflowError, ValueError):
+            pass
+    raise ToolExecutionError('ingested_since must be an ISO-8601 timestamp with an offset.', code=-32602)
+
+
+def _ingested_conversations(uid: str, arguments: Dict[str, Any], limit: int) -> Dict[str, Any]:
+    since = _ingest_timestamp(arguments['ingested_since'])
+    _, _, zone = local_date_window(uid, None, None, arguments.get('timezone'))
+    filters = {'ingested_since': serialize_timestamp(since)}
+    query_started = datetime.now(timezone.utc)
+    after = pin = None
+    token = arguments.get('cursor')
+    if token is not None:
+        invalid = ToolExecutionError('Invalid ingest cursor. Restart without cursor.', code=-32602)
+        position = open_mcp_cursor(token, uid=uid, filters=filters, invalid=invalid)
+        if position.get('v') != 1:
+            raise invalid
+        query_started = _ingest_timestamp(position.get('query_started'))
+        after = conversation_keyset_position(position) if 'ts' in position else None
+        pin = _ingest_timestamp(position['pin']) if position.get('pin') is not None else None
+
+    try:
+        include_transcript = parse_mcp_bool(arguments.get("include_transcript"), "include_transcript", default=False)
+    except ValueError as exc:
+        raise ToolExecutionError(str(exc), code=-32602) from exc
+    transcript_filters = _list_transcript_filters(arguments) if include_transcript else None
+
+    try:
+        page, resume, pin, has_more = mcp_conversation_pages.get_mcp_conversation_ingest_page(
+            uid,
+            limit,
+            ingested_since=since,
+            query_started=query_started,
+            after=after,
+            pin=pin,
+            budget=ListReadBudget(deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS),
+        )
+    except FailedPrecondition as exc:
+        raise_conversation_index_error(exc)
+    cards, stopped_after = _render_conversation_cards(
+        uid, [transcribing_hold.project(row) for row in page], arguments, zone, transcript_filters
+    )
+    if stopped_after is not None:
+        row = page[stopped_after]
+        resume, has_more = (row['arrival_at'], row['id']), True
+    next_cursor = None
+    if has_more:
+        position = {'v': 1, 'query_started': serialize_timestamp(query_started)}
+        if resume is not None:
+            position.update(ts=serialize_timestamp(resume[0]), id=resume[1])
+        if pin is not None:
+            position['pin'] = serialize_timestamp(pin)
+        next_cursor = seal_mcp_cursor(uid=uid, filters=filters, content=position)
+    result = _conversation_list_result(cards, limit, next_cursor, zone)
+    if not has_more:
+        watermark = query_started - timedelta(seconds=60)
+        if pin is not None:
+            watermark = min(watermark, pin)
+        result['next_ingested_since'] = serialize_timestamp(max(since, watermark))
+    return result
+
+
+def _conversation_list_result(cards, limit, next_cursor, zone) -> Dict[str, Any]:
     result: Dict[str, Any] = {
         "conversations": cards,
         "has_more": next_cursor is not None,

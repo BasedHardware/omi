@@ -8,10 +8,11 @@ REST surface (``apps_results``) without inflating the hosted tool reads.
 
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
+from utils.conversation_page_cursor import BookmarkDict
 from database.released_memory_projection import projected_stream_iter
 
 from google.cloud import firestore
@@ -27,7 +28,11 @@ from .conversations import (
     conversations_collection,
     is_visible_conversation,
 )
-from .mcp_read_queries import MCP_CONVERSATION_CARD_QUERY_SPECS, MCP_CONVERSATION_CARD_FIELD_PATHS
+from .mcp_read_queries import (
+    MCP_CONVERSATION_CARD_QUERY_SPECS,
+    MCP_CONVERSATION_CARD_FIELD_PATHS,
+    MCP_CONVERSATION_INGEST_QUERY,
+)
 from .helpers import prepare_for_read
 from utils.conversations import transcribing_hold
 
@@ -277,3 +282,56 @@ def get_mcp_conversation_cards_page(
     else:
         resume = None
     return page, resume
+
+
+@prepare_for_read(decrypt_func=prepare_mcp_card_for_read)
+def get_mcp_conversation_ingest_page(
+    uid: str,
+    limit: int,
+    *,
+    ingested_since: datetime,
+    query_started: datetime,
+    after: Optional[Tuple[datetime, str]] = None,
+    pin: Optional[datetime] = None,
+    budget: Optional[ListReadBudget] = None,
+    firestore_client: Any = None,
+) -> Tuple[List[Dict[str, Any]], Optional[Tuple[datetime, str]], Optional[datetime], bool]:
+    """Scan one ascending raw window, keeping the position past filtered rows."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    collection = client.collection('users').document(uid).collection(conversations_collection)
+    query = MCP_CONVERSATION_INGEST_QUERY.build(
+        collection, {'ingested_since': ingested_since}, field_filter_factory=FieldFilter
+    )
+    query = (
+        query.order_by('arrival_at')
+        .order_by('__name__')
+        .select(_card_field_paths(None))
+        .limit(MCP_CARD_PAGE_SCAN_BUDGET)
+    )
+    if after is not None:
+        query = query.start_after(BookmarkDict(arrival_at=after[0], __name__=collection.document(after[1])))
+
+    rows = []
+    position = after
+    earliest_pin = query_started - timedelta(hours=24)
+    scanned = 0
+    try:
+        for doc in projected_stream_iter(query, budget, surface='mcp_cards'):
+            scanned += 1
+            row = document_data_with_revision(doc)
+            arrival = row.get('arrival_at') if row is not None else None
+            if row is None or not isinstance(arrival, datetime) or arrival.tzinfo is None:
+                continue
+            if not row.get('deleted') and not row.get('discarded'):
+                status = row.get('status')
+                if status in ('in_progress', 'processing', 'merging') and arrival >= earliest_pin:
+                    pin = arrival if pin is None else min(pin, arrival)
+                if status == 'completed' and is_visible_conversation(row, presentation=True):
+                    if len(rows) == limit:
+                        return rows, position, pin, True
+                    row['id'] = doc.id
+                    rows.append(row)
+            position = (arrival, doc.id)
+    except ListReadBudgetExhausted:
+        return rows, position, pin, True
+    return rows, position, pin, scanned == MCP_CARD_PAGE_SCAN_BUDGET
