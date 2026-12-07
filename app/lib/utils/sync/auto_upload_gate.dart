@@ -1,3 +1,6 @@
+// Owns the answer to "do phone recordings upload by themselves, and if not, why".
+// The upload coordinator, the sync pages and the diagnostics export all read it here,
+// so the wording can never claim a wait the coordinator will not end.
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
