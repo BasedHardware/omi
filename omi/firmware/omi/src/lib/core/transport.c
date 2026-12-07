@@ -154,9 +154,6 @@ features_read_handler(struct bt_conn *conn, const struct bt_gatt_attr *attr, voi
 static void update_phy(struct bt_conn *conn);
 static void update_data_length(struct bt_conn *conn);
 static void update_mtu(struct bt_conn *conn);
-static void update_conn_params(struct bt_conn *conn);
-/* Explicit requests, including API failures, share a lifetime budget. */
-static atomic_t conn_param_requests[CONFIG_BT_MAX_CONN];
 static void schedule_mtu_recheck(void);
 static void mtu_recheck_work_handler(struct k_work *work);
 static void adv_name_update_work_handler(struct k_work *work);
@@ -1112,6 +1109,131 @@ void broadcast_battery_level(struct k_work *work_item)
 }
 #endif
 
+/* The storage worker only changes the requested profile. HCI requests run on
+ * the workqueue and never gate live audio or the storage transfer. */
+#define CONN_PARAM_MAX_RETRIES 3U
+#define CONN_PARAM_RETRY_DELAY_MS 2000
+
+static const struct bt_le_conn_param steady_conn_params = {
+    .interval_min = CONFIG_BT_PERIPHERAL_PREF_MIN_INT,
+    .interval_max = CONFIG_BT_PERIPHERAL_PREF_MAX_INT,
+    .latency = CONFIG_BT_PERIPHERAL_PREF_LATENCY,
+    .timeout = CONFIG_BT_PERIPHERAL_PREF_TIMEOUT,
+};
+
+static const struct bt_le_conn_param fast_conn_params = {
+    .interval_min = 12,
+    .interval_max = 12,
+    .latency = CONFIG_BT_PERIPHERAL_PREF_LATENCY,
+    .timeout = CONFIG_BT_PERIPHERAL_PREF_TIMEOUT,
+};
+
+/* Guarded by connection_lock, alongside the single current connection. */
+static struct {
+    int64_t ready_at;
+    bool bulk_sync;
+    bool requested;
+    uint8_t retries;
+} conn_params;
+
+static void conn_param_work_handler(struct k_work *work);
+K_WORK_DELAYABLE_DEFINE(conn_param_work, conn_param_work_handler);
+
+static void conn_params_start(void)
+{
+    conn_params.bulk_sync = false;
+    conn_params.requested = false;
+    conn_params.retries = 0;
+    /* Let Zephyr's peripheral update timer expire before submitting requests.
+     * Before then the API silently queues a proposal that can outlast a drain. */
+    conn_params.ready_at = k_uptime_get() + CONFIG_BT_CONN_PARAM_UPDATE_TIMEOUT;
+    k_work_reschedule(&conn_param_work, K_MSEC(CONFIG_BT_CONN_PARAM_UPDATE_TIMEOUT));
+}
+
+static void conn_params_stop(void)
+{
+    k_work_cancel_delayable(&conn_param_work);
+}
+
+void transport_set_bulk_sync(struct bt_conn *conn, bool active)
+{
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+
+    if (conn != NULL && conn == current_connection && conn_params.bulk_sync != active) {
+        conn_params.bulk_sync = active;
+        conn_params.requested = false;
+        k_work_reschedule(&conn_param_work, K_NO_WAIT);
+    }
+    k_spin_unlock(&connection_lock, key);
+}
+
+static void conn_params_changed(struct bt_conn *conn)
+{
+    k_spinlock_key_t key = k_spin_lock(&connection_lock);
+
+    if (conn == current_connection) {
+        k_work_schedule(&conn_param_work, K_NO_WAIT);
+    }
+    k_spin_unlock(&connection_lock, key);
+}
+
+static const struct bt_le_conn_param *conn_params_request(struct bt_conn *conn, const struct bt_conn_info *info)
+{
+    if (conn != current_connection) {
+        return NULL;
+    }
+
+    int64_t wait_ms = conn_params.ready_at - k_uptime_get();
+    if (wait_ms > 0) {
+        k_work_schedule(&conn_param_work, K_MSEC(wait_ms));
+        return NULL;
+    }
+
+    const struct bt_le_conn_param *target = conn_params.bulk_sync ? &fast_conn_params : &steady_conn_params;
+    if (info->le.interval >= target->interval_min && info->le.interval <= target->interval_max &&
+        info->le.latency == target->latency && info->le.timeout == target->timeout) {
+        return NULL;
+    }
+    if (conn_params.requested) {
+        if (conn_params.retries >= CONN_PARAM_MAX_RETRIES) {
+            return NULL;
+        }
+        conn_params.retries++;
+    }
+    conn_params.requested = true;
+    /* A refusal or a busy controller may produce no parameter callback.
+     * Recheck the actual link after a delay, within the per-link budgets. */
+    if (conn_params.retries < CONN_PARAM_MAX_RETRIES) {
+        k_work_schedule(&conn_param_work, K_MSEC(CONN_PARAM_RETRY_DELAY_MS));
+    }
+    return target;
+}
+
+static void conn_param_work_handler(struct k_work *work)
+{
+    ARG_UNUSED(work);
+    struct bt_conn *conn = get_current_connection_ref();
+    if (conn == NULL) {
+        return;
+    }
+
+    struct bt_conn_info info;
+    if (bt_conn_get_info(conn, &info) == 0 && info.state == BT_CONN_STATE_CONNECTED) {
+        k_spinlock_key_t key = k_spin_lock(&connection_lock);
+        const struct bt_le_conn_param *target = conn_params_request(conn, &info);
+        k_spin_unlock(&connection_lock, key);
+
+        if (target != NULL) {
+            LOG_INF("Requesting %s connection parameters", target == &fast_conn_params ? "bulk" : "steady");
+            int err = bt_conn_le_param_update(conn, target);
+            if (err != 0) {
+                LOG_WRN("Connection parameter request failed (err %d)", err);
+            }
+        }
+    }
+    bt_conn_unref(conn);
+}
+
 //
 // Connection Callbacks
 //
@@ -1119,7 +1241,6 @@ void broadcast_battery_level(struct k_work *work_item)
 static void _transport_connected(struct bt_conn *conn, uint8_t err)
 {
     diagnostics_reset_read_cache(conn);
-    atomic_set(&conn_param_requests[bt_conn_index(conn)], 0);
 
     struct bt_conn_info info = {0};
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
@@ -1138,6 +1259,7 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
     {
         k_spinlock_key_t key = k_spin_lock(&connection_lock);
         current_connection = new_conn;
+        conn_params_start();
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
         storage_connection_changed();
 #endif
@@ -1163,9 +1285,6 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
             supervision_timeout);
     LOG_INF("Initial MTU: %u", mtu);
     mtu_recheck_attempts = 0;
-
-    // Request aggressive connection params for higher BLE sync throughput.
-    update_conn_params(current_connection);
 
     // Delay a bit before PHY request to avoid early HCI race on some phones.
     k_sleep(K_MSEC(300));
@@ -1206,7 +1325,6 @@ K_SEM_DEFINE(audio_tx_sem,
 static void _transport_disconnected(struct bt_conn *conn, uint8_t err)
 {
     diagnostics_reset_read_cache(conn);
-    atomic_set(&conn_param_requests[bt_conn_index(conn)], 0);
 
     k_work_cancel_delayable(&mtu_recheck_work);
     mtu_recheck_attempts = 0;
@@ -1228,6 +1346,7 @@ static void _transport_disconnected(struct bt_conn *conn, uint8_t err)
         k_spinlock_key_t key = k_spin_lock(&connection_lock);
         old_conn = current_connection;
         current_connection = NULL;
+        conn_params_stop();
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
         storage_connection_changed();
 #endif
@@ -1276,9 +1395,7 @@ static void _le_param_updated(struct bt_conn *conn, uint16_t interval, uint16_t 
             latency,
             supervision_timeout);
 
-    if (interval > 24) {
-        update_conn_params(conn);
-    }
+    conn_params_changed(conn);
 }
 
 static void _le_phy_updated(struct bt_conn *conn, struct bt_conn_le_phy_info *param)
@@ -1327,41 +1444,6 @@ static struct bt_conn_cb _callback_references = {
 #define PHY_UPDATE_RETRY_DELAY_MS 150
 #define MTU_UPDATE_RETRY_COUNT 3
 #define MTU_UPDATE_RETRY_DELAY_MS 120
-/* At most the initial request plus two callback-driven re-requests per link.
- * Never sleep in the Bluetooth RX callback, including on immediate API failure. */
-#define CONN_PARAM_MAX_REQUESTS 3
-
-static void update_conn_params(struct bt_conn *conn)
-{
-    uint8_t index = bt_conn_index(conn);
-    if (index >= ARRAY_SIZE(conn_param_requests)) {
-        return;
-    }
-    atomic_val_t attempts = atomic_get(&conn_param_requests[index]);
-    for (;;) {
-        if (attempts >= CONN_PARAM_MAX_REQUESTS) {
-            return;
-        }
-        if (atomic_cas(&conn_param_requests[index], attempts, attempts + 1)) {
-            break;
-        }
-        attempts = atomic_get(&conn_param_requests[index]);
-    }
-
-    const struct bt_le_conn_param preferred_param = {
-        .interval_min = 6,
-        .interval_max = 12,
-        .latency = 0,
-        /* 15 ms * (0 + 1) * 3 = 45 ms < 6000 ms (Apple timeout constraint).
-         * Keep the throughput-sensitive interval range unchanged. */
-        .timeout = 600,
-    };
-    LOG_INF("Requesting conn params update (7.5-15ms, latency 0, timeout 6s)...");
-    int err = bt_conn_le_param_update(conn, &preferred_param);
-    if (err) {
-        LOG_WRN("bt_conn_le_param_update() failed (err %d); request consumed budget", err);
-    }
-}
 
 static void update_phy(struct bt_conn *conn)
 {
@@ -1945,6 +2027,7 @@ int transport_off()
         k_spinlock_key_t key = k_spin_lock(&connection_lock);
         old_conn = current_connection;
         current_connection = NULL;
+        conn_params_stop();
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
         storage_is_on = false;
         storage_connection_changed();
