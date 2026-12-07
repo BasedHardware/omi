@@ -43,13 +43,39 @@ class TimelineTest(unittest.TestCase):
                         with self.subTest(default=default, interval=interval, preset=preset):
                             self.assertEqual(db.execute(sql, {"interval": interval, "preset": preset}).fetchone()[0], expected)
 
-    def test_all_timeline_queries_bind_their_selectors(self):
+    def render_tiles(self):
         with tempfile.TemporaryDirectory() as tmp:
             series = Path(tmp) / "series.json"
             series.write_text(json.dumps({"cutoff": 1735912800}))
             args = SimpleNamespace(series=series, dashboard=1, project=2, host="https://example.com",
                                    variable="readiness-id", timeline_variable="timeline-id", treatment=3, control=4)
-            calls = list(tile_definitions(dashboard_manifest(), args))
+            return list(tile_definitions(dashboard_manifest(), args))
+
+    def test_new_account_charts_keep_their_daily_signup_window(self):
+        charts = [p for tool, p in self.render_tiles()
+                  if tool == "insight-create" and p["name"].startswith("New accounts · ")]
+        self.assertCountEqual(
+            [p["query"]["chartSettings"]["yAxis"][0]["column"] for p in charts],
+            ["pct_read_2plus_days", "pct_capture_3plus_days", "pct_read", "pct_opened_setup"],
+        )
+        for chart in charts:
+            with self.subTest(chart=chart["name"]):
+                query = chart["query"]
+                self.assertEqual(query["chartSettings"]["xAxis"]["column"], "signup_day")
+                self.assertFalse(query["chartSettings"]["showNullsAsZero"])
+                self.assertNotIn("variables", query["source"])
+                sql = query["source"]["query"]
+                self.assertIn("toDate(toTimeZone(now(), 'America/New_York')) AS local_today", sql)
+                self.assertIn("addDays(local_today - 30, number) AS signup_day", sql)
+                self.assertIn("FROM numbers(31)", sql)
+                self.assertIn("signup_day BETWEEN local_today - 30 AND local_today", sql)
+
+    def test_all_timeline_queries_bind_their_selectors(self):
+        calls = self.render_tiles()
+        names = [payload["name"] for tool, payload in calls if tool == "insight-create"]
+        self.assertNotIn("Readiness by audio age", names)
+        for group in ("Fresh audio", "Old audio"):
+            self.assertEqual(names.count(f"{group} · Conversation readiness within 5 minutes"), 1)
         timelines = []
         for tool, payload in calls:
             if tool != "insight-create":
@@ -67,5 +93,5 @@ class TimelineTest(unittest.TestCase):
             if payload["name"].startswith("Home live transcript"):
                 self.assertIn("{filters.interval}", source["query"])
                 self.assertEqual(payload["query"]["tableSettings"]["columns"][0]["column"], "Period")
-        self.assertEqual(len(timelines), 32)
-        self.assertEqual(sum(t["query"]["chartSettings"]["xAxis"]["column"] == "period" for t in timelines), 29)
+        self.assertEqual(len(timelines), 41)
+        self.assertEqual(sum(t["query"]["chartSettings"]["xAxis"]["column"] == "period" for t in timelines), 38)

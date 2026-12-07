@@ -1,5 +1,6 @@
 """Allowance parking/release on the shared sim, Firestore and Postgres matrix."""
 
+import json
 from unittest.mock import Mock
 from threading import Barrier, Lock
 import time
@@ -537,13 +538,22 @@ def test_migration_rpc_envelope_keeps_fences_and_batches_only_job_owner(h, monke
     assert calls['run_query'].call_count == 1
 
 
-def test_release_allowance_input_rpc_envelope_keeps_fences(h, monkeypatch):
+@pytest.mark.parametrize('frontier_hint', [0, 100], ids=['transactional-frontier', 'hinted-frontier'])
+def test_release_allowance_input_rpc_envelope_keeps_fences(h, monkeypatch, frontier_hint):
     from database.batch_pipeline_quarantine_recovery import RecoveryStore
     from utils.batch_pipeline.input_retention import STAGING_BUCKET
 
     now = time.time()
     monkeypatch.setenv(
-        'FIRESTORE_READ_LEVERS', '{"bpp_generation_memo":0,"privacy_negative_lookup_cache":0,"bpp_owner_memo":0}'
+        'FIRESTORE_READ_LEVERS',
+        json.dumps(
+            {
+                'bpp_generation_memo': 0,
+                'privacy_negative_lookup_cache': 0,
+                'bpp_owner_memo': 0,
+                'admission_frontier_hint': frontier_hint,
+            }
+        ),
     )
     uid = h.uid('owner')
     key = owner_key(uid)
@@ -609,12 +619,17 @@ def test_release_allowance_input_rpc_envelope_keeps_fences(h, monkeypatch):
     assert recovery.release_allowance_input('z', now + 10, expected_job=snapshot, entitled=lambda _u: True)
     assert tx_runs == 1
     assert {table for table, _ in writes_by_table} == {'allowance_holds', 'queues', 'control', 'jobs'}
+    if h.name == 'emulator':
+        # A hinted activation rechecks the frontier and lifts the control shard
+        # in one separate transaction after the primary release commits.
+        extra = int(bool(frontier_hint))
+        assert rpc_calls['begin_transaction'].call_count == 1 + extra
+        assert rpc_calls['commit'].call_count == 1 + extra
+        assert rpc_calls['run_query'].call_count <= 1 + extra
+        assert rpc_calls['batch_get_documents'].call_count <= 16 + extra
+
+    # Read-back opens its own transactions. Check the release budget before it.
     released = get(h, 'z')
     assert released['state'] == 'ready' and released['compute_decision'] == {'outcome': 'unattempted'}
     hold_row = original_run(lambda tx: tx.get(OWNERS, key))
     assert hold_row['held_count'] == 0 and not hold_row['active']
-    if h.name == 'emulator':
-        assert rpc_calls['begin_transaction'].call_count == 1
-        assert rpc_calls['commit'].call_count == 1
-        assert rpc_calls['run_query'].call_count <= 1
-        assert rpc_calls['batch_get_documents'].call_count <= 16

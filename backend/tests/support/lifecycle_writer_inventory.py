@@ -1,6 +1,10 @@
 """Reviewed payload sites, including values/keys and duplicate sites. Never refresh in a test."""
 
 FIELD_SITES = {
+    # Plugin Transport v2 scope TTL map; unrelated to conversation or job status.
+    'utils/plugin_transport_wire.py': [
+        ('<module>', 'status', '600', ('audio', 'delivery', 'setup', 'status')),
+    ],
     # Redis End receipt outcomes are independent of conversation and job status.
     'utils/conversations/end_checkpoint_receipt.py': [
         ('receipt', 'status', 'status', ('conversation_id', 'segments', 'status', 'through_s')),
@@ -39,6 +43,34 @@ FIELD_SITES = {
     # lifecycle state: the key is a range's own label.
     'utils/batch_pipeline/frame_outcomes.py': [
         ('completed_ranges', 'status', 'status', ('capture_root', 'clock_epoch', 'end', 'start', 'status')),
+    ],
+    # Go admission returns the released sync receipt after the workerd accepts the upload.
+    'utils/batch_pipeline/go_session_intake.py': [
+        (
+            'admit_session_upload',
+            'status',
+            "'queued'",
+            ('job_id', 'lane', 'poll_after_ms', 'status', 'total_files', 'total_segments'),
+        ),
+    ],
+    # Polling overlays cancellation and artifact retry onto the Go ledger response.
+    'utils/sync/go_batch_status.py': [
+        (
+            'read_go_sync_job_status',
+            'status',
+            "'failed'",
+            (
+                'errors',
+                'failed_segments',
+                'poll_after_ms',
+                'processed_segments',
+                'reason_code',
+                'result',
+                'status',
+                'successful_segments',
+            ),
+        ),
+        ('read_go_sync_job_status', 'status', "'processing'", ('poll_after_ms', 'status')),
     ],
     # Finish projects processing into the HTTP response. Only the v3 builder stores window status.
     'utils/conversations/v3/finish.py': [
@@ -3572,6 +3604,25 @@ FIELD_SITES = {
     'utils/conversations/finalizer.py': [
         ('_load_admitted_conversation', 'status', 'ConversationStatus.processing', ('status',))
     ],
+    'utils/conversations/finalization_status.py': [
+        ('project', 'status', "projection['status']", ('attempt_count', 'status', 'terminal_outcome')),
+        (
+            'project',
+            'status',
+            'status',
+            (
+                'attempt_count',
+                'fanout_status',
+                'job_id',
+                'meeting_treatment_eligible',
+                'retryable',
+                'status',
+                'task_retry_count',
+                'terminal',
+                'terminal_outcome',
+            ),
+        ),
+    ],
     'utils/conversations/lifecycle.py': [
         # Reviewed orphan completion: one in-memory relevance snapshot and
         # one persisted patch with bounded Home-pending metadata.
@@ -3594,29 +3645,6 @@ FIELD_SITES = {
             ('home_transcription_deadline_at', 'home_transcription_pending_at', 'relevance_decision', 'status'),
         ),
         ('complete_orphan_batch_capture', 'status', "'completed'", ('status',)),
-        # The authenticated Go status overlays the Python response in memory.
-        (
-            'get_finalization_status',
-            'status',
-            "projection['status']",
-            ('attempt_count', 'status', 'terminal_outcome'),
-        ),
-        (
-            'get_finalization_status',
-            'status',
-            'status',
-            (
-                'attempt_count',
-                'fanout_status',
-                'job_id',
-                'meeting_treatment_eligible',
-                'retryable',
-                'status',
-                'task_retry_count',
-                'terminal',
-                'terminal_outcome',
-            ),
-        ),
     ],
     'utils/conversations/late_meeting_notes.py': [
         (
@@ -4693,6 +4721,15 @@ FIELD_SITES = {
         ('precache_audio_files', 'status', "'started'", ('audio_file_count', 'status')),
         ('precache_audio_files', 'status', "'started'", ('audio_file_count', 'status')),
         ('precache_audio_files', 'status', "'started'", ('audio_file_count', 'status')),
+    ],
+    'utils/sync/processing_hold.py': [
+        (
+            'settlement_patch',
+            'summary_due_at',
+            "existing.get('summary_due_at', accepted + summary_delivery.summary_deadline_seconds(existing))",
+            ('summary_due_at',),
+        ),
+        ('settlement_patch', 'summary_first_pending_at', 'accepted', ('summary_first_pending_at',)),
     ],
     'utils/sync/retired_handle_ack.py': [
         (

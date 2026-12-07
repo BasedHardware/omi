@@ -150,7 +150,9 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
     trigger = workflow.split('jobs:', 1)[0]
 
-    assert "  pull_request:\n    branches: main\n" in trigger
+    assert (
+        "  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n    branches: main\n" in trigger
+    )
     assert "  merge_group:\n    types: [checks_requested]\n" in trigger
     assert 'paths:' not in trigger
 
@@ -199,11 +201,19 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
 
     gate = workflow.split('  merge-gate:\n', 1)[1]
     assert 'name: Backend Hermetic Merge Gate' in gate
-    # `!cancelled()` (not `always()`): a run cancelled by cancel-in-progress
-    # must leave the gate neutral instead of executing against `cancelled`
-    # upstream results and minting a red check with no code cause.
-    assert 'if: ${{ !cancelled() }}' in gate
-    assert 'if: ${{ always() }}' not in gate
+    pipeline_lab = workflow.split('  pipeline-lab-scenarios:\n', 1)[1].split(
+        '\n  replay-harness-phase0a-gauntlet:\n', 1
+    )[0]
+    assert "github.event_name != 'pull_request'" in pipeline_lab
+    assert "github.event_name != 'push'" in pipeline_lab
+    merge_gate = gate.split('\n  post-merge-failure-issues:\n', 1)[0]
+    assert 'pipeline-lab-scenarios' not in merge_gate
+    # Drafts defer the gate. Superseded pull_request runs stay neutral.
+    assert "github.event.pull_request.draft" in gate
+    assert (
+        "if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() }}" in gate
+    )
+    assert 'if: ${{ always() }}' not in gate.split('    steps:\n', 1)[0]
     gate_needs = next(line for line in gate.splitlines() if line.strip().startswith('needs:'))
     for job_name in (
         'scope',
@@ -310,7 +320,7 @@ def test_listen_pusher_stack_free_ports_are_strictly_distinct_and_bindable() -> 
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='Unix shell scope-fetch integration fixture')
-@pytest.mark.parametrize('event', ['pull_request', 'push', 'merge_group'])
+@pytest.mark.parametrize('event', ['pull_request', 'merge_group'])
 @pytest.mark.parametrize('changed_path, applies', [('backend/probe.py', 'true'), ('docs/probe.md', 'false')])
 def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, changed_path, applies):
     """Execute the workflow shell against a depth-one merge, without network."""
@@ -353,7 +363,6 @@ def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, c
     environment = os.environ | {
         'EVENT_NAME': event,
         'PR_BASE_REF': 'main',
-        'PUSH_BEFORE': base,
         'MERGE_GROUP_BASE_SHA': base,
         'FULL_CI': 'true',
         'NIGHTLY_MAIN_SHA': '',
@@ -428,3 +437,9 @@ def test_rest_finalization_burst_budget_clears_contended_transaction_rounds() ->
     runner = (_REPO_ROOT / 'backend' / 'testing' / 'listen_pusher_stack' / 'run.py').read_text(encoding='utf-8')
     assert 'timeout=REST_FINALIZATION_RACE_TIMEOUT_SECONDS' in runner
     assert stack_runner.REST_FINALIZATION_RACE_TIMEOUT_SECONDS >= 60.0
+
+
+def test_backend_hermetic_has_no_main_push_trigger() -> None:
+    workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
+    trigger = workflow.split('jobs:', 1)[0]
+    assert '  push:' not in trigger

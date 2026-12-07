@@ -155,6 +155,13 @@ class MobileCIInfraGuardTests(unittest.TestCase):
         self.assertIn('echo "selected=$selected"', selection["run"])
         self.assertIn("exit 1", selection["run"])
 
+        dart_steps = self.jobs["analyze-and-test-merge-group"]["steps"]
+        wal_receipt_test = next(step for step in dart_steps if step["name"] == "Exercise live WAL receipt kill switch")
+        self.assertEqual(
+            wal_receipt_test.get("if"),
+            "${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}",
+        )
+
         ios_steps = self.jobs["ios-compile-check-merge-group"]["steps"]
         fetch_index = next(i for i, step in enumerate(ios_steps) if step.get("name") == "Fetch iOS manifest base history")
         manifest_index = next(

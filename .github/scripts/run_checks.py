@@ -20,6 +20,7 @@ from pathlib import Path, PurePath
 from typing import Any
 
 from git_bash import bash_executable
+from pr_metadata import extract_merged_pr_number, resolve_main_push_body
 
 VALID_PLATFORMS = {"all", "macos", "linux", "windows"}
 MANIFEST_RELATIVE_PATH = ".github/checks-manifest.yaml"
@@ -271,6 +272,22 @@ def run_git(root: Path, *args: str) -> str:
 
 def merge_base(root: Path, base: str, head: str) -> str:
     return run_git(root, "merge-base", base, head)
+
+
+def first_parent_commits(root: Path, base: str, head: str) -> list[str]:
+    """First-parent commits in base..head, oldest first.
+
+    A multi-merge push range holds one first-parent commit per integrated
+    change -- a merge-queue merge, a squash commit, or a direct push. Commits
+    that arrive on second-parent branches stay folded into their merge
+    commit's evaluation instead of becoming separate units.
+    """
+    output = run_git(root, "rev-list", "--first-parent", "--reverse", f"{base}..{head}")
+    return [line.strip() for line in output.splitlines() if line.strip()]
+
+
+def commit_message(root: Path, ref: str) -> str:
+    return run_git(root, "log", "-1", "--format=%B", ref)
 
 
 def changed_files(root: Path, base: str, head: str, include_worktree: bool = False) -> list[str]:
@@ -773,6 +790,88 @@ def execute_checks(
     return 0
 
 
+def execute_per_commit_pr_body_checks(
+    root: Path,
+    manifest: Manifest,
+    selections: list[CheckSelection],
+    *,
+    lane: str,
+    platform: str,
+    resolved_base: str,
+    head: str,
+    repository: str,
+    token: str,
+    temp: Path,
+    explicit: bool,
+    exclusive_platform: bool,
+    skip_changelog: bool,
+) -> list[str]:
+    """Run each PR-body check once per first-parent commit in the push range.
+
+    A main push can integrate several pull requests at once, and the single
+    --pr-body-file the old step supplied only ever described the tip commit:
+    declarations written on the earlier PRs in the same push were invisible,
+    so their fix commits failed missing_declaration and their approved file
+    growth read as unapproved (run 47715710257 attempt 2, run 47722645000).
+    Evaluating each first-parent change against the body of its own merged PR
+    restores the PR-lane contract: a declaration is honored exactly when it
+    sits in that change's PR body, and a change without one is still refused.
+    Commits that resolve no merged PR keep their commit message -- the same
+    fail-closed stance the single-body path took on direct pushes.
+    """
+    failures: list[str] = []
+    for sha in first_parent_commits(root, resolved_base, head):
+        message = commit_message(root, sha)
+        body = resolve_main_push_body(message, repository=repository, token=token)
+        body_path = temp / f"pr-body-{sha}.txt"
+        body_path.write_text(body, encoding="utf-8")
+        commit_files = changed_files(root, f"{sha}^", sha)
+        commit_files_path = temp / f"changed-files-{sha}.txt"
+        commit_files_path.write_text("".join(f"{path}\n" for path in commit_files), encoding="utf-8")
+        if explicit:
+            commit_checks = [
+                selection.check for selection in selections if selection.check.requires_pr_body
+            ]
+        else:
+            manifest_changed_ids = (
+                manifest_changed_check_ids(root, f"{sha}^", sha)
+                if MANIFEST_RELATIVE_PATH in commit_files
+                else None
+            )
+            commit_checks = [
+                selection.check
+                for selection in resolve_check_selections(
+                    manifest,
+                    commit_files,
+                    lane,
+                    include_pr_body_checks=True,
+                    platform=platform,
+                    exclusive_platform=exclusive_platform,
+                    manifest_changed_ids=manifest_changed_ids,
+                )
+                if selection.check.requires_pr_body
+            ]
+        number = extract_merged_pr_number(message)
+        label = f"PR #{number}" if number is not None else "no merged PR"
+        print(f"--- {sha[:12]} ({label}): {len(commit_checks)} PR-metadata check(s)", flush=True)
+        if not commit_checks:
+            continue
+        returncode = execute_checks(
+            root,
+            commit_checks,
+            changed_files_path=commit_files_path,
+            base=f"{sha}^",
+            target_base=f"{sha}^",
+            head=sha,
+            pr_body_file=body_path,
+            skip_changelog=skip_changelog,
+            keep_going=True,
+        )
+        if returncode:
+            failures.append(sha[:12])
+    return failures
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="origin/main")
@@ -781,6 +880,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--changed-files", type=Path)
     parser.add_argument("--pr-body-file", type=Path)
+    parser.add_argument(
+        "--pr-body-per-commit",
+        action="store_true",
+        help="Post-merge push ranges only: evaluate each first-parent commit in the range "
+        "against its own merged PR body instead of one shared --pr-body-file. Bodies resolve "
+        "through pr_metadata (needs --repository/GITHUB_REPOSITORY and GITHUB_TOKEN; a commit "
+        "that resolves no PR keeps its commit message, fail-closed). Checks that do not "
+        "consume PR metadata still run once over the whole range.",
+    )
+    parser.add_argument(
+        "--repository",
+        help="GitHub repository as owner/name for --pr-body-per-commit (default: GITHUB_REPOSITORY).",
+    )
     parser.add_argument(
         "--skip-pr-body-checks",
         action="store_true",
@@ -830,6 +942,12 @@ def main() -> int:
     args = parse_args()
     if args.metadata_only and (args.skip_pr_body_checks or args.check_id):
         print("FAIL: --metadata-only cannot combine with --skip-pr-body-checks or --check-id", file=sys.stderr)
+        return 2
+    if args.pr_body_per_commit and (args.pr_body_file or args.skip_pr_body_checks):
+        print(
+            "FAIL: --pr-body-per-commit cannot combine with --pr-body-file or --skip-pr-body-checks",
+            file=sys.stderr,
+        )
         return 2
     root = (args.root or Path(run_git(Path.cwd(), "rev-parse", "--show-toplevel"))).resolve()
     manifest_path = (args.manifest or root / ".github/checks-manifest.yaml").resolve()
@@ -925,17 +1043,58 @@ def main() -> int:
         body_path = args.pr_body_file or temp / "pr-body.txt"
         if not args.pr_body_file:
             body_path.write_text("", encoding="utf-8")
-        return execute_checks(
+        if not args.pr_body_per_commit:
+            return execute_checks(
+                root,
+                checks,
+                changed_files_path=files_path,
+                base=resolved_base,
+                target_base=args.base,
+                head=args.head,
+                pr_body_file=body_path,
+                skip_changelog=args.skip_changelog,
+                keep_going=args.keep_going or args.metadata_only,
+            )
+        range_failed = False
+        source_checks = [check for check in checks if not check.requires_pr_body]
+        if source_checks:
+            range_failed = bool(
+                execute_checks(
+                    root,
+                    source_checks,
+                    changed_files_path=files_path,
+                    base=resolved_base,
+                    target_base=args.base,
+                    head=args.head,
+                    pr_body_file=body_path,
+                    skip_changelog=args.skip_changelog,
+                    keep_going=args.keep_going,
+                )
+            )
+        failing_commits = execute_per_commit_pr_body_checks(
             root,
-            checks,
-            changed_files_path=files_path,
-            base=resolved_base,
-            target_base=args.base,
+            manifest,
+            selections,
+            lane=args.lane,
+            platform=detected_platform,
+            resolved_base=resolved_base,
             head=args.head,
-            pr_body_file=body_path,
+            repository=args.repository or os.getenv("GITHUB_REPOSITORY", ""),
+            token=os.getenv("GITHUB_TOKEN", ""),
+            temp=temp,
+            explicit=bool(args.check_id),
+            exclusive_platform=args.exclusive_platform,
             skip_changelog=args.skip_changelog,
-            keep_going=args.keep_going or args.metadata_only,
         )
+        if range_failed or failing_commits:
+            detail = f"; failing commits: {', '.join(failing_commits)}" if failing_commits else ""
+            print(f"Push-range manifest checks failed{detail}", file=sys.stderr)
+            return 1
+        print(
+            f"Push-range manifest checks passed: {len(source_checks)} range check(s), "
+            f"{len(first_parent_commits(root, resolved_base, args.head))} first-parent commit(s)."
+        )
+        return 0
 
 
 if __name__ == "__main__":

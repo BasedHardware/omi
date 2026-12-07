@@ -10,6 +10,7 @@ import 'package:omi/backend/http/api/payment.dart' as payment_api;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/episodes/episode_presentation.dart';
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/pages/settings/widgets/yearly_switch.dart';
@@ -192,58 +193,17 @@ class _QuietRowState extends State<_QuietRow> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final headlineSize = OmiType.headline.fontSize!;
-    final largeText = MediaQuery.textScalerOf(context).scale(headlineSize) > headlineSize * 1.3;
-    final message = Row(
-      children: [
-        ExcludeSemantics(
-          child: SizedBox.square(
-            dimension: 10,
-            child: DecoratedBox(decoration: BoxDecoration(color: OmiColors.textTertiary, shape: BoxShape.circle)),
-          ),
-        ),
-        const SizedBox(width: OmiSpacing.sm),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(l10n.quietPayerTitle, style: OmiType.headline),
-              Text(l10n.quietPayerMessage, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
-            ],
-          ),
-        ),
-      ],
-    );
-    final check = OmiButton(
-      key: const ValueKey('quiet_payer_check'),
-      label: l10n.quietPayerCheck,
-      variant: OmiButtonVariant.secondary,
-      size: OmiButtonSize.compact,
-      pill: true,
-      onPressed: () {
+    return HomeRowShell(
+      key: const ValueKey('quiet_payer_row'),
+      tile: HomeRowTile(child: Icon(Icons.sensors_off_outlined, size: 20, color: OmiColors.textPrimary)),
+      title: l10n.quietPayerTitle,
+      subtitle: l10n.quietPayerMessage,
+      trailing: HomeRowShell.chevron(),
+      semanticsHint: l10n.quietPayerCheck,
+      onTap: () {
         const TypedEvents().emit(const SubscriptionQuietRowTapped());
         routeToPage(context, widget.devicePage?.call() ?? const DeviceSettings());
       },
-    );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, 0),
-      child: MergeSemantics(
-        child: DecoratedBox(
-          key: const ValueKey('quiet_payer_row'),
-          decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.xlAll),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.sm, OmiSpacing.sm),
-            child: largeText
-                ? Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [message, const SizedBox(height: OmiSpacing.sm), check],
-                  )
-                : Row(children: [Expanded(child: message), const SizedBox(width: OmiSpacing.sm), check]),
-          ),
-        ),
-      ),
     );
   }
 }

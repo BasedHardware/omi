@@ -1028,7 +1028,10 @@ class Projector:
             '_batch_replace_live': {
                 'start': item.capture_at,
                 'end': item.capture_at + item.duration_seconds,
-                'terminal_empty_outcome': (session.entry.get('result') or {}).get('outcome'),
+                # Masked speech must not serve as evidence that the source recording was silent.
+                'terminal_empty_outcome': (
+                    None if item.live_receipt_overlap_samples else (session.entry.get('result') or {}).get('outcome')
+                ),
             },
         }
         try:

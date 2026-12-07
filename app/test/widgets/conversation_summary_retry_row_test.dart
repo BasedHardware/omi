@@ -7,7 +7,6 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/app_globals.dart';
-import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
@@ -62,8 +61,6 @@ AppLocalizations _l10n(WidgetTester tester) => AppLocalizations.of(tester.elemen
 Future<ConversationProvider> _pumpRow(
   WidgetTester tester, {
   required ServerConversation conversation,
-  Future<ServerConversation?> Function(String conversationId)? reprocess,
-  Future<ReprocessResult> Function(String conversationId)? reprocessResult,
 }) async {
   final provider = ConversationProvider(
     conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
@@ -90,8 +87,6 @@ Future<ConversationProvider> _pumpRow(
                 conversation: conversations.conversations.first,
                 date: DateTime.utc(2020),
                 conversationIdx: 0,
-                reprocess: reprocessResult ??
-                    (reprocess == null ? null : (id) async => ReprocessResult.fromConversation(await reprocess(id))),
               );
             },
           ),
@@ -117,38 +112,18 @@ void main() {
 
   tearDown(UntitledConversationTelemetry.resetForTest);
 
-  testWidgets('a retryable row shows its deterministic title with Summary failed · Retry', (tester) async {
+  // A failed summary is not a problem on the row (David, 2026-12-06): no "Summary failed" and no
+  // Retry. Try Again is in the Activity log and on the Day page (day_page_sections_test.dart).
+  testWidgets('a retryable row shows its deterministic title as a plain row, with no Summary failed or Retry',
+      (tester) async {
     await _pumpRow(tester, conversation: _conversation());
 
     expect(find.text('We picked the venue for Friday.'), findsOneWidget);
-    expect(_indicator, findsOneWidget);
-    expect(_retryButton, findsOneWidget);
-    expect(find.text(_l10n(tester).conversationSummaryFailed), findsOneWidget);
-    expect(find.text(_l10n(tester).retry), findsOneWidget);
+    expect(_indicator, findsNothing);
+    expect(_retryButton, findsNothing);
+    expect(find.text(_l10n(tester).conversationSummaryFailed), findsNothing);
+    expect(find.text(_l10n(tester).retry), findsNothing);
     expect(emitted, isEmpty);
-  });
-
-  testWidgets('an age-failed processing row is terminal and its existing Retry starts a new attempt', (tester) async {
-    final calls = <String>[];
-    final provider = await _pumpRow(
-      tester,
-      conversation: _conversation(title: 'Processing', status: ConversationStatus.processing, summaryRetryable: false)
-          .withHomeStep('failed'),
-      reprocess: (id) async {
-        calls.add(id);
-        return _conversation(status: ConversationStatus.processing, summaryRetryable: false);
-      },
-    );
-    expect(find.text("Omi couldn't finish"), findsOneWidget);
-    expect(find.text('Processing'), findsNothing);
-    expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(_retryButton, findsOneWidget);
-    await tester.tap(_retryButton);
-    await tester.pumpAndSettle();
-    expect(calls, ['c1']);
-    expect(provider.processingConversations, hasLength(1));
-    provider.removeProcessingConversation('c1');
-    await tester.pump();
   });
 
   for (final homeStep in <String?>['failed', null]) {
@@ -177,7 +152,7 @@ void main() {
       void expectPresentation() {
         expect(provider.conversations.single.homeStep, homeStep);
         expect(find.text("Omi couldn't finish"), homeStep == 'failed' ? findsOneWidget : findsNothing);
-        expect(_retryButton, homeStep == 'failed' ? findsOneWidget : findsNothing);
+        expect(_retryButton, findsNothing);
         if (homeStep == null) expect(find.text(original.structured.title), findsOneWidget);
         expect(find.byType(CircularProgressIndicator), findsNothing);
       }
@@ -198,9 +173,6 @@ void main() {
 
   // Held-recording rows use the real wire copies in ../helpers/transcription_hold_wire.dart:
   // (a) the Home row, (b) the detail copy, (c) the 200 waiting answer and (d) the 409 body.
-  Future<ReprocessResult> Function(String) wire(int status, Object body) =>
-      (id) => reProcessConversationServer(id, send: (_) async => heldJsonResponse(status, body));
-  Finder pendingIndicator() => find.byKey(const Key('conversation_transcription_pending_indicator'));
   ServerConversation listRow({String? id, String? homeStep, String? title, bool? summaryRetryable}) =>
       ServerConversation.fromJson({
         ...heldListRowJson(),
@@ -226,81 +198,11 @@ void main() {
     expect(_indicator, findsNothing);
   });
 
-  testWidgets('a held row answered 409 says Not transcribed yet once, as its title, with no error', (tester) async {
-    TranscriptionPendingConversations.reset();
-    addTearDown(TranscriptionPendingConversations.reset);
-    await _pumpRow(tester, conversation: heldListRow(), reprocessResult: wire(409, heldReprocess409Body));
-    expect(_retryButton, findsOneWidget);
-    await tester.tap(_retryButton);
-    await tester.pumpAndSettle();
-    final l10n = _l10n(tester);
-    expect(find.text(l10n.somethingWentWrong), findsNothing);
-    expect(_retryButton, findsNothing);
-    // The server's stand-in title gives way to the status, shown once; the slot is omitted.
-    expect(find.text(l10n.summaryTranscriptionPendingTitle), findsOneWidget);
-    expect(find.text(TranscriptionPendingConversations.serverHoldTitle), findsNothing);
-    expect(pendingIndicator(), findsNothing);
-    TranscriptionPendingConversations.reset();
-  });
-
-  testWidgets('a titled held row answered 409 keeps its title and shows the status once, in the slot', (tester) async {
-    TranscriptionPendingConversations.reset();
-    addTearDown(TranscriptionPendingConversations.reset);
-    // The 409 path also covers a held row someone titled; its title is not the stand-in.
-    await _pumpRow(
-      tester,
-      conversation: listRow(title: 'Standup with Ana'),
-      reprocessResult: wire(409, heldReprocess409Body),
-    );
-    await tester.tap(_retryButton);
-    await tester.pumpAndSettle();
-    expect(find.text('Standup with Ana'), findsOneWidget);
-    expect(pendingIndicator(), findsOneWidget);
-    expect(find.text(_l10n(tester).summaryTranscriptionPendingTitle), findsOneWidget);
-    expect(_retryButton, findsNothing);
-    TranscriptionPendingConversations.reset();
-  });
-
-  testWidgets('a retry inside the transcription window shows the server waiting state, not an error', (tester) async {
-    TranscriptionPendingConversations.reset();
-    addTearDown(TranscriptionPendingConversations.reset);
-    final provider =
-        await _pumpRow(tester, conversation: heldListRow(), reprocessResult: wire(200, heldRetryWaitingJson()));
-    await tester.tap(_retryButton);
-    await tester.pumpAndSettle();
-    expect(find.text(_l10n(tester).somethingWentWrong), findsNothing);
-    expect(find.text('moved-to-processing'), findsOneWidget);
-    expect(provider.processingConversations.single.homeStep, 'transcribing');
-    // The copy carries the answer; no session status is kept for it.
-    expect(TranscriptionPendingConversations.contains(heldConversationId), isFalse);
-
-    // End the processing row so its reconcile timer cancels within the test body.
-    provider.removeProcessingConversation(heldConversationId);
-    await tester.pump();
-  });
-
-  testWidgets('a failed attempt is an error even after another surface marked a different row', (tester) async {
-    TranscriptionPendingConversations.reset();
-    addTearDown(TranscriptionPendingConversations.reset);
-    TranscriptionPendingConversations.mark('other');
-    await _pumpRow(
-      tester,
-      conversation: heldListRow(),
-      reprocessResult: (_) async => const ReprocessFailed(statusCode: 500),
-    );
-    await tester.tap(_retryButton);
-    await tester.pumpAndSettle();
-    expect(find.text(_l10n(tester).somethingWentWrong), findsOneWidget);
-    expect(_retryButton, findsOneWidget);
-    expect(TranscriptionPendingConversations.contains(heldConversationId), isFalse);
-    TranscriptionPendingConversations.reset();
-  });
-
   testWidgets('the row follows the not-transcribed set without a tap, and a settled copy clears it', (tester) async {
     TranscriptionPendingConversations.reset();
     addTearDown(TranscriptionPendingConversations.reset);
     final provider = await _pumpRow(tester, conversation: heldListRow());
-    expect(_retryButton, findsOneWidget);
+    expect(_retryButton, findsNothing);
 
     TranscriptionPendingConversations.mark(heldConversationId);
     await tester.pump();
@@ -339,7 +241,7 @@ void main() {
     TranscriptionPendingConversations.reset();
   });
 
-  testWidgets('a detail copy with a transcript clears the status and brings Retry back', (tester) async {
+  testWidgets('a detail copy with a transcript clears the status; the row still offers no Retry', (tester) async {
     TranscriptionPendingConversations.reset();
     addTearDown(TranscriptionPendingConversations.reset);
     final provider = await _pumpRow(tester, conversation: heldListRow());
@@ -363,7 +265,7 @@ void main() {
     await tester.pump();
 
     expect(TranscriptionPendingConversations.contains(heldConversationId), isFalse);
-    expect(_retryButton, findsOneWidget);
+    expect(_retryButton, findsNothing);
   });
 
   test('a list replacement clears the status only for rows the server settled', () async {
@@ -392,7 +294,7 @@ void main() {
     expect(TranscriptionPendingConversations.contains('still-held'), isTrue);
   });
 
-  testWidgets('Retry comes back on its own when the not-transcribed answer expires', (tester) async {
+  testWidgets('the not-transcribed status clears on its own when its answer expires', (tester) async {
     TranscriptionPendingConversations.reset();
     addTearDown(TranscriptionPendingConversations.reset);
     await _pumpRow(tester, conversation: heldListRow());
@@ -406,7 +308,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(TranscriptionPendingConversations.contains(heldConversationId), isFalse);
     expect(find.text(_l10n(tester).summaryTranscriptionPendingTitle), findsNothing);
-    expect(_retryButton, findsOneWidget);
+    expect(_retryButton, findsNothing);
   });
 
   testWidgets('a row the model found nothing in keeps its title and offers no retry', (tester) async {
@@ -469,76 +371,5 @@ void main() {
     expect(find.text('Recording · 10:14 PM'), findsOneWidget);
     expect(find.text(_l10n(tester).untitledConversation), findsNothing);
     expect(emitted, isEmpty);
-  });
-
-  testWidgets('Retry shows progress, then a processing result moves the row off the completed list', (tester) async {
-    final gate = Completer<ServerConversation?>();
-    final provider = await _pumpRow(tester, conversation: _conversation(), reprocess: (_) => gate.future);
-
-    await tester.tap(_retryButton);
-    await tester.pump();
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
-
-    gate.complete(_conversation(status: ConversationStatus.processing, summaryRetryable: false));
-    await tester.pumpAndSettle();
-
-    expect(provider.processingConversations, hasLength(1));
-    expect(provider.conversations, isEmpty);
-    expect(_indicator, findsNothing);
-    expect(find.text('moved-to-processing'), findsOneWidget);
-
-    // A live processing row keeps the provider's periodic reconcile timer
-    // armed, and the binding rejects pending timers before addTearDown runs.
-    // End the row so the timer cancels within the test body.
-    provider.removeProcessingConversation(provider.processingConversations.single.id);
-    await tester.pump();
-  });
-
-  testWidgets('a successful Retry refreshes the row and clears the chip', (tester) async {
-    final provider = await _pumpRow(
-      tester,
-      conversation: _conversation(),
-      reprocess: (_) async => _conversation(title: 'Venue planning', emoji: '📝', summaryRetryable: false),
-    );
-
-    await tester.tap(_retryButton);
-    await tester.pumpAndSettle();
-
-    expect(provider.conversations.single.structured.title, 'Venue planning');
-    expect(provider.conversations.single.summaryRetryable, isFalse);
-    expect(find.text('Venue planning'), findsOneWidget);
-    expect(_indicator, findsNothing);
-    expect(_retryButton, findsNothing);
-  });
-
-  testWidgets('a failed Retry keeps the chip and shows an error', (tester) async {
-    await _pumpRow(tester, conversation: _conversation(), reprocess: (_) async => null);
-
-    await tester.tap(_retryButton);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-
-    expect(tester.takeException(), isNull);
-    expect(_indicator, findsOneWidget);
-    expect(_retryButton, findsOneWidget);
-    expect(find.text(_l10n(tester).somethingWentWrong), findsOneWidget);
-  });
-
-  testWidgets('a thrown Retry error keeps the chip and shows an error', (tester) async {
-    await _pumpRow(
-      tester,
-      conversation: _conversation(),
-      reprocess: (_) async {
-        throw const FormatException('malformed reprocess body');
-      },
-    );
-
-    await tester.tap(_retryButton);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-
-    expect(tester.takeException(), isNull);
-    expect(_indicator, findsOneWidget);
-    expect(find.text(_l10n(tester).somethingWentWrong), findsOneWidget);
   });
 }

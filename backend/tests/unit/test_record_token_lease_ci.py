@@ -19,16 +19,14 @@ def test_transaction_and_lifecycle_proofs_are_in_the_emulator_ci_lane():
     ]
     for path in files:
         assert path.removeprefix('backend/') in runner
-        for event in ('push', 'pull_request'):
-            assert path in events[event]['paths']
+        assert path in events['pull_request']['paths']
+    assert 'push' not in events
     assert '"$PYTHON" -m testing.lifecycle_sim.run' in runner
     assert '--extra-test-module testing/lifecycle_properties/test_properties.py' in runner
     # These proofs must execute before the long legacy corpus consumes the
     # existing advisory job's deadline; keep its runner and timeout unchanged.
     assert runner.index('"$PYTHON" -m testing.lifecycle_sim.run') < runner.index('run_proof "sync/live overlap')
-    assert all(
-        'backend/testing/lifecycle_properties/**' in events[event]['paths'] for event in ('push', 'pull_request')
-    )
+    assert 'backend/testing/lifecycle_properties/**' in events['pull_request']['paths']
     steps = workflow['jobs']['emulator-proofs']['steps']
     assert any('redis-server' in step.get('run', '') and 'ffmpeg' in step.get('run', '') for step in steps)
     assert any('run-emulator-proofs.sh' in step.get('run', '') for step in steps)

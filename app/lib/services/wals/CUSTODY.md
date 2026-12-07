@@ -292,6 +292,19 @@ locally. A storage integrity refusal keeps the file eligible for daily retry. A 
 job is processing. Unresolved coverage waits stay out of both individual
 and bulk lookback retirement, including when Release disables new grants.
 
+Each recording remembers that the server's last answer was the record wait
+(`Wal.recordWaitCopy`, saved as `record_wait_copy`) and counts the answers in a
+row that carried the server's longest hint (`Wal.recordWaitLongAnswers`, saved
+as `record_wait_long_answers`). The server asks for its longest wait, 30
+minutes, only for bytes it has already compared. From the fourth answer in a
+row that carries that hint, the automatic drain leaves the recording out for
+six hours (`record_wait_until`) instead of posting the same file again every
+half hour. A shorter hint ends the hold and starts the count again; any other
+server answer, an acceptance or a status change clears all three. A deliberate
+single-recording upload and the daily recovery attempt are not held. The file, its row and its retention are untouched: this state
+only paces re-posts and tells display that the recording is a backup copy
+being checked (`walIsConversationCopy`), not audio waiting its turn.
+
 HTTP 400/413 is feedback for Omi, not a per-recording user repair. The ledger
 stores only a closed reason token, HTTP status, first refusal time and last
 attempt time. Daily attempts stop seven days after the first refusal, except

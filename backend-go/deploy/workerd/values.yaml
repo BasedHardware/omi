@@ -14,3 +14,10 @@ firestoreServiceAccount: ""
 # Named Firestore database for the finalization docstore (SCA-6184 cutover sets omi-uc1 in prod).
 # Empty emits nothing and keeps (default); the chart refuses a value outside prod.
 firestoreDatabaseId: ""
+erase:
+  enabled: false
+  # A reserved internal IPv4 address reachable by the Python executor's VPC.
+  loadBalancerIP: ""
+  tlsSecret: ""
+  audience: ""
+  callerSubject: ""

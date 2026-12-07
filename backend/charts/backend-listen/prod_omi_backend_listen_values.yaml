@@ -111,6 +111,12 @@ privateSecretEnv:
     - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
 
 env:
+  # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
+  - name: FIRESTORE_DATABASE_ID
+    value: "omi-uc1"
+  # SCA-6184: preserve the live cutover epoch while A4 is open.
+  - name: FIRESTORE_MIGRATION_EPOCH
+    value: "2026-12-05T23:37:00Z"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED
     value: "false"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT
@@ -912,6 +918,21 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: MCP_OAUTH_CLIENTS_JSON
+  - name: OMI_PLUGIN_SIGNER_JSON
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_SIGNER_JSON
+  - name: OMI_PLUGIN_VERIFY_KEYS
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_VERIFY_KEYS
+  - name: OMI_PLUGIN_TRANSPORT_JSON
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_TRANSPORT_JSON
   - name: LISTEN_QUIET_FINALIZATION_ENABLED
     value: 'true'
   # Quiet-check empty exit; evaluated on backend-sync (Cloud Tasks handler), pinned here for consistency (lead2 9b4ffd).

@@ -901,17 +901,16 @@ class SelectionTests(unittest.TestCase):
             self.assertIn(str(body.resolve()), result.stdout)
             self.assertNotIn("No PR metadata file is available", result.stdout)
 
-    def test_repo_checks_routes_metadata_events_to_the_narrow_preflight(self) -> None:
-        """Metadata-only PR updates must not restart the full hygiene suite."""
+    def test_pr_metadata_routes_metadata_events_to_the_narrow_preflight(self) -> None:
+        """Body and label edits run metadata checks without restarting Repo Checks."""
         workflow = (REPO_ROOT / ".github/workflows/repo-checks.yml").read_text(encoding="utf-8")
-        metadata_job = workflow.split("  metadata-preflight:\n", 1)[1].split("\n  changes:\n", 1)[0]
-        changes_job = workflow.split("  changes:\n", 1)[1].split("\n  hygiene:\n", 1)[0]
+        metadata_workflow = (REPO_ROOT / ".github/workflows/pr-metadata.yml").read_text(encoding="utf-8")
+        metadata_job = metadata_workflow.split("  metadata-preflight:\n", 1)[1]
         hygiene_job = workflow.split("  hygiene:\n", 1)[1].split("\n  formatting:\n", 1)[0]
 
         for event in ("edited", "labeled", "unlabeled"):
-            self.assertIn(event, metadata_job)
-            self.assertIn(event, changes_job)
-            self.assertIn(event, hygiene_job)
+            self.assertIn(event, metadata_workflow.split("jobs:", 1)[0])
+            self.assertNotIn(event, workflow.split("jobs:", 1)[0])
         self.assertIn("scripts/pr-preflight", metadata_job)
         # Static tripwire only: confirms the workflow text wires --base to the
         # live ref rather than the stale event-payload SHA. It does not exercise
@@ -922,8 +921,9 @@ class SelectionTests(unittest.TestCase):
         self.assertIn('--base "origin/${{ github.base_ref }}"', metadata_job)
         self.assertIn("scripts/pr-preflight --metadata-only", metadata_job)
         self.assertNotIn("--metadata-only", hygiene_job)
-        self.assertIn("github.event_name != 'pull_request'", changes_job)
-        self.assertIn("github.event_name != 'pull_request'", hygiene_job)
+        # Repo Checks itself excludes metadata actions at the workflow trigger,
+        # so its legacy job-level action guard is inert and cannot rerun here.
+        self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", workflow.split("jobs:", 1)[0])
         # #12935: metadata checks took 0.70s; code checks consumed the remaining
         # 140s. Only Hygiene needs the code suites' dependency toolchains.
         for tool in ("astral-sh/setup-uv@", "actions/setup-java@", "oven-sh/setup-bun@"):

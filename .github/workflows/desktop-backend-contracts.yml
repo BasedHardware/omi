@@ -10,6 +10,7 @@ on:
         required: false
         default: ''
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ".github/workflows/desktop-backend-contracts.yml"
       - "backend/testing/contracts/**"
@@ -87,6 +88,8 @@ env:
 
 jobs:
   desktop-core-e2e-t0:
+    if: >-
+      ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -108,6 +111,8 @@ jobs:
         run: ./desktop/macos/scripts/desktop-core-harness.sh --self-check --skip-backend-contracts
 
   contracts:
+    if: >-
+      ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     defaults:
       run:

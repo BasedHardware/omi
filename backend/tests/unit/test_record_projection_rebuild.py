@@ -154,6 +154,32 @@ def test_consumer_never_deletes_concurrently_replaced_debt(monkeypatch):
     ref.update.assert_called_once()
 
 
+@pytest.mark.parametrize('age_days', [1, 30])
+def test_invalid_raw_is_a_kept_disposition_not_a_pass_error(monkeypatch, age_days, v3_wakes):
+    # Prod 2026-12-05: packs whose capture frames overlap by 10-29 s fail strict validation on
+    # every attempt; counting them as errors failed every scheduled pass. Their stored playback
+    # can still lag the objects, so the debt is kept, rotated, never deleted.
+    from datetime import datetime, timedelta, timezone
+
+    client = consumer_client(monkeypatch)
+    ref = MagicMock()
+    doc = SimpleNamespace(
+        id=jobs.marker_id('u', 'c'),
+        reference=ref,
+        update_time='observed',
+        create_time=datetime.now(timezone.utc) - timedelta(days=age_days),
+        to_dict=lambda: {'kind': jobs.KIND, 'owner_id': 'u', 'conversation_id': 'c'},
+    )
+    client.collection.return_value.order_by.return_value.limit.return_value.stream.return_value = [doc]
+    monkeypatch.setattr(consumer, 'rebuild', MagicMock(side_effect=ValueError('capture frames overlap')))
+    report = consumer.run(budget=SweepBudget(60), firestore_client=client)
+    assert report['outcome'] == 'ok'
+    assert report['dispositions'] == {'raw_invalid': 1}
+    ref.update.assert_called_once()
+    ref.delete.assert_not_called()
+    assert v3_wakes == []
+
+
 @pytest.mark.parametrize('mode', ['off', 'plan'])
 def test_kill_switch_and_preview_never_rebuild_or_write(monkeypatch, mode):
     client = consumer_client(monkeypatch)

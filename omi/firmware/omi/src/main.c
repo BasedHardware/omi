@@ -25,6 +25,7 @@
 #endif
 
 #include "boot_telemetry.h"
+#include "dock_wake.h"
 #include "imu.h"
 #include "lib/core/sd_card.h"
 #include "rtc.h"
@@ -140,6 +141,12 @@ int main(void)
     ret = watchdog_init();
     if (ret) {
         LOG_WRN("Watchdog init failed (err %d), continuing without watchdog", ret);
+    }
+
+    /* Handle a VIN-only System OFF wake before recovery, settings, haptic or
+     * deferred devices. Returns false on normal boot or button promotion. */
+    if (dock_wake_handle_boot()) {
+        return 0;
     }
 
     /* Decide from validated RAM first. Only cold/invalid RAM (or an interrupted

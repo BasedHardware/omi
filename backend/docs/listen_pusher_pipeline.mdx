@@ -92,6 +92,18 @@ A request with no checkpoint or lane `none` takes the existing Finish path. Set
 `END_CHECKPOINT_ENABLED=false` to disable checkpoint handling.
 See the [wire contract](listen_pusher_pipeline/changes/2026-11-30-end-checkpoint.md).
 
+## Manual End and builder lock contention
+
+The per-account `end_lock_priority` rule defaults off and applies to manual End deliveries on the
+`stage_queues` user lane. On its first pass, an admitted delivery that finds the builder lease held
+may make 8 more claim attempts at one-second intervals over an eight-second retry budget. An
+already-started Firestore claim can finish later. A two-second Redis marker identifies the waiting
+End. Before an outline model call, a background pass may yield the lease and schedule a next-minute
+wake. It retains previously completed outlines. The first yield opens a 60-second window per account.
+Up to four passes can yield in that window, and later yields do not extend it. Once capped, the next background pass ignores the marker for the rest of its run.
+A Redis fault leaves the ordinary builder lease authoritative. The task retry response remains the
+existing route contract.
+
 ## Recording-derived conversations v3
 
 `CONVERSATIONS_V3_STAGE` defaults to `beta` (`cohort`, `beta`, `all`);
@@ -10315,7 +10327,10 @@ Only `audio_files` may change. Temporary privacy/generation holds retain debt
 without metadata writes. Nonempty existing producer fences retain the marker
 even after metadata refresh, until their existing owner settles them. No seal
 or token authority is added. Raw-index failure retains debt; confirmed empty
-discovery uses the bounded retirement policy above.
+discovery uses the bounded retirement policy above. A strict raw-validation
+refusal (a `ValueError`, such as capture frames that overlap) is the
+`raw_invalid` disposition: the rotated marker is kept and the pass does not
+fail, because a retry cannot change the pack. [Change note](./listen_pusher_pipeline/changes/2026-12-05-projection-raw-invalid-disposition.md)
 Successful final rebuild or permanent owner revocation clears only the observed
 marker version; a replacement marker always wins. No PCM or audio-object
 mutation occurs. The [phase 5C change note](./listen_pusher_pipeline/changes/2026-11-06-durable-projection-debt.md)

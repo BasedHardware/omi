@@ -129,9 +129,9 @@ checks:
     reason: "UI changes require a tracked screenshot reference or an explicit UI-Evidence: none declaration; added screenshots must follow the shared UI evidence filename and manifest contract"
   - id: ui-evidence-tests
     command: ["python3", ".github/scripts/test_check_ui_evidence.py"]
-    triggers: [".github/scripts/check_ui_evidence.py", ".github/scripts/test_check_ui_evidence.py", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
+    triggers: [".github/scripts/check_ui_evidence.py", ".github/scripts/check_ui_evidence_bloat.py", ".github/scripts/test_check_ui_evidence.py", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
     lanes: ["local", "ci"]
-    reason: "Hermetic Git fixtures cover UI screenshot presence, tracked HEAD references, filename/manifest validation, the explicit escape, and deleted-only UI changes"
+    reason: "Hermetic Git fixtures cover UI screenshot presence, tracked HEAD references, filename/manifest validation, deleted-only UI changes, and PR evidence scope and file limits"
   - id: firestore-index-guard
     command: ["python3", "backend/scripts/run_firestore_index_guard.py"]
     triggers: ["@firestore-index-guard", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py", ".github/actions/release-eligibility/action.yml"]
@@ -677,6 +677,11 @@ checks:
     triggers: ["app/android/gradle.properties", ".github/scripts/test_android_gradle_repository_retry.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Mobile PR Checks run 47433285034 attempt 1 died resolving the Flutter tools plugin classpath from repo.maven.apache.org on repeated HTTP 429s after the old five-attempt/75 s Gradle retry budget, and attempt 2 of the same commit passed; the retry window must outlast the throttle yet still fit the tightest Android Gradle job ceiling with the measured cold setup, cold build and Flutter's second attempt"
+  - id: android-maven-central-mirror-contract
+    command: ["python3", ".github/scripts/test_android_maven_mirror.py"]
+    triggers: [".github/scripts/maven-central-mirror.init.gradle", ".github/scripts/test_android_maven_mirror.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Runs 47567234494 job 145821981299 and 47689365217 job 146209601359 failed Android checks on HTTP 429 from repo.maven.apache.org for different artifacts (Kotlin plugin classpath, then a Robolectric runtime dependency); both passed on a rerun, and the checked-in retry window (#27429) either spent 26 minutes on retries or ran out, so every Android Gradle job must resolve Maven Central through Google's mirror, including Flutter's included build"
   - id: android-emulator-acceptance-contract
     command: ["python3", "app/scripts/android_startup_smoke_test.py"]
     triggers: ["app/scripts/android_emulator.py", "app/scripts/android_startup_smoke.py", "app/scripts/android_startup_smoke_test.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
@@ -708,6 +713,11 @@ checks:
     triggers: ["app/scripts/mobile_capture_health.py", "app/scripts/mobile_capture_health_test.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "store rollout hops hold when the build under rollout loses pendant capture (capture-loss wedge share over 2x the store build it replaces, or over 50 users a day); fails closed, one-shot override"
+  - id: mobile-release-health-contract
+    command: ["python3", "app/scripts/mobile_release_health_test.py"]
+    triggers: ["app/scripts/mobile_release_health.py", "app/scripts/mobile_release_health_test.py", "app/scripts/mobile_capture_health.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "unified deterministic health gate evaluates Play Vitals crash/ANR, Crashlytics BQ hook, and reweighted capture health with thin-sample admission and halt-vs-hold separation"
   - id: mobile-daily-train-dispatch
     command: ["python3", ".github/scripts/test_dispatch_mobile_daily_train.py"]
     triggers: [".github/scripts/dispatch_mobile_daily_train.py", ".github/scripts/test_dispatch_mobile_daily_train.py", ".github/scripts/dispatch_mobile_internal_builds.py", ".github/workflows/mobile_daily_train.yml", ".github/checks-manifest.yaml"]
@@ -1041,9 +1051,9 @@ checks:
     reason: "weekly audit must skip unused jobs, detect over-budget p50, and update one tracking issue"
   - id: backend-unit-scope-contract
     command: ["python3", ".github/actions/ci-tier/test_backend_unit_scope.py"]
-    triggers: [".github/actions/ci-tier/backend_unit_scope.py", ".github/actions/ci-tier/test_backend_unit_scope.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]
+    triggers: [".github/actions/ci-tier/backend_unit_scope.py", ".github/actions/ci-tier/test_backend_unit_scope.py", ".github/workflows/backend-unit-tests.yml", ".github/workflows/backend-emulator-proofs.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "the Backend unit suite check reports on every pull request so it can be required; out of scope is decided from the workflow's own push paths and any doubt runs the suite"
+    reason: "the Backend unit suite check reports on every pull request and merge group so it can be required; PR scope uses the workflow's push paths, queue scope uses exact NUL-delimited paths, and unresolved diffs or queue labels fail closed"
   - id: backend-hermetic-scope-fixtures
     command: ["backend/test.sh", "tests/unit/test_listen_pusher_stack_ci_wiring.py::test_targeted_scope_fetch_preserves_shallow_checkout_diff"]
     triggers: [".github/actions/detect-changes/action.yml", "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py", ".github/checks-manifest.yaml"]
@@ -1053,7 +1063,7 @@ checks:
     command: ["python3", ".github/actions/ci-tier/test_plan_backend_unit_selection.py"]
     triggers: [".github/actions/ci-tier/plan_backend_unit_selection.sh", ".github/actions/ci-tier/test_plan_backend_unit_selection.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "one plan per run: nightly and ci:full run everything, main diffs from the last green main run with a rotating slice, and every lookup failure falls back to the full suite"
+    reason: "one plan per run: nightly and ci:full run everything, merge groups select from base-to-head paths and queued PR labels, main diffs from the last green main run with a rotating slice, and uncertain group identity or queue pagination fails closed to the full suite"
   - id: ci-tier-contract
     command: ["python3", ".github/actions/ci-tier/test_resolve.py"]
     triggers: [".github/actions/ci-tier/**", ".github/workflows/backend-hermetic-e2e.yml", ".github/workflows/backend-unit-tests.yml", ".github/workflows/desktop-swift-ci.yml", ".github/workflows/mobile-app-checks.yml", ".github/workflows/python-cli-ci.yml", ".github/checks-manifest.yaml"]
@@ -1424,6 +1434,11 @@ checks:
     triggers: ["app/scripts/mobile_release_identity.py", "app/scripts/mobile_release_identity_test.py", "codemagic.yaml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "platform-specific Codemagic tags must resolve one strict version/build/source identity before a mobile publisher or Flutter build runs"
+  - id: mobile-prod-env-guard
+    command: ["bash", "app/scripts/verify_prod_env_test.sh"]
+    triggers: ["app/scripts/verify_prod_env.sh", "app/scripts/verify_prod_env_test.sh", "codemagic.yaml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-7158: cached Envied output with a null API_BASE_URL reached iOS release compilation; the production guard must fail before native build steps"
   - id: android-foreground-service-start-contract
     command: ["python3", "app/scripts/patch_flutter_foreground_task_test.py"]
     triggers: ["app/scripts/patch_flutter_foreground_task.py", "app/scripts/patch_flutter_foreground_task_test.py", "app/android/build.gradle", ".github/checks-manifest.yaml"]
@@ -1451,7 +1466,7 @@ checks:
     reason: "#9843 Ticket 02: macOS-only manifest checks must have an executable CI route"
   - id: checkout-currency-format
     command: ["python3", "backend/scripts/generate_checkout_currency_format.py", "--check"]
-    triggers: ["backend/scripts/generate_checkout_currency_format.py", "backend/config/checkout_currency_format.json", "app/lib/utils/checkout_currency_format.dart", ".github/workflows/repo-checks.yml", ".github/checks-manifest.yaml"]
+    triggers: ["backend/scripts/generate_checkout_currency_format.py", "backend/config/checkout_currency_format.json", "app/lib/utils/checkout_currency_format.dart", ".github/actions/release-eligibility/action.yml", ".github/workflows/repo-checks.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "PR #26074 review: on Node 26 (ICU 78) the shared Checkout display table renders HUF, COP, IDR, PKR and RSD differently, so an unpinned regeneration would silently change the app's price strings and the server's table validation"
@@ -1937,11 +1952,11 @@ checks:
     triggers: ["plugins/omi-twitter-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "process_segments persisted a nullable TweetDetector result and then attempted += on a null legacy accumulator; the hermetic suite covers bare triggers, legacy state recovery, multi-segment collection, posting/reset, and passive listening"
-  - id: twitter-chat-tools-disconnect-auth-tests
-    command: ["python3", "plugins/omi-twitter-chat-tools-app/test_twitter_link_auth.py"]
-    triggers: ["plugins/omi-twitter-chat-tools-app/**", ".github/checks-manifest.yaml"]
+  - id: plugin-account-binding-tests
+    command: ["bash", "scripts/run-plugin-account-binding-tests.sh"]
+    triggers: ["plugins/*/omi_plugin_auth.py", "plugins/test_omi_plugin_auth.py", "plugins/omi-twitter-chat-tools-app/**", "plugins/omi-slack-app/**", "plugins/omi-google-calendar-app/**", "plugins/omi-notion-app/**", "plugins/omi-dropbox-app/**", "plugins/omi-linear-app/**", "plugins/omi-whoop-app/**", "plugins/omi-hive-app/**", "plugins/omi-clickup-app/**", "backend/utils/plugin_transport.py", "scripts/run-plugin-account-binding-tests.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "GET /disconnect deleted Twitter tokens for any uid in the query string; the suite rejects a missing or wrong HMAC and only then allows delete_twitter_tokens"
+    reason: "standalone plugin chat tools, webhooks and settings routes act only for the account the backend signed or the signed-in settings session; drive every bound app's real routes against the backend signer"
   - id: twitter-chat-tools-max-results-tests
     command: ["python3", "plugins/omi-twitter-chat-tools-app/test_max_results.py"]
     triggers: ["plugins/omi-twitter-chat-tools-app/**", ".github/checks-manifest.yaml"]
@@ -2098,6 +2113,8 @@ checks:
     lanes: ["local", "ci"]
     reason: "the MCP tools page hand-paraphrased all 26 advertised tools and had already lagged the registry (missing fields/summary_only/cursor/timezone parameters on conversation and screen-activity tools); the tool inventory (name, description, scope) is now generated from TOOL_SPECS so an undocumented new tool fails the drift check"
 exempt:
+  - path: ".github/scripts/check_ui_evidence_bloat.py"
+    reason: "PR Hygiene enforces this guard only in CI so local draft pushes remain available; ui-evidence-tests covers the Git diff and limits"
   - path: "backend/scripts/check_cloud_run_env_drift.py"
     reason: "named only in backend-emulator-proofs.yml's path filter (a proof imports it, #26303); no workflow invokes it as a check"
   - path: ".github/scripts/check-desktop-beta-freshness.py"

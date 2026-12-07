@@ -566,6 +566,7 @@ export interface AppSubscriptionDetails {
 }
 
 export interface AppSubscriptionResponse {
+  has_cancellable_subscription?: boolean | null;
   subscription?: AppSubscriptionDetails | null;
 }
 
@@ -4454,6 +4455,8 @@ export interface PlanIdentitySubscription {
   provider?: "play" | null;
   status?: SubscriptionStatus;
   stripe_subscription_id?: string | null;
+  trial_end?: number | null;
+  trial_start?: number | null;
 }
 
 export interface PlanIdentityUserSubscriptionResponse {
@@ -5974,6 +5977,8 @@ export interface Subscription {
   provider?: "play" | null;
   status?: SubscriptionStatus;
   stripe_subscription_id?: string | null;
+  trial_end?: number | null;
+  trial_start?: number | null;
 }
 
 export interface SubscriptionPlan {

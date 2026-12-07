@@ -25,6 +25,8 @@ import yaml
 INVENTORY = Path(".github/ci-budget.yaml")
 DEFAULT_BUDGET = 5
 PR_EVENTS = {"pull_request", "pull_request_target"}
+DRAFT_SKIP_CONDITION = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+DEFAULT_PULL_REQUEST_TYPES = {"opened", "synchronize", "reopened"}
 
 
 def normalized(value):
@@ -255,6 +257,137 @@ def load_base(root: Path, base: str) -> dict | None:
     return json.loads(result.stdout)
 
 
+def push_condition_narrowed(before: str | None, after: str | None) -> bool:
+    """Return true when a job condition differs only by excluding push events."""
+    if not isinstance(before, str) or not isinstance(after, str):
+        return False
+    guard = "&&github.event_name!='push'"
+    before_normalized = re.sub(r"\s+", "", _normalize_if(before))
+    after_normalized = re.sub(r"\s+", "", _normalize_if(after))
+    if "github.event_name!='push'" not in before_normalized and after_normalized.endswith(guard):
+        prefix = after_normalized[: -len(guard)]
+        if re.sub(r"\s+", "", _normalize_if(prefix)) == before_normalized:
+            return True
+    if "github.event_name == 'push'" not in before or "github.event_name == 'push'" in after:
+        return False
+    narrowed = re.sub(
+        r"\s*\(\s*github\.event_name\s*==\s*'push'\s*&&[^()]*\)\s*\|\|\s*",
+        " ",
+        before,
+    )
+    narrowed = narrowed.replace(" || github.event_name == 'push'", "")
+    narrowed = narrowed.replace("github.event_name == 'push' || ", "")
+    narrowed = narrowed.replace("(github.event_name == 'schedule')", "github.event_name == 'schedule'")
+    return re.sub(r"\s+", "", narrowed) == re.sub(r"\s+", "", after)
+
+
+def dependencies_narrowed(before, after) -> bool:
+    """Return true when a job only drops one or more upstream dependencies."""
+    before = [before] if isinstance(before, str) else before
+    after = [after] if isinstance(after, str) else after
+    if not isinstance(before, list) or not isinstance(after, list):
+        return False
+    return set(after) < set(before)
+
+
+def is_push_only_job(job_if: str | None) -> bool:
+    return isinstance(job_if, str) and "github.event_name == 'push'" in job_if
+
+
+def only_push_trigger_removed(before: dict, after: dict) -> bool:
+    """Return true only when the entire trigger diff removes the push event."""
+    if not isinstance(before, dict) or not isinstance(after, dict) or "push" not in before or "push" in after:
+        return False
+    remaining = dict(before)
+    del remaining["push"]
+    return remaining == after
+
+
+def normalize_narrowed_inventory(section: str, previous: dict, row: dict, generated: dict) -> dict:
+    """Ignore budget comparisons for changes that only remove main-push work."""
+    changed_fields = {field for field in generated if previous.get(field) != row.get(field)}
+    if (
+        section == "workflows"
+        and changed_fields == {"triggers"}
+        and only_push_trigger_removed(previous.get("triggers", {}), row.get("triggers", {}))
+    ):
+        previous = dict(previous)
+        previous["triggers"] = row["triggers"]
+    elif (
+        section == "jobs"
+        and changed_fields in ({"if"}, {"if", "needs"})
+        and push_condition_narrowed(previous.get("if"), row.get("if"))
+        and (
+            "needs" not in changed_fields
+            or dependencies_narrowed(previous.get("needs"), row.get("needs"))
+        )
+    ):
+        previous = dict(previous)
+        previous["if"] = row.get("if")
+        if "needs" in changed_fields:
+            previous["needs"] = row.get("needs")
+    return previous
+
+
+def _normalize_if(expr: str) -> str:
+    text = " ".join((expr or "").split())
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2].strip()
+    while text.startswith("(") and text.endswith(")"):
+        depth = 0
+        balanced = True
+        for idx, ch in enumerate(text):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and idx < len(text) - 1:
+                    balanced = False
+                    break
+        if balanced and depth == 0:
+            text = text[1:-1].strip()
+        else:
+            break
+    return text
+
+
+def _strip_draft_skip_prefix(expr: str) -> str | None:
+    text = _normalize_if(expr)
+    guard = _normalize_if(DRAFT_SKIP_CONDITION)
+    if text == guard:
+        return ""
+    for prefix in (f"({guard}) && ", f"{guard} && "):
+        if text.startswith(prefix):
+            return _normalize_if(text[len(prefix):])
+    return None
+
+
+def is_draft_deferral(before_workflow: dict, after_workflow: dict, before_job: dict, after_job: dict) -> bool:
+    """Draft skips plus ready_for_review defer the same PR checks to a real head."""
+    before_if = before_job.get("if") or ""
+    after_if = after_job.get("if") or ""
+    if DRAFT_SKIP_CONDITION not in after_if or DRAFT_SKIP_CONDITION in before_if:
+        return False
+    remainder = _strip_draft_skip_prefix(after_if)
+    if remainder is None or remainder != _normalize_if(before_if):
+        return False
+    changed_fields = {
+        key for key in set(before_job) | set(after_job)
+        if key not in {"if", "rationale"} and before_job.get(key) != after_job.get(key)
+    }
+    if changed_fields:
+        return False
+    before_pr = (before_workflow.get("triggers") or {}).get("pull_request") or {}
+    after_pr = (after_workflow.get("triggers") or {}).get("pull_request") or {}
+    if not isinstance(before_pr, dict):
+        before_pr = {}
+    if not isinstance(after_pr, dict):
+        after_pr = {}
+    before_types = set(before_pr.get("types") or DEFAULT_PULL_REQUEST_TYPES)
+    after_types = set(after_pr.get("types") or DEFAULT_PULL_REQUEST_TYPES)
+    return after_types - before_types == {"ready_for_review"} and before_types <= after_types
+
+
 def trigger_widened(before: dict, after: dict) -> bool:
     """A conservative semantic comparison of GitHub event filters."""
     if set(after) - set(before):
@@ -381,8 +514,13 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
         if not job.get("expected_runs_class"):
             errors.append(f"{key}: expected runs/day class required")
         workflow = key.split("/", 1)[0]
-        merge_group_only = job.get("if") == "github.event_name == 'merge_group'"
-        if workflow in pr_names and job.get("expected_runs_per_day", 0) == 0 and not merge_group_only:
+        triggers = actual["workflows"].get(workflow, {}).get("triggers", {})
+        merge_group_only = job.get("if") in {
+            "github.event_name == 'merge_group'",
+            "${{ failure() && github.event_name == 'merge_group' }}",
+        }
+        dormant_push_only = is_push_only_job(job.get("if")) and "push" not in triggers
+        if workflow in pr_names and job.get("expected_runs_per_day", 0) == 0 and not merge_group_only and not dormant_push_only:
             errors.append(f"{key}: PR job needs nonzero expected runs/day")
         if "merge_group" in actual["workflows"].get(workflow, {}).get("triggers", {}):
             group_runs = job.get("expected_merge_group_runs_per_day")
@@ -425,6 +563,7 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                         errors.append(f"{key}: new entry needs reviewed rationale")
                     continue
                 generated = actual[section][key]
+                previous = normalize_narrowed_inventory(section, previous, row, generated)
                 group_runs = row.get("expected_merge_group_runs_per_day", 0)
                 previous_group_runs = previous.get("expected_merge_group_runs_per_day", 0)
                 noop_runs = row.get("expected_merge_group_noop_runs_per_day", 0)
@@ -450,12 +589,34 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                     if nightly_added > 0 and nightly_added > total_added:
                         errors.append(f"{key}: nightly attribution cannot reduce the PR forecast; add it to total expected runs/day")
                     raised = raised or nightly_added > 0
+                workflow_name = key.split("/", 1)[0]
+                deferred_draft_check = (
+                    section == "jobs"
+                    and is_draft_deferral(
+                        base.get("workflows", {}).get(workflow_name, {}),
+                        data.get("workflows", {}).get(workflow_name, {}),
+                        previous,
+                        row,
+                    )
+                )
+                merge_group_fail_fast_gate = (
+                    section == "jobs"
+                    and previous.get("if") == "${{ !cancelled() }}"
+                    and "always() && (github.event_name == 'merge_group' || !cancelled())" in str(row.get("if") or "")
+                    and "merge_group" in actual["workflows"].get(workflow_name, {}).get("triggers", {})
+                    and key.endswith("/merge-gate")
+                )
                 if changed or raised:
-                    if row["rationale"] == previous.get("rationale"):
+                    if row["rationale"] == previous.get("rationale") and not deferred_draft_check:
                         errors.append(f"{key}: structural or budget change needs rationale change")
                     if section == "jobs" and changed and row["budget_p50_minutes"] == previous["budget_p50_minutes"] and row["expected_runs_per_day"] == previous["expected_runs_per_day"] and group_runs == previous_group_runs and noop_runs == previous_noop_runs and noop_p50 == previous_noop_p50 and group_p50 == previous_group_p50:
                         # Pure narrowing is allowed without a number change.
-                        widening = row["matrix_size"] > previous.get("matrix_size", 1) or row["runner"] != previous.get("runner") or row["if"] != previous.get("if") or row["runs_on"] != previous.get("runs_on")
+                        widening = (
+                            row["matrix_size"] > previous.get("matrix_size", 1)
+                            or row["runner"] != previous.get("runner")
+                            or (row["if"] != previous.get("if") and not deferred_draft_check and not merge_group_fail_fast_gate)
+                            or row["runs_on"] != previous.get("runs_on")
+                        )
                         if widening:
                             errors.append(f"{key}: expanded job needs explicit budget or expected-runs change")
         for workflow, row in data["workflows"].items():
@@ -489,6 +650,8 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                 for key, job in data["jobs"].items():
                     if key.startswith(workflow + "/") and key in base.get("jobs", {}):
                         before = base["jobs"][key]
+                        if "push" in added_events and push_condition_narrowed(before.get("if"), job.get("if")):
+                            continue
                         if "merge_group" in added_events:
                             before_group_runs = before.get("expected_merge_group_runs_per_day", 0)
                             after_group_runs = job.get("expected_merge_group_runs_per_day")

@@ -3,11 +3,15 @@ environment: prod
 compute_project: based-hardware
 data_plane_project: based-hardware
 overlay:
+  # Arm after the protected listener and executor recovery route pass readback.
+  go_queue_erase_required: false
   # v3 kill switch on every writer: 'off' stops new v3 admission (marked rows keep draining), 'on' admits
   # by stage. Re-enabled 2026-11-18 after the v3-app admission gate (#25658) and commit hardening (#25661).
   conversations_v3: 'on'
   llm_gateway:
     env:
+      # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
+      FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
       OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
       OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
       OMI_FLAGS_SOURCE: {value: omi, category: rollout}
@@ -48,6 +52,8 @@ overlay:
       values_file: backend/charts/parakeet/prod_omi_parakeet_lid_values.yaml
     backend-listen:
       env:
+        # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
+        FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
         BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
         CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
           value: 'off'
@@ -323,6 +329,18 @@ overlay:
           secret:
             name: prod-omi-backend-secrets
             key: MCP_OAUTH_CLIENTS_JSON
+        OMI_PLUGIN_SIGNER_JSON:
+          secret:
+            name: prod-omi-backend-secrets
+            key: OMI_PLUGIN_SIGNER_JSON
+        OMI_PLUGIN_VERIFY_KEYS:
+          secret:
+            name: prod-omi-backend-secrets
+            key: OMI_PLUGIN_VERIFY_KEYS
+        OMI_PLUGIN_TRANSPORT_JSON:
+          secret:
+            name: prod-omi-backend-secrets
+            key: OMI_PLUGIN_TRANSPORT_JSON
         CONVERSATION_RELEVANCE_JEV_PERCENT:
           value: '100'
         NOTES_TIER_ESCALATION_ENABLED:
@@ -333,6 +351,8 @@ overlay:
           category: rollout
     pusher:
       env:
+        # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
+        FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
         # SCA-2304: preserve the rollback after the pusher latency breaches. Re-asserted by the 2026-12-03 break-glass fold-back
         # (run 47001650092); compression stays off until requalified
         # (listen_pusher_pipeline/changes/2026-11-15-pusher-codec-latency-budget.md).
@@ -463,6 +483,18 @@ overlay:
           secret:
             name: prod-omi-backend-secrets
             key: POSTHOG_PROJECT_API_KEY
+        OMI_PLUGIN_SIGNER_JSON:
+          secret:
+            name: prod-omi-backend-secrets
+            key: OMI_PLUGIN_SIGNER_JSON
+        OMI_PLUGIN_VERIFY_KEYS:
+          secret:
+            name: prod-omi-backend-secrets
+            key: OMI_PLUGIN_VERIFY_KEYS
+        OMI_PLUGIN_TRANSPORT_JSON:
+          secret:
+            name: prod-omi-backend-secrets
+            key: OMI_PLUGIN_TRANSPORT_JSON
         PROACTIVITY_REDIS_HOST:
           config_map:
             name: prod-omi-backend-config
@@ -570,6 +602,8 @@ overlay:
       name: prod-omi-backend-config
   desktop_backend:
     env:
+      # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
+      FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
       OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
       OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
       OMI_FLAGS_SOURCE: {value: dual, category: rollout}
@@ -620,6 +654,9 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: &workerd_erase_recovery_v2
+            secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+            version: '2'
           # Nik-only allowlist for #26771 (one owner tag), widening is Nik's call.
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
@@ -660,12 +697,25 @@ overlay:
           MCP_OAUTH_CLIENTS_JSON:
             secret: MCP_OAUTH_CLIENTS_JSON
             version: latest
+          OMI_PLUGIN_SIGNER_JSON:
+            secret: OMI_PLUGIN_SIGNER_JSON
+            version: latest
+          OMI_PLUGIN_VERIFY_KEYS:
+            secret: OMI_PLUGIN_VERIFY_KEYS
+            version: latest
+          OMI_PLUGIN_TRANSPORT_JSON:
+            secret: OMI_PLUGIN_TRANSPORT_JSON
+            version: latest
           # Google Play Billing account-id HMAC key. Create the secret (32+ random chars) and grant
           # backend-runtime@ secretAccessor before the first deploy of this config.
           PLAY_ACCOUNT_ID_HMAC_KEY:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
+          FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+          MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
+          FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           # SCA-3846 1% step (David 2026-12-04, anx ev-3a751acf; 1->10->100 pre-authorized). Rollback: MODE off.
           # omi-deployer latches it off on an sca3846-trip/v1 TRIP (infra/rollout/from_segments_guard).
@@ -1157,6 +1207,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
           # Nik-only allowlist for #26771 (one owner tag), widening is Nik's call.
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
@@ -1167,7 +1218,19 @@ overlay:
           DREAM_AGENT_FEEDBACK_SALT:
             secret: DREAM_AGENT_FEEDBACK_SALT
             version: latest
+          OMI_PLUGIN_SIGNER_JSON:
+            secret: OMI_PLUGIN_SIGNER_JSON
+            version: latest
+          OMI_PLUGIN_VERIFY_KEYS:
+            secret: OMI_PLUGIN_VERIFY_KEYS
+            version: latest
+          OMI_PLUGIN_TRANSPORT_JSON:
+            secret: OMI_PLUGIN_TRANSPORT_JSON
+            version: latest
         env:
+          # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
+          FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+          FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
@@ -1633,12 +1696,22 @@ overlay:
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync-backfill:
         secrets:
+          GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
           # Nik-only allowlist for #26771 (one owner tag), widening is Nik's call.
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
+            version: latest
+          OMI_PLUGIN_SIGNER_JSON:
+            secret: OMI_PLUGIN_SIGNER_JSON
+            version: latest
+          OMI_PLUGIN_VERIFY_KEYS:
+            secret: OMI_PLUGIN_VERIFY_KEYS
+            version: latest
+          OMI_PLUGIN_TRANSPORT_JSON:
+            secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
@@ -1675,6 +1748,9 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
+          FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+          FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           # SCA-4084: set to 'off' to roll back Fast Finish on this carrier.
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
@@ -2099,12 +2175,22 @@ overlay:
       backend-integration:
         # Approved recovery-only binding; op1 pre-binds and verifies access before deploy.
         secrets:
+          GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
           # Nik-only allowlist for #26771 (one owner tag), widening is Nik's call.
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
+            version: latest
+          OMI_PLUGIN_SIGNER_JSON:
+            secret: OMI_PLUGIN_SIGNER_JSON
+            version: latest
+          OMI_PLUGIN_VERIFY_KEYS:
+            secret: OMI_PLUGIN_VERIFY_KEYS
+            version: latest
+          OMI_PLUGIN_TRANSPORT_JSON:
+            secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
@@ -2125,6 +2211,9 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
+          FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+          FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           TYPESENSE_HOST_PORT: {value: '443', category: rollout}
           SYNC_LINEAGE_RESOLVE_ENABLED: {value: 'true', category: rollout}
@@ -2503,12 +2592,16 @@ overlay:
         derive_from: backend-integration
         # These logging controls are carried by integration only; strip them from the inherited pump env.
         forbidden_env:
+        - GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
         - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED
         - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT
         - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED
         # SCA-3508 (c'): the pump has no certificate site; the binding would only widen the epoch drain.
         - BPP_CERT_MODE
+        - FIRESTORE_MIGRATION_EPOCH
         env:
+          # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
+          FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           # SCA-4790 (David 2026-12-04): PR1 is activated on backend-integration and backend-sync only;
           # the derived pump keeps its current off state.
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
@@ -2575,6 +2668,8 @@ overlay:
             secret: REDIS_DB_PASSWORD
             version: latest
         env:
+          # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
+          FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
           # Preserve the production recap job's existing LangSmith configuration.
           LANGCHAIN_ENDPOINT: {value: 'https://api.smith.langchain.com', category: integrations}
@@ -2592,6 +2687,8 @@ overlay:
         flags:
           --service-account: backend-runtime@based-hardware.iam.gserviceaccount.com
         env:
+          # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
+          FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
           PINECONE_INDEX_NAME:
             value: memories-backend
@@ -2609,6 +2706,8 @@ overlay:
             secret: SERVICE_ACCOUNT_JSON
             version: latest
         env:
+          # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
+          FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
@@ -2618,6 +2717,8 @@ overlay:
         flags:
           --service-account: backend-jobs-runtime@based-hardware.iam.gserviceaccount.com
         env:
+          # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
+          FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
           DAY3_REENGAGEMENT_EMAIL_ENABLED:
             value: 'true'

@@ -49,6 +49,9 @@ class _HomeLockedRowViewState extends State<HomeLockedRowView> {
       trailing: plans ? HomeRowAction(label: l10n.unlock, onPressed: open) : null,
       onTap: plans ? open : null,
       actionTrailing: plans,
+      // Next to Unlock at the largest text sizes one line shows only "1 …".
+      titleMaxLines: 2,
+      subtitleMaxLines: 2,
     );
   }
 }

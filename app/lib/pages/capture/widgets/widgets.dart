@@ -10,63 +10,25 @@ import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/home/firmware_update.dart';
 import 'package:omi/pages/home/omiglass_ota_update.dart';
-import 'package:omi/pages/settings/settings_destinations.dart';
-import 'package:omi/pages/voice_profile/voice_profile_page.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_provider.dart';
-import 'package:omi/providers/home_provider.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/widgets/conversation_photo_image.dart';
 import 'package:omi/widgets/photos_grid.dart';
 import 'package:omi/widgets/transcript.dart';
 
-class SpeechProfileCardWidget extends StatelessWidget {
-  const SpeechProfileCardWidget({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Consumer<HomeProvider>(
-      builder: (context, provider, child) {
-        if (provider.isLoading) return const SizedBox();
-        return provider.hasSpeakerProfile
-            ? const SizedBox()
-            : Consumer<DeviceProvider>(
-                builder: (context, device, child) {
-                  if (device.pairedDevice == null ||
-                      !device.isConnected ||
-                      device.pairedDevice?.firmwareRevision == '1.0.2') {
-                    return const SizedBox();
-                  }
-                  return _CardRow(
-                    icon: Icons.multitrack_audio,
-                    label: context.l10n.teachOmiYourVoice,
-                    // A dot marks a setup step still to do.
-                    badge: true,
-                    onTap: () async {
-                      PlatformManager.instance.analytics.pageOpened('Speech Profile Memories');
-                      // The page updates HomeProvider and reconnects capture itself once the voice
-                      // sample is saved, which hides this card.
-                      await openVoiceProfile(context, entry: VoiceProfileEntry.home);
-                    },
-                  );
-                },
-              );
-      },
-    );
-  }
-}
-
 /// A Home prompt row (Teach Omi your voice, Update firmware): the Home row shape with the prompt's
 /// icon in the tile, its label, and a chevron; a dot marks a setup step still to do.
-class _CardRow extends StatelessWidget {
-  const _CardRow({required this.icon, required this.label, required this.onTap, this.badge = false});
+class HomePromptCardRow extends StatelessWidget {
+  const HomePromptCardRow(
+      {super.key, required this.icon, required this.label, required this.onTap, this.badge = false, this.onDismiss});
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
   final bool badge;
+  final VoidCallback? onDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -74,14 +36,26 @@ class _CardRow extends StatelessWidget {
       tile: HomeRowTile(child: Icon(icon, size: 20, color: OmiColors.textPrimary)),
       title: label,
       semanticsLabel: label,
+      actionTrailing: onDismiss != null,
+      onDismiss: onDismiss,
+      titleMaxLines: onDismiss == null ? 1 : 2,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (badge) ...[
-            Icon(Icons.fiber_manual_record, color: OmiColors.danger, size: 10),
+            Icon(Icons.fiber_manual_record, color: OmiColors.accent, size: 10),
             const SizedBox(width: OmiSpacing.xs),
           ],
-          HomeRowShell.chevron(),
+          if (onDismiss == null)
+            HomeRowShell.chevron()
+          else
+            OmiIconButton(
+              key: const ValueKey('home-setup-dismiss'),
+              label: MaterialLocalizations.of(context).closeButtonTooltip,
+              icon: const Icon(Icons.close_rounded, size: 18),
+              color: OmiColors.textTertiary,
+              onPressed: onDismiss,
+            ),
         ],
       ),
       onTap: onTap,
@@ -89,38 +63,20 @@ class _CardRow extends StatelessWidget {
   }
 }
 
-class UpdateFirmwareCardWidget extends StatelessWidget {
-  const UpdateFirmwareCardWidget({super.key});
+/// Whether [device] is an OmiGlass, whose firmware updates over its own OTA page.
+bool isOmiGlassDevice(BtDevice? device) =>
+    device?.type == DeviceType.openglass || (device?.name.toLowerCase().contains('glass') ?? false);
 
-  @override
-  Widget build(BuildContext context) {
-    return Consumer<DeviceProvider>(
-      builder: (context, provider, child) {
-        if (!provider.havingNewFirmware) return const SizedBox();
-
-        final isOmiGlass = provider.pairedDevice?.type == DeviceType.openglass ||
-            (provider.pairedDevice?.name.toLowerCase().contains('glass') ?? false);
-
-        return _CardRow(
-          icon: Icons.upload,
-          label: isOmiGlass ? context.l10n.updateOmiGlassFirmware : context.l10n.updateOmiFirmware,
-          onTap: () {
-            PlatformManager.instance.analytics.pageOpened('Update Firmware Memories');
-            if (isOmiGlass) {
-              routeToPage(
-                context,
-                OmiGlassOtaUpdate(
-                  device: provider.pairedDevice,
-                  latestFirmwareDetails: provider.latestOmiGlassFirmwareDetails,
-                ),
-              );
-            } else {
-              routeToPage(context, FirmwareUpdate(device: provider.pairedDevice));
-            }
-          },
-        );
-      },
+/// Opens the firmware update for the paired device: OmiGlass's OTA page, or the Omi update page.
+void openFirmwareUpdate(BuildContext context, DeviceProvider provider) {
+  PlatformManager.instance.analytics.pageOpened('Update Firmware Memories');
+  if (isOmiGlassDevice(provider.pairedDevice)) {
+    routeToPage(
+      context,
+      OmiGlassOtaUpdate(device: provider.pairedDevice, latestFirmwareDetails: provider.latestOmiGlassFirmwareDetails),
     );
+  } else {
+    routeToPage(context, FirmwareUpdate(device: provider.pairedDevice));
   }
 }
 

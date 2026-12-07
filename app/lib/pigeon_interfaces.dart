@@ -270,6 +270,13 @@ abstract class BleFlutterApi {
     Uint8List value,
   );
 
+  void onCharacteristicValuesBatched(
+    String peripheralUuid,
+    String serviceUuid,
+    String characteristicUuid,
+    List<Uint8List> values,
+  );
+
   void onRssiUpdate(String peripheralUuid, int rssi);
 
   void onStateRestored(List<String> peripheralUuids);

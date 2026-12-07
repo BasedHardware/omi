@@ -47,6 +47,7 @@ WINDOW = int(policy.SETTLE_OLDER_SYNC_WINDOW.total_seconds())
 @pytest.fixture(autouse=True)
 def settle_older_owners(monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '*')
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT', 'off')  # the allowlist is under test here
 
 
 def test_the_window_is_ten_minutes_and_never_shorter_than_the_lock_delay():

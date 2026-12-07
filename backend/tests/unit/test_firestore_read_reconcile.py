@@ -5,6 +5,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
@@ -298,3 +300,20 @@ def test_projection_pump_is_required_only_from_its_first_full_ledger_day():
         row["day"] = after
         row["emitted_at"] = "2026-11-22T23:59:00+00:00"
     assert reconcile_module.reconcile(after, 100, rows)["outcome"] == "incomplete"
+
+
+def test_billing_table_prefers_env_and_refuses_predecessor(monkeypatch):
+    monkeypatch.delenv("FINOPS_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("FINOPS_GCP_PREDECESSOR_BILLING_TABLE", raising=False)
+    monkeypatch.setenv("FINOPS_GCP_BILLING_TABLE", "example.ds.current")
+    assert reconcile_module.billing_table() == "example.ds.current"
+    monkeypatch.setenv("FINOPS_GCP_PREDECESSOR_BILLING_TABLE", "example.ds.current")
+    with pytest.raises(reconcile_module.finops_config.ConfigError, match="predecessor"):
+        reconcile_module.billing_table()
+
+
+def test_billing_table_without_env_or_config_raises(monkeypatch):
+    for var in ("FINOPS_GCP_BILLING_TABLE", "FINOPS_GCP_PREDECESSOR_BILLING_TABLE", "FINOPS_CONFIG_DIR"):
+        monkeypatch.delenv(var, raising=False)
+    with pytest.raises(reconcile_module.finops_config.ConfigError):
+        reconcile_module.billing_table()

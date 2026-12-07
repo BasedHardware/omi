@@ -86,7 +86,15 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
             if not valid or not isinstance(uid, str) or not isinstance(cid, str):
                 counts['invalid'] += 1
                 continue
-            result = rebuild(uid, cid)
+            try:
+                result = rebuild(uid, cid)
+            except ValueError:
+                # Strict raw validation refused a pack (prod 2026-12-05: capture frames that overlap
+                # by 10-29 s). A retry cannot change that, so it is a disposition, not a pass error.
+                # The debt is real (stored playback can lag the objects), so the marker stays,
+                # already rotated above, for a projection policy that can settle it.
+                counts['raw_invalid'] += 1
+                continue
             budget.check()
             created = getattr(doc, 'create_time', None)
             old = isinstance(created, datetime) and (now - created).total_seconds() >= NO_OBJECTS_MAX_AGE_SECONDS

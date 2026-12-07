@@ -90,12 +90,15 @@ class Instance:
     def metrics(self) -> dict:
         return get_json(self.port, '/harness/metrics')
 
-    def fault(self, name: str, on: bool) -> None:
+    def fault(self, name: str, on: bool, content: str = 'on') -> None:
         path = Path(self.faults[name])
         if on:
-            path.write_text('on')
+            path.write_text(content)
         else:
             path.unlink(missing_ok=True)
+
+    def attempts(self) -> dict:
+        return get_json(self.port, '/harness/attempts')
 
     def signal(self, number: int) -> None:
         os.kill(self.pid, number)
@@ -149,7 +152,7 @@ class World:
         name = f'instance-{index}'
         files = {
             key: str(self.dir / f'{name}.fault-{key}')
-            for key in ('newest_fail', 'stall_followups', 'pause_passes', 'fail_first_close')
+            for key in ('newest_fail', 'stall_followups', 'pause_passes', 'fail_first_close', 'stall_in_claim')
         }
         config = {
             'world': self.spec,
@@ -162,7 +165,8 @@ class World:
                 **{
                     key: value
                     for key, value in (faults or {}).items()
-                    if key in ('wake_settle', 'backoff_base', 'discover_first_close', 'lease_ttl', 'time_scale')
+                    if key
+                    in ('wake_settle', 'backoff_base', 'discover_first_close', 'lease_ttl', 'time_scale', 'claim_lease')
                 },
             },
         }

@@ -260,7 +260,6 @@ Future<Map<String, dynamic>?> getAppSubscription(String appId) async {
     var jsonResponse = wire.GeneratedAppSubscriptionResponse.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
     ).toJson();
-    Logger.debug('getAppSubscription response: ${response.body}');
     return jsonResponse;
   }
   return null;
@@ -312,7 +311,6 @@ Future<Map<String, dynamic>?> cancelAppSubscription(String appId) async {
     var jsonResponse = wire.GeneratedAppSubscriptionCancelResponse.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
     ).toJson();
-    Logger.debug('cancelAppSubscription response: ${response.body}');
     return jsonResponse;
   }
   return null;

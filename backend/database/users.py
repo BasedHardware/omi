@@ -58,6 +58,7 @@ from database.account_deletion_transitions import (
 from database.firestore_cache import CachePolicy, get_or_fetch, invalidate
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.batch_privacy_masked_writes import masked_writes_enabled
+from database.batch_go_privacy import legacy_projection_enabled, push_owner_privacy, write_user_with_projection
 from google.api_core.exceptions import NotFound
 from database.firestore_tier_context import invalidate_subscription, observe_subscription
 from database.person_aliases import (
@@ -295,6 +296,9 @@ def get_user_store_recording_permission(uid: str):
 
 
 def set_user_store_recording_permission(uid: str, value: bool):
+    if legacy_projection_enabled():
+        write_user_with_projection(get_data_plane_firestore_client(), uid, {'store_recording_permission': value})
+        return
     user_ref = db.collection('users').document(uid)
     user_ref.update({'store_recording_permission': value})
 
@@ -389,9 +393,9 @@ def get_byok_state(uid: str, *, firestore_client: Any | None = None) -> dict:
     )
 
 
-def is_byok_active(uid: str, *, firestore_client: Any | None = None) -> bool:
-    """True if user has a live BYOK activation (heartbeat within TTL)."""
-    state = get_byok_state(uid, firestore_client=firestore_client)
+def is_byok_active(uid: str, *, firestore_client: Any | None = None, user_data: dict | None = None) -> bool:
+    """Check the heartbeat's TTL, reusing a supplied live user row when available."""
+    state = get_byok_state(uid, firestore_client=firestore_client) if user_data is None else user_data.get('byok', {})
     if not state.get('active'):
         return False
     last_seen = state.get('last_seen_at')
@@ -481,7 +485,10 @@ def mark_user_deletion_wipe_running(uid: str, job_id: str | None = None, claim: 
         return None
     if claim is None:
         raise RuntimeError('Go queue erase requires a durable task claim')
-    return mark_wipe_running(client.transaction(), ref, job_id, claim, uuid.uuid4().hex)
+    started = mark_wipe_running(client.transaction(), ref, job_id, claim, uuid.uuid4().hex)
+    if started:
+        push_owner_privacy(client, uid)
+    return started
 
 
 @transactional
@@ -582,7 +589,9 @@ def mark_user_deletion_wipe_intent(uid: str) -> DeletionWipeIntent:
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
     transaction = client.transaction()
-    return _mark_user_deletion_wipe_intent_txn(transaction, doc_ref, wipe_job_id)
+    result = _mark_user_deletion_wipe_intent_txn(transaction, doc_ref, wipe_job_id)
+    push_owner_privacy(client, uid)
+    return result
 
 
 @transactional
@@ -615,7 +624,10 @@ def mark_user_deletion_wipe_started(uid: str, wipe_job_id: str) -> bool:
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
     transaction = client.transaction()
-    return _mark_user_deletion_wipe_started_txn(transaction, doc_ref, wipe_job_id)
+    started = _mark_user_deletion_wipe_started_txn(transaction, doc_ref, wipe_job_id)
+    if started:
+        push_owner_privacy(client, uid)
+    return started
 
 
 @cache_writer('deletion_marker_cache')
@@ -830,9 +842,12 @@ def mark_user_deletion_billing_failed(uid: str, subscription_id: str | None, err
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
     transaction = client.transaction()
-    return _mark_user_deletion_billing_failed_txn(
+    changed = _mark_user_deletion_billing_failed_txn(
         transaction, doc_ref, uid, subscription_id, error, operation_id=operation_id
     )
+    if changed:
+        push_owner_privacy(client, uid)
+    return changed
 
 
 @cache_writer('deletion_marker_cache')
@@ -1109,7 +1124,12 @@ def claim_deletion_wipe(
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
     transaction = client.transaction()
-    return _claim_deletion_wipe_txn(transaction, doc_ref, stale_after, running_stale_after, operation_id=operation_id)
+    claimed = _claim_deletion_wipe_txn(
+        transaction, doc_ref, stale_after, running_stale_after, operation_id=operation_id
+    )
+    if claimed:
+        push_owner_privacy(client, uid)
+    return claimed
 
 
 @transactional
@@ -1173,9 +1193,12 @@ def claim_deletion_wipe_for_task(
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
     transaction = client.transaction()
-    return _claim_deletion_wipe_task_txn(
+    result = _claim_deletion_wipe_task_txn(
         transaction, doc_ref, running_stale_after, operation_id=operation_id, expected_job_id=expected_job_id
     )
+    if result == 'claimed':
+        push_owner_privacy(client, uid)
+    return result
 
 
 def create_person(uid: str, data: dict):
@@ -1973,6 +1996,108 @@ def paid_since_patch(
     return {'paid_since': int(paid_at)}
 
 
+STRIPE_RENEWAL_FIELD = 'stripe_renewal_state'
+_NO_EXPECTED_STRIPE_RENEWAL_REVISION = object()
+
+
+def _apply_stripe_renewal_projection(subscription: dict, user: dict) -> None:
+    # The fence describes a live paid subscription only. A terminal or Basic row
+    # that still carries the same Stripe id must not inherit a stale cancellation.
+    if subscription.get('plan') in (PlanType.basic.value, 'free', None):
+        return
+    if subscription.get('status') in ('canceled', 'incomplete_expired'):
+        return
+    renewal = user.get(STRIPE_RENEWAL_FIELD) or {}
+    if (
+        subscription.get('provider') != 'play'
+        and renewal.get('subscription_id')
+        and renewal['subscription_id'] == subscription.get('stripe_subscription_id')
+    ):
+        subscription['cancel_at_period_end'] = renewal['cancel_at_period_end']
+
+
+def stripe_renewal_state(uid: str) -> dict:
+    user = db.collection('users').document(uid).get(field_paths=[STRIPE_RENEWAL_FIELD])
+    return (user.to_dict() or {}).get(STRIPE_RENEWAL_FIELD) or {}
+
+
+@cache_writer('subscription_cache')
+def set_stripe_renewal_state(
+    uid: str,
+    subscription_id: str,
+    *,
+    cancel_at_period_end: bool,
+    expected_revision: object = _NO_EXPECTED_STRIPE_RENEWAL_REVISION,
+) -> bool:
+    """Apply the confirmed renewal state only to the current Stripe subscription."""
+    document = db.collection('users').document(uid)
+    next_revision = uuid.uuid4().hex
+
+    @transactional
+    def apply(transaction):
+        snapshot = document.get(field_paths=['subscription', STRIPE_RENEWAL_FIELD], transaction=transaction)
+        data = snapshot.to_dict() or {}
+        current = data.get('subscription') or {}
+        if current.get('stripe_subscription_id') != subscription_id or current.get('provider') == 'play':
+            return False
+        renewal = data.get(STRIPE_RENEWAL_FIELD) or {}
+        if (
+            expected_revision is not _NO_EXPECTED_STRIPE_RENEWAL_REVISION
+            and renewal.get('revision') != expected_revision
+        ):
+            return False
+        transaction.update(
+            document,
+            {
+                'subscription.cancel_at_period_end': cancel_at_period_end,
+                STRIPE_RENEWAL_FIELD: {
+                    'subscription_id': subscription_id,
+                    'cancel_at_period_end': cancel_at_period_end,
+                    'revision': next_revision,
+                },
+            },
+        )
+        return True
+
+    invalidate_subscription(uid)
+    try:
+        return run_transactional(db, apply, transient=True)
+    finally:
+        invalidate_subscription(uid)
+
+
+@cache_writer('subscription_cache')
+def clear_stripe_renewal_state(uid: str, subscription_id: str) -> bool:
+    """Persist terminal cancellation and remove its renewal fence atomically."""
+    document = db.collection('users').document(uid)
+
+    @transactional
+    def clear(transaction):
+        snapshot = document.get(field_paths=['subscription', STRIPE_RENEWAL_FIELD], transaction=transaction)
+        data = snapshot.to_dict() or {}
+        subscription = data.get('subscription') or {}
+        current_matches = (
+            subscription.get('stripe_subscription_id') == subscription_id and subscription.get('provider') != 'play'
+        )
+        renewal = data.get(STRIPE_RENEWAL_FIELD) or {}
+        renewal_matches = renewal.get('subscription_id') == subscription_id
+        if not current_matches and not renewal_matches:
+            return False
+        updates: dict[str, Any] = {}
+        if current_matches:
+            updates['subscription.cancel_at_period_end'] = True
+        if renewal_matches:
+            updates[STRIPE_RENEWAL_FIELD] = firestore.DELETE_FIELD
+        transaction.update(document, updates)
+        return True
+
+    invalidate_subscription(uid)
+    try:
+        return run_transactional(db, clear, transient=True)
+    finally:
+        invalidate_subscription(uid)
+
+
 @cache_writer('subscription_cache')
 def update_user_subscription(uid: str, subscription_data: dict):
     """Updates the user's subscription information, removing dynamic fields before storing."""
@@ -2075,7 +2200,10 @@ def _set_protection_and_purge(uid: str, patch: dict, operation_id: str | None) -
     from database.batch_pipeline_purge import purge_batch_owner
 
     if not account_authority_writer_enabled():
-        db.collection('users').document(uid).set(patch, merge=True)
+        if legacy_projection_enabled():
+            write_user_with_projection(get_data_plane_firestore_client(), uid, patch, merge=True)
+        else:
+            db.collection('users').document(uid).set(patch, merge=True)
         purge_batch_owner(uid, reason='data_protection')
         return
 
@@ -2092,6 +2220,7 @@ def _set_protection_and_purge(uid: str, patch: dict, operation_id: str | None) -
         )
 
     intent = run_transactional(client, begin, transient=True)
+    push_owner_privacy(client, uid)
     purge_batch_owner(
         uid, firestore_client=client, reason='data_protection', protection_generation=intent.purge_generation
     )
@@ -2118,7 +2247,10 @@ def finalize_migration(uid: str, target_level: str, *, operation_id: str | None 
     """Set the protection level and remove the migration marker in one commit."""
     patch = {'data_protection_level': target_level, 'migration_status': firestore.DELETE_FIELD}
     if not account_authority_writer_enabled():
-        db.collection('users').document(uid).update(patch)
+        if legacy_projection_enabled():
+            write_user_with_projection(get_data_plane_firestore_client(), uid, patch)
+        else:
+            db.collection('users').document(uid).update(patch)
         return
 
     from database._client import run_transactional
@@ -2145,6 +2277,7 @@ def finalize_migration(uid: str, target_level: str, *, operation_id: str | None 
         mutate_account_authority(transaction, user, stable_id, patch, client=client, validate=validate)
 
     run_transactional(client, finalize, transient=True)
+    push_owner_privacy(client, uid)
 
 
 # **************************************
@@ -2350,7 +2483,7 @@ def _s4_get_user_subscription_uncached(
 ) -> Subscription:
     """Get a subscription; read_only suppresses default creation and legacy migration."""
     user_ref = (firestore_client or db).collection('users').document(uid)
-    user_doc = user_snapshot(uid, firestore_client or db, ['subscription'])
+    user_doc = user_snapshot(uid, firestore_client or db, ['subscription', STRIPE_RENEWAL_FIELD])
     if user_doc.exists:
         user_data = user_doc.to_dict()
         if 'subscription' in user_data:
@@ -2361,6 +2494,7 @@ def _s4_get_user_subscription_uncached(
                 if not isinstance(sub_data, dict):
                     raise TypeError('Firestore subscription payload must be a mapping')
                 payload = dict(sub_data)
+                _apply_stripe_renewal_projection(payload, user_data)
                 if legacy_free_plan:
                     payload['plan'] = PlanType.basic.value
                 return payload
@@ -2402,7 +2536,7 @@ def get_existing_user_subscription_and_fields(
 ) -> tuple[Optional[Subscription], dict]:
     """The stored subscription plus top-level ``fields`` of the user document, in the same single read."""
     user_ref = (firestore_client or db).collection('users').document(uid)
-    user_doc = user_ref.get(['subscription', *fields])
+    user_doc = user_ref.get(['subscription', STRIPE_RENEWAL_FIELD, *fields])
     if not user_doc.exists:
         observe_subscription(uid, None)
         return None, {}
@@ -2419,6 +2553,7 @@ def get_existing_user_subscription_and_fields(
         if not isinstance(sub_data, dict):
             raise TypeError('Firestore subscription payload must be a mapping')
         payload = dict(sub_data)
+        _apply_stripe_renewal_projection(payload, user_data)
         if payload.get('plan') == 'free':
             payload['plan'] = PlanType.basic.value
         return payload
