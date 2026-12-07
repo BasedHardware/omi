@@ -1678,6 +1678,7 @@ def test_partial_pass_reuses_the_resolver_voice_and_keeps_resolved(lane, monkeyp
     assert first.is_user and second.is_user
     resolution = lane.conversation.speaker_resolution
     assert resolution.status == 'resolved' and resolution.version == 2
+    assert resolution.owner_profile_compared is None
 
 
 @pytest.mark.parametrize('switch, prior', [('false', 'resolved'), ('true', 'unavailable')])
@@ -1780,6 +1781,23 @@ def test_a_segment_with_two_voices_splits_at_the_voice_change(lane, monkeypatch,
     assert first.is_user and not second.is_user and not third.is_user
     assert first.speaker_id != second.speaker_id == third.speaker_id
     assert lane.conversation.speaker_resolution.status == 'resolved'
+    assert lane.conversation.speaker_resolution.owner_profile_compared is True
+
+
+def test_complete_final_pass_does_not_certify_a_contended_owner(lane, monkeypatch, results):
+    _turns(monkeypatch, (0, 8, 'A'), (8, 16, 'B'))
+    diarize = final.diarize
+
+    def disputed_owner(*args, **kwargs):
+        output = diarize(*args, **kwargs)
+        output['centroids']['B'] = output['centroids']['A']
+        return output
+
+    monkeypatch.setattr(final, 'diarize', disputed_owner)
+    assert {segment.speaker_identity_status for segment in resolve(lane)} == {'no_match'}
+    assert results[-1]['outcome'] == 'success'
+    assert lane.conversation.speaker_resolution.status == 'resolved'
+    assert lane.conversation.speaker_resolution.owner_profile_compared is None
 
 
 def test_a_later_pass_reads_the_pieces_back(lane, monkeypatch, results):

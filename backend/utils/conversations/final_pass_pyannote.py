@@ -148,6 +148,11 @@ def run_final_pass(
             'naming_outcome': (
                 'compatible' if output['embedding_space'] == OMI_EMBEDDING_SPACE else 'incompatible_space'
             ),
+            # The existing final-pass labels represent a withdrawn owner claim
+            # as no_match. Do not certify those labels as owner absence.
+            'owner_name_decisive': all(
+                decision.best_id is not None and not decision.owner_contended for decision in decisions.values()
+            ),
         }
     except Exception as error:
         if lane == 'batch' and transient_cause(error) is not None:

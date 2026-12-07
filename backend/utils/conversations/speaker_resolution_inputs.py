@@ -6,13 +6,44 @@ from datetime import timezone
 from typing import Any, Dict, Mapping, Sequence, Optional
 
 from config.batch_conversation_speakers import BATCH_CONVERSATION_SCOPE, vendor_evidence_refused
-from models.transcript_segment import TranscriptSegment
+from models.transcript_segment import SpeakerIdentityStatus, TranscriptSegment
 from models.conversation import Conversation
 from utils.speakers.provider_partition import provider_key
 from utils.observability.fallback import record_fallback
 from utils.manual_speaker_assignments import manual_rejected_speakers
 from utils.stt.conversation_speakers import Identity
 from utils.stt.speaker_identity import OMI_SPEAKER_ID_SENTINEL
+
+
+class ResolutionVoiceprints(dict[str, Any]):
+    """Keep a usable owner roster on a degraded load without issuing an absence receipt."""
+
+    complete = True
+
+
+def owner_comparison_receipt(
+    segments: Sequence[TranscriptSegment],
+    speaker_ids: Mapping[str, int],
+    identity_statuses: Mapping[int, str],
+    *,
+    owner_voiceprint_available: bool,
+    complete: bool,
+) -> Optional[bool]:
+    if not owner_voiceprint_available or not complete:
+        return None
+    # Applying an unknown result can preserve earlier labels. Only fresh no_match
+    # outcomes are eligible for the new receipt.
+    if any(
+        segment.speaker_identity_status == SpeakerIdentityStatus.no_match
+        and (
+            segment.id is None
+            or (voice := speaker_ids.get(segment.id)) is None
+            or identity_statuses.get(voice) != SpeakerIdentityStatus.no_match
+        )
+        for segment in segments
+    ):
+        return None
+    return True
 
 
 def started_at(conversation: Conversation) -> Optional[float]:

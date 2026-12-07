@@ -312,14 +312,23 @@ def test_cache_means_a_growing_conversation_embeds_each_segment_once(env, monkey
     assert set(stage.decode_cache(store['c1'])) == {f's{i}' for i in range(len(plan))}
 
 
-def test_owner_voiceprint_marks_the_owner_voice(env, monkeypatch):
+@pytest.mark.parametrize('entitlement_failed', [False, True])
+def test_owner_voiceprint_marks_the_owner_voice(env, monkeypatch, entitlement_failed):
     plan = [0, 1] * 6
     _install_audio(monkeypatch, plan)
     monkeypatch.setattr(stage.users_db, 'get_user_speaker_embedding', lambda uid: list(VOICES[0]))
+    if entitlement_failed:
+
+        def failed_entitlement(_uid):
+            raise RuntimeError('synthetic entitlement failure')
+
+        monkeypatch.setattr(stage, 'named_speaker_prompts_allowed', failed_entitlement)
     conversation = _conversation(plan)
 
     stage.resolve_speakers_for_processing('u1', conversation)
 
+    assert conversation.speaker_resolution.status == 'resolved'
+    assert conversation.speaker_resolution.owner_profile_compared is (None if entitlement_failed else True)
     for segment, voice in zip(conversation.transcript_segments, plan):
         assert segment.is_user is (voice == 0)
         if voice == 0:
