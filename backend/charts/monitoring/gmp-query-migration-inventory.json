@@ -6677,7 +6677,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(0.005 - (sum(increase(omi_translation_errors_total{job=\"prod-omi-backend-listen-bulk\",namespace=\"prod-omi-backend\",service_name=\"backend-listen\"}[30d])) / ((sum(increase(omi_translation_requests_total{job=\"prod-omi-backend-listen-bulk\",namespace=\"prod-omi-backend\",service_name=\"backend-listen\"}[30d])) + sum(increase(omi_translation_errors_total{job=\"prod-omi-backend-listen-bulk\",namespace=\"prod-omi-backend\",service_name=\"backend-listen\"}[30d]))) > 0))) / 0.005",
+      "expression": "(0.005 - (sum(increase(omi_translation_errors_total{job=~\"prod-omi-backend-listen(-bulk)?\",namespace=\"prod-omi-backend\"}[30d])) / ((sum(increase(omi_translation_requests_total{job=~\"prod-omi-backend-listen(-bulk)?\",namespace=\"prod-omi-backend\"}[30d])) + sum(increase(omi_translation_errors_total{job=~\"prod-omi-backend-listen(-bulk)?\",namespace=\"prod-omi-backend\"}[30d]))) > 0))) / 0.005",
       "file": "dashboards/omi-services/omi-translation.json",
       "issues": [],
       "metrics": [

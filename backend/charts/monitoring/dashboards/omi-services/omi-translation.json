@@ -419,7 +419,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "(0.005 - (sum(increase(omi_translation_errors_total{job=\"prod-omi-backend-listen-bulk\",namespace=\"prod-omi-backend\",service_name=\"backend-listen\"}[30d])) / ((sum(increase(omi_translation_requests_total{job=\"prod-omi-backend-listen-bulk\",namespace=\"prod-omi-backend\",service_name=\"backend-listen\"}[30d])) + sum(increase(omi_translation_errors_total{job=\"prod-omi-backend-listen-bulk\",namespace=\"prod-omi-backend\",service_name=\"backend-listen\"}[30d]))) > 0))) / 0.005",
+          "expr": "(0.005 - (sum(increase(omi_translation_errors_total{job=~\"prod-omi-backend-listen(-bulk)?\",namespace=\"prod-omi-backend\"}[30d])) / ((sum(increase(omi_translation_requests_total{job=~\"prod-omi-backend-listen(-bulk)?\",namespace=\"prod-omi-backend\"}[30d])) + sum(increase(omi_translation_errors_total{job=~\"prod-omi-backend-listen(-bulk)?\",namespace=\"prod-omi-backend\"}[30d]))) > 0))) / 0.005",
           "legendFormat": "budget"
         }
       ]
