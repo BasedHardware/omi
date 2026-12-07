@@ -143,6 +143,12 @@ jobs:
         with:
           python-version-file: backend/.python-version
 
+      - name: Check PR UI evidence size and scope
+        if: github.event_name == 'pull_request'
+        env:
+          DIFF_BASE: ${{ needs.changes.outputs.diff_base }}
+        run: python3 .github/scripts/check_ui_evidence_bloat.py --base "$DIFF_BASE"
+
       - name: Set up uv
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
