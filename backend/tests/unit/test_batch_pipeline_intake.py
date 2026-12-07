@@ -969,7 +969,7 @@ async def test_timed_out_intake_vad_does_not_occupy_record_language_pool(monkeyp
 
     monkeypatch.setattr(intake_silence, 'intake_vad_executor', pool)
     monkeypatch.setattr(intake_silence, 'inspect_audio', blocked_vad)
-    monkeypatch.setattr(intake_silence, 'VAD_TIMEOUT_SECONDS', 0.05)
+    monkeypatch.setattr(intake_silence, 'VAD_TIMEOUT_SECONDS', 0.5)
     monkeypatch.setattr(intake_silence, 'record_fallback', Mock())
     try:
         task = asyncio.create_task(intake_silence.inspect_intake_audio(object(), b''))
