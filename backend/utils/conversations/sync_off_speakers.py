@@ -55,6 +55,7 @@ def resolve_sync_off(uid, conversation, receipt, deadline, load_prints, apply):
             result.voice_identity_statuses,
             owner_voiceprint_available=result.owner_voiceprint_available,
             complete=result.coverage == 1.0 and getattr(voiceprints, 'complete', True),
+            voice_distances=result.voice_distances,
         ),
     )
     # Do not export transient centroids to the durable cache/evidence producer.

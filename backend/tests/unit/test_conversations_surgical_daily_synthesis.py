@@ -805,3 +805,24 @@ def test_retained_native_finish_card_survives_the_quality_guard():
     retained = planner.build('owner', natural, recordings, prior)
     assert fresh['home_hidden']
     assert retained['home_hidden'] is False and retained[policy.NATIVE_MANUAL_NOTES_VISIBILITY] == receipt
+
+
+def test_integration_redaction_strips_owner_profile_compared_receipt():
+    from models.conversation import ConversationSpeakers
+    from utils.conversations.render import conversation_to_dict, redact_conversation_for_integration
+
+    conv = _processed(
+        speaker_resolution=ConversationSpeakers(
+            status='resolved',
+            version=1,
+            participant_speaker_ids=[0],
+            owner_profile_compared=True,
+        ),
+    )
+    raw = conv.model_dump()
+    assert raw['speaker_resolution'].get('owner_profile_compared') is True
+    assert 'owner_profile_compared' not in redact_conversation_for_integration(raw)['speaker_resolution']
+    assert (
+        'owner_profile_compared'
+        not in redact_conversation_for_integration(conversation_to_dict(conv))['speaker_resolution']
+    )

@@ -41,7 +41,6 @@ from utils.conversations.segment_remap import (
     remap_translations,
 )
 from utils.conversations.speaker_resolution import apply_speaker_resolution
-from utils.conversations.speaker_resolution_inputs import owner_comparison_receipt
 from utils.executors import start_background_task
 from utils.other.audio_chunks import iter_audio_chunk_pcm
 from utils.speaker_tag_prompts.clips import pcm_to_wav, trim_pcm16
@@ -383,13 +382,6 @@ def _make_pass(
             conversation.speaker_resolution = ConversationSpeakers(
                 status='resolved' if resolution.coverage >= 0.9 else 'unavailable',
                 participant_speaker_ids=resolution.significant_speaker_ids if resolution.coverage >= 0.9 else [],
-                owner_profile_compared=owner_comparison_receipt(
-                    segments,
-                    resolution.speaker_ids,
-                    resolution.voice_identity_statuses,
-                    owner_voiceprint_available=resolution.owner_voiceprint_available,
-                    complete=resolution.coverage == 1.0 and getattr(cache, 'complete', True),
-                ),
             )
     finished = _epoch(conversation.finished_at)
     started_origin = _epoch(getattr(conversation, 'started_at', None))

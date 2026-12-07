@@ -11,8 +11,9 @@ from models.conversation import Conversation
 from utils.speakers.provider_partition import provider_key
 from utils.observability.fallback import record_fallback
 from utils.manual_speaker_assignments import manual_rejected_speakers
-from utils.stt.conversation_speakers import Identity
+from utils.stt.conversation_speakers import OWNER_IDENTITY, Identity
 from utils.stt.speaker_identity import OMI_SPEAKER_ID_SENTINEL
+from utils.stt.speaker_match import OWNER_NEAR_MISS_THRESHOLD
 
 
 class ResolutionVoiceprints(dict[str, Any]):
@@ -28,21 +29,30 @@ def owner_comparison_receipt(
     *,
     owner_voiceprint_available: bool,
     complete: bool,
+    voice_distances: Optional[Mapping[int, Mapping[str, float]]] = None,
 ) -> Optional[bool]:
     if not owner_voiceprint_available or not complete:
         return None
     # Applying an unknown result can preserve earlier labels. Only fresh no_match
-    # outcomes are eligible for the new receipt.
-    if any(
-        segment.speaker_identity_status == SpeakerIdentityStatus.no_match
-        and (
+    # outcomes that were actually compared against a dimension-compatible owner
+    # voiceprint and cleared the near-miss band are eligible for the receipt.
+    for segment in segments:
+        if segment.speaker_identity_status != SpeakerIdentityStatus.no_match:
+            continue
+        if (
             segment.id is None
             or (voice := speaker_ids.get(segment.id)) is None
             or identity_statuses.get(voice) != SpeakerIdentityStatus.no_match
-        )
-        for segment in segments
-    ):
-        return None
+        ):
+            return None
+        if voice_distances is not None:
+            owner_distance = voice_distances.get(voice, {}).get(OWNER_IDENTITY)
+            if (
+                owner_distance is None
+                or not math.isfinite(owner_distance)
+                or owner_distance < OWNER_NEAR_MISS_THRESHOLD
+            ):
+                return None
     return True
 
 

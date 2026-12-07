@@ -1582,6 +1582,7 @@ def _resolve(
                 resolution.voice_identity_statuses,
                 owner_voiceprint_available=resolution.owner_voiceprint_available,
                 complete=resolution.coverage == 1.0 and getattr(voiceprints, 'complete', True),
+                voice_distances=resolution.voice_distances,
             ),
         )
     else:
@@ -1710,6 +1711,7 @@ def _resolve_original_batch(uid, conversation, *, receipt, deadline, max_embeddi
                 result.voice_identity_statuses,
                 owner_voiceprint_available=result.owner_voiceprint_available,
                 complete=result.coverage == 1.0 and getattr(voiceprints, 'complete', True),
+                voice_distances=result.voice_distances,
             ),
         )
         retained = [r for r in (conversation.speaker_match_scores or []) if r['stage'] != 'resolution']
