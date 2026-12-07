@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-sync-held-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Light. Two uploaded recordings whose job status answer is processing with reason batch_unit_held. Main: Offline Sync card and Sync details read Transcribing 2m, On the Way lists the recording as Transcribing. This change: card reads All recordings synced, Transcribing 0s, no audio tile so On the Way does not open; with a third recording waiting, On the Way lists 1m instead of 2m 53s.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-sync-held-dark.png",
+      "platform": "mobile-ios",
+      "description": "Dark. Same four screens, main vs this change.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-sync-held-largest-text.png",
+      "platform": "mobile-ios",
+      "description": "Largest accessibility text. Same four screens, main vs this change. The Transcribing row of Sync details is below the fold on both builds.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-sync-held-with-new-recording.png",
+      "platform": "mobile-ios",
+      "description": "Light. The two held recordings plus a third recording that has not uploaded. Main: Transcribing 2m, Pending 3m. This change: 1m ready to sync, Pending 1m, Transcribing 0s.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
