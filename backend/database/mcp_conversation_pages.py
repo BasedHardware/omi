@@ -23,7 +23,7 @@ from config.firestore_read_levers import lever_enabled
 from ._client import get_firestore_client
 from .conversations import (
     document_data_with_revision,
-    prepare_conversation_for_read,
+    prepare_mcp_card_for_read,
     conversations_collection,
     is_visible_conversation,
 )
@@ -73,7 +73,7 @@ def _card_field_paths(extra_field_paths: Optional[Sequence[str]]) -> List[str]:
     ]
 
 
-@prepare_for_read(decrypt_func=prepare_conversation_for_read)
+@prepare_for_read(decrypt_func=prepare_mcp_card_for_read)
 def get_mcp_conversation_cards(
     uid: str,
     limit: int,
@@ -173,7 +173,7 @@ def get_mcp_conversation_cards(
     return conversations[:limit]
 
 
-@prepare_for_read(decrypt_func=prepare_conversation_for_read)
+@prepare_for_read(decrypt_func=prepare_mcp_card_for_read)
 def get_mcp_conversation_cards_page(
     uid: str,
     limit: int,

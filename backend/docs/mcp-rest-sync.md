@@ -146,6 +146,15 @@ feed, so also re-read held ids on your own cadence.
 Transcript documents are read in batches of 10 (REST) or 5 (MCP) as cards are
 admitted, so a page that stops early does not read the whole card page.
 
+## Conversation card timestamps
+
+`started_at` is the capture time and is estimated when `clock` is
+`estimated_device`. `arrival_at` is when Omi first stored the card, or the
+time of a later reprocess for cards recorded before 2026-10-29. Cards without
+stored arrival or known clock provenance have a null `arrival_at`.
+`updated_at` is the Firestore document revision at read time. The REST list
+and detail expose these fields alongside `clock`, which is null on legacy cards.
+
 ## Read correctness and coverage (wave 2)
 
 Date-filtered MCP tools and REST conversation list/search, screen activity and

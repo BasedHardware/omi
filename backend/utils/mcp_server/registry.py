@@ -22,7 +22,7 @@ from utils.mcp_server.constants import (
     MCP_MEMORY_LIST_MAX_LIMIT,
 )
 from utils.mcp_server.errors import ToolExecutionError
-from utils.mcp_server.helpers import CONVERSATION_KINDS
+from utils.mcp_server.helpers import CONVERSATION_KINDS, MCP_RECORDED_CLOCKS
 from utils.mcp_server import detail_views, search_views
 from utils.mcp_server.handlers import action_items, conversations, memories, other, profile, sync, transcripts
 
@@ -60,7 +60,15 @@ _DATETIME_OR_NULL = {"type": ["string", "null"], "format": "date-time"}
 
 _CONVERSATION_TIMESTAMPS: Dict[str, Any] = {
     "created_at": _DATETIME_OR_NULL,
-    "started_at": _DATETIME_OR_NULL,
+    "started_at": {
+        **_DATETIME_OR_NULL,
+        "description": "Capture time, estimated when clock is estimated_device.",
+    },
+    "arrival_at": {
+        **_DATETIME_OR_NULL,
+        "description": "When the server first stored the card, or a later reprocess for cards recorded before 2026-10-29.",
+    },
+    "updated_at": {**_DATETIME_OR_NULL, "description": "Firestore document revision at read time."},
     "finished_at": _DATETIME_OR_NULL,
 }
 
@@ -91,6 +99,7 @@ _CONVERSATION_CARD_FIELDS: Dict[str, Any] = {
         'description': "media and background are not the user's own conversation (TV, other people nearby)",
     },
     'shown_on_home': {'type': 'boolean'},
+    'clock': {'type': 'string', 'enum': list(MCP_RECORDED_CLOCKS)},
     'summary_covers_through': {**_DATETIME_OR_NULL, 'description': 'Last speech the stored summary covers'},
     'duration_seconds': {
         'type': ['integer', 'null'],

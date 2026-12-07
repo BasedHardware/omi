@@ -27,6 +27,8 @@ MCP_CONVERSATION_CARD_FIELD_PATHS = (
     'created_at',
     'started_at',
     'finished_at',
+    'arrival_at',
+    'clock',
     'language',
     'is_locked',
     'data_protection_level',

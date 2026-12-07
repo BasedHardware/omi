@@ -2,12 +2,14 @@
 
 import base64
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import jsonschema
 import pytest
 import yaml
+from database import conversation_recorded_time
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -378,3 +380,47 @@ def test_batch_shrinks_only_an_oversized_first_item_and_its_detail_cursor_resume
     assert remaining['conversation']['transcript_segments'][0]['id'] == 's0'
     assert remaining['conversation']['transcript_segments'][0]['text']
     assert stored[1].call_count == 2
+
+
+def test_card_arrival_clock_and_revision_agree_between_list_and_detail(stored, monkeypatch):
+    row = stored[0]
+    stamp = datetime(2026, 12, 4, tzinfo=timezone.utc)
+    row.update(created_at=stamp, started_at=stamp, arrival_at=stamp, updated_at=stamp, clock='estimated_device')
+    monkeypatch.setattr(
+        conversations.mcp_conversation_pages, 'get_mcp_conversation_cards_page', lambda *a, **k: ([row], None)
+    )
+    listed = conversations.get_conversations(OWNER, {})['conversations'][0]
+    detail = read(summary_only=True)['conversation']
+    for field in ('arrival_at', 'clock', 'updated_at', 'started_at'):
+        expected = row[field].isoformat() if field != 'clock' else row[field]
+        assert listed[field] == detail[field] == expected
+    assert detail['clock'] == 'estimated_device'
+
+
+def test_masked_card_hydration_keeps_stored_clock_and_only_stored_arrival():
+    now = datetime(2026, 12, 4, tzinfo=timezone.utc)
+    row = {
+        'id': CID,
+        'created_at': now,
+        'started_at': now,
+        'finished_at': now,
+        'arrival_at': now,
+        'clock': 'estimated_device',
+    }
+    prepared = conversations.conversations_db.prepare_mcp_card_for_read(row, OWNER)
+    card = conversations.conversation_card(prepared)
+    assert card['clock'] == 'estimated_device'
+    assert card['started_at'] == card['arrival_at'] == now
+    del row['arrival_at']
+    prepared = conversations.conversations_db.prepare_mcp_card_for_read(row, OWNER)
+    assert conversations.conversation_card(prepared)['arrival_at'] is None
+
+
+def test_hydrated_legacy_arrival_is_not_exposed(stored):
+    stamp = datetime(2026, 12, 4, tzinfo=timezone.utc)
+    stored[0].update(created_at=stamp, started_at=stamp)
+    hydrated = conversation_recorded_time.hydrate(stored[0])
+    assert hydrated['arrival_at'] == stored[0]['created_at']
+    result = conversations.conversation_card(hydrated)
+    assert result['arrival_at'] is None
+    assert 'clock' not in result

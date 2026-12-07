@@ -545,6 +545,9 @@ class SimpleConversation(BaseModel):
     id: str
     started_at: Optional[datetime]
     finished_at: Optional[datetime]
+    arrival_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+    clock: Optional[str] = None
     structured: SimpleStructured
     language: Optional[str] = None
     apps_results: List[AppResult] = []
