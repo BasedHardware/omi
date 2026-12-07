@@ -9,5 +9,6 @@
     "backend/tests/unit/test_conversations_v3_stream.py"
   ],
   "evidence_prs": [],
-  "status": "open"
+  "status": "dormant",
+  "dormant_since": "2026-12-07T09:17:35.107528Z"
 }
