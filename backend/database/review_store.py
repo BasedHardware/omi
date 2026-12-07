@@ -90,15 +90,15 @@ def enqueue_review_proposal(
 ) -> str:
     """Dream writer: same stable item_id + same evidence version is an idempotent enqueue.
 
-    Identity, spelling and agent proposals share this queue. New evidence_version explicitly
+    Identity, spelling, relation and agent proposals share this queue. New evidence_version explicitly
     permits re-asking an uncertain answer. Resolved decisions remain terminal.
     """
     require_enabled(uid)
     item = enrich_spelling(item, source or {}, overwrite=True)
     is_agent = item.kind == 'agent_proposal'
-    if item.kind not in {'same_person', 'spelling', 'agent_proposal'} or not evidence_version.strip():
+    if item.kind not in {'same_person', 'spelling', 'agent_proposal', 'relation'} or not evidence_version.strip():
         raise ValueError('Unsupported proposal kind or evidence version')
-    if dream_run_id and item.kind not in {'spelling', 'same_person', 'agent_proposal'}:
+    if dream_run_id and item.kind not in {'spelling', 'same_person', 'agent_proposal', 'relation'}:
         raise ValueError('Dream atomic question admission requires a question')
     if not item.item_id.startswith(f'{item.kind}:') or '/' in item.item_id:
         raise ValueError('item_id must be <kind>:<opaque source id>')
@@ -179,7 +179,7 @@ def validate_records(uid: str, tx, expected_records: dict | None) -> None:
 
 
 def dream_question_item_id(uid: str, kind: str, source_ref: str, quote: str) -> str:
-    """Id ``dream_review_policy.ask`` writes for a spelling or same-person question."""
+    """Id ``dream_review_policy.ask`` writes for a spelling, same-person or relation question."""
     body = json.dumps([uid, kind, source_ref, quote], ensure_ascii=False)
     return f'{kind}:{uuid5(NAMESPACE_URL, body)}'
 
@@ -194,7 +194,7 @@ def proposal_record_is_dream_origin(uid: str, record: dict | None) -> bool:
     if data.get('dream_origin') is True:
         return True
     item = data.get('item')
-    if not isinstance(item, dict) or item.get('kind') not in {'spelling', 'same_person'}:
+    if not isinstance(item, dict) or item.get('kind') not in {'spelling', 'same_person', 'relation'}:
         return False
     kind = item.get('kind')
     source_ref = item.get('source_ref')
@@ -208,9 +208,15 @@ def proposal_record_is_dream_origin(uid: str, record: dict | None) -> bool:
 
 
 def proposal_is_dream_origin(uid: str, item_id: str) -> bool:
-    """True when Dream enqueued this spelling or same-person question."""
+    """True when Dream enqueued this spelling, same-person or relation question."""
     data = decode_doc(uid, user(uid).collection('review_proposals').document(safe_id(item_id)).get().to_dict()) or {}
     return proposal_record_is_dream_origin(uid, data)
+
+
+def proposal_pending(uid: str, item_id: str, evidence_version: str) -> bool:
+    """True while this exact proposal version is still waiting for an answer."""
+    data = decode_doc(uid, user(uid).collection('review_proposals').document(safe_id(item_id)).get().to_dict()) or {}
+    return data.get('status') == 'pending' and data.get('evidence_version') == evidence_version
 
 
 def list_proposals(uid: str) -> list[dict]:
@@ -298,7 +304,9 @@ def finish_answer(
 
         proposal_ref = None
         proposal = None
-        if (stale or item_id.startswith(('same_person:', 'spelling:', 'agent_proposal:'))) and not uncertain:
+        if (
+            stale or item_id.startswith(('same_person:', 'spelling:', 'agent_proposal:', 'relation:'))
+        ) and not uncertain:
             proposal_ref = user(uid).collection('review_proposals').document(safe_id(item_id))
             proposal = decode_doc(uid, proposal_ref.get(transaction=tx).to_dict())
 
@@ -337,6 +345,10 @@ def release_failed_answer(uid: str, item_id: str) -> None:
 
 _CONTENT_FIELDS = {
     'item',
+    # Relation journal rows, and the words and guess on relation links and rejections.
+    'person_relation',
+    'relation',
+    'guess',
     'source',
     'change',
     'edits',

@@ -3,14 +3,19 @@
 from datetime import datetime
 from typing import Literal, Optional, get_args
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator, model_serializer
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator, model_serializer
 
 from models.dream_edit import Edit, MemoryHygieneEdit, Term
 from models.agent_edit import HarnessEdit
+from models.relations import RelationKind, RelationWords, clean_relation_words
 
 EntityType = Literal['person', 'organization', 'project']
 ReviewKind = Literal['speaker', 'task', 'same_person', 'spelling']
 ReviewKindV2 = Literal['speaker', 'task', 'same_person', 'spelling', 'agent_proposal']
+ReviewKindV3 = Literal['speaker', 'task', 'same_person', 'spelling', 'agent_proposal', 'relation']
+# Released decoders reject kinds added after them, so each surface offers only its own.
+NOT_IN_V1_KINDS = frozenset({'agent_proposal', 'relation'})
+NOT_IN_V2_KINDS = frozenset({'relation'})
 
 
 class PersonRef(BaseModel):
@@ -70,6 +75,21 @@ class SamePersonItem(BaseModel):
     left: EntitySummary
     right: EntitySummary
     reason: str
+
+
+class RelationItem(BaseModel):
+    """Proposed link: ``a`` is ``b``'s ``relation``; ``kind`` places them on a tree."""
+
+    a: EntitySummary
+    b: EntitySummary
+    relation: RelationWords
+    kind: RelationKind
+    guess: str = Field(min_length=1, max_length=500, description='Plain-words reason for the guess.')
+
+    @field_validator('relation')
+    @classmethod
+    def clean_relation(cls, value: str) -> str:
+        return clean_relation_words(value)
 
 
 class SpellingContextSegment(BaseModel):
@@ -213,6 +233,20 @@ class ReviewItemV2(BaseModel):
         return self
 
 
+class ReviewItemV3(ReviewItemV2):
+    """Adds relation cards; released v2 decoders would reject the new kind."""
+
+    kind: ReviewKindV3
+    relation: Optional[RelationItem] = None
+
+    @model_validator(mode='after')
+    def matching_payload(self):
+        arms = ['speaker', 'task', 'same_person', 'spelling', 'agent_proposal', 'relation']
+        if [arm for arm in arms if getattr(self, arm) is not None] != [self.kind]:
+            raise ValueError('Exactly the matching kind payload is required')
+        return self
+
+
 class ReviewItemsResponse(BaseModel):
     items: list[ReviewItem] = Field(max_length=3)
     remaining_today: int = Field(ge=0, le=3)
@@ -220,6 +254,11 @@ class ReviewItemsResponse(BaseModel):
 
 class ReviewItemsResponseV2(BaseModel):
     items: list[ReviewItemV2] = Field(max_length=3)
+    remaining_today: int = Field(ge=0, le=3)
+
+
+class ReviewItemsResponseV3(BaseModel):
+    items: list[ReviewItemV3] = Field(max_length=3)
     remaining_today: int = Field(ge=0, le=3)
 
 
@@ -260,6 +299,11 @@ class AgentProposalAnswer(BaseModel):
     decision: Literal['accept', 'dismiss']
 
 
+class RelationAnswer(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    decision: Literal['yes', 'no', 'not_sure']
+
+
 class ReviewAnswer(BaseModel):
     model_config = ConfigDict(extra='forbid')
     speaker: Optional[SpeakerAnswer] = None
@@ -292,6 +336,20 @@ class ReviewAnswerV2(BaseModel):
     def single_answer(self):
         count = sum(
             getattr(self, arm) is not None for arm in ['speaker', 'task', 'same_person', 'spelling', 'agent_proposal']
+        )
+        if count != (0 if self.not_sure else 1):
+            raise ValueError('Supply one answer or generic not_sure')
+        return self
+
+
+class ReviewAnswerV3(ReviewAnswerV2):
+    relation: Optional[RelationAnswer] = None
+
+    @model_validator(mode='after')
+    def single_answer(self):
+        count = sum(
+            getattr(self, arm) is not None
+            for arm in ['speaker', 'task', 'same_person', 'spelling', 'agent_proposal', 'relation']
         )
         if count != (0 if self.not_sure else 1):
             raise ValueError('Supply one answer or generic not_sure')

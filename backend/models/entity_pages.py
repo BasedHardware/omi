@@ -5,6 +5,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from models.relations import RelationResponse
 from models.review import EntityRef, EntityType, ReviewItem
 
 
@@ -51,6 +52,8 @@ class EntityPage(BaseModel):
     decisions: list[Fact] = Field(default_factory=list)
     recent_conversations: list[ConversationRef] = Field(default_factory=list)
     pending_question: Optional[ReviewItem] = None
+    # Labelled relations in both directions, endpoints resolved to current names.
+    relations: list[RelationResponse] = Field(default_factory=list)
 
 
 class EntityCorrection(BaseModel):

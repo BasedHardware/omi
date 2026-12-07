@@ -124,6 +124,8 @@ SCHEMA_GROUPS = {
             'Fact',
             'TaskRef',
             'ConversationRef',
+            'RelationEndpoint',
+            'RelationResponse',
             'EntityPage',
             'EntityCorrection',
             'EntitiesResponse',

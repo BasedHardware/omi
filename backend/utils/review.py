@@ -10,24 +10,30 @@ from models.action_item import TaskCreatePayload
 from models.review_context import enrich_spelling
 from models.candidate import CandidateAction, CandidateStatus, CandidateSubjectKind
 from models.review import (
+    NOT_IN_V1_KINDS,
+    NOT_IN_V2_KINDS,
     ChangeRef,
     ReviewEvidence,
     PersonRef,
     ReviewAnswer,
     ReviewAnswerV2,
+    ReviewAnswerV3,
     ReviewAnswerReceipt,
     ReviewChange,
     ReviewItem,
     ReviewItemV2,
+    ReviewItemV3,
     ReviewItemsResponse,
     ReviewItemsResponseV2,
+    ReviewItemsResponseV3,
+    RelationItem,
     SamePersonItem,
     SpeakerItem,
     TaskItem,
     TranscriptLine,
 )
 from models.speaker_tag_prompts import SpeakerTagPrompt, SpeakerTagPromptAnswer, SpeakerTagPromptAnswerRequest
-from utils import entity_pages
+from utils import entity_pages, relations
 from utils.speakers.display import display_participants
 from utils.speaker_tag_prompts import service as speakers
 from utils.task_intelligence import candidate_service
@@ -174,23 +180,27 @@ def _sources(uid: str) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
             result.append((_task_item(uid, candidate), source, store.fingerprint(source)))
     show_dream = dream_visible(uid)
     for proposal in store.list_proposals(uid):
-        item = ReviewItemV2.model_validate(proposal['item'])
+        item = ReviewItemV3.model_validate(proposal['item'])
         if store.proposal_record_is_dream_origin(uid, proposal) and not show_dream:
             continue
         if (item.kind == 'agent_proposal' or item.agent_proposal) and not show_dream:
             continue
         if item.agent_proposal and not review_changes.agent_change_allowed(uid, proposal['source']['edit_key']):
             continue
+        if item.relation and relations.card_withdrawn(uid, item.relation):
+            continue
         result.append((item, proposal.get('source', {}), proposal['evidence_version']))
     return result
 
 
-def get_items(uid: str, *, include_agent_proposals: bool = False):
+def get_items(uid: str, *, include_agent_proposals: bool = False, include_relations: bool = False):
     remaining = store.remaining_today(uid)
     eligible = []
     if remaining:
         for item, source, version in _sources(uid):
-            if item.kind == 'agent_proposal' and not include_agent_proposals:
+            if item.kind in NOT_IN_V1_KINDS and not include_agent_proposals:
+                continue
+            if item.kind in NOT_IN_V2_KINDS and not include_relations:
                 continue
             item = enrich_spelling(
                 item,
@@ -200,27 +210,41 @@ def get_items(uid: str, *, include_agent_proposals: bool = False):
             if store.offer_item(uid, item, source, version):
                 eligible.append(item)
     ranked = rank_review_items(eligible, remaining)
+    if include_relations:
+        return ReviewItemsResponseV3(
+            items=[ReviewItemV3.model_validate(item.model_dump()) for item in ranked], remaining_today=remaining
+        )
     if include_agent_proposals:
         return ReviewItemsResponseV2(
-            items=[ReviewItemV2.model_validate(item.model_dump()) for item in ranked], remaining_today=remaining
+            items=[ReviewItemV2.model_validate(item.model_dump(exclude={'relation'})) for item in ranked],
+            remaining_today=remaining,
         )
     return ReviewItemsResponse(
-        items=[ReviewItem.model_validate(item.model_dump(exclude={'agent_proposal'})) for item in ranked],
+        items=[ReviewItem.model_validate(item.model_dump(exclude={'agent_proposal', 'relation'})) for item in ranked],
         remaining_today=remaining,
     )
 
 
-def answer_item(uid: str, item_id: str, answer: ReviewAnswer | ReviewAnswerV2, *, schedule=None) -> ReviewAnswerReceipt:
+def answer_item(
+    uid: str, item_id: str, answer: ReviewAnswer | ReviewAnswerV2 | ReviewAnswerV3, *, schedule=None
+) -> ReviewAnswerReceipt:
     answer_data = answer.model_dump(mode='json')
-    if answer_data.get('agent_proposal') is None:
-        answer_data.pop('agent_proposal', None)
+    # Keep retries of one answer through any Review version on one fingerprint.
+    for arm in ('agent_proposal', 'relation'):
+        if answer_data.get(arm) is None:
+            answer_data.pop(arm, None)
     state = store.begin_answer(uid, item_id, store.fingerprint(answer_data))
     if state['retry']:
         return ReviewAnswerReceipt(
             item_id=item_id, applied=state['applied'], remaining_today=store.remaining_today(uid)
         )
-    item = ReviewItemV2.model_validate(state['item'])
-    uncertain = answer.not_sure or bool(answer.same_person and answer.same_person.decision == 'not_sure')
+    item = ReviewItemV3.model_validate(state['item'])
+    relation_answer = getattr(answer, 'relation', None)
+    uncertain = (
+        answer.not_sure
+        or bool(answer.same_person and answer.same_person.decision == 'not_sure')
+        or bool(relation_answer and relation_answer.decision == 'not_sure')
+    )
     applied = False
     try:
         if item_id.partition(':')[0] != item.kind:
@@ -295,6 +319,8 @@ def answer_item(uid: str, item_id: str, answer: ReviewAnswer | ReviewAnswerV2, *
             applied = True
         elif item.same_person and answer.same_person:
             applied = _answer_same_person(uid, item_id, item.same_person, answer.same_person.decision)
+        elif item.relation and relation_answer:
+            applied = _answer_relation(uid, item_id, item.relation, relation_answer.decision, state['source'])
         elif item.spelling:
             from utils.entity_pages import save_user_fact
 
@@ -372,3 +398,10 @@ def _answer_same_person(uid: str, item_id: str, pair: SamePersonItem, decision: 
         edit_key='merge:' + ':'.join(sorted([left['entity_id'], right['entity_id']])),
     )
     return True
+
+
+def _answer_relation(uid: str, item_id: str, item: RelationItem, decision: str, source: dict) -> bool:
+    if decision == 'no':
+        relations.decline(uid, item)
+        return False
+    return relations.accept(uid, item_id, item, source)

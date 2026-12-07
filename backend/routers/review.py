@@ -17,6 +17,7 @@ from database.legal_holds import (
 )
 from database.open_loops import get_cards as get_open_loop_cards
 from models.entity_pages import EntitiesResponse, EntityCorrection, EntityPage
+from models.relations import RelationCreate, RelationResponse, RelationsResponse
 from models.open_loops import (
     OPEN_LOOP_ANSWER_STATE,
     OpenLoopAnswerRequest,
@@ -31,9 +32,11 @@ from models.review import (
     ReviewChangesResponse,
     ReviewItemsResponse,
     ReviewItemsResponseV2,
+    ReviewItemsResponseV3,
     ReviewAnswerV2,
+    ReviewAnswerV3,
 )
-from utils import entity_pages, review
+from utils import entity_pages, relations, review
 from utils.open_loops import service as open_loops_service
 from utils.other import endpoints as auth
 from utils.other.account_gate_http import account_gate_busy_http_exception
@@ -79,6 +82,8 @@ def get_review_items(uid: str = ReadUser):
 def answer_review_item(item_id: str, answer: ReviewAnswer, background_tasks: BackgroundTasks, uid: str = WriteUser):
     if item_id.startswith('agent_proposal:'):
         raise HTTPException(status_code=409, detail='Agent proposals require Review v2')
+    if item_id.startswith('relation:'):
+        raise HTTPException(status_code=409, detail='Relation questions require Review v3')
     return _call(review.answer_item, uid, item_id, answer, schedule=background_tasks.add_task)
 
 
@@ -90,6 +95,20 @@ def get_review_items_v2(uid: str = ReadUser):
 @router.post('/v2/review/items/{item_id}/answer', response_model=ReviewAnswerReceipt, tags=['review'])
 def answer_review_item_v2(
     item_id: str, answer: ReviewAnswerV2, background_tasks: BackgroundTasks, uid: str = WriteUser
+):
+    if item_id.startswith('relation:'):
+        raise HTTPException(status_code=409, detail='Relation questions require Review v3')
+    return _call(review.answer_item, uid, item_id, answer, schedule=background_tasks.add_task)
+
+
+@router.get('/v3/review/items', response_model=ReviewItemsResponseV3, tags=['review'])
+def get_review_items_v3(uid: str = ReadUser):
+    return _call(review.get_items, uid, include_agent_proposals=True, include_relations=True)
+
+
+@router.post('/v3/review/items/{item_id}/answer', response_model=ReviewAnswerReceipt, tags=['review'])
+def answer_review_item_v3(
+    item_id: str, answer: ReviewAnswerV3, background_tasks: BackgroundTasks, uid: str = WriteUser
 ):
     return _call(review.answer_item, uid, item_id, answer, schedule=background_tasks.add_task)
 
@@ -198,6 +217,24 @@ def get_entity_page(entity_id: str, uid: str = ReadUser):
 @router.post('/v1/entities/{entity_id}/corrections', status_code=204, tags=['entity_pages'])
 def correct_entity(entity_id: str, correction: EntityCorrection, uid: str = WriteUser):
     _call(entity_pages.correct_entity, uid, entity_id, correction.text)
+    return Response(status_code=204)
+
+
+@router.get('/v1/entities/{entity_id}/relations', response_model=RelationsResponse, tags=['entity_pages'])
+def get_entity_relations(entity_id: str, uid: str = ReadUser):
+    return RelationsResponse(relations=_call(entity_pages.entity_relations, uid, entity_id))
+
+
+@router.post('/v1/relations', response_model=RelationResponse, tags=['entity_pages'])
+def create_relation(request: RelationCreate, uid: str = WriteUser):
+    """The owner's own link for a pair, replacing its label; final over any proposal."""
+    return _call(relations.create_link, uid, request)
+
+
+@router.delete('/v1/relations/{link_id}', status_code=204, tags=['entity_pages'])
+def delete_relation(link_id: str, uid: str = WriteUser):
+    """Owner removal rejects the link; the same words are never proposed again."""
+    _call(relations.remove_link, uid, link_id)
     return Response(status_code=204)
 
 
