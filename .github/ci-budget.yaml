@@ -2356,7 +2356,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_scheduler_reconcile.yml/reconcile": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 6,
       "display_name": "reconcile",
       "expected_runs_class": "manual-operator-infrequent",
       "expected_runs_per_day": 0.14285714285714285,
@@ -2365,7 +2365,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Manual planned-job selection is production-gated; conservatively budget one 5-minute operator run per week",
+      "rationale": "Budget one manual operator run per week, with one extra minute reserved for source ancestry validation",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -6981,7 +6981,7 @@
     "gcp_scheduler_reconcile.yml": {
       "name": "Reconcile Cloud Scheduler",
       "owner": "CI maintainers",
-      "rationale": "Optional exact job selection enables planned-job deployment; blank selection retains full-manifest reconciliation",
+      "rationale": "Production reconcile requires a full source SHA and one named job; pinned checks use the same job scope",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -6995,13 +6995,13 @@
               "type": "choice"
             },
             "jobs": {
-              "description": "Optional space-separated declared job names; required to select planned jobs",
+              "description": "Declared job names, space-separated. A pinned run requires exactly one.",
               "required": "false",
               "type": "string"
             },
             "operation": {
               "default": "check",
-              "description": "Prod is read-only; development can be reconciled",
+              "description": "Check or reconcile the selected environment",
               "options": [
                 "check",
                 "reconcile"
@@ -7011,6 +7011,11 @@
             },
             "production_confirmation": {
               "description": "For an approved production reconcile, type APPLY_PROD_SCHEDULER",
+              "required": "false",
+              "type": "string"
+            },
+            "source_sha": {
+              "description": "Full commit SHA on main. Required for production reconcile.",
               "required": "false",
               "type": "string"
             }
