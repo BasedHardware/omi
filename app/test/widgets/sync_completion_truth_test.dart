@@ -274,6 +274,40 @@ void main() {
               : '005-mobile-ios-sync-ready-with-stalled-upload.png');
     });
 
+    testWidgets('an upload the server keeps reporting as processing cannot hide ready Sync action (legacy=$legacy)',
+        (tester) async {
+      // #27618: one job answered "processing, 1/1 segments" for over a day. Each answer renews its
+      // pending span, so the card stayed on Transcribing with no way to upload the hours behind it.
+      final nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final stuck = Wal(
+          timerStart: nowSeconds - 2 * 86400,
+          codec: BleAudioCodec.opus,
+          seconds: 18,
+          status: WalStatus.uploaded,
+          storage: WalStorage.disk)
+        ..jobId = 'bp_synthetic'
+        ..uploadedAt = nowSeconds - 2 * 86400
+        ..jobPendingConfirmedAt = nowSeconds;
+      final ready = Wal(
+          timerStart: nowSeconds - 3600,
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          status: WalStatus.miss,
+          storage: WalStorage.disk);
+      await _pump(tester, legacy ? const SyncPage() : const AutoSyncPage(), WalStatus.uploaded,
+          recordings: [stuck, ready]);
+      final l = AppLocalizations.of(tester.element(find.byType(legacy ? SyncPage : AutoSyncPage)));
+      expect(find.text('${l.syncDetailsTranscribing} · ${OmiDuration.compact(18, l)}'), findsOneWidget);
+      expect(find.text(l.sync), findsOneWidget);
+      expect(stuck.status, WalStatus.uploaded);
+      expect(tester.takeException(), isNull);
+      await _capture(
+          tester,
+          legacy
+              ? '012-mobile-ios-legacy-ready-behind-processing-upload.png'
+              : '011-mobile-ios-sync-ready-behind-processing-upload.png');
+    });
+
     testWidgets('expired uploads wait on the server calmly, without a processing spinner (legacy=$legacy)',
         (tester) async {
       final wal = Wal(

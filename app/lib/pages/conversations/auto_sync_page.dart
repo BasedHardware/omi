@@ -214,7 +214,12 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       subtitle = l.syncProcessingBackgroundHint;
       barStep = SyncStep.transcribe;
       barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
-      if (isActive) action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
+      if (isActive) {
+        action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
+      } else if (readyWals.isNotEmpty || unlistedRingSeconds > 0) {
+        // A server job that never finishes must not hide the audio still waiting on the phone (#27618).
+        action = statusActionPill(l.sync, OmiColors.accent, startSync);
+      }
     } else if (attentionWals.isNotEmpty) {
       title = l.syncCardNeedsAttention(groupRecordingBlocks(attentionWals).length);
       // A deliberate retry re-arms spent budgets and retained request refusals.
