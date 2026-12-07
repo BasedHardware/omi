@@ -190,12 +190,14 @@ void main() {
     owner.savedReconnect.stop();
   });
 
-  test('user-initiated reconnect still connects when saved-pendant-reconnect kill switch is active', () {
+  test('user-initiated reconnect clears manual block and connects when kill switch is active', () {
     fakeAsync((async) {
       SharedPreferencesUtil().btDeviceSet(pendant(a));
+      SharedPreferencesUtil().saveStringList('manualBleDisconnects', [a]);
       final owner = service(kill: true);
       owner.reconnectSavedDevice('phone_mic_sheet', userInitiated: true);
       async.flushMicrotasks();
+      expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), isEmpty);
       expect(owner.connectionFor(a)?.status, DeviceConnectionState.connected);
       expect(calls, isNot(contains('config:$a:true')));
       owner.savedReconnect.stop();

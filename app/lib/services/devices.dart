@@ -103,16 +103,25 @@ class DeviceService {
   void _setManualDisconnect(String id, bool disconnected) {
     if (savedReconnect.killed) return;
     final ids = SharedPreferencesUtil().getStringList('manualBleDisconnects').toSet();
-    final changed = disconnected ? ids.add(id) : ids.remove(id);
-    if (!changed) return;
+    disconnected ? ids.add(id) : ids.remove(id);
     SharedPreferencesUtil().saveStringList('manualBleDisconnects', ids.toList());
+  }
+
+  /// Clears a persisted manual-disconnect suppression even while the kill switch
+  /// is active so a user-initiated reconnect during a kill window does not leave
+  /// the device suppressed once the flag turns off.
+  void _clearManualDisconnect(String id) {
+    final ids = SharedPreferencesUtil().getStringList('manualBleDisconnects').toSet();
+    if (ids.remove(id)) {
+      SharedPreferencesUtil().saveStringList('manualBleDisconnects', ids.toList());
+    }
   }
 
   Future<void> reconnectSavedDevice(String trigger, {bool userInitiated = false}) async {
     if (userInitiated) {
       final id = savedReconnect.target();
       if (id != null && !_staleBondRecoveryRequired && !reconnectPaused) {
-        _setManualDisconnect(id, false);
+        _clearManualDisconnect(id);
       }
     }
     savedReconnect.start();
