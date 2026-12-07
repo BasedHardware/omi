@@ -7,6 +7,7 @@ from google.cloud.firestore_v1.types import (
     CommitResponse,
     Document,
     DocumentMask,
+    DocumentTransform,
     Precondition,
     Value,
     Write,
@@ -65,6 +66,20 @@ def test_only_complete_same_owner_transaction_certifies_each_write():
     assert fence.account_write_observations(
         CommitRequest(writes=[source(), patch(OWNER, 'generation', Value(integer_value=3))], transaction=b'tx')
     ) == [('users', 'cloud_sync', False)]
+
+
+@pytest.mark.parametrize(
+    'index, field, certified', [(1, 'go_revision', True), (1, 'account_epoch', False), (2, 'go_revision', False)]
+)
+def test_only_the_owner_stamp_accepts_the_go_revision_transform(index, field, certified):
+    writes = mutation()
+    writes[index].update_transforms.append(
+        DocumentTransform.FieldTransform(
+            field_path=field, set_to_server_value=DocumentTransform.FieldTransform.ServerValue.REQUEST_TIME
+        )
+    )
+    request = CommitRequest(writes=writes, transaction=b'tx')
+    assert fence.account_write_observations(request) == [('users', 'cloud_sync', certified)]
 
 
 def test_existing_metadata_and_speaker_changes_do_not_change_batch_account_facts():

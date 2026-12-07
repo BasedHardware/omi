@@ -1,5 +1,6 @@
 """C8 provider-STT stage on the real admission, intent and merge transactions (synthetic only)."""
 
+from utils.batch_pipeline import intake_support
 from utils.batch_pipeline import provider_stt_admission
 
 import json
@@ -1053,7 +1054,7 @@ def dark_intake(world, monkeypatch):
     monkeypatch.setattr(
         intake, 'provider_config', lambda: SimpleNamespace(pool_kind='dedicated_batch', max_unit_seconds=600)
     )
-    monkeypatch.setattr(intake, 'decode_units', lambda paths, max_seconds: (u for u in [unit]))
+    monkeypatch.setattr(intake_support, 'decode_units', lambda paths, max_seconds: (u for u in [unit]))
     contexts = []
     monkeypatch.setattr(intake, 'with_context', lambda wav, context: contexts.append(context) or wav)
     monkeypatch.setattr(

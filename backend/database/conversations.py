@@ -3959,8 +3959,10 @@ def delete_conversation(uid, conversation_id):
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
     for sub in conversation_ref.collections():
         delete_collection_recursive(sub, client=db)
+    from database.go_conversation_purge import delete_document
+
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE):
-        conversation_ref.delete()
+        delete_document(db, conversation_ref, uid, conversation_id)
     stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=db)
     from config.stt_cap_dispatch import any_execution_admission_enabled
 
