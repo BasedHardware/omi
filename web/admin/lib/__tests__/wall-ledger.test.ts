@@ -228,14 +228,17 @@ describe("ledger → TV groups", () => {
     expect(g("stt_deepgram", "variable")).toBe("stt");
     expect(g("pinecone", "variable")).toBe("feesPinecone");
     expect(g("infra_non_gcp", "fixed")).toBe("saasInfra");
+    // Basis 2026-11-28.1 (the serving writer) flags these fixed and in_all_in:
+    // they are SaaS & infra and count in the totals, as the writer sums them.
     for (const saas of [
       "saas_product_runtime",
       "saas_engineering_tooling",
       "saas_unknown",
       "saas_posthog",
-      "saas_new_class",
     ])
-      expect(g(saas, "fixed")).toBe("otherFixed");
+      expect(g(saas, "fixed")).toBe("saasInfra");
+    // An unclassified SaaS class and a retired line still fall back by flags.
+    expect(g("saas_new_class", "fixed")).toBe("otherFixed");
     expect(g("saas_company_overhead", "memo")).toBeNull();
     expect(g("saas_one_time", "memo")).toBeNull();
     // A removed line is unknown now: its flags place it.
@@ -277,8 +280,8 @@ describe("ledger → TV groups", () => {
       feesPinecone: 35,
       otherVariable: 7,
       gcpFixed: 120,
-      saasInfra: 30,
-      otherFixed: 50,
+      saasInfra: 80,
+      otherFixed: 0,
       variableTotal: 307,
       allInTotal: 507,
       total: 507,

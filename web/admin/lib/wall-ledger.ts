@@ -73,6 +73,14 @@ const LINE_GROUP: Record<string, LedgerGroup> = {
   stripe_fees_subscription: "feesPinecone",
   pinecone: "feesPinecone",
   infra_non_gcp: "saasInfra",
+  // Basis 2026-11-28.1 (the serving writer) flags these four SaaS lines fixed
+  // and in_all_in. They stack in SaaS & infra and count in the totals, exactly
+  // as the writer sums them; a basis that makes them memo (Option A writer)
+  // returns them through lineClass = memo and never reaches this table.
+  saas_product_runtime: "saasInfra",
+  saas_engineering_tooling: "saasInfra",
+  saas_unknown: "saasInfra",
+  saas_posthog: "saasInfra",
 };
 
 /** Per-vendor tooltip fields (never stacked). Memo lines are in no total. */
@@ -117,9 +125,9 @@ export function ledgerGroup(
   if (cls === "memo" || cls === "crosscheck") return null;
   if (l.line.startsWith("gcp:"))
     return cls === "variable" ? "gcpUsage" : "gcpFixed";
-  // Under Option A, saasInfra carries only non-GCP infra (infra_non_gcp);
-  // any fixed saas_* line on an unbackfilled day falls back to otherFixed so
-  // the Non-GCP infra stack never silently absorbs SaaS spend.
+  // The serving basis flags four saas_* lines fixed and in_all_in: they are
+  // SaaS & infra and count in the totals, matching the writer. A basis that
+  // makes all SaaS memo returns them from lineClass as memo before this point.
   const known = LINE_GROUP[l.line];
   if (known && VARIABLE.has(known) === (cls === "variable")) return known;
   return cls === "variable" ? "otherVariable" : "otherFixed";
