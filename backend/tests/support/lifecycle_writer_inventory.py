@@ -3995,12 +3995,14 @@ FIELD_SITES = {
         ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
         ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
     ],
+    # Read-only recap date coverage response. These are display statuses.
     'utils/mcp_server/handlers/other.py': [
         (
             'get_daily_summaries',
             'status',
-            "status; literal aliases=[('status', ('no_recordings', 'not_generated', " "'pending'))]",
-            ('date', 'generated_at', 'status', 'timezone'),
+            "status; literal aliases=[('status', ('covered_by_later_recap', "
+            "'no_recordings', 'not_generated', 'pending', 'pending_next_recap'))]",
+            ('status',),
         )
     ],
     # Read-only MCP card projection: reports the stored status; never written back.
@@ -4034,6 +4036,7 @@ FIELD_SITES = {
             (
                 'calendar_event_id',
                 'call_platform',
+                'clock',
                 'discarded',
                 'duration_seconds',
                 'is_call',

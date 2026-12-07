@@ -149,7 +149,7 @@ admitted, so a page that stops early does not read the whole card page.
 For hosted MCP clients syncing newly ingested cards, call
 `get_conversations(ingested_since=...)` with an ISO 8601 timestamp and offset.
 Keep that timestamp on every continuation using `next_cursor`. Only the
-last page returns `next_ingested_since`; persist it for the next poll and
+last page returns `next_ingested_since`. Persist it for the next poll and
 deduplicate overlapping results by `id`. The feed covers new cards, while
 deletions use the deletion feed and edits require re-reading held IDs.
 Reconcile against a date-window list for cards that take over 24 hours to
@@ -172,6 +172,13 @@ summary routes accept optional `timezone`: an IANA name (for example
 **Omitting it preserves UTC** for released clients that construct UTC day windows;
 this is the existing documented sync contract and is pinned by
 `test_mcp_search_date_utc.py`. New local-day callers should pass `profile`.
+Hosted conversation lookup by ID or IDs, action-item list/search, memory
+list/search, and X-post search also accept `timezone` to format returned
+timestamps. It changes display only, so an existing cursor can be resumed
+with a different display zone. The ingest watermark and date-only labels
+stay in their original form. For action items, `due_at` uses the requested
+zone while `due.instant` keeps its stored wire form.
+
 Date-only bounds include the entire selected local end day, including DST
 transitions. Aware REST datetime bounds remain exact instants; explicit timezone
 interprets naive bounds locally. Returned timestamp fields use ISO 8601 offsets,

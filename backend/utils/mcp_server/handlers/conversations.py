@@ -27,7 +27,7 @@ from utils.conversations.render import redact_conversation_for_list
 from utils.conversations import transcribing_hold
 from utils.external_read_contract import utc_window
 from utils.memory.product_authorization import ProductAuthorizationContext
-from utils.mcp_dates import local_date_window, localize_timestamps
+from utils.mcp_dates import local_date_window, localize_timestamps, resolve_timezone
 from utils.mcp_memories import parse_mcp_int, parse_mcp_bool
 from utils.mcp_server.constants import (
     MCP_CONVERSATION_BATCH_MAX_IDS,
@@ -578,6 +578,8 @@ def get_conversation_by_id(
     if not is_safe_conversation_id(conversation_id):
         raise ToolExecutionError("conversation_id is not a valid document id", code=-32602)
 
+    timezone_name = arguments.get("timezone")
+    zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
     max_segments, max_chars = _conversation_fetch_bounds(arguments)
     filters = _detail_filters(arguments, conversation_id, max_segments, max_chars)
     view = detail_views.parse_choice(arguments, 'view', detail_views.VIEWS)
@@ -629,6 +631,8 @@ def get_conversation_by_id(
             'truncated': False,
             'next_cursor': None,
         }
+        if zone is not None:
+            result = localize_timestamps(result, zone)
         if tool_response_serialized_chars(result) > MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS:
             raise ToolExecutionError(
                 'Outline exceeds the 120000-character serialized response budget. '
@@ -643,11 +647,16 @@ def get_conversation_by_id(
         )
 
     conversation = detail_views.rendered_segments(conversation, fmt)
+
+    def build_page(segments: int, chars: int) -> Dict[str, Any]:
+        page = _conversation_detail_page(
+            uid, conversation, filters, position=position, page_segments=segments, page_chars=chars, card=card
+        )
+        return localize_timestamps(page, zone) if zone is not None else page
+
     result = _fit_detail_page(
         filters,
-        lambda segments, chars: _conversation_detail_page(
-            uid, conversation, filters, position=position, page_segments=segments, page_chars=chars, card=card
-        ),
+        build_page,
         lambda candidate: tool_response_serialized_chars(candidate) <= MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
     )
     if result is None:
@@ -815,6 +824,8 @@ def get_conversations_by_ids(
             seen.add(raw_id)
             conversation_ids.append(raw_id)
 
+    timezone_name = arguments.get("timezone")
+    zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
     max_segments, max_chars = _conversation_fetch_bounds(arguments)
 
     # Exactly one batch document read for the whole id list.
@@ -854,7 +865,7 @@ def get_conversations_by_ids(
                     'message': 'A paid plan is required to access this conversation.',
                 },
             }
-        return {
+        item = {
             'id': cid,
             **_conversation_detail_page(
                 uid,
@@ -865,6 +876,7 @@ def get_conversations_by_ids(
             ),
             'truncated_fields': [],
         }
+        return localize_timestamps(item, zone) if zone is not None else item
 
     def envelope(items: List[Dict[str, Any]]) -> Dict[str, Any]:
         remaining = found_positions[len(items) :]

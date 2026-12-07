@@ -311,6 +311,8 @@ def test_default_env_is_owned_in_registry_and_budget(registry_and_budget):
 
 @pytest.mark.parametrize('path', ['/v1/mcp', '/v1/mcp/sse'])
 def test_http_pages_and_bad_cursor_tool_error(stored, monkeypatch, path):
+    stored[0]['transcript_segments'] = stored[0]['transcript_segments'][:3]
+
     async def inline(_executor, fn, *args, **kwargs):
         return fn(*args, **kwargs)
 
@@ -338,7 +340,7 @@ def test_http_pages_and_bad_cursor_tool_error(stored, monkeypatch, path):
         'jsonrpc': '2.0',
         'id': 1,
         'method': 'tools/call',
-        'params': {'name': 'get_conversation_by_id', 'arguments': {'conversation_id': CID}},
+        'params': {'name': 'get_conversation_by_id', 'arguments': {'conversation_id': CID, 'max_segments': 1}},
     }
     with TestClient(app) as client:
         first = client.post(path, json=body)
@@ -363,7 +365,10 @@ def test_http_pages_and_bad_cursor_tool_error(stored, monkeypatch, path):
         stored[1].assert_not_called()
 
         stored[0]['structured']['overview'] = 'x' * 120_000
-        body['params'] = {'name': 'get_conversations_by_ids', 'arguments': {'conversation_ids': [CID]}}
+        body['params'] = {
+            'name': 'get_conversations_by_ids',
+            'arguments': {'conversation_ids': [CID], 'summary_only': True},
+        }
         oversize = client.post(path, json=body).json()['result']
         assert oversize['isError'] is True
         assert '120000-character' in oversize['structuredContent']['error']['message']
@@ -393,7 +398,8 @@ def test_card_arrival_clock_and_revision_agree_between_list_and_detail(stored, m
     detail = read(summary_only=True)['conversation']
     for field in ('arrival_at', 'clock', 'updated_at', 'started_at'):
         expected = row[field].isoformat() if field != 'clock' else row[field]
-        assert listed[field] == detail[field] == expected
+        assert listed[field] == expected
+        assert detail[field] == row[field]
     assert detail['clock'] == 'estimated_device'
 
 
@@ -424,3 +430,34 @@ def test_hydrated_legacy_arrival_is_not_exposed(stored):
     result = conversations.conversation_card(hydrated)
     assert result['arrival_at'] is None
     assert 'clock' not in result
+
+
+def test_detail_localization_matches_list_and_can_resume_a_utc_cursor(stored, monkeypatch):
+    row, _ = stored
+    stamp = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
+    row.update(created_at=stamp, started_at=stamp, arrival_at=stamp, updated_at=stamp, clock='frame')
+    monkeypatch.setattr(
+        conversations.mcp_conversation_pages, 'get_mcp_conversation_cards_page', lambda *a, **k: ([row], None)
+    )
+    zone = 'America/New_York'
+    original = read(max_segments=1)
+    assert original['conversation']['arrival_at'] == stamp
+    resumed = read(max_segments=1, cursor=original['next_cursor'], timezone=zone)
+    listed = conversations.get_conversations(OWNER, {'timezone': zone})['conversations'][0]
+    assert resumed['conversation']['transcript_segments'][0]['id'] == 's1'
+    for name in ('started_at', 'arrival_at', 'updated_at'):
+        assert resumed['conversation'][name] == listed[name] == '2026-12-04T07:00:00-05:00'
+
+
+def test_batch_timezone_preserves_detail_wire_budget_and_cursor(stored):
+    row, _ = stored
+    row['started_at'] = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
+    batch = mcp_sse.execute_tool(
+        OWNER,
+        'get_conversations_by_ids',
+        {'conversation_ids': [CID], 'max_segments': 1, 'timezone': 'America/New_York'},
+    )
+    item = batch['conversations'][0]
+    assert item['conversation']['started_at'] == '2026-12-04T07:00:00-05:00'
+    detail = read(max_segments=1, cursor=item['next_cursor'])
+    assert detail['conversation']['transcript_segments'][0]['id'] == 's1'

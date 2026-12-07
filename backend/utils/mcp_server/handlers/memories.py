@@ -18,6 +18,7 @@ from utils.memory.product_authorization import (
     authorize_memory_external_default_memory_read,
     authorize_memory_external_default_memory_write,
 )
+from utils.mcp_dates import localize_timestamps, resolve_timezone
 from utils.mcp_memories import (
     filter_and_sort_memories,
     parse_mcp_bool,
@@ -257,7 +258,9 @@ def get_memories(
             "memories.read permission, or reconnect the account."
         )
 
-    return memories_page_core(
+    timezone_name = arguments.get("timezone")
+    zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
+    result = memories_page_core(
         uid,
         limit=limit,
         offset=offset,
@@ -272,6 +275,7 @@ def get_memories(
         cursor_kind="get_memories",
         budget=ListReadBudget(deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS),
     )
+    return localize_timestamps(result, zone) if zone is not None else result
 
 
 def read_filtered_mcp_memories(
@@ -766,7 +770,10 @@ def search_memories(
             "memories.read permission, or reconnect the account."
         )
 
-    return search_memories_core(uid, query, limit=limit)
+    timezone_name = arguments.get("timezone")
+    zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
+    result = search_memories_core(uid, query, limit=limit)
+    return localize_timestamps(result, zone) if zone is not None else result
 
 
 def search_memories_core(uid: str, query: str, *, limit: int) -> Dict[str, Any]:

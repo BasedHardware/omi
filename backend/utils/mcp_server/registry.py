@@ -343,6 +343,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         input_schema={
             "type": "object",
             "properties": {
+                "timezone": _TIMEZONE_INPUT,
                 "categories": {
                     "type": "array",
                     "items": {"type": "string", "enum": _MEMORY_CATEGORY_ENUM},
@@ -681,6 +682,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         input_schema={
             "type": "object",
             "properties": {
+                "timezone": _TIMEZONE_INPUT,
                 "include_participants": {
                     "type": "boolean",
                     "default": True,
@@ -739,6 +741,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         input_schema={
             "type": "object",
             "properties": {
+                "timezone": _TIMEZONE_INPUT,
                 "include_participants": {
                     "type": "boolean",
                     "default": True,
@@ -809,6 +812,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         input_schema={
             "type": "object",
             "properties": {
+                "timezone": _TIMEZONE_INPUT,
                 "query": {"type": "string", "description": "Natural language search query"},
                 "limit": {
                     "type": "integer",
@@ -947,6 +951,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         input_schema={
             "type": "object",
             "properties": {
+                "timezone": _TIMEZONE_INPUT,
                 "query": {"type": "string", "description": "Natural language search query"},
                 "limit": {
                     "type": "integer",
@@ -1003,12 +1008,13 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         description=(
             "Retrieve the user's action items (tasks/to-dos extracted from conversations), newest due first. "
             "Each item has a description, completion status, and optional due date. Use this to know what the "
-            "user needs to do or has committed to."
+            "user needs to do or has committed to. timezone formats due_at. due.instant keeps its stored wire form."
         ),
         annotations=_read_annotations("Get action items"),
         input_schema={
             "type": "object",
             "properties": {
+                "timezone": _TIMEZONE_INPUT,
                 "completed": {"type": "boolean", "description": "Filter by completion status (omit for all)"},
                 "due_start_date": {"type": "string", "description": "Only items due on/after this date (yyyy-mm-dd)"},
                 "due_end_date": {"type": "string", "description": "Only items due on/before this date (yyyy-mm-dd)"},
@@ -1055,12 +1061,14 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         title="Search action items",
         description=(
             "Semantic search across the user's action items (tasks/to-dos). Returns tasks ranked by relevance to "
-            "the query — use this to find a specific task by what it is about before completing or updating it."
+            "the query — use this to find a specific task by what it is about before completing or updating it. "
+            "timezone formats due_at. due.instant keeps its stored wire form."
         ),
         annotations=_read_annotations("Search action items"),
         input_schema={
             "type": "object",
             "properties": {
+                "timezone": _TIMEZONE_INPUT,
                 "query": {"type": "string", "description": "What to search the user's tasks for"},
                 "limit": {
                     "type": "integer",
@@ -1421,7 +1429,9 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         title="Get daily summaries",
         description=(
             "Retrieve Omi's per-day summaries of the user's life, newest first. A concise digest of what happened "
-            "each day. Use for temporal context — 'what has the user been up to lately'."
+            "each day. A recap can cover several days: compare stats.total_conversations for its window "
+            "with stats.conversations_started_in_local_day for its date. A date without a recap may be "
+            "covered_by_later_recap (see covered_by_date), pending_next_recap, or not_generated."
         ),
         annotations=_read_annotations("Get daily summaries"),
         input_schema={
