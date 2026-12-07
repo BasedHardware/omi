@@ -25,8 +25,8 @@ NEW = {
     ),
     RETRY_CAP: (
         'gmp-cloud-run',
-        'sum(increase(omi_capture_retry_cap_total{project_id="based-hardware",cluster="__run__",'
-        'job="omi-cloud-run-application-metrics",outcome="would_quarantine"}[7d]))',
+        'sum(increase(omi_capture_retry_cap_total{project_id="based-hardware",cluster=~"prod-omi-gke|__run__",'
+        'job=~"prod-omi-batch-pipeline-worker(-.*)?|omi-cloud-run-application-metrics",outcome="would_quarantine"}[7d]))',
         '$A > 0',
         '1h',
     ),
