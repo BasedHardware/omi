@@ -178,7 +178,13 @@ def test_existing_emulator_ci_selects_and_runs_replay():
     root = Path(__file__).resolve().parents[3]
     workflow = yaml.load((root / '.github/workflows/backend-emulator-proofs.yml').read_text(), Loader=yaml.BaseLoader)
     assert 'push' not in workflow['on']
-    paths = workflow['on']['pull_request']['paths']
+    assert 'paths' not in workflow['on']['pull_request']  # the scope job decides; a filter would drop the check
+    scope_paths = Path('.github/actions/ci-tier/backend_emulator_proof_paths.txt')
+    paths = [
+        line.strip()
+        for line in (root / scope_paths).read_text().splitlines()
+        if line.strip() and not line.strip().startswith('#')
+    ]
     assert 'backend/testing/replay_harness/**' in paths
     assert 'backend/tests/integration/test_replay_harness_firestore.py' in paths
     assert 'backend/utils/batch_pipeline/**' in paths

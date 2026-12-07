@@ -18,6 +18,7 @@ scope = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(scope)
 TEXT = WORKFLOW.read_text(encoding="utf-8")
 EMULATOR = WORKFLOW.with_name("backend-emulator-proofs.yml").read_text(encoding="utf-8")
+EMULATOR_PATHS = scope.paths_file(str(HERE / "backend_emulator_proof_paths.txt"))
 
 
 def gh(files, code=0):
@@ -72,6 +73,9 @@ class Scope(unittest.TestCase):
         self.assertFalse(self.decide([], event="merge_group", group_files=["README.md"] * scope.FILE_LIMIT)[0])
 
     def test_emulator_group_uses_existing_paths(self):
+        self.assertIsNotNone(EMULATOR_PATHS)
+        self.assertIn("backend/testing/replay_harness/**", EMULATOR_PATHS)
+        self.assertIn(".github/actions/ci-tier/backend_emulator_proof_paths.txt", EMULATOR_PATHS)
         for paths, expected in (
             (["firebase.json"], True),
             (["backend/database/users.py", "archive/users.py"], True),
@@ -82,8 +86,29 @@ class Scope(unittest.TestCase):
         ):
             with self.subTest(paths=paths):
                 applies, _ = scope.decide("merge_group", EMULATOR, "", "", merge_group_files=paths,
-                                          merge_group_filter="pull_request")
+                                          merge_group_filter="pull_request", path_patterns=EMULATOR_PATHS)
                 self.assertEqual(applies, expected)
+
+    def test_emulator_pull_request_scope_publishes_the_check_decision(self):
+        # The proof workflow has no `paths` trigger, so the pull request scope is
+        # decided from the same list the merge group reads.
+        self.assertNotIn("paths:", EMULATOR[EMULATOR.index("\n  pull_request:"):EMULATOR.index("\n  merge_group:")])
+        for paths, expected in (
+            (["backend/database/users.py"], True),
+            (["app/lib/pages/home/page.dart", "README.md"], False),
+            (["backend/utils/workers/a.py"], True),
+        ):
+            with self.subTest(paths=paths):
+                applies, _ = scope.decide("pull_request", EMULATOR, "BasedHardware/omi", "7",
+                                          path_patterns=EMULATOR_PATHS, pull_request_files=paths)
+                self.assertEqual(applies, expected)
+
+    def test_an_unreadable_paths_file_fails_closed(self):
+        self.assertIsNone(scope.paths_file("/nonexistent/paths.txt"))
+        applies, _ = scope.decide("pull_request", EMULATOR, "BasedHardware/omi", "7",
+                                  path_patterns=scope.paths_file("/nonexistent/paths.txt"),
+                                  pull_request_files=["README.md"])
+        self.assertTrue(applies)
 
     def test_merge_group_file_reader_preserves_unicode_and_newline_paths(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -210,3 +235,22 @@ class Workflow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmulatorWorkflow(unittest.TestCase):
+    """The proof check reports on every pull request instead of going absent."""
+
+    def test_the_scope_step_gates_the_proofs_and_keeps_the_check_reporting(self):
+        self.assertIn("\n      - id: scope\n", EMULATOR)
+        self.assertIn("if: steps.scope.outputs.applies != 'false'", EMULATOR)
+        self.assertIn("steps.pr-diff.outputs.changed_files_file", EMULATOR)
+        self.assertIn("--paths-file .github/actions/ci-tier/backend_emulator_proof_paths.txt", EMULATOR)
+        self.assertNotIn("steps.merge-group-scope", EMULATOR)      # one decision for both events
+
+    def test_token_permissions_stay_read_only(self):
+        permissions = EMULATOR[EMULATOR.index("\npermissions:"):EMULATOR.index("\nenv:")]
+        self.assertEqual(permissions.strip(), "permissions:\n  contents: read")
+
+    def test_no_pull_request_target_and_no_manual_dispatch(self):
+        self.assertNotIn("pull_request_target", EMULATOR)
+        self.assertNotIn("workflow_dispatch", EMULATOR[EMULATOR.index("\non:"):EMULATOR.index("\nconcurrency:")])

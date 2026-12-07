@@ -17,16 +17,23 @@ def test_transaction_and_lifecycle_proofs_are_in_the_emulator_ci_lane():
         'backend/tests/integration/test_record_custody_append_emulator.py',
         'backend/tests/unit/test_record_seal_nojob_emulator.py',
     ]
+    scope_paths = ROOT / '.github/actions/ci-tier/backend_emulator_proof_paths.txt'
+    paths = [
+        line.strip()
+        for line in scope_paths.read_text().splitlines()
+        if line.strip() and not line.strip().startswith('#')
+    ]
+    assert 'paths' not in events['pull_request']  # the scope job decides; a filter would drop the required check
     for path in files:
         assert path.removeprefix('backend/') in runner
-        assert path in events['pull_request']['paths']
+        assert path in paths
     assert 'push' not in events
     assert '"$PYTHON" -m testing.lifecycle_sim.run' in runner
     assert '--extra-test-module testing/lifecycle_properties/test_properties.py' in runner
     # These proofs must execute before the long legacy corpus consumes the
     # existing advisory job's deadline; keep its runner and timeout unchanged.
     assert runner.index('"$PYTHON" -m testing.lifecycle_sim.run') < runner.index('run_proof "sync/live overlap')
-    assert 'backend/testing/lifecycle_properties/**' in events['pull_request']['paths']
+    assert 'backend/testing/lifecycle_properties/**' in paths
     steps = workflow['jobs']['emulator-proofs']['steps']
     assert any('redis-server' in step.get('run', '') and 'ffmpeg' in step.get('run', '') for step in steps)
     assert any('run-emulator-proofs.sh' in step.get('run', '') for step in steps)
