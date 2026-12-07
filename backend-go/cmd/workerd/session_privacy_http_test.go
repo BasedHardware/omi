@@ -170,13 +170,24 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 		stage(admitPrivacyTestChunk(t, s, a, 100, session.GPU))
 		stage(admitPrivacyTestChunk(t, s, a, 101, session.GPU))
 		stage(admitPrivacyTestChunk(t, s, a, 102, session.Modulate))
-		leases, err := s.Claim(ctx, session.GPU, 2, 10, time.Minute)
-		if err != nil || len(leases) != 2 {
+		stage(admitPrivacyTestChunk(t, s, a, 104, session.GPU))
+		leases, err := s.Claim(ctx, session.GPU, 3, 10, time.Minute)
+		if err != nil || len(leases) != 3 {
 			t.Fatalf("initial leases = %+v, %v", leases, err)
 		}
-		paid, unpaid := leases[0], leases[1]
+		paid, unpaid, expired := leases[0], leases[1], leases[2]
 		if granted, err := s.Authorize(ctx, a, paid.Chunk.Key, paid.Reservation()); err != nil || !granted {
 			t.Fatalf("initial grant = %t, %v", granted, err)
+		}
+		if granted, err := s.Authorize(ctx, a, expired.Chunk.Key, expired.Reservation()); err != nil || !granted {
+			t.Fatalf("grant for abandoned worker = %t, %v", granted, err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE session_chunks SET lease_until=statement_timestamp()
+			WHERE uid=$1 AND chunk_key=$2`, a.Tenant(), expired.Chunk.Key); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ExpireAuthorized(ctx); err != nil {
+			t.Fatal(err)
 		}
 		notice(a.Tenant(), refused, "refused", false)
 		notice(a.Tenant(), refused, "refused", true)
@@ -296,7 +307,7 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 	var receipts, paidCalls int
 	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM session_chunks WHERE state='failed'
 		AND object_uri IS NULL AND staging_purge_at IS NULL), (SELECT sum(paid_calls) FROM owner_usage)`).Scan(&receipts, &paidCalls); err != nil ||
-		receipts != len(prefixes) || paidCalls != 1 {
+		receipts != len(prefixes) || paidCalls != 2 {
 		t.Fatalf("terminal receipts=%d paid calls=%d, %v", receipts, paidCalls, err)
 	}
 	checkDispatch()

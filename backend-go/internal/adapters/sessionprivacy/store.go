@@ -141,9 +141,12 @@ func fenceChunks(ctx context.Context, tx pgx.Tx, uid string, purgeStaging bool) 
 	INSERT INTO owner_usage(uid,paid_calls) SELECT uid,count(*) FROM fenced WHERE paid GROUP BY uid
 	ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls`, uid, purgeStaging)
 	if err == nil && purgeStaging {
+		// An expired reservation may already be failed and accounted for.
+		// Schedule its cleanup without touching usage or an existing purge due time.
 		_, err = tx.Exec(ctx, `UPDATE session_chunks
-			SET staging_purge_at=staging_purge_if_refused_at,staging_purge_if_refused_at=NULL
-			WHERE uid=$1 AND staging_purge_if_refused_at IS NOT NULL`, uid)
+			SET staging_purge_at=COALESCE(staging_purge_if_refused_at,statement_timestamp()),
+				staging_purge_if_refused_at=NULL
+			WHERE uid=$1 AND state='failed' AND object_uri IS NOT NULL AND staging_purge_at IS NULL`, uid)
 	}
 	return err
 }
