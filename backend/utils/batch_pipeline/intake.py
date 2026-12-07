@@ -830,8 +830,9 @@ async def accept_upload(
     started = time.monotonic()
     try:
         # A2 seam: the sync upload admission (intakes, jobs, owners, queues, control) is mirrored in shadow mode.
-        primary = await run_blocking(db_executor, lambda: FirestoreStore(f'batch_pipeline_{current_stage()}'))
-        store = await run_blocking(db_executor, shadow_from_env, primary)
+        store = await run_blocking(
+            db_executor, lambda: shadow_from_env(FirestoreStore(f'batch_pipeline_{current_stage()}'))
+        )
         previous = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
         previous = await _coalescing_previous(store, previous, public_job_id, _coalescing_group)
         if previous.get('engine') == 'go' and previous.get('status') != 'owner_cancelled':
@@ -883,7 +884,7 @@ async def accept_upload(
                 return completed
         pin = routing_pin
         if pin is None:
-            pin = await go_session.admission_pin(uid, primary)
+            pin = await go_session.admission_pin(uid, store)
         if pin.admits_go and (byok_enabled or not session_log_configured()):
             return sync_unavailable_response()
         phase = 'ownership_fence'
