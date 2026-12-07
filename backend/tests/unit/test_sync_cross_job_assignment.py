@@ -774,3 +774,62 @@ def test_more_filler_does_not_invalidate_a_final_model_discard():
     assert expanded['sync_relevance'] == 'review'
     assert expanded['relevance_decision'] == decision
     assert is_relevance_discarded(expanded)
+
+
+def _mark_processed(store, conversation_id):
+    store.rows[('users', 'u', 'conversations', conversation_id)]['summary_completed_at'] = 1.0
+
+
+def test_new_audio_joins_the_processed_row_it_touches_when_an_earlier_one_is_out_of_reach():
+    # One talk delivered out of order, each piece summarised before the next lands.
+    store = StrictFirestore()
+    intake(store, chunk('a', 1000))
+    _mark_processed(store, 'a')
+    intake(store, chunk('c', 1200))
+    _mark_processed(store, 'c')
+    # 'b' touches both processed rows: the earlier one takes it and 'c' keeps its notes.
+    bridged, created, _ = intake(store, chunk('b', 1100))
+    assert bridged['id'] == 'a' and not created
+    # 'd' touches only 'c'. 'a' is reachable through 'c' but is 190 s from 'd'.
+    joined, created, _ = intake(store, chunk('d', 1300))
+    assert joined['id'] == 'c' and not created
+    assert [s['start'] for s in joined['transcript_segments']] == [0, 100]
+    rows = {row['id']: row for row in conversations(store)}
+    assert set(rows) == {'a', 'c'}
+    assert len(rows['a']['transcript_segments']) == 2
+    assert not any(row.get('sync_merged_into') for row in store.rows.values())
+    # A replay of the same input lands on the same row.
+    replayed, created, survivors = intake(store, chunk('d', 1300))
+    assert replayed['id'] == 'c' and not created and not survivors
+    assert {row['id'] for row in conversations(store)} == {'a', 'c'}
+
+
+def test_new_audio_between_two_processed_rows_still_joins_the_earlier_one():
+    store = StrictFirestore()
+    for key, at in (('a', 1000), ('c', 1200)):
+        intake(store, chunk(key, at))
+        _mark_processed(store, key)
+    joined, created, _ = intake(store, chunk('b', 1100))
+    assert joined['id'] == 'a' and not created
+    assert {row['id'] for row in conversations(store)} == {'a', 'c'}
+
+
+def test_new_audio_that_touches_no_processed_row_keeps_the_earliest_parent_choice():
+    store = StrictFirestore()
+    for key, at in (('a', 1000), ('c', 1200), ('u', 1400)):
+        intake(store, chunk(key, at))
+        _mark_processed(store, key)
+    for key, at in (('v', 1300), ('b', 1100)):
+        intake(store, chunk(key, at))
+    # 'u' has no notes yet and sits between the new audio and the processed rows.
+    del store.rows[('users', 'u', 'conversations', 'u')]['summary_completed_at']
+    joined, created, _ = intake(store, chunk('e', 1500))
+    # The earliest processed row stays the parent choice, so 'c' is excluded and keeps 'u' apart.
+    assert joined['id'] == 'u' and not created
+    rows = {row['id']: row for row in conversations(store)}
+    assert [(key, len(row['transcript_segments'])) for key, row in sorted(rows.items())] == [
+        ('a', 2),
+        ('c', 2),
+        ('u', 2),
+    ]
+    assert not any(row.get('sync_merged_into') for row in store.rows.values())
