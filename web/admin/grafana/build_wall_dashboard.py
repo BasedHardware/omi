@@ -332,8 +332,8 @@ UPTIME = ("Uptime: of every settled attempt in a core journey over the last 7 da
           "way it should (attempt-weighted, so busy journeys weigh more). Journeys: live capture (an audio "
           "session not cut by a queue wait or application error), conversation saved (finalization job "
           "success), chat answer (server chat_response) and cloud push-to-talk. Cancelled, degraded and "
-          "unknown outcomes are not settled. Same counters as Omi Core Features, read from in-cluster "
-          "Prometheus by the board's own sidecar. Change below: percentage points vs the prior 7 days. ")
+          "unknown outcomes are not settled. Same counters as Omi Core Features, read from Google Managed Service "
+          "for Prometheus (GMP) by the board's own sidecar. Change below: percentage points vs the prior 7 days. ")
 
 
 def columns():
@@ -447,15 +447,16 @@ def columns():
         health_stat,
         (12, cost_vs_revenue()),
         (10, chart("Uptime by journey",
-                   UPTIME + "One point per UTC day (that day's settled attempts); the white line is all journeys "
-                   "together. A journey with no settled attempts that day draws nothing, not 0%. Attempts and "
+                   UPTIME + "One point per UTC day. The white line weights journeys reporting that day by settled "
+                   "attempts, and live capture and conversation saved begin in mid-November 2026. A journey with no "
+                   "settled attempts that day draws a gap. Attempts and "
                    "failures for the last 7 days are in the Health stat's source frame `journeys`.",
                    [target("uptime", "daily", [UPTIME_DATE, ("all", "All journeys", "number"),
                                                ("capture", "Live capture", "number"),
                                                ("saved", "Conversation saved", "number"),
                                                ("chat", "Chat answer", "number"),
                                                ("ptt", "Push-to-talk", "number")])],
-                   unit="percent", decimals=1, time_from="35d", soft_min=None,
+                   unit="percent", decimals=1, time_from="120d", soft_min=None,
                    overrides=[prop("All journeys", ("displayName", "All journeys"), ("custom.lineWidth", 3)),
                               *[color(n, h) for n, h in JOURNEYS.items()]],
                    extra=disconnect_after(1.5))),
