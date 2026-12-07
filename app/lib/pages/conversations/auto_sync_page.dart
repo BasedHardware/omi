@@ -54,9 +54,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
 
   final SyncRunTracker _runTracker = SyncRunTracker();
 
-  /// Read once per build; the rows and the files sheet label from it.
-  AutoUploadOff? _autoUploadOff;
-
   @override
   void initState() {
     super.initState();
@@ -78,7 +75,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   Widget build(BuildContext context) {
     return Consumer3<SyncProvider, UserProvider, DeviceProvider>(
       builder: (context, syncProvider, userProvider, deviceProvider, _) {
-        _autoUploadOff = autoUploadOff();
         final ringFirmware = WalSyncs.isRingBufferFirmware(deviceProvider.currentFirmwareVersion);
         final syncState = syncProvider.syncState;
         final hasAnyRecording = syncProvider.allWals.isNotEmpty;
@@ -109,7 +105,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                   delegate: SliverChildListDelegate.fixed([
                     const SizedBox(height: 8),
                     _buildOverallStatusCard(syncProvider, syncState, ringFirmware: ringFirmware),
-                    AutoUploadOffLine(wals: syncProvider.derivedWals.pendingWork),
+                    AutoUploadOffLine(
+                        wals: syncProvider.derivedWals.pendingWork,
+                        off: autoUploadOffShown(syncing: syncProvider.isSyncing)),
                     const OnDeviceChargerWaitLine(),
                     if (syncState.hasError) ...[const SizedBox(height: 16), _buildErrorCard(syncState, syncProvider)],
                     if (ringFirmware && deviceProvider.ringStatus != null) ...[
@@ -857,7 +855,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     }
     final state = wal.syncDisplayState;
     var (color, _, label) = _rowVisual(state, rejectionReason: wal.uploadRejectionReason);
-    if (state == WalSyncDisplayState.waiting) label = walWaitingLabel(block ?? [wal], context.l10n, _autoUploadOff);
+    if (state == WalSyncDisplayState.waiting) {
+      final off = autoUploadOffShown(syncing: context.read<SyncProvider>().isSyncing);
+      label = walWaitingLabel(block ?? [wal], context.l10n, off);
+    }
     // On-device WALs surface their transfer state instead of "Waiting to sync".
     final onDevice = wal.storage == WalStorage.sdcard || wal.storage == WalStorage.flashPage;
     if (state == WalSyncDisplayState.waiting && onDevice) {

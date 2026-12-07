@@ -94,7 +94,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         final now = widget.clock?.call() ?? clock.now();
         final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
         final localeName = OmiDateFormat.of(context).localeName;
-        final uploadOff = autoUploadOff();
+        final uploadOff = autoUploadOffShown(syncing: p.isSyncing);
         final work = _PendingWork.collect(p, processing, store.pending, l,
             nowSeconds: nowSeconds,
             uploadOff: uploadOff,
@@ -121,20 +121,20 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
           body = ListView(
             padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.xxl),
             children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxs),
-                child: Text(
-                  pipeline.transferring
-                      ? l.onTheWayMovingFromOmi
-                      // Nothing uploads by itself while automatic upload is off: say that instead.
-                      : uploadOff != null && work.waitsForManualSync
-                          ? autoUploadOffLine(uploadOff, l)
-                          : online
-                              ? l.onTheWayUploadsByItself
-                              : l.onTheWayUploadsWhenOnline,
-                  style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+              // Nothing uploads by itself while automatic upload is off: the page does not claim it,
+              // and the day's status says why. The Sync action lives on Offline Sync, not here.
+              if (pipeline.transferring || uploadOff == null || !work.waitsForManualSync)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxs),
+                  child: Text(
+                    pipeline.transferring
+                        ? l.onTheWayMovingFromOmi
+                        : online
+                            ? l.onTheWayUploadsByItself
+                            : l.onTheWayUploadsWhenOnline,
+                    style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+                  ),
                 ),
-              ),
               if (work.status != null) ...[
                 const SizedBox(height: OmiSpacing.xs),
                 Padding(

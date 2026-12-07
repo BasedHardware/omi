@@ -73,7 +73,7 @@ class WalListItem extends StatelessWidget {
     return null;
   }
 
-  (Color, String) _rowStatus(BuildContext context, bool hasError) {
+  (Color, String) _rowStatus(BuildContext context, bool hasError, AutoUploadOff? uploadOff) {
     final l = context.l10n;
     // Listed as synced, but the server produced no conversation from it.
     if (wal.serverHeld) return (OmiColors.textTertiary, l.transcriptionUnavailable);
@@ -108,7 +108,10 @@ class WalListItem extends StatelessWidget {
       case WalSyncDisplayState.waiting:
         // A backup copy of a saved conversation is kept on the phone; it is not waiting its turn.
         if (walIsConversationCopy(wal)) return (OmiColors.textTertiary, l.storageOnThisPhone);
-        return (OmiColors.textTertiary, walWaitingLabel([wal], l, autoUploadOff()));
+        // Nothing moves audio off the device by itself either: it says where it is, as the
+        // multi-file page does.
+        if (uploadOff != null && walIsOnDevice(wal)) return (OmiColors.textTertiary, l.syncStatusOnDevice);
+        return (OmiColors.textTertiary, walWaitingLabel([wal], l, uploadOff));
       case WalSyncDisplayState.syncing:
         return (OmiColors.textTertiary, l.syncStatusWaiting);
     }
@@ -160,7 +163,8 @@ class WalListItem extends StatelessWidget {
       builder: (context, syncProvider, child) {
         final hasError = syncProvider.failedWal?.id == wal.id;
         final displayState = wal.syncDisplayState;
-        final (statusColor, statusLabel) = _rowStatus(context, hasError);
+        final (statusColor, statusLabel) =
+            _rowStatus(context, hasError, autoUploadOffShown(syncing: syncProvider.isSyncing));
         final start = recordingStart;
         final time = start == null ? null : OmiDateFormat.of(context).time(start);
         final duration = OmiDuration.compact(wal.seconds, context.l10n);
@@ -821,7 +825,9 @@ class _SyncPageState extends State<SyncPage> {
                     children: [
                       const SizedBox(height: 16),
                       _buildProcessCard(syncProvider),
-                      AutoUploadOffLine(wals: syncProvider.derivedWals.pendingWork),
+                      AutoUploadOffLine(
+                          wals: syncProvider.derivedWals.pendingWork,
+                          off: autoUploadOffShown(syncing: syncProvider.isSyncing)),
                       const OnDeviceChargerWaitLine(),
                       const SizedBox(height: 16),
                       _buildConversationsCreatedCard(syncProvider),

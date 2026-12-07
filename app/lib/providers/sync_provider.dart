@@ -1893,6 +1893,7 @@ extension SyncPipelineStatusView on SyncProvider {
       transferActive: transfer,
       uploadsFailing: uploadsFailing,
       online: online,
+      manualSyncOnly: autoUploadOffShown(syncing: isSyncing) != null,
       ringSeconds: transfer ? readyRingSeconds : 0,
       nowSeconds: nowSeconds,
     );

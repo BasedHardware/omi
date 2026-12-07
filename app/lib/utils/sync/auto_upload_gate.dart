@@ -27,6 +27,10 @@ AutoUploadOff? autoUploadOff() {
   return null;
 }
 
+/// [autoUploadOff] as every sync surface words it: null while a Sync runs, because the recordings
+/// behind the current batch are on their way then.
+AutoUploadOff? autoUploadOffShown({required bool syncing}) => syncing ? null : autoUploadOff();
+
 /// A recording on the phone that only a manual Sync moves while automatic upload is off: never
 /// attempted, bound for the cloud, not a backup copy of a saved conversation, not held for the user.
 bool walWaitsForManualSync(Wal wal) =>

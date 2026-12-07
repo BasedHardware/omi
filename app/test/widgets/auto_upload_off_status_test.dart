@@ -33,14 +33,21 @@ const _customLine =
 const _autoSyncLine = 'Automatic upload is off because Auto-Sync is turned off. Sync sends these recordings to Omi.';
 
 class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
-  _Sync(this.wals);
+  _Sync(this.wals, {this.syncing = false});
   final List<Wal> wals;
+  final bool syncing;
   @override
-  SyncState get syncState => const SyncState();
+  SyncState get syncState => syncing ? const SyncState(status: SyncStatus.syncing) : const SyncState();
   @override
   bool get isRateLimited => false;
   @override
-  bool get isSyncing => false;
+  bool get isSyncing => syncing;
+  @override
+  double? get syncSpeedKBps => null;
+  @override
+  double get walsSyncedProgress => 0;
+  @override
+  bool get isSdCardSyncing => false;
   @override
   String? get syncError => null;
   @override
@@ -126,14 +133,15 @@ final _customStt = {
 };
 const _autoSyncOff = {'autoSyncOfflineRecordings': false};
 
-Future<void> _pump(WidgetTester tester, Widget page, Map<String, Object> prefs, {List<Wal>? recordings}) async {
+Future<void> _pump(WidgetTester tester, Widget page, Map<String, Object> prefs,
+    {List<Wal>? recordings, bool syncing = false}) async {
   SharedPreferences.setMockInitialValues(prefs);
   await SharedPreferencesUtil.init();
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final sync = _Sync(recordings ?? [_phone(1800), _phone(3 * 3600)]);
+  final sync = _Sync(recordings ?? [_phone(1800), _phone(3 * 3600)], syncing: syncing);
   final device = _Device(), user = _User();
   addTearDown(sync.dispose);
   addTearDown(device.dispose);
@@ -198,10 +206,31 @@ void main() {
       expect(find.text('Waiting to sync'), findsNothing);
     });
 
-    testWidgets('On the Way does not claim it uploads by itself', (tester) async {
+    testWidgets('audio still on the device says where it is on the single-file page', (tester) async {
+      await _pump(tester, const SyncPage(), _customStt,
+          recordings: [_phone(1800), _phone(5400, storage: WalStorage.sdcard)]);
+      expect(find.text(_status), findsOneWidget);
+      expect(find.text('On your device'), findsOneWidget);
+      expect(find.text('Waiting to sync'), findsNothing);
+    });
+
+    testWidgets('while a Sync runs, the recordings behind it wait to sync and the line is gone', (tester) async {
+      final uploading = _phone(1800)
+        ..isSyncing = true
+        ..syncStartedAt = DateTime.now();
+      for (final page in <Widget>[const AutoSyncPage(), const SyncPage()]) {
+        await _pump(tester, page, _customStt, recordings: [uploading, _phone(3 * 3600)], syncing: true);
+        expect(find.text(_status), findsNothing, reason: '$page');
+        expect(find.textContaining('Automatic upload is off'), findsNothing, reason: '$page');
+        expect(find.text('Waiting to sync'), findsWidgets, reason: '$page');
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('On the Way does not claim it uploads by itself, and names no button it lacks', (tester) async {
       await _pump(tester, await _onTheWay(), _customStt);
       expect(find.textContaining('Uploads by itself'), findsNothing);
-      expect(find.text(_customLine), findsOneWidget);
+      expect(find.textContaining('Sync sends'), findsNothing);
       expect(find.text(_status), findsOneWidget);
       expect(find.text('Next'), findsNothing);
       expect(find.text('Queued'), findsNothing);

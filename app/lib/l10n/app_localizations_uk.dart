@@ -9084,7 +9084,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get autoUploadOffAutoSync =>
-      'Автозавантаження вимкнено, бо «Автоматична синхронізація» вимкнено. Кнопка «Синхронізувати» надсилає ці записи в Omi.';
+      'Автозавантаження вимкнено, бо «Автоматична синхронізація» вимкнена. Кнопка «Синхронізувати» надсилає ці записи в Omi.';
 
   @override
   String get syncStatusRetrying => 'Не вдалося обробити — повтор';

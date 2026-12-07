@@ -64,8 +64,14 @@ A phone recording is not waiting to sync while automatic upload is off.
 upload coordinator and the pages both read: a custom transcription provider
 first, then the Auto-Sync switch. While it names a reason, a phone-held
 recording that was never attempted reads "Automatic upload off" on Offline
-Sync, the single-file page and On the Way, with one line naming the reason and
-the Sync action. Audio still on the device, backup copies, on-device-only and
+Sync, the single-file page, On the Way and the device tile
+(`AudioPipelineState.autoUploadOff`, ahead of "Waiting for internet"). The two
+Offline Sync pages add one line naming the reason and the Sync action; On the
+Way has no Sync action, so it drops its "Uploads by itself" line and shows only
+the status. While a Sync runs (`autoUploadOffShown`), every surface goes back
+to "Waiting to sync" and "Uploading": the recordings behind the current batch
+are on their way. Audio still on the device reads "On your device" on both
+Offline Sync pages while the gate is off; backup copies, on-device-only and
 held recordings keep their own status. The Sync action and its confirmation are
 unchanged. Diagnostics export carries the same answer as `transcription_mode`
 and `automatic_upload`, never the provider name or a key.

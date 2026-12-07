@@ -45,6 +45,15 @@ void main() {
     expect(autoUploadOff(), AutoUploadOff.autoSyncOff);
   });
 
+  test('while a Sync runs no surface says automatic upload is off', () async {
+    await _prefs(_stt('deepgramLive'));
+    expect(autoUploadOffShown(syncing: false), AutoUploadOff.customStt);
+    expect(autoUploadOffShown(syncing: true), isNull);
+    expect(autoUploadOff(), AutoUploadOff.customStt, reason: 'the upload gate itself does not move');
+    await _prefs(const {});
+    expect(autoUploadOffShown(syncing: false), isNull);
+  });
+
   test('only a never-tried recording on the phone, bound for the cloud, waits for a manual Sync', () {
     expect(walWaitsForManualSync(_wal()), isTrue);
     expect(walWaitsForManualSync(_wal(storage: WalStorage.sdcard)), isFalse, reason: 'still on the device');

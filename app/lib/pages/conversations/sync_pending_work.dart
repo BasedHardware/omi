@@ -54,15 +54,17 @@ String autoUploadOffLine(AutoUploadOff off, AppLocalizations l) => switch (off) 
       AutoUploadOff.autoSyncOff => l.autoUploadOffAutoSync,
     };
 
-/// That line under the Offline Sync card, only while a recording on the phone waits for a manual Sync.
+/// That line under the Offline Sync card, only while a recording on the phone waits for a manual
+/// Sync. [off] is `autoUploadOffShown`: the line names the Sync action, so it goes while one runs.
 class AutoUploadOffLine extends StatelessWidget {
-  const AutoUploadOffLine({super.key, required this.wals});
+  const AutoUploadOffLine({super.key, required this.wals, required this.off});
 
   final Iterable<Wal> wals;
+  final AutoUploadOff? off;
 
   @override
   Widget build(BuildContext context) {
-    final off = autoUploadOff();
+    final off = this.off;
     if (off == null || !wals.any(walWaitsForManualSync)) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.fromLTRB(OmiSpacing.xxs, OmiSpacing.sm, OmiSpacing.xxs, 0),
