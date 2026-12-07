@@ -10,6 +10,8 @@ from urllib.parse import quote
 
 import requests
 from dotenv import load_dotenv
+import asyncio
+
 from fastapi import Depends, FastAPI, HTTPException, Request, Query, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -25,6 +27,7 @@ from db import (
     get_user_settings,
 )
 from omi_plugin_auth import (
+    auth_ready,
     page_account,
     require_session,
     require_status,
@@ -574,7 +577,7 @@ async def home(request: Request, uid: Optional[str] = None, omi_token: Optional[
             "connected": False,
             "error": "Missing user ID"
         })
-    if page_account(request, uid, omi_token) is None:
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
         return signin_required_page("Hive")
 
     credentials = get_hive_credentials(uid)
@@ -1166,6 +1169,7 @@ async def get_omi_tools_manifest():
 
 @app.get("/health")
 async def health_check():
+    await asyncio.to_thread(auth_ready)
     """Health check endpoint."""
     return {"status": "healthy", "service": "hive-omi-integration"}
 

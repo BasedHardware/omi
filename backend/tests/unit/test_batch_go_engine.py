@@ -1,0 +1,422 @@
+"""K0 payload, lost responses and unchanged unpinned admission."""
+
+import asyncio
+from dataclasses import replace
+import gzip
+import hashlib
+import json
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import httpx
+import pytest
+
+from config.policy import BatchUnitPolicy
+from database.batch_engine_pin import EnginePin
+from database.batch_pipeline_intake import admit
+from database.batch_pipeline_staging import artifact_id
+from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction
+from utils.batch_pipeline import go_engine, go_session, go_session_intake, intake, scheduler
+from utils.batch_pipeline.audio import audio_unit, RATE
+from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
+from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
+from utils.batch_pipeline.scheduler import owner_key
+
+POLICY = BatchUnitPolicy(batch_enabled=True)
+NAMESPACE = 'batch_pipeline_test_edge'
+OWNER = 'synthetic'
+KEY = owner_key(OWNER)
+
+
+def staged_work():
+    return [
+        WorkItem(
+            'first',
+            OWNER,
+            100.00000000000001,
+            'gs://staged/first#21',
+            2.0,
+            Priority.RECENT,
+            'capture_span',
+            'assignment',
+            0,
+            True,
+            timing_store='sync',
+        ),
+        WorkItem(
+            'second',
+            OWNER,
+            102.0,
+            'gs://staged/second#22',
+            3.5,
+            Priority.RECENT,
+            'conversation',
+            'assignment',
+            0,
+            capture_source_conversation_id='source',
+        ),
+    ]
+
+
+def envelope():
+    items = staged_work()
+    return go_engine.admission_envelope(
+        EnginePin('to_go', 3),
+        ProjectionBinding(OWNER, 'bp_original', 'content', ('first', 'second'), privacy_generation=0),
+        items,
+        lane='backfill',
+        total_files=1,
+        archive=[{'uri': 'gs://archive/original', 'generation': 17}],
+        now=110.0,
+        languages={'first': {'stt_language': 'en'}},
+        default_language='multi',
+        policy=POLICY,
+        unit_routes={'second': SttRoute('provider', 'unsupported_language', 'modulate', 'ja')},
+        usage_period='2026-12',
+    )
+
+
+def test_admission_wire_preserves_order_capture_generations_and_route(monkeypatch):
+    monkeypatch.setattr(go_engine, 'provider_merge_membership_enabled', lambda: True)
+    body = envelope()
+    assert body == {
+        'version': 1,
+        'owner_id': OWNER,
+        'engine_epoch': 3,
+        'privacy_generation': 0,
+        'upload_id': 'bp_go_original',
+        'content_id': 'content',
+        'lane': 'backfill',
+        'total_files': 1,
+        'archive': [{'uri': 'gs://archive/original', 'generation': 17}],
+        'usage_period': '2026-12',
+        'binding': {
+            'source': 'omi',
+            'is_locked': False,
+            'private_cloud_sync_enabled': False,
+            'data_protection_level': 'enhanced',
+        },
+        'units': [
+            {
+                'segment_id': 'first',
+                'ordinal': 0,
+                'capture_at': 100.00000000000001,
+                'duration_seconds': 2.0,
+                'unit_kind': 'capture_span',
+                'priority': 1,
+                'fresh_capture': True,
+                'audio': {'uri': 'gs://staged/first', 'generation': 21},
+                'custody_deadline': '1970-03-01T00:01:50Z',
+                'requires_compute_admission': True,
+                'route': 'parakeet',
+                'funding': 'platform',
+                'recognizer': 'nvidia/parakeet-tdt-0.6b-v3',
+                'language': 'en',
+                'route_reason': 'none',
+                'conversation_id': 'assignment',
+                'timing_store': 'sync',
+            },
+            {
+                'segment_id': 'second',
+                'ordinal': 1,
+                'capture_at': 102.0,
+                'duration_seconds': 3.5,
+                'unit_kind': 'conversation',
+                'priority': 1,
+                'fresh_capture': True,
+                'audio': {'uri': 'gs://staged/second', 'generation': 22},
+                'custody_deadline': '1970-03-01T00:01:50Z',
+                'requires_compute_admission': False,
+                'route': 'provider',
+                'funding': 'platform',
+                'recognizer': 'modulate',
+                'language': 'ja',
+                'route_reason': 'unsupported_language',
+                'conversation_id': 'assignment',
+                'capture_source_conversation_id': 'source',
+            },
+        ],
+    }
+
+
+@pytest.mark.parametrize('provider', [False, True])
+def test_unpinned_intake_has_identical_documents_response_bytes_and_reads(monkeypatch, provider):
+    monkeypatch.setattr(go_engine, 'switch_open', lambda: pytest.fail('unpinned owner consulted Go switch'))
+    monkeypatch.setattr(go_engine, 'submit', lambda *a: pytest.fail('unpinned owner called workerd'))
+    original_get = MemoryTransaction.get
+    reads = []
+
+    def get(tx, table, key):
+        reads.append((table, key))
+        return original_get(tx, table, key)
+
+    monkeypatch.setattr(MemoryTransaction, 'get', get)
+    item = replace(staged_work()[0], requires_compute_admission=not provider, conversation_id=None)
+    binding = ProjectionBinding(OWNER, 'bp_original', 'content', ('first',), privacy_generation=0)
+    kwargs = {
+        'namespace': NAMESPACE,
+        'policy': POLICY,
+        'intake': {
+            'owner_key': KEY,
+            'owner_id': OWNER,
+            'lane': 'backfill',
+            'total_files': 1,
+            'content_id': 'content',
+            'segment_ids': ['first'],
+        },
+    }
+    if provider:
+        route = SttRoute('provider', 'unsupported_language', 'modulate', 'ja')
+        outbox = MagicMock()
+        outbox.enqueue.return_value.wake_token = None
+        kwargs['enqueue'] = provider_enqueue(route, outbox, {})
+
+    def run(admit_upload):
+        reads.clear()
+        store = MemoryStore()
+        outcome = admit_upload(store, [item], binding, 110, **kwargs)
+        assert outcome == {'outcome': 'batch', 'job_id': 'bp_original'}
+        response = intake.start_response(intake.durable_status(store, OWNER, 'bp_original'))
+        return (response.body, dict(response.headers), store.rows, reads[:])
+
+    with monkeypatch.context() as legacy:
+        legacy.setattr(scheduler, 'require_python_admission', lambda owner: None)
+        baseline = run(admit)
+    edge = run(lambda *a, **kw: go_engine.attempt_python_admission(admit, *a, **kw))
+    assert baseline == edge
+    assert baseline[3].count(('owners', KEY)) == 1
+
+
+def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_UNIT_SECONDS', '7200')
+    # Keep the two-hour capture clock and exercise real serialization and splitting
+    # with small chunks. Two one-second PCM chunks exceed this scaled body budget.
+    assert go_session.MAX_ADMISSION_BYTES < (160 << 20)
+    monkeypatch.setattr(go_session, 'MAX_ADMISSION_BYTES', 64 << 10)
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'select_intake_route', lambda *args, **kwargs: (None, False, None))
+    posts = []
+
+    def decode(max_seconds):
+        assert max_seconds == 3600
+        unit = audio_unit(100, bytes(2 * RATE))
+        for offset in range(0, 7200, int(max_seconds)):
+            yield replace(unit, capture_at=100 + offset)
+
+    def workerd(method, path, uid, body, *, byok):
+        assert (method, path, uid, byok) == ('POST', go_session.ADMISSION_PATH, OWNER, False)
+        assert len(body) <= go_session.MAX_ADMISSION_BYTES
+        end = body.index(b',"chunks":[')
+        envelope = json.loads(body[:end] + b'}')
+        metadata = body[body.rfind(b'","capture_at"') + 2 :]
+        posts.append((envelope, json.loads(b'{' + metadata[:-2])))
+        handle = hashlib.sha256(''.join(envelope['chunk_keys']).encode()).hexdigest()
+        return {
+            'version': 1,
+            'disposition': 'accepted' if len(posts) == 1 else 'cache_hit',
+            'upload_id': 'bp_go_' + handle,
+        }
+
+    monkeypatch.setattr(go_session, '_call', workerd)
+    response = asyncio.run(
+        go_session_intake.admit_session_upload(
+            OWNER,
+            ['two-hour.bin'],
+            decode,
+            EnginePin('go', 1),
+            SimpleNamespace(generation=0),
+            staged_work()[0],
+            POLICY,
+            'multi',
+            'omi',
+            None,
+            False,
+            'backfill',
+            None,
+            intake_context=None,
+            store=None,
+            vendor_table=False,
+            unsupported=False,
+            user={},
+        )
+    )
+    payload = json.loads(response.body)
+    assert response.status_code == 202 and payload['total_segments'] == 2
+    assert len(posts) == 2 and posts[0][0] == posts[1][0]
+    assert len(posts[0][0]['chunk_keys']) == 2
+    assert [metadata['capture_at'] for _, metadata in posts] == [100, 3700]
+    assert payload['job_id'] == 'bp_go_' + hashlib.sha256(''.join(posts[0][0]['chunk_keys']).encode()).hexdigest()
+
+
+def test_go_pinned_intake_refuses_private_cloud_sync_off_before_decoding(monkeypatch):
+    store = MemoryStore()
+    monkeypatch.setattr(intake, 'current_stage', lambda: 'test')
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda namespace: store)
+    monkeypatch.setattr(intake, 'shadow_from_env', lambda store: store)
+    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
+    monkeypatch.setattr(intake, 'requires_python_byok', lambda user: False)
+
+    def authorize(store, seed, *, snapshots):
+        snapshots['user'] = {'private_cloud_sync_enabled': False}
+        return SimpleNamespace(generation=0)
+
+    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
+    response = asyncio.run(
+        intake.accept_upload(
+            uid=OWNER,
+            job_id='original',
+            content_id='content',
+            paths=['synthetic.bin'],
+            lane='backfill',
+            recording_age_seconds=None,
+            source='omi',
+            should_lock=False,
+            conversation_id=None,
+            client_device_id=None,
+            client_platform=None,
+            routing_pin=EnginePin('go', 1),
+            decode=lambda _: pytest.fail('privacy denial reached decoding'),
+            policy=POLICY,
+        )
+    )
+    assert response.status_code == 409
+    assert json.loads(response.body)['code'] == 'sync_batch_privacy_blocked'
+
+
+@pytest.mark.parametrize(
+    'status,disposition,handle',
+    [
+        (200, 'accepted', 'bp_first'),
+        (200, 'cache_hit', 'bp_first'),
+        (409, 'busy', 'bp_first'),
+        (422, 'refused_422', None),
+        (503, 'retry_503', ''),
+    ],
+)
+def test_oidc_post_uses_k0_receipt_and_single_bounded_attempt(monkeypatch, status, disposition, handle):
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://synthetic.invalid/')
+    monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'synthetic-workerd')
+    receipt = {'version': 1, 'disposition': disposition, 'upload_id': handle}
+    request_handler = MagicMock(return_value=httpx.Response(status, json=receipt))
+    token = MagicMock(return_value='synthetic-oidc')
+    body = envelope()
+    with httpx.Client(transport=httpx.MockTransport(request_handler)) as client:
+        send = MagicMock(wraps=client.stream)
+        assert go_engine.submit(body, send=send, token=token) == receipt
+    token.assert_called_once_with('synthetic-workerd')
+    request_handler.assert_called_once()
+    request = request_handler.call_args.args[0]
+    assert (request.method, str(request.url)) == ('POST', 'https://synthetic.invalid/internal/batch/admissions')
+    assert json.loads(request.content) == body
+    assert request.headers['Authorization'] == 'Bearer synthetic-oidc'
+    assert not send.call_args.kwargs['follow_redirects']
+    assert request.extensions['timeout'] == {'connect': 3, 'read': 8, 'write': 8, 'pool': 8}
+
+
+@pytest.mark.parametrize(
+    'raw',
+    [
+        b'private upstream error',
+        b'{"version":1,"disposition":"accepted","upload_id":"bp_first"}'.ljust(4097),
+        b'{"version":1,"disposition":"busy","upload_id":""}',
+    ],
+)
+def test_untrusted_or_uncertain_upstream_never_acknowledges_custody(monkeypatch, raw):
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://synthetic.invalid/')
+    monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'synthetic-workerd')
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, content=raw))) as client:
+        with pytest.raises(go_engine.GoAdmissionUnavailable, match='^unusable workerd admission receipt$'):
+            go_engine.submit(envelope(), send=client.stream, token=lambda _: 'synthetic-oidc')
+
+
+@pytest.mark.parametrize('status, size', [(200, 65536), (200, 65537), (302, 65536), (404, 0), (410, 0)])
+def test_session_status_bounds_decoded_receipts_and_never_redirects(monkeypatch, status, size):
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://synthetic.invalid/')
+    monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'synthetic-workerd')
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'x' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda request, audience: 'synthetic-oidc')
+    handle = 'bp_go_' + 'a' * 64
+    receipt = {'job_id': handle}
+
+    def respond(request):
+        assert request.headers['Authorization'] == 'Bearer synthetic-oidc'
+        assert request.headers['X-Omi-Session-Owner']
+        return httpx.Response(
+            status,
+            headers={'Location': '/redirect', 'Content-Encoding': 'gzip'},
+            stream=httpx.ByteStream(gzip.compress(json.dumps(receipt).encode().ljust(size))),
+        )
+
+    request_handler = MagicMock(side_effect=respond)
+    with httpx.Client(transport=httpx.MockTransport(request_handler)) as client:
+        monkeypatch.setattr(go_session.httpx, 'stream', client.stream)
+        if status == 302 or size > 65536:
+            with pytest.raises(go_engine.GoAdmissionUnavailable, match='^session workerd request unavailable$'):
+                go_session.status(OWNER, handle)
+        else:
+            assert go_session.status(OWNER, handle) == (receipt if status == 200 else None)
+    request_handler.assert_called_once()
+    request = request_handler.call_args.args[0]
+    assert (request.method, request.url.path) == ('GET', '/internal/batch/session-status/' + handle)
+
+
+def test_provider_admission_is_fenced_before_enqueuing_or_waking_work():
+    store = MemoryStore()
+    store.rows['owners', KEY] = {'batch_engine': 'go', 'batch_engine_epoch': 4}
+    item = staged_work()[1]
+    binding = ProjectionBinding(OWNER, 'bp_original', 'content', ('second',), privacy_generation=0)
+    outbox = MagicMock()
+    route = SttRoute('provider', 'unsupported_language', 'modulate', 'ja')
+    wakes = {}
+    outcome = go_engine.attempt_python_admission(
+        admit,
+        store,
+        [item],
+        binding,
+        110,
+        namespace=NAMESPACE,
+        policy=POLICY,
+        enqueue=provider_enqueue(route, outbox, wakes),
+    )
+    assert outcome == EnginePin('go', 4)
+    assert set(store.rows) == {('owners', KEY)}
+    outbox.enqueue.assert_not_called()
+    assert wakes == {}
+
+
+def test_dispatch_cannot_reclaim_an_artifact_after_the_orphan_reaper_wins():
+    store = MemoryStore()
+    store.rows['owners', KEY] = {'batch_engine': 'to_go', 'batch_engine_epoch': 3}
+    body = envelope()
+    for unit in body['units']:
+        uri = unit['audio']['uri']
+        key = artifact_id(unit['segment_id'], uri)
+        store.rows['artifacts', key] = {'owner_id': OWNER, 'uri': uri, 'privacy_generation': 0}
+    store.rows['artifacts', key]['cleanup_after'] = 'scheduled for deletion'
+    before = {key: row.copy() for key, row in store.rows.items()}
+    with pytest.raises(go_engine.GoAdmissionUnavailable, match='staged audio'):
+        go_engine.protect_staging(store, body)
+    assert store.rows == before
+
+
+@pytest.mark.parametrize('value,expected', [(100, True), (99, False), (0, False), (None, False)])
+def test_ramp_requires_exact_full_open(monkeypatch, value, expected):
+    from database import rollout_cohorts
+    from utils.rollout import runtime_percent
+
+    ramp = {'envs': {'dev': {'percents': {'go-batch': value}}}} if value is not None else None
+    monkeypatch.setattr(runtime_percent, 'deployment_env', lambda: 'dev')
+    monkeypatch.setattr(rollout_cohorts, 'read_ramp', lambda: ramp)
+    assert go_engine.switch_open() is expected
+
+
+def test_upload_pin_read_is_cohort_only_and_disabled_transport_does_not_clear_go_ownership(monkeypatch):
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)
+    monkeypatch.delenv('GO_BATCH_SESSION_EDGE_KEY', raising=False)
+    point_read = MagicMock(return_value=EnginePin('go', 4))
+    monkeypatch.setattr(go_session, 'owner_pin', point_read)
+    assert asyncio.run(go_session.admission_pin('ordinary-python')) == EnginePin()
+    point_read.assert_not_called()
+    assert asyncio.run(go_session.admission_pin(OWNER)) == EnginePin('go', 4)
+    point_read.assert_called_once_with(OWNER, None)

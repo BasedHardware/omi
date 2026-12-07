@@ -33,6 +33,7 @@ from db import (
 )
 from models import ChatToolResponse
 from omi_plugin_auth import (
+    auth_ready,
     clear_oauth,
     finish_oauth,
     page_account,
@@ -1075,7 +1076,7 @@ async def root(request: Request, uid: str = Query(None), omi_token: str = Query(
             }
         }
 
-    if page_account(request, clean_uid, omi_token) is None:
+    if await asyncio.to_thread(page_account, request, clean_uid, omi_token) is None:
         return signin_required_page("Notion")
 
     tokens = get_notion_tokens(clean_uid)
@@ -1172,7 +1173,7 @@ async def notion_auth(request: Request, uid: str = Query(...), omi_token: str = 
     if not NOTION_CLIENT_ID or not NOTION_CLIENT_SECRET:
         raise HTTPException(status_code=500, detail="Notion OAuth credentials not configured")
 
-    if page_account(request, clean_uid, omi_token) is None:
+    if await asyncio.to_thread(page_account, request, clean_uid, omi_token) is None:
         return signin_required_page("Notion")
 
     # A random state, held server-side per account and bound to this browser.
@@ -1339,6 +1340,7 @@ async def disconnect(request: Request, uid: str = Query(...)):
 
 @app.get("/health")
 async def health_check():
+    await asyncio.to_thread(auth_ready)
     """Health check endpoint."""
     return {"status": "healthy", "service": "notion-omi"}
 

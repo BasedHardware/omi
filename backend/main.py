@@ -422,9 +422,15 @@ async def _periodic_deletion_wipe_reconcile(interval_seconds: int | None = None)
 
 
 def _reconcile_batch_erasure():
+    from database.go_conversation_purge import reconcile
+
     result = reconcile_conversation_batch_purges()
     if is_conversation_batch_purge_dispatch_configured():
         reconcile_batch_privacy_late_sweeps()
+    try:
+        reconcile()
+    except Exception as error:
+        logger.warning("Go conversation purge reconciliation failed (%s)", type(error).__name__)
     return result
 
 

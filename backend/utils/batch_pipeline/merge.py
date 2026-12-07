@@ -23,6 +23,7 @@ from config.policy.kill_switches import kill_switch
 from config.record_drain import capture_age_priority
 from config.record_latency import record_fresh_merge_enabled
 from database import batch_pipeline_allowance_hold as allowance_hold
+from database.batch_engine_pin import read_pin
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_projection_outbox import arm as arm_projection
 from database.batch_pipeline_store import Store
@@ -681,6 +682,9 @@ class OrderedMerge:
             gate['fresh_check_clear'] = False
             gate['gone_first'] = False
             owner = tx.get('owners', key)
+            gate['engine_fenced'] = not read_pin(owner).merges_python
+            if gate['engine_fenced']:
+                return None
             # Terminal quarantine atomically removes merge_pending; it never
             # enters this success log or the projection predecessor chain.
             candidate = tx.first_pending(key)
@@ -1023,6 +1027,8 @@ class OrderedMerge:
             entry = self.store.run(commit)
         except BatchPrivacyBlocked as error:
             entry, fenced = None, error
+        if gate.get('engine_fenced'):
+            return None
         strict_blocked, strict_catch_up = dict(blocked), bool(held.get('catch_up'))
         strict_gpu_age = held.get('gpu_age')
         strict_gpu_age_source = held.get('gpu_age_source')
