@@ -10,7 +10,6 @@ from config.go_batch import session_log_configured
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.batch_pipeline import go_session
-from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.intake_support import (
     next_unit,
     select_intake_route,
