@@ -279,6 +279,7 @@ extension _CaptureUplinkPolicy on CaptureController {
       batchMode: _preferences.batchModeEnabled,
       keepAudioLocal: OnDeviceTranscriptionController.instance.shouldKeepAudioLocal,
       endPending: _pendingEnd != null,
+      autoSyncOn: _preferences.autoSyncOfflineRecordings,
     );
   }
 

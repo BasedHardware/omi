@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
@@ -35,6 +36,7 @@ const _clear = LockedUplinkParkInputs(
   batchMode: false,
   keepAudioLocal: false,
   endPending: false,
+  autoSyncOn: true,
 );
 
 LockedUplinkParkInputs _with({
@@ -55,6 +57,7 @@ LockedUplinkParkInputs _with({
   bool? batchMode,
   bool? keepAudioLocal,
   bool? endPending,
+  bool? autoSyncOn,
 }) =>
     LockedUplinkParkInputs(
       experimentEnabled: experimentEnabled ?? _clear.experimentEnabled,
@@ -74,6 +77,7 @@ LockedUplinkParkInputs _with({
       batchMode: batchMode ?? _clear.batchMode,
       keepAudioLocal: keepAudioLocal ?? _clear.keepAudioLocal,
       endPending: endPending ?? _clear.endPending,
+      autoSyncOn: autoSyncOn ?? _clear.autoSyncOn,
     );
 
 /// The pure state machine over a manual clock, with every effect recorded in order.
@@ -152,6 +156,7 @@ void main() {
       'batch mode': (_with(batchMode: true), LockedUplinkParkBlocker.batchMode),
       'keep audio local': (_with(keepAudioLocal: true), LockedUplinkParkBlocker.keepAudioLocal),
       'End pending': (_with(endPending: true), LockedUplinkParkBlocker.endPending),
+      'auto-sync off': (_with(autoSyncOn: false), LockedUplinkParkBlocker.autoSyncOff),
     };
     for (final entry in cases.entries) {
       test('${entry.key} blocks the park', () {
@@ -161,6 +166,23 @@ void main() {
   });
 
   group('park state machine', () {
+    test('auto-sync turned off never parks, and unparks a parked uplink at the next check', () async {
+      final h = _Harness()..inputs = _with(autoSyncOn: false);
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      expect(h.park.parked, isFalse);
+      expect(h.park.blocker, LockedUplinkParkBlocker.autoSyncOff);
+      expect(h.log, isEmpty);
+
+      h.inputs = _clear;
+      await h.elapse(LockedUplinkPark.debounce);
+      expect(h.park.parked, isTrue);
+      h.inputs = _with(autoSyncOn: false);
+      await h.elapse(LockedUplinkPark.burstInterval);
+      expect(h.park.parked, isFalse);
+      expect(h.log, containsAllInOrder(['park', 'unpark:autoSyncOff']));
+    });
+
     test('a brief app switch under 30 s never parks', () async {
       final h = _Harness();
       h.park.appPaused();
@@ -735,6 +757,54 @@ void main() {
       expect(world.processCalls, 1);
       // The checkpoint target packet must stay at or before the End tap, never a post-End packet.
       expect(preEndPacket, greaterThanOrEqualTo(0));
+    });
+
+    test('a user with auto-sync off keeps the live socket while locked', () async {
+      SharedPreferencesUtil().autoSyncOfflineRecordings = false;
+      addTearDown(() => SharedPreferencesUtil().autoSyncOfflineRecordings = true);
+      final socket = world.socket!;
+      world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+      await world.elapse(LockedUplinkPark.debounce * 2);
+      expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
+      expect(world.controller.lockedUplinkParkForTesting.blocker, LockedUplinkParkBlocker.autoSyncOff);
+      expect(socket.closeCalls, 0);
+    });
+
+    test('an End whose capture was replaced while the parked tail uploaded does not close the new capture', () async {
+      await lockAndPark();
+      final upload = Completer<void>();
+      world.controller.lockedUplinkParkForTesting.wake = () async {
+        events.add('burst');
+        await upload.future;
+      };
+      world.onProcessInProgress = () => events.add('end_forwarded');
+
+      final end = world.controller.forceProcessingCurrentConversation(manualFinish: true);
+      for (var i = 0; i < 200 && events.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(events, ['burst'], reason: 'the End is awaiting the parked tail');
+      // A device change replaces the capture (and retires its End barrier) while the tail uploads.
+      world.controller.updateRecordingDevice(null);
+      upload.complete();
+      await end;
+      await world.settle();
+      expect(events, ['burst'], reason: 'the stale End is dropped, never forwarded');
+      expect(world.processCalls, 0);
+    });
+
+    test('an End whose capture survived the parked-tail wait is still forwarded', () async {
+      await lockAndPark();
+      final upload = Completer<void>();
+      world.controller.lockedUplinkParkForTesting.wake = () => upload.future;
+      world.onProcessInProgress = () => events.add('end_forwarded');
+      final end = world.controller.forceProcessingCurrentConversation(manualFinish: true);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      upload.complete();
+      await end;
+      await world.settle();
+      expect(events, ['end_forwarded']);
+      expect(world.processCalls, 1);
     });
 
     test('F5: CaptureController.dispose closes park timers immediately', () async {
