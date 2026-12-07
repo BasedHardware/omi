@@ -4499,6 +4499,7 @@ environments:
               value: omi-uc1
               category: service_discovery
             MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
+            FIRESTORE_MIGRATION_EPOCH: {value: '2026-12-05T23:37:00Z', category: rollout}
             BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             FROM_SEGMENTS_CONTINUED_PROCESSING_MODE: {value: shadow, category: rollout}
             FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT: {value: '1', category: rollout}
@@ -5159,6 +5160,7 @@ environments:
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
+            FIRESTORE_MIGRATION_EPOCH: {value: '2026-12-05T23:37:00Z', category: rollout}
             BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
@@ -5802,6 +5804,7 @@ environments:
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
+            FIRESTORE_MIGRATION_EPOCH: {value: '2026-12-05T23:37:00Z', category: rollout}
             BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
@@ -6400,6 +6403,7 @@ environments:
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
+            FIRESTORE_MIGRATION_EPOCH: {value: '2026-12-05T23:37:00Z', category: rollout}
             BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
             SYNC_LINEAGE_RESOLVE_ENABLED: {value: 'true', category: rollout}
@@ -7279,6 +7283,7 @@ environments:
           - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT
           - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED
           - BPP_CERT_MODE
+          - FIRESTORE_MIGRATION_EPOCH
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       jobs:
         notifications-job:
