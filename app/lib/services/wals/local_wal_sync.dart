@@ -823,11 +823,15 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   Future<void> testQueueWalIo(Future<void> barrier) => _enqueueBuffer(() => barrier);
 
   int _syncCancellationEpoch = 0;
+  final Set<Completer<void>> _activeUploadAbortSignals = {};
 
   @override
   void cancelSync() {
     _syncCancellationEpoch++;
     _isCancelled = true;
+    for (final abort in _activeUploadAbortSignals.toList()) {
+      if (!abort.isCompleted) abort.complete();
+    }
   }
 
   @override
@@ -3733,24 +3737,36 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   /// Uploads pending phone WALs within a bounded burst window during a parked
   /// background uplink so large historical backlogs yield back to radio sleep.
-  /// Always finishes the in-flight batch and bypasses the budget under retention risk.
+  /// Aborts an in-flight upload at the deadline and bypasses the budget under retention risk.
   Future<SyncLocalFilesResponse?> syncParkedBurst({
     IWalSyncProgressListener? progress,
     required Duration burstBudget,
-  }) =>
-      _syncAll(progress: progress, liveCaptureOnly: false, burstBudget: burstBudget);
+  }) {
+    final burstAbort = retentionRisk == null ? Completer<void>() : null;
+    final deadline = burstAbort == null
+        ? null
+        : Timer(burstBudget, () {
+            if (!burstAbort.isCompleted) burstAbort.complete();
+          });
+    return _syncAll(
+      progress: progress,
+      liveCaptureOnly: false,
+      burstAbort: burstAbort,
+    ).whenComplete(() => deadline?.cancel());
+  }
 
   Future<SyncLocalFilesResponse?> _syncAll({
     IWalSyncProgressListener? progress,
     required bool liveCaptureOnly,
     Duration? maxCaptureAge,
-    Duration? burstBudget,
+    Completer<void>? burstAbort,
   }) async {
     bool withinAge(Wal wal, int nowSeconds) =>
         maxCaptureAge == null || nowSeconds - wal.timerStart <= maxCaptureAge.inSeconds;
     final generation = _sessionGeneration;
     final cancellationEpoch = _syncCancellationEpoch;
     bool passCancelled() => cancellationEpoch != _syncCancellationEpoch;
+    bool burstExpired() => burstAbort?.isCompleted ?? false;
     // Start the pass before yielding to queued IO. A cancel during the flush
     // belongs to this pass and must never be cleared when the flush completes.
     _isCancelled = false;
@@ -3868,10 +3884,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     _drainGroupCountedAt.removeWhere(
       (_, countedAt) => countedAt < shareWindowStart,
     );
-    final burstDeadline = burstBudget != null && retentionRisk == null ? _now().add(burstBudget) : null;
     while (true) {
-      if (!_isCurrent(generation) || passCancelled()) break;
-      if (burstDeadline != null && (batchesCompleted + batchesFailed) > 0 && !_now().isBefore(burstDeadline)) break;
+      if (!_isCurrent(generation) || passCancelled() || burstExpired()) break;
       // Re-snapshot between batches so a newly captured WAL can preempt an
       // hours-long historical drain without waiting for the original list.
       final batchNowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
@@ -4112,7 +4126,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         )) {
           return resp;
         }
-        if (!_isCurrent(generation) || passCancelled()) {
+        if (!_isCurrent(generation) || passCancelled() || burstExpired()) {
           for (final wal in batchWals) {
             wal.isSyncing = false;
           }
@@ -4149,19 +4163,29 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           provenance: _uploadProvenance(batchWals),
         );
         clearEndTagForUncommittedPrefix(batchWals.first, _wals);
-        final result = await _uploadGate.upload(
-          files,
-          conversationId: batchWals.first.conversationId,
-          captureEvidence: captureEvidenceUploadHeader(batchWals, files),
-          recordingSessionId: batchWals.first.recordingSessionId,
-          recordingGroup: recordingWaitGroupKey(batchWals.first),
-          audioStartSeconds: audioBounds.start,
-          audioEndSeconds: audioBounds.end,
-          claimLiveCapture: claimLiveCapture,
-          geolocation: batchWals.first.geolocation,
-          telemetrySource: _uploadTelemetrySource(batchWals),
-          heldForUser: batchWals.any((wal) => wal.holdForUser),
-        );
+        final uploadAbort = Completer<void>();
+        _activeUploadAbortSignals.add(uploadAbort);
+        final abortTrigger =
+            burstAbort == null ? uploadAbort.future : Future.any<void>([uploadAbort.future, burstAbort.future]);
+        late final UploadFilesResult result;
+        try {
+          result = await _uploadGate.upload(
+            files,
+            conversationId: batchWals.first.conversationId,
+            captureEvidence: captureEvidenceUploadHeader(batchWals, files),
+            recordingSessionId: batchWals.first.recordingSessionId,
+            recordingGroup: recordingWaitGroupKey(batchWals.first),
+            audioStartSeconds: audioBounds.start,
+            audioEndSeconds: audioBounds.end,
+            claimLiveCapture: claimLiveCapture,
+            geolocation: batchWals.first.geolocation,
+            telemetrySource: _uploadTelemetrySource(batchWals),
+            heldForUser: batchWals.any((wal) => wal.holdForUser),
+            abortTrigger: abortTrigger,
+          );
+        } finally {
+          _activeUploadAbortSignals.remove(uploadAbort);
+        }
 
         _observeNativeUpload(batchWals);
         UploadTrace.instance.accepted(oldest.id);
@@ -4343,6 +4367,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           break;
         }
       } catch (e) {
+        if (passCancelled() || burstExpired()) {
+          for (final wal in batchWals) {
+            wal.isSyncing = false;
+            wal.syncStartedAt = null;
+            wal.syncEtaSeconds = null;
+          }
+          break;
+        }
         Logger.debug(
           'Local WAL upload batch failed: $e, continuing with remaining files',
         );

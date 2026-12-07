@@ -796,6 +796,14 @@ class WalSyncs implements IWalSync {
     _phoneSync.cancelSync();
   }
 
+  /// Stops only the phone-WAL upload owned by a parked-uplink transition.
+  /// The shared generation also fences a coordinator pass that has not entered
+  /// the phone sync yet; pendant storage drains remain available for custody.
+  void cancelPhoneUploadPass() {
+    _uploadCancellation++;
+    _phoneSync.cancelSync();
+  }
+
   void clearUserData() {
     _dropClearHolds();
     setDevice(null);

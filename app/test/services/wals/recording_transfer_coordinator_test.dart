@@ -1007,6 +1007,40 @@ void main() {
   });
 
   group('locked_uplink_park backlog hold (SCA-7213)', () {
+    test('parking during the asynchronous pacing read holds the backlog drain', () async {
+      final pacingStarted = Completer<void>();
+      final pacingResult = Completer<bool>();
+      final harness = _TransferHarness(backlogPaced: () {
+        if (!pacingStarted.isCompleted) pacingStarted.complete();
+        return pacingResult.future;
+      });
+      addTearDown(harness.dispose);
+      harness.coordinator.setForeground(false);
+
+      final pass = harness.coordinator.wake(WakeTrigger.watchdog);
+      await pacingStarted.future;
+      expect(harness.coordinator.hasActiveBackgroundBacklogPass, isTrue);
+      harness.coordinator.holdsBacklogForParkedUplink = () => true;
+      pacingResult.complete(false);
+      await pass;
+
+      expect(harness.drainPasses, 0);
+      expect(harness.liveCaptureDrainPasses, 1);
+      expect(harness.discoveryPasses, 1);
+      expect(harness.coordinator.hasActiveBackgroundBacklogPass, isFalse);
+    });
+
+    test('unparking resumes backlog without device discovery', () async {
+      final harness = _TransferHarness();
+      addTearDown(harness.dispose);
+      harness.coordinator.setForeground(false);
+      await harness.coordinator.wake(WakeTrigger.parkedUplinkUnparked);
+
+      expect(harness.drainPasses, 1);
+      expect(harness.liveCaptureDrainPasses, 0);
+      expect(harness.discoveryPasses, 0);
+    });
+
     test('a parked uplink holds background backlog and drains fresh phone audio only', () async {
       final harness = _TransferHarness();
       addTearDown(harness.dispose);
