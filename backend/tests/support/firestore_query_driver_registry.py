@@ -459,6 +459,16 @@ _add(
         },
     )
 )
+_add(
+    DriverEntry(
+        'database.go_conversation_purge.reconcile',
+        neutrals={'limit': _LIMIT},
+        patchers=(
+            _stub('database.go_conversation_purge.workerd_url', 'https://fixture.invalid'),
+            lambda client: unittest.mock.patch('database._client.get_firestore_client', return_value=client),
+        ),
+    )
+)
 # Post-window artifact sweep intent has the same bounded due-at query.
 _add(
     DriverEntry(
