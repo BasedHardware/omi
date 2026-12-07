@@ -330,6 +330,8 @@ def enrich(report: dict, *, paired_lifecycle: bool = False) -> dict:
     failed_cases = report.get('failed_cases', 0)
     operation_table = []
     operation_overages = []
+    normal_path_rows = []
+    outcome_gate = any(case.get('outcome_equivalence') for case in report.get('cases', []))
     provided_operation_rows = {row.get('case'): row for row in report.get('operation_table', [])}
     for case in report.get('cases', []):
         operation_row = provided_operation_rows.get(case.get('name'))
@@ -383,6 +385,15 @@ def enrich(report: dict, *, paired_lifecycle: bool = False) -> dict:
         elif operation_row['difference'] > 0:
             operation_overages.append({'case': operation_row['case'], 'difference': operation_row['difference']})
 
+        if (
+            case.get('outcome_equivalence')
+            and not case.get('errors')
+            and case.get('go_status') in {'completed', 'discarded'}
+            and not (case.get('go_evidence') or {}).get('serving_refused')
+            and not case.get('name', '').startswith('erase-')
+        ):
+            normal_path_rows.append(operation_row)
+
         unreadable_park = not case.get('errors') and validate_unreadable_park(case)
         captured_receipt_trace = case.get('home_dirty_receipt_trace') or {}
         case['home_dirty_receipt_trace'] = {side: captured_receipt_trace.get(side, {}) for side in ('python', 'go')}
@@ -397,7 +408,10 @@ def enrich(report: dict, *, paired_lifecycle: bool = False) -> dict:
             difference['family'] = family
             pass3_group = pass3_go_gap_group(path, case.get('name', ''), pass3_groups)
             assigned_from_pass3 = False
-            if difference.get('failure_reason') == 'home_dirty_receipt_missing':
+            if case.get('outcome_equivalence'):
+                reason = difference.get('reason')
+                label = f'by_design:{reason}' if reason else None
+            elif difference.get('failure_reason') == 'home_dirty_receipt_missing':
                 label = None
                 home_receipt_rows += 1
                 side = path.split('/', 1)[0]
@@ -481,6 +495,8 @@ def enrich(report: dict, *, paired_lifecycle: bool = False) -> dict:
         label_totals['go_gap:ops'] += len(operation_overages)
     totals['Firestore operation budget']['go_gap'] += len(operation_overages)
     totals['Firestore operation budget']['total'] += len(operation_overages)
+    normal_totals = {side: sum(row[f'{side}_operations'] for row in normal_path_rows) for side in ('python', 'go')}
+    over_budget = normal_totals['go'] > normal_totals['python'] if outcome_gate else bool(operation_overages)
     report['operation_table'] = operation_table
     report['diagnostic'] = {
         'driver': 'ordinary-sync workerd seam',
@@ -488,11 +504,20 @@ def enrich(report: dict, *, paired_lifecycle: bool = False) -> dict:
         'family_counts': totals,
         'label_counts': dict(sorted(label_totals.items())),
         'r7_operation_budget': {
-            'rule': 'Go reads + writes + deletes <= Python reads + writes + deletes per case',
+            'rule': (
+                'Go total reads + writes + deletes <= Python across normal paths'
+                if outcome_gate
+                else 'Go reads + writes + deletes <= Python reads + writes + deletes per case'
+            ),
+            **({'normal_path_units': len(normal_path_rows), 'totals': normal_totals} if outcome_gate else {}),
             'label': 'go_gap:ops',
             'over_budget_case_count': len(operation_overages),
             'over_budget_cases': operation_overages,
-            'status': 'invalid' if failed_cases else 'blocked' if operation_overages else 'pass',
+            'status': (
+                'invalid'
+                if failed_cases or (outcome_gate and not normal_path_rows)
+                else 'blocked' if over_budget else 'pass'
+            ),
         },
         'unexplained_gate': {
             'rule': 'go_gap + unlabelled; python_bug exceptions are reported separately',

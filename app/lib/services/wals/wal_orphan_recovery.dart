@@ -88,6 +88,32 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     unawaited(SharedPreferencesUtil().saveInt(_orphanRecoveryWakePrefKey, at.millisecondsSinceEpoch));
   }
 
+  void _restoreOrphanRecoveryWake(DateTime? previous) {
+    _lastOrphanRecoveryWake = previous;
+    unawaited(SharedPreferencesUtil().saveInt(
+      _orphanRecoveryWakePrefKey,
+      previous?.millisecondsSinceEpoch ?? 0,
+    ));
+  }
+
+  RecordingCensusCancellation _beginOrphanCensus() {
+    final cancellation = RecordingCensusCancellation();
+    _orphanCensusCancellations.add(cancellation);
+    return cancellation;
+  }
+
+  /// Call only after the census future has settled.
+  void _endOrphanCensus(RecordingCensusCancellation cancellation) {
+    _orphanCensusCancellations.remove(cancellation);
+    cancellation.dispose();
+  }
+
+  void _cancelOrphanCensuses() {
+    for (final cancellation in _orphanCensusCancellations) {
+      cancellation.cancel();
+    }
+  }
+
   bool get _orphanForeground =>
       (_flushingTimer?.isActive ?? false) &&
       (_orphanForegroundOverride?.call() ?? WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
@@ -104,8 +130,14 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       }
       return;
     }
+    final previousWake = _effectiveOrphanRecoveryWake();
     _recordOrphanRecoveryWake(now);
-    unawaited(recoverOrphanAudio().then((census) => reclaimOrphanAudio(reuseCensus: census)));
+    unawaited(recoverOrphanAudio().then((census) {
+      if (census == null && _lastOrphanRecoveryCancelled && _lastOrphanRecoveryWake == now) {
+        _restoreOrphanRecoveryWake(previousWake);
+      }
+      return reclaimOrphanAudio(reuseCensus: census);
+    }));
   }
 
   /// Explicit recovery pass, separate from startup admission/native intake.
@@ -129,6 +161,8 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     SharedPreferences? auditPrefs;
     final counts = <String, int>{};
     var result = 'completed', published = false;
+    _lastOrphanRecoveryCancelled = false;
+    final cancellation = _beginOrphanCensus();
     String? fence() {
       if (!_isCurrent(generation) || uid.isEmpty || uid != SharedPreferencesUtil().uid) return 'generation_changed';
       if (_headlessIndexLoad) return 'headless';
@@ -183,6 +217,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
             documents: documents.path,
             memoryBuckets: recordingInventorySnapshot,
             dryRunObservation: reclaimOff == null ? null : (at: _now(), reclaimOff: reclaimOff),
+            cancellation: cancellation,
             freeBytes: freeBytes,
             phoneSeconds: _now().millisecondsSinceEpoch ~/ 1000,
             currentOwner: uid,
@@ -366,9 +401,14 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         _notifyUpdated(generation);
       });
       result = published ? 'completed' : fence() ?? result;
+    } on RecordingCensusCancelled {
+      // The app left the foreground mid-walk; the fence would discard the result.
+      _lastOrphanRecoveryCancelled = !published;
+      result = fence() ?? 'background';
     } catch (_) {
       result = 'failed';
     } finally {
+      _endOrphanCensus(cancellation);
       if (published) result = 'completed';
       _emitOrphanRecovery(census, counts, result);
       // Publishing into Documents changes its directory stamp. Finish all

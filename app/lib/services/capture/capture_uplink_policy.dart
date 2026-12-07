@@ -243,7 +243,28 @@ extension _CaptureUplinkPolicy on CaptureController {
         onUnpark: _unparkLockedUplink,
         sealAndFlush: () async => await _wal.getSyncs().phone.finalizeCurrentSession(),
         wake: () => RecordingTransferCoordinator.instance.wake(WakeTrigger.mobileBatchReady),
+        burstWake: () {
+          _markLockedUplinkPark('burst');
+          return RecordingTransferCoordinator.instance.wake(WakeTrigger.parkedUplinkBurst);
+        },
       );
+
+  /// Power Profiler / DevTools receipt for a park transition. Park, unpark and burst each happen at
+  /// most once per [LockedUplinkPark.burstInterval] or lifecycle change, never per frame.
+  void _markLockedUplinkPark(String transition, [String? reason]) {
+    developer.Timeline.instantSync(
+      'locked_uplink_park.$transition',
+      arguments: reason == null ? null : {'reason': reason},
+    );
+  }
+
+  /// The coordinator holds background historical uploads only while this park holds the uplink and
+  /// no retention risk needs the disk freed (locked_uplink_park.dart unparks on that too).
+  bool _parkHoldsHistoricalUploads() {
+    if (_captureControllerDisposed || !_lockedPark.parked) return false;
+    final phone = _wal.getSyncs().phone;
+    return phone is LocalWalSyncImpl && phone.retentionRisk == null;
+  }
 
   bool _pendantDurableRingCustodyActive() {
     final deviceId = _recordingDevice?.id;
@@ -287,6 +308,8 @@ extension _CaptureUplinkPolicy on CaptureController {
   /// generation, so no outage or recovery follows) and stops every reconnect. INV-CAP-1: the BLE
   /// stream, [_bleBytesStream] and [_isWalSupported] are left alone; frames keep reaching the WAL.
   void _parkLockedUplink() {
+    _markLockedUplinkPark('parked');
+    RecordingTransferCoordinator.instance.holdsBacklogForParkedUplink = _parkedUplinkBacklogHold;
     _liveRecovery.kickTimer?.cancel();
     _liveRecovery.kickTimer = null;
     _keepAliveTimer?.cancel();
@@ -298,6 +321,11 @@ extension _CaptureUplinkPolicy on CaptureController {
   }
 
   void _unparkLockedUplink(String reason) {
+    _markLockedUplinkPark('unparked', reason);
+    final coordinator = RecordingTransferCoordinator.instance;
+    if (identical(coordinator.holdsBacklogForParkedUplink, _parkedUplinkBacklogHold)) {
+      coordinator.holdsBacklogForParkedUplink = null;
+    }
     if (_captureControllerDisposed) return;
     _publishCaptureChange();
     _startKeepAliveServices();

@@ -35,6 +35,7 @@ func TestConfigRefusesInvalidSettingsWithoutEchoingInputs(t *testing.T) {
 		{"remote database URL defaults to TLS downgrade", "DATABASE_URL", "postgres://workerd:synthetic@db.example.test/queue"},
 		{"empty Firestore project", "FIRESTORE_PROJECT", ""},
 		{"malformed Firestore project", "FIRESTORE_PROJECT", "projects/demo-workerd"},
+		{"malformed Firestore database ID", "FIRESTORE_DATABASE_ID", "databases/omi-us-east"},
 		{"empty encryption secret", "ENCRYPTION_SECRET", ""},
 		{"short encryption secret", "ENCRYPTION_SECRET", "short-sensitive-secret"},
 		{"zero health port", "HEALTH_PORT", "0"},

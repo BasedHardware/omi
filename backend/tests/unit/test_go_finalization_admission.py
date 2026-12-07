@@ -39,8 +39,11 @@ class Reader:
         return value
 
 
-def env(percent):
-    return {'percents': {} if percent is None else {'go-finalization': percent}}
+def env(percent, **other_percents):
+    percents = dict(other_percents)
+    if percent is not None:
+        percents['go-finalization'] = percent
+    return {'percents': percents}
 
 
 @pytest.fixture
@@ -70,6 +73,64 @@ def test_open_switch_admits_members_only(member):
     configure(env(100))
     assert admission.go_finalization_decision(UID) == ('go', 'admitted')
     assert admission.go_finalization_decision('synthetic-other') == ('python', 'not_member')
+
+
+def test_owner_bucket_stability():
+    assert admission._owner_bucket('synthetic-owner-1') == 2155
+    assert admission._owner_bucket('synthetic-other') == 4669
+    assert admission._owner_bucket('őwner') == 6181
+
+
+def test_bucket_ramp_is_monotonic_and_uses_one_read_per_refresh(member):
+    reader, clock = configure(*(env(100, **{store.GO_FINALIZATION_BUCKET_PERCENT: p}) for p in (0, 20, 50, 100)))
+    owners = {UID, *(f'synthetic-{i}' for i in range(200))}
+    cohorts = []
+    for _ in range(4):
+        cohorts.append({uid for uid in owners if admission.go_finalization_decision(uid)[0] == 'go'})
+        clock.now += admission.TTL_SECONDS
+    assert cohorts[0] == member
+    assert cohorts[0] < cohorts[1] < cohorts[2] < cohorts[3] == owners
+    assert reader.calls == 4
+
+
+def test_bucket_threshold_is_exclusive_and_skips_membership(monkeypatch, member):
+    reader, clock = configure(
+        env(100, **{store.GO_FINALIZATION_BUCKET_PERCENT: 33.34}),
+        env(100, **{store.GO_FINALIZATION_BUCKET_PERCENT: 33.35}),
+    )
+    assert admission.go_finalization_decision('synthetic-33') == ('python', 'not_member')
+    monkeypatch.setattr(policy, 'in_rollout_cohort', lambda *args: pytest.fail('bucket must bypass membership'))
+    clock.now += admission.TTL_SECONDS
+    assert admission.go_finalization_decision('synthetic-33') == ('go', 'bucket')
+    assert reader.calls == 2
+
+
+def test_close_overrides_bucket_and_membership_after_refresh(member):
+    reader, clock = configure(
+        env(100, **{store.GO_FINALIZATION_BUCKET_PERCENT: 100}),
+        env(0, **{store.GO_FINALIZATION_BUCKET_PERCENT: 100}),
+    )
+    assert admission.go_finalization_decision('synthetic-other') == ('go', 'bucket')
+    clock.now += admission.TTL_SECONDS
+    assert admission.go_finalization_decision('synthetic-other') == ('python', 'closed')
+    assert admission.go_finalization_decision(UID) == ('python', 'closed')
+    assert reader.calls == 2
+
+
+@pytest.mark.parametrize('value', [None, '20', True, [], {}, -1, 101, float('nan'), float('inf')])
+def test_malformed_bucket_reads_as_zero_from_firestore(monkeypatch, member, value):
+    db = StrictFirestore()
+    db.rows[(store.COLLECTION, store.RAMP_DOC_ID)] = {
+        'schema_version': store.RAMP_SCHEMA_VERSION,
+        'revision': 1,
+        'envs': {'local': env(100, **{store.GO_FINALIZATION_BUCKET_PERCENT: value})},
+    }
+    monkeypatch.setattr(store, 'get_data_plane_firestore_client', lambda: db)
+    monkeypatch.setattr(admission, 'deployment_env', lambda: 'local')
+    admission.configure_switch_reader(admission._default_read, Clock())
+    assert store.read_ramp(firestore_client=db)['envs']['local']['percents'][store.GO_FINALIZATION_BUCKET_PERCENT] == 0
+    assert admission.go_finalization_decision('synthetic-other') == ('python', 'not_member')
+    assert admission.go_finalization_decision(UID) == ('go', 'admitted')
 
 
 def test_membership_error_is_a_negative_grant(monkeypatch):
@@ -106,16 +167,16 @@ def test_read_error_closes_and_never_serves_last_known_good(member):
     assert reader.calls == 3
 
 
-def test_event_loop_caller_gets_closed_and_starts_one_background_refresh(member):
+def test_event_loop_caller_uses_only_a_fresh_switch_snapshot(member):
     reader, _clock = configure(env(100))
 
     async def on_loop():
-        first = admission.go_finalization_decision(UID)
-        admission._switch._background.result(5)
-        return first, admission.go_finalization_decision(UID)
+        return admission.go_finalization_decision(UID)
 
-    # The stale caller never blocks the loop; the refresh it starts serves the next call.
-    assert asyncio.run(on_loop()) == (('python', 'closed'), ('go', 'admitted'))
+    assert asyncio.run(on_loop()) == ('python', 'closed')
+    assert reader.calls == 0
+    assert admission.go_finalization_decision(UID) == ('go', 'admitted')
+    assert asyncio.run(on_loop()) == ('go', 'admitted')
     assert reader.calls == 1
 
 
@@ -163,10 +224,11 @@ def test_closed_and_non_member_paths_add_no_firestore_operations(monkeypatch):
         assert admission.go_finalization_decision('synthetic-other') == ('python', 'not_member')
 
 
-def test_admission_counter_is_labelled_by_engine_and_reason_only():
-    before = admission.ADMISSIONS.labels('go', 'admitted')._value.get()
-    admission.record_admission('go', 'admitted')
-    assert admission.ADMISSIONS.labels('go', 'admitted')._value.get() == before + 1
+@pytest.mark.parametrize('reason', ['admitted', 'bucket'])
+def test_admission_counter_is_labelled_by_engine_and_reason_only(reason):
+    before = admission.ADMISSIONS.labels('go', reason)._value.get()
+    admission.record_admission('go', reason)
+    assert admission.ADMISSIONS.labels('go', reason)._value.get() == before + 1
     assert admission.ADMISSIONS._labelnames == ('engine', 'reason')
 
 

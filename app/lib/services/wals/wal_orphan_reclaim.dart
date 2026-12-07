@@ -28,6 +28,7 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
     var result = 'completed', deleted = 0, bytes = 0;
     RecordingOrphanCensus? census;
     RandomAccessFile? lease;
+    final cancellation = _beginOrphanCensus();
     final skips = <String, int>{};
     void skip(String reason) => skips[reason] = (skips[reason] ?? 0) + 1;
     String? fence() {
@@ -136,7 +137,8 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
               legacyFiles: preferences.files,
               legacyJobs: preferences.jobs,
               corruptLegacyJobs: preferences.corruptJobs,
-              legacyPreferencesComplete: preferences.complete));
+              legacyPreferencesComplete: preferences.complete,
+              cancellation: cancellation));
       if (fence() case final reason?) {
         result = reason;
         return;
@@ -261,10 +263,14 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
         // Give waiting capture/intake work a turn between bounded batches.
         await Future<void>.delayed(Duration.zero);
       }
+    } on RecordingCensusCancelled {
+      // The app left the foreground mid-walk; no file was examined for deletion.
+      result = fence() ?? 'background';
     } catch (_) {
       // A concurrent lifecycle fence must not hide an actual I/O/transaction failure.
       result = 'failed';
     } finally {
+      _endOrphanCensus(cancellation);
       await lease?.close();
       final fields = <String, Object?>{
         'deleted_files': deleted,

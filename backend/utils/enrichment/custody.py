@@ -1,52 +1,157 @@
 """Atomic, content-free custody transfer for absorbed sync conversations."""
 
-from typing import Any
+from datetime import datetime
+from typing import Any, Callable, TypeVar
 import uuid
 
-from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
+from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
+from google.cloud.firestore_v1.document import DocumentReference
 
 from config.record_latency import record_notes_eager_enabled
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database.record_notes_hold import merge_producers
-from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
+from database.batch_pipeline_privacy import (
+    BatchPrivacyBlocked,
+    BatchPrivacyReason,
+    STRUCTURAL_REASONS,
+    assert_batch_write_allowed,
+)
 from models.finalization_owner import python_owns_finalization
 from utils.conversations.summary_delivery import EMPTY_BLOCKED_REASONS
+from utils.enrichment.row_cas import ResultT, Row
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from utils.sync import processing_hold
 
+GateResultT = TypeVar('GateResultT')
 
-def discard_blocked(document_id: str) -> bool:
-    """A deletion/protection fence retires derived work without recreating it."""
-    from utils.enrichment import outbox
 
-    client = outbox.get_firestore_client()
+def discard_blocked(document_id: str, *, wake_token: str | None = None) -> bool | None:
+    """Retire privacy-fenced work. Return None for a superseded push."""
+    return mutate_with_privacy_fence(
+        document_id,
+        lambda row, _load_created_at, _source, _transaction: (row, False),
+        wake_token=wake_token,
+        stale=None if wake_token is not None else False,
+        blocked=True,
+    )
+
+
+def mutate_with_privacy_fence(
+    document_id: str,
+    operation: Callable[
+        [Row, Callable[[], object], firestore.DocumentSnapshot | None, Any], tuple[Row | None, ResultT]
+    ],
+    *,
+    wake_token: str | None,
+    stale: GateResultT,
+    blocked: GateResultT,
+    client: Any = None,
+    committed_version: list[tuple[DocumentReference, datetime]] | None = None,
+    lease_owner: str | None = None,
+    live_user_out: list[firestore.DocumentSnapshot] | None = None,
+    live_generation_out: list[int] | None = None,
+    observed_version: list[datetime] | None = None,
+    scanned: firestore.DocumentSnapshot | None = None,
+) -> ResultT | GateResultT:
+    """Apply the row update in the same transaction that authorizes it."""
+    from utils.enrichment import age_gate, outbox
+
+    if client is None:
+        client = outbox.get_firestore_client()
     ref = client.collection(outbox.COLLECTION).document(document_id)
 
     @track_queue_transaction(firestore.transactional)
-    def discard(transaction):
-        row = ref.get(transaction=transaction).to_dict() or {}
-        if not row or (row.get('dormant') and not outbox.ownership_parked(row)):
-            return False
-        try:
-            assert_batch_write_allowed(client, transaction, row['uid'], conversation_ids=[row['conversation_id']])
-        except BatchPrivacyBlocked as error:
-            if error.reason in {
-                BatchPrivacyReason.CONVERSATION_REDIRECT_CYCLE,
-                BatchPrivacyReason.CONVERSATION_REDIRECT_MISSING,
-                BatchPrivacyReason.CONVERSATION_FENCE_BUDGET,
-            }:
+    def discard(transaction, snapshot):
+        if live_user_out is not None:
+            live_user_out.clear()
+        if live_generation_out is not None:
+            live_generation_out.clear()
+        observed = snapshot if snapshot is not None else ref.get(transaction=transaction)
+        if observed_version is not None:
+            observed_version.clear()
+            if observed.update_time is not None:
+                observed_version.append(observed.update_time)
+        row = observed.to_dict()
+        write_fence = {'option': firestore.LastUpdateOption(snapshot.update_time)} if snapshot is not None else {}
+        # A superseded push has no authority over the current obligation.
+        # The active wake and sweeper still check privacy before acting.
+        if (
+            not row
+            or (wake_token is not None and row.get('task_token') != wake_token)
+            or (lease_owner is not None and (row.get('dormant') or row.get('owner') != lease_owner))
+        ):
+            return stale
+        live_sources: dict[str, firestore.DocumentSnapshot] = {}
+        source = None
+        if not row.get('dormant') or outbox.ownership_parked(row):
+            try:
+                generation = assert_batch_write_allowed(
+                    client,
+                    transaction,
+                    row['uid'],
+                    conversation_ids=[row['conversation_id']],
+                    live_conversations_out=live_sources,
+                    live_user_out=live_user_out,
+                )
+                if live_generation_out is not None:
+                    live_generation_out.append(generation)
+                source = live_sources.get(row['conversation_id'])
+            except BatchPrivacyBlocked as error:
                 # Invalid topology is not evidence of user deletion. The real
                 # callback defers unresolved redirects without forgetting debt.
-                return False
-            if not row.get('dormant'):
-                stage_queue_rows(transaction, 'enrichment_outbox', 'done')
-            transaction.delete(ref)
-            return True
-        return False
+                if error.reason not in STRUCTURAL_REASONS:
+                    if not row.get('dormant'):
+                        stage_queue_rows(transaction, 'enrichment_outbox', 'done')
+                    transaction.delete(ref, **write_fence)
+                    return blocked
 
-    return run_with_transaction_contention_retry(
-        lambda: client.transaction(max_attempts=1), discard, operation_name='enrichment_custody_discard', max_attempts=3
-    )
+        def load_created_at():
+            conversation_id = row['conversation_id']
+            # A memo hit can authorize the claim without reading the source.
+            if conversation_id in live_sources:
+                return (live_sources[conversation_id].to_dict() or {}).get('created_at')
+            return age_gate.conversation_created_at(row, client, transaction=transaction)
+
+        before = outbox.flow_state(row)
+        updated, result = operation(row, load_created_at, source, transaction)
+        event = outbox.flow_event(before, updated)
+        if event is not None:
+            stage_queue_rows(transaction, 'enrichment_outbox', event)
+        if updated is None:
+            transaction.delete(ref, **write_fence)
+        elif updated != row:
+            transaction.update(ref, updated, **write_fence)
+        return result
+
+    def run(snapshot):
+        def apply(transaction):
+            result = discard(transaction, snapshot)
+            # The outbox update is staged last, after any pending source pin.
+            if committed_version is not None and transaction.write_results:
+                committed_version.append((ref, transaction.write_results[-1].update_time))
+            return result, snapshot is not None and bool(transaction.write_results)
+
+        return run_with_transaction_contention_retry(
+            lambda: client.transaction(max_attempts=1),
+            apply,
+            operation_name='enrichment_custody_discard',
+            max_attempts=3,
+        )
+
+    if scanned is not None:
+        # The sweep already read the row. The conditional write enforces
+        # that version while the transaction checks current privacy authority.
+        try:
+            result, wrote = run(scanned)
+        except (FailedPrecondition, NotFound):
+            pass
+        else:
+            # A no-op commit didn't validate the row version. Confirm it before
+            # passing the privacy decision back to the sweep's fallback.
+            if wrote or ref.get().update_time == scanned.update_time:
+                return result
+    return run(None)[0]
 
 
 def transfer_redirect(document_id: str, token: str, owner: str, canonical: str, *, now: float) -> dict | None:

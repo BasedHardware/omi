@@ -690,6 +690,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "Owner cancel of a held legacy sync upload: writes cap holds, the hold summary and the sync_content_ledger doc whose 'status' it sets (owner_cancel_legacy.py:120-146). No conversation row is written.",
     ),
+    'backend/utils/sync/processing_hold.py::settlement_patch': _writer(
+        NOT_LIVE,
+        'Builds the hold and custody patch in memory. The held source and its wake are written by the caller.',
+    ),
     'backend/utils/sync/pipeline.py::_reprocess_conversation_after_update': _writer(
         NOT_LIVE,
         "Duplicate of enrich_conversation. 'discarded' goes only into PROCESS_CONTEXT (pipeline.py:1110,1200). Rule-discard requires status=='completed' (:1178). The process_conversation call at :1256 is covered by persist_processing_result_with_lifecycle.",

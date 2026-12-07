@@ -187,7 +187,7 @@ def test_invalid_canonical_owner_never_receives_transferred_debt(custody):
     assert not client.collection(reprocess.COLLECTION).document(reprocess.key(uid, 'canonical')).get().exists
 
 
-def test_completed_receipt_old_wake_acks_without_null_owner_privacy_error(custody, monkeypatch):
+def test_completed_receipt_old_wake_acks_without_null_owner_privacy_error(custody):
     from utils.batch_pipeline import enrichment
 
     client, uid, _, _ = custody
@@ -197,7 +197,6 @@ def test_completed_receipt_old_wake_acks_without_null_owner_privacy_error(custod
     reprocess.run(key, token, lambda *_: {'structured': {'overview': 'Synthetic committed summary'}}, now=120)
     row = client.collection(reprocess.COLLECTION).document(key).get().to_dict()
     assert row['dormant'] and row['uid'] is None
-    monkeypatch.setattr(enrichment, 'get_firestore_client', lambda: client)
     assert enrichment.run_enrichment(key, token, now=121, process=Mock(side_effect=AssertionError())) == 'stale'
 
 
@@ -259,19 +258,17 @@ def test_loopback_http_acks_redirect_deferred_busy_and_real_deletion(custody, mo
     from fastapi import FastAPI, Header, HTTPException
     import httpx
     import uvicorn
+    from database import conversations
     from routers import sync as router
-    from utils.batch_pipeline import enrichment
-    from utils.sync import pipeline
 
     client, uid, tasks, user = custody
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setenv('BATCH_PIPELINE_NAMESPACE', 'prod')
-    monkeypatch.setattr(enrichment, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(pipeline.conversations_db, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(conversations, 'get_firestore_client', lambda: client)
     monkeypatch.setattr(
-        pipeline.conversations_db,
+        conversations,
         'get_conversation',
-        lambda owner, cid: client.collection('users')
+        lambda owner, cid, **_kwargs: client.collection('users')
         .document(owner)
         .collection('conversations')
         .document(cid)
