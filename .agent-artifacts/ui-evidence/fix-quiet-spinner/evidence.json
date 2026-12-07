@@ -4,7 +4,7 @@
     {
       "file": "001-mobile-ios-quiet-spinner-before-after.png",
       "platform": "mobile-ios",
-      "description": "Home-row spinner: before (frozen indeterminate arc renders a dot at 12 o'clock) vs after (stepped 270 degree arc, four quarter-turn steps, and the live widget)",
+      "description": "Home-row spinner: before (frozen indeterminate arc renders a dot at 12 o'clock) vs after (OmiSpinner's 270 degree arc, which now turns smoothly at 30 fps on a shared timer for up to 30 s, then settles to a slow pulse)",
       "captured_by": "agent",
       "source": "visual-audit"
     }
