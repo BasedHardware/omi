@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -15,8 +17,7 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
-import 'package:omi/ui/components/omi_live_indicators.dart';
-import 'package:omi/ui/components/omi_spinner.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/widgets/ambient_motion.dart';
 import 'package:omi/widgets/device_widget.dart';
@@ -133,14 +134,16 @@ void main() {
     },
   );
 
-  testWidgets('home-row spinner keeps the mark and does not schedule frames', (
+  testWidgets('home-row spinner paints a turning arc and does not schedule frames', (
     tester,
   ) async {
     await tester.pumpWidget(
       const MaterialApp(
-        home: QuietSpinner(
-          key: Key('conversation_tile_transcribing'),
-          size: OmiSpinnerSize.small,
+        home: Center(
+          child: QuietSpinner(
+            key: Key('conversation_tile_transcribing'),
+            size: OmiSpinnerSize.small,
+          ),
         ),
       ),
     );
@@ -148,18 +151,59 @@ void main() {
       find.byKey(const Key('conversation_tile_transcribing')),
       findsOneWidget,
     );
-    expect(find.byType(OmiSpinner), findsOneWidget);
-    final gated = tester.widget<TickerMode>(
-      find.descendant(
-        of: find.byType(QuietSpinner),
-        matching: find.byType(TickerMode),
-      ),
+    // A muted indeterminate CircularProgressIndicator freezes at t = 0 and
+    // paints a dot at 12 o'clock, not an arc (SCA-7091 follow-up).
+    expect(
+      find.descendant(of: find.byType(QuietSpinner), matching: find.byType(CircularProgressIndicator)),
+      findsNothing,
     );
-    expect(gated.enabled, isFalse);
+    expect(tester.getSize(find.byType(QuietSpinner)), const Size.square(16));
+    final first = _spinnerPainter(tester);
+    expect(first.sweep, greaterThan(math.pi));
+    expect(first.color, OmiColors.accent);
+    expect(first.quarterTurns, 0);
+
     for (var i = 0; i < 60; i++) {
       await tester.pump(const Duration(milliseconds: 16));
     }
     expect(tester.binding.transientCallbackCount, 0);
+
+    final turned = _spinnerPainter(tester).startAngle;
+    await tester.pump(kQuietSpinnerStep);
+    expect(_spinnerPainter(tester).startAngle, isNot(turned));
+    expect(tester.binding.transientCallbackCount, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('home-row spinner holds a still arc under reduce motion or a muted ticker', (
+    tester,
+  ) async {
+    for (final home in const <Widget>[
+      TickerMode(enabled: false, child: QuietSpinner()),
+      MediaQuery(data: MediaQueryData(disableAnimations: true), child: QuietSpinner()),
+    ]) {
+      await tester.pumpWidget(MaterialApp(home: home));
+      await tester.pump(kQuietSpinnerStep * 3);
+      expect(_spinnerPainter(tester).quarterTurns, 0);
+      expect(_spinnerPainter(tester).sweep, greaterThan(math.pi));
+      expect(tester.binding.transientCallbackCount, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  testWidgets('ambient motion restarts its timer when the step changes', (
+    tester,
+  ) async {
+    Widget probe(Duration step) => MaterialApp(
+          home: AmbientMotion(
+            step: step,
+            builder: (context, active, phase) => Text('$phase', textDirection: TextDirection.ltr),
+          ),
+        );
+    await tester.pumpWidget(probe(const Duration(seconds: 10)));
+    await tester.pumpWidget(probe(const Duration(milliseconds: 100)));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('1'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -337,6 +381,14 @@ void main() {
     expect(find.text('paused'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+}
+
+QuietSpinnerPainter _spinnerPainter(WidgetTester tester) {
+  return tester
+      .widget<CustomPaint>(
+        find.descendant(of: find.byType(QuietSpinner), matching: find.byType(CustomPaint)),
+      )
+      .painter! as QuietSpinnerPainter;
 }
 
 double _opacity(WidgetTester tester, Type host) {

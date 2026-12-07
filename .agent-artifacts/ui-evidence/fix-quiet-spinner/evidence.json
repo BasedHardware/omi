@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-quiet-spinner-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Home-row spinner: before (frozen indeterminate arc renders a dot at 12 o'clock) vs after (stepped 270 degree arc, four quarter-turn steps, and the live widget)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
