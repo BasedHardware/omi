@@ -12,22 +12,21 @@ from utils.observability.fallback import record_fallback
 from utils.observability.reasons import ConsumerReason
 
 from utils.observability.queue_flow import record_queue_rows
-from utils.enrichment.receipts import flow_event, flow_state
+from utils.enrichment.receipts import flow_event as flow_event, flow_state as flow_state
 import math
 import logging
 import os
-import random
 import threading
 import time
 import uuid
 from contextlib import contextmanager, nullcontext
 from collections.abc import Iterator
-from typing import Any, Callable, Literal, TypeVar, TypeAlias, TypeGuard
+from typing import Any, Callable, Literal, TypeGuard
 from urllib.parse import urlsplit
 from time import monotonic
 
 from google.cloud import firestore
-from google.api_core.exceptions import AlreadyExists, FailedPrecondition, InvalidArgument, NotFound
+from google.api_core.exceptions import InvalidArgument
 from prometheus_client import Counter
 
 from utils.conversations import summary_delivery
@@ -38,15 +37,19 @@ from config.summary_guarantee import (
     first_summary_pending,
     first_week_enabled,
     first_week_open,
+    first_week_window_can_open,
     preserves_admitted,
 )
 from config.policy import FirstSummaryPolicy, resolve_stage_policy
 from config.sync_reprocess import settle_seconds
+from utils.enrichment.row_cas import COLLECTION as COLLECTION, ResultT, Row, compare_and_swap as _cas
+from utils.enrichment.retry_reason import FirstSummaryCallbackPending as FirstSummaryCallbackPending
 from utils.sync import processing_hold
 
 from config.record_latency import record_notes_eager_enabled
 from database import record_notes_hold
 from database._client import get_firestore_client
+from database.conversation_effect_fence import ConversationEffectFenced
 from database.enrichment_outbox_schema import ENRICHMENT_OUTBOX_COLLECTION as COLLECTION, key as key
 from database.enrichment_outbox_schema import summary_receipt_fields
 from database import users as users_db
@@ -56,9 +59,6 @@ from database.summary_processing import (
     record_first_week_attempt_failure,
 )
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
-
-Row: TypeAlias = dict[str, Any]
-ResultT = TypeVar('ResultT')
 
 logger = logging.getLogger(__name__)
 
@@ -131,10 +131,6 @@ def _is_document_size_limit(error: BaseException) -> bool:
     return is_document_size_limit_error(error)
 
 
-class FirstSummaryCallbackPending(RuntimeError):
-    """No processing output exists yet; retain the lease/debt without empty-result spend."""
-
-
 class TranscriptUnreadable(RuntimeError):
     """The stored transcript cannot be decrypted; the same bytes cannot succeed on a retry.
 
@@ -173,26 +169,54 @@ def park_for_ownership(row: Row, now: float) -> Row:
     }
 
 
-def _ownership_released(row: Row, client: Any) -> bool:
+def _ownership_released(row: Row, client: Any, *, first_source: list[Row | None] | None = None) -> bool:
     """Probe parked debt on the same conversation path as its callback."""
     from database import conversations as conversations_db
     from utils.sync.bridge_pending import FIELD as bridge_field
+    from utils.sync.go_finalization import completed_revision
 
     cid = row['conversation_id']
     uid = row['uid']
     visited = set()
+    fields = [
+        'finalization_engine',
+        'finalization_owner_epoch',
+        'sync_merged_into',
+        bridge_field,
+        'deleted',
+        'sync_content_revision',
+        'go_finalization_custody.status',
+        'go_finalization_custody.fanout_status',
+        'go_finalization_custody.go_fanout_sync_revision',
+    ]
+    if first_source is not None:
+        fields += [
+            'status',
+            'is_deleted',
+            'discarded',
+            'summary_output_present',
+            'data_protection_level',
+            'go_finalization_custody.terminal_outcome',
+            'go_sync_minimum_discarded',
+            'go_sync_minimum_revision',
+            'summary_blocked_reason',
+            'summary_discard_receipted',
+        ]
     while isinstance(cid, str) and cid and '/' not in cid and cid not in visited and len(visited) < 16:
         visited.add(cid)
-        current = conversations_db.get_conversation_raw_snapshot(
-            uid,
-            cid,
-            firestore_client=client,
-            field_paths=['finalization_engine', 'finalization_owner_epoch', 'sync_merged_into', bridge_field],
-        )
+        current = conversations_db.get_conversation_raw_snapshot(uid, cid, firestore_client=client, field_paths=fields)
+        if first_source is not None and not first_source:
+            first_source.append(current)
         if current is None:
             return True  # Let normal custody settle a disappeared target.
         if not python_owns_finalization(current):
-            return False
+            # This callback can retry a pending bind or acknowledge finished Go work
+            # for its own source. Redirect and effects work still requires Python custody.
+            return (
+                cid == row['conversation_id']
+                and not row.get('effects_only')
+                and (current.get('finalization_engine') == 'pending' or completed_revision(current))
+            )
         if row.get('effects_only'):
             return True  # Lazy enrichment acts on this conversation only.
         bridge = current.get(bridge_field)
@@ -200,51 +224,32 @@ def _ownership_released(row: Row, client: Any) -> bool:
     return True
 
 
-def _mutate(document_id: str, operation: Callable[[Row | None], tuple[Row | None, ResultT]]) -> ResultT:
+def _mutate(
+    document_id: str,
+    operation: Callable[[Row | None], tuple[Row | None, ResultT]],
+    *,
+    guard_deletion: bool = False,
+    prefer_create: bool = False,
+) -> ResultT:
     if not owns_runtime():
         raise RuntimeError('sync reprocess outbox requires production or a Firestore emulator')
-    return _cas(get_firestore_client(), document_id, operation)
-
-
-def _cas(client: Any, document_id: str, operation: Callable[[Row | None], tuple[Row | None, ResultT]]) -> ResultT:
-    ref = client.collection(COLLECTION).document(document_id)
-
-    # All state for one obligation is in one document. Optimistic conditional
-    # writes avoid read-lock upgrade deadlocks under simultaneous appends while
-    # fencing claims, extension and completion against the exact read revision.
-    for attempt in range(10):
-        snapshot = ref.get()
-        old = snapshot.to_dict() if snapshot.exists else None
-        before = flow_state(old)
-        new, result = operation(old)
-        if new == old:
-            return result
-        try:
-            if old is None:
-                ref.create(new)
-            else:
-                fence = firestore.LastUpdateOption(snapshot.update_time)
-                if new is None:
-                    ref.delete(option=fence)
-                else:
-                    ref.update(new, option=fence)
-            event = flow_event(before, new)
-            if event is not None:
-                record_queue_rows('enrichment_outbox', event)
-            return result
-        except (AlreadyExists, FailedPrecondition, NotFound):
-            if attempt == 9:
-                raise
-            time.sleep(random.uniform(0.005, min(0.2, 0.01 * 2**attempt)))
-    raise AssertionError('outbox CAS loop must return or raise within its retry budget')
+    return _cas(
+        get_firestore_client(), document_id, operation, guard_deletion=guard_deletion, prefer_create=prefer_create
+    )
 
 
 def mutate_row(
-    document_id: str, operation: Callable[[Row | None], tuple[Row | None, ResultT]], *, client: Any = None
+    document_id: str,
+    operation: Callable[[Row | None], tuple[Row | None, ResultT]],
+    *,
+    client: Any = None,
+    guard_deletion: bool = False,
 ) -> ResultT:
     """Public CAS entry for ``database.outbox_firestore``; resolves ``_mutate`` per call unless bound to a client."""
     if client is not None:
-        return _cas(client, document_id, operation)
+        return _cas(client, document_id, operation, guard_deletion=guard_deletion)
+    if guard_deletion:
+        return _mutate(document_id, operation, guard_deletion=True)
     return _mutate(document_id, operation)
 
 
@@ -465,12 +470,18 @@ def mark(
     snapshot_summary: bool = False,
     sync_hold: bool = False,
     merge_hold: bool = False,
+    fresh_assignment: bool = False,
+    scheduling_metadata: dict[str, Any] | None = None,
 ) -> None:
     """Record one enrichment obligation.
 
     Projection may inject a transactional mutation to commit its replay receipt
     and privacy fences with this obligation. The default retains the normal
     CAS path; both paths enqueue only after durable persistence.
+
+    A caller that just created the conversation can try a guarded outbox
+    create first. An existing obligation is still coalesced under its version.
+    It can also pass the scheduling fields committed by that assignment.
     """
     if mutate is not None and not owns_runtime():
         raise RuntimeError('sync reprocess projection requires production or a Firestore emulator')
@@ -478,9 +489,11 @@ def mark(
     stamps: list[tuple[str, str]] = []
     first_week = None
     initial_recent = None
+    metadata = scheduling_metadata if fresh_assignment else None
     if not effects_only and first_week_enabled():
         try:
-            metadata = _conversation_scheduling_metadata(uid, conversation_id)
+            if metadata is None:
+                metadata = _conversation_scheduling_metadata(uid, conversation_id)
         except Exception as error:
             record_fallback(
                 component='other',
@@ -492,8 +505,9 @@ def mark(
             )
             raise RuntimeError('first-week conversation metadata read failed; retry the outbox mark') from error
         else:
-            first_week = _first_week_for_obligation(uid, metadata=metadata)
-            initial_recent = _recent_conversation(uid, conversation_id, current, metadata=metadata)
+            first_week = _first_week_for_obligation(uid, metadata=metadata, now=current)
+    if metadata is not None and not effects_only:
+        initial_recent = _recent_conversation(uid, conversation_id, current, metadata=metadata)
     update = mark_update(
         uid,
         conversation_id,
@@ -511,7 +525,15 @@ def mark(
         merge_hold=merge_hold,
     )
     document_id = key(uid, conversation_id + ('\0effects' if effects_only else ''))
-    row, coalesced = (mutate or _mutate)(document_id, update)
+    try:
+        if mutate is None and fresh_assignment and not snapshot_summary:
+            row, coalesced = _mutate(document_id, update, guard_deletion=True, prefer_create=True)
+        elif mutate is None:
+            row, coalesced = _mutate(document_id, update, guard_deletion=True)
+        else:
+            row, coalesced = mutate(document_id, update)
+    except ConversationEffectFenced:
+        return
     record_summary_stamps(stamps)
     if coalesced:
         COALESCED.inc()
@@ -730,7 +752,7 @@ def _deadline_seconds(row: Row) -> int:
     return deadline_seconds()
 
 
-def _first_week_for_obligation(uid: str, *, metadata: dict[str, Any]) -> dict[str, Any] | None:
+def _first_week_for_obligation(uid: str, *, metadata: dict[str, Any], now: float) -> dict[str, Any] | None:
     if not first_week_enabled():
         return None
     if metadata.get('processing_tier') == 'historical':
@@ -739,9 +761,10 @@ def _first_week_for_obligation(uid: str, *, metadata: dict[str, Any]) -> dict[st
     if isinstance(stored_stamp, dict):
         return dict(stored_stamp)
     created_at = metadata.get('created_at') or metadata.get('started_at')
-    if created_at is None:
+    if not first_week_window_can_open(created_at, now=now):
         return None
-    return users_db.first_week_stamp_for(uid, created_at)
+    stamp = users_db.first_week_stamp_for(uid, created_at)
+    return stamp if first_week_open({'first_week_summary': stamp}, now=now) else None
 
 
 def summary_policy_for(row: Row) -> bool:
@@ -926,11 +949,13 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
                     custody = bool(
                         process_context and (process_context.get('redirect_to') or process_context.get('defer_reason'))
                     )
-                    if process_context and process_context.get('hold_skipped'):
-                        discarded = True  # No new paid obligation: prior receipt or late-content cap.
-                    if output is None and preserves_admitted(row) and not discarded and not blocked and not custody:
+                    settled = discarded or bool(
+                        process_context
+                        and (process_context.get('hold_skipped') or process_context.get('completed_go_revision'))
+                    )
+                    if output is None and preserves_admitted(row) and not settled and not blocked and not custody:
                         raise FirstSummaryCallbackPending('first-summary callback has no output yet')
-                    if output is not None and not summary_seen and not discarded and not blocked:
+                    if output is not None and not summary_seen and not settled and not blocked:
                         raise summary_delivery.SummaryOutputUnavailable('first-summary output is empty')
         except processing_hold.ProcessingDeferred as error:
             process_context = {'defer_reason': error.reason, 'defer_until': error.available_at}
@@ -1081,7 +1106,10 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
             # Scheduling is deferred; the original admitted deadline is not.
             return pending, pending
 
-        pending = _mutate(document_id, defer)
+        try:
+            pending = _mutate(document_id, defer, guard_deletion=True)
+        except ConversationEffectFenced:
+            return 'superseded'
         if pending is not None:
             _enqueue(pending)
         return 'deferred'
@@ -1138,7 +1166,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
     return 'superseded' if superseded else 'processed'
 
 
-def _skip_ancient_fresh(row: Row, *, now: float) -> bool:
+def skip_ancient_fresh(row: Row, *, now: float) -> bool:
     queue = enrichment_config.fresh_queue()
     dispatch = row.get('dispatch')
     return bool(
@@ -1157,6 +1185,7 @@ def sweep(
     client: Any = None,
     wake: Callable[[Row], None] | None = None,
     cursor: bool = True,
+    settle_parked: Callable[[firestore.DocumentSnapshot, Row, float], str | None] | None = None,
 ) -> dict[str, int]:
     """Re-wake due obligations; ``discard`` retires privacy-fenced rows instead (contract (b) invariant 6).
 
@@ -1166,7 +1195,7 @@ def sweep(
     ``sync_reprocess_scan`` checkpoint. An expired lease is fenced and re-woken under a new token, and
     ``wake_check_after`` throttles a row only once its wake was created.
     """
-    from utils.enrichment import scan as enrichment_scan
+    from utils.enrichment import age_gate, scan as enrichment_scan
 
     current = time.time() if now is None else now
     counts = {'repaired': 0, 'error': 0}
@@ -1219,11 +1248,15 @@ def sweep(
         last = snapshot
         recent: bool | None = None
         candidate = getattr(snapshot, 'to_dict', lambda: {})() or {}
+        release_hint: bool | None = None
 
         def released(old: Row | None) -> tuple[Row | None, bool]:
             if not old or not ownership_parked(old) or old.get('due_at') != candidate.get('due_at'):
                 return old, False
-            if not _ownership_released(old, client):
+            is_released = (
+                release_hint if release_hint is not None and old == candidate else _ownership_released(old, client)
+            )
+            if not is_released:
                 return park_for_ownership(old, current), False
             return {
                 **old,
@@ -1236,11 +1269,9 @@ def sweep(
                 'wake_check_after': 0,
             }, True
 
-        def repair(old: Row | None) -> tuple[Row | None, tuple[str, Row | None]]:
+        def repair(old: Row) -> tuple[Row, tuple[str, Row | None]]:
             nonlocal recent
-            if old is None or old.get('dormant') or old.get('lease_until', 0) > current:
-                return old, ('skipped', None)
-            if _skip_ancient_fresh(old, now=current):
+            if skip_ancient_fresh(old, now=current):
                 return old, ('skipped', None)
             row = dict(old)
             promoted = False
@@ -1305,7 +1336,7 @@ def sweep(
                 # Claim and fence the repaired binding in the same CAS. Any old
                 # task delivery becomes stale; valid backfill bindings stay put.
                 row.update(dispatch=binding, task_token=uuid.uuid4().hex, task_due_at=current)
-            if _skip_ancient_fresh(row, now=current):
+            if skip_ancient_fresh(row, now=current):
                 return old, ('skipped', None)
             if expired:
                 # Fence the old holder (invariant 1) and retire its delivery: its task already ran.
@@ -1320,6 +1351,23 @@ def sweep(
                 row.update(task_token=uuid.uuid4().hex, task_due_at=current)
             return row, ('expired' if expired else 'ready', row)
 
+        def prepare_repair(old: Row | None) -> tuple[Row | None, tuple[str, Row | None]]:
+            if ownership_parked(candidate):
+                old, released_now = released(old)
+                if not released_now:
+                    return old, ('skipped', None)
+            if old is None or old.get('dormant') or old.get('lease_until', 0) > current:
+                return old, ('skipped', None)
+            if not injected:
+                if age_gate.parked(old):
+                    return old, ('parked', None)
+                expired = age_gate.expiration_patch(old, client, now=current)
+                if expired:
+                    return expired, ('parked', None)
+            if skip_ancient_fresh(candidate, now=current):
+                return old, ('skipped', None)
+            return repair(old)
+
         def unthrottle(token: str, checked_after: float) -> Callable[[Row | None], tuple[Row | None, None]]:
             def update(old: Row | None) -> tuple[Row | None, None]:
                 if old is None or old.get('task_token') != token or old.get('wake_check_after') != checked_after:
@@ -1329,23 +1377,38 @@ def sweep(
             return update
 
         try:
+            settlement = None
+            if (
+                settle_parked is not None
+                and ownership_parked(candidate)
+                and candidate['due_at'] <= current
+                and candidate.get('sync_hold')
+                and not candidate.get('effects_only')
+                and not candidate.get('summary_repair')
+            ):
+                sources: list[Row | None] = []
+                release_hint = _ownership_released(candidate, client, first_source=sources)
+                if release_hint and sources and sources[0]:
+                    settlement = settle_parked(snapshot, sources[0], current)
+                if settlement in ('settled', 'discarded', 'stale'):
+                    if settlement != 'stale':
+                        counts[settlement] = counts.get(settlement, 0) + 1
+                    continue
             # Privacy/deletion owns retirement, even when an ancient row would otherwise be held.
-            if discard is not None and discard(snapshot.id):
+            if settlement is None and discard is not None and discard(snapshot.id):
                 counts['discarded'] += 1
                 continue
-            if ownership_parked(candidate):
-                # The existing selector can look ahead during rollback. Never probe early.
-                if candidate['due_at'] > current or not mutate(snapshot.id, released):
-                    continue
-            if not injected:
-                from utils.enrichment.age_gate import park_if_expired
-
-                if park_if_expired(snapshot.id, None, now=current, client=bound):
-                    continue
-            # The existing privacy/parking policies take precedence; gate only remaining open debt.
-            if _skip_ancient_fresh(candidate, now=current):
+            # The existing selector can look ahead during rollback. Never probe early.
+            if ownership_parked(candidate) and candidate['due_at'] > current:
                 continue
-            status, row = mutate(snapshot.id, repair)
+            # The parked row was read by this scan. Its update time can fence
+            # the release without fetching the same outbox row again.
+            if ownership_parked(candidate) and isinstance(snapshot, firestore.DocumentSnapshot):
+                status, row = _cas(client, snapshot.id, prepare_repair, scanned=snapshot)
+            else:
+                status, row = mutate(snapshot.id, prepare_repair)
+            if status == 'parked':
+                age_gate.record_parked()
             if status == 'expired' and 'expired' in counts:
                 counts['expired'] += 1
             if status == 'check' and row is not None:

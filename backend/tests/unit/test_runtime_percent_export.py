@@ -89,6 +89,7 @@ def test_all_flags_export_the_effective_runtime_values(runtime, remote):
                 'batch-vendor-routing': 29,
                 'legacy-sync': 17,
                 'new-owner-cell1': 19,
+                store.GO_FINALIZATION_BUCKET_PERCENT: 20,
             }
         )
     exported = values(registry)
@@ -100,6 +101,7 @@ def test_all_flags_export_the_effective_runtime_values(runtime, remote):
     # First-summary deadlines graduated to every owner; the export reports the permanent value.
     assert exported['first-summary'] == 100.0
     assert exported['legacy-sync'] == rp.runtime_percent('legacy-sync', env_default=0)
+    assert exported[store.GO_FINALIZATION_BUCKET_PERCENT] == (20 if remote else 0)
     assert exported['new-owner-cell1'] == rp.policy.runtime_percent(
         'new-owner-cell1', env_default=directory_routing.new_owner_percent_env()
     )

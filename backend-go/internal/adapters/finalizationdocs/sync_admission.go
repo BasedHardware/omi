@@ -23,19 +23,110 @@ const (
 // ErrFoldedSize is a serving admission refusal before Go takes custody.
 var ErrFoldedSize = errors.New("finalization documents: folded admission exceeds size budget")
 
-// PlanFoldedSync reads the owner and source revision before queue admission.
-func (s Store) PlanFoldedSync(ctx context.Context, a queue.Admitting, ref finalization.Ref) (finalization.Intent, bool, error) {
-	var intent finalization.Intent
-	var bound bool
-	err := s.foldedAdmissionTxn(ctx, a, ref, "admission_plan", func(_ *docstore.Tx, _ docstore.Ref, row document) error {
-		intent = plannedSyncIntent(ref, row)
-		bound = intent.FoldedSync() && row[foldedCustodyField] != nil
-		if intent.FoldedSync() && !bound {
-			return checkFoldedSize(row, syncBinding(intent, s.Clock.Now().UTC()))
+// AdmitFoldedSync keeps the live deletion markers and the source in the same
+// transaction as the bind. The SQL reservation remains initializing until commit.
+func (s Store) AdmitFoldedSync(ctx context.Context, a queue.Admitting, req finalization.AdmissionRequest, reserve func(finalization.Intent, bool) error) (finalization.Intent, error) {
+	ref := req.Ref
+	var reserved finalization.Intent
+	var writeWithSnapshot bool
+	admit := func(tx *docstore.Tx, path docstore.Ref, row document, version time.Time) error {
+		writeWithSnapshot = false
+		intent := plannedSyncIntent(ref, row)
+		// An aborted attempt may already have reserved SQL. Do not switch
+		// to another input or bind after the original input becomes ineligible.
+		if reserved != (finalization.Intent{}) && intent != reserved {
+			return finalization.ErrStale
 		}
-		return nil
-	})
-	return intent, bound, err
+		if intent == (finalization.Intent{}) {
+			return nil
+		}
+		bound := row[foldedCustodyField] != nil
+		var bind func() error
+		if !bound {
+			var err error
+			bind, err = s.checkPendingBind(tx, req, intent, path, row, version)
+			if err != nil {
+				return err
+			}
+			if bind == nil {
+				reserved = finalization.Intent{}
+				return nil
+			}
+		}
+		if err := reserve(intent, bound); err != nil {
+			return err
+		}
+		reserved = intent
+		if bind == nil {
+			return nil
+		}
+		writeWithSnapshot = hasHeldWakeSnapshot(req)
+		return bind()
+	}
+	err := s.foldedAdmissionTxn(ctx, a, ref, "admission", admit)
+	if writeWithSnapshot && wakeVersionConflict(err) {
+		// The commit was rejected atomically. Keep the SQL reservation tied
+		// to the same intent and recheck the source and live wake.
+		req.OutboxSnapshot = finalization.OutboxSnapshot{}
+		err = s.foldedAdmissionTxn(ctx, a, ref, "admission", admit)
+	}
+	if err != nil {
+		return finalization.Intent{}, err
+	}
+	return reserved, nil
+}
+
+func hasHeldWakeSnapshot(req finalization.AdmissionRequest) bool {
+	return req.OutboxWake != "" && !req.OutboxSnapshot.UpdateTime.IsZero() &&
+		req.OutboxSnapshot.DueAt > 0 && !math.IsInf(req.OutboxSnapshot.DueAt, 0)
+}
+
+func wakeVersionConflict(err error) bool {
+	var call *docstore.CallError
+	return errors.Is(err, docstore.ErrMissing) || (errors.As(err, &call) && call.Code == "FailedPrecondition")
+}
+
+func (s Store) checkPendingBind(tx *docstore.Tx, req finalization.AdmissionRequest, intent finalization.Intent, path docstore.Ref, row document, version time.Time) (func() error, error) {
+	if req.PendingOwnerEpoch > 0 && req.PendingOwnerEpoch != intent.OwnerEpoch-1 {
+		return nil, finalization.ErrStale
+	}
+	if req.ExpectedSourceRevision > 0 && req.ExpectedSourceRevision != intent.SourceRevision {
+		return nil, finalization.ErrSourceChanged
+	}
+	if !hasSyncPinAuthority(row, s.Clock.Now()) {
+		return nil, releaseSyncPin(tx, intent, path)
+	}
+	return s.prepareSyncBind(tx, intent, path, row, version, req)
+}
+
+func (s Store) prepareSyncBind(tx *docstore.Tx, intent finalization.Intent, path docstore.Ref, row document,
+	version time.Time, req finalization.AdmissionRequest,
+) (func() error, error) {
+	if s.StageSyncBind == nil {
+		return nil, finalization.ErrInvalid
+	}
+	patch := syncBinding(intent, s.Clock.Now().UTC(), row[pinAuthorityField])
+	if err := checkFoldedSize(row, patch); err != nil {
+		return nil, err
+	}
+	var wake heldWake
+	var err error
+	if hasHeldWakeSnapshot(req) {
+		wake.ref, err = heldWakeRef(intent.Ref)
+		wake.dueAt = req.OutboxSnapshot.DueAt + ownershipProbeSeconds
+		wake.version = req.OutboxSnapshot.UpdateTime
+	} else {
+		wake, err = readHeldWake(tx, intent.Ref, req.OutboxWake)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return func() error {
+		if err := s.StageSyncBind(tx, intent.Ref, path, patch, version); err != nil {
+			return err
+		}
+		return wake.park(tx)
+	}, nil
 }
 
 func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
@@ -46,8 +137,8 @@ func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
 	if epoch <= 0 || revision < 0 || source <= 0 {
 		return finalization.Intent{}
 	}
-	id := field[string](row, "finalization_job_id")
 	job := field[map[string]any](row, foldedCustodyField)
+	id := foldedJobID(row, job)
 	bound := finalization.Intent{Ref: ref, JobID: id, Trigger: rules.SyncUpdate, OwnerEpoch: epoch, Revision: revision, SourceRevision: field[int64](job, "source_revision")}
 	existing := matchesFoldedJob(bound, row, job)
 	lane := field[string](row, "record_lane_owner")
@@ -59,6 +150,11 @@ func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
 	// Python owns the processing-hold lifecycle. Recheck at bind time because
 	// a hold can arrive after the outbox callback reads the source.
 	_, hasProcessingHold := row["sync_processing_hold"]
+	if hasProcessingHold {
+		state := field[map[string]any](row, "sync_processing_hold")
+		held, known := state["held"].(bool)
+		hasProcessingHold = !known || held || state["pending_since"] != nil
+	}
 	pending := owner == "pending" && row[foldedCustodyField] == nil &&
 		!hasProcessingHold &&
 		!field[bool](row, "recording") && !field[bool](row, "v3_derived") &&
@@ -72,8 +168,6 @@ func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
 		Protected: field[bool](row, "is_locked") || explicitRestricted,
 	}
 	switch rules.Admission(rules.SyncUpdate, time.Time{}, false, facts) {
-	case rules.Refuse:
-		return finalization.Intent{}
 	case rules.UseBound:
 		return bound
 	case rules.BindNext:
@@ -81,40 +175,23 @@ func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
 			return finalization.Intent{Ref: ref, JobID: finalization.JobID(ref, revision+1), Trigger: rules.SyncUpdate,
 				OwnerEpoch: epoch + 1, Revision: revision + 1, SourceRevision: source}
 		}
+	case rules.Refuse:
+		return finalization.Intent{}
 	}
 	return finalization.Intent{}
 }
 
-// BindFoldedSync commits the planned ownership epoch and folded metadata.
-func (s Store) BindFoldedSync(ctx context.Context, a queue.Admitting, intent finalization.Intent) error {
-	if s.StageSyncBind == nil || !intent.FoldedSync() {
-		return finalization.ErrInvalid
-	}
-	now := s.Clock.Now().UTC()
-	return s.foldedAdmissionTxn(ctx, a, intent.Ref, "admission_bind", func(tx *docstore.Tx, ref docstore.Ref, row document) error {
-		if plannedSyncIntent(intent.Ref, row) != intent {
-			return finalization.ErrStale
-		}
-		if row[foldedCustodyField] != nil {
-			return nil
-		}
-		patch := syncBinding(intent, now)
-		if err := checkFoldedSize(row, patch); err != nil {
-			return err
-		}
-		return s.StageSyncBind(tx, intent.Ref, ref, patch)
-	})
-}
-
-func syncBinding(intent finalization.Intent, now time.Time) document {
+func syncBinding(intent finalization.Intent, now time.Time, authority any) document {
 	return document{
 		"status": string(rules.Processing), "finalization_engine": "go", "finalization_owner_epoch": intent.OwnerEpoch,
 		"finalization_job_id": intent.JobID, "finalization_revision": intent.Revision,
+		pinAuthorityField: docstore.DeleteField,
 		foldedCustodyField: document{
 			"generation": foldedGeneration, "job_id": intent.JobID, "uid": intent.Ref.Owner, "conversation_id": intent.Ref.ID,
 			"source_revision": intent.SourceRevision, "processing_trigger": string(intent.Trigger), "status": queued,
 			"finalization_engine": "go", "finalization_owner_epoch": intent.OwnerEpoch, "finalization_revision": intent.Revision,
 			"schema_version": int64(1), "created_at": now, "updated_at": now, "dispatch_generation": int64(1),
+			pinAuthorityField: authority,
 		},
 	}
 }
@@ -134,7 +211,7 @@ func checkFoldedSize(row, patch document) error {
 // winning expiry pins Python before the SQL job can become terminal.
 func (s Store) ExpireFoldedSync(ctx context.Context, g queue.Guarded, intent finalization.Intent) (bool, error) {
 	expired := false
-	err := s.foldedAdmissionTxn(ctx, g, intent.Ref, "admission_expire", func(tx *docstore.Tx, ref docstore.Ref, row document) error {
+	err := s.foldedAdmissionTxn(ctx, g, intent.Ref, "admission_expire", func(tx *docstore.Tx, ref docstore.Ref, row document, _ time.Time) error {
 		expired = true
 		if matchesFoldedJob(intent, row, field[map[string]any](row, foldedCustodyField)) {
 			expired = false
@@ -144,13 +221,16 @@ func (s Store) ExpireFoldedSync(ctx context.Context, g queue.Guarded, intent fin
 			return nil
 		}
 		// Seal this epoch even if the source advanced while SQL was waiting.
-		return tx.Update(ref, document{"finalization_engine": "python", "finalization_owner_epoch": intent.OwnerEpoch})
+		return tx.Update(ref, document{
+			"finalization_engine": "python", "finalization_owner_epoch": intent.OwnerEpoch,
+			pinAuthorityField: docstore.DeleteField,
+		})
 	})
 	return expired, err
 }
 
 func (s Store) foldedAdmissionTxn(ctx context.Context, live docstore.Live, ref finalization.Ref, phase string,
-	fn func(*docstore.Tx, docstore.Ref, document) error,
+	fn func(*docstore.Tx, docstore.Ref, document, time.Time) error,
 ) error {
 	if !s.SyncOnly {
 		return finalization.ErrInvalid
@@ -165,12 +245,14 @@ func (s Store) foldedAdmissionTxn(ctx context.Context, live docstore.Live, ref f
 			return tombstoneErr
 		}
 		var row document
+		var version time.Time
 		if !deleted {
-			if _, readErr := tx.Get(path, &row); readErr != nil {
+			var readErr error
+			if version, readErr = tx.GetVersion(path, &row); readErr != nil {
 				return readErr
 			}
 		}
-		return fn(tx, path, row)
+		return fn(tx, path, row, version)
 	})
 	if s.ObserveFoldedAttempts != nil {
 		s.ObserveFoldedAttempts(phase, attempts)

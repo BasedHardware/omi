@@ -71,4 +71,9 @@ func (t *Tx) HasChildren(parent Ref, collection string) (bool, error) {
 }
 
 // Delete removes a document as part of the current fenced transaction.
-func (t *Tx) Delete(ref Ref) error { return t.tx.Delete(t.store.client.Doc(ref.path)) }
+func (t *Tx) Delete(ref Ref) error {
+	if err := t.notePrivacyWrite(ref, true, false, nil); err != nil {
+		return err
+	}
+	return t.tx.Delete(t.store.client.Doc(ref.path))
+}

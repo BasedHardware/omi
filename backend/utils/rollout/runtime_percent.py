@@ -290,6 +290,7 @@ def effective_percents(snapshot: RampSnapshot) -> dict[str, float]:
         # Telemetry only. Go admission reads this name strictly (no last-known-good) in
         # utils/rollout/go_finalization_admission.py and opens only at exactly 100.
         'go-finalization': percent('go-finalization', 0.0),
+        store.GO_FINALIZATION_BUCKET_PERCENT: percent(store.GO_FINALIZATION_BUCKET_PERCENT, 0.0),
     }
 
 

@@ -2,6 +2,7 @@
 
 import os
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from uuid import uuid4
 
 from google.auth.credentials import AnonymousCredentials
@@ -9,6 +10,12 @@ from google.cloud import firestore
 import pytest
 
 from routers import sync_finalization_reference as reference
+from database import memory_apply_store
+from database.conversation_effect_fence import ConversationEffectSourceChanged, GoConversationEffectSource
+from models.conversation import Conversation
+from models.memory_apply import MemoryControlState
+from models.memory_operations import MemoryOperation, MemoryOperationType
+from utils.conversations import process_conversation as processor
 
 pytestmark = pytest.mark.integration
 
@@ -78,6 +85,76 @@ def test_handback_denies_previous_worker_even_if_its_job_tag_is_unchanged(claim)
     row.update({'finalization_engine': 'python', 'finalization_owner_epoch': 3})
     assert reference._read_or_reserve(client, req, reserve=True) == ('ownership_changed', None)
     assert reference.RECEIPTS not in job.get().to_dict()
+
+
+def test_eager_go_memory_commit_refuses_a_conversation_deleted_during_extraction(claim, monkeypatch):
+    client, row, _, req = claim
+    monkeypatch.setattr(processor, '_conversation_people', lambda *args: [])
+    monkeypatch.setattr(processor, 'trigger_conversation_apps', lambda *args, **kwargs: None)
+    monkeypatch.setattr(processor, 'exclude_from_derived', lambda *args, **kwargs: False)
+    monkeypatch.setattr(processor, 'serving_for', lambda *args: False)
+    monkeypatch.setattr(processor.l1_admission, 'skip', lambda *args: False)
+    monkeypatch.setattr(processor, '_sweep_owned_writer_mode', lambda uid: None)
+    monkeypatch.setattr(processor, '_memory_extraction_client', lambda source: client)
+    monkeypatch.setattr(
+        processor, 'MemoryService', lambda **kwargs: SimpleNamespace(ensure_canonical_mutation_ready=lambda uid: None)
+    )
+    monkeypatch.setattr(memory_apply_store, 'require_canonical_intake_enabled', lambda: None)
+    replacement_id = 'replace-fixture'
+    control = MemoryControlState(uid=req.owner, head_commit_id='head0', account_generation=1, source_generation=1)
+    operation = MemoryOperation.new(
+        uid=req.owner,
+        operation_type=MemoryOperationType.source_replacement,
+        source_packet_id=req.conversation,
+        target_memory_id=None,
+        evidence_ids=[],
+        logical_payload={
+            'decision': 'source_replace',
+            'replacement_id': replacement_id,
+            'replacement_digest': 'fixture',
+        },
+        account_generation=1,
+        source_generation=2,
+        observed_head_commit_id=control.head_commit_id,
+    )
+    tombstone = row.parent.parent.collection('deleted_conversations').document(req.conversation)
+
+    def commit(uid, conversation, *, effect_source=None, **kwargs):
+        tombstone.set({'deleted': True})
+        memory_apply_store.replace_conversation_source_firestore(
+            uid=uid,
+            conversation_id=conversation.id,
+            replacement_id=replacement_id,
+            replacement_digest='fixture',
+            replacement_operation=operation,
+            observed_control=control,
+            expected_source_items=[],
+            expected_reactivation_items=[],
+            writes=[],
+            require_deletion_gate=False,
+            effect_source=effect_source,
+            db_client=client,
+        )
+        pytest.fail('a deleted Go source committed a replacement')
+
+    monkeypatch.setattr(processor, '_extract_memories_canonical', commit)
+    conversation = Conversation(
+        id=req.conversation,
+        created_at=datetime.now(timezone.utc),
+        started_at=None,
+        finished_at=None,
+        structured={'overview': 'Fixture'},
+    )
+    try:
+        with pytest.raises(ConversationEffectSourceChanged):
+            processor.apply_eager_sync_enrichment(
+                req.owner,
+                conversation,
+                effect_source=GoConversationEffectSource(req.conversation, req.sync_revision, 2, req.job, req.revision),
+            )
+        assert not row.parent.parent.collection('memory_source_replacements').document(replacement_id).get().exists
+    finally:
+        tombstone.delete()
 
 
 def test_folded_receipt_stays_on_conversation_and_obeys_epoch_and_deletion(claim):
@@ -180,7 +257,12 @@ def test_eager_effects_commit_only_current_outputs(claim, monkeypatch, concurren
             tombstone.set({'deleted': True})
 
     monkeypatch.setattr(processor, 'trigger_conversation_apps', apps)
-    monkeypatch.setattr(processor, 'extract_memories', lambda uid, conversation: calls.append(('memories', uid)))
+
+    def extract(uid, conversation, *, effect_source):
+        assert isinstance(effect_source, GoConversationEffectSource)
+        calls.append(('memories', uid))
+
+    monkeypatch.setattr(processor, 'extract_memories', extract)
     monkeypatch.setattr(processor, '_save_action_items', lambda uid, *_: calls.append(('tasks', uid)))
     monkeypatch.setattr(processor, 'save_structured_vector', lambda *_: calls.append(('vector', req.owner)))
 
@@ -337,9 +419,10 @@ def test_kept_minimum_waits_for_task_settlement(claim, monkeypatch, task_failure
     )
     calls = []
 
-    def settle(owner, conversation, *, include_vector):
+    def settle(owner, conversation, *, include_vector, effect_source):
         assert owner == req.owner and is_server_minimum(conversation)
         assert not include_vector and conversation.structured.action_items == []
+        assert effect_source.revision == req.sync_revision
         assert reference.DERIVED_EFFECTS_TRANSCRIPT_FIELD not in row.get().to_dict()
         calls.append(owner)
         if task_failure:

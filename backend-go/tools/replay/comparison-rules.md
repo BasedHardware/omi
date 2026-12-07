@@ -17,8 +17,6 @@ malformed compression, or different plaintext leaves the row unexplained.
 | `conversation.transcript_segments` | Decrypt both sides and inflate the marked payload. Compare `text`, `start`, `end`, `speaker`, and `is_user`; absent `speaker` uses the model default `SPEAKER_00`. Normalize matching explicit and implicit model defaults, including derived `speaker_id` and `speaker_identity_status`. Compare non-default stored fields from either side. The value-free `$bytes` wrapper is decoded before comparison, and an already-decoded Go segment list is compared as plaintext. |
 | `conversation.user_corrections` | Require a true compression marker and storage consistent with each side's protection level; decrypt/inflate both blobs and compare correction lists. |
 | `conversation.home_display` | Decrypt both envelopes and compare card content. |
-| `episodes/{id}.content` | Decrypt both envelopes and compare episode content. |
-| `episodes/{id}.home_display` | Decrypt both envelopes and compare card content. |
 
 ## Profile refresh clocks
 
@@ -58,6 +56,7 @@ must bind to a write within that side's wipe window. A mismatch or duplicate
 stays visible. Post-wipe privacy memo tokens qualify independently of the
 pre-wipe token only when both sides rotate to fresh UUIDv4 tokens, retain the
 same schema, and leave matching blocked privacy state with evidence of a write.
+Go must stay within the paired Python privacy-document budget at both checkpoints.
 
 ## Go coordination stamps
 
@@ -78,7 +77,6 @@ from the side’s seed snapshot compares literally. Clock allowances require a w
 | --- | --- |
 | Conversation `updated_at`, `notes_written_at`, `terminal_family_at`, `title_changed_at` | Firestore timestamp; own replay window. |
 | Conversation `summary_completed_at` | Numeric Unix seconds; own replay window. |
-| `episodes/{id}.compose_deferred_at`, `created_at`, `title_changed_at` | Firestore timestamp; `created_at` alone permits up to 5 seconds after finish for the scheduled episode write. |
 | `goals/{id}.updated_at` | Firestore timestamp; own replay window. |
 | `goals/{id}/goal_history/{day}.recorded_at` | Firestore timestamp; `date` and document day must match the timestamp's UTC day. |
 | `llm_usage/{day}.last_updated` | Firestore timestamp; bucket day must match the timestamp's UTC day. |
@@ -88,12 +86,10 @@ from the side’s seed snapshot compares literally. Clock allowances require a w
 | `memory_items/{id}.captured_at`, `.updated_at`, `.valid_from` | Firestore timestamp; own replay window. |
 | `memory_items/{id}.expires_at` | Exact 48-hour source TTL from that side's own `captured_at`, with zero tolerance, and after the item's write. When both sides satisfy their own TTL, differences in absolute expiry timestamps receive `by_design:replay_clock`. |
 | `memory_source_replacements/{id}.committed_at`, `.control_state.updated_at` | Firestore timestamp; own replay window. |
-| `episode_links/{id}.updated_at` | Firestore timestamp; up to 5 seconds after finish for the scheduled link write. |
-| `episode_segment_receipts/{id}.updated_at`, `conversations/{id}/analytics_markers/{marker}.created_at` | Firestore timestamp; own replay window. |
+| `conversations/{id}/analytics_markers/{marker}.created_at` | Firestore timestamp; own replay window. |
 
 Malformed, missing, or out-of-window values add `invalid_clock` evidence and cannot justify a
-timestamp difference. The five-second allowance is limited to episode creation and episode-link
-writes; it is not applied to conversation or memory clocks.
+timestamp difference. The five-second allowance applies to scheduled hourly usage writes.
 
 The paired ordinary-sync diagnostic pins only hourly bucket selection to the invocation's UTC day
 at 12:30, shared by both sides. Stored write timestamps remain real and are checked against their
@@ -114,7 +110,8 @@ IDs may differ only after each side binds them to its own write or queue job.
 | Home version fields and `home_feed_control.generation` | Compare a nonempty token literally when the observation proves that the same field on the same document retained its pre-run value. New tokens must be UUIDv4, absent from seeded values, unique on that side, and bound to their same-side Home receipt or preparation link. |
 | `memory_state/released_memory_changes_v1.token` | Require a fresh UUIDv4 value, absent from seeded values, unique on that side, and stored in the matching owner's state document. |
 | Goal event ID and path | Each event ID matches its path, parent goal and latest progress sequence; semantic payloads are compared after removing only the independently checked ID and timestamp. |
-| `batch_pipeline_privacy/{sha256(uid)}.memo_token` and `.memo_schema` | Both sides must have a fresh Python-format UUIDv4 hex token absent from seeded values, matching memo schema, generation/account_epoch/purging/blocked/memo_blocked equal to each side's seed and to the other side, and exactly one measured document write with zero reads and deletes per finalization. |
+| `batch_pipeline_privacy/{sha256(uid)}.memo_token` and `.memo_schema` | Both sides must have distinct, fresh Python-format UUIDv4 hex tokens absent from seeded values, matching memo schema, and generation/account_epoch/purging/blocked/memo_blocked equal to each side's seed and to the other side. Measured Go reads, writes and deletes must each be at most the paired Python count for the same privacy document. |
+| `sync_reprocess_outbox/{id}.summary_seen_by` | Platform ruling `01a239da-72b5-779a-8892-c79020bbff04` permits Python's own receipt-owner UUIDv4 against explicit Go null when both receipts are dormant, settled, have cleared dispatch subjects, share an integer row version, and have zero lease expiry. The pre-erasure comparison also requires the receipt to be absent from both final views under the paired erasure checks. |
 
 `invalid_token_binding` rows include a per-slot `failure_reason` such as
 `prepared_source_version_mismatch` or `home_dirty_receipt_missing`. The reason contains no token
@@ -137,12 +134,102 @@ a present Go conversation without a resolver result produce a pre-wipe
 `missing_in_go` difference. Captured resolver results and speaker envelopes must
 pass their own witness checks. Post-erase documents and effects are compared as usual.
 
+## Stock comparison rules for the serving handback
+
+R-20261203-08 requires a pinned 42-case cost replay with no normal-path
+overage and a saved M5 stock comparison with zero unexplained differences
+before requesting panel or Luna review. Publisher checks run for every bundle.
+
+- **Go-written bookkeeping.** Qualify an exact document field only after a
+  reader search on Python main and a passing rollback test for that document
+  type. The test must write the Go document, hand it back to Python, and
+  compare the Python serving result with its Python-written control. At main
+  `9eddb8a95ff270c5a0ce8c9b7a34127ae7772705`, run
+  `git grep -n -E 'claim_attempts|attempt_count|lease_epoch|finalization_job_id|go_finalization_custody|CUSTODY_FIELD' <sha> -- backend`.
+  Outbox claim decoding and retry increment read `claim_attempts`
+  (`database/outbox_firestore.py`). Finalization jobs read attempt counters,
+  epochs and job bindings (`database/conversation_finalization_jobs.py`).
+  Batch summary debt reads the job binding (`database/batch_summary_debt.py`).
+  The serving successor also reads custody through `CUSTODY_FIELD` in
+  `models/finalization_owner.py`. Keep these differences visible. Per-phase
+  observer counts are Go transaction diagnostics. They provide no evidence
+  for suppressing similarly named stored fields. Existing named timestamp
+  rules continue to check their own replay windows. A window alone authorizes
+  no additional write timestamp.
+- **Dormant outbox claim attempts (R-20261203-08).** Both
+  `sync_reprocess_outbox` rows must be dormant, have an explicit null owner,
+  and have a zero lease. The rule covers only missing or differing
+  nonnegative integer `claim_attempts`. The case 040 rollback test exercises
+  both captured row shapes, each with and without the counter. Python returns
+  STALE on push and no pull claim, with no callback, wake, or row write.
+- **Python bookkeeping replaced by Go.** A recorded disposition must cover
+  the class and the document type must pass the same rollback guard.
+  `summary_processing_owner` participates in Python summary lease and donor
+  checks (`database/summary_processing.py` and `database/smart_merge.py`).
+  The recorded folded custody disposition depended on verified terminal
+  ownership. Keep this field visible pending a rollback guard and an executable
+  predicate covering that disposition.
+- **Retired Episodes engine.** The deletion in #26698 and #26679 removes
+  user `episodes` and
+  `episode_segment_receipts` documents, and the legacy attach and membership
+  payload in `episode_links`, including the version-only `recorded_timeline`
+  fence written by the retired Episode transaction. Apply the projection on each side at final and
+  pre-erasure comparison. Preserve Home control, dirty receipts, unknown
+  fields, and the live pipeline ledger clocks. Raw capture data still feeds
+  erasure and Home evidence checks. For the Home-facing conversation
+  `episode_id`, R-20261203-08 permits exclusion when frozen Python has a
+  non-null value and the paired Go conversation has an absent or null value.
+  On main `9977638e`, `conversation_recorded_time.py` omits this retired
+  write, and the Python Home readers only project it. The rollback guard
+  `test_rollback_home_read_preserves_feed_item_without_retired_episode_id`
+  compares the entire Python Home feed item after reading both source shapes.
+  A non-null Go value remains unexplained even when both lanes match.
+
+## R7 custody evidence index
+
+The custody ruling for serving head `81fbdab3efeb813430f48b3b3e6c85875cb5c182`
+and frozen Python `b6f42614d538a82016f16ced72c73bc0aef81100` applies to the
+152 row IDs in the saved M5 ledger, 76 per run. Each run has 70 rows for
+completed folded bindings and their Python owner fields, five Python owner
+value differences on BYOK refusals, and one Go unreadable-ciphertext dead
+letter. This is historical ruling evidence. Stock scoring requires the class predicate and rollback guard above. [Platform ruling](https://multica.ai/issues/SCA-6041#comment-01a23b09-66a3-7bc8-adbf-846ca3c36c7e) ·
+[Row ledger and coverage](https://multica.ai/issues/SCA-6042#comment-01a23afe-1d56-77b4-a9da-b714b25174a8).
+
+The focused Go emulator tests ran on the serving head:
+
+- `TestFoldedSyncLeaseRequiresMatchingGenerationAndBothDeletionGuards` checks
+  the epoch, source, tombstone and account-deletion fences.
+  [Folded sync tests](../../internal/adapters/finalizationdocs/folded_sync_test.go).
+- `TestInterruptedHandbackRequiresCommittedV2Receipt` checks that interrupted
+  handback requires a committed receipt and fences the former Go owner.
+  [Handback tests](../../internal/adapters/finalizationdocs/handback_test.go).
+- `TestCompletedHandbackSealsEpochAndKeepsReceipts` checks that completed
+  handback preserves receipts and rejects the former claimant.
+  [Handback tests](../../internal/adapters/finalizationdocs/handback_test.go).
+- `TestFoldedEmptyDiscardLedgerReconcilesWithoutResurrectingErasedRows` and
+  `TestFoldedRichSummaryLedgerReconcilesWithoutResurrectingErasedRows` check
+  that reconciliation cannot recreate an erased ledger in either terminal path.
+  [Ledger tests](../../internal/adapters/finalizationdocs/noise_ledger_test.go).
+
+The two grace-cancellation emulator witnesses use the same pinned lane heads:
+
+- Go's `TestGraceCancellationReusesTheFoldedBinding` uses an explicit
+  `cancelled` marker after pending deletion. The old epoch stays fenced and
+  the current binding resumes. [Go witness source and result](https://multica.ai/issues/SCA-6041#comment-01a23b00-7296-7df8-91e5-266c3db202fb).
+- Frozen Python's `test_grace_cancellation_requires_a_fresh_outbox_wake` runs
+  the grace-restore transaction. The retired wake stays stale and a fresh mark
+  can be claimed. [Python witness source and result](https://multica.ai/issues/SCA-6041#comment-01a23b00-7296-7df8-91e5-266c3db202fb).
+
 ## Go gap and Python bug
 
 `go_finalization_notes_input_hash` and `go_finalization_notes_output_hash` are `go_gap` on
 SCA-3551: Go will write Python's notes keys instead. They are not approved as by design.
-`conversation.finalization_job_id` is also `go_gap`: the Go status route resolves that pointer
-and returns it as `job_id`, while the Go ID breaks Python's status lookup.
+The 2026-12-03 Platform ruling approves a Go-only `conversation.finalization_job_id`
+when its folded `conversation_v1` custody binds the same job, owner, conversation,
+epoch and revision and reports `completed` for ordinary sync. W1's rollback
+guard exercises `GET /v1/conversations/{conversation_id}/finalization` with Workerd
+unavailable, checking 200 with the binding and 404 after removing or changing it.
+Dead letters and other job ID differences stay unexplained.
 
 The unreadable-ciphertext case compares Python's first-summary retries through its durable
 enrichment age park with Go's unreadable-ciphertext dead letter. The status difference and
@@ -202,3 +289,24 @@ result after the worker fences a deleted row or erasure removes the owner and qu
 records. The oracle requires the corresponding Go departure evidence and retains the
 literal conversation difference. Python still needs its witness. A present Go
 conversation or an unproved departure still needs a Go witness.
+
+### Assignment index
+
+R-20261203-08 allows a lifecycle-end presence difference for a whole
+`users/{owner}/sync_assignment/recent` or UTC-day index document when
+the same case's paired post-assignment checkpoint has the exact same
+keys and ordered entries on both sides. The document must belong to the
+paired owner, have the index document shape, and appear in that checkpoint.
+For a proved erasure, the rule applies only to the before-erasure lifecycle
+view. Field differences and captures with missing or mismatched checkpoints
+remain unexplained. Keep the checkpoint in the private stock input.
+
+## Home ledger completion clocks
+
+Platform's 2026-12-05 ruling covers `home_ready_at` and `episode_done_at` on
+`users/{owner}/pipeline_ledger/{capture}`. Both lanes must have written these
+numeric clocks within their replay windows. Each completed ledger must preserve
+its seeded `end_at`, order capture end before or at Home readiness, completion,
+and the terminal write, and expire exactly 26 hours after that write at
+Firestore microsecond precision. The same check applies to the paired
+pre-erasure snapshot. Other ledger fields still compare independently.
