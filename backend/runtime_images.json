@@ -686,6 +686,7 @@
         "langsmith",
         "langsmith.Client",
         "numpy",
+        "onnxruntime",
         "openai",
         "openai.AsyncOpenAI",
         "openai.OpenAI",
