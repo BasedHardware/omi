@@ -628,7 +628,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     const SizedBox(height: 3),
                     Text(
                       label,
-                      maxLines: 1,
+                      // Two lines: at the largest text size a long label lost its last word.
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: _rowSubtitleStyle(color),
                     ),
@@ -809,7 +810,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     const SizedBox(height: 3),
                     Text(
                       label,
-                      maxLines: 1,
+                      // Two lines: at the largest text size a long label lost its last word.
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: _rowSubtitleStyle(color),
                     ),

@@ -223,7 +223,8 @@ class WalListItem extends StatelessWidget {
                               const SizedBox(height: 3),
                               Text(
                                 statusLabel,
-                                maxLines: 1,
+                                // Two lines: at the largest text size a long label lost its last word.
+                                maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(color: statusColor, fontSize: 12),
                               ),
