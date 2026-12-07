@@ -84,7 +84,7 @@ jobs:
         run: |
           set -euo pipefail
           # Resolve the pull request's merge base against a live base ref.
-          git fetch --no-tags --filter=blob:none "origin/+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          git fetch --no-tags --filter=blob:none origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
           changed_files="$RUNNER_TEMP/backend-emulator-pr-files.nul"
           scripts/changed-files --null "origin/$BASE_REF...$HEAD_SHA" > "$changed_files"
           printf 'changed_files_file=%s\n' "$changed_files" >> "$GITHUB_OUTPUT"
