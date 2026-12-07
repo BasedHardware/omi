@@ -7,8 +7,8 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
+import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
@@ -221,16 +221,16 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     _finishing = false;
   }
 
-  String _background(int index) {
+  OnboardingBackdrop _backdrop(int index) {
     switch (index) {
       case kNotificationsPage:
       case kLocationPage:
       case kBackgroundPage:
-        return Assets.images.onboardingBg3.path;
+        return OnboardingBackdrop.permissions;
       case kPrimaryLanguagePage:
-        return Assets.images.onboardingBg4.path;
+        return OnboardingBackdrop.language;
       default:
-        return Assets.images.onboardingBg1.path;
+        return OnboardingBackdrop.general;
     }
   }
 
@@ -304,26 +304,9 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   }
 
   Widget _stepPage(BuildContext context) {
-    final media = MediaQuery.of(context);
-    return Scaffold(
-      body: Stack(
-        children: [
-          Container(
-            height: media.size.height,
-            decoration: BoxDecoration(
-              image: DecorationImage(
-                image: ResizeImage(
-                  AssetImage(_background(_index)),
-                  width: (media.size.width * media.devicePixelRatio).round(),
-                  height: (media.size.height * media.devicePixelRatio).round(),
-                ),
-                fit: BoxFit.cover,
-              ),
-            ),
-          ),
-          KeyedSubtree(key: ValueKey(_index), child: _page(_index)),
-        ],
-      ),
+    return OnboardingStepShell(
+      backdrop: _backdrop(_index),
+      child: KeyedSubtree(key: ValueKey(_index), child: _page(_index)),
     );
   }
 }

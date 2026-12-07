@@ -5,7 +5,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/services/live_preview/live_preview_controller.dart';
@@ -19,8 +18,6 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
 import 'package:omi/pages/home/home_content.dart';
-import 'package:omi/pages/home/widgets/battery_info_widget.dart';
-import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/app_update/app_update_notice.dart';
 import 'package:omi/services/capture/capture_mute_source.dart';
@@ -28,7 +25,6 @@ import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/capture/home_row_telemetry.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
 import 'package:omi/providers/conversation_provider.dart';
-import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -36,11 +32,11 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/widgets/home_bottom_bar.dart';
-import 'package:omi/widgets/header_circle_button.dart';
 import 'package:omi/widgets/upgrade_alert.dart';
 
 import '../fakes.dart';
 import '../harness.dart';
+import '../home_shell.dart';
 
 enum AuditLive { idle, pendant, pendantPaused, phone, phonePaused, phoneAfterPendant, pendantOutage, pendantNoAudio }
 
@@ -123,23 +119,25 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
       ? []
       : [
           TranscriptSegment(
-              id: 's1',
-              text: 'So the plan is to ship the recording changes on Friday.',
-              speaker: 'SPEAKER_0',
-              isUser: true,
-              personId: null,
-              start: 0,
-              end: 4,
-              translations: []),
+            id: 's1',
+            text: 'So the plan is to ship the recording changes on Friday.',
+            speaker: 'SPEAKER_0',
+            isUser: true,
+            personId: null,
+            start: 0,
+            end: 4,
+            translations: [],
+          ),
           TranscriptSegment(
-              id: 's2',
-              text: 'And let us keep the pendant flow exactly as it is.',
-              speaker: 'SPEAKER_1',
-              isUser: false,
-              personId: null,
-              start: 4,
-              end: 9,
-              translations: []),
+            id: 's2',
+            text: 'And let us keep the pendant flow exactly as it is.',
+            speaker: 'SPEAKER_1',
+            isUser: false,
+            personId: null,
+            start: 4,
+            end: 9,
+            translations: [],
+          ),
         ];
   @override
   List<ConversationPhoto> get photos => const [];
@@ -195,95 +193,29 @@ class _CallInProgress extends ChangeNotifier implements PhoneCallProvider {
   @override
   List<TranscriptSegment> get transcriptSegments => [
         TranscriptSegment(
-            id: 'c1',
-            text: 'Thanks for calling back, I have the quote ready.',
-            speaker: 'SPEAKER_1',
-            isUser: false,
-            personId: null,
-            start: 0,
-            end: 4,
-            translations: []),
+          id: 'c1',
+          text: 'Thanks for calling back, I have the quote ready.',
+          speaker: 'SPEAKER_1',
+          isUser: false,
+          personId: null,
+          start: 0,
+          end: 4,
+          translations: [],
+        ),
       ];
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-final auditPendant = BtDevice(id: 'd1', name: 'Omi Device', type: DeviceType.omi, rssi: -40);
+final auditPendant = BtDevice(
+  id: 'd1',
+  name: 'Omi Device',
+  type: DeviceType.omi,
+  rssi: -40,
+);
 
-/// Home as HomePage lays it out: header (device chip, settings), content, the tab bar, and the
-/// [Ask Omi | record] row floating above it.
-/// Mirrors HomePage's layout: the header, the Home | Tasks switcher, Home, and the floating
-/// Ask Omi row.
-class HomeFrame extends StatelessWidget {
-  const HomeFrame({super.key, this.tasks});
-
-  /// The Tasks page to show instead of Home (Tasks selected in the switcher; no chat bar there).
-  final Widget? tasks;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        backgroundColor: Theme.of(context).colorScheme.surface,
-        titleSpacing: NavigationToolbar.kMiddleSpacing - (kMinTapTarget - kHeaderCircleDiameter) / 2,
-        title: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          const Flexible(
-            child: Padding(
-              padding: EdgeInsets.only(left: (kMinTapTarget - kHeaderCircleDiameter) / 2),
-              child: BatteryInfoWidget(),
-            ),
-          ),
-          Row(children: [
-            HeaderCircleButton(
-              semanticLabel: 'Your days',
-              onTap: () {},
-              icon: FaIcon(FontAwesomeIcons.calendar, size: 16, color: OmiColors.textSecondary),
-            ),
-            HeaderCircleButton(
-              semanticLabel: 'Search',
-              onTap: () {},
-              icon: Icon(Icons.search, size: 20, color: OmiColors.textSecondary),
-            ),
-            // As HomePage: a dot on the gear while a store update waits in Settings.
-            ListenableBuilder(
-              listenable: AppUpdateNotice.instance,
-              builder: (context, _) => HeaderCircleButton(
-                semanticLabel: 'Settings',
-                showDot: AppUpdateNotice.instance.available,
-                onTap: () {},
-                icon: FaIcon(FontAwesomeIcons.gear, size: 16, color: OmiColors.textSecondary),
-              ),
-            ),
-          ]),
-        ]),
-      ),
-      body: Stack(children: [
-        Column(children: [
-          HomeTabSwitcher(onTabTap: (_, __) {}),
-          Expanded(child: tasks ?? const HomeContentPage()),
-        ]),
-        if (tasks == null) const HomeChatBarBackdrop(),
-        if (tasks == null)
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: homeChatBarOffset(context),
-            child: const _AskOmiBar(),
-          ),
-      ]),
-    );
-  }
-}
-
-/// Copy of HomePage._buildChatBar's look.
-class _AskOmiBar extends StatelessWidget {
-  const _AskOmiBar();
-
-  @override
-  Widget build(BuildContext context) => const HomeAskOmiButton();
-}
+/// Shared Home shell used across visual audit scenarios and unit render tests.
+typedef HomeFrame = HomeRenderShell;
 
 Future<void> _runHome(
   AuditRun a,
@@ -294,14 +226,31 @@ Future<void> _runHome(
   Finder? longPress,
   String action = 'Home',
 }) async {
-  await a.pump(const HomeFrame(), scaffold: false, providers: [
-    ChangeNotifierProvider<DeviceProvider>.value(
+  await a.pump(
+    const HomeFrame(requestInitialLoad: false),
+    scaffold: false,
+    providers: [
+      ChangeNotifierProvider<DeviceProvider>.value(
         value: pendantConnected
-            ? AuditDeviceProvider(connected: true, battery: 72, device: auditPendant)
-            : AuditDeviceProvider()),
-    ChangeNotifierProvider<CaptureProvider>.value(value: AuditCaptureProvider(live)),
-    if (call) ChangeNotifierProvider<PhoneCallProvider>.value(value: _CallInProgress()),
-  ]);
+            ? AuditDeviceProvider(
+                connected: true,
+                battery: 72,
+                device: auditPendant,
+              )
+            : AuditDeviceProvider(),
+      ),
+      ChangeNotifierProvider<CaptureProvider>.value(
+        value: AuditCaptureProvider(live),
+      ),
+      ChangeNotifierProvider<ConversationProvider>.value(
+        value: seededHomeConversationProvider(),
+      ),
+      if (call)
+        ChangeNotifierProvider<PhoneCallProvider>.value(
+          value: _CallInProgress(),
+        ),
+    ],
+  );
   if (tap != null) await a.tap(tap);
   if (longPress != null) await a.longPress(longPress);
   await a.shot(action);
@@ -314,43 +263,34 @@ Future<void> _runFeed(
   String? action,
   Future<void> Function(BuildContext home)? then,
 }) async {
-  final now = DateTime.now();
-  ServerConversation convo(String id, String title, String emoji, DateTime at, int minutes) => ServerConversation(
-        id: id,
-        createdAt: at,
-        startedAt: at,
-        finishedAt: at.add(Duration(minutes: minutes)),
-        structured: Structured(title, 'Overview', emoji: emoji, category: 'work'),
-        status: ConversationStatus.completed,
-      );
-  final today = DateTime(now.year, now.month, now.day);
-  final items = [
-    convo('h1', 'Device Connection Troubleshooting', '🔧', today.add(const Duration(hours: 9, minutes: 12)), 2),
-    convo('h2', 'Trying to Identify a Place', '📍', today.subtract(const Duration(hours: 1, minutes: 42)), 3),
-    convo('h3', 'Dinner, a Mall Walk, and Plans for Tomorrow', '🍽️',
-        today.subtract(const Duration(hours: 2, minutes: 50)), 49),
-    convo('h4', 'Omi Reliability Talk on Stage', '🎤', today.subtract(const Duration(hours: 9)), 31),
-    convo('h5', 'Weekly Sync', '📅', today.subtract(const Duration(days: 6, hours: 7)), 32),
-  ];
-  final conversations = ConversationProvider(
-    conversationListFetcher: () async => (items: items, ok: true),
-    isSignedIn: () => true,
-  )
-    ..conversations = items
-    ..groupConversationsByDate();
-  await a.pump(const HomeFrame(), scaffold: false, providers: [
-    ChangeNotifierProvider<DeviceProvider>.value(
+  await a.pump(
+    const HomeFrame(requestInitialLoad: false),
+    scaffold: false,
+    providers: [
+      ChangeNotifierProvider<DeviceProvider>.value(
         value: live == AuditLive.idle
             ? AuditDeviceProvider()
-            : AuditDeviceProvider(connected: true, battery: 89, device: auditPendant)),
-    ChangeNotifierProvider<CaptureProvider>.value(value: AuditCaptureProvider(live)),
-    ChangeNotifierProvider<ConversationProvider>.value(value: conversations),
-  ]);
+            : AuditDeviceProvider(
+                connected: true,
+                battery: 89,
+                device: auditPendant,
+              ),
+      ),
+      ChangeNotifierProvider<CaptureProvider>.value(
+        value: AuditCaptureProvider(live),
+      ),
+      ChangeNotifierProvider<ConversationProvider>.value(
+        value: seededHomeConversationProvider(),
+      ),
+    ],
+  );
   if (then != null) {
     await then(a.tester.element(find.byType(HomeContentPage)));
     await a.settle();
   }
-  await a.shot(action ?? (live == AuditLive.idle ? 'Open the app: Home' : 'Open the app while recording'));
+  await a.shot(
+    action ?? (live == AuditLive.idle ? 'Open the app: Home' : 'Open the app while recording'),
+  );
 }
 
 /// Offers [version] on [AppUpdateNotice] for one scenario, as Home's update check does.
@@ -362,15 +302,26 @@ void _offerUpdate(String version) {
 const _updateNotes = '• Faster sync for long recordings\n• Fixes for Bluetooth reconnects';
 
 Future<void> _runLivePage(AuditRun a, AuditLive live) async {
-  await a.pump(const LiveEpisodePage(), scaffold: false, providers: [
-    ChangeNotifierProvider<CaptureProvider>.value(value: AuditCaptureProvider(live)),
-    if (live == AuditLive.pendant ||
-        live == AuditLive.pendantPaused ||
-        live == AuditLive.pendantOutage ||
-        live == AuditLive.pendantNoAudio)
-      ChangeNotifierProvider<DeviceProvider>.value(
-          value: AuditDeviceProvider(connected: true, battery: 72, device: auditPendant)),
-  ]);
+  await a.pump(
+    const LiveEpisodePage(),
+    scaffold: false,
+    providers: [
+      ChangeNotifierProvider<CaptureProvider>.value(
+        value: AuditCaptureProvider(live),
+      ),
+      if (live == AuditLive.pendant ||
+          live == AuditLive.pendantPaused ||
+          live == AuditLive.pendantOutage ||
+          live == AuditLive.pendantNoAudio)
+        ChangeNotifierProvider<DeviceProvider>.value(
+          value: AuditDeviceProvider(
+            connected: true,
+            battery: 72,
+            device: auditPendant,
+          ),
+        ),
+    ],
+  );
   await a.shot('The live page');
 }
 
@@ -390,7 +341,10 @@ void _seedVisibleWedgeEpisode() {
   );
   CaptureWedgeMonitor.instance = monitor;
   for (var i = 0; i < CaptureWedgeMonitor.zeroByteThreshold; i++) {
-    final handle = monitor.onCaptureSessionConnected(deviceId: auditPendant.id, source: 'omi');
+    final handle = monitor.onCaptureSessionConnected(
+      deviceId: auditPendant.id,
+      source: 'omi',
+    );
     monitor.onCaptureSessionEnded(handle, binaryBytesSent: 0);
   }
   addTearDown(() {
@@ -424,7 +378,10 @@ CaptureWedgeMonitor _seededCaptureAttention() {
     pendingSeconds: 47 * 60,
   );
   for (var i = 0; i < CaptureWedgeMonitor.zeroByteThreshold; i++) {
-    final handle = monitor.onCaptureSessionConnected(deviceId: auditPendant.id, source: 'omi');
+    final handle = monitor.onCaptureSessionConnected(
+      deviceId: auditPendant.id,
+      source: 'omi',
+    );
     monitor.onCaptureSessionEnded(handle, binaryBytesSent: 0);
   }
   return monitor;
@@ -468,13 +425,24 @@ final captureScenarios = <AuditScenario>[
     run: (a) async {
       _offerUpdate('1.0.606');
       // As HomePage.initState: toasts float above the Ask Omi bar while Home is showing.
-      addTearDown(OmiFeedback.claimBottomClearance((ctx) => homeChatBarClearance(ctx) - homeBottomInset(ctx)));
+      addTearDown(
+        OmiFeedback.claimBottomClearance(
+          (ctx) => homeChatBarClearance(ctx) - homeBottomInset(ctx),
+        ),
+      );
       await _runFeed(
         a,
         action: 'Open the app two versions behind',
         then: (home) async {
-          unawaited(OmiFeedback.offer(home, home.l10n.updateReadyToast('1.0.606'),
-              icon: Icons.system_update_rounded, actionLabel: home.l10n.update, onAction: () {}));
+          unawaited(
+            OmiFeedback.offer(
+              home,
+              home.l10n.updateReadyToast('1.0.606'),
+              icon: Icons.system_update_rounded,
+              actionLabel: home.l10n.update,
+              onAction: () {},
+            ),
+          );
         },
       );
       expect(find.text('Omi 1.0.606 is ready'), findsOneWidget);
@@ -494,7 +462,14 @@ final captureScenarios = <AuditScenario>[
         a,
         action: 'Open the app on a version that is no longer supported',
         then: (home) async {
-          unawaited(showUpdatePrompt(home, required: true, onUpdate: () {}, onLater: () {}));
+          unawaited(
+            showUpdatePrompt(
+              home,
+              required: true,
+              onUpdate: () {},
+              onLater: () {},
+            ),
+          );
         },
       );
       expect(find.text('Update required'), findsOneWidget);
@@ -512,7 +487,14 @@ final captureScenarios = <AuditScenario>[
         action: 'Open the app with a store update waiting (old behavior)',
         then: (home) async {
           unawaited(
-              showUpdatePrompt(home, required: false, releaseNotes: _updateNotes, onUpdate: () {}, onLater: () {}));
+            showUpdatePrompt(
+              home,
+              required: false,
+              releaseNotes: _updateNotes,
+              onUpdate: () {},
+              onLater: () {},
+            ),
+          );
         },
       );
       expect(find.text('Update available'), findsOneWidget);
@@ -631,9 +613,18 @@ final captureScenarios = <AuditScenario>[
       // settle so its row is on screen with the others.
       await a.tester.pump();
       await a.tester.pump(const Duration(milliseconds: 100));
-      expect(find.byKey(const Key('activity_attention_capture_link')), findsOneWidget);
-      expect(find.byKey(const Key('activity_attention_storage')), findsOneWidget);
-      expect(find.byKey(const Key('activity_attention_upload_stalled')), findsOneWidget);
+      expect(
+        find.byKey(const Key('activity_attention_capture_link')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('activity_attention_storage')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('activity_attention_upload_stalled')),
+        findsOneWidget,
+      );
       await a.shot('Settings › Activity log: capture problems sit under Processing history');
     },
   ),
@@ -665,11 +656,19 @@ final captureScenarios = <AuditScenario>[
         ),
         scaffold: false,
       );
-      expect(find.byKey(const Key('activity_attention_sync_stalled')), findsOneWidget);
+      expect(
+        find.byKey(const Key('activity_attention_sync_stalled')),
+        findsOneWidget,
+      );
       expect(find.text("Omi isn't syncing"), findsOneWidget);
       // The only capture problem: no other attention row shares the section.
-      expect(find.byKey(const Key('activity_attention_upload_stalled')), findsNothing);
-      await a.shot('Settings › Activity log: the sustained sync stall sits under Processing history');
+      expect(
+        find.byKey(const Key('activity_attention_upload_stalled')),
+        findsNothing,
+      );
+      await a.shot(
+        'Settings › Activity log: the sustained sync stall sits under Processing history',
+      );
     },
   ),
   AuditScenario(
