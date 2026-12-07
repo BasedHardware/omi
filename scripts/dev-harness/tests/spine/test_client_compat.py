@@ -96,12 +96,15 @@ def test_two_confirmed_releases_cover_first_four_endpoint_families():
 def test_ci_release_wiring_selects_fixture_only_changes(tmp_path):
     # Execute the existing job's actual scope shell with a read-only Git stub.
     workflow = (ROOT / '.github/workflows/backend-hermetic-e2e.yml').read_text()
-    assert 'uses: ./.github/actions/detect-changes' in workflow
-    assert re.search(r"backend_hermetic:\s*'true'", workflow)
+    if 'uses: ./.github/actions/detect-changes' not in workflow:
+        raise RuntimeError('workflow no longer delegates to detect-changes')
+    if not re.search(r"backend_hermetic:\s*'true'", workflow):
+        raise RuntimeError('workflow no longer enables backend_hermetic')
     action = (ROOT / '.github/actions/detect-changes/action.yml').read_text()
     block = next((block for block in re.findall(r'      run: \|\n((?:        .*\n|\n)+)', action)
                   if 'changed_files=' in block), None)
-    assert block is not None, 'hermetic scope shell moved out of detect-changes'
+    if block is None:
+        raise RuntimeError('hermetic scope shell moved out of detect-changes')
     script = '\n'.join(line[8:] for line in block.splitlines())
     git = tmp_path / 'git'
     git.write_text('#!/bin/sh\ncase "$1" in\ncat-file) exit 0;;\ndiff) printf "%s\\n" "$CASE_PATH";;\n*) exit 2;;\nesac\n')
