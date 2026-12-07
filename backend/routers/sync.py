@@ -129,6 +129,7 @@ from models.sync_contract import SYNC_LOCAL_FILES_V2_RESPONSES
 from models.geolocation import geolocation_from_private_header
 from models.sync_audio import AudioPrecacheResponse, AudioUrlsResponse
 from routers.listen.contracts import persisted_started_seconds
+from config.go_batch import session_log_configured
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.sync.cap_hold import hold_capture_if_exhausted
 from utils.sync.admission_responses import (
@@ -136,6 +137,7 @@ from utils.sync.admission_responses import (
     sync_content_in_progress_response,
     sync_finalization_retrying,
 )
+from utils.batch_pipeline.intake_support import sync_unavailable_response
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.analytics import record_sync_v1_usage as record_usage
 from utils.other import endpoints as auth
@@ -1387,7 +1389,10 @@ async def sync_local_files_v2(
                 content={'code': 'sync_repair_bundle_changed', 'detail': 'Retain the original complete local upload'},
             )
 
-        session_pin = await go_session.admission_pin(uid, byok_enabled)
+        routing_pin = await go_session.admission_pin(uid)
+        session_pin = routing_pin if routing_pin.admits_go else None
+        if session_pin is not None and (byok_enabled or not session_log_configured()):
+            return sync_unavailable_response()
         ledger = None if session_pin else await run_blocking(db_executor, legacy_dark.read_ledger_row, uid, content_id)
         if ledger and ledger.get('status') == 'owner_cancelled':
             return owner_cancelled_response(ledger.get('job_id'), total_files=len(files), lane=lane_decision.lane.value)
@@ -1646,7 +1651,7 @@ async def sync_local_files_v2(
                     'filenames': filenames,
                     'capture_evidence_claims': capture_claims,
                     'raw_capture_paths': archive_paths,
-                    **({'_go_session_pin': session_pin} if session_pin is not None else {}),
+                    '_go_session_pin': routing_pin,
                 },
                 record_router=registered_record_response,
                 policy=batch_policy,

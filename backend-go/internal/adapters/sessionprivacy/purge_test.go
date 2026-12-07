@@ -23,8 +23,10 @@ func TestPurgeKeepsRowsUntilObjectsAreGoneAndFencesReplay(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.EnqueueConversation(ctx, "owner", "conv"); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if err := s.EnqueueConversation(ctx, "owner", "conv"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := s.Admit(ctx, "owner", []Capture{{Start: 1, End: 2}}, 0, func() error {
 		t.Fatal("targetless capture admitted before the deletion range was known")
@@ -70,6 +72,9 @@ func TestPurgeKeepsRowsUntilObjectsAreGoneAndFencesReplay(t *testing.T) {
 		return nil
 	}); !errors.Is(err, queue.ErrErased) {
 		t.Fatalf("admission = %v", err)
+	}
+	if err := s.EnqueueConversation(ctx, "owner", "conv"); err != nil {
+		t.Fatal(err)
 	}
 	if age, err := s.OldestPendingAge(ctx); age != 0 || err != nil {
 		t.Fatalf("pending purge age = %v, %v", age, err)

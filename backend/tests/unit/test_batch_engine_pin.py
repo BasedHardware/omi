@@ -2,7 +2,6 @@
 
 import pytest
 
-from config.policy import BatchUnitPolicy
 from database.batch_engine_pin import (
     EnginePin,
     GoAdmissionRequired,
@@ -55,42 +54,23 @@ def test_corrupt_pin_fails_closed_and_survives_protection_cleanup(pin):
     assert pin_fields(row) == pin
 
 
-@pytest.mark.parametrize('source_switch', [None, 'true'])
-def test_coalescing_and_source_reuse_allow_go_cohort(monkeypatch, source_switch):
-    monkeypatch.setattr('config.policy.resolve_batch_policy', lambda _uid: BatchUnitPolicy(live_record_enabled=False))
-    monkeypatch.setenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', 'true')
-    if source_switch is None:
-        monkeypatch.delenv('BATCH_SOURCE_REUSE_ENABLED', raising=False)
-    else:
-        monkeypatch.setenv('BATCH_SOURCE_REUSE_ENABLED', source_switch)
-
-    require_go_cohort('owner', {'byok': {'active': False}})
-
-
-def test_native_record_requires_go_session_configuration(monkeypatch):
-    monkeypatch.setattr('config.policy.resolve_batch_policy', lambda _uid: BatchUnitPolicy(live_record_enabled=True))
-    monkeypatch.delenv('GO_BATCH_SESSION_EDGE_KEY', raising=False)
+def test_new_go_pin_requires_a_cohort_and_usable_config(monkeypatch):
     user = {'byok': {'active': False}}
-
-    with pytest.raises(GoCohortRefused, match='native record enabled'):
+    monkeypatch.delenv('GO_BATCH_SESSION_UID_ALLOWLIST', raising=False)
+    monkeypatch.setenv('GO_BATCH_SESSION_EDGE_KEY', 'x' * 32)
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://fixture.invalid')
+    monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'fixture')
+    with pytest.raises(GoCohortRefused, match='transport'):
         require_go_cohort('owner', user)
 
-    monkeypatch.setenv('GO_BATCH_SESSION_EDGE_KEY', 'synthetic-edge-key')
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', 'owner')
     require_go_cohort('owner', user)
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'http://fixture.invalid')
+    with pytest.raises(GoCohortRefused, match='transport'):
+        require_go_cohort('owner', user)
 
 
-@pytest.mark.parametrize(
-    'native_record,byok,reason',
-    [
-        (True, {'active': False}, 'native record enabled'),
-        (False, {'active': True}, 'BYOK active or unknown'),
-        (False, {'active': None}, 'BYOK active or unknown'),
-        (False, None, 'BYOK active or unknown'),
-    ],
-)
-def test_native_record_and_byok_still_require_python(monkeypatch, native_record, byok, reason):
-    monkeypatch.setattr(
-        'config.policy.resolve_batch_policy', lambda _uid: BatchUnitPolicy(live_record_enabled=native_record)
-    )
-    with pytest.raises(GoCohortRefused, match=reason):
+@pytest.mark.parametrize('byok', [{'active': True}, {'active': None}, None])
+def test_byok_still_requires_python(byok):
+    with pytest.raises(GoCohortRefused, match='BYOK'):
         require_go_cohort('owner', {'byok': byok})

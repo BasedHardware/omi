@@ -93,6 +93,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	mux := http.NewServeMux()
 	mux.Handle("POST "+sessionAdmissionPath, edge.auth(edge.admit))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", edge.auth(edge.status))
+	mux.Handle("GET /internal/batch/session-ready", edge.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
+		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "ready": true})
+	}))
 	mux.Handle(batchComputePath, compute.routes())
 	registerSessionPrivacy(mux, batchComputeEndpoint{
 		caller: authorizeBatchCompute(validator.Validate, audience, privacySubject),

@@ -40,7 +40,7 @@ from config.request_clock import context_fields
 from config.stt_cap_dispatch import offline_enforcement_enabled
 from config.stt_provider_policy import normalized_stt_language, PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
 from database import batch_pipeline_allowance_hold as allowance_hold
-from database.batch_engine_pin import EnginePin, read_pin, requires_python_byok
+from database.batch_engine_pin import EnginePin, requires_python_byok
 from database import record_wal_duplicate as wal_duplicate
 from database import record_wal_handoff as wal_receipts
 from database.batch_pipeline_intake import admit, cache_completed
@@ -76,7 +76,7 @@ from utils.sync.receipt_provenance import upload_run
 from config.refactor_modes import serving_for
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
-from utils.batch_pipeline.go_session_intake import admit_legacy_go, admit_session_upload
+from utils.batch_pipeline.go_session_intake import admit_session_upload
 from utils.batch_pipeline.intake_support import (
     next_unit,
     select_intake_route,
@@ -88,7 +88,7 @@ from utils.batch_pipeline.intake_support import (
 )
 from utils.batch_pipeline.owner_cancel import cancelled_status
 from database.outbox import Outbox, OutboxKind, outbox_for
-from utils.batch_pipeline import fresh_class, go_engine, gpu_overflow, live_receipt_overlap
+from utils.batch_pipeline import fresh_class, go_engine, go_session, gpu_overflow, live_receipt_overlap
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.route_selection import select_route
 from utils.sync import lanes, legacy_dark
@@ -786,17 +786,6 @@ def _upload_route_inputs(
     return admission_language, sampled
 
 
-async def _configured_go_session_pin(store, uid, previous, byok_enabled, user, intake_context) -> EnginePin | None:
-    if not session_log_configured() or previous or byok_enabled:
-        return None
-    if await run_blocking(db_executor, requires_python_byok, user):
-        return None
-    pin = (intake_context or {}).get('_go_session_pin')
-    if not isinstance(pin, EnginePin):
-        pin = await run_blocking(db_executor, store.run, lambda tx: read_pin(tx.get('owners', owner_key(uid))))
-    return pin if pin.admits_go else None
-
-
 async def accept_upload(
     *,
     uid: str,
@@ -840,9 +829,8 @@ async def accept_upload(
     started = time.monotonic()
     try:
         # A2 seam: the sync upload admission (intakes, jobs, owners, queues, control) is mirrored in shadow mode.
-        store = await run_blocking(
-            db_executor, lambda: shadow_from_env(FirestoreStore(f'batch_pipeline_{current_stage()}'))
-        )
+        primary = FirestoreStore(f'batch_pipeline_{current_stage()}')
+        store = await run_blocking(db_executor, shadow_from_env, primary)
         previous = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
         previous = await _coalescing_previous(store, previous, public_job_id, _coalescing_group)
         if previous.get('engine') == 'go' and previous.get('status') != 'owner_cancelled':
@@ -892,6 +880,11 @@ async def accept_upload(
             if completed is not None:
                 future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
                 return completed
+        pin = (intake_context or {}).get('_go_session_pin')
+        if not isinstance(pin, EnginePin):
+            pin = await go_session.admission_pin(uid, primary)
+        if pin.admits_go and (byok_enabled or not session_log_configured()):
+            return sync_unavailable_response()
         phase = 'ownership_fence'
         mode = await run_blocking(db_executor, legacy_dark.current_mode, uid)
         adopt = None
@@ -914,7 +907,7 @@ async def accept_upload(
                 future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
                 return legacy_dark.fence_response(decision, total_files=len(paths), lane=lane)
             adopt = stranded_adopter(previous, owner_job_present=owner_job_present)
-        if not policy.batch_enabled:
+        if not policy.batch_enabled and not pin.admits_go:
             # Main's owner-load filter (ramp narrowing) applies only after durable
             # dispatch ownership checks; accepted batch receipts above always drain.
             if mode is LegacySyncMode.ON:
@@ -943,8 +936,9 @@ async def accept_upload(
         user = snapshots['user']
         target = snapshots.get('conversations', {}).get(conversation_id) or {}
         user, target = _coalescing_language(user, target, _coalescing_group)
-        pin = await _configured_go_session_pin(store, uid, previous, byok_enabled, user, intake_context)
-        if pin is not None:
+        if pin.admits_go and not previous:
+            if requires_python_byok(user):
+                return sync_unavailable_response()
             phase = 'go_session_admit'
             return await admit_session_upload(
                 uid,
@@ -1398,27 +1392,9 @@ async def accept_upload(
             ),
         )
         if isinstance(outcome, EnginePin):
-            if session_log_configured():
-                return sync_unavailable_response()
-            phase = 'go_admit'
-            return await admit_legacy_go(
-                store,
-                outcome,
-                binding,
-                items,
-                now=accepted_at,
-                lane=lane,
-                total_files=len(paths),
-                archive_paths=(intake_context or {}).get('raw_capture_paths') or [],
-                policy=policy,
-                language=language,
-                languages=repair_languages,
-                unit_routes=unit_routes,
-                upload_route=route if provider else None,
-                usage_period=usage_period,
-                evidence=evidence,
-                unsupported=bool(adopt is not None or _coalescing_group is not None or source_aliases or byok_enabled),
-            )
+            # The pin changed after route selection. Retry with the new owner;
+            # the Python admission transaction rolled back before any receipt.
+            return sync_unavailable_response()
         phase = 'wake'
         await _wake_provider_rows(outbox, wakes)
         if adopt is not None and outcome['outcome'] == 'batch' and outcome.get('job_id') == public_job_id:

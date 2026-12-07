@@ -3,9 +3,6 @@
 import asyncio
 import json
 import os
-import struct
-from datetime import datetime, timedelta, timezone
-from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -39,165 +36,85 @@ def plane(monkeypatch):
     client.close()
 
 
+def _configured(monkeypatch, uid):
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', uid)
+    monkeypatch.setenv('GO_BATCH_SESSION_EDGE_KEY', 'x' * 32)
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://fixture.invalid')
+    monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'test')
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize('lost_response', [False, True])
-async def test_intake_racing_pin_flip_has_one_engine_and_follows_bound_handle(
-    plane, monkeypatch, tmp_path, lost_response
-):
+async def test_inflight_go_retry_during_transport_pause_keeps_one_admission_owner(plane, monkeypatch):
     from config.policy import BatchUnitPolicy
     from database.batch_engine_pin import EnginePin, begin_go_handoff
-    from database.batch_pipeline_staging import ORPHAN_GRACE, reap
-    from database.batch_pipeline_store import FirestoreTransaction
-    from tests.unit.test_batch_pipeline_artifacts import ObjectClient
-    from utils.batch_pipeline import go_engine, intake
-    from utils.batch_pipeline.artifact_policy import create_artifact_store
-    from utils.batch_pipeline.retention import cleanup_completed_artifacts
+    from utils.batch_pipeline import go_session, intake
     from utils.batch_pipeline.scheduler import owner_key
-    from utils.sync.legacy_dark import LegacySyncMode
 
     client, store, uid = plane
-    owner = client.collection(f'{store.namespace}_owners').document(owner_key(uid))
-    owner.set({'revision': 7, 'batch_engine': 'python', 'batch_engine_epoch': 7})
-    path = tmp_path / 'audio_omi_pcm16_16000_1750000100.bin'
-    frame = b'\x01\x00' * 16000
-    path.write_bytes((struct.pack('<I', len(frame)) + frame) * 4)
-    objects = ObjectClient()
-    artifacts = create_artifact_store(store, objects, 'synthetic-bucket', b'synthetic-master-key-0123456789012345')
+    _configured(monkeypatch, uid)
     monkeypatch.setattr(intake, 'FirestoreStore', lambda *args, **kwargs: store)
-    monkeypatch.setattr(intake, 'shadow_from_env', lambda s: s)
-    monkeypatch.setattr(intake, 'artifacts_for', lambda s: artifacts)
-    monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: LegacySyncMode.DARK)
-    monkeypatch.setattr(intake, 'admission_language_exclusion_enabled', lambda: False)
-    monkeypatch.setattr(go_engine, 'switch_open', lambda: True)
-
-    async def classify_without_model(*args, **kwargs):
-        return (
-            SimpleNamespace(language='en', parakeet_safe=True, evidence='declared', confidence=None, probe_seconds=0),
-            None,
-        )
-
-    monkeypatch.setattr(intake, '_classify_unit', classify_without_model)
-    monkeypatch.setattr(
-        go_engine,
-        'archive_references',
-        lambda uid, paths: [{'uri': 'gs://synthetic-archive/first', 'generation': 19}],
-    )
-    reached_fence, flipped = Event(), Event()
-    get = FirestoreTransaction.get
-
-    def interleave(tx, table, key):
-        if table == 'owners' and key == owner.id and not reached_fence.is_set():
-            reached_fence.set()
-            assert flipped.wait(15), 'cutover did not reach the Firestore fence'
-        return get(tx, table, key)
-
-    monkeypatch.setattr(FirestoreTransaction, 'get', interleave)
+    monkeypatch.setattr(intake, 'shadow_from_env', lambda store: store)
+    resumes = asyncio.Event()
+    started = asyncio.Event()
     requests = []
 
-    def workerd(envelope):
-        requests.append(json.dumps(envelope, sort_keys=True))
-        assert owner.get().to_dict()['batch_engine_epoch'] == envelope['engine_epoch'] == 8
-        assert not list(client.collection(f'{store.namespace}_jobs').stream())
-        content = f"{uid}/{envelope['content_id']}"
-        store.run(lambda tx: tx.put('content', content, {'engine': 'go', 'job_id': envelope['upload_id']}))
-        if lost_response:
-            raise go_engine.GoAdmissionUnavailable('synthetic lost reply after binding')
-        return {'version': 1, 'disposition': 'accepted', 'upload_id': envelope['upload_id']}
+    def authorize(store, seed, *, snapshots):
+        snapshots['user'] = {'private_cloud_sync_enabled': True}
+        return SimpleNamespace(generation=0)
 
-    monkeypatch.setattr(go_engine, 'submit', workerd)
-    args = {
-        'uid': uid,
-        'content_id': 'synthetic-content',
-        'paths': [str(path)],
-        'lane': 'backfill',
-        'recording_age_seconds': 10000,
-        'source': 'omi',
-        'should_lock': False,
-        'conversation_id': None,
-        'client_device_id': None,
-        'client_platform': 'ios',
-        'intake_context': {'raw_capture_paths': [f'raw-mobile-batch/{uid}/synthetic']},
-        'policy': BatchUnitPolicy(batch_enabled=True),
-    }
+    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
+    monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
 
-    client_request = asyncio.create_task(intake.accept_upload(job_id='first_handle', **args))
+    async def admit_go(*args, **kwargs):
+        requests.append(args[3])
+        started.set()
+        await resumes.wait()
+        # The original process lost its reply when the operator stopped transport.
+        return intake.sync_unavailable_response()
+
+    monkeypatch.setattr(intake, 'admit_session_upload', admit_go)
+    monkeypatch.setattr(go_session, '_call', lambda *a, **k: {'version': 1, 'ready': True})
+    assert await asyncio.to_thread(begin_go_handoff, store, uid) == EnginePin('to_go', 1)
+    fields = dict(
+        uid=uid,
+        content_id='synthetic-content',
+        paths=['capture.bin'],
+        lane='backfill',
+        recording_age_seconds=10000,
+        source='omi',
+        should_lock=False,
+        conversation_id=None,
+        client_device_id=None,
+        client_platform='ios',
+        policy=BatchUnitPolicy(batch_enabled=True),
+    )
+    first = asyncio.create_task(intake.accept_upload(job_id='first', **fields))
     try:
-        assert await asyncio.to_thread(reached_fence.wait, 15), 'intake never reached its owner snapshot'
-        assert await asyncio.to_thread(begin_go_handoff, store, uid) == EnginePin('to_go', 8)
+        await asyncio.wait_for(started.wait(), 10)
+        monkeypatch.delenv('GO_BATCH_SESSION_EDGE_KEY')
+        retry = await intake.accept_upload(job_id='retry', **fields)
+        assert retry.status_code == 503
+        assert json.loads(retry.body)['code'] == 'sync_batch_unavailable'
     finally:
-        flipped.set()
-        first = await client_request
-    assert first.status_code == (503 if lost_response else 202)
-    if not lost_response:
-        assert json.loads(first.body) == {
-            'job_id': 'bp_first_handle',
-            'status': 'queued',
-            'total_files': 1,
-            'total_segments': 1,
-            'poll_after_ms': 3000,
-            'lane': 'backfill',
-        }
-    second = await intake.accept_upload(job_id='different_handle', **args)
-    assert second.status_code == 409
-    assert json.loads(second.body)['job_id'] == 'bp_first_handle'
-    assert len(requests) == 1
-    pin = owner.get().to_dict()
-    assert pin['revision'] == 7 and pin['batch_engine'] == 'to_go' and pin['batch_engine_epoch'] == 8
+        resumes.set()
+        assert (await first).status_code == 503
+    assert requests == [EnginePin('to_go', 1)]
     assert not list(client.collection(f'{store.namespace}_jobs').stream())
-    if lost_response:
-        before = dict(objects.objects)
-        assert before
-        now = datetime.now(timezone.utc) + ORPHAN_GRACE + timedelta(days=1)
-
-        def delete_object(_uid, uri):
-            del objects.objects[uri.split('/', 3)[3]]
-
-        rows = list(client.collection(f'{store.namespace}_artifacts').stream())
-        assert rows
-        for artifact in rows:
-            row = artifact.to_dict()
-            assert 'write_pending_until' not in row
-            assert row.get('late_erasure_pending_until')
-            assert row['go_content_id'] == args['content_id']
-        assert reap(store, now) == 0
-        assert cleanup_completed_artifacts(store, now, delete_uri=delete_object) == 0
-
-        # First the pin protects the input, then the Go ledger receipt keeps
-        # protecting a pending reservation after Python regains ownership.
-        # Exercise the reaper even if a reservation still has its old deadline.
-        for artifact in rows:
-            artifact.reference.update({'write_pending_until': artifact.to_dict()['late_erasure_pending_until']})
-        assert reap(store, now) == 0
-        assert cleanup_completed_artifacts(store, now, delete_uri=delete_object) == 0
-        owner.update({'batch_engine': 'python', 'batch_engine_epoch': 9})
-        assert reap(store, now) == 0
-        assert cleanup_completed_artifacts(store, now, delete_uri=delete_object) == 0
-        assert objects.objects == before
+    assert client.collection(f'{store.namespace}_owners').document(owner_key(uid)).get().get('batch_engine') == 'to_go'
 
 
-@pytest.mark.parametrize(
-    'flag, reason',
-    [
-        ('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', 'native record'),
-        ('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', 'upload coalescing'),
-        ('BATCH_SOURCE_REUSE_ENABLED', 'batch source reuse'),
-        (None, 'BYOK'),
-    ],
-)
-def test_ineligible_owner_cannot_write_go_pin(plane, monkeypatch, flag, reason):
-    from config.policy import batch
+@pytest.mark.parametrize('reply', [None, {'version': 1, 'ready': True}])
+def test_unusable_transport_or_byok_cannot_write_go_pin(plane, monkeypatch, reply):
     from database.batch_engine_pin import GoCohortRefused, begin_go_handoff
+    from utils.batch_pipeline import go_session
     from utils.batch_pipeline.scheduler import owner_key
 
     client, store, uid = plane
-    monkeypatch.setattr(batch, 'runtime_percent', lambda name, *, env_default: env_default)
-    monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
-    if flag is None:
+    _configured(monkeypatch, uid)
+    monkeypatch.setattr(go_session, '_call', lambda *a, **k: reply)
+    if reply:
         client.collection('users').document(uid).update({'byok.active': True})
-    else:
-        monkeypatch.setenv(flag, 'true')
-    with pytest.raises(GoCohortRefused, match=reason):
+    with pytest.raises(GoCohortRefused, match='BYOK' if reply else 'readiness'):
         begin_go_handoff(store, uid)
     assert not client.collection(f'{store.namespace}_owners').document(owner_key(uid)).get().exists
 

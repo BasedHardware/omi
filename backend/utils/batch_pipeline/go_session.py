@@ -14,7 +14,7 @@ import httpx
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
-from config.go_batch import session_edge_key, session_log_configured, workerd_endpoint
+from config.go_batch import session_cohort_contains, session_edge_key, workerd_endpoint
 from utils.batch_pipeline.go_engine import GoAdmissionUnavailable, read_workerd_receipt
 
 ADMISSION_PATH = '/internal/batch/session-admissions'
@@ -23,24 +23,25 @@ MAX_ADMISSION_UNIT_SECONDS = 3600  # Mono PCM16 at 16 kHz plus base64 fits in on
 MAX_UPLOAD_CHUNKS = 128
 
 
-def owner_pin(uid):
-    from database.batch_engine_pin import read_pin
+def owner_pin(uid, store=None):
+    from database.batch_engine_pin import owner_reference, read_pin
     from database.batch_pipeline_store import FirestoreStore
     from utils.sync.stage import current_stage
 
-    store = FirestoreStore(f'batch_pipeline_{current_stage()}')
-    owner = hashlib.sha256(uid.encode()).hexdigest()
-    return store.run(lambda tx: read_pin(tx.get('owners', owner)))
+    if store is None:
+        store = FirestoreStore(f'batch_pipeline_{current_stage()}')
+    snapshot = owner_reference(store, uid).get(timeout=2, retry=None)
+    return read_pin(snapshot.to_dict() or {})
 
 
-async def admission_pin(uid, byok_enabled):
-    """Read the owner fence only when the session transport can accept the upload."""
-    if not session_log_configured() or byok_enabled:
-        return None
+async def admission_pin(uid, store=None):
+    """Use one non-retrying point read for cohort uploads and none for other owners."""
+    from database.batch_engine_pin import EnginePin
     from utils.executors import db_executor, run_blocking
 
-    pin = await run_blocking(db_executor, owner_pin, uid)
-    return pin if pin.admits_go else None
+    if not session_cohort_contains(uid):
+        return EnginePin()
+    return await run_blocking(db_executor, owner_pin, uid, store)
 
 
 def is_handle(handle):
@@ -157,6 +158,18 @@ def _call(method, path, uid, payload=None, *, byok=None):
             return reply
     except Exception:
         raise GoAdmissionUnavailable('session workerd request unavailable') from None
+
+
+def require_ready_transport(uid):
+    """An operator handoff must prove both the route and the shared owner key."""
+    from database.batch_engine_pin import GoCohortRefused
+
+    try:
+        reply = _call('GET', '/internal/batch/session-ready', uid)
+    except GoAdmissionUnavailable:
+        raise GoCohortRefused('Go session readiness probe failed') from None
+    if reply != {'version': 1, 'ready': True}:
+        raise GoCohortRefused('Go session readiness probe failed')
 
 
 def _submit(uid, body, handle):

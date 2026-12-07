@@ -193,7 +193,7 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch)
     # with small chunks. Two one-second PCM chunks exceed this scaled body budget.
     assert go_session.MAX_ADMISSION_BYTES < (160 << 20)
     monkeypatch.setattr(go_session, 'MAX_ADMISSION_BYTES', 64 << 10)
-    monkeypatch.setattr(go_engine, 'switch_open', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
     monkeypatch.setattr(go_session_intake, 'select_intake_route', lambda *args, **kwargs: (None, False, None))
     posts = []
 
@@ -409,3 +409,14 @@ def test_ramp_requires_exact_full_open(monkeypatch, value, expected):
     monkeypatch.setattr(runtime_percent, 'deployment_env', lambda: 'dev')
     monkeypatch.setattr(rollout_cohorts, 'read_ramp', lambda: ramp)
     assert go_engine.switch_open() is expected
+
+
+def test_upload_pin_read_is_cohort_only_and_disabled_transport_does_not_clear_go_ownership(monkeypatch):
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)
+    monkeypatch.delenv('GO_BATCH_SESSION_EDGE_KEY', raising=False)
+    point_read = MagicMock(return_value=EnginePin('go', 4))
+    monkeypatch.setattr(go_session, 'owner_pin', point_read)
+    assert asyncio.run(go_session.admission_pin('ordinary-python')) == EnginePin()
+    point_read.assert_not_called()
+    assert asyncio.run(go_session.admission_pin(OWNER)) == EnginePin('go', 4)
+    point_read.assert_called_once_with(OWNER, None)

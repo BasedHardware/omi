@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Literal
 
-from config.go_batch import session_log_configured
+from config.go_batch import session_cohort_contains, session_log_configured
 
 Engine = Literal['python', 'to_go', 'go', 'to_python']
 
@@ -63,14 +63,12 @@ class GoCohortRefused(RuntimeError):
 
 def require_go_cohort(uid: str, user: Mapping) -> None:
     """Check owner settings that still require Python admission."""
-    from config.policy import resolve_batch_policy
-
     if not user:
         raise GoCohortRefused('owner settings unavailable')
-    if not session_log_configured() and resolve_batch_policy(uid).live_record_enabled:
-        raise GoCohortRefused('native record enabled')
     if requires_python_byok(user):
         raise GoCohortRefused('BYOK active or unknown')
+    if not session_cohort_contains(uid) or not session_log_configured():
+        raise GoCohortRefused('Go session cohort or transport unavailable')
 
 
 def requires_python_byok(user: Mapping) -> bool:
@@ -78,14 +76,24 @@ def requires_python_byok(user: Mapping) -> bool:
     return not isinstance(byok, Mapping) or byok.get('active', False) is not False
 
 
+def owner_reference(store, uid: str):
+    from database.batch_pipeline_privacy import privacy_owner_key
+
+    return store.client.collection(f'{store.namespace}_owners').document(privacy_owner_key(uid))
+
+
 def begin_go_handoff(store, uid: str) -> EnginePin:
     """Start the first leg of the seal after checking current owner eligibility."""
     from google.cloud import firestore
 
-    from database.batch_pipeline_privacy import assert_batch_write_allowed, privacy_owner_key
+    from database.batch_pipeline_privacy import assert_batch_write_allowed
+    from utils.batch_pipeline.go_session import require_ready_transport
 
+    if not session_cohort_contains(uid) or not session_log_configured():
+        raise GoCohortRefused('Go session cohort or transport unavailable')
+    require_ready_transport(uid)
     client = store.client
-    owner_ref = client.collection(f'{store.namespace}_owners').document(privacy_owner_key(uid))
+    owner_ref = owner_reference(store, uid)
     user_ref = client.collection('users').document(uid)
 
     @firestore.transactional

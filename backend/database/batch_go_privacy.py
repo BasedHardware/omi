@@ -152,13 +152,13 @@ def push_owner_privacy(client, uid: str) -> None:
         logger.warning('Go batch privacy push failed (%s)', type(error).__name__)
 
 
-def push_conversation_deletion(uid: str, conversation_id: str) -> bool:
+def push_conversation_deletion(uid: str, conversation_id: str, *, required: bool = False) -> bool:
     try:
         target = _target()
         if target is not None:
             url, audience = target
             _send((url + '/conversation-delete', audience), {'uid': uid, 'conversation_id': conversation_id})
-        return True
+        return target is not None or not required
     except Exception as error:
         logger.warning('Go batch conversation deletion push failed (%s)', type(error).__name__)
         return False

@@ -1,19 +1,16 @@
-"""Submit decoded batches to the Go session log or the older fenced Go admission path."""
+"""Submit decoded batches to the Go session log while preserving the Go ownership fence."""
 
 from dataclasses import replace
 from functools import partial
 
-from fastapi.responses import JSONResponse
 
 from config.batch_pipeline import Priority
 from config.batch_pipeline_providers import provider_config
-from config.policy import BatchUnitPolicy
+from config.go_batch import session_log_configured
 from database.batch_account_authority_schema import account_recording_policy_denies
-from database.batch_engine_pin import EnginePin
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
-from utils.batch_pipeline import go_engine, go_session
-from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
-from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
+from utils.batch_pipeline import go_session
+from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.intake_support import (
     next_unit,
     select_intake_route,
@@ -22,10 +19,8 @@ from utils.batch_pipeline.intake_support import (
     start_response,
     upload_decoder,
 )
-from utils.batch_pipeline.provider_stt_admission import SttRoute
 from utils.capture.batch_coverage import covered_response
-from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
-from utils.sync.admission_responses import sync_content_in_progress_response
+from utils.executors import db_executor, run_blocking, sync_executor
 from utils.sync.legacy_dark import LegacySyncMode
 
 
@@ -57,7 +52,7 @@ async def admit_session_upload(
 ):
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
     await run_blocking(db_executor, _refuse_denied_recording_policy, user)
-    if unsupported or not await run_blocking(db_executor, go_engine.switch_open):
+    if unsupported or not session_log_configured():
         return sync_unavailable_response()
     route, provider, _ = select_intake_route(
         language,
@@ -142,66 +137,3 @@ async def admit_session_upload(
             'lane': lane,
         }
     )
-
-
-async def admit_legacy_go(
-    store,
-    pin: EnginePin,
-    binding: ProjectionBinding,
-    items: list[WorkItem],
-    *,
-    now: float,
-    lane: str,
-    total_files: int,
-    archive_paths: list[str],
-    policy: BatchUnitPolicy,
-    language: str,
-    languages: dict[str, dict],
-    unit_routes: dict[str, SttRoute],
-    upload_route: SttRoute | None,
-    usage_period: str | None,
-    unsupported: bool,
-    evidence: IntakeRouteEvidence | None,
-) -> JSONResponse:
-    # The switch freezes new Go admissions. The durable pin still fences
-    # Python until the hand-back transaction.
-    if unsupported or len(archive_paths) != total_files or not await run_blocking(db_executor, go_engine.switch_open):
-        return sync_unavailable_response()
-    archive = await run_blocking(storage_executor, go_engine.archive_references, binding.owner_id, archive_paths)
-    envelope = go_engine.admission_envelope(
-        pin,
-        binding,
-        items,
-        lane=lane,
-        total_files=total_files,
-        archive=archive,
-        now=now,
-        languages=languages,
-        default_language=language,
-        policy=policy,
-        unit_routes=unit_routes,
-        upload_route=upload_route,
-        usage_period=usage_period,
-    )
-    await run_blocking(db_executor, go_engine.protect_staging, store, envelope)
-    receipt = await run_blocking(sync_executor, go_engine.submit, envelope)
-    if receipt['disposition'] in ('accepted', 'cache_hit'):
-        if (
-            evidence is not None
-            and receipt['disposition'] == 'accepted'
-            and receipt['upload_id'] == envelope['upload_id']
-        ):
-            evidence.batch_accepted = True
-        return start_response(
-            {
-                'job_id': receipt['upload_id'],
-                'status': 'queued',
-                'total_files': total_files,
-                'total_segments': len(items),
-                'poll_after_ms': 3000,
-                'lane': lane,
-            }
-        )
-    if receipt['disposition'] == 'busy':
-        return sync_content_in_progress_response(receipt['upload_id'] or None)
-    return sync_unavailable_response()

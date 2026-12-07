@@ -2,6 +2,7 @@
 
 import logging
 import os
+from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
@@ -18,8 +19,24 @@ def session_edge_key() -> str:
     return os.getenv('GO_BATCH_SESSION_EDGE_KEY', '')
 
 
+def session_cohort_contains(uid: str) -> bool:
+    """Keep the custody cohort in place while Go owns uploads, even during a transport outage."""
+    return uid in {item.strip() for item in os.getenv('GO_BATCH_SESSION_UID_ALLOWLIST', '').split(',') if item.strip()}
+
+
 def session_log_configured() -> bool:
-    return bool(session_edge_key())
+    origin, audience = workerd_endpoint()
+    try:
+        parsed = urlsplit(origin)
+    except ValueError:
+        return False
+    return (
+        len(session_edge_key().encode()) >= 32
+        and bool(audience and parsed.hostname)
+        and parsed.scheme == 'https'
+        and parsed.username is None
+        and not (parsed.path or parsed.query or parsed.fragment)
+    )
 
 
 def compute_endpoint() -> tuple[str, str] | None:
