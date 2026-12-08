@@ -468,8 +468,8 @@ def reconcile_stale_processing_conversations(limit: int = 100, *, firestore_clie
     (``complete_orphan_conversation``): a row already completed, discarded,
     superseded by a newer generation, or since bound to an active durable job is fenced
     out, so the orphan reaches exactly one terminal and its recording stays
-    retrievable. Re-enrichment is a separate follow-up; this safety net only ends
-    the stuck lifecycle. It needs no durable dispatch, so it runs in every
+    retrievable. An unfinished idle first-open claim is re-armed for the next
+    explicit detail open. The sweep needs no durable dispatch, so it runs in every
     deployment mode.
 
     Eventual discovery is guaranteed by a persisted, rotated sweep cursor: each
@@ -562,6 +562,7 @@ def reconcile_stale_processing_conversations(limit: int = 100, *, firestore_clie
                 uid,
                 conversation_id,
                 expected_admitted_at=candidate.get('processing_admitted_at'),
+                expected_idle_open_at=candidate.get('idle_open_claim_at'),
                 firestore_client=firestore_client,
             )
         except Exception:

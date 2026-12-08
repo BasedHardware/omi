@@ -369,6 +369,7 @@ STATES = (
             note=(
                 'Current held/allowance_exhausted only. A usage-month rollover does not release; authority '
                 'changes do. Unclaimed staged input expires at day 59/60 (event:ev-b0911b15627430e5ea3f). '
+                'When enabled, idle release uses closed capture months and day-45 promotion precedes the backstop. '
                 'Outside retry and pending-work sweeps.'
             ),
         ),

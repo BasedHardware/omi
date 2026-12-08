@@ -1394,6 +1394,26 @@
       "owner": "Goal: Pipeline / GPU efficiency",
       "review_by": "2026-12-31",
       "reason": "Per-client MPS device memory cap required before 3 processes per L4; SCA-5987"
+    },
+    "BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED": {
+      "owner": "batch-pipeline",
+      "review_by": "2027-02-01",
+      "registry": "config/feature-flags.yaml"
+    },
+    "BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED": {
+      "owner": "batch-pipeline",
+      "review_by": "2027-02-01",
+      "registry": "config/feature-flags.yaml"
+    },
+    "BATCH_IDLE_BACKLOG_OPEN_EXEMPT": {
+      "owner": "batch-pipeline",
+      "review_by": "2027-02-01",
+      "registry": "config/feature-flags.yaml"
+    },
+    "BATCH_IDLE_BACKLOG_LLM_MODE": {
+      "owner": "batch-pipeline",
+      "review_by": "2027-02-01",
+      "registry": "config/feature-flags.yaml"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",

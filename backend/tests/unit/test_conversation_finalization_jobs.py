@@ -2016,6 +2016,59 @@ def test_complete_orphan_fences_a_live_processor_that_renewed_its_lease():
     assert transaction.updates == []
 
 
+@pytest.mark.parametrize(
+    'saved_output',
+    [{'summary_output_present': True}, {'summary_completed_at': 1234}, {'status': 'completed'}],
+)
+def test_idle_orphan_sweep_preserves_completed_enrichment(saved_output):
+    now = _now()
+    opened_at = now - timedelta(minutes=30)
+    row = _Ref(
+        'idle',
+        {
+            'status': 'processing',
+            'deferred': False,
+            'processing_admitted_at': opened_at,
+            'idle_backlog': dict(mode='title_emoji_full_on_open', opened_at=opened_at, conversation_id='idle'),
+            'structured': {'title': 'Saved title', 'overview': 'Saved notes'},
+            **saved_output,
+        },
+    )
+    tx = _Transaction()
+    result = processing_recovery._complete_orphan_conversation_txn(
+        tx, row, opened_at, now, expected_idle_open_at=opened_at
+    )
+    if row.data['status'] == 'completed':
+        assert result is False and tx.updates == []
+    else:
+        assert result is True
+        updated = {**row.data, **tx.updates[0][1]}
+        assert updated['status'] == 'completed'
+        assert updated['deferred'] is False
+        assert updated['idle_backlog']['opened_at'] == opened_at
+        assert updated['structured'] == row.data['structured']
+
+
+def test_idle_orphan_sweep_fences_a_different_first_open_receipt():
+    now = _now()
+    old_open = now - timedelta(minutes=30)
+    new_open = old_open + timedelta(minutes=1)
+    row = _Ref(
+        'idle',
+        {
+            'status': 'processing',
+            'deferred': False,
+            'processing_admitted_at': new_open,
+            'idle_backlog': dict(mode='title_emoji_full_on_open', opened_at=new_open, conversation_id='idle'),
+        },
+    )
+    tx = _Transaction()
+    assert not processing_recovery._complete_orphan_conversation_txn(
+        tx, row, new_open, now, expected_idle_open_at=old_open
+    )
+    assert tx.updates == []
+
+
 def test_complete_orphan_fences_deferred_and_terminal_and_discarded_rows():
     transaction = _Transaction()
     now = _now()
@@ -2657,3 +2710,49 @@ def test_meeting_receipt_refuses_foreign_owner(marked_row):
         _now(),
     ) == {'status': 'fenced'}
     assert transaction.updates == transaction.sets == []
+
+
+def test_idle_first_open_receipt_is_bound_to_the_stored_row_and_once_only():
+    now = _now()
+    tx = _Transaction()
+    marker = dict(mode='title_emoji_full_on_open', opened_at=None, conversation_id='idle')
+    row = dict(status='completed', deferred=True, idle_backlog=marker)
+    # A background read can race with the idle marker being written.
+    assert not jobs._reacquire_deferred_processing_txn(tx, _Ref('idle', row), now, False)
+    assert not tx.updates
+    assert jobs._reacquire_deferred_processing_txn(tx, _Ref('idle', row), now, True)
+    assert tx.updates[-1][1]['idle_backlog.opened_at'] == now
+    for bad in [
+        {},
+        {**marker, 'opened_at': now},
+        {**marker, 'conversation_id': 'donor'},
+        {**marker, 'mode': 'title_emoji'},
+    ]:
+        assert not jobs._reacquire_deferred_processing_txn(tx, _Ref('idle', {**row, 'idle_backlog': bad}), now, True)
+
+
+def test_failed_idle_open_rearms_receipt_and_only_next_explicit_open_can_claim():
+    now = _now()
+    tx = _Transaction()
+    marker = dict(mode='title_emoji_full_on_open', opened_at=now, conversation_id='idle')
+    ref = _Ref(
+        'idle',
+        dict(
+            status='processing', processing_admitted_at=now + timedelta(seconds=15), deferred=False, idle_backlog=marker
+        ),
+    )
+    assert not terminal_title.recover_deferred_processing_failure_txn(
+        tx, ref, expected_idle_open_at=now - timedelta(seconds=1)
+    )
+    completed = _Ref('idle', {**ref.data, 'status': 'completed'})
+    assert not terminal_title.recover_deferred_processing_failure_txn(tx, completed, expected_idle_open_at=now)
+    assert not tx.updates
+    assert terminal_title.recover_deferred_processing_failure_txn(tx, ref, expected_idle_open_at=now)
+    updates = dict(tx.updates[-1][1])
+    assert updates.pop('idle_backlog.opened_at') is None
+    marker['opened_at'] = None
+    ref.data.update(updates)
+    later = now + timedelta(minutes=1)
+    assert not jobs._reacquire_deferred_processing_txn(tx, ref, later, False)
+    assert jobs._reacquire_deferred_processing_txn(tx, ref, later, True)
+    assert tx.updates[-1][1]['idle_backlog.opened_at'] == later

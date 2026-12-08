@@ -120,7 +120,7 @@ class Store(Protocol):
     ) -> list[tuple[str, str | None]]: ...
     def held_merge_owners(self, limit: int, *, after: str | None = None) -> list[tuple[str, str | None]]: ...
     def allowance_owners(self, now: float, limit: int) -> list[str]: ...
-    def allowance_page(self, owner_key: str | None, after, limit: int) -> list[str]: ...
+    def allowance_page(self, owner_key: str | None, after, limit: int, *, before=None) -> list[str]: ...
 
 
 def contention_tables(view: 'FirestoreTransaction') -> tuple[str, str]:
@@ -337,20 +337,16 @@ class FirestoreStore:
         return [doc.to_dict() for doc in docs]
 
     def allowance_owners(self, now: float, limit: int) -> list[str]:
-        return [
-            doc.id
-            for doc in self.client.collection(f'{self.namespace}_allowance_holds')
-            .where('active', '==', True)
-            .where('check_at', '<=', now)
-            .order_by('check_at')
-            .limit(max(1, min(limit, 100)))
-            .stream()
-        ]
+        owners = self.client.collection(f'{self.namespace}_allowance_holds')
+        due = owners.where('active', '==', True).where('check_at', '<=', now).order_by('check_at')
+        return [doc.id for doc in due.limit(max(1, min(limit, 100))).stream()]
 
-    def allowance_page(self, owner_key: str | None, after, limit: int) -> list[str]:
+    def allowance_page(self, owner_key: str | None, after, limit: int, *, before=None) -> list[str]:
         query = self.client.collection(f'{self.namespace}_jobs').where('state', '==', 'allowance_held')
         if owner_key is not None:
             query = query.where('owner_key', '==', owner_key)
+        if before is not None:
+            query = query.where('capture_at', '<', before)
         query = query.order_by('capture_at').order_by('segment_id')
         if after is not None:
             query = query.start_after({'capture_at': after[0], 'segment_id': after[1]})
@@ -1187,7 +1183,7 @@ def control_candidate(
 def control_candidates(
     client: Any, namespace: str, priority: int, pool: str, now: float, *, worker_id: str = '', fanout: int | None = None
 ) -> list[str]:
-    if priority not in (0, 1, 2) or pool not in {'batch', 'live'}:
+    if priority not in (0, 1, 2, 3) or pool not in {'batch', 'live'}:
         raise ValueError('bounded priority and pool required')
     prefix = f'p{priority}_'
     service, available = prefix + 'service', prefix + pool + '_available_at'
@@ -1584,7 +1580,7 @@ RESEED_RPC_TIMEOUT_SECONDS = 1.5
 def service_frontier(
     client: Any, namespace: str, priority: int, *, transaction: Any = None, timeout: float | None = None
 ) -> float:
-    if priority not in (0, 1, 2):
+    if priority not in (0, 1, 2, 3):
         raise ValueError('bounded priority required')
     name = f'p{priority}_service'
     bounded = {'timeout': timeout, 'retry': None} if timeout is not None else {}

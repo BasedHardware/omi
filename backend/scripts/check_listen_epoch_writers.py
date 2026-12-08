@@ -691,6 +691,11 @@ INVENTORY: dict[str, Writer] = {
         'A transaction body that writes donor redirects with deleted and discarded True (assignment.py:1583-1588, applied :1764-1768). Targets can be in_progress live rows (:475,:1094).',
         'backend/database/conversations.py::assign_sync_conversation',
     ),
+    'backend/utils/sync/assignment_policy.py::apply_idle_contribution': _writer(
+        BUMP,
+        'Sets deferred in the assignment payload. The sync assignment transaction bumps the canonical conversation epoch.',
+        'backend/database/conversations.py::assign_sync_conversation',
+    ),
     'backend/utils/sync/owner_cancel_legacy.py::_fence': _writer(
         NOT_LIVE,
         "Owner cancel of a held legacy sync upload: writes cap holds, the hold summary and the sync_content_ledger doc whose 'status' it sets (owner_cancel_legacy.py:120-146). No conversation row is written.",

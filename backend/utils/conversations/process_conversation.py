@@ -9,6 +9,7 @@ vs custom-STT credit gates sit here so one path cannot bill the wrong budget
 """
 
 from utils import funded_processing
+from utils.generated_compute import idle_dispatch_scope
 from utils.sync import processing_hold
 from utils.conversations.summary_delivery import PROCESS_CONTEXT
 from utils.processing_backlog import defer_estimate
@@ -835,7 +836,7 @@ def _get_structured_steps(
     ):
         raise
     except Exception as e:
-        if funded_processing.enabled(uid, 'batch') and _is_funded_budget_denial(e):
+        if funded_processing.enabled(uid, 'batch') and funded_processing.is_budget_denial(e):
             raise
         raise conversation_processing_http_exception(e) from e
 
@@ -2845,15 +2846,6 @@ def _enrich_meeting_context(uid: str, conversation: Any) -> Optional[CalendarMee
     return context
 
 
-def _is_funded_budget_denial(error):
-    return (
-        isinstance(error, HTTPException)
-        and error.status_code == 402
-        and isinstance(error.detail, dict)
-        and error.detail.get('error') == 'usage_budget_exhausted'
-    )
-
-
 def _preserve_capture_steps(function):
     @wraps(function)
     def preserve_capture(uid, language_code, conversation, *args, **kwargs):
@@ -2865,7 +2857,7 @@ def _preserve_capture_steps(function):
         try:
             return (yield from function(uid, language_code, conversation, *args, **kwargs))
         except HTTPException as error:
-            if not _is_funded_budget_denial(error):
+            if not funded_processing.is_budget_denial(error):
                 raise
             raw = (
                 _is_ingress_create(captured)
@@ -2921,6 +2913,7 @@ def _process_conversation_steps(
     recovery_final_attempt: bool = True,
     async_notes: bool = False,
     memory_deferred_observer: Callable[[], None] | None = None,
+    idle_first_open_at: datetime | None = None,
 ) -> Steps[Conversation]:
     """Process using trigger policy and stored user-kept authority.
 
@@ -3033,14 +3026,19 @@ def _process_conversation_steps(
             )
         return lifecycle_service.persist_processed_conversation(uid, payload)
 
-    if historical_minimum.short_circuits(conversation, trigger):
-        conversation.status = ConversationStatus.completed
-        payload = historical_minimum.payload(uid, cast(Conversation, conversation))
-        persisted = persist_with_fences(payload)
+    idle = historical_minimum.idle_policy(uid, conversation, trigger, idle_first_open_at)
+    if idle.automatic or historical_minimum.short_circuits(conversation, trigger):
+        persisted = True
+        if not idle.opened:
+            conversation.status = ConversationStatus.completed
+            payload = historical_minimum.payload(uid, cast(Conversation, conversation))
+            if idle.automatic:
+                historical_minimum.apply_idle_minimum(uid, cast(Conversation, conversation), payload, idle)
+            persisted = persist_with_fences(payload)
         report_persistence(persisted, derived_effects=DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
         return cast(Conversation, conversation)
     is_initial_creation = _is_ingress_create(conversation)
-    if funded_processing.enabled(uid, 'batch'):
+    if not idle.exempt and funded_processing.enabled(uid, 'batch'):
         waiting = bool(getattr(conversation, 'processing_deferred', False))
         if (waiting and not backlog_authorized) or not funded_processing.processing_allowed(uid):
             if silent_backfill:
@@ -3613,7 +3611,9 @@ def _process_conversation_steps(
 
 @wraps(_process_conversation_steps)
 def _scoped_processing_steps(uid, language_code, conversation, *args, **kwargs):
-    with funded_processing.processing_usage_scope(uid), spelling_context(), scoped_conversation(uid, conversation):
+    with funded_processing.processing_usage_scope(uid), spelling_context(), scoped_conversation(
+        uid, conversation
+    ), idle_dispatch_scope(uid, conversation):
         return (yield from _process_conversation_steps(uid, language_code, conversation, *args, **kwargs))
 
 

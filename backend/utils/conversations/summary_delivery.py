@@ -757,12 +757,23 @@ def emit(receipt: Row | None) -> None:
         SETTLED_UNSUMMARIZED.labels(receipt['lane'], receipt['unsummarized']).inc()
 
 
+def drop_summary_memo(uid: str) -> None:
+    """Forget a request-scoped summary read after its transaction commits.
+
+    Importing the memo cache registers Prometheus series. Conversation imports
+    stay free of that until a summary write has actually committed.
+    """
+    from database.fsr_read_cache import forget_request_reads
+
+    forget_request_reads(uid)
+
+
 def emit_result(
     uid: str,
     changed: bool,
     receipt: Row | None,
     outcome: str | None,
-    invalidate: Callable[[str], None],
+    invalidate: Callable[[str], None] = drop_summary_memo,
     persisted: bool = True,
 ) -> None:
     """Preserve post-commit housekeeping and count only committed terminals."""

@@ -120,6 +120,8 @@ _BATCH_PIPELINE_LISTEN_ONLY = frozenset(
         'RECORD_INTAKE_AGE_PRIORITY_ENABLED',
         # The serving controller and worker scheduler own these switches. Pusher runs neither.
         'BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED',
+        'BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED',
+        'BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED',
         'BATCH_INPUT_EXPIRING_ENABLED',
         'RECORD_FRESH_MERGE_ENABLED',
         'RECORD_NOTES_EAGER_ENABLED',
