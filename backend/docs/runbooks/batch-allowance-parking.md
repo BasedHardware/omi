@@ -291,10 +291,19 @@ digest is unchanged, i.e. only the UTC usage month rolled over, an
 acknowledgement without a release pass. Plan, grant, paid-coverage and
 support-credit changes alter `authority` and still release. The generation
 digest itself is unchanged, so deploying this causes no re-offer wave. An
-owner acknowledged before this shipped has no stored `authority` and keeps the
-legacy release once; every active owner is rechecked within minutes, so all
-held owners carry it well before 2027-01-01T00:00Z. Rollback: set the switch
-`off` on backend-integration; the next rollover then re-offers as before.
+owner acknowledged before this shipped may lack stored `authority` and can
+still release on its first changed generation if it has funded allowance.
+
+Allow about 55 minutes for one leader to recheck 2,202 continuously held owners
+at 20 owners per 30 seconds, with extra time for retries and existing drains.
+Before 2027-01-01T00:00Z, Release must confirm the full sweep after the updated
+controller is serving. Use a read-only scan of active `allowance_holds` owner
+records and report the total scanned and the count with missing or empty
+`authority`. Require zero missing before marking rollover protection ready.
+If any remain, investigate the controller and recheck before rollover.
+
+Rollback sets the switch `off` on backend-integration. The next rollover then
+re-offers as before.
 
 Accumulation and expiry (panel F1/F3): with the switch on, held stock is no
 longer drained monthly; until the manual Process path (SCA-6157 C) ships it
