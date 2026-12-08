@@ -403,6 +403,7 @@ class _ConversationsPageState extends State<ConversationsPage>
   @override
   void initState() {
     super.initState();
+    HomeEmptyListeningHint.start();
     _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addObserver(this);
     final lifecycle = WidgetsBinding.instance.lifecycleState;

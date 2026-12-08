@@ -18,7 +18,7 @@ abstract final class HomeEmptyListeningHint {
 
   static bool get enabled => _on.value;
 
-  /// Called once at startup.
+  /// Called when Home opens; later calls do nothing.
   static void start() {
     if (_started) return;
     _started = true;
@@ -39,7 +39,10 @@ abstract final class HomeEmptyListeningHint {
     if (read == _read) _on.value = flag;
   }
 
-  /// Tests and debug harnesses: what a flag read would have set.
+  /// Tests and debug harnesses: what a flag read would have set. No account read follows.
   @visibleForTesting
-  static void debugSetFlag(bool flag) => _on.value = flag;
+  static void debugSetFlag(bool flag) {
+    _started = true;
+    _on.value = flag;
+  }
 }
