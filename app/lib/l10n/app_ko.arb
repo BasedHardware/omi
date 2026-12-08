@@ -5125,5 +5125,12 @@
     "yourDaysAskAboutWeek": "이번 주에 대해 물어보기",
     "activityLogHistoryEmpty": "표시할 내용 없음",
     "homeListeningHintTitle": "대화가 여기에 표시됩니다",
-    "homeListeningHintMessage": "평소처럼 대화하세요. 대화를 마치고 몇 분 후에 요약이 표시됩니다."
+    "homeListeningHintMessage": "평소처럼 대화하세요. 대화를 마치고 몇 분 후에 요약이 표시됩니다.",
+    "homeSampleConversationTitle": "Omi와 함께하는 첫날",
+    "homeSampleConversationLabel": "샘플",
+    "homeSampleConversationSummary": "이 샘플은 Omi가 대화로 무엇을 만드는지 보여줍니다. 오늘 Omi를 착용하고 대화를 녹음해 보세요. Omi가 처리하면 요약과 할 일이 홈에 표시됩니다.",
+    "homeSampleConversationTask": "오늘 Omi를 착용하고 대화를 녹음하기.",
+    "homeSampleConversationLine1": "그게 새 Omi야?",
+    "homeSampleConversationLine2": "응. 대화를 녹음하려고 오늘 차고 있어.",
+    "homeSampleConversationLine3": "그러고 나면 요약이랑 할 일을 받는 거야?"
 }

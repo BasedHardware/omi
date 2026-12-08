@@ -17158,4 +17158,26 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'Mów jak zwykle. Podsumowanie pojawi się kilka minut po zakończeniu.';
+
+  @override
+  String get homeSampleConversationTitle => 'Twój pierwszy dzień z Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Przykład';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Ten przykład pokazuje, co Omi tworzy z rozmowy. Noś dziś Omi i nagraj rozmowę. Gdy Omi ją przetworzy, podsumowanie i ewentualne zadania pojawią się na ekranie głównym.';
+
+  @override
+  String get homeSampleConversationTask => 'Noś dziś Omi i nagraj rozmowę.';
+
+  @override
+  String get homeSampleConversationLine1 => 'To twoje nowe Omi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Tak. Noszę je dziś, żeby nagrać rozmowę.';
+
+  @override
+  String get homeSampleConversationLine3 => 'A potem dostajesz podsumowanie i zadania?';
 }

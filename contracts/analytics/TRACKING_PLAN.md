@@ -264,6 +264,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | homeAgentCardShown | Home Agent Card Shown | none | active | agent-connect |
 | homeAgentCardTapped | Home Agent Card Tapped | none | active | agent-connect |
 | homeAgentCardDismissed | Home Agent Card Dismissed | none | active | agent-connect |
+| homeSampleConversationShown | Home Sample Conversation Shown | none | active | home-sample-conversation |
+| homeSampleConversationOpened | Home Sample Conversation Opened | none | active | home-sample-conversation |
+| homeSampleConversationDismissed | Home Sample Conversation Dismissed | none | active | home-sample-conversation |
 
 ## App Review Opportunity decisions
 

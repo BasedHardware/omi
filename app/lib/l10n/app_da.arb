@@ -5167,5 +5167,12 @@
     "yourDaysAskAboutWeek": "Spørg om denne uge",
     "activityLogHistoryEmpty": "Intet at vise",
     "homeListeningHintTitle": "Din samtale vises her",
-    "homeListeningHintMessage": "Tal som du plejer. Et resumé vises et par minutter efter, du er færdig."
+    "homeListeningHintMessage": "Tal som du plejer. Et resumé vises et par minutter efter, du er færdig.",
+    "homeSampleConversationTitle": "Din første dag med Omi",
+    "homeSampleConversationLabel": "Eksempel",
+    "homeSampleConversationSummary": "Dette eksempel viser, hvad Omi laver ud fra en samtale. Bær din Omi i dag, og optag en samtale. Når Omi har behandlet den, vises resuméet og eventuelle opgaver på Hjem.",
+    "homeSampleConversationTask": "Bær din Omi i dag, og optag en samtale.",
+    "homeSampleConversationLine1": "Er det din nye Omi?",
+    "homeSampleConversationLine2": "Ja. Jeg har den på i dag for at optage en samtale.",
+    "homeSampleConversationLine3": "Og bagefter får du et resumé og eventuelle opgaver?"
 }

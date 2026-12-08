@@ -17249,4 +17249,26 @@ class AppLocalizationsTl extends AppLocalizations {
   @override
   String get homeListeningHintMessage =>
       'Mag-usap gaya ng dati. Lalabas ang buod ilang minuto pagkatapos mong matapos.';
+
+  @override
+  String get homeSampleConversationTitle => 'Ang unang araw mo kasama ang Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Halimbawa';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Ipinapakita ng halimbawang ito kung ano ang ginagawa ng Omi mula sa isang usapan. Isuot ang iyong Omi ngayon at mag-record ng usapan. Kapag naproseso na ito ng Omi, lalabas sa Home ang buod at anumang gawain.';
+
+  @override
+  String get homeSampleConversationTask => 'Isuot ang iyong Omi ngayon at mag-record ng usapan.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Iyan ba ang bago mong Omi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Oo. Suot ko ito ngayon para mag-record ng usapan.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Tapos makakakuha ka ng buod at mga gawain?';
 }

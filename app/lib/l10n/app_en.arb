@@ -21200,5 +21200,33 @@
     "homeListeningHintMessage": "Talk as usual. A summary appears a few minutes after you finish.",
     "@homeListeningHintMessage": {
         "description": "Home empty state message under homeListeningHintTitle: when the result appears"
+    },
+    "homeSampleConversationTitle": "Your first day with Omi",
+    "@homeSampleConversationTitle": {
+        "description": "Title of the sample conversation Home shows a new account before it has any conversation. The app draws it; it is not a real recording."
+    },
+    "homeSampleConversationLabel": "Sample",
+    "@homeSampleConversationLabel": {
+        "description": "Small label on Home's sample conversation row and page, so it is never mistaken for the owner's own recording. One short word."
+    },
+    "homeSampleConversationSummary": "This sample shows what Omi makes from a conversation. Wear your Omi today and record a conversation. After Omi processes it, the summary and any tasks appear on Home.",
+    "@homeSampleConversationSummary": {
+        "description": "Summary of the sample conversation: says it is a sample and what happens next for a new owner. Do not promise a time."
+    },
+    "homeSampleConversationTask": "Wear your Omi today and record a conversation.",
+    "@homeSampleConversationTask": {
+        "description": "The one example task in the sample conversation. An instruction to the new owner."
+    },
+    "homeSampleConversationLine1": "Is that your new Omi?",
+    "@homeSampleConversationLine1": {
+        "description": "First line of the sample conversation's 3-line transcript, said by another person to the owner, about their new Omi device."
+    },
+    "homeSampleConversationLine2": "Yes. I'm wearing it today to record a conversation.",
+    "@homeSampleConversationLine2": {
+        "description": "Second line of the sample transcript, said by the owner."
+    },
+    "homeSampleConversationLine3": "So afterwards you get a summary and any tasks?",
+    "@homeSampleConversationLine3": {
+        "description": "Third line of the sample transcript, said by the other person."
     }
 }

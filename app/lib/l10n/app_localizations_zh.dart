@@ -16823,4 +16823,25 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => '照常交谈即可。你结束后几分钟会出现摘要。';
+
+  @override
+  String get homeSampleConversationTitle => '你和 Omi 的第一天';
+
+  @override
+  String get homeSampleConversationLabel => '示例';
+
+  @override
+  String get homeSampleConversationSummary => '这个示例展示了 Omi 从一段对话中生成的内容。今天戴上你的 Omi，录下一段对话。Omi 处理完成后，摘要和任务会出现在主页上。';
+
+  @override
+  String get homeSampleConversationTask => '今天戴上你的 Omi，录下一段对话。';
+
+  @override
+  String get homeSampleConversationLine1 => '这是你的新 Omi 吗？';
+
+  @override
+  String get homeSampleConversationLine2 => '是的。我今天戴着它来录一段对话。';
+
+  @override
+  String get homeSampleConversationLine3 => '然后你会收到摘要和任务？';
 }

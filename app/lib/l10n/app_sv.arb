@@ -5125,5 +5125,12 @@
     "yourDaysAskAboutWeek": "Fråga om den här veckan",
     "activityLogHistoryEmpty": "Inget att visa",
     "homeListeningHintTitle": "Ditt samtal visas här",
-    "homeListeningHintMessage": "Prata som vanligt. En sammanfattning visas några minuter efter att du är klar."
+    "homeListeningHintMessage": "Prata som vanligt. En sammanfattning visas några minuter efter att du är klar.",
+    "homeSampleConversationTitle": "Din första dag med Omi",
+    "homeSampleConversationLabel": "Exempel",
+    "homeSampleConversationSummary": "Det här exemplet visar vad Omi gör av ett samtal. Bär din Omi i dag och spela in ett samtal. När Omi har bearbetat det visas sammanfattningen och eventuella uppgifter på Hem.",
+    "homeSampleConversationTask": "Bär din Omi i dag och spela in ett samtal.",
+    "homeSampleConversationLine1": "Är det din nya Omi?",
+    "homeSampleConversationLine2": "Ja. Jag bär den i dag för att spela in ett samtal.",
+    "homeSampleConversationLine3": "Och sedan får du en sammanfattning och uppgifter?"
 }

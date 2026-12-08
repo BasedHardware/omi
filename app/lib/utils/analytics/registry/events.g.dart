@@ -4664,3 +4664,27 @@ final class HomeAgentCardDismissed extends RegisteredEvent {
   @override
   Map<String, Object> get properties => {};
 }
+
+final class HomeSampleConversationShown extends RegisteredEvent {
+  const HomeSampleConversationShown();
+  @override
+  String get wireName => "Home Sample Conversation Shown";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeSampleConversationOpened extends RegisteredEvent {
+  const HomeSampleConversationOpened();
+  @override
+  String get wireName => "Home Sample Conversation Opened";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeSampleConversationDismissed extends RegisteredEvent {
+  const HomeSampleConversationDismissed();
+  @override
+  String get wireName => "Home Sample Conversation Dismissed";
+  @override
+  Map<String, Object> get properties => {};
+}

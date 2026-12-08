@@ -17102,4 +17102,26 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'Mluvte jako obvykle. Shrnutí se objeví pár minut poté, co skončíte.';
+
+  @override
+  String get homeSampleConversationTitle => 'Váš první den s Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Ukázka';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Tato ukázka ukazuje, co Omi vytvoří z rozhovoru. Noste dnes Omi a nahrajte rozhovor. Až ho Omi zpracuje, shrnutí a případné úkoly se objeví na Domů.';
+
+  @override
+  String get homeSampleConversationTask => 'Noste dnes Omi a nahrajte rozhovor.';
+
+  @override
+  String get homeSampleConversationLine1 => 'To je tvoje nové Omi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Ano. Dnes ho nosím, abych nahrál rozhovor.';
+
+  @override
+  String get homeSampleConversationLine3 => 'A pak dostaneš shrnutí a úkoly?';
 }

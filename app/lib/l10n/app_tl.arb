@@ -12631,5 +12631,12 @@
     "yourDaysNextMonth": "Susunod na buwan",
     "yourDaysAskAboutWeek": "Magtanong Tungkol sa Linggong Ito",
     "homeListeningHintTitle": "Lalabas dito ang iyong usapan",
-    "homeListeningHintMessage": "Mag-usap gaya ng dati. Lalabas ang buod ilang minuto pagkatapos mong matapos."
+    "homeListeningHintMessage": "Mag-usap gaya ng dati. Lalabas ang buod ilang minuto pagkatapos mong matapos.",
+    "homeSampleConversationTitle": "Ang unang araw mo kasama ang Omi",
+    "homeSampleConversationLabel": "Halimbawa",
+    "homeSampleConversationSummary": "Ipinapakita ng halimbawang ito kung ano ang ginagawa ng Omi mula sa isang usapan. Isuot ang iyong Omi ngayon at mag-record ng usapan. Kapag naproseso na ito ng Omi, lalabas sa Home ang buod at anumang gawain.",
+    "homeSampleConversationTask": "Isuot ang iyong Omi ngayon at mag-record ng usapan.",
+    "homeSampleConversationLine1": "Iyan ba ang bago mong Omi?",
+    "homeSampleConversationLine2": "Oo. Suot ko ito ngayon para mag-record ng usapan.",
+    "homeSampleConversationLine3": "Tapos makakakuha ka ng buod at mga gawain?"
 }

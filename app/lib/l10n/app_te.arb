@@ -12631,5 +12631,12 @@
     "yourDaysNextMonth": "తర్వాతి నెల",
     "yourDaysAskAboutWeek": "ఈ వారం గురించి అడగండి",
     "homeListeningHintTitle": "మీ సంభాషణ ఇక్కడ కనిపిస్తుంది",
-    "homeListeningHintMessage": "ఎప్పటిలాగే మాట్లాడండి. మీరు ముగించిన కొన్ని నిమిషాల తర్వాత సారాంశం కనిపిస్తుంది."
+    "homeListeningHintMessage": "ఎప్పటిలాగే మాట్లాడండి. మీరు ముగించిన కొన్ని నిమిషాల తర్వాత సారాంశం కనిపిస్తుంది.",
+    "homeSampleConversationTitle": "Omi తో మీ మొదటి రోజు",
+    "homeSampleConversationLabel": "నమూనా",
+    "homeSampleConversationSummary": "ఒక సంభాషణ నుండి Omi ఏమి తయారు చేస్తుందో ఈ నమూనా చూపిస్తుంది. ఈరోజు మీ Omi ధరించి ఒక సంభాషణను రికార్డ్ చేయండి. Omi దాన్ని ప్రాసెస్ చేసిన తర్వాత, సారాంశం మరియు ఏవైనా పనులు హోమ్‌లో కనిపిస్తాయి.",
+    "homeSampleConversationTask": "ఈరోజు మీ Omi ధరించి ఒక సంభాషణను రికార్డ్ చేయండి.",
+    "homeSampleConversationLine1": "అది నీ కొత్త Omi నా?",
+    "homeSampleConversationLine2": "అవును. ఒక సంభాషణను రికార్డ్ చేయడానికి ఈరోజు దీన్ని ధరించాను.",
+    "homeSampleConversationLine3": "ఆ తర్వాత నీకు సారాంశం, పనులు వస్తాయా?"
 }

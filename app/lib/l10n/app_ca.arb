@@ -5125,5 +5125,12 @@
     "yourDaysAskAboutWeek": "Pregunta sobre aquesta setmana",
     "activityLogHistoryEmpty": "Res per mostrar",
     "homeListeningHintTitle": "La teva conversa apareixerà aquí",
-    "homeListeningHintMessage": "Parla com sempre. Un resum apareix uns minuts després que acabis."
+    "homeListeningHintMessage": "Parla com sempre. Un resum apareix uns minuts després que acabis.",
+    "homeSampleConversationTitle": "El teu primer dia amb Omi",
+    "homeSampleConversationLabel": "Exemple",
+    "homeSampleConversationSummary": "Aquest exemple mostra què fa Omi amb una conversa. Porta el teu Omi avui i grava una conversa. Quan Omi l'hagi processat, el resum i les tasques apareixeran a l'Inici.",
+    "homeSampleConversationTask": "Porta el teu Omi avui i grava una conversa.",
+    "homeSampleConversationLine1": "Aquest és el teu Omi nou?",
+    "homeSampleConversationLine2": "Sí. Avui el porto per gravar una conversa.",
+    "homeSampleConversationLine3": "I després tens un resum i les tasques?"
 }

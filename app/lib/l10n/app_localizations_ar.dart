@@ -17001,4 +17001,26 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'تحدّث كالمعتاد. يظهر الملخص بعد بضع دقائق من انتهائك.';
+
+  @override
+  String get homeSampleConversationTitle => 'يومك الأول مع Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'مثال';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'يوضح هذا المثال ما يصنعه Omi من محادثة. ارتدِ Omi اليوم وسجّل محادثة. بعد أن يعالجها Omi، يظهر الملخص وأي مهام في الصفحة الرئيسية.';
+
+  @override
+  String get homeSampleConversationTask => 'ارتدِ Omi اليوم وسجّل محادثة.';
+
+  @override
+  String get homeSampleConversationLine1 => 'هل هذا جهاز Omi الجديد؟';
+
+  @override
+  String get homeSampleConversationLine2 => 'نعم. سأرتديه اليوم لأسجّل محادثة.';
+
+  @override
+  String get homeSampleConversationLine3 => 'وبعدها تحصل على ملخص وأي مهام؟';
 }

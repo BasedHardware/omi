@@ -5125,5 +5125,12 @@
     "yourDaysAskAboutWeek": "Klausti apie šią savaitę",
     "activityLogHistoryEmpty": "Nėra ką rodyti",
     "homeListeningHintTitle": "Jūsų pokalbis bus rodomas čia",
-    "homeListeningHintMessage": "Kalbėkite kaip įprastai. Santrauka pasirodys praėjus kelioms minutėms po pabaigos."
+    "homeListeningHintMessage": "Kalbėkite kaip įprastai. Santrauka pasirodys praėjus kelioms minutėms po pabaigos.",
+    "homeSampleConversationTitle": "Jūsų pirmoji diena su Omi",
+    "homeSampleConversationLabel": "Pavyzdys",
+    "homeSampleConversationSummary": "Šis pavyzdys rodo, ką Omi padaro iš pokalbio. Šiandien nešiokite Omi ir įrašykite pokalbį. Kai Omi jį apdoros, santrauka ir užduotys atsiras pagrindiniame ekrane.",
+    "homeSampleConversationTask": "Šiandien nešiokite Omi ir įrašykite pokalbį.",
+    "homeSampleConversationLine1": "Ar tai tavo naujas Omi?",
+    "homeSampleConversationLine2": "Taip. Šiandien jį nešioju, kad įrašyčiau pokalbį.",
+    "homeSampleConversationLine3": "O paskui gauni santrauką ir užduotis?"
 }

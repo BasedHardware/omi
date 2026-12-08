@@ -30,6 +30,7 @@ import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
 import 'package:omi/pages/conversations/home_rows.dart' show isFailedConversation;
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
+import 'package:omi/pages/conversations/home/home_sample_conversation.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home_rows_health.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
@@ -51,6 +52,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart' show ConversationTileState;
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
+import 'package:omi/services/experiments/home_sample_conversation_gate.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_words_log.dart';
 import 'package:omi/services/live_preview/speech_after_end.dart';
@@ -157,7 +159,13 @@ String conversationLoadMoreFilterKey({
 /// scrolls. Search, folders, starred and places live in the search overlay the header's search
 /// button opens.
 class ConversationsPage extends StatefulWidget {
-  const ConversationsPage({super.key, this.requestInitialLoad = true, this.pendingWork, this.openDaySummary});
+  const ConversationsPage({
+    super.key,
+    this.requestInitialLoad = true,
+    this.pendingWork,
+    this.openDaySummary,
+    this.sampleConversationEnabled,
+  });
 
   /// Production stays true. Widget tests that already call
   /// [ConversationProvider.getInitialConversations] inside `runAsync` pass
@@ -169,6 +177,9 @@ class ConversationsPage extends StatefulWidget {
 
   /// Injectable for tests; defaults to [PendingWorkStore.instance].
   final PendingWorkStore? pendingWork;
+
+  /// Test seam; defaults to [HomeSampleConversationGate.isEnabled].
+  final Future<bool> Function()? sampleConversationEnabled;
 
   @override
   State<ConversationsPage> createState() => _ConversationsPageState();
@@ -396,6 +407,32 @@ class _ConversationsPageState extends State<ConversationsPage>
 
   PendingWorkStore get _pendingWork => widget.pendingWork ?? PendingWorkStore.instance;
 
+  /// The sample conversation's flag answer for [_sampleFlagUid]; off until a read says on.
+  bool _sampleFlagOn = false;
+  String? _sampleFlagUid;
+
+  Future<void> _readSampleFlag() async {
+    final uid = SharedPreferencesUtil().uid;
+    bool on;
+    try {
+      on = await (widget.sampleConversationEnabled ?? HomeSampleConversationGate.isEnabled)();
+    } catch (_) {
+      on = false;
+    }
+    if (!mounted || SharedPreferencesUtil().uid != uid) return;
+    if (on != _sampleFlagOn || _sampleFlagUid != uid) {
+      setState(() {
+        _sampleFlagOn = on;
+        _sampleFlagUid = uid;
+      });
+    }
+  }
+
+  void _dismissSample(String uid) {
+    unawaited(HomeSampleConversation.retire(uid));
+    if (mounted) setState(() {});
+  }
+
   /// Rebuilds rows whose in-progress state can pass its deadline with nothing else changing.
   Timer? _deadlineTicker;
 
@@ -416,6 +453,7 @@ class _ConversationsPageState extends State<ConversationsPage>
       setState(() {});
     });
     unawaited(_pendingWork.refresh());
+    unawaited(_readSampleFlag());
     // v3 Home knows its mode from the first frame, so a cache this account wrote holds the skeleton
     // from then on. The other Homes learn theirs from a read, and keep the skeleton.
     final conversations = context.read<ConversationProvider>();
@@ -602,6 +640,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     _lastLoadMoreRequestKey = null;
     unawaited(_v3?.refresh());
     unawaited(_pendingWork.refresh());
+    unawaited(_readSampleFlag());
     Provider.of<CaptureProvider>(context, listen: false).refreshInProgressConversations();
     await Future.wait([
       convoProvider.getInitialConversations(),
@@ -947,6 +986,28 @@ class _ConversationsPageState extends State<ConversationsPage>
       items.add(const SizedBox(height: 10));
     }
 
+    // The sample conversation: drawn here only, never a conversation in any provider or count.
+    final sampleUid = SharedPreferencesUtil().uid;
+    var sampleRetired = HomeSampleConversation.retired(sampleUid);
+    if (!sampleRetired && convoProvider.conversations.isNotEmpty) {
+      // A real conversation exists: the sample is gone for good on this account.
+      sampleRetired = true;
+      unawaited(HomeSampleConversation.retire(sampleUid));
+    }
+    final showSample = HomeSampleConversation.shows(
+      flagOn: _sampleFlagOn && _sampleFlagUid == sampleUid,
+      retired: sampleRetired,
+      defaultView: defaultView,
+      filtered: convoProvider.hasActiveHomeFilter,
+      loadedEmpty: apiPhase == ApiViewPhase.empty && !_isBootstrapping && !_cacheReadPending,
+      loading: loading,
+      loadFailed: convoProvider.conversationsLoadFailed,
+      hasListRows: hasListRows,
+      conversations: convoProvider.conversations.length + processing.length,
+      explainingRecording: convoProvider.homeEmptyExplanation != HomeEmptyExplanation.none,
+    );
+    if (showSample) WidgetsBinding.instance.addPostFrameCallback((_) => HomeSampleConversation.noteShown(sampleUid));
+
     // Clears the floating chat bar, or the taller merge action bar that replaces it in selection mode;
     // both sit on top of the same system inset.
     final bottomClearance =
@@ -965,7 +1026,16 @@ class _ConversationsPageState extends State<ConversationsPage>
         !(v3?.suppressListeningAfterFinish(captureId) ?? false);
 
     final Widget body;
-    if (_cacheReadPending && !hasListRows) {
+    if (showSample) {
+      // Under the Listening row when one is open. The list itself is still empty: the empty
+      // state's typed key stays on it.
+      body = SliverToBoxAdapter(
+        child: KeyedSubtree(
+          key: const ValueKey('omi.conversations.empty'),
+          child: HomeSampleConversationRow(onDismiss: () => _dismissSample(sampleUid)),
+        ),
+      );
+    } else if (_cacheReadPending && !hasListRows) {
       body = const SliverToBoxAdapter(child: SizedBox.shrink());
     } else if (_isBootstrapping && !hasListRows) {
       body = _buildLoadingShimmer();

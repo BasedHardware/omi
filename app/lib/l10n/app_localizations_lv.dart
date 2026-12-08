@@ -17139,4 +17139,26 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String get homeListeningHintMessage =>
       'Runājiet kā parasti. Kopsavilkums parādās dažas minūtes pēc tam, kad beidzat.';
+
+  @override
+  String get homeSampleConversationTitle => 'Jūsu pirmā diena ar Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Paraugs';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Šis paraugs parāda, ko Omi izveido no sarunas. Valkājiet Omi šodien un ierakstiet sarunu. Kad Omi to būs apstrādājis, kopsavilkums un uzdevumi parādīsies sākumlapā.';
+
+  @override
+  String get homeSampleConversationTask => 'Valkājiet Omi šodien un ierakstiet sarunu.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Vai tas ir tavs jaunais Omi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Jā. Šodien to valkāju, lai ierakstītu sarunu.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Un pēc tam tu saņem kopsavilkumu un uzdevumus?';
 }

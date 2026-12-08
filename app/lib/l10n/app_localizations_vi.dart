@@ -17106,4 +17106,26 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get homeListeningHintMessage =>
       'Cứ nói chuyện như bình thường. Bản tóm tắt sẽ hiện vài phút sau khi bạn nói xong.';
+
+  @override
+  String get homeSampleConversationTitle => 'Ngày đầu tiên của bạn với Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Mẫu';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Mẫu này cho thấy Omi tạo ra gì từ một cuộc trò chuyện. Hãy đeo Omi hôm nay và ghi lại một cuộc trò chuyện. Sau khi Omi xử lý, bản tóm tắt và các việc cần làm sẽ hiện trên Trang chủ.';
+
+  @override
+  String get homeSampleConversationTask => 'Đeo Omi hôm nay và ghi lại một cuộc trò chuyện.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Đó là Omi mới của bạn à?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Ừ. Hôm nay mình đeo nó để ghi lại một cuộc trò chuyện.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Rồi sau đó bạn nhận được bản tóm tắt và việc cần làm à?';
 }

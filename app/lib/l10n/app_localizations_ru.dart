@@ -17157,4 +17157,26 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get homeListeningHintMessage =>
       'Говорите как обычно. Краткое содержание появится через несколько минут после окончания.';
+
+  @override
+  String get homeSampleConversationTitle => 'Ваш первый день с Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Пример';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Этот пример показывает, что Omi делает из разговора. Наденьте Omi сегодня и запишите разговор. Когда Omi его обработает, краткое содержание и задачи появятся на главной.';
+
+  @override
+  String get homeSampleConversationTask => 'Наденьте Omi сегодня и запишите разговор.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Это твой новый Omi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Да. Ношу его сегодня, чтобы записать разговор.';
+
+  @override
+  String get homeSampleConversationLine3 => 'А потом ты получишь краткое содержание и задачи?';
 }

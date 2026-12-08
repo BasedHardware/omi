@@ -5125,5 +5125,12 @@
     "yourDaysAskAboutWeek": "Запитайте за тази седмица",
     "activityLogHistoryEmpty": "Няма какво да се покаже",
     "homeListeningHintTitle": "Разговорът ви ще се появи тук",
-    "homeListeningHintMessage": "Говорете както обикновено. Резюмето се появява няколко минути след като приключите."
+    "homeListeningHintMessage": "Говорете както обикновено. Резюмето се появява няколко минути след като приключите.",
+    "homeSampleConversationTitle": "Първият ви ден с Omi",
+    "homeSampleConversationLabel": "Пример",
+    "homeSampleConversationSummary": "Този пример показва какво прави Omi от един разговор. Носете Omi днес и запишете разговор. След като Omi го обработи, резюмето и задачите се появяват на началния екран.",
+    "homeSampleConversationTask": "Носете Omi днес и запишете разговор.",
+    "homeSampleConversationLine1": "Това ли е новият ти Omi?",
+    "homeSampleConversationLine2": "Да. Нося го днес, за да запиша разговор.",
+    "homeSampleConversationLine3": "И после получаваш резюме и задачи?"
 }

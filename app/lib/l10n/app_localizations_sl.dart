@@ -17132,4 +17132,26 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'Govorite kot običajno. Povzetek se prikaže nekaj minut po tem, ko končate.';
+
+  @override
+  String get homeSampleConversationTitle => 'Vaš prvi dan z Omijem';
+
+  @override
+  String get homeSampleConversationLabel => 'Primer';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Ta primer pokaže, kaj Omi naredi iz pogovora. Danes nosite Omi in posnemite pogovor. Ko ga Omi obdela, se povzetek in morebitne naloge prikažejo na Domov.';
+
+  @override
+  String get homeSampleConversationTask => 'Danes nosite Omi in posnemite pogovor.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Je to tvoj novi Omi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Ja. Danes ga nosim, da posnamem pogovor.';
+
+  @override
+  String get homeSampleConversationLine3 => 'In potem dobiš povzetek in naloge?';
 }

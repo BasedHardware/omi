@@ -16849,4 +16849,26 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'いつも通り話してください。話し終えて数分後に要約が表示されます。';
+
+  @override
+  String get homeSampleConversationTitle => 'Omiとの最初の1日';
+
+  @override
+  String get homeSampleConversationLabel => 'サンプル';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'このサンプルは、Omiが会話から作るものを示しています。今日Omiを身につけて、会話を録音してください。Omiが処理すると、要約とタスクがホームに表示されます。';
+
+  @override
+  String get homeSampleConversationTask => '今日Omiを身につけて、会話を録音する。';
+
+  @override
+  String get homeSampleConversationLine1 => 'それが新しいOmi？';
+
+  @override
+  String get homeSampleConversationLine2 => 'うん。会話を録音するために今日つけてるんだ。';
+
+  @override
+  String get homeSampleConversationLine3 => 'そのあと要約とタスクが届くの？';
 }

@@ -5125,5 +5125,12 @@
     "yourDaysAskAboutWeek": "Küsi selle nädala kohta",
     "activityLogHistoryEmpty": "Pole midagi kuvada",
     "homeListeningHintTitle": "Sinu vestlus ilmub siia",
-    "homeListeningHintMessage": "Räägi nagu tavaliselt. Kokkuvõte ilmub paar minutit pärast lõpetamist."
+    "homeListeningHintMessage": "Räägi nagu tavaliselt. Kokkuvõte ilmub paar minutit pärast lõpetamist.",
+    "homeSampleConversationTitle": "Sinu esimene päev Omiga",
+    "homeSampleConversationLabel": "Näidis",
+    "homeSampleConversationSummary": "See näidis näitab, mida Omi vestlusest teeb. Kanna täna oma Omit ja salvesta vestlus. Kui Omi on selle töödelnud, ilmuvad kokkuvõte ja ülesanded avalehele.",
+    "homeSampleConversationTask": "Kanna täna oma Omit ja salvesta vestlus.",
+    "homeSampleConversationLine1": "Kas see on su uus Omi?",
+    "homeSampleConversationLine2": "Jah. Kannan seda täna, et vestlus salvestada.",
+    "homeSampleConversationLine3": "Ja pärast saad kokkuvõtte ja ülesanded?"
 }

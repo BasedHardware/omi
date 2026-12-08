@@ -616,7 +616,11 @@ class _PageGate {
 }
 
 Widget _app(_Home home,
-    {Key? boundary, ThemeData? theme, List<LocalRecording> recordings = const [], UsageProvider? usage}) {
+    {Key? boundary,
+    ThemeData? theme,
+    List<LocalRecording> recordings = const [],
+    UsageProvider? usage,
+    bool sampleConversation = false}) {
   return RepaintBoundary(
       key: boundary,
       child: MultiProvider(
@@ -665,6 +669,7 @@ Widget _app(_Home home,
           home: Scaffold(
             body: ConversationsPage(
               requestInitialLoad: home.page != null,
+              sampleConversationEnabled: () async => sampleConversation,
               openDaySummary: (_) async => const ApiFailure(ApiProblem(ApiProblemKind.transport)),
               pendingWork: PendingWorkStore(
                 loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
@@ -687,14 +692,16 @@ Future<_Home> _pumpHome(WidgetTester tester,
     void Function(_Home home)? prepare,
     _PageGate? page,
     ConversationCacheLoader? cache,
-    bool liveOpen = true}) async {
+    bool liveOpen = true,
+    bool sampleConversation = false}) async {
   tester.view.physicalSize = size ?? const Size(800, 1600);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   final home = _Home(v3: v3, remembered: remembered, page: page, cache: cache)..liveOpen = liveOpen;
   prepare?.call(home);
-  await tester.pumpWidget(_app(home, boundary: boundary, theme: theme, recordings: recordings, usage: usage));
+  await tester.pumpWidget(_app(home,
+      boundary: boundary, theme: theme, recordings: recordings, usage: usage, sampleConversation: sampleConversation));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
   await tester.pump(const Duration(milliseconds: 300));
@@ -1357,6 +1364,58 @@ void main() {
         expect(find.byType(ConversationListItem), findsWidgets);
         expect(hint, findsNothing);
         expect(tester.getRect(_placeholder), rowBefore, reason: 'the Listening row does not move');
+        await _dispose(tester, home);
+      });
+    });
+  });
+
+  testWidgets('v3: an empty account with an Omi listening keeps the Listening row first, the sample below it',
+      (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true, sampleConversation: true, prepare: (home) {
+        home.conversations
+          ..conversations = []
+          ..groupConversationsByDate()
+          ..listStatus = const ApiViewState(phase: ApiViewPhase.empty);
+      });
+      home.liveOpen = false;
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump();
+      final sample = find.byKey(const ValueKey('home_sample_conversation_row'));
+      expect(_placeholder, findsOneWidget);
+      expect(sample, findsOneWidget);
+      expect(tester.getRect(sample).top, greaterThanOrEqualTo(tester.getRect(_placeholder).bottom));
+      expect(find.byType(NoConversationsHero), findsNothing);
+      expect(home.conversations.conversations, isEmpty, reason: 'the sample is never a conversation');
+      await _dispose(tester, home);
+    });
+  });
+
+  group('both flags', () {
+    testWidgets('sample and hint both qualify: sample shows, hint does not; dismissed, the hint takes over',
+        (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        HomeEmptyListeningHint.debugSetFlag(true);
+        addTearDown(HomeEmptyListeningHint.debugReset);
+        final home = await _pumpHome(tester, v3: true, sampleConversation: true, prepare: (home) {
+          home.conversations
+            ..conversations = []
+            ..groupConversationsByDate()
+            ..listStatus = const ApiViewState(phase: ApiViewPhase.empty);
+        });
+        home.liveOpen = false;
+        await home.conversationsV3.refresh();
+        await tester.pump();
+        await tester.pump();
+        final sample = find.byKey(const ValueKey('home_sample_conversation_row'));
+        expect(_placeholder, findsOneWidget);
+        expect(sample, findsOneWidget);
+        expect(find.byKey(const Key('home_empty_listening_hint')), findsNothing);
+        await tester.drag(sample, const Offset(-700, 0));
+        await tester.pumpAndSettle();
+        expect(sample, findsNothing);
+        expect(find.byKey(const Key('home_empty_listening_hint')), findsOneWidget);
         await _dispose(tester, home);
       });
     });

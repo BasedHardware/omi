@@ -5221,5 +5221,12 @@
     "yourDaysNextMonth": "Következő hónap",
     "yourDaysAskAboutWeek": "Kérdezz erről a hétről",
     "homeListeningHintTitle": "A beszélgetésed itt jelenik meg",
-    "homeListeningHintMessage": "Beszélj úgy, mint máskor. Pár perccel azután, hogy befejezed, megjelenik egy összefoglaló."
+    "homeListeningHintMessage": "Beszélj úgy, mint máskor. Pár perccel azután, hogy befejezed, megjelenik egy összefoglaló.",
+    "homeSampleConversationTitle": "Az első napod az Omival",
+    "homeSampleConversationLabel": "Minta",
+    "homeSampleConversationSummary": "Ez a minta megmutatja, mit készít az Omi egy beszélgetésből. Viseld ma az Omit, és rögzíts egy beszélgetést. Miután az Omi feldolgozta, az összefoglaló és a feladatok megjelennek a Kezdőlapon.",
+    "homeSampleConversationTask": "Viseld ma az Omit, és rögzíts egy beszélgetést.",
+    "homeSampleConversationLine1": "Ez az új Omid?",
+    "homeSampleConversationLine2": "Igen. Ma viselem, hogy rögzítsek egy beszélgetést.",
+    "homeSampleConversationLine3": "És utána kapsz egy összefoglalót és a feladatokat?"
 }

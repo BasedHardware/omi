@@ -5125,5 +5125,12 @@
     "yourDaysAskAboutWeek": "Ρωτήστε για αυτή την εβδομάδα",
     "activityLogHistoryEmpty": "Τίποτα προς εμφάνιση",
     "homeListeningHintTitle": "Η συνομιλία σας θα εμφανιστεί εδώ",
-    "homeListeningHintMessage": "Μιλήστε όπως συνήθως. Μια σύνοψη εμφανίζεται λίγα λεπτά αφού τελειώσετε."
+    "homeListeningHintMessage": "Μιλήστε όπως συνήθως. Μια σύνοψη εμφανίζεται λίγα λεπτά αφού τελειώσετε.",
+    "homeSampleConversationTitle": "Η πρώτη σας μέρα με το Omi",
+    "homeSampleConversationLabel": "Δείγμα",
+    "homeSampleConversationSummary": "Αυτό το δείγμα δείχνει τι φτιάχνει το Omi από μια συζήτηση. Φορέστε το Omi σας σήμερα και καταγράψτε μια συζήτηση. Αφού το Omi την επεξεργαστεί, η σύνοψη και τυχόν εργασίες εμφανίζονται στην Αρχική.",
+    "homeSampleConversationTask": "Φορέστε το Omi σας σήμερα και καταγράψτε μια συζήτηση.",
+    "homeSampleConversationLine1": "Αυτό είναι το καινούργιο σου Omi;",
+    "homeSampleConversationLine2": "Ναι. Το φοράω σήμερα για να καταγράψω μια συζήτηση.",
+    "homeSampleConversationLine3": "Και μετά παίρνεις σύνοψη και εργασίες;"
 }

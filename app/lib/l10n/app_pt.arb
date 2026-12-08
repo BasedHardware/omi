@@ -5160,5 +5160,12 @@
     "yourDaysAskAboutWeek": "Perguntar sobre esta semana",
     "activityLogHistoryEmpty": "Nada para mostrar",
     "homeListeningHintTitle": "Sua conversa aparece aqui",
-    "homeListeningHintMessage": "Fale normalmente. Um resumo aparece alguns minutos depois que você terminar."
+    "homeListeningHintMessage": "Fale normalmente. Um resumo aparece alguns minutos depois que você terminar.",
+    "homeSampleConversationTitle": "Seu primeiro dia com o Omi",
+    "homeSampleConversationLabel": "Exemplo",
+    "homeSampleConversationSummary": "Este exemplo mostra o que o Omi cria a partir de uma conversa. Use seu Omi hoje e grave uma conversa. Depois que o Omi processá-la, o resumo e as tarefas aparecem no Início.",
+    "homeSampleConversationTask": "Use seu Omi hoje e grave uma conversa.",
+    "homeSampleConversationLine1": "Esse é o seu Omi novo?",
+    "homeSampleConversationLine2": "Sim. Estou usando hoje para gravar uma conversa.",
+    "homeSampleConversationLine3": "E depois você recebe um resumo e as tarefas?"
 }

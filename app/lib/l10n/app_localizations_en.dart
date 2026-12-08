@@ -17080,4 +17080,26 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'Talk as usual. A summary appears a few minutes after you finish.';
+
+  @override
+  String get homeSampleConversationTitle => 'Your first day with Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Sample';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'This sample shows what Omi makes from a conversation. Wear your Omi today and record a conversation. After Omi processes it, the summary and any tasks appear on Home.';
+
+  @override
+  String get homeSampleConversationTask => 'Wear your Omi today and record a conversation.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Is that your new Omi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Yes. I\'m wearing it today to record a conversation.';
+
+  @override
+  String get homeSampleConversationLine3 => 'So afterwards you get a summary and any tasks?';
 }

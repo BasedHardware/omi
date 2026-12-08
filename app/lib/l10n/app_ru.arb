@@ -5160,5 +5160,12 @@
     "yourDaysAskAboutWeek": "Спросить об этой неделе",
     "activityLogHistoryEmpty": "Нечего показывать",
     "homeListeningHintTitle": "Ваш разговор появится здесь",
-    "homeListeningHintMessage": "Говорите как обычно. Краткое содержание появится через несколько минут после окончания."
+    "homeListeningHintMessage": "Говорите как обычно. Краткое содержание появится через несколько минут после окончания.",
+    "homeSampleConversationTitle": "Ваш первый день с Omi",
+    "homeSampleConversationLabel": "Пример",
+    "homeSampleConversationSummary": "Этот пример показывает, что Omi делает из разговора. Наденьте Omi сегодня и запишите разговор. Когда Omi его обработает, краткое содержание и задачи появятся на главной.",
+    "homeSampleConversationTask": "Наденьте Omi сегодня и запишите разговор.",
+    "homeSampleConversationLine1": "Это твой новый Omi?",
+    "homeSampleConversationLine2": "Да. Ношу его сегодня, чтобы записать разговор.",
+    "homeSampleConversationLine3": "А потом ты получишь краткое содержание и задачи?"
 }

@@ -12631,5 +12631,12 @@
     "yourDaysNextMonth": "Naslednji mesec",
     "yourDaysAskAboutWeek": "Vprašaj o tem tednu",
     "homeListeningHintTitle": "Vaš pogovor se bo prikazal tukaj",
-    "homeListeningHintMessage": "Govorite kot običajno. Povzetek se prikaže nekaj minut po tem, ko končate."
+    "homeListeningHintMessage": "Govorite kot običajno. Povzetek se prikaže nekaj minut po tem, ko končate.",
+    "homeSampleConversationTitle": "Vaš prvi dan z Omijem",
+    "homeSampleConversationLabel": "Primer",
+    "homeSampleConversationSummary": "Ta primer pokaže, kaj Omi naredi iz pogovora. Danes nosite Omi in posnemite pogovor. Ko ga Omi obdela, se povzetek in morebitne naloge prikažejo na Domov.",
+    "homeSampleConversationTask": "Danes nosite Omi in posnemite pogovor.",
+    "homeSampleConversationLine1": "Je to tvoj novi Omi?",
+    "homeSampleConversationLine2": "Ja. Danes ga nosim, da posnamem pogovor.",
+    "homeSampleConversationLine3": "In potem dobiš povzetek in naloge?"
 }

@@ -17117,4 +17117,26 @@ class AppLocalizationsFi extends AppLocalizations {
   @override
   String get homeListeningHintMessage =>
       'Puhu kuten tavallisesti. Yhteenveto näkyy muutama minuutti sen jälkeen, kun lopetat.';
+
+  @override
+  String get homeSampleConversationTitle => 'Ensimmäinen päiväsi Omin kanssa';
+
+  @override
+  String get homeSampleConversationLabel => 'Esimerkki';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Tämä esimerkki näyttää, mitä Omi tekee keskustelusta. Pidä Omia tänään ja tallenna keskustelu. Kun Omi on käsitellyt sen, yhteenveto ja mahdolliset tehtävät näkyvät Kotinäkymässä.';
+
+  @override
+  String get homeSampleConversationTask => 'Pidä Omia tänään ja tallenna keskustelu.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Onko tuo uusi Omisi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'On. Pidän sitä tänään, jotta voin tallentaa keskustelun.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Ja sen jälkeen saat yhteenvedon ja tehtävät?';
 }

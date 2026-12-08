@@ -17020,4 +17020,26 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'พูดคุยตามปกติ สรุปจะแสดงขึ้นไม่กี่นาทีหลังจากคุณพูดจบ';
+
+  @override
+  String get homeSampleConversationTitle => 'วันแรกของคุณกับ Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'ตัวอย่าง';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'ตัวอย่างนี้แสดงสิ่งที่ Omi สร้างจากบทสนทนา สวม Omi ของคุณวันนี้และบันทึกบทสนทนา หลังจาก Omi ประมวลผลแล้ว สรุปและงานต่างๆ จะปรากฏในหน้าหลัก';
+
+  @override
+  String get homeSampleConversationTask => 'สวม Omi ของคุณวันนี้และบันทึกบทสนทนา';
+
+  @override
+  String get homeSampleConversationLine1 => 'นั่น Omi เครื่องใหม่ของเธอเหรอ';
+
+  @override
+  String get homeSampleConversationLine2 => 'ใช่ วันนี้ใส่ไว้เพื่อบันทึกบทสนทนา';
+
+  @override
+  String get homeSampleConversationLine3 => 'แล้วหลังจากนั้นเธอจะได้สรุปกับงานใช่ไหม';
 }

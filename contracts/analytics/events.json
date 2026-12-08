@@ -7355,6 +7355,45 @@
         "agent-connect"
       ],
       "correlation": null
+    },
+    {
+      "id": "homeSampleConversationShown",
+      "wire_name": "Home Sample Conversation Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-sample-conversation"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeSampleConversationOpened",
+      "wire_name": "Home Sample Conversation Opened",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-sample-conversation"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeSampleConversationDismissed",
+      "wire_name": "Home Sample Conversation Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-sample-conversation"
+      ],
+      "correlation": null
     }
   ],
   "transport_dispositions": {

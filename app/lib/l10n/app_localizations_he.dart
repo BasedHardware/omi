@@ -16974,4 +16974,26 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'דברו כרגיל. סיכום יופיע כמה דקות אחרי שתסיימו.';
+
+  @override
+  String get homeSampleConversationTitle => 'היום הראשון שלך עם Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'דוגמה';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'הדוגמה הזו מראה מה Omi מפיק משיחה. ענדו את ה-Omi היום והקליטו שיחה. אחרי ש-Omi יעבד אותה, הסיכום וכל משימה יופיעו בדף הבית.';
+
+  @override
+  String get homeSampleConversationTask => 'ענדו את ה-Omi היום והקליטו שיחה.';
+
+  @override
+  String get homeSampleConversationLine1 => 'זה ה-Omi החדש שלך?';
+
+  @override
+  String get homeSampleConversationLine2 => 'כן. אני עונד אותו היום כדי להקליט שיחה.';
+
+  @override
+  String get homeSampleConversationLine3 => 'ואחר כך מקבלים סיכום ומשימות?';
 }

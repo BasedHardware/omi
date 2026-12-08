@@ -5125,5 +5125,12 @@
     "yourDaysAskAboutWeek": "Chiedi di questa settimana",
     "activityLogHistoryEmpty": "Niente da mostrare",
     "homeListeningHintTitle": "La tua conversazione apparirà qui",
-    "homeListeningHintMessage": "Parla come sempre. Un riepilogo appare qualche minuto dopo che hai finito."
+    "homeListeningHintMessage": "Parla come sempre. Un riepilogo appare qualche minuto dopo che hai finito.",
+    "homeSampleConversationTitle": "Il tuo primo giorno con Omi",
+    "homeSampleConversationLabel": "Esempio",
+    "homeSampleConversationSummary": "Questo esempio mostra cosa crea Omi da una conversazione. Indossa il tuo Omi oggi e registra una conversazione. Dopo che Omi l'ha elaborata, il riepilogo e le eventuali attività compaiono nella Home.",
+    "homeSampleConversationTask": "Indossa il tuo Omi oggi e registra una conversazione.",
+    "homeSampleConversationLine1": "È il tuo nuovo Omi?",
+    "homeSampleConversationLine2": "Sì. Lo indosso oggi per registrare una conversazione.",
+    "homeSampleConversationLine3": "E poi ricevi un riepilogo e le attività?"
 }

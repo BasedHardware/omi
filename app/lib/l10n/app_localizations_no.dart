@@ -17106,4 +17106,26 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'Snakk som vanlig. Et sammendrag vises noen minutter etter at du er ferdig.';
+
+  @override
+  String get homeSampleConversationTitle => 'Din første dag med Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Eksempel';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Dette eksempelet viser hva Omi lager av en samtale. Bruk Omi i dag og ta opp en samtale. Når Omi har behandlet den, vises sammendraget og eventuelle oppgaver på Hjem.';
+
+  @override
+  String get homeSampleConversationTask => 'Bruk Omi i dag og ta opp en samtale.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Er det din nye Omi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Ja. Jeg har den på i dag for å ta opp en samtale.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Og etterpå får du et sammendrag og oppgaver?';
 }
