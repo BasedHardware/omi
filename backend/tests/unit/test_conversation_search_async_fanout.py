@@ -2,9 +2,10 @@
 
 import asyncio
 import os
+import time
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -42,7 +43,7 @@ def _install_base_stubs(monkeypatch, *, ids=('c1',), page: int = 1, per_page: in
     monkeypatch.setattr(
         conv.conversations_db,
         'get_conversations_by_id_without_photos',
-        lambda uid, conversation_ids, include_discarded=False: [_conv(i) for i in conversation_ids],
+        lambda uid, conversation_ids, include_discarded=False, **kwargs: [_conv(i) for i in conversation_ids],
     )
     monkeypatch.setattr(conv, 'redact_conversations_for_list', lambda convs: convs)
     monkeypatch.setattr(conv, 'attach_match_snippets_to_conversations', lambda convs, query: convs)
@@ -134,7 +135,7 @@ def test_page_one_candidate_cap_bounds_hydration_ids(monkeypatch, per_page, expe
     monkeypatch.setattr(vector_db, 'index', object())
     monkeypatch.setattr(conv, 'search_transcript_conversation_ids', fake_transcript)
 
-    def capture_hydration(uid, conversation_ids, include_discarded=False):
+    def capture_hydration(uid, conversation_ids, include_discarded=False, **kwargs):
         captured['hydrated_ids'] = list(conversation_ids)
         return [_conv(i) for i in conversation_ids]
 
@@ -259,6 +260,52 @@ def test_typesense_unavailable_returns_503(monkeypatch):
     app.dependency_overrides[conv.auth.get_current_user_uid] = lambda: 'u1'
     resp = TestClient(app, raise_server_exceptions=False).post('/v1/conversations/search', json={'query': 'budget'})
     assert resp.status_code == 503
+
+
+def test_injected_typesense_timeout_keeps_503_contract_and_emits_attribution(monkeypatch, caplog):
+    from utils.conversations import search as conversation_search
+
+    monkeypatch.setenv('TYPESENSE_API_KEY', 'test-key')
+    monkeypatch.setenv('TYPESENSE_HOST', 'localhost')
+    monkeypatch.setenv('TYPESENSE_HOST_PORT', '8108')
+    monkeypatch.setattr(conv.auth, '_enforce_rate_limit', lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(vector_db, 'index', None)
+
+    fake_client = MagicMock()
+
+    def timeout_after_one_read(*_args, **_kwargs):
+        time.sleep(5.05)
+        raise TimeoutError('injected read timeout')
+
+    fake_client.collections['conversations'].documents.search.side_effect = timeout_after_one_read
+    constructor = MagicMock(return_value=fake_client)
+    monkeypatch.setattr(conversation_search.typesense, 'Client', constructor)
+
+    app = FastAPI()
+    app.include_router(conv.router)
+    app.dependency_overrides[conv.auth.get_current_user_uid] = lambda: 'u1'
+    started = time.monotonic()
+    response = TestClient(app, raise_server_exceptions=False).post('/v1/conversations/search', json={'query': 'budget'})
+    elapsed = time.monotonic() - started
+
+    assert response.status_code == 503
+    assert response.json() == {'detail': 'Search temporarily unavailable'}
+    assert elapsed <= 6
+    client_config = constructor.call_args.args[0]
+    assert client_config['connection_timeout_seconds'] <= 5
+    assert client_config['num_retries'] == 0
+    assert client_config['retry_interval_seconds'] == 0
+
+    records = [record for record in caplog.records if getattr(record, 'event', None) == 'conversation_search_503']
+    assert len(records) == 1
+    record = records[0]
+    assert record.route == '/v1/conversations/search'
+    assert record.http_status == 503
+    assert record.raise_site == 'conversation_search_typesense_unavailable'
+    assert record.body_bytes == len(response.content)
+    assert record.elapsed_ms <= 6000
+    assert not hasattr(record, 'uid')
+    assert not hasattr(record, 'query')
 
 
 def test_search_transcript_chunks_passes_pinecone_request_timeout(monkeypatch):
