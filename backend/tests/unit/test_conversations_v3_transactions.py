@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 import importlib
+import zlib
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -30,7 +31,7 @@ from database import conversations_v3 as store
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
 from utils import cloud_tasks
 from utils.other import storage
-from utils.conversations.v3 import bind_request_log_trace, metrics, service, summary
+from utils.conversations.v3 import bind_request_log_trace, metrics, policy, service, summary
 from utils.conversations import (
     lifecycle,
 )  # noqa: F401 -- the commit path's import graph is paid at collection, not in a test's CPU budget
@@ -79,6 +80,62 @@ def speaker_evidence_import():
     # Hydration's real lazy dependency is setup work; import failures still
     # fail this suite and its cost stays inside the whole-file wall limit.
     return importlib.import_module('utils.speakers.evidence')
+
+
+def test_end_record_cannot_publish_notes_or_claim_completion_without_stored_speech(strict, monkeypatch):
+    uid, cid = 'synthetic', 'end'
+    path = ('users', uid, 'conversations', cid)
+    row = {
+        'id': cid,
+        'status': 'processing',
+        'v3_derived': True,
+        'manual_end': True,
+        'v3_process_pending': True,
+        policy.END_RECORD: True,
+        'transcript_segments': [],
+    }
+    strict.rows[path] = row.copy()
+    token = leases.acquire(uid, 'summary-' + cid, firestore_client=strict)
+    monkeypatch.setattr(store.conversations, 'db', strict)
+
+    assert not summary.summary_eligible(row)
+    assert not writers.begin_processing(uid, row, token, force=True, firestore_client=strict)
+    with pytest.raises(service.Conflict, match='summary_transcript_pending'):
+        writers.store_summary(uid, cid, token, 1, {'overview': 'Draft notes'}, AT, firestore_client=strict)
+    assert not lifecycle.complete(uid, cid)
+    assert strict.rows[path] == row
+
+
+@pytest.mark.parametrize('writer', ['on_open', 'completion'])
+def test_stored_speech_repairs_a_stale_end_record(strict, monkeypatch, writer):
+    uid, cid = 'synthetic', 'end'
+    path = ('users', uid, 'conversations', cid)
+    row = {
+        'id': cid,
+        'status': 'processing',
+        'v3_derived': True,
+        'manual_end': True,
+        'v3_unlocked': True,
+        'v3_process_pending': True,
+        'v3_process_retry_after': AT + timedelta(hours=1),
+        policy.END_RECORD: True,
+        'transcript_segments': [{'text': 'Stored speech'}],
+    }
+    blob = zlib.compress(b'[{"text": "Stored speech"}]')
+    strict.rows[path] = {**row, 'transcript_segments': blob, 'transcript_segments_compressed': True}
+    token = leases.acquire(uid, 'summary-' + cid, firestore_client=strict)
+    monkeypatch.setattr(store.conversations, 'db', strict)
+
+    assert summary.summary_eligible(row)
+    assert not writers.begin_processing(uid, row, token, firestore_client=strict)
+    assert writers.begin_processing(uid, row, token, force=True, firestore_client=strict)
+    if writer == 'on_open':
+        writers.store_summary(uid, cid, token, 1, {'overview': 'Notes on stored speech'}, AT, firestore_client=strict)
+    else:
+        assert lifecycle.complete(uid, cid)
+    assert strict.rows[path]['status'] == 'completed'
+    assert strict.rows[path][policy.END_RECORD] is False
+    assert strict.rows[path]['transcript_segments'] == blob
 
 
 def test_two_workers_get_one_lease(strict):

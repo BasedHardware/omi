@@ -43,6 +43,8 @@ def needs_open_reconcile(row):
 
 
 def summary_eligible(row):
+    if policy.awaiting_end_transcript(row):
+        return False
     if row.get('processing_tier') == 'historical':
         # Historical rows summarize only through POST .../summary/open (its caps and gates).
         return False
