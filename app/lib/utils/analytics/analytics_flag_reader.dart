@@ -24,6 +24,28 @@ extension AnalyticsFlagReader on AnalyticsManager {
     }
   }
 
+  /// Reloads the account's flags, joining a reload already running, and publishes the outcome on
+  /// [AnalyticsManager.flagReloads] while the identity it was for is still the settled one.
+  Future<bool> _sharedReload(AnalyticsFeatureFlagAdapter adapter) {
+    final running = AnalyticsManager._reloadInFlight;
+    if (running != null) return running;
+    final identity = AnalyticsManager._settledDistinctId;
+    late final Future<bool> reload;
+    reload = () async {
+      var ok = false;
+      try {
+        ok = await adapter.reloadFeatureFlags();
+      } catch (_) {}
+      if (identical(AnalyticsManager._reloadInFlight, reload)) AnalyticsManager._reloadInFlight = null;
+      if (identity != null && identical(identity, AnalyticsManager._settledDistinctId)) {
+        AnalyticsManager._flagReloads.value = (identity: identity, ok: ok, at: DateTime.now());
+      }
+      return ok;
+    }();
+    AnalyticsManager._reloadInFlight = reload;
+    return reload;
+  }
+
   /// One fenced read per flag value: no adapter/identity, tracking off or an identity switch mid-read → null.
   Future<T?> _readFlag<T>(Future<T> Function(AnalyticsFeatureFlagAdapter adapter) read,
       {Duration timeout = AnalyticsManager._initTimeout}) async {

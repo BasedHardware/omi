@@ -57,6 +57,8 @@ class _AnalyticsForegroundObserver with WidgetsBindingObserver {
   }
 }
 
+typedef FlagReload = ({String identity, bool ok, DateTime at});
+
 class AnalyticsManager {
   static final AnalyticsManager _instance = AnalyticsManager._internal();
   static AnalyticsAdapter? _adapter;
@@ -126,6 +128,12 @@ class AnalyticsManager {
 
   /// The SDK distinct id once an identity settles; null while one settles or tracking is off.
   static ValueListenable<String?> get settledIdentity => _settledIdentity;
+
+  /// The last finished Omi flag reload: the settled identity it was for, whether it succeeded,
+  /// and when. Concurrent reloads share one request, so a gate can follow another's answer.
+  static final ValueNotifier<FlagReload?> _flagReloads = ValueNotifier(null);
+  static ValueListenable<FlagReload?> get flagReloads => _flagReloads;
+  static Future<bool>? _reloadInFlight;
   static String? get currentIdentity => _boundIdentity;
   static String get appBuild => _globalEventProperties['app_build']?.toString() ?? 'unknown';
   static bool get deviceHealthRecordingEnabled => _trackingEnabled && (!_identityKnown || _boundIdentity != null);
@@ -194,6 +202,7 @@ class AnalyticsManager {
   }
 
   static void _notifyIdentity(String? distinctId, bool enabled) {
+    _reloadInFlight = null;
     _settledIdentity.value = enabled ? distinctId : null;
     identityChanged?.call(distinctId, enabled);
   }
@@ -400,6 +409,8 @@ class AnalyticsManager {
     _clientAppNamespace = 'unknown';
     _settledDistinctId = null;
     _settledIdentity.value = null;
+    _flagReloads.value = null;
+    _reloadInFlight = null;
     _identityEpoch++;
     _boundIdentity = null;
     _identityKnown = false;
@@ -641,7 +652,7 @@ class AnalyticsManager {
   /// Set [requireSuccessfulReload] when a cached answer cannot authorize the operation.
   Future<bool> refreshBooleanFeatureFlag(String key, {bool requireSuccessfulReload = false}) async =>
       await _readFlag((a) async {
-        final reloaded = await a.reloadFeatureFlags();
+        final reloaded = await _sharedReload(a);
         if (requireSuccessfulReload && !reloaded) return false;
         return a is AnalyticsBooleanFlagAdapter &&
             (a as AnalyticsBooleanFlagAdapter).isBooleanFeatureEnabledCached(key);
@@ -652,7 +663,7 @@ class AnalyticsManager {
   Future<bool?> resolvedBooleanFeatureFlag(String key, {required bool refresh}) => _readFlag<bool?>((adapter) async {
         if (adapter is! AnalyticsBooleanFlagAdapter) return null;
         final boolean = adapter as AnalyticsBooleanFlagAdapter;
-        if (refresh && await adapter.reloadFeatureFlags()) return boolean.isBooleanFeatureEnabledCached(key);
+        if (refresh && await _sharedReload(adapter)) return boolean.isBooleanFeatureEnabledCached(key);
         if (adapter is AnalyticsResolvedFlagAdapter &&
             await (adapter as AnalyticsResolvedFlagAdapter).resolvedFeatureEnabled(key) != null) {
           return boolean.isBooleanFeatureEnabledCached(key);
@@ -685,7 +696,7 @@ class AnalyticsManager {
   Future<String?> getFeatureFlagVariant(String key) => _readFlag<String?>((a) => a.getFeatureFlagVariant(key));
 
   /// Re-fetches flags for the settled identity (a read right after sign-in would otherwise see the anonymous id's).
-  Future<bool> reloadFeatureFlags() async => await _readFlag<bool>((a) => a.reloadFeatureFlags()) ?? false;
+  Future<bool> reloadFeatureFlags() async => await _readFlag<bool>(_sharedReload) ?? false;
   String? get settledDistinctId => _settledDistinctId; // null until an identity settles
   final Set<String> _recordedFlagExposures = {};
 

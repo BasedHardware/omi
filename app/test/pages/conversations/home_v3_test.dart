@@ -139,8 +139,21 @@ class _StubConnectivityProvider extends ChangeNotifier implements ConnectivityPr
 }
 
 class _StubPhoneCallProvider extends ChangeNotifier implements PhoneCallProvider {
+  PhoneCallState state = PhoneCallState.idle;
+
   @override
-  PhoneCallState get callState => PhoneCallState.idle;
+  PhoneCallState get callState => state;
+
+  @override
+  Duration get callDuration => Duration.zero;
+
+  @override
+  List<TranscriptSegment> get transcriptSegments => const [];
+
+  void set(PhoneCallState next) {
+    state = next;
+    notifyListeners();
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -266,6 +279,16 @@ class _LiveCapture extends CaptureProvider {
   String source = 'omi';
   @override
   String? get liveCaptureSource => streaming ? source : null;
+
+  /// Device mute and pendant audio verification, when a test sets them.
+  bool? paused;
+  bool? verified;
+
+  @override
+  bool get isPaused => paused ?? super.isPaused;
+
+  @override
+  bool get pendantCaptureVerified => verified ?? super.pendantCaptureVerified;
 
   @override
   bool get showPhoneMicStart => canStartPhoneMic;
@@ -409,6 +432,7 @@ const _done = ConversationV3Fields(kind: 'conversation', tileState: Conversation
 /// from Home, one yesterday, and the conversation in progress from the live read.
 class _Home {
   final device = _StubDeviceProvider();
+  final phone = _StubPhoneCallProvider();
   _Home({required this.v3, this.remembered = true, this.page, this.cache});
 
   final _PageGate? page;
@@ -604,7 +628,7 @@ Widget _app(_Home home,
           ChangeNotifierProvider<FolderProvider>.value(value: FolderProvider(foldersFetcher: () async => <Folder>[])),
           ChangeNotifierProvider<HomeProvider>.value(value: HomeProvider()),
           ChangeNotifierProvider<DeviceProvider>.value(value: home.device),
-          ChangeNotifierProvider<PhoneCallProvider>.value(value: _StubPhoneCallProvider()),
+          ChangeNotifierProvider<PhoneCallProvider>.value(value: home.phone),
           ChangeNotifierProvider<SpeakerTagPromptsProvider>.value(
             value: SpeakerTagPromptsProvider(
               fetchPrompts: () async => const ApiSuccess(GeneratedSpeakerTagPromptsResponse()),
@@ -923,7 +947,7 @@ void main() {
     /// Home with nothing listed; [prepare] sets the capture and device before the first frame.
     Future<_Home> emptyHome(WidgetTester tester, {required bool flag, void Function(_Home home)? prepare}) async {
       HomeEmptyListeningHint.debugSetFlag(flag);
-      addTearDown(() => HomeEmptyListeningHint.debugSetFlag(false));
+      addTearDown(HomeEmptyListeningHint.debugReset);
       final home = await _pumpHome(tester, v3: true, prepare: prepare);
       home.conversations
         ..conversations = []
@@ -1002,17 +1026,101 @@ void main() {
     }
 
     testWidgets('the hero keeps an explicit message over the listening copy', (tester) async {
-      await tester.pumpWidget(MaterialApp(
-        locale: const Locale('en'),
+      await tester.pumpWidget(const MaterialApp(
+        locale: Locale('en'),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: const Scaffold(body: Center(child: NoConversationsHero(message: 'Too short', listening: true))),
+        home: Scaffold(body: Center(child: NoConversationsHero(message: 'Too short', listening: true))),
       ));
       await tester.pump();
       expect(find.text('No conversations yet'), findsOneWidget);
       expect(find.text('Too short'), findsOneWidget);
       expect(find.text(hintTitle), findsNothing);
       expect(find.text(hintMessage), findsNothing);
+    });
+
+    // Review item 1: the hint follows the Omi's own Listening state, not capture ownership.
+    for (final (name, change) in <(String, void Function(_Home home))>[
+      ('the Omi is paused', (h) => h.capture.paused = true),
+      ('the Omi is still connecting', (h) => h.capture.verified = false),
+      ('the capture comes from an Apple Watch', (h) => h.capture.source = ConversationSource.apple_watch.name),
+      ('a call starts', (h) => h.phone.state = PhoneCallState.active),
+    ]) {
+      testWidgets('flag on: the hint leaves when $name, and the Listening row stays', (tester) async {
+        await withClock(Clock.fixed(_now), () async {
+          final home = await emptyHome(tester, flag: true);
+          expect(hint, findsOneWidget);
+          change(home);
+          home.capture.ping();
+          home.phone.set(home.phone.state);
+          await tester.pump();
+          expect(hint, findsNothing);
+          expect(find.text(hintTitle), findsNothing);
+          await _dispose(tester, home);
+        });
+      });
+    }
+
+    testWidgets('flag on: a named live conversation row gets no hint, during or after a call', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        final home = await emptyHome(tester, flag: true);
+        expect(hint, findsOneWidget);
+        home.liveOpen = true;
+        await home.conversationsV3.refresh();
+        await tester.pump();
+        await tester.pump();
+        expect(find.byKey(const ValueKey('live-1')), findsOneWidget);
+        expect(hint, findsNothing);
+        home.phone.set(PhoneCallState.active);
+        await tester.pump();
+        expect(hint, findsNothing);
+        home.phone.set(PhoneCallState.idle);
+        await tester.pump();
+        expect(hint, findsNothing);
+        await _dispose(tester, home);
+      });
+    });
+
+    // Review item 3: the empty page scrolls exactly as far with the hint as without it.
+    testWidgets('flag flips keep the empty page\'s scroll extent and the Listening row in place', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1.0;
+        HomeEmptyListeningHint.debugSetFlag(false);
+        addTearDown(HomeEmptyListeningHint.debugReset);
+        final home = await _pumpHome(tester, v3: true, size: const Size(320, 640));
+        home.conversations
+          ..conversations = []
+          ..groupConversationsByDate();
+        home.liveOpen = false;
+        await home.conversationsV3.refresh();
+        await tester.pump();
+        await tester.pump();
+        ScrollPosition position() => tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+        final extentOff = position().maxScrollExtent;
+        final rowOff = tester.getRect(_placeholder);
+        HomeEmptyListeningHint.debugSetFlag(true);
+        await tester.pump();
+        expect(hint, findsOneWidget);
+        expect(position().maxScrollExtent, extentOff, reason: 'turning the hint on adds no scroll');
+        expect(tester.getRect(_placeholder), rowOff);
+        HomeEmptyListeningHint.debugSetFlag(false);
+        await tester.pump();
+        expect(position().maxScrollExtent, extentOff);
+        expect(tester.getRect(_placeholder), rowOff, reason: 'turning it off does not move the row');
+        await _dispose(tester, home);
+      });
+    });
+
+    testWidgets('at a large text scale the hint can still grow and scroll', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        tester.platformDispatcher.textScaleFactorTestValue = 3;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final home = await emptyHome(tester, flag: true);
+        expect(hint, findsOneWidget);
+        expect(tester.takeException(), isNull, reason: 'no overflow: the hint takes the height it needs');
+        await _dispose(tester, home);
+      });
     });
 
     testWidgets('flag on: right after End shows no hint', (tester) async {

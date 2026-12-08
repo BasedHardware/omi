@@ -378,6 +378,7 @@ class _ConversationsPageState extends State<ConversationsPage>
       _wasBackgrounded = false;
       _syncV3Watch();
       _scheduleDayRollover();
+      HomeEmptyListeningHint.refreshIfDue();
       if (mounted) setState(() {});
     }
   }
@@ -404,6 +405,7 @@ class _ConversationsPageState extends State<ConversationsPage>
   void initState() {
     super.initState();
     HomeEmptyListeningHint.start();
+    HomeEmptyListeningHint.refreshIfDue();
     _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addObserver(this);
     final lifecycle = WidgetsBinding.instance.lifecycleState;
@@ -415,6 +417,7 @@ class _ConversationsPageState extends State<ConversationsPage>
       if (life == AppLifecycleState.paused || life == AppLifecycleState.hidden || life == AppLifecycleState.detached) {
         return;
       }
+      HomeEmptyListeningHint.refreshIfDue();
       setState(() {});
     });
     unawaited(_pendingWork.refresh());
@@ -949,16 +952,21 @@ class _ConversationsPageState extends State<ConversationsPage>
       items.add(const SizedBox(height: 10));
     }
 
-    // An Omi's Listening row is all Home shows: nothing listed, no finish, filter or explanation.
-    final omiListeningOnly = !hasListRows &&
+    // Clears the floating chat bar, or the taller merge action bar that replaces it in selection mode;
+    // both sit on top of the same system inset.
+    final bottomClearance =
+        convoProvider.isSelectionModeActive ? 160 + homeBottomInset(context) : homeChatBarClearance(context);
+
+    // An Omi capture row is all Home shows: nothing listed, no call, finish, filter or explanation.
+    // Whether that capture is listening right now is the hint's own select (HomeListeningHintSliver).
+    final liveRow = model.rows.length == 1 ? model.rows.single : null;
+    final omiCaptureOnly = !hasListRows &&
         defaultView &&
+        !callActive &&
         !convoProvider.hasActiveHomeFilter &&
-        source != null &&
-        source != 'phone' &&
         convoProvider.homeEmptyExplanation == HomeEmptyExplanation.none &&
-        model.rows.length == 1 &&
-        model.rows.single is HomeLiveRow &&
-        (model.rows.single as HomeLiveRow).kind != HomeLiveKind.call &&
+        liveRow is HomeLiveRow &&
+        liveRow.kind == HomeLiveKind.capture &&
         !(v3?.suppressListeningAfterFinish(captureId) ?? false);
 
     final Widget body;
@@ -976,18 +984,10 @@ class _ConversationsPageState extends State<ConversationsPage>
       );
     } else if (!hasListRows && loading) {
       body = _buildLoadingShimmer();
-    } else if (omiListeningOnly) {
+    } else if (omiCaptureOnly) {
       // Only an Omi's Listening row, nothing listed yet: say when the conversation shows up (flag
       // home-empty-listening-hint; off keeps the row alone).
-      body = ValueListenableBuilder<bool>(
-        valueListenable: HomeEmptyListeningHint.listenable,
-        builder: (context, on, _) => on
-            ? const SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(child: NoConversationsHero(key: Key('home_empty_listening_hint'), listening: true)),
-              )
-            : const SliverToBoxAdapter(child: SizedBox.shrink()),
-      );
+      body = HomeListeningHintSliver(bottomClearance: bottomClearance);
     } else if (!hasListRows && !model.isEmpty) {
       // Only the live row (or Finishing…): it opens Today on its own, with no hero under it.
       body = const SliverToBoxAdapter(child: SizedBox.shrink());
@@ -1080,15 +1080,7 @@ class _ConversationsPageState extends State<ConversationsPage>
             if (hasListRows && showTypedStatus && apiPhase != ApiViewPhase.empty)
               SliverToBoxAdapter(child: ConversationApiStatus(provider: convoProvider)),
             body,
-            // Clears the floating chat bar, or the taller merge action bar that replaces it in
-            // selection mode; both sit on top of the same system inset.
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: convoProvider.isSelectionModeActive
-                    ? 160 + homeBottomInset(context)
-                    : homeChatBarClearance(context),
-              ),
-            ),
+            SliverToBoxAdapter(child: SizedBox(height: bottomClearance)),
           ],
         ),
       ),

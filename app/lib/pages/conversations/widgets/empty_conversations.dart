@@ -1,13 +1,24 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:provider/provider.dart';
 
+import 'package:omi/backend/schema/conversation.dart' show ConversationSource;
+import 'package:omi/pages/conversations/capture_state_labels.dart' show CaptureDisplayState;
+import 'package:omi/pages/episodes/episode_presentation.dart';
+import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/experiments/home_empty_listening_hint.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 /// The unfiltered Home empty state, shared by initial and typed empty results.
 class NoConversationsHero extends StatelessWidget {
-  const NoConversationsHero({super.key, this.message, this.listening = false});
+  const NoConversationsHero({super.key, this.message, this.listening = false, this.lift = defaultLift});
+
+  /// How far above the centre of its space the hero sits.
+  static const double defaultLift = 120;
 
   /// Why the list is empty after a recording that did not become a conversation.
   final String? message;
@@ -15,11 +26,14 @@ class NoConversationsHero extends StatelessWidget {
   /// Under Home's Listening row: says when the conversation shows up. [message] wins.
   final bool listening;
 
+  /// Bottom padding that lifts the hero; [defaultLift] unless its space already excludes the bar.
+  final double lift;
+
   @override
   Widget build(BuildContext context) {
     final hint = listening && message == null;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 120),
+      padding: EdgeInsets.only(bottom: lift),
       child: OmiEmptyState(
         icon: Icons.forum_rounded,
         title: hint ? context.l10n.homeListeningHintTitle : context.l10n.noConversationsYet,
@@ -27,6 +41,47 @@ class NoConversationsHero extends StatelessWidget {
         message: hint ? context.l10n.homeListeningHintMessage : message,
         messageLayoutReference: message == null ? context.l10n.tasksEmptyStateMessage : null,
       ),
+    );
+  }
+}
+
+/// Home's body under an Omi's Listening row with nothing listed: the listening hero while the flag
+/// is on and the Omi is listening right now, else nothing. Fills only the room the bottom clearance
+/// leaves, so turning it on or off does not change how far an empty Home scrolls.
+class HomeListeningHintSliver extends StatelessWidget {
+  const HomeListeningHintSliver({super.key, required this.bottomClearance});
+
+  /// The space Home keeps after its body for the floating bar.
+  final double bottomClearance;
+
+  @override
+  Widget build(BuildContext context) {
+    final listening = context.select<CaptureProvider, bool>((c) =>
+        c.liveCaptureSource == ConversationSource.omi.name &&
+        EpisodePresentation.displayState(c) == CaptureDisplayState.listening);
+    return ValueListenableBuilder<bool>(
+      valueListenable: HomeEmptyListeningHint.listenable,
+      builder: (context, on, _) => !(on && listening)
+          ? const SliverToBoxAdapter(child: SizedBox.shrink())
+          : SliverLayoutBuilder(
+              builder: (context, constraints) {
+                final room = constraints.viewportMainAxisExtent - constraints.precedingScrollExtent - bottomClearance;
+                return SliverToBoxAdapter(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: math.max(0, room)),
+                    // The room already leaves out the bar's clearance: lift only by the rest, so the
+                    // hero sits where the full-height empty state puts it.
+                    child: Center(
+                      child: NoConversationsHero(
+                        key: const Key('home_empty_listening_hint'),
+                        listening: true,
+                        lift: math.max(0, NoConversationsHero.defaultLift - bottomClearance),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
     );
   }
 }
