@@ -655,7 +655,8 @@ class _Query:
         self._limit = count
         return self
 
-    def select(self, _fields: List[str]) -> '_Query':
+    def select(self, fields: List[str]) -> '_Query':
+        self.selected = list(fields)
         return self
 
     def stream(self):
@@ -819,3 +820,229 @@ def test_the_job_entry_gives_up_on_a_pass_that_hangs(monkeypatch: pytest.MonkeyP
     with caplog.at_level(logging.ERROR):
         asyncio.run(bounded())
     assert 'summary_ready_push pass failed error_type=TimeoutError' in caplog.text
+
+
+# ------------------------------------------------------------------ the Redis claims, on fakeredis
+
+
+@pytest.fixture
+def fake_redis(monkeypatch: pytest.MonkeyPatch) -> Any:
+    import fakeredis
+
+    client = fakeredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr(push.claims.redis_db, 'r', client)
+    return client
+
+
+def _ttl_days(client: Any, key: str) -> float:
+    return client.ttl(key) / 86400
+
+
+def test_a_conversation_is_claimed_once_per_account(fake_redis: Any):
+    claims = push.claims
+    assert not claims.conversation_claimed('u1', 'c1')
+    assert claims.claim_conversation('u1', 'c1') is True
+    assert claims.claim_conversation('u1', 'c1') is False
+    assert claims.conversation_claimed('u1', 'c1')
+    # The same id under another account is that account's own claim.
+    assert claims.claim_conversation('u2', 'c1') is True
+    assert 29.9 < _ttl_days(fake_redis, 'summary_ready_push:conv:u1:c1') <= 30
+
+
+def test_each_slot_is_claimed_once_per_account(fake_redis: Any):
+    claims = push.claims
+    assert [claims.claim_slot('u1', 0), claims.claim_slot('u1', 0), claims.claim_slot('u1', 1)] == [True, False, True]
+    assert claims.slot_claimed('u1', 0) and not claims.slot_claimed('u1', 2)
+    assert claims.claim_slot('u2', 0) is True and not claims.slot_claimed('u3', 0)
+    assert 29.9 < _ttl_days(fake_redis, 'summary_ready_push:slot:u1:0') <= 30
+
+
+def test_an_account_gets_at_most_three(fake_redis: Any):
+    claims = push.claims
+    assert [claims.reserve_account_slot('u1', 3) for _ in range(5)] == [True, True, True, False, False]
+    assert claims.reserve_account_slot('u2', 3) is True
+    assert 29.9 < _ttl_days(fake_redis, 'summary_ready_push:account:u1') <= 30
+
+
+def test_the_daily_cap_refuses_past_it(fake_redis: Any):
+    claims = push.claims
+    assert [claims.reserve_daily_slot('2026-12-02', 2) for _ in range(4)] == [True, True, False, False]
+    assert claims.daily_count('2026-12-02') == 4 and claims.daily_count('2026-12-03') == 0
+    assert claims.reserve_daily_slot('2026-12-03', 2) is True
+    assert 1.9 < _ttl_days(fake_redis, 'summary_ready_push:day:2026-12-02') <= 2
+
+
+def test_the_settled_marker_is_per_account(fake_redis: Any):
+    claims = push.claims
+    claims.mark_account_settled('u1')
+    assert claims.account_settled('u1') and not claims.account_settled('u2')
+    assert 29.9 < _ttl_days(fake_redis, 'summary_ready_push:settled:u1') <= 30
+
+
+def test_a_redis_error_is_not_a_claim(monkeypatch: pytest.MonkeyPatch):
+    class Down:
+        def __getattr__(self, _name: str) -> Any:
+            raise ConnectionError('redis down')
+
+    monkeypatch.setattr(push.claims.redis_db, 'r', Down())
+    with pytest.raises(ConnectionError):
+        push.claims.claim_conversation('u1', 'c1')
+
+
+# ------------------------------------------------------------------ the Firestore reads
+
+
+def test_a_locked_discarded_or_unfinished_row_reads_as_such():
+    from database.summary_ready_push import _early_conversation
+
+    base = {'created_at': NOW, 'status': 'completed', 'summary_completed_at': NOW.timestamp()}
+    assert _early_conversation('c1', {**base, 'is_locked': True}).locked
+    assert not _early_conversation('c1', dict(base)).locked
+    assert _early_conversation('c1', {**base, 'discarded': True}).discarded
+    assert _early_conversation('c1', {**base, 'status': 'processing'}).status == 'processing'
+    # A locked conversation is never announced, whatever else it holds.
+    row = _early_conversation('c1', {**base, 'is_locked': True})
+    assert push.conversation_refusal(row, NOW) == 'conversation_locked'
+
+
+class _Conversations:
+    """users/{uid}/conversations: an order, a range filter, a limit and a projection, recorded."""
+
+    def __init__(self, docs: List[_Doc]) -> None:
+        self._docs = docs
+        self.calls: List[Any] = []
+
+    def collection(self, _name: str) -> '_Conversations':
+        return self
+
+    def document(self, _doc_id: str) -> '_Conversations':
+        return self
+
+    def order_by(self, field: str) -> '_Conversations':
+        self.calls.append(('order_by', field))
+        return self
+
+    def where(self, *, filter: Any) -> '_Conversations':
+        self.calls.append(('where', filter.field_path, filter.op_string, filter.value))
+        return self
+
+    def limit(self, count: int) -> '_Conversations':
+        self.calls.append(('limit', count))
+        return self
+
+    def select(self, fields: List[str]) -> '_Conversations':
+        self.calls.append(('select', list(fields)))
+        return self
+
+    def stream(self):
+        docs = sorted(self._docs, key=lambda doc: doc.id)  # Firestore's order with none asked for
+        for call in self.calls:
+            if call[0] == 'order_by':
+                docs.sort(key=lambda doc: doc._fields[call[1]])
+            elif call[0] == 'where':
+                docs = [doc for doc in docs if doc._fields.get(call[1], 0) >= call[3]]
+            elif call[0] == 'limit':
+                docs = docs[: call[1]]
+        return iter(docs)
+
+
+def test_the_first_conversations_are_the_oldest():
+    from database.summary_ready_push import get_first_conversations
+
+    # Document ids sort the other way round from creation.
+    docs = [_Doc(name, {'created_at': NOW - timedelta(hours=hours)}) for name, hours in (('a', 1), ('b', 2), ('c', 3))]
+    rows = get_first_conversations(UID, 2, firestore_client=_Conversations(docs))
+    assert [row.id for row in rows] == ['c', 'b']
+
+
+def test_the_cheap_check_reads_one_document_and_no_fields():
+    from database.summary_ready_push import has_fresh_summary
+
+    since = (NOW - timedelta(hours=1)).timestamp()
+    docs = [
+        _Doc('old', {'summary_completed_at': since - 1}),
+        _Doc('new', {'summary_completed_at': since + 1}),
+    ]
+    client = _Conversations(docs)
+    assert has_fresh_summary(UID, since, firestore_client=client) is True
+    assert client.calls == [('where', 'summary_completed_at', '>=', since), ('limit', 1), ('select', [])]
+    assert has_fresh_summary(UID, since + 2, firestore_client=_Conversations(docs)) is False
+
+
+def test_the_signup_read_projects_the_push_fields_only():
+    from database.summary_ready_push import get_recent_signups
+
+    client = _Query([_Doc('u1', {'signup_platform_at': NOW})])
+    get_recent_signups(NOW - timedelta(days=28), 10, firestore_client=client)
+    assert client.selected == ['time_zone', 'notifications_enabled', 'fcm_token']
+
+
+# ------------------------------------------------------------------ promises of the pass
+
+
+def test_a_dry_run_that_finds_the_three_done_writes_nothing(world: World, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv(push.MODE_ENV, 'dry_run')
+    world.rows[UID] = [
+        _conv(name, created_ago=timedelta(hours=9 - n), summary_ago=timedelta(hours=5 - n))
+        for n, name in enumerate('abc')
+    ]
+    world.rows[UID].append(_conv('d', created_ago=timedelta(hours=1)))
+    assert world.run()['first_three_done'] == 1
+    assert world.writes() == 0 and world.settled == set()
+
+
+@pytest.mark.parametrize('mode', ['on', 'dry_run'])
+def test_no_title_or_summary_text_in_any_log_line(world: World, monkeypatch: pytest.MonkeyPatch, caplog, mode: str):
+    monkeypatch.setenv(push.MODE_ENV, mode)
+    world.rows[UID] = [_conv('c1', title='Kestrel quarterly secret')]
+    with caplog.at_level(logging.DEBUG):
+        world.run()
+    assert 'Kestrel' not in caplog.text and 'topics and' not in caplog.text
+    assert 'conversation_id=c1' in caplog.text
+
+
+def test_the_sent_counter_moves_once_per_real_send(world: World, monkeypatch: pytest.MonkeyPatch):
+    def sent() -> float:
+        return push.SENT_TOTAL._value.get()
+
+    before = sent()
+    assert world.run()[push.SENT] == 1
+    assert sent() == before + 1
+    world.rows[UID].append(_conv('c2', created_ago=timedelta(hours=1)))
+    world.delivered = 0
+    assert world.run()[push.NOT_DELIVERED] == 1
+    monkeypatch.setenv(push.MODE_ENV, 'dry_run')
+    world.run(NOW + timedelta(minutes=15))
+    assert sent() == before + 1
+
+
+def test_a_cut_off_signup_read_is_logged(world: World, monkeypatch: pytest.MonkeyPatch, caplog):
+    monkeypatch.setattr(push, 'MAX_SIGNUPS_PER_PASS', 1)
+    with caplog.at_level(logging.ERROR):
+        world.run()
+    assert 'summary_ready_push signups_truncated limit=1' in caplog.text
+
+
+def test_the_promised_ceilings():
+    assert (push.MAX_SENDS_PER_DAY, push.FIRST_CONVERSATIONS, push._FIRST_ROWS, push.MAX_SIGNUPS_PER_PASS) == (
+        3000,
+        3,
+        100,
+        20000,
+    )
+    assert (push.WINDOW, push.FRESH_FOR) == (timedelta(days=14), timedelta(hours=1))
+    # The pass takes no push after 80 s and the job gives it up at 90 s.
+    assert (push.PASS_BUDGET_SECONDS, push._CLAIM_GRACE_SECONDS, push.PASS_TIMEOUT_SECONDS) == (60.0, 20.0, 90.0)
+
+
+def test_a_dry_run_counts_a_summary_of_this_quarter_hour_on_the_next_tick(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog
+):
+    monkeypatch.setenv(push.MODE_ENV, 'dry_run')
+    # Committed at 18:35, read at 18:40 (tick 18:30) and again at 18:55 (tick 18:45).
+    at = NOW + timedelta(minutes=10)
+    world.rows[UID] = [_conv('c1', summary_ago=timedelta(minutes=5), at=at)]
+    with caplog.at_level(logging.INFO):
+        assert world.run(at)[push.WOULD_SEND_REPEAT] == 1
+        assert world.run(at + timedelta(minutes=15))[push.WOULD_SEND] == 1
+    assert caplog.text.count('dry_run would_send') == 1
