@@ -1112,11 +1112,6 @@ class SharedPreferencesUtil {
 
   set discardedOnlyExplained(bool value) => saveBool('discardedOnlyExplained', value);
 
-  /// When Home last began showing the switch-to-yearly row (ms since epoch); see `YearlySwitchHomeCadence`.
-  int get yearlySwitchHomeShownAt => getInt('yearlySwitchHomeShownAt');
-
-  set yearlySwitchHomeShownAt(int value) => saveInt('yearlySwitchHomeShownAt', value);
-
   // Show short conversations - default is false (hidden)
   bool get showShortConversations => getBool('showShortConversations', defaultValue: false);
 

@@ -14,6 +14,7 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/experiments/yearly_switch_prompt_gate.dart';
 import 'package:omi/ui/ui.dart';
@@ -611,14 +612,20 @@ abstract final class YearlySwitchHomeCadence {
   static const activeWithin = Duration(days: 7);
 }
 
-/// What Home remembers about its row, beside `yearlySwitchHomeShownAt`: when the reader last closed
-/// it or opened its offer (ms since epoch), and how many showings have begun.
+/// What Home remembers about its row (ms since epoch, or a count): when a showing last began, when
+/// the reader last closed it or opened its offer, and how many showings have begun. Kept per
+/// account, so another account on this phone starts its own count.
 extension YearlySwitchHomeMemory on SharedPreferencesUtil {
-  int get yearlySwitchHomeAnsweredAt => getInt('yearlySwitchHomeAnsweredAt');
-  set yearlySwitchHomeAnsweredAt(int value) => saveInt('yearlySwitchHomeAnsweredAt', value);
+  String _yearlySwitchHome(String name) => 'yearlySwitchHome$name:$uid';
 
-  int get yearlySwitchHomeShows => getInt('yearlySwitchHomeShows');
-  set yearlySwitchHomeShows(int value) => saveInt('yearlySwitchHomeShows', value);
+  int get yearlySwitchHomeShownAt => getInt(_yearlySwitchHome('ShownAt'));
+  set yearlySwitchHomeShownAt(int value) => saveInt(_yearlySwitchHome('ShownAt'), value);
+
+  int get yearlySwitchHomeAnsweredAt => getInt(_yearlySwitchHome('AnsweredAt'));
+  set yearlySwitchHomeAnsweredAt(int value) => saveInt(_yearlySwitchHome('AnsweredAt'), value);
+
+  int get yearlySwitchHomeShows => getInt(_yearlySwitchHome('Shows'));
+  set yearlySwitchHomeShows(int value) => saveInt(_yearlySwitchHome('Shows'), value);
 }
 
 /// [start] opens a new showing (it counts toward [YearlySwitchHomeCadence.maxShows]); [showing]
@@ -684,9 +691,13 @@ class _YearlySwitchHomeRowState extends State<YearlySwitchHomeRow> {
     setState(() => _offer = offer);
   }
 
+  /// Home keeps its tabs alive, so the row also builds while another tab or page is in front.
+  bool _onScreen({required bool homeTab}) => homeTab && (ModalRoute.of(context)?.isCurrent ?? true);
+
   /// Counts a new showing once the row is on screen.
   void _started() {
-    if (!mounted) return;
+    final tabs = mounted ? Provider.of<HomeProvider?>(context, listen: false) : null;
+    if (!mounted || !_onScreen(homeTab: tabs == null || tabs.selectedIndex == HomeProvider.homeTab)) return;
     final prefs = SharedPreferencesUtil();
     final now = clock.now().millisecondsSinceEpoch;
     if (now - prefs.yearlySwitchHomeShownAt < YearlySwitchHomeCadence.window.inMilliseconds) return;
@@ -727,6 +738,9 @@ class _YearlySwitchHomeRowState extends State<YearlySwitchHomeRow> {
       final first = list.conversations.first;
       return first.startedAt ?? first.createdAt;
     });
+    final onScreen = _onScreen(
+      homeTab: context.select<HomeProvider?, bool>((h) => h == null || h.selectedIndex == HomeProvider.homeTab),
+    );
     if (candidate == null) return widget.fallback;
     if (_loadedFor != candidate) {
       _loadedFor = candidate;
@@ -750,8 +764,11 @@ class _YearlySwitchHomeRowState extends State<YearlySwitchHomeRow> {
       shows: prefs.yearlySwitchHomeShows,
     );
     if (prompt == YearlySwitchHomePrompt.hidden) return widget.fallback;
-    if (prompt == YearlySwitchHomePrompt.start) WidgetsBinding.instance.addPostFrameCallback((_) => _started());
-    if (YearlySwitchHomeRow._shownFor != candidate) {
+    // A showing the reader could not see is not spent: it waits for Home to come back in front.
+    if (onScreen && prompt == YearlySwitchHomePrompt.start) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _started());
+    }
+    if (onScreen && YearlySwitchHomeRow._shownFor != candidate) {
       YearlySwitchHomeRow._shownFor = candidate;
       _emitShown(YearlySwitchSurface.home);
     }
