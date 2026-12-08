@@ -15,6 +15,7 @@ from pathlib import Path
 
 from google.cloud import firestore
 
+from database.operator_firestore import operator_firestore_database
 from database import home_visibility_index as visibility
 
 FIELDS = (*visibility.FLAGS, visibility.FIELD)
@@ -111,7 +112,7 @@ def main():
     if args.apply and args.after is not None:
         parser.error('--apply takes its range from the approved plan')
 
-    client = firestore.Client(project=args.project)
+    client = firestore.Client(project=args.project, database=operator_firestore_database(args.project))
     collection = client.collection('users').document(args.uid).collection('conversations')
     if args.apply:
         result = apply(client, collection, json.loads(args.apply.read_text()), project=args.project, uid=args.uid)

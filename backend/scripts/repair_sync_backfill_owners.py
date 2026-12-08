@@ -17,6 +17,7 @@ from typing import Any
 
 from google.cloud import firestore
 
+from database.operator_firestore import operator_firestore_database
 from database import sync_backfill_sequencer as registry
 
 
@@ -100,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         registry._require_production()
-        client = firestore.Client(project=args.project)
+        client = firestore.Client(project=args.project, database=operator_firestore_database(args.project))
         try:
             counts = repair(
                 client,
