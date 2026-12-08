@@ -221,13 +221,14 @@ jobs:
   # BACKEND_PYTEST_PARALLEL_SESSION measurement in backend/test.sh). Each
   # shard uses weighted LPT dealing and per-file isolation; the union remains
   # exactly the selection. Unlabeled fork PRs use the smallest 1..8 count
-  # whose estimated shard load is at most 80% of the 900s wall gate. Main,
-  # nightly, ci:full, and full-CI tiers keep eight shards.
+  # whose estimated shard load is at most 60% of the 1200s wall gate (the
+  # same 720s planning wall the 0.8 x 900 pairing encoded). Main, nightly,
+  # ci:full, and full-CI tiers keep eight shards.
   # By 2026-11-03 the suite grew to ~2,540 files (+47% since the six-shard
   # sizing), and otherwise-green shard walls reached 729s against the 720s
   # regression gate (run 41672443401). Eight shards project ~555s at the
   # measured 740s six-shard upper wall, leaving ~165s of headroom without
-  # changing the gate or the 25-minute job hang bound. Standard runners on
+  # changing the gate or the 35-minute job hang bound. Standard runners on
   # this public repository are free; selection-sized PR matrices avoid paying
   # setup for empty shards while full-CI tiers retain all eight.
   backend-unit-shard:
@@ -342,8 +343,8 @@ jobs:
         # azure.archive.ubuntu.com. Cold downloads use Ubuntu's official
         # HTTPS archives via step-local sources, never the runner mirrorlist.
         # Slice downloads only: killing an install can interrupt dpkg.
-        # 7m + 72s checkout + 90s toolchain + 900s test budget leaves 318s
-        # inside the 30m job for cache save and post-job cleanup.
+        # 7m + 72s checkout + 90s toolchain + 1200s test budget leaves 318s
+        # inside the 35m job for cache save and post-job cleanup.
         timeout-minutes: 7
         run: |
           COLD_BUDGET=300
