@@ -188,7 +188,8 @@ describe("liveCostDays: freshness and the partial-day rule", () => {
 });
 
 it.each([
-  ["2026-12-06", 0],
+  ["2026-12-05", 0],
+  ["2026-12-06", 84.22 + 45.2 - 38.85],
   ["2026-12-07", 84.22 + 45.2 - 37.84],
   ["2026-12-12", 84.22 + 45.2 - 38.85],
   ["2026-12-13", 84.22 - 38.85],
@@ -261,7 +262,7 @@ describe("producer math and document", () => {
           : [];
         return Response.json({ timeSeries, data: { result: [] } });
       });
-    const start = at("2026-12-07", 0);
+    const start = at("2026-12-06", 0);
     try {
       const q = await quantitiesFor(start, start + DAY_MS, "test-token");
       expect(q.fsReads).toEqual({ "us-central1": 16, nam5: 2 });

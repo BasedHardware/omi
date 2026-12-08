@@ -152,7 +152,7 @@
     "weekend": 467.28
   },
   "_firestoreStorageSource": "SCA-6184. Remove storage/PITR/backup from the Oct 29/31 carry and replace it from the first full UTC day after cutover with the Dec 7 Iowa estimate ($76.72 storage/PITR and $7.50 backup). Keep $45.20/day of transitional nam5 storage through Dec 12 UTC.",
-  "firestoreIowaFrom": "2026-12-07",
+  "firestoreIowaFrom": "2026-12-06",
   "firestoreStorageDay": {
     "legacyInCarry": { "weekday": 37.84, "weekend": 38.85 },
     "iowa": 84.22,
