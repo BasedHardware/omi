@@ -16,7 +16,6 @@ from utils.processing_backlog import defer_estimate
 import os
 import time
 import json
-import random
 import re
 import sys
 import uuid
@@ -101,8 +100,8 @@ from utils.conversations.relevance import content_minimum
 from utils.conversations.relevance_salience import finish_home_salience
 from utils.conversations.relevance_content import exclude_from_derived, noise_hidden_from_home
 from utils.conversations.relevance_media_metrics import observe_owner_memory_admission
-from utils.conversations import l1_admission
-from utils.llm.finalization_notes_operation import interrupted_notes_active, notes_input_revision
+from utils.conversations import admission as life_graph_admission, l1_admission, quality_levers
+from utils.llm.finalization_notes_operation import notes_input_revision
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
 from utils.conversations.minimum_derived import is_server_minimum
@@ -186,6 +185,7 @@ from utils.conversations.owner_attribution import (
 )
 from utils.conversations.processing_speakers import resolve_speakers_for_processing
 from utils.observability.owner_identity_retry import identity_pass
+from utils.memory import memory_service as _memory_service_module
 from utils.memory.memory_service import MemoryService
 from utils.memory.decision_path_telemetry import (
     classify_model_about,
@@ -723,7 +723,9 @@ def _get_structured_steps(
                 main_conv.finished_at,
             )
         if decision.discard:
-            return Structured(emoji=random.choice(['🧠', '🎉'])), True
+            from models.conversation_emoji import relevance_discard_emoji
+
+            return Structured(emoji=relevance_discard_emoji()), True
 
         yield
         require_request_budget()
@@ -810,6 +812,7 @@ def _get_structured_steps(
                 screen_frame_count=screen_frame_count,
                 open_loop_out=open_loop_out,
                 **notes_agent_inputs(main_conv, desktop_capture),
+                **quality_levers.notes_inputs(main_conv),
             )
             require_request_budget()
             with notes_input_revision(getattr(main_conv, 'sync_content_revision', None)):
@@ -851,6 +854,7 @@ def _get_conversation_obj(
     relevance_discarded: Optional[bool] = None,
     user_kept: bool = False,
 ) -> Conversation:
+    proposed_title = structured.title if relevance_discarded is False else ''
     if relevance_discarded is False:
         cleaned = clean_structured(structured.model_dump())
         if not valid_title(structured.title):
@@ -883,6 +887,7 @@ def _get_conversation_obj(
     if v3_policy.flag(conversation, 'title_locked'):
         structured.title = conversation.structured.title
         structured.emoji = conversation.structured.emoji
+    structured.title = quality_levers.synthesized_title(conversation, structured.title, proposed_title)
     if relevance_discarded is False and not structured.title.strip():
         # Give kept partial outputs a deterministic title; explicit discards keep theirs empty.
         structured.title = deterministic_minimum_title(
@@ -1770,6 +1775,12 @@ def _extract_memories_canonical(
     from utils.conversations import llm_input_dedupe
 
     l1_digest = None
+    memory_gate = quality_levers.MemoryGate(
+        uid,
+        conversation.id,
+        db_client,
+        canonical_reader=getattr(_memory_service_module, 'iter_authoritative_product_memory_items_newest_first', None),
+    )
     source = source_for_conversation(conversation)
     memory_service = MemoryService(db_client=db_client)
     before_model_call = _memory_model_dispatch_guard(uid, db_client, effect_source)
@@ -1820,6 +1831,7 @@ def _extract_memories_canonical(
                         'content_date': content_date,
                         'known_spellings': known_spellings,
                         'profile': external_kwargs,
+                        **({'memory_hygiene': True} if memory_gate.enabled else {}),
                     },
                     db_client=db_client,
                 )
@@ -1886,6 +1898,7 @@ def _extract_memories_canonical(
                     'language': language,
                     'content_date': content_date,
                     'rejected_examples': rejected_examples,
+                    **({'memory_hygiene': True} if memory_gate.enabled else {}),
                 },
                 db_client=db_client,
             )
@@ -2042,8 +2055,13 @@ def _extract_memories_canonical(
     ) in capture_candidates:
         norm = ' '.join((memory.content or '').lower().split())
         candidate_subject_entity_id = memory.subject_entity_id if has_candidate_subject else subject_entity_id
+        candidate_attribution = memory.subject_attribution if has_candidate_subject else subject_attribution
         proposition_key = (norm, candidate_subject_entity_id or "")
-        if not norm or proposition_key in seen_norm:
+        if (
+            not norm
+            or proposition_key in seen_norm
+            or memory_gate.drop(memory, candidate_attribution, candidate_subject_entity_id)
+        ):
             continue
         seen_norm.add(proposition_key)
         if len(parsed_memories) >= MAX_WORKING_OBSERVATION_ITEMS:
@@ -2062,7 +2080,7 @@ def _extract_memories_canonical(
             extractor_version="v1",
             source_captured_at=source_captured_at,
             subject_entity_id=candidate_subject_entity_id,
-            subject_attribution=memory.subject_attribution if has_candidate_subject else subject_attribution,
+            subject_attribution=candidate_attribution,
             client_device_id=getattr(conversation, "client_device_id", None),
         )
         memory_db_obj.is_locked = is_locked
@@ -2357,10 +2375,18 @@ def _conversation_people(uid: str, conversation: Conversation) -> list[Person]:
 
 
 def apply_settled_enrichment(
-    uid: str, conversation: Conversation, *, include_vector: bool = True, people: Sequence[Person] | None = None
+    uid: str,
+    conversation: Conversation,
+    *,
+    include_vector: bool = True,
+    people: Sequence[Person] | None = None,
+    effect_source: ConversationEffectSource | None = None,
 ) -> None:
     """Apply canonical enrichment and refresh the vector for demand enrichment by default."""
-    extract_memories(uid, conversation)
+    if effect_source is None:
+        extract_memories(uid, conversation)
+    else:
+        extract_memories(uid, conversation, effect_source=effect_source)
     if people is None:
         people = _conversation_people(uid, conversation)
     _save_action_items(uid, conversation, people, ProcessingTrigger.SYNC_UPDATE)
@@ -2374,7 +2400,7 @@ def apply_eager_sync_enrichment(
     """Generate the ordinary sync effects for a revision reserved by workerd."""
     people = _conversation_people(uid, conversation)
     trigger_conversation_apps(uid, conversation, is_reprocess=True, people=people)
-    apply_settled_enrichment(uid, conversation, include_vector=False, people=people)
+    apply_settled_enrichment(uid, conversation, include_vector=False, people=people, effect_source=effect_source)
     update_goal_progress(uid, conversation)
     ai_profile_refresh.refresh_for_finalization(uid, effect_source=effect_source)
 
@@ -2998,12 +3024,6 @@ def _process_conversation_steps(
             return lifecycle_service.persist_processed_conversation(
                 uid, payload, smart_merge_refresh=smart_merge_refresh
             )
-        if interrupted_notes_active():
-            if finalization_fence is None:
-                raise RuntimeError('interrupted notes requires a finalization lease')
-            return lifecycle_service.persist_processed_conversation(
-                uid, payload, interrupted_notes_fence=finalization_fence
-            )
         return lifecycle_service.persist_processed_conversation(uid, payload)
 
     idle = historical_minimum.idle_policy(uid, conversation, trigger, idle_first_open_at)
@@ -3125,11 +3145,7 @@ def _process_conversation_steps(
 
     yield
     require_request_budget()
-    person_ids = conversation.get_person_ids()
-    people: List[Person] = []
-    if person_ids:
-        people_data = call_from_segments_enrichment(users_db.get_people_by_ids, uid, list(set(person_ids)))
-        people = Person.deserialize_many_safe(people_data)
+    people = call_from_segments_enrichment(_conversation_people, uid, conversation)
 
     decisions: list[RelevanceDecision] = []
     llm_hashes: dict[str, str] = {}
@@ -3153,9 +3169,7 @@ def _process_conversation_steps(
         relevance_observer=decisions.append,
         recovery_transcript_decoded=recovery_transcript_decoded,
         recovery_minimum_fallback_observer=_mark_recovery_minimum_fallback,
-        llm_hashes=(
-            None if interrupted_notes_active() or v3_policy.explicit_retry(conversation, trigger) else llm_hashes
-        ),
+        llm_hashes=None if v3_policy.explicit_retry(conversation, trigger) else llm_hashes,
         open_loop_out=open_loop_sink,
         meeting_context_override=meeting_context_override,
         finalization_fence=finalization_fence,
@@ -3208,6 +3222,7 @@ def _process_conversation_steps(
         user_kept=user_kept,
     )
     _attach_client_projection(conversation, client_projection)
+    life_graph_admission.apply_at_write(conversation, trigger, user_kept=user_kept)  # ruling: R-20261026-02
     relevance = final_relevance(decisions[0] if decisions else None, discarded=conversation.discarded)
     explicit_recovery_discard = verified_recovery_discard(
         conversation.discarded, relevance.as_record() if relevance is not None else None

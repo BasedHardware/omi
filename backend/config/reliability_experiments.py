@@ -37,6 +37,7 @@ END_BUTTON_BY_DEVICE_FLAG_KEY = 'end_button_by_device'
 INSTANT_LIVE_TEXT_FLAG_KEY = 'instant_live_text'
 COMMIT_WAKE_FLAG_KEY = 'commit_wake'
 BATCH_SCAN_PACE_FLAG_KEY = 'batch_scan_pace'
+END_LOCK_PRIORITY_FLAG_KEY = 'end_lock_priority'
 BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY = 'batch_followup_recent_read'
 BATCH_FOLLOWUP_PUSH_FLAG_KEY = 'batch_followup_push'
 RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
@@ -52,6 +53,7 @@ LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
 TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
+SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -166,6 +168,20 @@ EXPERIMENTS = {
         'durable changes. Meant to follow commit_wake for every account. Off, the sweep reads everything on '
         'every pass and the follow-up scan follows its setting alone (unset: every pass).'
     ),
+    END_LOCK_PRIORITY_FLAG_KEY: (
+        'A user\'s End goes first on the account\'s builder lock (utils/conversations/v3/end_priority.py). The '
+        'End\'s builder task (the user lane) that finds the lock held by another pass of the same account waits '
+        'for it, for at most 8 s with a claim attempt every 1 s, instead of answering busy at once and leaving '
+        'the retry to the queue\'s backoff; while it waits it keeps a short-lived Redis key that says an End is '
+        'waiting for this account. A background pass of the same account reads that key before each outline model '
+        'call and, when it is set, stops there the way a pass that lost a race does: it commits nothing, '
+        'schedules the next-minute wake and releases the lock; the outlines it already paid for stay stored, and '
+        'the End\'s pass, which plans the whole account, takes over. At most 4 passes of one account step aside '
+        'per 60-second window starting at its first yield. Later yields do not extend it. A Redis fault means '
+        'nobody is waiting for the background pass, and a wait without the key on the failed step '
+        'for the End. The lock itself, what a pass writes and the busy answer after a wait that ran out are '
+        'unchanged. Off, the End\'s task answers busy at once and no pass reads the key.'
+    ),
     BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY: (
         'Batch pipeline, the follow-up scan split by age: one switch for every account, read like '
         'batch_scan_pace (on only when the rule admits everyone). On: the serving maintenance leader, and '
@@ -278,6 +294,15 @@ EXPERIMENTS = {
         'whole. In such an upload a unit is served fresh when its own audio ended at most 10 minutes before '
         'admission, not after it, and its capture clock is not flagged untrusted; the other units stay '
         'recent. The same pause applies. Off, every such upload is queued as recent, as before.'
+    ),
+    SPEECH_FIRST_LID_FLAG_KEY: (
+        'Native-record language proof hears speech, not silence (utils/batch_pipeline/record_language.py). Each 30 s '
+        'window with less than 1 s of strict-VAD speech is skipped instead of probed, so a silent stretch can no '
+        'longer refuse the whole unit to und, the worker barrier and multilingual vendor recovery. Every window '
+        'with speech must still pass both classifiers. Quarantine recovery (utils/batch_pipeline/quarantine_recovery.py) '
+        'closes a unit whose strict-VAD speech, worker VAD and census are all under the same 1 s floor as no '
+        'recoverable speech (words_provider strict_vad_speech_floor) with no vendor call. Off: every window of the '
+        'timeline is probed, any failure freezes the unit und, and recovery sends any unit with speech to Velma multi.'
     ),
     DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY: (
         'Batch upload intake, for a multilingual-profile user only (config/batch_pipeline_language.py '

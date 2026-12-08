@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 
 enum AccessoryPairingPhase {
   /// Nothing started yet (Home's "Add Device" waits for a tap).
@@ -78,6 +79,7 @@ class AccessoryPairingFlow extends ChangeNotifier {
     List<String> skipKnown = const [],
     String? current,
     this.onPick,
+    this.onListedConnect,
     this.slowAfter = const Duration(seconds: 20),
     this.connectTimeout = const Duration(seconds: 75),
     Future<List<BtDevice>> Function()? devices,
@@ -129,6 +131,7 @@ class AccessoryPairingFlow extends ChangeNotifier {
 
   /// Analytics hook: every picker result.
   final void Function(AccessoryPick pick)? onPick;
+  final void Function(ConnectAccessoryListedDeviceOutcome outcome)? onListedConnect;
 
   /// How long a connect runs before [slow] turns on and the screen offers another device.
   final Duration slowAfter;
@@ -145,6 +148,8 @@ class AccessoryPairingFlow extends ChangeNotifier {
   AccessoryPairingFailure? _failure;
   BtDevice? _device;
   bool _deviceFresh = false;
+  bool _listedSelection = false;
+  bool _listedConnectPending = false;
   bool _disposed = false;
   bool _slow = false;
   bool _switching = false;
@@ -225,6 +230,7 @@ class AccessoryPairingFlow extends ChangeNotifier {
     if (_disposed || isBusy || _phase == AccessoryPairingPhase.connected) return;
     _device = device;
     _deviceFresh = false;
+    _listedSelection = true;
     await _connectDevice(++_attempt);
   }
 
@@ -310,6 +316,7 @@ class AccessoryPairingFlow extends ChangeNotifier {
       case AccessoryPickOutcome.picked:
         break;
     }
+    _listedSelection = false;
     _device = pick.device!;
     _deviceFresh = !pick.known;
     await _connectDevice(attempt);
@@ -332,6 +339,7 @@ class AccessoryPairingFlow extends ChangeNotifier {
         // A listed device stays set up: stop its connect and go back to the list now, ignoring
         // whatever the stopped attempt reports later.
         ++_attempt;
+        _reportListedConnect(ConnectAccessoryListedDeviceOutcome.stopped);
         _slowTimer?.cancel();
         _device = null;
         _set(AccessoryPairingPhase.idle);
@@ -358,6 +366,7 @@ class AccessoryPairingFlow extends ChangeNotifier {
   Future<void> _connectDevice(int attempt) async {
     final device = _device!;
     _slow = false;
+    _listedConnectPending = _listedSelection;
     _set(AccessoryPairingPhase.connecting);
     _slowTimer?.cancel();
     _slowTimer = Timer(slowAfter, () {
@@ -366,17 +375,29 @@ class AccessoryPairingFlow extends ChangeNotifier {
       notifyListeners();
     });
     bool connected;
+    var timedOut = false;
     try {
       // A fresh Future<bool>: a connect typed narrower at runtime (Future<Never> from a throwing
       // closure) would make onTimeout's `false` a type error.
       Future<bool> connecting() async => await _connect(device);
-      connected = await connecting().timeout(connectTimeout, onTimeout: () => false);
+      connected = await connecting().timeout(
+        connectTimeout,
+        onTimeout: () {
+          timedOut = true;
+          return false;
+        },
+      );
     } catch (_) {
       connected = false;
     }
     // A stopped attempt ends here: the timer may already belong to the next one.
     if (_disposed || attempt != _attempt) return;
     _slowTimer?.cancel();
+    _reportListedConnect(switch ((connected, timedOut)) {
+      (true, _) => ConnectAccessoryListedDeviceOutcome.connected,
+      (false, true) => ConnectAccessoryListedDeviceOutcome.timeout,
+      (false, false) => ConnectAccessoryListedDeviceOutcome.failed,
+    });
     if (!connected) {
       // Any failure, ours ([connectTimeout]) or one underneath (the transport's own ready timeout):
       // stop the attempt still running natively, so it cannot connect this device later or keep the
@@ -408,6 +429,12 @@ class AccessoryPairingFlow extends ChangeNotifier {
     _set(AccessoryPairingPhase.failed, failure: AccessoryPairingFailure.connectFailed);
   }
 
+  void _reportListedConnect(ConnectAccessoryListedDeviceOutcome outcome) {
+    if (!_listedConnectPending) return;
+    _listedConnectPending = false;
+    onListedConnect?.call(outcome);
+  }
+
   /// Skips [device] from now on; a device picked in this flow also loses the app's access to it.
   Future<void> _forget(BtDevice device) async {
     _skipKnown.add(device.id.toUpperCase());
@@ -432,6 +459,7 @@ class AccessoryPairingFlow extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _reportListedConnect(ConnectAccessoryListedDeviceOutcome.stopped);
     _slowTimer?.cancel();
     final device = _device;
     final release = _release;

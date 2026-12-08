@@ -26,12 +26,16 @@ def test_pusher_auto_deploy_tracks_its_shared_lifecycle_and_observability_import
         'backend/pusher/**',
         'backend/omi_logging.py',
         'backend/charts/pusher/**',
+        # A monitoring-only change can invalidate source admission.
+        'backend/charts/monitoring/alerts/**',
         # Plan B B3: a qualification may deploy the backend-pusher role image.
         'backend/Dockerfile.roles',
         '.dockerignore',
         'backend/scripts/verify_pusher_source_closure.py',
         'backend/scripts/verify_pusher_live_deployment_gate.py',
         'backend/scripts/verify_pusher_dev_observability.py',
+        # SCA-6392: gates the receipt on the pushed digest's source revision label.
+        'backend/scripts/verify_pusher_image_revision_label.py',
         'backend/scripts/verify_pusher_promotion_evidence.py',
         'backend/scripts/pusher_release_receipt.py',
         'backend/scripts/pusher_semantic_probe.py',

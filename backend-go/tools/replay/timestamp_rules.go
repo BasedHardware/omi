@@ -25,15 +25,11 @@ type timestampRule struct {
 }
 
 var approvedTimestampRules = []timestampRule{
-	{collection: "episodes", document: "*", field: "compose_deferred_at", kind: firestoreTimestamp},
-	{collection: "episodes", document: "*", field: "created_at", kind: firestoreTimestamp, grace: postFinishWriteGrace},
-	{collection: "episodes", document: "*", field: "title_changed_at", kind: firestoreTimestamp},
 	{collection: "goals", document: "*", field: "updated_at", kind: firestoreTimestamp},
 	{collection: "goals", document: "*/goal_history/*", field: "recorded_at", kind: firestoreTimestamp},
 	{collection: "llm_usage", document: "*", field: "last_updated", kind: firestoreTimestamp},
 	{collection: "memory_state", document: "apply_control", field: "updated_at", kind: firestoreTimestamp},
 	{collection: "memory_state", document: "head", field: "updated_at", kind: firestoreTimestamp},
-	{collection: "episode_links", document: "*", field: "updated_at", kind: firestoreTimestamp, grace: postFinishWriteGrace},
 	{collection: "memory_outbox", document: "*", field: "available_at", kind: firestoreTimestamp},
 	{collection: "memory_commits", document: "*", field: "updated_at", kind: firestoreTimestamp},
 	{collection: "memory_operations", document: "*", field: "created_at", kind: firestoreTimestamp},
@@ -43,7 +39,6 @@ var approvedTimestampRules = []timestampRule{
 	{collection: "memory_items", document: "*", field: "valid_from", kind: firestoreTimestamp},
 	{collection: "memory_source_replacements", document: "*", field: "committed_at", kind: firestoreTimestamp},
 	{collection: "memory_source_replacements", document: "*", field: "control_state/updated_at", kind: firestoreTimestamp},
-	{collection: "episode_segment_receipts", document: "*", field: "updated_at", kind: firestoreTimestamp},
 	{collection: "conversations", document: "*/analytics_markers/*", field: "created_at", kind: firestoreTimestamp},
 	{collection: "hourly_usage", document: "*", field: "last_updated", kind: firestoreTimestamp, grace: postFinishWriteGrace},
 }
@@ -93,12 +88,19 @@ func validUnixSecondValue(run *observation, value any) bool {
 	if run == nil || run.Started.IsZero() || run.Finished.IsZero() || run.Finished.Before(run.Started) {
 		return false
 	}
+	seconds := unixSecondNumber(value)
+	start := float64(run.Started.UnixNano()) / float64(time.Second)
+	finish := float64(run.Finished.UnixNano()) / float64(time.Second)
+	return seconds >= start && seconds <= finish
+}
+
+func unixSecondNumber(value any) float64 {
 	var seconds float64
 	switch number := value.(type) {
 	case json.Number:
 		parsed, err := number.Float64()
 		if err != nil {
-			return false
+			return math.NaN()
 		}
 		seconds = parsed
 	case float64:
@@ -118,14 +120,9 @@ func validUnixSecondValue(run *observation, value any) bool {
 	case uint:
 		seconds = float64(number)
 	default:
-		return false
+		return math.NaN()
 	}
-	if math.IsNaN(seconds) || math.IsInf(seconds, 0) {
-		return false
-	}
-	start := float64(run.Started.UnixNano()) / float64(time.Second)
-	finish := float64(run.Finished.UnixNano()) / float64(time.Second)
-	return seconds >= start && seconds <= finish
+	return seconds
 }
 
 func timestampRuleForDocument(path, field string) (timestampRule, bool) {
@@ -202,6 +199,14 @@ func approvedTimestampDifference(path string, python, goRun *observation) string
 		goDoc, goOK := goRun.Derived[docPath].(map[string]any)
 		if pyOK && goOK && validMemoryItemExpiry(pyDoc) && validMemoryItemExpiry(goDoc) {
 			return "replay_clock"
+		}
+		return ""
+	}
+	if len(parts) == 3 && pathPatternMatches("users/*/pipeline_ledger/*", docPath) &&
+		(field == "home_ready_at" || field == "episode_done_at") {
+		if !timestampPreserved(python, docPath, field) && !timestampPreserved(goRun, docPath, field) &&
+			validHomeLedgerClocks(python, docPath) && validHomeLedgerClocks(goRun, docPath) {
+			return "both Home ledger clocks preserve the end anchor, terminal ordering and 26-hour TTL"
 		}
 		return ""
 	}

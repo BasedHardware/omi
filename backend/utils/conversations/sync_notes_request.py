@@ -16,9 +16,8 @@ from utils.conversations.relevance_io import adjacent_conversation, occasion_ret
 from utils.conversations.duration import conversation_duration_seconds
 from utils.conversations.wake_word import has_structural_wake_word_marker
 from utils.llm.usage_tracker import Features, track_usage
-from utils.llm.conversation_processing import should_discard_conversation
+from utils.llm.conversation_processing import one_shot_notes_prompt, should_discard_conversation
 from utils.conversations.transcript_for_llm import conversation_transcripts_for_llm
-from utils.llm.conversation_processing import one_shot_notes_plan
 from utils.llm.conversation_prompt_context import build_conversation_prompt_prefix
 from utils.llm.known_spellings import conversation_known_spellings, spelling_context_run
 from utils.llm.output_language import resolve_output_language
@@ -104,7 +103,7 @@ def notes_request(
         transcript_segment_ids=[segment.id for segment in conversation.transcript_segments if segment.id],
         known_spellings=conversation_known_spellings(uid),
     )
-    plan = one_shot_notes_plan(
+    prompt = one_shot_notes_prompt(
         prefix,
         uid,
         started_at=started_at,
@@ -115,13 +114,14 @@ def notes_request(
         existing_action_items=[],
         meeting_context=confirmed_corrections_context(conversation) or None,
     )
-    if plan is None:
+    if prompt is None:
         return None
     relevance = None
     if run_relevance_model is not None:
         relevance = _assess_relevance(uid, conversation, user_kept, plain_transcript, transcript, run_relevance_model)
         if relevance.discard:
             return {'minimum': _minimum_result('', relevance)}
+    plan: dict[str, Any] = {'messages': prompt.messages, 'rich_sections': prompt.rich_sections}
     exempt = is_release_probe_uid(uid)
     if relevance is not None:
         plan['relevance'] = relevance.as_record()

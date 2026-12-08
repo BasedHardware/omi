@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-sync-held-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Light. Two uploaded recordings whose job status answer is processing with reason batch_unit_held. Main: card Transcribing 2m, Pending 2m with the recording listed as Transcribing, Synced tab empty, files Transcribing, Recording Info status Unprocessed. This change: card No new recordings to sync, Pending tab empty with no amount, the recording on the Synced tab as Transcription unavailable, files Transcription unavailable, Recording Info status Transcription unavailable, Sync details Transcribing 0s; with a third recording waiting, On the Way lists 1m instead of 2m 21s.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-sync-held-dark.png",
+      "platform": "mobile-ios",
+      "description": "Dark. Same six screens, main vs this change.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-sync-held-largest-text.png",
+      "platform": "mobile-ios",
+      "description": "Largest accessibility text, main vs this change. Card, then the page scrolled to the tabs: Pending tab and Synced tab with only held recordings, Pending tab and Synced tab with a third recording waiting, On the Way. The Synced row label Transcription unavailable wraps to two lines. The storage row that wraps one letter per line and the truncated Pending label with an amount are the same on main.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-sync-held-with-new-recording.png",
+      "platform": "mobile-ios",
+      "description": "Light. The two held recordings plus a third recording that has not uploaded. Main: Transcribing 2m, Pending 3m, Synced tab empty. This change: 1m ready to sync, Pending 1m with only the waiting recording, the held recording on the Synced tab as Transcription unavailable, Transcribing 0s.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-sync-held-relaunch-status-unavailable.png",
+      "platform": "mobile-ios",
+      "description": "Light. After a relaunch while the job status endpoint answers 503 only, so the screen shows the saved mark alone. Main: Transcribing 2m, Pending 3m, Synced tab empty. This change: Pending 1m, the held recording still on the Synced tab as Transcription unavailable.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

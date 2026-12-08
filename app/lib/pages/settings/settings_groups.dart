@@ -228,7 +228,7 @@ class _RecordingGroupPageState extends State<RecordingGroupPage> with _GroupRows
         // Background Mode is Android only. Transcribe Later is retired (SCA-4440): audio always uploads.
         if (PlatformService.isAndroid) ...[
           const SizedBox(height: OmiSpacing.xl),
-          OmiSectionHeader(l10n.recording, trailing: SettingsTag(l10n.beta, OmiColors.warning)),
+          OmiSectionHeader(l10n.recording, trailing: SettingsTag(l10n.beta, OmiColors.textSecondary)),
           OmiSettingsGroup(
             children: [
               OmiSettingsRow.toggle(

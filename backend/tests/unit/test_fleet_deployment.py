@@ -103,6 +103,11 @@ def test_sidecars_attach_before_readiness_and_promotion_for_all_three_services(c
     assert '--config-env' in backend_attach['run']
     assert '--config-secret' not in backend_attach['run']
     assert 'cloud-run-gmp-sync-config' not in backend_attach['run']
+    # The API service keeps always-allocated CPU: it runs background work after a request
+    # returns. Only the sync and integration candidates take request-based CPU outside prod.
+    assert '--cpu-throttling' not in backend_attach['run']
+    non_prod_throttling = 'if [[ "${{ inputs.runtime_env }}" != prod ]]; then args+=(--cpu-throttling); fi'
+    assert non_prod_throttling in script
     assert '--expected-env-state=' in script
     assert '--base-revision="$service-${{ steps.image-tag.outputs.revision_suffix }}-base"' in script
     assert '--final-revision="$service-${{ steps.image-tag.outputs.revision_suffix }}"' in script

@@ -17,6 +17,7 @@ from utils.enrichment.admission import run_created_webhook as _run_conversation_
 
 import logging
 import time
+from functools import partial
 
 from config.occasion_relevance import enabled as occasion_relevance_enabled
 from database import conversations as conversations_db
@@ -59,13 +60,16 @@ def enrich_conversation(
 ):
     """Reassess relevance and regenerate notes after sync appends."""
     from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
-    from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
+    from models.finalization_owner import FinalizationOwnedElsewhere, NotesHandbackUnavailable, python_owns_finalization
+    from database.conversation_effect_fence import ConversationEffectFenced
+    from utils.sync import go_finalization
     from utils.conversations.processing_trigger import REPROCESS_TRIGGERS, reprocess_trigger
 
-    conversation_data = conversations_db.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
+    force = user_selected or first_week_forced
+    conversation_data, go_completed, render_title = go_finalization.hold_source(uid, conversation_id, force=force)
     context = PROCESS_CONTEXT.get()
-    if conversation_data is not None and not python_owns_finalization(conversation_data):
-        raise processing_hold.finalization_owner_deferral()
+    if go_completed and conversation_data is not None:
+        return sync_result('no_op', deserialize_conversation(render_title(conversation_data)))
     if conversation_data and conversation_data.get('deleted') and conversation_data.get('sync_merged_into'):
         if context is not None:
             try:
@@ -102,6 +106,7 @@ def enrich_conversation(
 
     require_transcript_decoded(conversation_data)
     if conversation_data.get(bridge_pending.FIELD):
+        conversation_data = render_title(conversation_data)
         conversation_id, conversation_data = bridge.resume_pending(uid, conversation_id, conversation_data, context)
         if conversation_data is None:
             return sync_result('deferred')
@@ -120,13 +125,17 @@ def enrich_conversation(
             ),
         )
     if bridge_pending.live_finalization_owns(conversation_data):
-        # Live finalization owns the open row. SYNC_UPDATE would mark it
-        # completed while the socket is still adding speech, after which the
-        # finalizer skips processing that later content.
+        # The live finalizer would skip speech added after a sync completion.
+        # Leave ownership with the open recording.
         return sync_defer(context, 'open_live_target')
+
+    # An ordinary retry for a settled Go revision has no new notes debt.
+    if go_finalization.completed_notes_for_current_revision(uid, conversation_id, conversation_data, force=force):
+        return sync_result('no_op', deserialize_conversation(render_title(conversation_data)))
 
     if context is not None and (context.get('sync_hold') or processing_hold.FIELD in conversation_data):
         context['sync_hold'] = True
+        hold_enabled = processing_hold.enabled_for(context)
         # Rollback bypasses admission, but still settles stored hold metadata
         # after success so lazy effects do not remain fenced indefinitely.
         outcome, due = (
@@ -134,9 +143,9 @@ def enrich_conversation(
                 conversation_data,
                 context,
                 now=time.time(),
-                end_proven=lambda: capture_end_db.proven(uid, conversation_data),
+                end_proven=partial(capture_end_db.proven, uid, conversation_data),
             )
-            if processing_hold.enabled_for(context)
+            if hold_enabled
             else ('ready', None)
         )
         processing_hold.record(outcome)
@@ -155,11 +164,13 @@ def enrich_conversation(
                 raise SyncConversationPersistenceFenced('hold completion snapshot changed')
             context['hold_skipped'] = True
             return sync_result('no_op')
+        if hold_enabled and not force and REPAIR_CONTEXT.get() is None:
+            go_finalization.admit_ready_hold(uid, conversation_id, conversation_data)
         context['hold_snapshot'] = processing_hold.content_snapshot(conversation_data)
 
-    # Intake already discarded a rule-settled fragment; skip the processing
-    # spend. Everything else goes through the relevance step (SYNC_UPDATE),
-    # which reassesses the whole merged transcript, so later speech promotes it.
+    conversation_data = render_title(conversation_data)
+    # Rule-settled fragments skip processing. SYNC_UPDATE reassesses the whole
+    # merged transcript so later speech can promote a previously discarded row.
     segments = conversation_data.get('transcript_segments', [])
     status = getattr(conversation_data.get('status'), 'value', conversation_data.get('status'))
     if (
@@ -223,7 +234,6 @@ def enrich_conversation(
             raise SyncConversationPersistenceFenced('hold completion snapshot changed')
         return sync_refreshed(refreshed, deserialize_conversation, summary_output_present)
 
-    # Convert to Conversation object
     conversation = deserialize_conversation(conversation_data)
     # Use the same model defaults on both sides; retain fields the wire model omits.
     if language == _LINEAGE_RETRY_LANGUAGE:
@@ -254,8 +264,7 @@ def enrich_conversation(
         return sync_result('deferred')
     started = time.monotonic()
     try:
-        # Each model request rechecks once the permit is 5 s old; the drain count covers the calls and writes.
-        with permit:
+        with permit, go_finalization.notes_for_processing(uid, conversation_id, conversation_data):
             processed_conversation = process_conversation(
                 uid=uid,
                 language_code=language or 'en',
@@ -275,7 +284,7 @@ def enrich_conversation(
         if context is not None:  # refused at a model request: that request was never sent
             context['defer_reason'] = 'privacy_blocked'
         return sync_result('deferred')
-    except FinalizationOwnedElsewhere as error:
+    except (NotesHandbackUnavailable, ConversationEffectFenced, FinalizationOwnedElsewhere) as error:
         raise processing_hold.finalization_owner_deferral() from error
     except ConversationAbsorbed as absorbed:
         if context is not None:

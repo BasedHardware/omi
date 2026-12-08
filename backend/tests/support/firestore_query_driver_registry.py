@@ -178,7 +178,7 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': '93e15eb547db536bd7e04134ea04494bd19b930727753e721b4e94e35a2da259',
+    'database.conversations_v3.commit_projection': '8d233527d2c4f8f67b22ec23ed1436b07240cec555c2b53b98714bab994f8caf',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -197,7 +197,7 @@ BODY_DIGEST = {
     'database.conversation_batch_purge_jobs.RunProgress.segments': '8abb8d7ed330ab91cc91af8b792809121c06605ff0180e0c90da4b66d6e3ef45',
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
-    'database.conversation_batch_purge_jobs.run_job': '014d04b13eb68e59af11c061be1f0b926b3509dfe1964d717cb9fc14677dc94e',
+    'database.conversation_batch_purge_jobs.run_job': '9dacbd7acb165dee4c34f88b06979add2ec784a458aa75a75a81b979e8b71f81',
     'database.batch_pipeline_store.promote_record_recoveries': 'ce853ebe262f00a49241f670f28e23dfa0951d37cda42e1da34a966899c1ecd1',
     'database.record_custody_receipts.prune': 'a01ec56fc4132450ccd96a0eb11f59bfbdfdb8e7760e8c8d565f11ccd3af8e23',
     'database.action_items.FirestoreActionItems.iter_all': '1bc86d38c0b932c87e130090fde9d1105a6ca0df82c636b7dca0e2fd24c9d6d3',
@@ -271,7 +271,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-11-04: atomic blocked_byok_at metadata only; query ownership is unchanged.
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
-    'database.user_data_deletion.purge_user_subtree': 'c2b6e3855780fcd38056ddcce688246a3020c6f44f84ba3769a05f5d69bd3001',
+    'database.user_data_deletion.purge_user_subtree': 'ce2ced5966285c84d98dba77dbe9e0973869288f452eabb6d213073687c1989e',
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
@@ -457,6 +457,16 @@ _add(
             'collection': ['conversation_batch_purge_jobs', 'conversation_erasure_jobs'],
             'post_window': [False, True],
         },
+    )
+)
+_add(
+    DriverEntry(
+        'database.go_conversation_purge.reconcile',
+        neutrals={'limit': _LIMIT},
+        patchers=(
+            _stub('database.go_conversation_purge.workerd_url', 'https://fixture.invalid'),
+            lambda client: unittest.mock.patch('database._client.get_firestore_client', return_value=client),
+        ),
     )
 )
 # Post-window artifact sweep intent has the same bounded due-at query.
@@ -649,6 +659,14 @@ _add(
 
 _add(
     DriverEntry(
+        'database.user_data_deletion._purge_outbox_matches',
+        base={'collection': ref_collection('sync_reprocess_outbox'), 'value': UID},
+        domains={'field': ['uid', 'receipt_owner_key']},
+    )
+)
+
+_add(
+    DriverEntry(
         'database.user_data_deletion.purge_keyed_notes_attempts',
         base={'uid': UID},
     )
@@ -659,9 +677,10 @@ _add(
         'database.user_data_deletion.purge_user_subtree',
         covered_by=(
             'database.user_data_deletion.purge_finalization_jobs',
+            'database.user_data_deletion._purge_outbox_matches',
             'database.user_data_deletion.purge_keyed_notes_attempts',
         ),
-        reason='delegates the finalization jobs and keyed notes queries to the account sweep functions',
+        reason='delegates the finalization jobs, enrichment outbox, and keyed notes queries to the account sweep functions',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.user_data_deletion.purge_user_subtree'],
     )
@@ -2363,7 +2382,15 @@ _add(
             'categories': [None, ['one'], ['one', 'two']],
             'extra_field_paths': [None, ('created_at',)],
         },
-        neutrals={'limit': _LIMIT},
+        neutrals={'limit': _LIMIT, 'budget': _BUDGET},
+    )
+)
+_add(
+    DriverEntry(
+        'database.mcp_conversation_pages.get_mcp_conversation_ingest_page',
+        base={'uid': UID, 'ingested_since': T0, 'query_started': T1},
+        domains={'after': [None, (T0, 'doc-1')]},
+        neutrals={'limit': _LIMIT, 'budget': _BUDGET, 'pin': (None, 'watermark state; no filter effect')},
     )
 )
 _add(DriverEntry('database.mcp_oauth.list_user_grants', base={'uid': UID}))
@@ -2833,9 +2860,16 @@ _add(
         domains={'user_document_loaded': [False, True], 'legacy_token': [None, 'legacy-1']},
     )
 )
-_add(DriverEntry('database.notifications.get_newest_conversation_at', base={'uid': UID}))
+_add(DriverEntry('database.notifications.get_newest_conversation', base={'uid': UID}))
 _add(DriverEntry('database.notifications.get_paid_plan_users', base={'limit': 20000}))
-_add(DriverEntry('database.notifications.has_omi_device_conversation', base={'uid': UID}))
+_add(DriverEntry('database.summary_ready_push.get_first_conversations', base={'uid': UID, 'limit': 100}))
+_add(DriverEntry('database.summary_ready_push.has_fresh_summary', base={'uid': UID, 'since': 1764950400.0}))
+_add(
+    DriverEntry(
+        'database.summary_ready_push.get_recent_signups',
+        base={'since': datetime(2026, 11, 10, tzinfo=timezone.utc), 'limit': 20000},
+    )
+)
 _add(
     DriverEntry(
         'database.notifications.get_users_for_daily_summary_indexed',
@@ -3087,6 +3121,28 @@ def _seed_sync_retirement(client, combo, trial):
 _SYNC_PROD = (
     _stub('database.sync_backfill_sequencer.production_stage', True),
     _stub('database.sync_redrive.enabled', False),
+)
+
+
+def _seed_go_status(client, combo, trial):
+    # A cancelled receipt exits after the bounded lookup and needs no privacy reads.
+    client.queue_results(
+        [
+            client.snapshot(f'users/{UID}/sync_content_ledger/receipt', {'engine': 'go', 'status': 'owner_cancelled'}),
+        ]
+    )
+
+
+_add(
+    DriverEntry(
+        'utils.sync.go_batch_status._go_status_ledger_row',
+        base={'uid': UID, 'job_id': 'bp_go_shape'},
+        setup=_seed_go_status,
+        patchers=(
+            _stub('utils.sync.stage.current_stage', 'prod'),
+            lambda client: unittest.mock.patch('database._client.get_data_plane_firestore_client', return_value=client),
+        ),
+    )
 )
 
 
@@ -3883,7 +3939,9 @@ for entry in (
         'before the first automatic lock. A mismatch takes the existing source_changed retry. No new query. '
         'Re-reviewed 2026-12-03: card receipts use the existing batch plan, retry counter and committed write set. '
         'SCA-6675 short neighbours come from the loaded derived rows. The final transaction checks their existing '
-        'revision, custody and tombstone by ID, then patches visibility by ID. Overflow reuses source pending wakes.',
+        'revision, custody and tombstone by ID, then patches visibility by ID. Overflow reuses source pending wakes. '
+        'Re-reviewed 2026-12-05 (SCA-6950): after a committed failure transition the automatic summary retry arm '
+        'blind-merges one queue document by ID (users/{uid}/summary_auto_retry/{id}); no read and no new query.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
@@ -4138,6 +4196,11 @@ def _messaging_session(client, combo, trial):
     client.documents['users/' + UID] = {'name': 'synthetic'}
 
 
+def _messaging_legacy_session(client, combo, trial):
+    _messaging_session(client, combo, trial)
+    client.documents['users/' + UID + '/chat_sessions/session'] = {'id': 'session'}
+
+
 def _messaging_claim(client, combo, trial):
     client.documents['channel_identities/link/inbox/job'] = {'status': 'pending', 'created_at': T0, 'payload': '{}'}
 
@@ -4159,8 +4222,8 @@ from database.messaging import MessagingStore
 _messaging_store = MessagingStore()
 for method, base, setup in (
     ('links', {'uid': UID}, None),
-    ('events', {'uid': UID, 'session_id': 'session'}, None),
-    ('migrate_event_fences', {'uid': UID, 'session_id': 'session'}, None),
+    ('events', {'uid': UID, 'session_id': 'session'}, _messaging_legacy_session),
+    ('migrate_event_fences', {'uid': UID, 'session_id': 'session'}, _messaging_legacy_session),
     (
         'append_event',
         {'uid': UID, 'session_id': 'session', 'event': {'id': 'new', 'at': '', 'content': 'synthetic'}},
@@ -4386,6 +4449,7 @@ _add(
             'discard': (None, 'privacy callback runs per row after the query'),
             'client': (None, 'defaults to the shared Firestore client'),
             'wake': (None, 'task creator runs per row after the query'),
+            'settle_parked': (None, 'settlement callback runs per row after the query'),
         },
         patchers=(
             _stub('utils.enrichment.outbox._mutate', None),
@@ -4627,6 +4691,13 @@ _add(
         'database.cap_hold_redrive.discover',
         neutrals={'limit': _LIMIT},
         domains={'kind': ['choices', 'staging', 'cleanup', 'handoff']},
+    )
+)
+_add(
+    DriverEntry(
+        'database.summary_auto_retry.due_page',
+        base={'now': T0},
+        neutrals={'limit': _LIMIT},
     )
 )
 _add(

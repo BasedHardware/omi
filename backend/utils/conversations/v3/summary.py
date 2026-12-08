@@ -20,6 +20,8 @@ from config.conversations_v3 import live_recap_enabled
 from config.llm_spend import background_flex_retry_enabled, v3_summary_first_open_gating_enabled
 from database import conversations_v3 as store
 from models.conversation import Conversation
+from utils.conversations.admission import excluded_by_r20261026_02
+from utils.conversations import quality_levers
 from utils.conversations.llm_input_dedupe import observe_foreground_completion
 from utils.conversations.v3 import models, planner, policy, recap_telemetry, visibility
 from utils.conversations.v3.triggers import enqueue
@@ -49,6 +51,8 @@ def summary_eligible(row):
         # The silent manual Finish row (v3/silent_finish.py): terminal, no speech, empty-state title. Other terminal
         # rows (budget-waiting, recovery minimum) keep their transcript and their existing eligibility.
         return False
+    if row.get('v3_derived') and excluded_by_r20261026_02(row):
+        return False  # ruling: R-20261026-02
     return not row.get('v3_derived') or (
         row.get('kind') not in {'media', 'background'}
         and (
@@ -82,7 +86,9 @@ def write(uid, row, emit):
     if row.get('title_locked') or (
         not recap_telemetry.active() and row.get('v3_unlocked') and (row.get('structured') or {}).get('title')
     ):
-        structured.title = (row.get('structured') or {}).get('title', '')
+        structured.title = quality_levers.synthesized_title(
+            row, (row.get('structured') or {}).get('title', ''), structured.title
+        )
         structured.emoji = (row.get('structured') or {}).get('emoji', '💬')
     # Stream final sections too when the existing notes writer returned a cache
     # or deterministic minimum and produced no token callback.

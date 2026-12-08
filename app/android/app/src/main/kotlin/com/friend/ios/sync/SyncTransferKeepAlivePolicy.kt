@@ -13,6 +13,8 @@ internal object SyncTransferKeepAlivePolicy {
     const val NOTIFICATION_CHANNEL_NAME = "Omi Recording Sync"
     const val NOTIFICATION_ID = 2003 // BLE 2001, phone-mic 2002
     const val WAKE_LOCK_TAG = "omi:sync-transfer"
+    const val WAKE_LOCK_TIMEOUT_MS = 5 * 60 * 1000L
+    const val WAKE_LOCK_RENEW_INTERVAL_MS = 60 * 1000L
     const val DEFAULT_NOTIFICATION_TITLE = "Omi"
     const val DEFAULT_NOTIFICATION_TEXT = "Syncing recordings"
 
@@ -20,7 +22,48 @@ internal object SyncTransferKeepAlivePolicy {
         val trimmed = requested?.trim().orEmpty()
         return trimmed.ifEmpty { DEFAULT_NOTIFICATION_TEXT }
     }
+}
 
-    /** CPU stay-awake tracks the service itself, not Activity foreground. */
-    fun shouldHoldPartialWakeLock(serviceStarted: Boolean): Boolean = serviceStarted
+/** One service instance owns the wake lock. Binder-side progress only queues renewal. */
+internal class SyncTransferWakeLock(
+    private val boundedWakeLockEnabled: Boolean,
+    private val acquire: (timeoutMs: Long?) -> Unit,
+    private val release: () -> Unit,
+) {
+    class Progress internal constructor(val observedAtMs: Long)
+
+    private var isServiceRunning = false
+    private var renewAfter = Long.MAX_VALUE
+    private var pending: Progress? = null
+
+    @Synchronized
+    fun start(nowMs: Long) {
+        isServiceRunning = true
+        pending = null
+        acquire(if (boundedWakeLockEnabled) SyncTransferKeepAlivePolicy.WAKE_LOCK_TIMEOUT_MS else null)
+        renewAfter = nowMs + SyncTransferKeepAlivePolicy.WAKE_LOCK_RENEW_INTERVAL_MS
+    }
+
+    @Synchronized
+    fun claimProgress(nowMs: Long): Progress? {
+        if (!isServiceRunning || !boundedWakeLockEnabled || pending != null || nowMs < renewAfter) return null
+        return Progress(nowMs).also { pending = it }
+    }
+
+    @Synchronized
+    fun renew(ticket: Progress, nowMs: Long) {
+        if (pending !== ticket) return
+        pending = null
+        if (nowMs - ticket.observedAtMs >= SyncTransferKeepAlivePolicy.WAKE_LOCK_TIMEOUT_MS) return
+        acquire(SyncTransferKeepAlivePolicy.WAKE_LOCK_TIMEOUT_MS)
+        renewAfter = nowMs + SyncTransferKeepAlivePolicy.WAKE_LOCK_RENEW_INTERVAL_MS
+    }
+
+    @Synchronized
+    fun stop() {
+        isServiceRunning = false
+        renewAfter = Long.MAX_VALUE
+        pending = null
+        release()
+    }
 }

@@ -12,8 +12,8 @@ bucket: based-hardware-batch-pipeline-staging
 audioDerivedBucket: null
 audioCanonicalRegionalBucket: omi-audio-canonical-uc1
 dataPlaneProject: based-hardware
-# Empty = (default) nam5; set to omi-uc1 at the SCA-6184 cutover.
-firestoreDatabaseId: ""
+# SCA-6184 cutover: the region-moved database. Rollback: "" ((default) nam5).
+firestoreDatabaseId: "omi-uc1"
 stage: prod
 namespace: batch_pipeline_prod
 secretName: prod-omi-backend-secrets

@@ -15,6 +15,29 @@ def jobs(text):
     return dict(zip(chunks[1::2], chunks[2::2]))
 
 
+def permissions(text, indentation):
+    """Return a permissions mapping, or None when the block is absent."""
+    header = " " * indentation + "permissions:"
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if line != header:
+            continue
+        result = {}
+        for entry in lines[index + 1:]:
+            if not entry.strip() or entry.lstrip().startswith("#"):
+                continue
+            entry_indent = len(entry) - len(entry.lstrip())
+            if entry_indent <= indentation:
+                break
+            if entry_indent != indentation + 2:
+                continue
+            match = re.fullmatch(r"([\w-]+): (read|write|none)", entry.strip())
+            if match:
+                result[match.group(1)] = match.group(2)
+        return result
+    return None
+
+
 # Deliberate, reviewed budget changes to nightly-reusable jobs. The default
 # contract is that a PR never changes a reusable job's runner or timeout, so
 # the nightly graph's cost stays what CI budgets. Record the new value here
@@ -24,6 +47,15 @@ def jobs(text):
 # test suite. Calling it from the nightly graph would cross the no-writes
 # boundary. Its behavioral tests still run via backend-unit-tests.yml.
 PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
+# PR Metadata is event-only: it reads the live PR body and labels on edited,
+# labeled, and unlabeled events. The immutable nightly main snapshot has no PR
+# body or label context; Repo Checks still covers its code and hygiene lanes.
+PR_EVENT_ONLY_WORKFLOWS = {"pr-metadata.yml"}
+NIGHTLY_ONLY_WORKFLOWS = {"backend-slow-timing-tests.yml"}
+# Repo Checks' metadata job moved to the event-only workflow above; it must not
+# run from the pinned nightly reusable call that has no PR body or labels.
+REMOVED_NIGHTLY_JOBS = {"repo-checks.yml": {"metadata-preflight"}}
+ADDED_NIGHTLY_JOBS = {"repo-checks.yml": {"main-push-manifest"}}
 
 MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
 
@@ -152,17 +184,23 @@ class WorkflowTests(unittest.TestCase):
         self.calls = dict(re.findall(r"(?m)^  ([\w-]+):\n    needs: source\n    uses: \./\.github/workflows/([\w-]+\.yml)$", self.nightly))
 
     def test_every_path_selected_pr_workflow_is_called(self):
-        expected = set()
+        expected = set(NIGHTLY_ONLY_WORKFLOWS)
         for path in WORKFLOWS.glob("*.yml"):
             text = path.read_text()
             triggers = text.split("\njobs:\n", 1)[0]
-            if re.search(r"(?m)^  pull_request:", triggers) and path.name not in PR_SCHEMA_WRITERS:
+            if re.search(r"(?m)^  pull_request:", triggers) and path.name not in PR_SCHEMA_WRITERS | PR_EVENT_ONLY_WORKFLOWS:
                 if path.name == "mobile-pr-checks.yml":
                     self.assertIn("uses: ./.github/workflows/mobile-app-checks.yml", text)
                     expected.add("mobile-app-checks.yml")
                 else:
                     expected.add(path.name)
         self.assertEqual(set(self.calls.values()), expected)
+
+    def test_slow_timing_checks_are_pinned_nightly_and_manually_dispatchable(self):
+        worker = (WORKFLOWS / "backend-slow-timing-tests.yml").read_text()
+        triggers = worker.split("\npermissions:\n", 1)[0]
+        self.assertEqual(re.findall(r"(?m)^  ([a-z_]+):$", triggers), ["workflow_call", "workflow_dispatch"])
+        self.assertIn("      - backend-slow-timing-tests\n", jobs(self.nightly)["report"])
 
     def test_priority_author_policy_stays_aligned_and_candidate_has_read_only_access(self):
         dispatcher = jobs((WORKFLOWS / "mobile-pr-checks.yml").read_text())
@@ -223,8 +261,42 @@ class WorkflowTests(unittest.TestCase):
                 if "preflight_public_build_config.py" in text:
                     self.assertIn('--ref "${{ inputs.nightly_main_sha || github.sha }}"', text)
                 for name, body in jobs(text).items():
+                    if "actions: write" in body:
+                        self.assertRegex(body, r"if: .*github.event_name == 'merge_group' && failure\(\)", name)
                     if "issues: write" in body or "id-token: write" in body:
                         self.assertRegex(body, r"if: .*inputs\.nightly_main_sha == ''", name)
+
+    def test_nightly_callers_grant_callee_permissions(self):
+        levels = {"none": 0, "read": 1, "write": 2}
+        nightly_permissions = permissions(self.nightly, 0) or {}
+        violations = []
+        for caller, caller_body in jobs(self.nightly).items():
+            callee = re.search(r"(?m)^    uses: \./\.github/workflows/([\w-]+\.yml)$", caller_body)
+            if not callee:
+                continue
+            filename = callee.group(1)
+            caller_permissions = permissions(caller_body, 4)
+            if caller_permissions is None:
+                caller_permissions = nightly_permissions
+
+            callee_text = (WORKFLOWS / filename).read_text()
+            callee_workflow_permissions = permissions(callee_text, 0)
+            for callee_job, body in jobs(callee_text).items():
+                callee_permissions = permissions(body, 4)
+                if callee_permissions is None:
+                    callee_permissions = callee_workflow_permissions
+                if callee_permissions is None:
+                    # An undeclared callee permission map inherits the caller's ceiling.
+                    continue
+                for permission, requested in callee_permissions.items():
+                    granted = caller_permissions.get(permission, "none")
+                    if levels[requested] > levels[granted]:
+                        violations.append(
+                            f"nightly job '{caller}' grants {permission}:{granted}, "
+                            f"but callee job '{callee_job}' in '{filename}' requests "
+                            f"{permission}:{requested}"
+                        )
+        self.assertEqual(violations, [], "\n".join(violations))
 
     def test_reusable_jobs_keep_their_existing_runner_and_timeout(self):
         # Compare with this tree's integration base, never a newer main fetched
@@ -239,12 +311,24 @@ class WorkflowTests(unittest.TestCase):
                 continue
             baseline = shown.stdout
             before, after = jobs(baseline), jobs((WORKFLOWS / filename).read_text())
+            coordinators = {name for name in after if name.startswith("cancel-failed-")}
+            for name in coordinators:
+                self.assertIn("    runs-on: ubuntu-latest\n", after[name])
+                self.assertIn("    timeout-minutes: 1\n", after[name])
             approved_jobs = {
                 name for workflow, name, field in INTENTIONAL_BUDGET_CHANGES
                 if workflow == filename and field == "runs-on"
             }
-            self.assertEqual(set(before) | approved_jobs, set(after), filename)
+            added_jobs = ADDED_NIGHTLY_JOBS.get(filename, set())
+            self.assertEqual(
+                set(before) - REMOVED_NIGHTLY_JOBS.get(filename, set()) | approved_jobs | added_jobs | coordinators,
+                set(after),
+                filename,
+            )
             for name in after:
+                if name in coordinators or name in added_jobs:
+                    # The job is push-only; the CI budget inventory owns its runner and frequency.
+                    continue
                 for field in ("runs-on", "timeout-minutes"):
                     pattern = rf"(?m)^    {field}:.*$"
                     after_values = re.findall(pattern, after[name])

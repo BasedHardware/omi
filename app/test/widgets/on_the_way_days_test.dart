@@ -131,6 +131,33 @@ void main() {
     );
   });
 
+  testWidgets('a copy the server answers with the record wait is not a day, Next or Queued', (tester) async {
+    Wal refused(DateTime start, int seconds) => _wal(start, seconds, WalStatus.miss)
+      ..noteRecordWait(nowSeconds: _now.millisecondsSinceEpoch ~/ 1000, longestServerHint: true);
+    await _pump(tester, [
+      refused(DateTime(2026, 10, 7, 9), 40 * 60),
+      refused(DateTime(2026, 10, 12, 9), 25 * 60),
+      // One recording the server has not answered that way still waits its turn.
+      _wal(DateTime(2026, 10, 16, 14), 10 * 60, WalStatus.miss),
+    ]);
+
+    expect(_day('2026-10-07'), findsNothing);
+    expect(_day('2026-10-12'), findsNothing);
+    expect(_dayTexts(tester, '2026-10-16'), ['Fri, Oct 16', '1 recording · 10m', 'Next']);
+    expect(find.text('Queued'), findsNothing);
+  });
+
+  testWidgets('only record-wait copies left: nothing is listed as on its way', (tester) async {
+    await _pump(tester, [
+      _wal(DateTime(2026, 10, 7, 9), 40 * 60, WalStatus.miss)
+        ..noteRecordWait(nowSeconds: _now.millisecondsSinceEpoch ~/ 1000, longestServerHint: false),
+    ]);
+
+    expect(find.byKey(const Key('on_the_way_days')), findsNothing);
+    expect(find.text('Next'), findsNothing);
+    expect(find.text('Queued'), findsNothing);
+  });
+
   testWidgets('offline, the line says it uploads once back online', (tester) async {
     await _pump(tester, [_wal(DateTime(2026, 10, 18, 8), 60, WalStatus.miss)], online: false);
     expect(find.text("Uploads by itself once you're back online. Conversations fill in as it lands."), findsOneWidget);

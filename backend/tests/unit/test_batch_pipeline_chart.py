@@ -542,9 +542,15 @@ def firestore_database_by_workload(result):
     return found
 
 
-def test_production_workloads_stay_on_the_default_database_until_cutover():
-    # SCA-6184: the committed prod values select no named database, so nothing changes before the cutover.
+def test_production_workloads_are_on_the_regional_database():
+    # SCA-6184 cutover: the committed prod values select omi-uc1 for every data-plane workload.
     result = render_prod()
+    assert result.returncode == 0, result.stderr
+    assert set(firestore_database_by_workload(result).values()) == {'omi-uc1'}
+
+
+def test_rollback_value_returns_every_workload_to_the_default_database():
+    result = render_prod('--set-string', 'firestoreDatabaseId=')
     assert result.returncode == 0, result.stderr
     assert set(firestore_database_by_workload(result).values()) == {None}
 

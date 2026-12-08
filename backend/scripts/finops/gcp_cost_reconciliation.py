@@ -19,8 +19,10 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Iterable
 
-CURRENT_BILLING_TABLE = "based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B287_9348DC_02D256"
-PREDECESSOR_BILLING_TABLE = "based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B896_918303_539138"
+# The real tables are runtime configuration (finops_config.billing_export_table /
+# predecessor_billing_table); these labels only name them in the consumer catalog.
+CURRENT_BILLING_TABLE = "<runtime: active billing export table>"
+PREDECESSOR_BILLING_TABLE = "<runtime: predecessor billing export table>"
 SETTLEMENT_WINDOW_DAYS = 3
 PARTITION_LOOKBACK_DAYS = 2
 PARTITION_LOOKAHEAD_DAYS = 3
@@ -103,14 +105,23 @@ def settlement_window(today: date) -> tuple[date, date, date]:
     return today - timedelta(days=2), today - timedelta(days=1), today
 
 
-def sum_export_rows(rows: Iterable[dict[str, Any]]) -> dict[str, Decimal]:
+def sum_export_rows(
+    rows: Iterable[dict[str, Any]],
+    *,
+    current_table: str,
+    predecessor_table: str | None,
+) -> dict[str, Decimal]:
     """Sum current-account rows. The predecessor table contributes nothing."""
+    if not current_table or not current_table.strip():
+        raise ValueError("current_table is required")
+    if predecessor_table and predecessor_table == current_table:
+        raise ValueError("current_table must not be the predecessor table")
     gross = Decimal("0")
     credits = Decimal("0")
     for row in rows:
-        if row.get("table") == PREDECESSOR_BILLING_TABLE:
+        if predecessor_table and row.get("table") == predecessor_table:
             continue
-        if row.get("table") not in (None, CURRENT_BILLING_TABLE):
+        if row.get("table") not in (None, current_table):
             continue
         gross += money(row.get("gross", 0))
         credits += money(row.get("credits", 0))

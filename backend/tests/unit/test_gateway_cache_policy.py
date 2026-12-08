@@ -21,6 +21,32 @@ def test_lane_defaults():
     assert lane_cache_policy('omi:auto:unknown') == 'implicit'
 
 
+@pytest.mark.parametrize('suffix', ['summary', 'summary-open'])
+def test_summary_cache_policy_marks_only_the_system_prefix(suffix):
+    messages = [
+        {'role': 'system', 'content': 'static ' * 1500},
+        {'role': 'user', 'content': 'synthetic transcript'},
+    ]
+    request = {'messages': copy.deepcopy(messages)}
+    apply_lane_cache_policy(request, lane=f'omi:auto:conversation-v3-{suffix}', provider='openai', model='gpt-6-luna')
+    body = provider_cache_request(request, owner='synthetic-owner')
+    assert body['prompt_cache_options'] == {'mode': 'explicit', 'ttl': '30m'}
+    assert body['messages'] == [
+        {
+            'role': 'system',
+            'content': [
+                {
+                    'type': 'text',
+                    'text': messages[0]['content'],
+                    'prompt_cache_breakpoint': {'mode': 'explicit'},
+                }
+            ],
+        },
+        messages[1],
+    ]
+    assert body['prompt_cache_key'] != provider_cache_request(request, owner='other-owner')['prompt_cache_key']
+
+
 def test_desktop_vertex_cache_policy_is_provider_aware():
     lane = 'omi:auto:desktop-vertex-flash-38'
     assert lane_cache_policy(lane, provider='gemini') == 'implicit'

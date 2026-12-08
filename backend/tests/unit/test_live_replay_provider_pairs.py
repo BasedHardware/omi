@@ -33,7 +33,7 @@ from utils.stt.streaming import SafeModulateSocket
 from tests.unit.fixtures.replay_clock import virtual_clock  # noqa: F401
 
 # SCA-1999: replay still races real event-loop deadlines with its virtual clock.
-# backend-slow-timing-tests.yml runs this file on every main push.
+# Main Nightly Full calls backend-slow-timing-tests.yml to run this file.
 pytestmark = pytest.mark.slow
 
 

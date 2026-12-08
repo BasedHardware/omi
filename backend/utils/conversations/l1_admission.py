@@ -18,6 +18,7 @@ from prometheus_client import Counter
 from utils.observability.reasons import MemoryL1Reason, ReasonFamily, reason_label
 
 from config.memory_l1_admission import L1_MIN_OWNER_WORDS, noise_skip_enabled
+from utils.conversations.admission import excluded_by_r20261026_02
 from utils.conversations.minimum_derived import is_server_minimum
 from utils.conversations.owner_attribution import speaker_role_projection
 from utils.conversations.relevance_rules import transcript_word_count
@@ -81,9 +82,11 @@ def owner_word_count(segments: Sequence[Any] | None) -> int | None:
 
 def skip_reason(conversation: Any) -> str | None:
     """The reason to skip this conversation's L1 call, or None to extract."""
-    if not noise_skip_enabled():
-        return None
-    if _curated(conversation):
+    curated = _curated(conversation)
+    # R-20261026-02 is a privacy gate with its own kill switch: EPISODE_COMPOSER_REUSE never reopens it.
+    if excluded_by_r20261026_02(conversation) and not curated:
+        return NOISE
+    if not noise_skip_enabled() or curated:
         return None
     if is_server_minimum(conversation):
         return NOISE

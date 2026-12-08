@@ -113,23 +113,26 @@
 				<p>Copy this token into your Zapier connection. It is shown only here.</p>
 				{% endif %}
 			</details>
-			{% if omi_token and not connection_token %}
+			{% if omi_token %}
 			<form action="/zapier/connect" method="post">
 				<input type="hidden" name="uid" value="{{ uid }}">
 				<input type="hidden" name="omi_token" value="{{ omi_token }}">
+				<input type="hidden" name="csrf" value="{{ csrf }}">
 				<button type="submit">Generate integration token</button>
 				<p>This replaces any previously generated token. Update Zapier after generating a replacement.</p>
 			</form>
-			{% endif %}
 			<form action="/zapier/disconnect" method="post">
 				<input type="hidden" name="uid" value="{{ uid }}">
 				<input type="hidden" name="omi_token" value="{{ omi_token }}">
+				<input type="hidden" name="csrf" value="{{ csrf }}">
 				<button type="submit">Disconnect</button>
 			</form>
-			{% else %}
+			{% endif %}
+			{% elif omi_token %}
 			<form action="/zapier/connect" method="post">
 				<input type="hidden" name="uid" value="{{ uid }}">
 				<input type="hidden" name="omi_token" value="{{ omi_token }}">
+				<input type="hidden" name="csrf" value="{{ csrf }}">
 				<button type="submit">Connect to Zapier</button>
 			</form>
 			{% endif %}

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-cached-rows.png",
+      "platform": "mobile-ios",
+      "description": "v3 Home opening with last session's rows cached: the rows are up while the first page is still loading, no skeleton (widget-test render of the Home fixture, iOS layout, dark theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-home-skeleton.png",
+      "platform": "mobile-ios",
+      "description": "The same opening without a cached list for this account: the shimmer skeleton stays until the page lands (widget-test render of the Home fixture, iOS layout, dark theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

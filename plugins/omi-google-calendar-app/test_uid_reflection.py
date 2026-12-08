@@ -61,6 +61,7 @@ def _load_main():
 
     fastapi.FastAPI = _App
     fastapi.Query = lambda default=None, **k: default
+    fastapi.Depends = lambda *a, **k: None
     fastapi.Request = object
     fastapi.HTTPException = type("HTTPException", (Exception,), {})
     sys.modules["fastapi"] = fastapi
@@ -106,6 +107,12 @@ def _load_main():
 
 
 MAIN = _load_main()
+# Account binding is exercised in plugins/test_omi_plugin_auth.py; here the
+# signed-in session is assumed so the rendering paths can be driven directly.
+MAIN.page_account = lambda request, uid, omi_token=None: uid
+MAIN.start_session = lambda response, uid: response
+MAIN.clear_oauth = lambda response: response
+MAIN.finish_oauth = lambda request, state: "valid_uid" if state else None
 
 
 def _body(coro):
@@ -117,13 +124,13 @@ class CallbackErrorReflectionTest(unittest.TestCase):
     """GET /auth/google/callback?error=... — unauthenticated, no state needed."""
 
     def test_error_is_not_reflected_raw(self) -> None:
-        body = _body(MAIN.google_callback(code=None, state=None, error=BREAKOUT))
+        body = _body(MAIN.google_callback(request=None, code=None, state=None, error=BREAKOUT))
         self.assertNotIn(BREAKOUT, body)
         self.assertNotIn("<script>alert(1)</script>", body)
         self.assertIn(html.escape(BREAKOUT), body)
 
     def test_ordinary_error_still_shown(self) -> None:
-        body = _body(MAIN.google_callback(code=None, state=None, error="access_denied"))
+        body = _body(MAIN.google_callback(request=None, code=None, state=None, error="access_denied"))
         self.assertIn("access_denied", body)
 
 
@@ -131,17 +138,17 @@ class UidReflectionTest(unittest.TestCase):
     """GET /?uid=... — the disconnected branch renders for any uid."""
 
     def test_uid_is_not_reflected_raw(self) -> None:
-        body = _body(MAIN.root(uid=BREAKOUT))
+        body = _body(MAIN.root(request=None, uid=BREAKOUT))
         self.assertNotIn(BREAKOUT, body)
         self.assertNotIn("<script>alert(1)</script>", body)
 
     def test_uid_query_separators_do_not_corrupt_the_link(self) -> None:
-        body = _body(MAIN.root(uid=QUERY_BREAKER))
+        body = _body(MAIN.root(request=None, uid=QUERY_BREAKER))
         self.assertNotIn("uid=a&b#c", body)
         self.assertIn("uid=a%26b%23c", body)
 
     def test_ordinary_uid_still_renders(self) -> None:
-        body = _body(MAIN.root(uid="abc123"))
+        body = _body(MAIN.root(request=None, uid="abc123"))
         self.assertIn("/auth/google?uid=abc123", body)
 
 
@@ -161,7 +168,7 @@ class ConnectedCalendarEscapingTest(unittest.TestCase):
             {"id": 'cal2" onfocus="alert(1)', "name": "Work Calendar", "primary": False},
         ]
         MAIN.get_user_calendars = lambda uid: malicious_calendars
-        body = _body(MAIN.root(uid="valid_uid"))
+        body = _body(MAIN.root(request=None, uid="valid_uid"))
         self.assertNotIn("<script>alert('stored_xss')</script>", body)
         self.assertIn(html.escape("<script>alert('stored_xss')</script>"), body)
         self.assertNotIn('cal2" onfocus="alert(1)', body)
@@ -178,10 +185,10 @@ class CallbackExceptionEscapingTest(unittest.TestCase):
         old_post = MAIN.requests.post
         MAIN.requests.post = bad_post
         try:
-            MAIN.get_oauth_state = lambda uid: "valid_uid:secret"
-            body = _body(MAIN.google_callback(code="auth_code", state="valid_uid:secret", error=None))
+            MAIN.get_oauth_state = lambda uid: "random-state"
+            body = _body(MAIN.google_callback(request=None, code="auth_code", state="random-state", error=None))
             self.assertNotIn("<script>alert('error_xss')</script>", body)
-            self.assertIn(html.escape("<script>alert('error_xss')</script>"), body)
+            self.assertNotIn("error_xss", body)
         finally:
             MAIN.requests.post = old_post
 

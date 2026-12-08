@@ -23,6 +23,7 @@ from google.cloud import firestore
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from config.rollout_cohorts import valid_uid  # noqa: E402
 from database import rollout_cohorts as store  # noqa: E402
+from database.firestore_target import resolve_database_id  # noqa: E402
 
 # Dev and prod runtimes both read membership from the shared `based-hardware` customer data
 # plane (docs/runbooks/rollout-cohorts.md), so both cohort environments write there.
@@ -40,6 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     state.add_argument('--remove', action='store_true')
     parser.add_argument('--actor', required=True)
     parser.add_argument('--reason', required=True, help='Lowercase token, e.g. release_go_sca_1234')
+    parser.add_argument('--database', help='Firestore database ID (defaults to FIRESTORE_DATABASE_ID or omi-uc1)')
     parser.add_argument('--apply', action='store_true', help='Write; without it the command is a dry run')
     return parser
 
@@ -63,9 +65,16 @@ def main(argv: Sequence[str] | None = None, *, client_factory: Callable[..., Any
         print('Invalid UID file; expected one private UID.', file=sys.stderr)
         return 2
     project, tier = TARGETS[args.env]
+    try:
+        database = resolve_database_id(project, args.database)
+    except ValueError:
+        print('Refused: invalid Firestore database for target project.', file=sys.stderr)
+        return 2
     action = 'add' if args.add else 'remove'
     if not args.apply:
-        print(json.dumps({'dry_run': True, 'env': args.env, 'project': project, 'action': action}))
+        print(
+            json.dumps({'dry_run': True, 'env': args.env, 'project': project, 'database': database, 'action': action})
+        )
         return 0
     if client_factory is None:
         if os.getenv('GCP_AGENT_TIER') != tier or not os.getenv('GOOGLE_APPLICATION_CREDENTIALS'):
@@ -80,7 +89,7 @@ def main(argv: Sequence[str] | None = None, *, client_factory: Callable[..., Any
             actor=args.actor,
             reason=args.reason,
             at=dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),
-            firestore_client=client_factory(project=project),
+            firestore_client=client_factory(project=project, database=database),
         )
     except ValueError:
         print('Refused: invalid actor, reason or stored cohort document. Nothing was written.', file=sys.stderr)

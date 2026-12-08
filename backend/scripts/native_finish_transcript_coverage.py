@@ -7,6 +7,7 @@ import json
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from database.operator_firestore import operator_firestore_database
 from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
 
 PENDING = ('pending', 'pending_missing_intent_stamp')
@@ -41,7 +42,8 @@ def main():
         parser.error('both timestamps must include a timezone')
     if not args.start < args.end <= datetime.now(timezone.utc):
         parser.error('use an increasing, closed historical window')
-    print(json.dumps(readback(firestore.Client(project=args.project), args.start, args.end), sort_keys=True))
+    client = firestore.Client(project=args.project, database=operator_firestore_database(args.project))
+    print(json.dumps(readback(client, args.start, args.end), sort_keys=True))
 
 
 if __name__ == '__main__':

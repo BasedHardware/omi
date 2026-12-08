@@ -9,6 +9,7 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/waveform_painter.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/widgets/ambient_motion.dart';
 
 class WaveformSection extends StatefulWidget {
   final int seconds;
@@ -30,36 +31,62 @@ class WaveformSection extends StatefulWidget {
   State<WaveformSection> createState() => _WaveformSectionState();
 }
 
-class _WaveformSectionState extends State<WaveformSection> {
+class _WaveformSectionState extends State<WaveformSection> with WidgetsBindingObserver {
   Timer? _progressUpdateTimer;
   double _lastProgress = 0.0;
 
   @override
   void initState() {
     super.initState();
-    _startProgressTimer();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncProgressTimer();
+  }
+
+  @override
+  void didUpdateWidget(WaveformSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isPlaying != widget.isPlaying) _syncProgressTimer();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _syncProgressTimer(lifecycle: state);
   }
 
   @override
   void dispose() {
     _progressUpdateTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
-  void _startProgressTimer() {
-    // Use 250ms interval instead of 100ms to reduce CPU usage while maintaining smooth playback
-    _progressUpdateTimer = Timer.periodic(const Duration(milliseconds: 250), (timer) {
-      if (mounted && widget.isPlaying) {
+  /// Playback progress, not a decoration. It runs only while audio is playing
+  /// and this section is on a foreground, ticker-enabled route.
+  void _syncProgressTimer({AppLifecycleState? lifecycle}) {
+    final allow = widget.isPlaying && ambientForeground(lifecycle) && TickerMode.valuesOf(context).enabled;
+    if (allow) {
+      // 250ms keeps the playhead moving without a 10 Hz rebuild.
+      _progressUpdateTimer ??= Timer.periodic(const Duration(milliseconds: 250), (timer) {
+        if (!mounted || !widget.isPlaying) return;
         final currentProgress = widget.playbackState.playbackProgress;
         if ((currentProgress - _lastProgress).abs() > 0.01) {
           _lastProgress = currentProgress;
           setState(() {});
         }
-      }
-    });
+      });
+      return;
+    }
+    _progressUpdateTimer?.cancel();
+    _progressUpdateTimer = null;
   }
 
-  void _handleWaveformTap(TapDownDetails details, BoxConstraints constraints, SyncProvider syncProvider) {
+  void _handleWaveformTap(TapDownDetails details, BoxConstraints constraints) {
+    final syncProvider = context.read<SyncProvider>();
     if (widget.playbackState.canPlayOrShare && syncProvider.totalDuration.inMilliseconds > 0 && widget.isPlaying) {
       final localPosition = details.localPosition;
       final containerWidth = constraints.maxWidth;
@@ -99,27 +126,26 @@ class _WaveformSectionState extends State<WaveformSection> {
       );
     }
 
-    return Consumer<SyncProvider>(
-      builder: (context, syncProvider, child) {
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            return GestureDetector(
-              onTapDown: (details) => _handleWaveformTap(details, constraints, syncProvider),
-              child: Container(
-                width: double.infinity,
-                height: double.infinity,
-                child: RepaintBoundary(
-                  child: CustomPaint(
-                    painter: WaveformPainter(
-                      isPlaying: widget.isPlaying,
-                      waveformData: widget.waveformData,
-                      playbackProgress: _lastProgress,
-                    ),
-                  ),
+    // Duration is the only sync field this paint uses. Position ticks stay on
+    // the 250ms timer above, not on every SyncProvider notify.
+    context.select<SyncProvider, int>((sync) => sync.totalDuration.inMilliseconds);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return GestureDetector(
+          onTapDown: (details) => _handleWaveformTap(details, constraints),
+          child: Container(
+            width: double.infinity,
+            height: double.infinity,
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: WaveformPainter(
+                  isPlaying: widget.isPlaying,
+                  waveformData: widget.waveformData,
+                  playbackProgress: _lastProgress,
                 ),
               ),
-            );
-          },
+            ),
+          ),
         );
       },
     );

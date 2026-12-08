@@ -599,6 +599,11 @@
       "owner": "pinecone2 / batch rollout lead",
       "review_by": "2026-12-05"
     },
+    "BATCH_IOS_LIVE_RECEIPT_OVERLAP_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15",
+      "reason": "Default-off admission switch for SCA-6860 with a reader-first rollout."
+    },
     "BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED": {
       "owner": "Goal: Pipeline",
       "review_by": "2027-01-15",
@@ -1199,6 +1204,16 @@
     },
     "SYNC_BACKFILL_USER_DAILY_HOURS": {
       "seeded": "2026-10-25"
+    },
+    "WORKER_SYNC_FINALIZATION_CONTROL_AUDIENCE": {
+      "owner": "platform (SCA-3551)",
+      "review_by": "2026-12-14",
+      "reason": "OIDC audience for the authenticated Go sync admission endpoint. Review alongside Slice B serving configuration."
+    },
+    "WORKER_SYNC_FINALIZATION_CONTROL_ORIGIN": {
+      "owner": "platform (SCA-3551)",
+      "review_by": "2026-12-14",
+      "reason": "Service origin for the authenticated Go sync admission endpoint. Review alongside Slice B serving configuration."
     },
     "SYNC_BACKFILL_WORKER_API_URL": {
       "owner": "infracost / syncsplit",

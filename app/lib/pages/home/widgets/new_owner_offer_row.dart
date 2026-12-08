@@ -14,10 +14,8 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/new_owner_offer.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
-import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
 import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
-import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/billing_price.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -69,8 +67,9 @@ abstract final class NewOwnerReminders {
   static void resetSession() => _session.clear();
 }
 
-/// "300 of 300 free minutes used" or "Last day for your new-owner price", the offer and its date,
-/// Upgrade and a close X. `HomePromptSlot` decides when it shows.
+/// "300 of 300 free minutes used" or "Last day for your new-owner price" and the offer with its
+/// date, as an inverted Home row: tap opens the offer, swipe answers it. `HomePromptSlot` decides
+/// when it shows.
 class NewOwnerOfferRow extends StatefulWidget {
   const NewOwnerOfferRow({
     super.key,
@@ -133,78 +132,31 @@ class _NewOwnerOfferRowState extends State<NewOwnerOfferRow> {
         ),
       NewOwnerReminder.lastDay => (l10n.newOwnerOfferLastDayTitle, l10n.newOwnerOfferLastDayMeta(price, date)),
     };
-    // Home's card (the conversation rows' surface, radius, padding and tile), laid out for a prompt:
-    // the copy wraps instead of cutting off, Upgrade sits under it, and X closes it. The whole card
-    // opens the offer too.
-    return Padding(
+    // Home's row with its colors turned over: the one prompt that is an offer stands out at the same
+    // height as every other row. The whole row opens the offer; swiping it away answers it.
+    return HomeRowShell(
       key: ValueKey('new_owner_offer_row_${widget.reminder.name}'),
-      padding: HomeRowShell.homeMargin,
-      child: Semantics(
-        container: true,
-        label: '$title. $meta',
-        child: Material(
-          color: OmiColors.surface1,
-          shape: const RoundedRectangleBorder(borderRadius: OmiRadius.xlAll),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => _answer(upgrade: true),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 14, 4, 14),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // The conversation rows' emoji tile, so the card reads as part of Home's list.
-                  Container(
-                    width: ConversationStateTile.extentOf(context),
-                    height: ConversationStateTile.extentOf(context),
-                    decoration: ConversationStateTile.decorationOf(context),
-                    alignment: Alignment.center,
-                    child: ExcludeSemantics(
-                      child: Text(
-                        _giftEmoji,
-                        key: const Key('new_owner_offer_emoji'),
-                        style: OmiType.title3.copyWith(
-                          fontSize: ExperimentalDesign.of(context) ? 24 : null,
-                          fontWeight: FontWeight.w500,
-                          height: ExperimentalDesign.of(context) ? 1 : null,
-                          leadingDistribution: ExperimentalDesign.of(context) ? TextLeadingDistribution.even : null,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(title, style: Theme.of(context).textTheme.titleMedium),
-                        const SizedBox(height: 3),
-                        Text(meta, style: HomeRowShell.subtitleStyle),
-                        const SizedBox(height: OmiSpacing.sm),
-                        OmiButton.secondary(
-                          key: const ValueKey('new_owner_offer_upgrade'),
-                          label: l10n.upgrade,
-                          size: OmiButtonSize.compact,
-                          pill: true,
-                          onPressed: () => _answer(upgrade: true),
-                        ),
-                      ],
-                    ),
-                  ),
-                  OmiIconButton(
-                    key: const ValueKey('new_owner_offer_dismiss'),
-                    icon: const Icon(Icons.close_rounded, size: 18),
-                    label: l10n.dismiss,
-                    color: OmiColors.textTertiary,
-                    onPressed: () => _answer(upgrade: false),
-                  ),
-                ],
-              ),
-            ),
+      inverted: true,
+      tile: HomeRowTile(
+        inverted: true,
+        child: ExcludeSemantics(
+          child: Text(
+            _giftEmoji,
+            key: const Key('new_owner_offer_emoji'),
+            style: OmiType.title3.copyWith(fontWeight: FontWeight.w500),
           ),
         ),
       ),
+      title: title,
+      titleMaxLines: 2,
+      subtitle: meta,
+      subtitleMaxLines: 2,
+      semanticsLabel: '$title. $meta',
+      semanticsHint: l10n.upgrade,
+      trailing: HomeRowShell.chevron(inverted: true),
+      onTap: () => _answer(upgrade: true),
+      onDismiss: () => _answer(upgrade: false),
+      dismissLabel: l10n.dismiss,
     );
   }
 }
