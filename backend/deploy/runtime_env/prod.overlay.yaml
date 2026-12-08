@@ -2690,6 +2690,9 @@ overlay:
             value: '13151'
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
+          # One push to a paying owner whose Omi recorded nothing for 24 hours, at most 300 a UTC day.
+          # On since 2026-12-08 (Nik). Rollback: 'off' stops the pass before any read.
+          SILENT_DEVICE_PUSH_MODE: {value: 'on', category: rollout}
       x-connector-sync-job:
         flags:
           --service-account: backend-runtime@based-hardware.iam.gserviceaccount.com

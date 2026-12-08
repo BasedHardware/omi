@@ -256,7 +256,7 @@ def test_silent_device_pass_failure_keeps_the_recap(caplog) -> None:
         with caplog.at_level(logging.ERROR):
             asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['daily', 'silent_device', 'summary']
+        assert calls == ['daily', 'summary', 'silent_device']
         assert 'silent_device_push pass failed error_type=RuntimeError' in caplog.text
 
 
@@ -275,8 +275,65 @@ def test_silent_device_pass_that_hangs_is_given_up_on_and_the_recap_still_runs(c
         with caplog.at_level(logging.ERROR):
             asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['daily', 'silent_device', 'summary']
+        assert calls == ['daily', 'summary', 'silent_device']
         assert 'silent_device_push pass failed error_type=TimeoutError' in caplog.text
+
+
+def test_the_recap_runs_beside_the_silent_device_pass_not_after_it() -> None:
+    """The pass is still in flight when the recap starts and finishes: it cannot hold the recap or its clock."""
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls: list[str] = []
+        events: dict[str, asyncio.Event] = {}
+
+        async def fake_daily() -> None:
+            calls.append('daily')
+            events.update(pass_started=asyncio.Event(), recap_done=asyncio.Event())
+
+        async def slow_recap() -> Any:
+            calls.append('recap_started')
+            await asyncio.wait_for(events['pass_started'].wait(), 5)  # the pass starts while the recap is in flight
+            calls.append('recap_done')
+            events['recap_done'].set()
+            return notifications.DailySummaryCronOutcome(ok=True)
+
+        async def pass_that_outlasts_the_recap() -> None:
+            calls.append('pass_started')
+            events['pass_started'].set()
+            await events['recap_done'].wait()
+            calls.append('pass_done')
+
+        notifications.send_daily_notification = fake_daily
+        notifications.send_daily_summary_notification = slow_recap
+        notifications.run_silent_device_push = pass_that_outlasts_the_recap
+        notifications.silent_device_push_mode = lambda: 'on'
+
+        asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'recap_started', 'pass_started', 'recap_done', 'pass_done']
+
+
+def test_a_recap_that_raises_still_waits_for_the_silent_device_pass() -> None:
+    with _loaded_notifications() as (notifications, _db, redis_db):
+        released: list[str] = []
+        redis_db.release_notifications_job_run_lock = lambda token: released.append(token)
+        calls = _install_send_spies(notifications)
+
+        async def failing_recap() -> Any:
+            raise RuntimeError('recap failed')
+
+        async def the_pass() -> None:
+            await asyncio.sleep(0)
+            calls.append('silent_device')
+
+        notifications.send_daily_summary_notification = failing_recap
+        notifications.run_silent_device_push = the_pass
+        notifications.silent_device_push_mode = lambda: 'on'
+
+        with pytest.raises(RuntimeError, match='recap failed'):
+            asyncio.run(notifications.start_cron_job())
+
+        # The run lock is let go only after the pass ended, so the next run cannot overlap it.
+        assert calls == ['daily', 'silent_device'] and len(released) == 1
 
 
 @pytest.mark.parametrize('value', [None, '', 'off', 'OFF', 'onn', 'true'])
