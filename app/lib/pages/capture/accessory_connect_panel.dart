@@ -89,7 +89,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
     current: _currentDeviceId(),
     onListedConnect: (outcome) => const TypedEvents().emit(ConnectAccessoryListedDevice(outcome: outcome)),
     onPick: (pick) =>
-        PlatformManager.instance.analytics.track('Connect Accessory Picker', properties: pick.analyticsProperties),
+        PlatformManager.instance.analytics.track('Connect Accessory Picker', properties: accessoryPickAnalytics(pick)),
   )..addListener(_onFlow);
   StreamSubscription<AccessoryEvent>? _events;
   bool _left = false;

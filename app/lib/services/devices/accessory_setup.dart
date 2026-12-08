@@ -399,3 +399,15 @@ class AccessorySetup {
     }
   }
 }
+
+int _pickerClosedThisSession = 0;
+
+/// A pick's analytics properties; a closed picker also counts how many times it was closed since the
+/// app started (`closed_count`), so repeated closes read apart from one.
+Map<String, Object> accessoryPickAnalytics(AccessoryPick pick) {
+  if (pick.outcome != AccessoryPickOutcome.cancelled) return pick.analyticsProperties;
+  return {...pick.analyticsProperties, 'closed_count': ++_pickerClosedThisSession};
+}
+
+@visibleForTesting
+void resetAccessoryPickerClosedCount() => _pickerClosedThisSession = 0;

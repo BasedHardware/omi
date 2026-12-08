@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "Vaš besplatni probni period traje do {date}. Do tada ne plaćate ništa.",
+    "keepMyTrial": "Zadrži probni period",
     "ifYouCancel": "Ako otkazuješ:",
     "@ifYouCancel": {
         "description": "Header for consequences list"
@@ -12104,6 +12106,7 @@
     "referralClaimShort": "Preuzmi",
     "paymentDeclinedTitle": "Tvoja kartica je odbijena",
     "paymentDeclinedMonthlyMessage": "Ažuriraj karticu ili vrati {plan} za {price} mjesečno",
+    "trialChargeDeclinedMessage": "Vaš Omi plan nije počeo. Ažurirajte karticu da ga uključite.",
     "paymentDeclinedMessage": "Ažuriraj karticu da vratiš {plan}",
     "hasLinkedTasksLabel": "Ima povezane zadatke",
     "hasTasksFilter": "Sa zadacima",
@@ -12287,6 +12290,9 @@
     "firstMemoryGotYourVoice": "Prepoznali smo vaš glas",
     "paywallTrialPerMonth": "{price}/mj.",
     "firstMemoryKeepTalking": "Nastavite govoriti…",
+    "pairingClosedCheckLight": "Nema svjetla? Pritisnite dugme jednom da ga uključite.",
+    "pairingClosedCheckCharge": "I dalje nema svjetla? Punite ga nekoliko minuta.",
+    "pairingClosedCheckNear": "Držite Omi pored telefona, pa pokušajte ponovo.",
     "pairingPickerClosed": "Prozor za uparivanje je zatvoren.",
     "syncCardNoNewRecordings": "Nema novih snimaka za sinhronizaciju",
     "localAudioKeepRecentConfirmTitle": "Zadržati samo posljednjih 7 dana?",
@@ -12629,5 +12635,13 @@
     "activityLogTidiedPeople": "{count, plural, =1{Uređena 1 osoba} other{Uređeno {count} osoba}}",
     "yourDaysRecapTonight": "sažetak večeras u {time}",
     "yourDaysNextMonth": "Sljedeći mjesec",
-    "yourDaysAskAboutWeek": "Pitaj o ovoj sedmici"
+    "yourDaysAskAboutWeek": "Pitaj o ovoj sedmici",
+    "homeListeningHintMessage": "Pričajte kao i obično. Sažetak se pojavi nekoliko minuta nakon što završite.",
+    "homeSampleConversationTitle": "Vaš prvi dan s Omijem",
+    "homeSampleConversationLabel": "Primjer",
+    "homeSampleConversationSummary": "Stomatološka ordinacija mora pomjeriti vaše čišćenje zuba s četvrtka. Ponudili su petak u 10 i zadržat će termin ako ih nazovete do srijede.",
+    "homeSampleConversationTask": "Nazvati stomatološku ordinaciju do srijede i potvrditi petak u 10",
+    "homeSampleConversationLine1": "Zdravo, ovdje stomatološka ordinacija. Moramo pomjeriti vaše čišćenje u četvrtak.",
+    "homeSampleConversationLine2": "Petak bi mogao odgovarati. Provjerit ću i nazvati vas.",
+    "homeSampleConversationLine3": "Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga."
 }

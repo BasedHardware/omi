@@ -8335,6 +8335,14 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'תקופת הניסיון החינמית שלך נמשכת עד $date. עד אז לא תשלם כלום.';
+  }
+
+  @override
+  String get keepMyTrial => 'השאר את הניסיון';
+
+  @override
   String get ifYouCancel => 'אם אתה מבטל:';
 
   @override
@@ -15095,6 +15103,9 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'התוכנית שלך ב-Omi לא התחילה. עדכן את הכרטיס כדי להפעיל אותה.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'עדכנו את הכרטיס כדי לקבל שוב את $plan';
   }
@@ -15705,6 +15716,15 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get pairingConnected => 'מחובר';
+
+  @override
+  String get pairingClosedCheckLight => 'אין אור? לחצו פעם אחת על הכפתור כדי להדליק אותו.';
+
+  @override
+  String get pairingClosedCheckCharge => 'עדיין אין אור? טענו אותו לכמה דקות.';
+
+  @override
+  String get pairingClosedCheckNear => 'החזיקו את Omi ליד הטלפון ונסו שוב.';
 
   @override
   String get pairingPickerClosed => 'חלון הצימוד נסגר.';
@@ -16968,4 +16988,29 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'אמרת שהבזיליקום נובל. להזכיר לך להשקות?';
+
+  @override
+  String get homeListeningHintMessage => 'דברו כרגיל. סיכום יופיע כמה דקות אחרי שתסיימו.';
+
+  @override
+  String get homeSampleConversationTitle => 'היום הראשון שלך עם Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'דוגמה';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'מרפאת השיניים צריכה להזיז את הניקוי שלך מיום חמישי. הציעו יום שישי ב-10 וישמרו אותו אם תחזור אליהם עד יום רביעי.';
+
+  @override
+  String get homeSampleConversationTask => 'להתקשר למרפאת השיניים עד יום רביעי ולאשר את שישי ב-10';
+
+  @override
+  String get homeSampleConversationLine1 => 'שלום, מדברים ממרפאת השיניים. אנחנו צריכים להזיז את הניקוי שלך ביום חמישי.';
+
+  @override
+  String get homeSampleConversationLine2 => 'שישי יכול להתאים. אבדוק ואחזור אליכם.';
+
+  @override
+  String get homeSampleConversationLine3 => 'בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו.';
 }

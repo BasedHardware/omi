@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "תקופת הניסיון החינמית שלך נמשכת עד {date}. עד אז לא תשלם כלום.",
+    "keepMyTrial": "השאר את הניסיון",
     "ifYouCancel": "אם אתה מבטל:",
     "@ifYouCancel": {
         "description": "Header for consequences list"
@@ -12104,6 +12106,7 @@
     "referralClaimShort": "קבלה",
     "paymentDeclinedTitle": "הכרטיס שלך נדחה",
     "paymentDeclinedMonthlyMessage": "עדכנו את הכרטיס או קבלו שוב את {plan} ב-{price} לחודש",
+    "trialChargeDeclinedMessage": "התוכנית שלך ב-Omi לא התחילה. עדכן את הכרטיס כדי להפעיל אותה.",
     "paymentDeclinedMessage": "עדכנו את הכרטיס כדי לקבל שוב את {plan}",
     "hasLinkedTasksLabel": "כולל משימות מקושרות",
     "hasTasksFilter": "עם משימות",
@@ -12287,6 +12290,9 @@
     "firstMemoryGotYourVoice": "הקול שלך נקלט",
     "paywallTrialPerMonth": "{price}/חודש",
     "firstMemoryKeepTalking": "המשיכו לדבר…",
+    "pairingClosedCheckLight": "אין אור? לחצו פעם אחת על הכפתור כדי להדליק אותו.",
+    "pairingClosedCheckCharge": "עדיין אין אור? טענו אותו לכמה דקות.",
+    "pairingClosedCheckNear": "החזיקו את Omi ליד הטלפון ונסו שוב.",
     "pairingPickerClosed": "חלון הצימוד נסגר.",
     "syncCardNoNewRecordings": "אין הקלטות חדשות לסנכרון",
     "localAudioKeepRecentConfirmTitle": "לשמור רק את 7 הימים האחרונים?",
@@ -12629,5 +12635,13 @@
     "activityLogTidiedPeople": "{count, plural, =1{סידר אדם אחד} other{סידר {count} אנשים}}",
     "yourDaysRecapTonight": "סיכום הערב בשעה {time}",
     "yourDaysNextMonth": "החודש הבא",
-    "yourDaysAskAboutWeek": "שאל על השבוע הזה"
+    "yourDaysAskAboutWeek": "שאל על השבוע הזה",
+    "homeListeningHintMessage": "דברו כרגיל. סיכום יופיע כמה דקות אחרי שתסיימו.",
+    "homeSampleConversationTitle": "היום הראשון שלך עם Omi",
+    "homeSampleConversationLabel": "דוגמה",
+    "homeSampleConversationSummary": "מרפאת השיניים צריכה להזיז את הניקוי שלך מיום חמישי. הציעו יום שישי ב-10 וישמרו אותו אם תחזור אליהם עד יום רביעי.",
+    "homeSampleConversationTask": "להתקשר למרפאת השיניים עד יום רביעי ולאשר את שישי ב-10",
+    "homeSampleConversationLine1": "שלום, מדברים ממרפאת השיניים. אנחנו צריכים להזיז את הניקוי שלך ביום חמישי.",
+    "homeSampleConversationLine2": "שישי יכול להתאים. אבדוק ואחזור אליכם.",
+    "homeSampleConversationLine3": "בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו."
 }

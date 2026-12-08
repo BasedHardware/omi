@@ -8356,6 +8356,14 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'ช่วงทดลองใช้ฟรีของคุณมีถึง $date คุณไม่ต้องจ่ายอะไรก่อนวันนั้น';
+  }
+
+  @override
+  String get keepMyTrial => 'เก็บช่วงทดลองไว้';
+
+  @override
   String get ifYouCancel => 'หากคุณยกเลิก:';
 
   @override
@@ -15134,6 +15142,9 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'แพ็กเกจ Omi ของคุณยังไม่เริ่ม อัปเดตบัตรเพื่อเปิดใช้งาน';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'อัปเดตบัตรเพื่อกลับมาใช้ $plan';
   }
@@ -15748,6 +15759,15 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get pairingConnected => 'เชื่อมต่อแล้ว';
+
+  @override
+  String get pairingClosedCheckLight => 'ไม่มีไฟใช่ไหม กดปุ่มหนึ่งครั้งเพื่อเปิดเครื่อง';
+
+  @override
+  String get pairingClosedCheckCharge => 'ยังไม่มีไฟใช่ไหม ชาร์จไว้สักสองสามนาที';
+
+  @override
+  String get pairingClosedCheckNear => 'วาง Omi ไว้ข้างโทรศัพท์ แล้วลองอีกครั้ง';
 
   @override
   String get pairingPickerClosed => 'ปิดหน้าต่างจับคู่แล้ว';
@@ -17014,4 +17034,30 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'คุณบอกว่าต้นโหระพาเริ่มเหี่ยว ให้ตั้งเตือนรดน้ำไหม?';
+
+  @override
+  String get homeListeningHintMessage => 'พูดคุยตามปกติ สรุปจะแสดงขึ้นไม่กี่นาทีหลังจากคุณพูดจบ';
+
+  @override
+  String get homeSampleConversationTitle => 'วันแรกของคุณกับ Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'ตัวอย่าง';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'คลินิกทันตกรรมต้องเลื่อนนัดขูดหินปูนวันพฤหัสของคุณ เขาเสนอวันศุกร์ 10 โมง และจะกันไว้ให้ถ้าคุณโทรกลับภายในวันพุธ';
+
+  @override
+  String get homeSampleConversationTask => 'โทรหาคลินิกทันตกรรมภายในวันพุธเพื่อยืนยันวันศุกร์ 10 โมง';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'สวัสดีค่ะ โทรจากคลินิกทันตกรรมนะคะ เราต้องขอเลื่อนนัดขูดหินปูนวันพฤหัสของคุณค่ะ';
+
+  @override
+  String get homeSampleConversationLine2 => 'วันศุกร์น่าจะได้ ขอเช็กก่อนแล้วจะโทรกลับครับ';
+
+  @override
+  String get homeSampleConversationLine3 => 'ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ';
 }

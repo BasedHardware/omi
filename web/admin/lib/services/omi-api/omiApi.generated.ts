@@ -4266,6 +4266,7 @@ export interface PaymentCheckoutSessionResponse {
 }
 
 export interface PaymentIssue {
+  kind?: "renewal_declined" | "trial_charge_declined";
   monthly_switch?: PaymentIssueMonthlySwitch | null;
   plan: PlanType;
   status: "past_due" | "unpaid";

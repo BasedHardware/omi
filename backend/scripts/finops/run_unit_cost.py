@@ -38,11 +38,18 @@ import uuid
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1]))
+from database.firestore_target import PROD_DATABASE, PROD_PROJECT, resolve_database_id  # noqa: E402
+
 AUTH_MODE = os.environ.get("FINOPS_AUTH", "local")  # 'local' (laptop cron) | 'cloudrun'
 if AUTH_MODE == "cloudrun":
     import cloudrun as gcpauth  # noqa: E402
+
+    FIRESTORE_PROJECT = gcpauth.firestore_project()
 else:
     import gcpauth  # noqa: E402
+
+    FIRESTORE_PROJECT = gcpauth.PROJECT
 import pull_vendor_balance  # noqa: E402
 
 RUN_ROOT = pathlib.Path(
@@ -53,7 +60,10 @@ SETTLEMENT_LAG_DAYS = 2
 
 def firestore_database() -> str:
     """The Firestore database every pull in this run reads; recorded in the run manifest."""
-    return os.environ.get("FIRESTORE_DATABASE_ID") or "(default)"
+    database = resolve_database_id(FIRESTORE_PROJECT)
+    if FIRESTORE_PROJECT == PROD_PROJECT and database != PROD_DATABASE:
+        raise SystemExit(f"FinOps requires Firestore database {PROD_DATABASE}")
+    return database
 
 
 def pull_log_tail(log: pathlib.Path, n: int = 80) -> str:
@@ -271,6 +281,10 @@ def main() -> None:
     ap.add_argument("--recon-tolerance-pct", type=float, default=0.5)
     ap.add_argument("--allow-unsettled", action="store_true")
     a = ap.parse_args()
+    try:
+        firestore_database()
+    except ValueError as error:
+        ap.error(str(error))
 
     start = a.backfill_from or a.date
     end = a.date
@@ -309,7 +323,11 @@ def main() -> None:
         if "ledger" not in skip:
             for f in ("ledger_agg_daily.csv", "ledger_user_daily.csv", "ledger_daily_totals.csv"):
                 (raw / f).unlink(missing_ok=True)  # pull_ledger appends; never double-count a rerun
-            sh([str(HERE / "pull_ledger.py"), "--out", str(raw), "--dates"] + dates, log, "ledger")
+            sh(
+                [str(HERE / "pull_ledger.py"), "--project", FIRESTORE_PROJECT, "--out", str(raw), "--dates"] + dates,
+                log,
+                "ledger",
+            )
         if "users" not in skip:
             sh([str(HERE / "pull_users.py"), "--raw", str(raw)], log, "users")
         if "stt" not in skip:

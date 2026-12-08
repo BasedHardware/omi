@@ -8447,6 +8447,14 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'La teva prova gratuïta dura fins al $date. Fins aleshores no pagues res.';
+  }
+
+  @override
+  String get keepMyTrial => 'Mantén la prova';
+
+  @override
   String get ifYouCancel => 'Si cancel·les:';
 
   @override
@@ -15280,6 +15288,9 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'El teu pla d\'Omi no ha començat. Actualitza la targeta per activar-lo.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Actualitza-la per recuperar $plan';
   }
@@ -15900,6 +15911,15 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Connectat';
+
+  @override
+  String get pairingClosedCheckLight => 'No hi ha llum? Prem el botó un cop per encendre\'l.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Encara no hi ha llum? Carrega\'l uns minuts.';
+
+  @override
+  String get pairingClosedCheckNear => 'Posa l\'Omi al costat del telèfon i torna-ho a provar.';
 
   @override
   String get pairingPickerClosed => 'S\'ha tancat la finestra d\'aparellament.';
@@ -17192,4 +17212,32 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Vas dir que l’alfàbrega es marceix. Et recordo que la reguis?';
+
+  @override
+  String get homeListeningHintMessage => 'Parla com sempre. Un resum apareix uns minuts després que acabis.';
+
+  @override
+  String get homeSampleConversationTitle => 'El teu primer dia amb Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Exemple';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'La clínica dental ha de canviar la teva neteja de dijous. T\'han ofert divendres a les 10 i te\'l guardaran si truques abans de dimecres.';
+
+  @override
+  String get homeSampleConversationTask =>
+      'Truca a la clínica dental abans de dimecres per confirmar divendres a les 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Hola, et truquem de la clínica dental. Hem de canviar la teva neteja de dijous.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Divendres em podria anar bé. Ho miro i us torno a trucar.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'D\'acord. Divendres a les 10 està lliure. Truca\'ns abans de dimecres i te\'l guardem.';
 }

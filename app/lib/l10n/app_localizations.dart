@@ -15705,6 +15705,18 @@ abstract class AppLocalizations {
   /// **'Your plan will remain active until {date}. After that, you\'ll be moved to the free version with limited features.'**
   String cancelBillingPeriodInfo(String date);
 
+  /// Cancel flow, last step, while the subscription is still in its free trial: when the trial ends and that nothing is charged before then
+  ///
+  /// In en, this message translates to:
+  /// **'Your free trial runs until {date}. You pay nothing before then.'**
+  String cancelTrialNotice(String date);
+
+  /// Cancel flow, last step, primary button while in a free trial: leave the flow and keep the trial
+  ///
+  /// In en, this message translates to:
+  /// **'Keep My Trial'**
+  String get keepMyTrial;
+
   /// Header for consequences list
   ///
   /// In en, this message translates to:
@@ -26835,6 +26847,12 @@ abstract class AppLocalizations {
   /// **'Update it, or get {plan} back for {price} a month'**
   String paymentDeclinedMonthlyMessage(String plan, String price);
 
+  /// Home row line under 'Your card was declined' when the first charge after the free trial failed, so the paid plan never began. No price.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi plan did not start. Update your card to turn it on.'**
+  String get trialChargeDeclinedMessage;
+
   /// Home row line under 'Your card was declined'. it = the card; plan = a product name such as Omi Pro
   ///
   /// In en, this message translates to:
@@ -27878,6 +27896,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Connected'**
   String get pairingConnected;
+
+  /// Checklist line 1 under 'The pairing window was closed.' Only for a pendant showing no light (off): one short press turns it on. Never tell people to hold the button: a 3-second hold powers Omi off.
+  ///
+  /// In en, this message translates to:
+  /// **'No light? Press the button once to turn it on.'**
+  String get pairingClosedCheckLight;
+
+  /// Checklist line 2 under 'The pairing window was closed.' No light means off or an empty battery.
+  ///
+  /// In en, this message translates to:
+  /// **'Still no light? Charge it for a few minutes.'**
+  String get pairingClosedCheckCharge;
+
+  /// Checklist line 3 under 'The pairing window was closed.' Above the Try Again button.
+  ///
+  /// In en, this message translates to:
+  /// **'Hold Omi next to your phone, then try again.'**
+  String get pairingClosedCheckNear;
 
   /// Status on the pairing screen after the user closed the system accessory picker without choosing a device.
   ///
@@ -29930,6 +29966,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'You said the basil was wilting. Want a watering reminder?'**
   String get onboardingAgentExample47;
+
+  /// One line under Home's Listening row while an Omi is listening and the account has no conversations yet: when the result appears
+  ///
+  /// In en, this message translates to:
+  /// **'Talk as usual. A summary appears a few minutes after you finish.'**
+  String get homeListeningHintMessage;
+
+  /// Title of the sample conversation Home shows a new account before it has any conversation. The app draws it; it is not a real recording.
+  ///
+  /// In en, this message translates to:
+  /// **'Your first day with Omi'**
+  String get homeSampleConversationTitle;
+
+  /// Small label on Home's sample conversation row and page, so it is never mistaken for the owner's own recording. One short word.
+  ///
+  /// In en, this message translates to:
+  /// **'Sample'**
+  String get homeSampleConversationLabel;
+
+  /// Summary of the sample conversation: a short phone call from a dental office about moving an appointment. Shows what a real summary reads like. Generic places only, no names or brands.
+  ///
+  /// In en, this message translates to:
+  /// **'The dental office needs to move your Thursday cleaning. They offered Friday at 10 and will hold it if you call back by Wednesday.'**
+  String get homeSampleConversationSummary;
+
+  /// The one example task from the sample conversation, as Omi would write it from the call.
+  ///
+  /// In en, this message translates to:
+  /// **'Call the dental office by Wednesday to confirm Friday at 10'**
+  String get homeSampleConversationTask;
+
+  /// First line of the sample conversation's 3-line transcript: the dental office calls the owner.
+  ///
+  /// In en, this message translates to:
+  /// **'Hi, it\'s the dental office. We need to move your Thursday cleaning.'**
+  String get homeSampleConversationLine1;
+
+  /// Second line of the sample transcript, said by the owner.
+  ///
+  /// In en, this message translates to:
+  /// **'Friday could work. Let me check and call you back.'**
+  String get homeSampleConversationLine2;
+
+  /// Third line of the sample transcript, said by the dental office.
+  ///
+  /// In en, this message translates to:
+  /// **'Sure. Friday at 10 is open. Call us by Wednesday and we\'ll hold it.'**
+  String get homeSampleConversationLine3;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

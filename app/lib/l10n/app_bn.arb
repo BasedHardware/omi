@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "আপনার বিনামূল্যের ট্রায়াল {date} পর্যন্ত চলবে। তার আগে আপনাকে কিছুই দিতে হবে না।",
+    "keepMyTrial": "ট্রায়াল রাখুন",
     "ifYouCancel": "যদি আপনি বাতিল করেন:",
     "@ifYouCancel": {
         "description": "Header for consequences list"
@@ -12104,6 +12106,7 @@
     "referralClaimShort": "নিন",
     "paymentDeclinedTitle": "আপনার কার্ড প্রত্যাখ্যাত হয়েছে",
     "paymentDeclinedMonthlyMessage": "কার্ডটি আপডেট করুন, অথবা {plan} আবার পান মাসে {price}-এ",
+    "trialChargeDeclinedMessage": "আপনার Omi প্ল্যান শুরু হয়নি। চালু করতে আপনার কার্ড আপডেট করুন।",
     "paymentDeclinedMessage": "আবার {plan} পেতে কার্ডটি আপডেট করুন",
     "hasLinkedTasksLabel": "সংযুক্ত কাজ আছে",
     "hasTasksFilter": "কাজ আছে",
@@ -12287,6 +12290,9 @@
     "firstMemoryGotYourVoice": "আপনার কণ্ঠ চিনে নিয়েছি",
     "paywallTrialPerMonth": "{price}/মাস",
     "firstMemoryKeepTalking": "কথা বলতে থাকুন…",
+    "pairingClosedCheckLight": "কোনো আলো নেই? চালু করতে বোতামটি একবার চাপুন।",
+    "pairingClosedCheckCharge": "এখনও আলো নেই? কয়েক মিনিট চার্জ করুন।",
+    "pairingClosedCheckNear": "Omi ফোনের পাশে ধরে রাখুন, তারপর আবার চেষ্টা করুন।",
     "pairingPickerClosed": "পেয়ারিং উইন্ডো বন্ধ করা হয়েছে।",
     "syncCardNoNewRecordings": "সিঙ্ক করার মতো নতুন রেকর্ডিং নেই",
     "localAudioKeepRecentConfirmTitle": "শুধু গত ৭ দিন রাখবেন?",
@@ -12629,5 +12635,13 @@
     "activityLogTidiedPeople": "{count, plural, =1{১ জন মানুষ গোছানো হয়েছে} other{{count} জন মানুষ গোছানো হয়েছে}}",
     "yourDaysRecapTonight": "রিক্যাপ আজ রাত {time}",
     "yourDaysNextMonth": "পরবর্তী মাস",
-    "yourDaysAskAboutWeek": "এই সপ্তাহ সম্পর্কে জিজ্ঞাসা করুন"
+    "yourDaysAskAboutWeek": "এই সপ্তাহ সম্পর্কে জিজ্ঞাসা করুন",
+    "homeListeningHintMessage": "স্বাভাবিকভাবে কথা বলুন। আপনি শেষ করার কয়েক মিনিট পরে একটি সারাংশ দেখা যাবে।",
+    "homeSampleConversationTitle": "Omi-এর সঙ্গে আপনার প্রথম দিন",
+    "homeSampleConversationLabel": "নমুনা",
+    "homeSampleConversationSummary": "ডেন্টাল অফিসকে আপনার বৃহস্পতিবারের দাঁত পরিষ্কারের সময় বদলাতে হবে। তারা শুক্রবার ১০টার সময় দিয়েছে, বুধবারের মধ্যে ফোন করলে সেটা রেখে দেবে।",
+    "homeSampleConversationTask": "শুক্রবার ১০টা নিশ্চিত করতে বুধবারের মধ্যে ডেন্টাল অফিসে ফোন করুন",
+    "homeSampleConversationLine1": "হ্যালো, ডেন্টাল অফিস থেকে বলছি। আপনার বৃহস্পতিবারের দাঁত পরিষ্কারের সময় বদলাতে হবে।",
+    "homeSampleConversationLine2": "শুক্রবার হতে পারে। আমি দেখে আপনাকে ফোন করছি।",
+    "homeSampleConversationLine3": "ঠিক আছে। শুক্রবার ১০টা খালি আছে। বুধবারের মধ্যে ফোন করলে আমরা রেখে দেব।"
 }

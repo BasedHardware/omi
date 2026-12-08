@@ -10120,6 +10120,19 @@
             }
         }
     },
+    "cancelTrialNotice": "Your free trial runs until {date}. You pay nothing before then.",
+    "@cancelTrialNotice": {
+        "description": "Cancel flow, last step, while the subscription is still in its free trial: when the trial ends and that nothing is charged before then",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "keepMyTrial": "Keep My Trial",
+    "@keepMyTrial": {
+        "description": "Cancel flow, last step, primary button while in a free trial: leave the flow and keep the trial"
+    },
     "ifYouCancel": "If you cancel:",
     "@ifYouCancel": {
         "description": "Header for consequences list"
@@ -18623,6 +18636,10 @@
             }
         }
     },
+    "trialChargeDeclinedMessage": "Your Omi plan did not start. Update your card to turn it on.",
+    "@trialChargeDeclinedMessage": {
+        "description": "Home row line under 'Your card was declined' when the first charge after the free trial failed, so the paid plan never began. No price."
+    },
     "paymentDeclinedMessage": "Update it to get {plan} back",
     "@paymentDeclinedMessage": {
         "description": "Home row line under 'Your card was declined'. it = the card; plan = a product name such as Omi Pro"
@@ -19449,6 +19466,18 @@
     "pairingConnected": "Connected",
     "@pairingConnected": {
         "description": "Status on the pairing screen once the Omi is connected."
+    },
+    "pairingClosedCheckLight": "No light? Press the button once to turn it on.",
+    "@pairingClosedCheckLight": {
+        "description": "Checklist line 1 under 'The pairing window was closed.' Only for a pendant showing no light (off): one short press turns it on. Never tell people to hold the button: a 3-second hold powers Omi off."
+    },
+    "pairingClosedCheckCharge": "Still no light? Charge it for a few minutes.",
+    "@pairingClosedCheckCharge": {
+        "description": "Checklist line 2 under 'The pairing window was closed.' No light means off or an empty battery."
+    },
+    "pairingClosedCheckNear": "Hold Omi next to your phone, then try again.",
+    "@pairingClosedCheckNear": {
+        "description": "Checklist line 3 under 'The pairing window was closed.' Above the Try Again button."
     },
     "pairingPickerClosed": "The pairing window was closed.",
     "@pairingPickerClosed": {
@@ -21192,5 +21221,37 @@
     "onboardingAgentExample47": "You said the basil was wilting. Want a watering reminder?",
     "@onboardingAgentExample47": {
         "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "homeListeningHintMessage": "Talk as usual. A summary appears a few minutes after you finish.",
+    "@homeListeningHintMessage": {
+        "description": "One line under Home's Listening row while an Omi is listening and the account has no conversations yet: when the result appears"
+    },
+    "homeSampleConversationTitle": "Your first day with Omi",
+    "@homeSampleConversationTitle": {
+        "description": "Title of the sample conversation Home shows a new account before it has any conversation. The app draws it; it is not a real recording."
+    },
+    "homeSampleConversationLabel": "Sample",
+    "@homeSampleConversationLabel": {
+        "description": "Small label on Home's sample conversation row and page, so it is never mistaken for the owner's own recording. One short word."
+    },
+    "homeSampleConversationSummary": "The dental office needs to move your Thursday cleaning. They offered Friday at 10 and will hold it if you call back by Wednesday.",
+    "@homeSampleConversationSummary": {
+        "description": "Summary of the sample conversation: a short phone call from a dental office about moving an appointment. Shows what a real summary reads like. Generic places only, no names or brands."
+    },
+    "homeSampleConversationTask": "Call the dental office by Wednesday to confirm Friday at 10",
+    "@homeSampleConversationTask": {
+        "description": "The one example task from the sample conversation, as Omi would write it from the call."
+    },
+    "homeSampleConversationLine1": "Hi, it's the dental office. We need to move your Thursday cleaning.",
+    "@homeSampleConversationLine1": {
+        "description": "First line of the sample conversation's 3-line transcript: the dental office calls the owner."
+    },
+    "homeSampleConversationLine2": "Friday could work. Let me check and call you back.",
+    "@homeSampleConversationLine2": {
+        "description": "Second line of the sample transcript, said by the owner."
+    },
+    "homeSampleConversationLine3": "Sure. Friday at 10 is open. Call us by Wednesday and we'll hold it.",
+    "@homeSampleConversationLine3": {
+        "description": "Third line of the sample transcript, said by the dental office."
     }
 }

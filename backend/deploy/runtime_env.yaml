@@ -1035,6 +1035,7 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -1467,6 +1468,7 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -1885,6 +1887,7 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -2293,6 +2296,7 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -2706,6 +2710,8 @@ environments:
             NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
+            SUMMARY_READY_PUSH_MODE: {value: 'off', category: rollout}
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
@@ -4221,6 +4227,7 @@ environments:
               secret: PLAY_ACCOUNT_ID_HMAC_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -4910,6 +4917,7 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -5583,6 +5591,7 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -6236,6 +6245,7 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -6827,6 +6837,7 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -7453,7 +7464,9 @@ environments:
             DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
-            SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
+            SILENT_DEVICE_PUSH_MODE: {value: 'on', category: rollout}
+            SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery

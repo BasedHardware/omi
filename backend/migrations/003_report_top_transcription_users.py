@@ -6,13 +6,15 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 
 import firebase_admin
-from firebase_admin import auth, credentials, firestore
+from firebase_admin import auth, credentials
 import logging
 
 logger = logging.getLogger(__name__)
 
 # Add project root to the Python path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
+from database.operator_firestore import migration_firestore_client
 
 # Initialize Firebase Admin SDK
 try:
@@ -34,7 +36,7 @@ except Exception as e:
     sys.exit(1)
 
 
-db = firestore.client()
+db = migration_firestore_client(firebase_admin.get_app())
 
 
 def get_user_usage(uid: str) -> tuple[str, dict | None]:

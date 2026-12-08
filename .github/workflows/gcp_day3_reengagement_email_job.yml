@@ -139,7 +139,7 @@ jobs:
         with:
           source_sha: ${{ steps.admitted_source.outputs.admitted_sha }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
-          database: ${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
+          database: ${{ github.event.inputs.environment == 'prod' && 'omi-uc1' || vars.FIRESTORE_DATABASE_ID || '(default)' }}
           workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github' || 'projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github' }}
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 

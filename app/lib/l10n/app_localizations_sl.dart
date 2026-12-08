@@ -8420,6 +8420,14 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Vaše brezplačno preizkusno obdobje traja do $date. Do takrat ne plačate ničesar.';
+  }
+
+  @override
+  String get keepMyTrial => 'Obdrži preizkus';
+
+  @override
   String get ifYouCancel => 'Če prekličeš:';
 
   @override
@@ -15230,6 +15238,9 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Vaš paket Omi se ni začel. Posodobite kartico, da ga vklopite.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Posodobite kartico, da znova dobite $plan';
   }
@@ -15847,6 +15858,15 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Povezano';
+
+  @override
+  String get pairingClosedCheckLight => 'Ni lučke? Enkrat pritisnite gumb, da ga vklopite.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Še vedno ni lučke? Polnite ga nekaj minut.';
+
+  @override
+  String get pairingClosedCheckNear => 'Držite Omi ob telefonu in poskusite znova.';
 
   @override
   String get pairingPickerClosed => 'Okno za povezovanje je bilo zaprto.';
@@ -17126,4 +17146,30 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Omenili ste, da bazilika vene. Nastavim opomnik za zalivanje?';
+
+  @override
+  String get homeListeningHintMessage => 'Govorite kot običajno. Povzetek se prikaže nekaj minut po tem, ko končate.';
+
+  @override
+  String get homeSampleConversationTitle => 'Vaš prvi dan z Omijem';
+
+  @override
+  String get homeSampleConversationLabel => 'Primer';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Zobna ambulanta mora prestaviti vaše čiščenje zob s četrtka. Ponudili so petek ob 10 in ga bodo zadržali, če jih pokličete do srede.';
+
+  @override
+  String get homeSampleConversationTask => 'Do srede poklicati zobno ambulanto in potrditi petek ob 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Pozdravljeni, kličemo iz zobne ambulante. Prestaviti moramo vaše čiščenje zob v četrtek.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Petek bi lahko ustrezal. Preverim in vas pokličem nazaj.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Velja. Petek ob 10 je prost. Pokličite do srede in ga zadržimo.';
 }

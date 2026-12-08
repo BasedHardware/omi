@@ -26,11 +26,24 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    On a health HOLD at or after 12 hours, the watch skips the jump to 100%
    and Apple's native phase continues. Only an operator resumes a paused phase.
 
+The iOS production candidate is the newest build of the candidate version
+whose soak is ready, not the newest internal build: internal builds land every
+few hours and only one a day is promoted to `Everyone`, so the newest build has
+rarely soaked. The train reports the wait on the newest build and submits
+nothing when no build is ready, when a newer build's soak evidence cannot be
+read, or when the App Store version already carries a build newer than the
+soaked one. A fix that landed after the soaked build does not hold the train:
+pause the release or pin `none` to stop it. The rollout watch never submits, so
+it skips this selection.
+
 For iOS production admission, the exact App Store Connect build must currently
 belong to the external `Everyone` group and be installable (`IN_BETA_TESTING`).
 All candidates, including pinned and already-approved builds, need at least
 20 hours since the later of ASC's build `uploadedDate` and the linked Beta App
-Review `submittedDate`. Builds with no review submission use `uploadedDate`.
+Review `submittedDate`. Builds with no review submission use `uploadedDate`,
+and so does a build whose review record is `APPROVED` with a null
+`submittedDate`: Apple carries the approval over to later builds of a version
+it already approved and submits nothing for them.
 Missing or malformed required timestamps, a future timestamp, or an unreadable
 relationship holds production. The timestamp measures the age of the upload
 or review submission. ASC's current group membership and installability
@@ -373,8 +386,9 @@ dispatcher passes an internal `skip` guard for an excluded platform. An
 older train rejects this pin before reaching store operations and may report
 a failed build. Leave `platform` empty for self-gated two-platform dispatch
 (runs the unified deterministic health gate in `app/scripts/mobile_release_health.py`
-directly; all iOS production candidates also require the exact-build
-20-hour Everyone soak). Explicit `pin_ios` / `pin_android` values remain
+directly). Each iOS production candidate must be installable in `Everyone`
+and at least 20 hours past upload or Beta App Review submission, whichever
+came later. Explicit `pin_ios` / `pin_android` values remain
 supported for operator-pinned runs and fail closed on candidate drift.
 
 Gate receipts: see "Intraday exposure ladder" above. Automatic Android
@@ -437,9 +451,12 @@ chat naming the version to withdraw.
 iOS (App Store Connect, versions are read per state because the unfiltered
 listing only returns live versions):
 
-- live = newest `READY_FOR_SALE` version; candidate = highest TestFlight
-  marketing version above it with a processed (`VALID`, not expired) build, and
-  that version's highest build number. No candidate → nothing to do.
+- Live is the newest `READY_FOR_SALE` version. Choose the highest TestFlight
+  marketing version above live with a processed, unexpired (`VALID`) build.
+  The production candidate is the newest build of that version whose
+  `Everyone` soak evidence is ready (at least 20 hours under the timing rule
+  above). If no build is ready, use that version's highest build for the wait
+  report. No eligible version → nothing to do.
 - Anything `WAITING_FOR_REVIEW`, `IN_REVIEW`, `WAITING_FOR_EXPORT_COMPLIANCE`,
   `PENDING_APPLE_RELEASE` or `PROCESSING_FOR_APP_STORE` → hold; one submission
   is in flight at a time.

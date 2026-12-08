@@ -1939,7 +1939,8 @@ class AnalyticsManager {
         ),
       );
 
-  void subscriptionCancelConfirmed({required String reason, String? details}) => const TypedEvents().emit(
+  void subscriptionCancelConfirmed({required String reason, String? details, bool trialNotice = false}) =>
+      const TypedEvents().emit(
         SubscriptionCancelConfirmed(
           reason: _closedEnum(
             SubscriptionCancelConfirmedReason.values,
@@ -1948,10 +1949,12 @@ class AnalyticsManager {
             (value) => value.wireName,
           ),
           hasDetails: details?.isNotEmpty == true,
+          trialNotice: trialNotice ? 1 : null,
         ),
       );
 
-  void subscriptionCancelKeptPlan({required int step, String? reason}) => const TypedEvents().emit(
+  void subscriptionCancelKeptPlan({required int step, String? reason, bool trialNotice = false}) =>
+      const TypedEvents().emit(
         SubscriptionCancelKeptPlan(
           step: step,
           reason: _closedEnum(
@@ -1960,10 +1963,12 @@ class AnalyticsManager {
             SubscriptionCancelKeptPlanReason.unknown,
             (value) => value.wireName,
           ),
+          trialNotice: trialNotice ? 1 : null,
         ),
       );
 
-  void subscriptionCancelAbandoned({required int step, String? reason}) => const TypedEvents().emit(
+  void subscriptionCancelAbandoned({required int step, String? reason, bool trialNotice = false}) =>
+      const TypedEvents().emit(
         SubscriptionCancelAbandoned(
           step: step,
           reason: _closedEnum(
@@ -1972,6 +1977,7 @@ class AnalyticsManager {
             SubscriptionCancelAbandonedReason.unknown,
             (value) => value.wireName,
           ),
+          trialNotice: trialNotice ? 1 : null,
         ),
       );
 

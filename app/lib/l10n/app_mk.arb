@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "Вашиот бесплатен пробен период трае до {date}. Дотогаш не плаќате ништо.",
+    "keepMyTrial": "Задржи го пробниот период",
     "ifYouCancel": "Доколку го отказеш:",
     "@ifYouCancel": {
         "description": "Header for consequences list"
@@ -12104,6 +12106,7 @@
     "referralClaimShort": "Преземи",
     "paymentDeclinedTitle": "Вашата картичка е одбиена",
     "paymentDeclinedMonthlyMessage": "Ажурирајте ја картичката или вратете го {plan} за {price} месечно",
+    "trialChargeDeclinedMessage": "Вашиот Omi план не започна. Ажурирајте ја картичката за да го вклучите.",
     "paymentDeclinedMessage": "Ажурирајте ја картичката за да го вратите {plan}",
     "hasLinkedTasksLabel": "Има поврзани задачи",
     "hasTasksFilter": "Со задачи",
@@ -12287,6 +12290,9 @@
     "firstMemoryGotYourVoice": "Гласот е препознаен",
     "paywallTrialPerMonth": "{price}/мес.",
     "firstMemoryKeepTalking": "Продолжете да зборувате…",
+    "pairingClosedCheckLight": "Нема светло? Притиснете го копчето еднаш за да го вклучите.",
+    "pairingClosedCheckCharge": "Сè уште нема светло? Полнете го неколку минути.",
+    "pairingClosedCheckNear": "Држете го Omi до телефонот, па обидете се повторно.",
     "pairingPickerClosed": "Прозорецот за спарување беше затворен.",
     "syncCardNoNewRecordings": "Нема нови снимки за синхронизирање",
     "localAudioKeepRecentConfirmTitle": "Да се зачуваат само последните 7 дена?",
@@ -12629,5 +12635,13 @@
     "activityLogTidiedPeople": "{count, plural, =1{Средена 1 личност} other{Средени {count} лица}}",
     "yourDaysRecapTonight": "резиме вечер во {time}",
     "yourDaysNextMonth": "Следен месец",
-    "yourDaysAskAboutWeek": "Прашај за оваа недела"
+    "yourDaysAskAboutWeek": "Прашај за оваа недела",
+    "homeListeningHintMessage": "Зборувајте како и обично. Резимето се појавува неколку минути откако ќе завршите.",
+    "homeSampleConversationTitle": "Вашиот прв ден со Omi",
+    "homeSampleConversationLabel": "Пример",
+    "homeSampleConversationSummary": "Стоматолошката ординација мора да го помести вашето чистење од четврток. Понудија петок во 10 и ќе го чуваат ако се јавите до среда.",
+    "homeSampleConversationTask": "Јавете се во стоматолошката ординација до среда за да потврдите петок во 10",
+    "homeSampleConversationLine1": "Добар ден, од стоматолошката ординација сме. Мора да го поместиме вашето чистење во четврток.",
+    "homeSampleConversationLine2": "Петок би можел да ми одговара. Ќе проверам и ќе ве повикам.",
+    "homeSampleConversationLine3": "Во ред. Петок во 10 е слободно. Јавете се до среда и ќе го чуваме."
 }
