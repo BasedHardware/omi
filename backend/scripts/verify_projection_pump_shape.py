@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 SERVICE = 'backend-projection-pump'
+DARK_MIN_INSTANCES = '0'
 FIXED_INSTANCES = '4'
 TIMEOUT_SECONDS = 3600
 CONCURRENCY = 80
@@ -103,13 +104,24 @@ def evaluate(
             errors.append(f'{role} must have no members, found {sorted(members)}')
     if template_metadata.get('name') != revision:
         errors.append(f'template revision is not {revision}')
-    for key in ('autoscaling.knative.dev/minScale', 'autoscaling.knative.dev/maxScale'):
-        if str(template_annotations.get(key, '')) != FIXED_INSTANCES:
-            errors.append(f'{key} must be {FIXED_INSTANCES}')
+    expected_min = (
+        FIXED_INSTANCES if manifest_env.get('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED') == 'true' else DARK_MIN_INSTANCES
+    )
+    expected_bounds = {
+        'autoscaling.knative.dev/minScale': expected_min,
+        'autoscaling.knative.dev/maxScale': FIXED_INSTANCES,
+    }
+    for key, expected in expected_bounds.items():
+        if str(template_annotations.get(key, '')) != expected:
+            errors.append(f'{key} must be {expected}')
     # A service-level bound (config-train) overrides the template; it may be absent or equal.
-    for key in ('run.googleapis.com/minScale', 'run.googleapis.com/maxScale'):
-        if key in annotations and str(annotations[key]) != FIXED_INSTANCES:
-            errors.append(f'service-level {key} must be absent or {FIXED_INSTANCES}')
+    service_bounds = {
+        'run.googleapis.com/minScale': expected_min,
+        'run.googleapis.com/maxScale': FIXED_INSTANCES,
+    }
+    for key, expected in service_bounds.items():
+        if key in annotations and str(annotations[key]) != expected:
+            errors.append(f'service-level {key} must be absent or {expected}')
     if annotations.get('run.googleapis.com/scalingMode', 'automatic') != 'automatic':
         errors.append('service scaling mode must be automatic with fixed bounds')
     if str(template_annotations.get('run.googleapis.com/cpu-throttling', '')).lower() != 'false':

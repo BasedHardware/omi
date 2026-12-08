@@ -54,7 +54,7 @@ def test_go_finalization_signals_are_scraped_with_the_receiving_revision(profile
     spec = yaml.safe_load(profile.read_text(encoding='utf-8'))['spec']
     assert 'revision' in spec['targetLabels']['metadata']
     endpoint = spec['endpoints'][0]
-    assert (endpoint['port'], endpoint['path'], endpoint['interval']) == (9090, '/metrics', '60s')
+    assert (endpoint['port'], endpoint['path'], endpoint['interval']) == (9090, '/metrics', '120s')
     relabels = endpoint['metricRelabeling']
     assert _kept('omi_finalization_admission_total', relabels)
     assert _kept('omi_conversation_finalization_dead_letter_total', relabels)

@@ -426,7 +426,7 @@ runs:
           --cpu=2
           --memory=4Gi
           --concurrency=80
-          --min-instances=4
+          --min-instances=0
           --max-instances=4
           --no-cpu-throttling
           --ingress=internal
