@@ -505,3 +505,33 @@ def test_importing_the_pass_loads_no_stripe(module: str):
         [sys.executable, '-c', code], cwd=backend, capture_output=True, text=True, timeout=120, check=True
     )
     assert out.stdout.strip().splitlines()[-1] == 'False'
+
+
+def test_a_full_day_reads_no_account(world: World):
+    """The count read at the pass's start stops it before any Firestore read."""
+    world.declined_at_night()
+    world.redis.set('trial_decline_push:day:2026-12-09', push.MAX_SENDS_PER_DAY)
+    assert world.run()['daily_cap'] == 1
+    assert world.reads == []
+
+
+def test_a_user_read_that_crosses_11_local_keeps_the_marker_and_the_claim(world: World):
+    """Caught before the claim, so the owner still gets it at the next 10:00."""
+    world.declined_at_night()
+
+    def slow() -> None:
+        world.clock['at'] += 6.0
+
+    world.on_user_read = slow
+    assert world.run(TEN_AM + timedelta(minutes=59, seconds=55))['past_cutoff'] == 1
+    assert world.pending() == [(UID, INVOICE)]
+    assert not redis_db.payment_recovery_notification_claimed(UID, INVOICE)
+    world.on_user_read = None
+    world.run(TEN_AM + timedelta(days=1))
+    assert world.sent == [TRIAL_PUSH]
+
+
+def test_the_day_counter_expires(world: World):
+    world.declined_at_night()
+    world.run()
+    assert 0 < world.redis.ttl('trial_decline_push:day:2026-12-09') <= 2 * 24 * 3600
