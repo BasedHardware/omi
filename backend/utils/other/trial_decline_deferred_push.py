@@ -20,6 +20,9 @@ The job has no Stripe secret and imports no Stripe code, so it checks what the w
   ``past_due`` (not ``unpaid``, not cancelled), has no cancel scheduled, is not known to have
   no retry left, and names the marker's invoice. Anything else, or no recorded event, drops the
   marker: without proof the issue holds, nothing is sent;
+  Live Stripe subscription events carry the invoice as an id, so "no retry left" is never known
+  in production. The end of retries is covered by the cancel event Stripe sends when its retry
+  schedule runs out, which is longer than the 48-hour marker life on this account;
 - the invoice's push is not claimed yet. The deferred push takes the webhook's own claim
   (``users:{uid}:payment_recovery_notification:{invoice}``), so the two can never both send.
 

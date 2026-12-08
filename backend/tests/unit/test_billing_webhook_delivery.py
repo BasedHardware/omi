@@ -1076,6 +1076,9 @@ def test_switch_off_with_redis_down_does_not_fail_the_webhook(trial_lane, monkey
     monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'off')
     trial_lane.pending_exists = ConnectionError('redis down')
 
+    fallbacks = []
+    monkeypatch.setattr(payment, 'record_fallback', lambda **kwargs: fallbacks.append(kwargs))
+
     async def run():
         tasks = BackgroundTasks()
         result = await payment._handle_stripe_event(_trial_decline_event(), tasks)
@@ -1085,3 +1088,6 @@ def test_switch_off_with_redis_down_does_not_fail_the_webhook(trial_lane, monkey
     with caplog.at_level('WARNING', logger=payment.logger.name):
         assert asyncio.run(run()) == {'status': 'success'}
     assert 'trial decline owner state skipped mode=off error_type=ConnectionError' in caplog.text
+    assert [(f['component'], f['to_mode'], f['reason'], f['outcome']) for f in fallbacks] == [
+        ('webhook', 'skip_state_write', 'unavailable', 'degraded')
+    ]

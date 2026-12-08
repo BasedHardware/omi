@@ -1543,6 +1543,8 @@ async def _record_trial_decline_owner_state(uid: str, subscription_obj: Mapping,
     The stored subscription cannot tell past_due from cancelled and keeps no invoice id, so the job
     that sends a deferred push checks this instead of Stripe: status, a scheduled cancel, whether a
     retry is scheduled (only when the event carries the invoice), and the latest invoice id.
+    Live Stripe subscription events carry latest_invoice as an id, so in production the retry
+    field stays empty; the end of retries reaches the pass as the cancel event Stripe sends.
 
     Off records only while markers written before the switch went off are still waiting (one
     EXISTS per event, nothing once the set has expired), so a cancel or a payment in the off
@@ -1572,6 +1574,15 @@ async def _record_trial_decline_owner_state(uid: str, subscription_obj: Mapping,
             await run_blocking(db_executor, trial_decline_store.record_owner_state, *state)
     except Exception as error:
         logger.warning('trial decline owner state skipped mode=off error_type=%s', type(error).__name__)
+        # The state may now be stale: a cancel or payment in the off window was not recorded.
+        record_fallback(
+            component='webhook',
+            from_mode='trial_decline_owner_state',
+            to_mode='skip_state_write',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
 
 
 async def _schedule_trial_ending_notification(
