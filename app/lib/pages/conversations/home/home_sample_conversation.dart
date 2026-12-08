@@ -86,7 +86,8 @@ class HomeSampleConversationRow extends StatelessWidget {
         ),
       ),
       title: l10n.homeSampleConversationTitle,
-      titleMaxLines: 2,
+      // At the largest iOS text size the title takes three lines; at default size it stays one.
+      titleMaxLines: 3,
       subtitleWidget: const Align(alignment: AlignmentDirectional.centerStart, child: SampleLabel()),
       semanticsLabel: '${l10n.homeSampleConversationTitle}, ${l10n.homeSampleConversationLabel}',
       onTap: () {

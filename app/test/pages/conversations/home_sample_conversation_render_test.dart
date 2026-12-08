@@ -13,6 +13,7 @@ import 'package:omi/pages/conversations/home/home_sample_conversation.dart';
 import 'package:omi/pages/conversations/widgets/date_list_item.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/home_provider.dart';
+import 'package:omi/services/experiments/home_empty_listening_hint.dart';
 import 'package:omi/services/experiments/home_sample_conversation_gate.dart';
 
 import '../../../integration_test/visual_audit/scenarios/capture.dart' show AuditCaptureProvider, AuditLive;
@@ -83,6 +84,19 @@ void main() {
       await captureRenderFrame(tester, '00${brightness.index * 4 + 2}-mobile-ios-home-listening-sample-$theme');
     });
 
+    testWidgets('Listening row, the hint line under it, then the sample ($theme)', (tester) async {
+      HomeEmptyListeningHint.debugSetFlag(true);
+      addTearDown(HomeEmptyListeningHint.debugReset);
+      await pumpEmptyHome(tester, brightness: brightness, live: AuditLive.pendant);
+      final hint = find.byKey(const Key('home_empty_listening_hint'));
+      expect(hint, findsOneWidget);
+      expect(row, findsOneWidget);
+      expect(tester.getRect(hint).top, greaterThan(tester.getRect(find.text('Listening').first).bottom));
+      expect(tester.getRect(row).top, greaterThanOrEqualTo(tester.getRect(hint).bottom));
+      await captureRenderFrame(
+          tester, '${(brightness.index + 12).toString().padLeft(3, '0')}-mobile-ios-home-listening-hint-sample-$theme');
+    });
+
     testWidgets('the sample page ($theme)', (tester) async {
       await pumpEmptyHome(tester, brightness: brightness);
       await tester.tap(row);
@@ -114,7 +128,7 @@ void main() {
     });
   }
 
-  // At the largest iOS text size the whole title reads on two lines and the emoji fits its tile.
+  // At the largest iOS text size the whole title reads (up to three lines) and the emoji fits its tile.
   testWidgets('largest text: the full title, the emoji inside its tile', (tester) async {
     tester.platformDispatcher.textScaleFactorTestValue = 3.2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
