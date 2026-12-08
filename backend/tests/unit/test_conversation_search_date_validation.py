@@ -278,18 +278,21 @@ conv.parse_exact_conversation_reference = MagicMock(return_value=None)
 conv.clamp_conversation_search_pagination = MagicMock(return_value=(1, 10))
 conv.conversation_matches_date_range = MagicMock(return_value=True)
 conv.is_listen_finalization_dispatch_enabled = MagicMock(return_value=False)
+conv.conversation_scan_db.CONVERSATION_SCAN_MAX_DOCUMENTS = 2000
 
 from utils.conversations.search import parse_search_date_range as _real_parse_search_date_range  # noqa: E402
 from utils.other.list_budget import (  # noqa: E402
     REQUEST_STARTED_MONOTONIC_STATE_KEY as _real_request_started_state_key,
     ListReadBudgetExhausted as _real_list_read_budget_exhausted,
     list_read_budget_for_request as _real_list_read_budget_for_request,
+    resolve_list_read_max_documents as _real_resolve_list_read_max_documents,
 )
 
 conv.parse_search_date_range = _real_parse_search_date_range
 # The route's timeout wrapper uses these typed budget symbols even though the
 # rest of this suite stubs the module to keep router imports lightweight.
 conv.list_read_budget_for_request = _real_list_read_budget_for_request
+conv.resolve_list_read_max_documents = _real_resolve_list_read_max_documents
 conv.REQUEST_STARTED_MONOTONIC_STATE_KEY = _real_request_started_state_key
 conv.ListReadBudgetExhausted = _real_list_read_budget_exhausted
 
