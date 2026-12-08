@@ -8430,6 +8430,14 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'ನಿಮ್ಮ ಉಚಿತ ಪ್ರಯೋಗ $date ವರೆಗೆ ಇರುತ್ತದೆ. ಅದಕ್ಕೂ ಮೊದಲು ನೀವು ಏನನ್ನೂ ಪಾವತಿಸುವುದಿಲ್ಲ.';
+  }
+
+  @override
+  String get keepMyTrial => 'ಪ್ರಯೋಗವನ್ನು ಉಳಿಸಿ';
+
+  @override
   String get ifYouCancel => 'ನೀವು ರದ್ದುಗೊಳಿಸಿದರೆ:';
 
   @override

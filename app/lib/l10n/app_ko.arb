@@ -2714,6 +2714,8 @@
     "feedbackTitleMissingFeatures": "어떤 기능이 부족한가요?",
     "feedbackTitleNotUsing": "Omi를 더 사용하게 만들 것은 무엇인가요?",
     "feedbackTitleTooExpensive": "어떤 가격이 적당할까요?",
+    "cancelTrialNotice": "무료 체험은 {date}까지입니다. 그 전에는 요금이 청구되지 않습니다.",
+    "keepMyTrial": "체험 유지",
     "ifYouCancel": "취소하면:",
     "justAMoment": "잠시만요",
     "tellUsMore": "더 알려주세요 (선택사항)",

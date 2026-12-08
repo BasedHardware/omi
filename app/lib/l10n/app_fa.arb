@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "دوره آزمایشی رایگان شما تا {date} ادامه دارد. تا آن زمان هیچ هزینه‌ای نمی‌پردازید.",
+    "keepMyTrial": "حفظ دوره آزمایشی",
     "ifYouCancel": "اگر لغو کنید:",
     "@ifYouCancel": {
         "description": "Header for consequences list"

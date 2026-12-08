@@ -2714,6 +2714,8 @@
     "feedbackTitleMissingFeatures": "Mitä ominaisuuksia kaipaat?",
     "feedbackTitleNotUsing": "Mikä saisi sinut käyttämään Omia enemmän?",
     "feedbackTitleTooExpensive": "Mikä hinta sopisi sinulle?",
+    "cancelTrialNotice": "Ilmainen kokeilusi on voimassa {date} asti. Siihen asti et maksa mitään.",
+    "keepMyTrial": "Pidä kokeilu",
     "ifYouCancel": "Jos peruutat:",
     "justAMoment": "Hetkinen",
     "tellUsMore": "Kerro meille lisää (valinnainen)",

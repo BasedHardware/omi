@@ -2714,6 +2714,8 @@
     "feedbackTitleMissingFeatures": "Ce funcții îți lipsesc?",
     "feedbackTitleNotUsing": "Ce te-ar face să folosești Omi mai mult?",
     "feedbackTitleTooExpensive": "Ce preț ar fi potrivit pentru tine?",
+    "cancelTrialNotice": "Perioada ta de probă gratuită durează până pe {date}. Până atunci nu plătești nimic.",
+    "keepMyTrial": "Păstrează perioada de probă",
     "ifYouCancel": "Dacă anulezi:",
     "justAMoment": "O clipă, te rog",
     "tellUsMore": "Spune-ne mai multe (opțional)",

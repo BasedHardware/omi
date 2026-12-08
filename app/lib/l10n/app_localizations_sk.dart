@@ -8390,6 +8390,14 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Vaša bezplatná skúšobná verzia trvá do $date. Dovtedy nič neplatíte.';
+  }
+
+  @override
+  String get keepMyTrial => 'Ponechať skúšobnú verziu';
+
+  @override
   String get ifYouCancel => 'Ak zrušíte:';
 
   @override

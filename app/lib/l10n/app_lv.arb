@@ -2714,6 +2714,8 @@
     "feedbackTitleMissingFeatures": "Kādu funkciju jums pietrūkst?",
     "feedbackTitleNotUsing": "Kas liktu jums vairāk izmantot Omi?",
     "feedbackTitleTooExpensive": "Kāda cena jums derētu?",
+    "cancelTrialNotice": "Jūsu bezmaksas izmēģinājums ilgst līdz {date}. Līdz tam jūs neko nemaksājat.",
+    "keepMyTrial": "Paturēt izmēģinājumu",
     "ifYouCancel": "Ja atcelsiet:",
     "justAMoment": "Vienu brīdi, lūdzu",
     "tellUsMore": "Pastāstiet mums vairāk (neobligāti)",

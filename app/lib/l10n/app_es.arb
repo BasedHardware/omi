@@ -2714,6 +2714,8 @@
     "feedbackTitleMissingFeatures": "¿Qué funciones echas de menos?",
     "feedbackTitleNotUsing": "¿Qué te haría usar Omi más?",
     "feedbackTitleTooExpensive": "¿Qué precio funcionaría para ti?",
+    "cancelTrialNotice": "Tu prueba gratuita dura hasta el {date}. No pagas nada antes de esa fecha.",
+    "keepMyTrial": "Mantener mi prueba",
     "ifYouCancel": "Si cancelas:",
     "justAMoment": "Un momento, por favor",
     "tellUsMore": "Cuéntanos más (opcional)",

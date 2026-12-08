@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "तुमची मोफत चाचणी {date} पर्यंत चालेल. त्यापूर्वी तुम्ही काहीही भरत नाही.",
+    "keepMyTrial": "माझी चाचणी ठेवा",
     "ifYouCancel": "जर तू रद्द करतोस:",
     "@ifYouCancel": {
         "description": "Header for consequences list"

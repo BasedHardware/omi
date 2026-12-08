@@ -8408,6 +8408,14 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Sua avaliação gratuita vai até $date. Você não paga nada antes disso.';
+  }
+
+  @override
+  String get keepMyTrial => 'Manter minha avaliação';
+
+  @override
   String get ifYouCancel => 'Se cancelar:';
 
   @override

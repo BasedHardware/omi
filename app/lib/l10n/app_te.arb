@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "మీ ఉచిత ట్రయల్ {date} వరకు ఉంటుంది. అంతకు ముందు మీరు ఏమీ చెల్లించరు.",
+    "keepMyTrial": "ట్రయల్ కొనసాగించండి",
     "ifYouCancel": "మీరు రద్దు చేసినట్లయితే:",
     "@ifYouCancel": {
         "description": "Header for consequences list"

@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "ನಿಮ್ಮ ಉಚಿತ ಪ್ರಯೋಗ {date} ವರೆಗೆ ಇರುತ್ತದೆ. ಅದಕ್ಕೂ ಮೊದಲು ನೀವು ಏನನ್ನೂ ಪಾವತಿಸುವುದಿಲ್ಲ.",
+    "keepMyTrial": "ಪ್ರಯೋಗವನ್ನು ಉಳಿಸಿ",
     "ifYouCancel": "ನೀವು ರದ್ದುಗೊಳಿಸಿದರೆ:",
     "@ifYouCancel": {
         "description": "Header for consequences list"

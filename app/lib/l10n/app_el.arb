@@ -2714,6 +2714,8 @@
     "feedbackTitleMissingFeatures": "Ποιες λειτουργίες σας λείπουν;",
     "feedbackTitleNotUsing": "Τι θα σας έκανε να χρησιμοποιείτε το Omi περισσότερο;",
     "feedbackTitleTooExpensive": "Ποια τιμή θα σας ταίριαζε;",
+    "cancelTrialNotice": "Η δωρεάν δοκιμή σας διαρκεί έως τις {date}. Μέχρι τότε δεν πληρώνετε τίποτα.",
+    "keepMyTrial": "Διατήρηση δοκιμής",
     "ifYouCancel": "Αν ακυρώσετε:",
     "justAMoment": "Μια στιγμή, παρακαλώ",
     "tellUsMore": "Πείτε μας περισσότερα (προαιρετικό)",

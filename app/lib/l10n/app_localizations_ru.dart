@@ -8429,6 +8429,14 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Ваш бесплатный пробный период длится до $date. До этого вы ничего не платите.';
+  }
+
+  @override
+  String get keepMyTrial => 'Оставить пробный период';
+
+  @override
   String get ifYouCancel => 'Если вы отмените:';
 
   @override

@@ -8421,6 +8421,14 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Jūsu bezmaksas izmēģinājums ilgst līdz $date. Līdz tam jūs neko nemaksājat.';
+  }
+
+  @override
+  String get keepMyTrial => 'Paturēt izmēģinājumu';
+
+  @override
   String get ifYouCancel => 'Ja atcelsiet:';
 
   @override

@@ -2810,6 +2810,8 @@
     "feedbackTitleMissingFeatures": "Milyen funkciók hiányoznak?",
     "feedbackTitleNotUsing": "Mi késztetne arra, hogy többet használd az Omit?",
     "feedbackTitleTooExpensive": "Milyen ár lenne megfelelő számodra?",
+    "cancelTrialNotice": "Az ingyenes próbaidőszakod {date}-ig tart. Addig nem fizetsz semmit.",
+    "keepMyTrial": "Próbaidőszak megtartása",
     "ifYouCancel": "Ha lemondod:",
     "justAMoment": "Egy pillanat, kérlek",
     "tellUsMore": "Mondj el többet (opcionális)",

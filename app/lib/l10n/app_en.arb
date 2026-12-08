@@ -10120,6 +10120,19 @@
             }
         }
     },
+    "cancelTrialNotice": "Your free trial runs until {date}. You pay nothing before then.",
+    "@cancelTrialNotice": {
+        "description": "Cancel flow, last step, while the subscription is still in its free trial: when the trial ends and that nothing is charged before then",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "keepMyTrial": "Keep My Trial",
+    "@keepMyTrial": {
+        "description": "Cancel flow, last step, primary button while in a free trial: leave the flow and keep the trial"
+    },
     "ifYouCancel": "If you cancel:",
     "@ifYouCancel": {
         "description": "Header for consequences list"

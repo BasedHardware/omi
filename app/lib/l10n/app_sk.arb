@@ -2714,6 +2714,8 @@
     "feedbackTitleMissingFeatures": "Aké funkcie vám chýbajú?",
     "feedbackTitleNotUsing": "Čo by vás primälo používať Omi viac?",
     "feedbackTitleTooExpensive": "Aká cena by vám vyhovovala?",
+    "cancelTrialNotice": "Vaša bezplatná skúšobná verzia trvá do {date}. Dovtedy nič neplatíte.",
+    "keepMyTrial": "Ponechať skúšobnú verziu",
     "ifYouCancel": "Ak zrušíte:",
     "justAMoment": "Moment, prosím",
     "tellUsMore": "Povedzte nám viac (voliteľné)",

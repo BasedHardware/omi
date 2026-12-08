@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "آپ کا مفت ٹرائل {date} تک چلے گا۔ اس سے پہلے آپ کچھ ادا نہیں کرتے۔",
+    "keepMyTrial": "میرا ٹرائل رکھیں",
     "ifYouCancel": "اگر آپ منسوخ کریں:",
     "@ifYouCancel": {
         "description": "Header for consequences list"

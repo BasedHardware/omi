@@ -8400,6 +8400,14 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'دوره آزمایشی رایگان شما تا $date ادامه دارد. تا آن زمان هیچ هزینه‌ای نمی‌پردازید.';
+  }
+
+  @override
+  String get keepMyTrial => 'حفظ دوره آزمایشی';
+
+  @override
   String get ifYouCancel => 'اگر لغو کنید:';
 
   @override

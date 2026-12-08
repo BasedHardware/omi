@@ -2717,6 +2717,8 @@
     "feedbackTitleMissingFeatures": "您缺少什么功能？",
     "feedbackTitleNotUsing": "什么会让您更多地使用 Omi？",
     "feedbackTitleTooExpensive": "什么价格适合您？",
+    "cancelTrialNotice": "你的免费试用期持续到 {date}。在此之前不会收取任何费用。",
+    "keepMyTrial": "保留试用",
     "ifYouCancel": "如果您取消：",
     "justAMoment": "请稍等",
     "tellUsMore": "告诉我们更多（可选）",

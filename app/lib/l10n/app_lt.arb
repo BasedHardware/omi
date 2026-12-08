@@ -2714,6 +2714,8 @@
     "feedbackTitleMissingFeatures": "Kokių funkcijų jums trūksta?",
     "feedbackTitleNotUsing": "Kas paskatintų jus daugiau naudoti Omi?",
     "feedbackTitleTooExpensive": "Kokia kaina jums tiktų?",
+    "cancelTrialNotice": "Jūsų nemokamas bandomasis laikotarpis tęsiasi iki {date}. Iki tol nieko nemokate.",
+    "keepMyTrial": "Palikti bandomąjį laikotarpį",
     "ifYouCancel": "Jei atšauksite:",
     "justAMoment": "Vieną minutėlę",
     "tellUsMore": "Papasakokite daugiau (neprivaloma)",

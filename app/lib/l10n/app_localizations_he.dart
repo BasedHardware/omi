@@ -8335,6 +8335,14 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'תקופת הניסיון החינמית שלך נמשכת עד $date. עד אז לא תשלם כלום.';
+  }
+
+  @override
+  String get keepMyTrial => 'השאר את הניסיון';
+
+  @override
   String get ifYouCancel => 'אם אתה מבטל:';
 
   @override

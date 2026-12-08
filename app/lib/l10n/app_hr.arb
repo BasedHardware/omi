@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "Vaše besplatno probno razdoblje traje do {date}. Do tada ne plaćate ništa.",
+    "keepMyTrial": "Zadrži probno razdoblje",
     "ifYouCancel": "Ako otkazujete:",
     "@ifYouCancel": {
         "description": "Header for consequences list"

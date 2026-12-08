@@ -2714,6 +2714,8 @@
     "feedbackTitleMissingFeatures": "Milliseid funktsioone teil puudu on?",
     "feedbackTitleNotUsing": "Mis paneks teid Omi rohkem kasutama?",
     "feedbackTitleTooExpensive": "Milline hind sobiks teile?",
+    "cancelTrialNotice": "Sinu tasuta prooviperiood kestab kuni {date}. Enne seda sa midagi ei maksa.",
+    "keepMyTrial": "Jäta prooviperiood alles",
     "ifYouCancel": "Kui tühistate:",
     "justAMoment": "Üks hetk, palun",
     "tellUsMore": "Rääkige meile rohkem (valikuline)",

@@ -2705,6 +2705,8 @@
     "feedbackTitleMissingFeatures": "Какви функции ви липсват?",
     "feedbackTitleNotUsing": "Какво би ви накарало да използвате Omi повече?",
     "feedbackTitleTooExpensive": "Каква цена би работила за вас?",
+    "cancelTrialNotice": "Безплатният ви пробен период е до {date}. Дотогава не плащате нищо.",
+    "keepMyTrial": "Запази пробния период",
     "ifYouCancel": "Ако отмените:",
     "justAMoment": "Един момент, моля",
     "tellUsMore": "Разкажете ни повече (по избор)",

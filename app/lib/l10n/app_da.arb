@@ -2747,6 +2747,8 @@
     "feedbackTitleMissingFeatures": "Hvilke funktioner mangler du?",
     "feedbackTitleNotUsing": "Hvad ville få dig til at bruge Omi mere?",
     "feedbackTitleTooExpensive": "Hvilken pris ville passe dig?",
+    "cancelTrialNotice": "Din gratis prøveperiode varer til {date}. Du betaler ikke noget før da.",
+    "keepMyTrial": "Behold min prøveperiode",
     "ifYouCancel": "Hvis du annullerer:",
     "justAMoment": "Et øjeblik, tak",
     "tellUsMore": "Fortæl os mere (valgfrit)",

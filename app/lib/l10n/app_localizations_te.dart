@@ -8451,6 +8451,14 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'మీ ఉచిత ట్రయల్ $date వరకు ఉంటుంది. అంతకు ముందు మీరు ఏమీ చెల్లించరు.';
+  }
+
+  @override
+  String get keepMyTrial => 'ట్రయల్ కొనసాగించండి';
+
+  @override
   String get ifYouCancel => 'మీరు రద్దు చేసినట్లయితే:';
 
   @override

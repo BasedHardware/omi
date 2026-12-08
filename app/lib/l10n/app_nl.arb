@@ -2714,6 +2714,8 @@
     "feedbackTitleMissingFeatures": "Welke functies mis je?",
     "feedbackTitleNotUsing": "Wat zou je Omi meer laten gebruiken?",
     "feedbackTitleTooExpensive": "Welke prijs zou voor jou werken?",
+    "cancelTrialNotice": "Je gratis proefperiode loopt tot {date}. Tot die tijd betaal je niets.",
+    "keepMyTrial": "Proefperiode houden",
     "ifYouCancel": "Als je annuleert:",
     "justAMoment": "Een moment, alsjeblieft",
     "tellUsMore": "Vertel ons meer (optioneel)",

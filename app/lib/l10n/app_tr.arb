@@ -2749,6 +2749,8 @@
     "feedbackTitleMissingFeatures": "Hangi özellikleri kaçırıyorsunuz?",
     "feedbackTitleNotUsing": "Omi'yi daha fazla kullanmanızı ne sağlardı?",
     "feedbackTitleTooExpensive": "Sizin için hangi fiyat uygun olurdu?",
+    "cancelTrialNotice": "Ücretsiz deneme süren {date} tarihine kadar sürüyor. O tarihe kadar hiçbir şey ödemezsin.",
+    "keepMyTrial": "Denememi koru",
     "ifYouCancel": "İptal ederseniz:",
     "justAMoment": "Bir dakika, lütfen",
     "tellUsMore": "Daha fazla anlatın (isteğe bağlı)",

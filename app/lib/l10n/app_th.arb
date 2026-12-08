@@ -2714,6 +2714,8 @@
     "feedbackTitleMissingFeatures": "คุณขาดฟีเจอร์อะไร?",
     "feedbackTitleNotUsing": "อะไรจะทำให้คุณใช้ Omi มากขึ้น?",
     "feedbackTitleTooExpensive": "ราคาเท่าไหร่จึงจะเหมาะกับคุณ?",
+    "cancelTrialNotice": "ช่วงทดลองใช้ฟรีของคุณมีถึง {date} คุณไม่ต้องจ่ายอะไรก่อนวันนั้น",
+    "keepMyTrial": "เก็บช่วงทดลองไว้",
     "ifYouCancel": "หากคุณยกเลิก:",
     "justAMoment": "สักครู่",
     "tellUsMore": "บอกเราเพิ่มเติม (ไม่บังคับ)",

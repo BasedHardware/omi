@@ -2705,6 +2705,8 @@
     "feedbackTitleMissingFeatures": "Quines funcions trobes a faltar?",
     "feedbackTitleNotUsing": "Què et faria utilitzar Omi més?",
     "feedbackTitleTooExpensive": "Quin preu funcionaria per a tu?",
+    "cancelTrialNotice": "La teva prova gratuïta dura fins al {date}. Fins aleshores no pagues res.",
+    "keepMyTrial": "Mantén la prova",
     "ifYouCancel": "Si cancel·les:",
     "justAMoment": "Un moment, si us plau",
     "tellUsMore": "Explica'ns més (opcional)",

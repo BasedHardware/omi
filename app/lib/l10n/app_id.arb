@@ -2749,6 +2749,8 @@
     "feedbackTitleMissingFeatures": "Fitur apa yang Anda butuhkan?",
     "feedbackTitleNotUsing": "Apa yang membuat Anda menggunakan Omi lebih banyak?",
     "feedbackTitleTooExpensive": "Harga berapa yang cocok untuk Anda?",
+    "cancelTrialNotice": "Uji coba gratis Anda berlaku hingga {date}. Anda tidak membayar apa pun sebelum itu.",
+    "keepMyTrial": "Pertahankan Uji Coba",
     "ifYouCancel": "Jika Anda membatalkan:",
     "justAMoment": "Sebentar, silakan",
     "tellUsMore": "Ceritakan lebih lanjut (opsional)",

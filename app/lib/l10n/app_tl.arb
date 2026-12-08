@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "Tatagal ang iyong libreng trial hanggang {date}. Wala kang babayaran bago iyon.",
+    "keepMyTrial": "Panatilihin ang Trial",
     "ifYouCancel": "Kung magcancel ka:",
     "@ifYouCancel": {
         "description": "Header for consequences list"

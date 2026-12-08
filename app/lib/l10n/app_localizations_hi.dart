@@ -8382,6 +8382,14 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'आपका मुफ़्त ट्रायल $date तक चलेगा। उससे पहले आपसे कुछ नहीं लिया जाएगा।';
+  }
+
+  @override
+  String get keepMyTrial => 'मेरा ट्रायल रखें';
+
+  @override
   String get ifYouCancel => 'यदि आप रद्द करते हैं:';
 
   @override

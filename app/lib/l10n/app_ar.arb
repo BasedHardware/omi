@@ -2705,6 +2705,8 @@
     "feedbackTitleMissingFeatures": "ما الميزات التي تفتقدها؟",
     "feedbackTitleNotUsing": "ما الذي يجعلك تستخدم Omi أكثر؟",
     "feedbackTitleTooExpensive": "ما السعر المناسب لك؟",
+    "cancelTrialNotice": "تستمر فترتك التجريبية المجانية حتى {date}. لن تدفع شيئًا قبل ذلك.",
+    "keepMyTrial": "الاحتفاظ بفترتي التجريبية",
     "ifYouCancel": "إذا ألغيت:",
     "justAMoment": "لحظة من فضلك",
     "tellUsMore": "أخبرنا المزيد (اختياري)",

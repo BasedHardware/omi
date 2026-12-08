@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "Ваш бясплатны пробны перыяд доўжыцца да {date}. Да гэтага часу вы нічога не плаціце.",
+    "keepMyTrial": "Захаваць пробны перыяд",
     "ifYouCancel": "Калі вы адменяеце:",
     "@ifYouCancel": {
         "description": "Header for consequences list"
