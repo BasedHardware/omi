@@ -1410,7 +1410,7 @@ runs:
           --concurrency=${{ inputs.runtime_env == 'prod' && '80' || '40' }}
           --min-instances=${{ inputs.runtime_env == 'prod' && '3' || '0' }}
           --max-instances=${{ steps.live-integration-max-scale.outputs.max_scale }}
-          --no-cpu-throttling
+          ${{ inputs.runtime_env == 'prod' && '--no-cpu-throttling' || '--cpu-throttling' }}
         env_vars: |-
           ${{ steps.runtime-env.outputs.backend_integration_env_vars }}
           OMI_BACKEND_RELEASE_SHA=${{ inputs.admitted_sha }}
