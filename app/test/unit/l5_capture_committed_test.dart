@@ -6,6 +6,9 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/capture_committed_event.dart';
 import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/structured.dart';
+import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/wals/capture_committed_journal.dart';
@@ -352,5 +355,181 @@ void main() {
     expect(coveredB.status, WalStatus.synced);
     expect(coveredB.syncedAt, greaterThan(0));
     expect(backlog.every((w) => w.status == WalStatus.miss && w.syncedAt == 0), isTrue);
+  });
+
+  test('live on-device STT releases covered live onDeviceOnly WALs while protecting non-live, uncovered and local-only',
+      () async {
+    await setRefactorFlags({'custody_durable_audio_release': true});
+    final ledger = await custodyLedger();
+    final coveredLive = wal()
+      ..onDeviceOnly = true
+      ..capturedOnDeviceOnly = true;
+    final uncoveredLive = wal()
+      ..timerStart = 500
+      ..filePath = 'audio_phone_pcm16_16000_1_500.bin'
+      ..onDeviceOnly = true
+      ..capturedOnDeviceOnly = true;
+    final drainedSd = wal()
+      ..timerStart = 100
+      ..filePath = 'audio_sd_100.bin'
+      ..originalStorage = WalStorage.sdcard
+      ..onDeviceOnly = true
+      ..capturedOnDeviceOnly = true;
+    final keptAllowance = wal()
+      ..timerStart = 100
+      ..filePath = 'audio_allow_100.bin'
+      ..onDeviceOnly = true
+      ..keptForAllowance = true;
+    final heldUser = wal()
+      ..timerStart = 100
+      ..filePath = 'audio_held_100.bin'
+      ..onDeviceOnly = true
+      ..holdForUser = true;
+    final foreignOwner = wal()
+      ..timerStart = 100
+      ..filePath = 'audio_foreign_100.bin'
+      ..ownerUid = 'other'
+      ..onDeviceOnly = true;
+
+    ledger.testWals = [coveredLive, uncoveredLive, drainedSd, keptAllowance, heldUser, foreignOwner];
+    final outcome = await ledger.confirmSessionTranscription(
+      100,
+      'conversation',
+      transcriptSpans: [(95, 105)],
+      allowTranscriptCoverageFallback: true,
+      allowOnDeviceLiveCoverage: true,
+    );
+    expect(outcome.kept, 0);
+    expect(coveredLive.status, WalStatus.synced);
+    expect(coveredLive.syncedAt, greaterThan(0));
+    expect(coveredLive.keptForTranscriptRecovery, isFalse);
+    // Uncovered stays miss + onDeviceOnly without waking cloud repair.
+    expect(uncoveredLive.status, WalStatus.miss);
+    expect(uncoveredLive.onDeviceOnly, isTrue);
+    expect(uncoveredLive.keptForTranscriptRecovery, isFalse);
+    // Protected cohorts stay untouched.
+    expect(drainedSd.status, WalStatus.miss);
+    expect(keptAllowance.status, WalStatus.miss);
+    expect(heldUser.status, WalStatus.miss);
+    expect(foreignOwner.status, WalStatus.miss);
+  });
+
+  test('live on-device STT respects keepEverythingOnDevice and fails closed on persistence error', () async {
+    await setRefactorFlags({'custody_durable_audio_release': true});
+    await SharedPreferencesUtil.rawPreferences!.setBool('onDeviceTranscription.keepEverythingOnDevice', true);
+    addTearDown(() => SharedPreferencesUtil.rawPreferences!.remove('onDeviceTranscription.keepEverythingOnDevice'));
+
+    final ledgerKeep = await custodyLedger();
+    final localOnly = wal()..onDeviceOnly = true;
+    ledgerKeep.testWals = [localOnly];
+    await ledgerKeep.confirmSessionTranscription(
+      100,
+      'conversation',
+      transcriptSpans: [(95, 105)],
+      allowTranscriptCoverageFallback: true,
+      allowOnDeviceLiveCoverage: true,
+    );
+    expect(localOnly.status, WalStatus.miss);
+
+    await SharedPreferencesUtil.rawPreferences!.setBool('onDeviceTranscription.keepEverythingOnDevice', false);
+    var fail = true;
+    final ledgerFail = await custodyLedger(persist: (_) async {
+      if (fail) throw StateError('disk full');
+    });
+    final copy = wal()..onDeviceOnly = true;
+    ledgerFail.testWals = [copy];
+    await expectLater(
+      ledgerFail.confirmSessionTranscription(
+        100,
+        'conversation',
+        transcriptSpans: [(95, 105)],
+        allowTranscriptCoverageFallback: true,
+        allowOnDeviceLiveCoverage: true,
+      ),
+      throwsStateError,
+    );
+    expect(copy.status, WalStatus.miss);
+    expect(copy.syncedAt, 0);
+    expect(copy.onDeviceOnly, isTrue);
+    expect(copy.keptForTranscriptRecovery, isFalse);
+  });
+
+  test(
+      'startup reconciliation releases already-leaked live onDeviceOnly WALs covered by cached completed conversations',
+      () async {
+    final ledger = await custodyLedger();
+    final coveredLeaked = wal()
+      ..timerStart = 100
+      ..conversationId = 'conv-done'
+      ..onDeviceOnly = true
+      ..capturedOnDeviceOnly = true;
+    final uncoveredLeaked = wal()
+      ..timerStart = 900
+      ..filePath = 'audio_phone_900.bin'
+      ..conversationId = 'conv-done'
+      ..onDeviceOnly = true
+      ..capturedOnDeviceOnly = true;
+    final drainedSd = wal()
+      ..timerStart = 100
+      ..filePath = 'audio_sd_100.bin'
+      ..conversationId = 'conv-done'
+      ..originalStorage = WalStorage.sdcard
+      ..onDeviceOnly = true;
+    final incompleteConvWal = wal()
+      ..timerStart = 100
+      ..filePath = 'audio_inc_100.bin'
+      ..conversationId = 'conv-in-progress'
+      ..onDeviceOnly = true;
+
+    ledger.testWals = [coveredLeaked, uncoveredLeaked, drainedSd, incompleteConvWal];
+
+    final completedConv = ServerConversation(
+      id: 'conv-done',
+      createdAt: DateTime.fromMillisecondsSinceEpoch(95 * 1000, isUtc: true),
+      startedAt: DateTime.fromMillisecondsSinceEpoch(95 * 1000, isUtc: true),
+      structured: Structured('', ''),
+      status: ConversationStatus.completed,
+      transcriptSegments: [
+        TranscriptSegment(
+          id: 'seg-1',
+          text: 'hello world',
+          speaker: 'SPEAKER_00',
+          isUser: true,
+          personId: null,
+          start: 0.0,
+          end: 20.0,
+          translations: const [],
+        ),
+      ],
+    );
+    final inProgressConv = ServerConversation(
+      id: 'conv-in-progress',
+      createdAt: DateTime.fromMillisecondsSinceEpoch(95 * 1000, isUtc: true),
+      startedAt: DateTime.fromMillisecondsSinceEpoch(95 * 1000, isUtc: true),
+      structured: Structured('', ''),
+      status: ConversationStatus.in_progress,
+      transcriptSegments: [
+        TranscriptSegment(
+          id: 'seg-2',
+          text: 'still going',
+          speaker: 'SPEAKER_00',
+          isUser: true,
+          personId: null,
+          start: 0.0,
+          end: 20.0,
+          translations: const [],
+        ),
+      ],
+    );
+
+    final reconciled = await ledger.reconcileConfirmedLiveOnDeviceWals(
+      cachedConversations: [completedConv, inProgressConv],
+    );
+    expect(reconciled, 1);
+    expect(coveredLeaked.status, WalStatus.synced);
+    expect(coveredLeaked.syncedAt, greaterThan(0));
+    expect(uncoveredLeaked.status, WalStatus.miss);
+    expect(drainedSd.status, WalStatus.miss);
+    expect(incompleteConvWal.status, WalStatus.miss);
   });
 }

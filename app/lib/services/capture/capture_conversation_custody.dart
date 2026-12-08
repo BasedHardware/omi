@@ -14,6 +14,7 @@ class _ConversationClose {
     required this.segmentArrivals,
     required this.needsRepair,
     required this.customStt,
+    required this.onDeviceLiveStt,
     required this.snapshot,
   });
 
@@ -24,7 +25,7 @@ class _ConversationClose {
   final int epoch, windowRevision, sessionStartSeconds;
   final String? recordingId;
   final Map<String, int> segmentArrivals;
-  final bool needsRepair, customStt;
+  final bool needsRepair, customStt, onDeviceLiveStt;
   final Future<ConversationWalSnapshot?> snapshot;
   final Completer<String?> decision = Completer<String?>();
   late final Future<void> stamped;
@@ -84,6 +85,8 @@ extension _CaptureConversationCustody on CaptureController {
       segmentArrivals: Map.unmodifiable(_segmentArrivals),
       needsRepair: _sessionTransportInterrupted,
       customStt: _socket?.customSttMode ?? _lastPublishedSocketCustomStt,
+      onDeviceLiveStt:
+          _socket != null ? (_transcribingOnPhone || _transcribingOnPhoneAtCap) : _lastPublishedSocketOnDeviceLiveStt,
       snapshot: snapshot,
     );
     _admittedConversationCloses.add(close);
@@ -173,7 +176,10 @@ extension _CaptureConversationCustody on CaptureController {
     final close = admitted.evidenceAuthority == null ? admitted : await admitted.evidenceAuthority;
     if (close == null) return;
     await _confirmSessionTranscript(close.sessionStartSeconds, saved, close.segmentArrivals,
-        close: close, needsRepair: close.needsRepair, allowTranscriptCoverageFallback: close.customStt);
+        close: close,
+        needsRepair: close.needsRepair,
+        allowTranscriptCoverageFallback: close.customStt,
+        allowOnDeviceLiveCoverage: close.onDeviceLiveStt);
   }
 
   Future<void> _confirmMissingConversation(_ConversationClose admitted, String id) async {
@@ -213,6 +219,7 @@ extension _CaptureConversationCustody on CaptureController {
     required _ConversationClose close,
     bool needsRepair = false,
     bool allowTranscriptCoverageFallback = false,
+    bool allowOnDeviceLiveCoverage = false,
   }) {
     List<(int, int)>? spans;
     int? origin;
@@ -253,7 +260,8 @@ extension _CaptureConversationCustody on CaptureController {
         transcriptSpans: spans,
         conversationStartSeconds: origin,
         failClosedReason: failClosedReason,
-        allowTranscriptCoverageFallback: allowTranscriptCoverageFallback);
+        allowTranscriptCoverageFallback: allowTranscriptCoverageFallback,
+        allowOnDeviceLiveCoverage: allowOnDeviceLiveCoverage);
   }
 
   Future<void> _confirmSessionWalsRetained(
@@ -264,6 +272,7 @@ extension _CaptureConversationCustody on CaptureController {
     int? conversationStartSeconds,
     String? failClosedReason,
     bool allowTranscriptCoverageFallback = false,
+    bool allowOnDeviceLiveCoverage = false,
   }) async {
     final phone = close.phone;
     await close.stamped;
@@ -276,7 +285,8 @@ extension _CaptureConversationCustody on CaptureController {
             transcriptSpans: transcriptSpans,
             conversationStartSeconds: conversationStartSeconds,
             failClosedReason: failClosedReason,
-            allowTranscriptCoverageFallback: allowTranscriptCoverageFallback);
+            allowTranscriptCoverageFallback: allowTranscriptCoverageFallback,
+            allowOnDeviceLiveCoverage: allowOnDeviceLiveCoverage);
         kept = outcome.kept;
       } catch (e) {
         Logger.debug('_confirmSessionWalsRetained error: $e');
