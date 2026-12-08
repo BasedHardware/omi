@@ -77,10 +77,12 @@ class World:
         monkeypatch.setattr(stripe.Subscription, 'retrieve', no_stripe)
         monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'on')
 
-    def declined_at_night(self, uid: str = UID, invoice: str = INVOICE, created: int = DECLINED_AT, **user: Any):
+    def declined_at_night(
+        self, uid: str = UID, invoice: str = INVOICE, created: int = DECLINED_AT, mode: str = 'on', **user: Any
+    ):
         """What the webhook leaves on a quiet skip, and the account as the job reads it."""
-        store.record_owner_state(uid, created, 'past_due', invoice)
-        store.add_pending(uid, invoice, created)
+        store.record_owner_state(uid, created, 'past_due', False, None, invoice)
+        store.add_pending(uid, invoice, created, mode)
         self.users[uid] = {'subscription': {'plan': 'basic'}, 'time_zone': 'America/Los_Angeles', **user}
 
     def run(self, now: datetime = TEN_AM):
@@ -141,24 +143,39 @@ def test_the_owner_paid_so_the_stored_plan_is_paid(world: World):
     assert world.sent == [] and world.pending() == []
 
 
-@pytest.mark.parametrize('status', ['active', 'canceled', 'incomplete_expired', 'trialing'])
+@pytest.mark.parametrize('status', ['active', 'canceled', 'incomplete_expired', 'trialing', 'unpaid'])
 def test_a_newer_event_that_left_past_due_drops_it(world: World, status: str):
     world.declined_at_night()
-    store.record_owner_state(UID, DECLINED_AT + 60, status, INVOICE)
+    store.record_owner_state(UID, DECLINED_AT + 60, status, False, None, INVOICE)
     assert world.run()['no_longer_past_due'] == 1
     assert world.sent == [] and world.pending() == []
 
 
 def test_a_newer_event_on_another_invoice_drops_it(world: World):
     world.declined_at_night()
-    store.record_owner_state(UID, DECLINED_AT + 60, 'past_due', 'in_other')
+    store.record_owner_state(UID, DECLINED_AT + 60, 'past_due', False, None, 'in_other')
     assert world.run()['other_invoice'] == 1
     assert world.sent == [] and world.pending() == []
 
 
-def test_unpaid_on_the_same_invoice_still_sends(world: World):
+def test_a_cancel_scheduled_while_still_past_due_drops_it(world: World):
+    """The app's cancel sets cancel_at_period_end and the status stays past_due: the Home row is gone."""
     world.declined_at_night()
-    store.record_owner_state(UID, DECLINED_AT + 60, 'unpaid', INVOICE)
+    store.record_owner_state(UID, DECLINED_AT + 60, 'past_due', True, None, INVOICE)
+    assert world.run()['cancel_scheduled'] == 1
+    assert world.sent == [] and world.pending() == []
+
+
+def test_an_event_that_says_no_retry_is_scheduled_drops_it(world: World):
+    world.declined_at_night()
+    store.record_owner_state(UID, DECLINED_AT + 60, 'past_due', False, False, INVOICE)
+    assert world.run()['no_retry_scheduled'] == 1
+    assert world.sent == []
+
+
+def test_a_later_past_due_event_with_a_retry_still_sends(world: World):
+    world.declined_at_night()
+    store.record_owner_state(UID, DECLINED_AT + 60, 'past_due', False, True, INVOICE)
     world.run()
     assert world.sent == [TRIAL_PUSH]
 
@@ -166,8 +183,8 @@ def test_unpaid_on_the_same_invoice_still_sends(world: World):
 def test_an_older_event_delivered_late_does_not_hide_a_cancel(world: World):
     """Stripe delivers out of order: the cancel is newer, so a late past_due event changes nothing."""
     world.declined_at_night()
-    store.record_owner_state(UID, DECLINED_AT + 60, 'canceled', INVOICE)
-    store.record_owner_state(UID, DECLINED_AT, 'past_due', INVOICE)
+    store.record_owner_state(UID, DECLINED_AT + 60, 'canceled', False, None, INVOICE)
+    store.record_owner_state(UID, DECLINED_AT, 'past_due', False, None, INVOICE)
     assert world.run()['no_longer_past_due'] == 1
     assert world.sent == []
 
@@ -190,7 +207,7 @@ def test_never_both_the_immediate_and_the_deferred_push(world: World):
 def test_two_ticks_and_a_second_runner_send_once(world: World):
     world.declined_at_night()
     world.run()
-    store.add_pending(UID, INVOICE, DECLINED_AT)  # a duplicate marker, as from a redelivered event
+    store.add_pending(UID, INVOICE, DECLINED_AT, 'on')  # a duplicate marker, as from a redelivered event
     world.run(TEN_AM + timedelta(minutes=15))
     assert world.sent == [TRIAL_PUSH]
 
@@ -236,7 +253,7 @@ def test_the_cap_is_counted_in_redis_so_a_second_runner_cannot_go_past_it(world:
 
 def test_dry_run_logs_once_per_invoice_and_claims_and_sends_nothing(world: World, monkeypatch, caplog):
     monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'dry_run')
-    world.declined_at_night()
+    world.declined_at_night(mode='dry_run')
     with caplog.at_level(logging.INFO, logger=push.logger.name):
         world.run()
         world.run(TEN_AM + timedelta(minutes=15))
@@ -326,10 +343,10 @@ def test_the_cutoff_comes_before_the_job_gives_up_on_the_pass():
     assert push.PASS_BUDGET_SECONDS + push.CLAIM_GRACE_SECONDS < push.PASS_TIMEOUT_SECONDS
 
 
-def test_the_marker_holds_uid_invoice_and_time_only(world: World):
-    store.add_pending(UID, INVOICE, DECLINED_AT)
+def test_the_marker_holds_uid_invoice_time_and_mode_only(world: World):
+    store.add_pending(UID, INVOICE, DECLINED_AT, 'on')
     assert world.redis.zrange('trial_decline_push:pending', 0, -1, withscores=True) == [
-        (f'{UID}|{INVOICE}'.encode(), float(DECLINED_AT))
+        (f'{UID}|{INVOICE}|on'.encode(), float(DECLINED_AT))
     ]
     assert 0 < world.redis.ttl('trial_decline_push:pending') <= 72 * 3600
 
@@ -352,3 +369,139 @@ def test_a_claim_taken_between_the_read_and_the_claim_still_sends_once(world: Wo
     monkeypatch.setattr(push.redis_db, 'payment_recovery_notification_claimed', free_then_taken)
     assert world.run()['already_sent'] == 1
     assert world.sent == [] and world.pending() == []
+
+
+# ---- mixed switch values: the webhook and the job deploy apart
+
+
+def test_an_on_job_never_sends_a_marker_the_webhook_wrote_in_dry_run(world: World, caplog):
+    world.declined_at_night(mode='dry_run')
+    with caplog.at_level(logging.INFO, logger=push.logger.name):
+        assert world.run()['would_send'] == 1
+    assert world.sent == [] and world.pending() == []
+    assert not redis_db.payment_recovery_notification_claimed(UID, INVOICE)
+    assert f'would_send uid={UID} invoice={INVOICE} marker_mode=dry_run' in caplog.text
+
+
+def test_a_dry_run_job_keeps_an_on_marker_and_the_job_sends_it_once_it_is_on(world: World, monkeypatch, caplog):
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'dry_run')
+    world.declined_at_night(mode='on')
+    with caplog.at_level(logging.INFO, logger=push.logger.name):
+        assert world.run()['would_send'] == 1
+    assert world.sent == [] and world.pending() == [(UID, INVOICE)]
+    assert not redis_db.payment_recovery_notification_claimed(UID, INVOICE)
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'on')
+    world.run(TEN_AM + timedelta(minutes=15))
+    assert world.sent == [TRIAL_PUSH]
+
+
+def test_a_marker_from_before_this_change_is_ignored(world: World):
+    """A member without a mode never parses, so it is never sent; it expires with the key."""
+    world.declined_at_night()
+    world.redis.delete('trial_decline_push:pending')
+    world.redis.zadd('trial_decline_push:pending', {f'{UID}|{INVOICE}': DECLINED_AT})
+    assert world.pending() == []
+    world.run()
+    assert world.sent == []
+
+
+# ---- stale or missing owner state
+
+
+def test_a_state_older_than_the_marker_drops_it(world: World):
+    world.declined_at_night()
+    world.redis.set(f'users:{UID}:trial_decline_push:state', f'{DECLINED_AT - 1}|past_due|0||{INVOICE}')
+    assert world.run()['state_older_than_marker'] == 1
+    assert world.sent == []
+
+
+def test_the_state_outlives_the_markers_whole_life(world: World):
+    world.declined_at_night()
+    assert world.redis.ttl(f'users:{UID}:trial_decline_push:state') > push.MAX_MARKER_AGE.total_seconds()
+
+
+def test_an_account_that_is_gone_drops_the_marker(world: World):
+    world.declined_at_night()
+    world.users[UID] = None
+    assert world.run()['account_gone'] == 1
+    assert world.sent == [] and world.pending() == []
+
+
+# ---- same-second events: Stripe's created is whole seconds and delivery is unordered
+
+
+@pytest.mark.parametrize(
+    'safer',
+    [('active', False, None), ('canceled', False, None), ('past_due', True, None), ('past_due', False, False)],
+)
+def test_a_tie_never_lets_a_sending_state_overwrite_a_safer_one(world: World, safer):
+    status, cancel, retry = safer
+    store.record_owner_state(UID, DECLINED_AT, status, cancel, retry, INVOICE)
+    store.record_owner_state(UID, DECLINED_AT, 'past_due', False, None, INVOICE)
+    state = store.owner_state(UID)
+    assert (state.status, state.cancel_scheduled, state.retry_scheduled) == safer
+
+
+def test_a_tie_in_delivery_order_still_ends_on_the_later_safer_state(world: World):
+    store.record_owner_state(UID, DECLINED_AT, 'past_due', False, None, INVOICE)
+    store.record_owner_state(UID, DECLINED_AT, 'active', False, None, INVOICE)
+    assert store.owner_state(UID).status == 'active'
+
+
+def test_paid_and_declined_in_the_same_second_out_of_order_sends_nothing(world: World):
+    world.users[UID] = {'subscription': {'plan': 'basic'}, 'time_zone': 'America/Los_Angeles'}
+    store.record_owner_state(UID, DECLINED_AT, 'active', False, None, INVOICE)
+    store.record_owner_state(UID, DECLINED_AT, 'past_due', False, None, INVOICE)
+    store.add_pending(UID, INVOICE, DECLINED_AT, 'on')
+    assert world.run()['no_longer_past_due'] == 1
+    assert world.sent == []
+
+
+def test_an_older_event_never_overwrites_a_newer_one(world: World):
+    store.record_owner_state(UID, DECLINED_AT + 1, 'past_due', False, None, INVOICE)
+    store.record_owner_state(UID, DECLINED_AT, 'active', False, None, INVOICE)
+    assert store.owner_state(UID).created == DECLINED_AT + 1
+
+
+# ---- the day's cap and the UTC day, each on its own
+
+
+def test_the_atomic_reserve_refuses_when_a_second_runner_took_the_last_slot(world: World):
+    """The count read at the pass's start said one was left; the reserve itself must say no."""
+    world.declined_at_night()
+    world.redis.set('trial_decline_push:day:2026-12-09', push.MAX_SENDS_PER_DAY - 1)
+    world.on_user_read = lambda: world.redis.incr('trial_decline_push:day:2026-12-09')
+    assert world.run()['daily_cap'] == 1
+    assert world.sent == [] and world.pending() == [(UID, INVOICE)]
+    assert not redis_db.payment_recovery_notification_claimed(UID, INVOICE)
+
+
+def test_a_send_that_crosses_utc_midnight_inside_the_cutoff_hands_nothing_over(world: World):
+    """Adelaide's 10:29:50 is 23:59:50 UTC. A 20 s token read is inside the 30 s cutoff, so only
+    the UTC-day check stops it from going out on the next day's count."""
+    late = datetime(2026, 12, 9, 23, 59, 50, tzinfo=timezone.utc)
+    world.declined_at_night(created=int((late - timedelta(hours=12)).timestamp()), time_zone='Australia/Adelaide')
+
+    def slow_token_read() -> None:
+        world.clock['at'] += 20.0
+
+    world.on_send = slow_token_read
+    assert world.run(late)['past_cutoff'] == 1
+    assert world.sent == []
+
+
+# ---- the job must not load Stripe
+
+
+@pytest.mark.parametrize('module', ['utils.other.trial_decline_deferred_push', 'utils.payment_recovery_push'])
+def test_importing_the_pass_loads_no_stripe(module: str):
+    import os
+    import subprocess
+    import sys
+
+    backend = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    code = f"import sys, {module}; print('stripe' in sys.modules)"
+    out = subprocess.run(
+        [sys.executable, '-c', code], cwd=backend, capture_output=True, text=True, timeout=120, check=True
+    )
+    assert out.stdout.strip().splitlines()[-1] == 'False'

@@ -16,9 +16,7 @@ a declined first trial charge never does.
 """
 
 import logging
-from datetime import datetime, timezone
 from typing import Any, Mapping, Optional
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import stripe
 
@@ -27,6 +25,19 @@ from utils import monthly_switch
 from utils.observability.fallback import record_fallback
 from utils.subscription import get_plan_type_from_price_id, is_paid_plan
 
+# Copy, tap target and the quiet-hours rule live in a module the notifications job can import
+# without Stripe (utils/other/trial_decline_deferred_push.py); re-exported for this module's callers.
+from utils.payment_recovery_push import (  # noqa: F401
+    PAYMENT_RECOVERY_NOTIFICATION_DATA,
+    PAYMENT_RECOVERY_NOTIFICATION_SOURCE,
+    QUIET_HOURS_END,
+    QUIET_HOURS_START,
+    TRIAL_DECLINE_NOTIFICATION_BODY,
+    TRIAL_DECLINE_NOTIFICATION_TITLE,
+    in_quiet_hours,
+    local_hour,
+)
+
 logger = logging.getLogger(__name__)
 
 RECOVERABLE_STATUSES = frozenset({'past_due', 'unpaid'})
@@ -34,13 +45,6 @@ RENEWAL_DECLINED = 'renewal_declined'
 TRIAL_CHARGE_DECLINED = 'trial_charge_declined'
 PAYMENT_RECOVERY_NOTIFICATION_TITLE = 'Payment declined'
 PAYMENT_RECOVERY_NOTIFICATION_BODY = 'Update your payment method to restore your subscription benefits.'
-TRIAL_DECLINE_NOTIFICATION_TITLE = 'Your card was declined'
-TRIAL_DECLINE_NOTIFICATION_BODY = 'Your Omi plan did not start. Update your card to turn it on.'
-# Shared by the webhook push and the deferred one (utils/other/trial_decline_deferred_push.py).
-PAYMENT_RECOVERY_NOTIFICATION_SOURCE = 'stripe_subscription_recovery'
-PAYMENT_RECOVERY_NOTIFICATION_DATA = {'type': 'payment_issue', 'navigate_to': '/conversations'}
-# The trial-decline push is never sent from 22:00 to 08:00 in the owner's stored time zone.
-QUIET_HOURS_START, QUIET_HOURS_END = 22, 8
 
 
 def payment_recovery_transition(
@@ -78,22 +82,6 @@ def notification_copy(issue: PaymentIssue) -> tuple[str, str]:
     if issue.kind == TRIAL_CHARGE_DECLINED:
         return TRIAL_DECLINE_NOTIFICATION_TITLE, TRIAL_DECLINE_NOTIFICATION_BODY
     return PAYMENT_RECOVERY_NOTIFICATION_TITLE, PAYMENT_RECOVERY_NOTIFICATION_BODY
-
-
-def local_hour(time_zone: Any, now: Optional[datetime] = None) -> Optional[int]:
-    """The hour in the stored IANA zone, or None when the zone is missing or unknown."""
-    if not isinstance(time_zone, str) or not time_zone:
-        return None
-    try:
-        zone = ZoneInfo(time_zone)
-    except (ZoneInfoNotFoundError, ValueError, OSError):
-        return None
-    return (now or datetime.now(timezone.utc)).astimezone(zone).hour
-
-
-def in_quiet_hours(hour: Optional[int]) -> bool:
-    """22:00 to 08:00 local. An unknown zone counts as quiet: a night push is worse than none."""
-    return hour is None or hour >= QUIET_HOURS_START or hour < QUIET_HOURS_END
 
 
 def payment_issue_from_stripe(

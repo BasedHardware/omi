@@ -102,14 +102,6 @@ def _loaded_notifications() -> Iterator[Tuple[ModuleType, ModuleType, ModuleType
             send_notification_result=lambda *_a, **_k: 1,
         ),
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
-        # Off unless a test turns it on; its own tests are tests/unit/test_trial_decline_deferred_push.py.
-        'utils.other.trial_decline_deferred_push': _module(
-            'utils.other.trial_decline_deferred_push',
-            MODE_OFF='off',
-            PASS_TIMEOUT_SECONDS=40.0,
-            mode=lambda: 'off',
-            run_trial_decline_deferred_push=no_async_work,
-        ),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
@@ -473,6 +465,65 @@ def test_a_failing_silent_pass_still_runs_the_trial_decline_pass_and_its_failure
         assert calls == ['daily', 'summary', 'trial_decline']
         assert 'silent_device_push pass failed error_type=RuntimeError' in caplog.text
         assert 'trial_decline_deferred_push pass failed error_type=RuntimeError' in caplog.text
+
+
+def test_a_trial_decline_pass_that_hangs_is_given_up_on_and_the_lock_is_released(caplog) -> None:
+    with _loaded_notifications() as (notifications, _db, redis_db):
+        released: list[str] = []
+        redis_db.release_notifications_job_run_lock = lambda token: released.append(token)
+        calls = _install_send_spies(notifications)
+
+        async def hanging_pass() -> None:
+            calls.append('trial_decline')
+            await asyncio.Event().wait()  # never set: only the job's timeout ends it
+
+        notifications.run_trial_decline_deferred_push = hanging_pass
+        notifications.trial_decline_push_mode = lambda: 'on'
+        notifications.TRIAL_DECLINE_PASS_TIMEOUT_SECONDS = 0.5
+
+        with caplog.at_level(logging.ERROR):
+            asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary', 'trial_decline'] and len(released) == 1
+        assert 'trial_decline_deferred_push pass failed error_type=TimeoutError' in caplog.text
+
+
+def test_a_silent_pass_that_timed_out_skips_the_trial_pass_so_workers_stay_at_8(caplog) -> None:
+    """The timed-out silent pass may still hold its 8 workers; the trial pass must not add 8 more."""
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def hanging_silent() -> None:
+            await asyncio.Event().wait()
+
+        async def trial_pass() -> None:
+            calls.append('trial_decline')
+
+        notifications.run_silent_device_push = hanging_silent
+        notifications.silent_device_push_mode = lambda: 'on'
+        notifications.SILENT_DEVICE_PASS_TIMEOUT_SECONDS = 0.5
+        notifications.run_trial_decline_deferred_push = trial_pass
+        notifications.trial_decline_push_mode = lambda: 'on'
+
+        with caplog.at_level(logging.WARNING):
+            asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary']
+        assert 'trial_decline_deferred_push pass skipped reason=silent_pass_timed_out' in caplog.text
+
+
+def test_the_trial_decline_pass_is_off_unless_its_switch_names_a_mode(monkeypatch) -> None:
+    monkeypatch.delenv('TRIAL_DECLINE_PUSH_MODE', raising=False)
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        def pass_called():
+            calls.append('trial_decline')
+            return asyncio.sleep(0)
+
+        notifications.run_trial_decline_deferred_push = pass_called
+        asyncio.run(notifications.start_cron_job())
+        assert calls == ['daily', 'summary']
 
 
 def test_send_daily_wear_disabled_does_not_bulk_send() -> None:

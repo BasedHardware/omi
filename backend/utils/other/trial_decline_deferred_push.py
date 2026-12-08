@@ -2,26 +2,30 @@
 
 The webhook (routers/payment.py) sends "Your card was declined" when a first charge after a free
 trial fails, unless it is 22:00 to 08:00 in the owner's stored time zone. Then it leaves a
-pending marker: uid, invoice id and the Stripe event time (database/trial_decline_deferred_push.py).
-Nothing else re-triggers that push, so this pass, run by the notifications job every 15 minutes
-after the silent-device pass, sends it.
+pending marker: uid, invoice id, the Stripe event time and the webhook's mode
+(database/trial_decline_deferred_push.py). Nothing else re-triggers that push, so this pass, run
+by the notifications job every 15 minutes after the silent-device pass, sends it.
 
 ``TRIAL_DECLINE_PUSH_MODE`` (utils/billing_flags.py) gates it: ``off`` reads nothing, ``dry_run``
-logs ``would_send`` once per invoice and claims and sends nothing, ``on`` sends.
+logs ``would_send`` and claims and sends nothing, ``on`` sends. A marker the webhook wrote in
+``dry_run`` is never sent: an ``on`` job logs it as ``would_send`` and removes it. A ``dry_run``
+job keeps an ``on`` marker, so turning the job on later still sends it. Flip the job first.
 
-A marker is sent in the 10:00 hour of the owner's stored time zone when all of these hold. The job
-has no Stripe secret, so none of them reads Stripe:
+A marker is sent in the 10:00 hour of the owner's stored time zone only while the Home row rule
+for a declined first charge would still show (utils/billing_recovery.payment_issue_from_stripe).
+The job has no Stripe secret and imports no Stripe code, so it checks what the webhook recorded:
 
 - the stored plan is not a paid one (a paid plan means the owner paid or subscribed again);
-- the owner's newest Stripe subscription event, which the webhook records, is still ``past_due``
-  or ``unpaid`` on the marker's invoice. Paid, cancelled or moved to another invoice drops the
-  marker. No recorded event drops it too: without proof the issue holds, nothing is sent;
+- the owner's newest recorded Stripe subscription event is not older than the marker, is
+  ``past_due`` (not ``unpaid``, not cancelled), has no cancel scheduled, is not known to have
+  no retry left, and names the marker's invoice. Anything else, or no recorded event, drops the
+  marker: without proof the issue holds, nothing is sent;
 - the invoice's push is not claimed yet. The deferred push takes the webhook's own claim
   (``users:{uid}:payment_recovery_notification:{invoice}``), so the two can never both send.
 
 A marker older than 48 hours, or whose owner has no usable time zone, is dropped unsent. At most
 ``MAX_SENDS_PER_DAY`` deferred pushes per UTC day. Just before FCM the dispatcher asks once more
-whether the pass is inside its cutoff and the owner's local hour is still 10.
+whether the pass is inside its cutoff, on the same UTC day, and the owner's local hour is still 10.
 """
 
 from __future__ import annotations
@@ -37,7 +41,7 @@ import database.notifications as notification_db
 import database.redis_db as redis_db
 import database.trial_decline_deferred_push as store
 from config.plan_catalog import PAID_PLAN_IDS
-from utils import billing_recovery
+from utils import payment_recovery_push as copy
 from utils.billing_flags import trial_decline_push_mode
 from utils.executors import db_executor, run_blocking
 from utils.notification_dispatch import NotificationIntent, NotificationKind, dispatch_notification
@@ -47,15 +51,17 @@ logger = logging.getLogger(__name__)
 MODE_OFF, MODE_DRY_RUN, MODE_ON = 'off', 'dry_run', 'on'
 
 SEND_LOCAL_HOUR = 10
-assert billing_recovery.QUIET_HOURS_END <= SEND_LOCAL_HOUR < billing_recovery.QUIET_HOURS_START
+assert copy.QUIET_HOURS_END <= SEND_LOCAL_HOUR < copy.QUIET_HOURS_START
 MAX_MARKER_AGE = timedelta(hours=48)
 # About 8 quiet-hours declines a week today (19 of 84 eligible, PR #27726). The cap only binds
 # when something is wrong, and holds the damage to this many pushes a day.
 MAX_SENDS_PER_DAY = 200
 MAX_MARKERS_PER_PASS = 500
 
-# Shares the job's background task with the silent-device pass and runs after it, so the two
-# never hold more than _BATCH_SIZE workers between them.
+# Runs after the silent-device pass in the job's background task, in batches of _BATCH_SIZE
+# workers. The job skips this pass when the silent-device pass timed out (its workers may still
+# be blocked), so the two never hold more than _BATCH_SIZE workers between them. A worker of this
+# pass still blocked when the job gives up keeps its thread; it takes nothing past the cutoff.
 PASS_BUDGET_SECONDS = 20.0
 PASS_TIMEOUT_SECONDS = PASS_BUDGET_SECONDS + 20.0
 CLAIM_GRACE_SECONDS = 10.0
@@ -82,7 +88,7 @@ def _utc_day(at: datetime) -> str:
 
 def _local_hour(time_zone: Any, at: datetime) -> Optional[int]:
     try:
-        return billing_recovery.local_hour(time_zone, at)
+        return copy.local_hour(time_zone, at)
     except Exception:
         return None
 
@@ -103,42 +109,51 @@ class _PassClock:
 
 
 def issue_refusal(marker: store.PendingMarker, user: Mapping[str, Any]) -> Optional[str]:
-    """Why the declined first charge no longer holds, from stored state only; None while it holds."""
+    """Why the Home row for this declined first charge would no longer show; None while it would."""
     subscription = user.get('subscription')
     if isinstance(subscription, Mapping) and subscription.get('plan') in PAID_PLAN_IDS:
         return 'recovered'
     state = store.owner_state(marker.uid)
     if state is None:
         return 'state_unknown'
-    if state.status not in billing_recovery.RECOVERABLE_STATUSES:
+    if state.created < marker.created:
+        return 'state_older_than_marker'
+    if state.status != 'past_due':
         return 'no_longer_past_due'
+    if state.cancel_scheduled:
+        return 'cancel_scheduled'
+    if state.retry_scheduled is False:
+        return 'no_retry_scheduled'
     if state.invoice_id != marker.invoice_id:
         return 'other_invoice'
     return None
 
 
-def _consider(marker: store.PendingMarker, now: datetime, dry_run: bool, clock: _PassClock) -> str:
+def _drop(marker: store.PendingMarker, reason: str) -> str:
+    store.drop_pending(marker)
+    logger.info(
+        'trial_decline_deferred_push dropped reason=%s uid=%s invoice=%s', reason, marker.uid, marker.invoice_id
+    )
+    return reason
+
+
+def _consider(marker: store.PendingMarker, now: datetime, job_dry_run: bool, clock: _PassClock) -> str:
     """Decide and act for one marker. Returns the outcome; a dropped marker is removed."""
     uid, invoice_id = marker.uid, marker.invoice_id
     user = notification_db.get_silent_device_user(uid)
     if user is None:
-        store.drop_pending(uid, invoice_id)
-        return 'account_gone'
+        return _drop(marker, 'account_gone')
     time_zone = user.get('time_zone')
     hour = _local_hour(time_zone, now)
     if hour is None:
-        store.drop_pending(uid, invoice_id)
-        logger.info('trial_decline_deferred_push dropped reason=time_zone_unknown uid=%s invoice=%s', uid, invoice_id)
-        return 'time_zone_unknown'
+        return _drop(marker, 'time_zone_unknown')
     if hour != SEND_LOCAL_HOUR:
         return 'not_send_hour'
     refusal = issue_refusal(marker, user)
     if refusal is None and redis_db.payment_recovery_notification_claimed(uid, invoice_id):
         refusal = 'already_sent'
     if refusal is not None:
-        store.drop_pending(uid, invoice_id)
-        logger.info('trial_decline_deferred_push dropped reason=%s uid=%s invoice=%s', refusal, uid, invoice_id)
-        return refusal
+        return _drop(marker, refusal)
     # Admission: the reads above take time, so the hour, the marker's age and the cutoff are
     # judged again on the pass clock after them.
     at = clock.admission_time()
@@ -149,17 +164,24 @@ def _consider(marker: store.PendingMarker, now: datetime, dry_run: bool, clock: 
         or at.timestamp() - marker.created >= MAX_MARKER_AGE.total_seconds()
     ):
         return PAST_CUTOFF
-    if dry_run:
-        logger.info('trial_decline_deferred_push dry_run would_send uid=%s invoice=%s', uid, invoice_id)
-        # Once per invoice: the marker goes, nothing is claimed.
-        store.drop_pending(uid, invoice_id)
+    if job_dry_run or marker.mode != MODE_ON:
+        logger.info(
+            'trial_decline_deferred_push dry_run would_send uid=%s invoice=%s marker_mode=%s',
+            uid,
+            invoice_id,
+            marker.mode,
+        )
+        # A dry-run marker is done. An 'on' marker seen by a dry-run job is kept for the job's own
+        # switch to send later; it is logged again at each tick of the hour until then.
+        if marker.mode != MODE_ON:
+            store.drop_pending(marker)
         return WOULD_SEND
     day = _utc_day(at)
     if not store.reserve_daily_slot(day, MAX_SENDS_PER_DAY):
         return DAILY_CAP
     claimed = redis_db.claim_payment_recovery_notification(uid, invoice_id)
     # The claim is spent either way; the marker has done its job.
-    store.drop_pending(uid, invoice_id)
+    store.drop_pending(marker)
     if not claimed:
         return 'already_sent'
     at = clock.admission_time()
@@ -177,11 +199,11 @@ def _consider(marker: store.PendingMarker, now: datetime, dry_run: bool, clock: 
     outcome = dispatch_notification(
         NotificationIntent(
             user_id=uid,
-            title=billing_recovery.TRIAL_DECLINE_NOTIFICATION_TITLE,
-            body=billing_recovery.TRIAL_DECLINE_NOTIFICATION_BODY,
-            source=billing_recovery.PAYMENT_RECOVERY_NOTIFICATION_SOURCE,
+            title=copy.TRIAL_DECLINE_NOTIFICATION_TITLE,
+            body=copy.TRIAL_DECLINE_NOTIFICATION_BODY,
+            source=copy.PAYMENT_RECOVERY_NOTIFICATION_SOURCE,
             kind=NotificationKind.PAYMENT_RECOVERY,
-            data=dict(billing_recovery.PAYMENT_RECOVERY_NOTIFICATION_DATA),
+            data=dict(copy.PAYMENT_RECOVERY_NOTIFICATION_DATA),
             before_send=still_admitted,
         )
     )

@@ -1499,10 +1499,12 @@ async def _schedule_payment_recovery_notification(
         quiet = billing_recovery.in_quiet_hours(hour)
         if trial_mode == 'dry_run' or quiet:
             # Claims nothing. No later webhook re-triggers this invoice; a quiet skip is left to the
-            # notifications job as a pending marker (uid, invoice id, event time only).
+            # notifications job as a pending marker (uid, invoice id, event time and this mode only).
             if quiet:
                 created = event_created if isinstance(event_created, int) else int(time.time())
-                await run_blocking(db_executor, trial_decline_store.add_pending, uid, invoice_id.strip(), created)
+                await run_blocking(
+                    db_executor, trial_decline_store.add_pending, uid, invoice_id.strip(), created, trial_mode
+                )
             logger.info(
                 'trial decline push skipped mode=%s quiet=%s uid=%s invoice=%s local_hour=%s',
                 trial_mode,
@@ -1533,24 +1535,40 @@ async def _schedule_payment_recovery_notification(
 
 
 async def _record_trial_decline_owner_state(uid: str, subscription_obj: Mapping, event_created: object) -> None:
-    """Keep the owner's newest Stripe status and invoice for the deferred trial decline push.
+    """Keep the owner's newest Stripe state for the deferred trial decline push.
 
     The stored subscription cannot tell past_due from cancelled and keeps no invoice id, so the job
-    that sends a deferred push checks this instead of Stripe. Off reads and writes nothing.
+    that sends a deferred push checks this instead of Stripe: status, a scheduled cancel, whether a
+    retry is scheduled (only when the event carries the invoice), and the latest invoice id.
+
+    Off records only while markers written before the switch went off are still waiting (one
+    EXISTS per event, nothing once the set has expired), so a cancel or a payment in the off
+    window is not missed when the switch comes back. An off-mode Redis error is logged, not raised.
     """
-    if trial_decline_push_mode() == 'off' or not isinstance(event_created, int):
+    if not isinstance(event_created, int):
         return
     latest_invoice = subscription_obj.get('latest_invoice')
+    retry_scheduled = None
     if isinstance(latest_invoice, Mapping):
+        if 'next_payment_attempt' in latest_invoice:
+            retry_scheduled = bool(latest_invoice.get('next_payment_attempt'))
         latest_invoice = latest_invoice.get('id')
-    await run_blocking(
-        db_executor,
-        trial_decline_store.record_owner_state,
+    state = (
         uid,
         event_created,
         str(subscription_obj.get('status') or ''),
+        bool(subscription_obj.get('cancel_at_period_end') or subscription_obj.get('cancel_at')),
+        retry_scheduled,
         latest_invoice.strip() if isinstance(latest_invoice, str) else '',
     )
+    if trial_decline_push_mode() != 'off':
+        await run_blocking(db_executor, trial_decline_store.record_owner_state, *state)
+        return
+    try:
+        if await run_blocking(db_executor, trial_decline_store.pending_exists):
+            await run_blocking(db_executor, trial_decline_store.record_owner_state, *state)
+    except Exception as error:
+        logger.warning('trial decline owner state skipped mode=off error_type=%s', type(error).__name__)
 
 
 async def _schedule_trial_ending_notification(

@@ -549,20 +549,28 @@ async def start_cron_job() -> None:
 async def _run_push_passes(run_locked: bool) -> None:
     """The silent-device pass, then the deferred trial decline pass, one after the other.
 
-    Each is off by env, and neither a failure nor a hang costs the recap or the other pass.
+    Each is off by env, and neither a failure nor a hang costs the recap. A silent-device pass
+    that timed out may still hold its 8 workers, so the trial pass skips that tick: the two
+    never hold more than 8 workers between them. The run lock is held up to both timeouts.
     """
     if not run_locked:
         return  # no pass without the job's run lock
+    silent_timed_out = False
     if silent_device_push_mode() != SILENT_DEVICE_MODE_OFF:
         try:
             await asyncio.wait_for(run_silent_device_push(), timeout=SILENT_DEVICE_PASS_TIMEOUT_SECONDS)
         except Exception as error:
+            silent_timed_out = isinstance(error, TimeoutError)
             logger.error('silent_device_push pass failed error_type=%s', type(error).__name__)
-    if trial_decline_push_mode() != TRIAL_DECLINE_MODE_OFF:
-        try:
-            await asyncio.wait_for(run_trial_decline_deferred_push(), timeout=TRIAL_DECLINE_PASS_TIMEOUT_SECONDS)
-        except Exception as error:
-            logger.error('trial_decline_deferred_push pass failed error_type=%s', type(error).__name__)
+    if trial_decline_push_mode() == TRIAL_DECLINE_MODE_OFF:
+        return
+    if silent_timed_out:
+        logger.warning('trial_decline_deferred_push pass skipped reason=silent_pass_timed_out')
+        return
+    try:
+        await asyncio.wait_for(run_trial_decline_deferred_push(), timeout=TRIAL_DECLINE_PASS_TIMEOUT_SECONDS)
+    except Exception as error:
+        logger.error('trial_decline_deferred_push pass failed error_type=%s', type(error).__name__)
 
 
 async def send_daily_summary_notification() -> DailySummaryCronOutcome:
