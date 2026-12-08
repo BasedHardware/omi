@@ -63,7 +63,11 @@ class HttpDiarizer:
                 # Inference is stateless and idempotent; one retry covers a batch
                 # pod disappearing mid-request (node preemption, HPA scale-down).
                 transient = retryable_http_error(error)
-                if not transient or attempts_left == 1:
+                # Admission 429s carry Retry-After and feed the durable speaker
+                # retry outbox. Repeating immediately only adds load to the same
+                # saturated interval.
+                admission_full = isinstance(error, httpx.HTTPStatusError) and error.response.status_code == 429
+                if not transient or admission_full or attempts_left == 1:
                     raise
                 attempts_left -= 1
                 continue

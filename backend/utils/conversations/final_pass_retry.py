@@ -264,7 +264,13 @@ def consume(key, token, *, now=None):
 
 def _settle_claim(store, key, claim, result, *, now):
     try:
-        settled = store.settle(key, claim, result['outcome'], now=max(now, _now()))
+        settled = store.settle(
+            key,
+            claim,
+            result['outcome'],
+            now=max(now, _now()),
+            retry_after_seconds=result.get('retry_after_seconds'),
+        )
     except Exception as error:
         if transient_cause(error) is None:
             raise

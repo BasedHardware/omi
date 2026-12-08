@@ -25,10 +25,12 @@ gate any further expansion; see [cohort stages](../../docs/diarizer-batch-cohort
 
 GMP `PodMonitoring` is disabled for this overlay: the live adapter does not query
 GMP. The production Prometheus values add a direct `diarizer-batch-metrics` pod
-scrape with namespace and pod labels. The custom adapter rule exports
-`omi_diarization_v2_queue_depth` per pod, using max by the requested resource
-labels; HPA consumes it as a Pods/AverageValue=1 metric. It counts running plus
-admitted waiting/upload work. Missing samples remain missing, never fabricated zero.
+scrape with namespace and pod labels. The custom adapter still exports
+`omi_diarization_v2_queue_depth` per pod; the batch HPA uses the external
+`omi_diarization_v2_queue_depth_max` metric, which takes the maximum queue depth
+across ready batch pods. Its target is 1.5, so depth 2 triggers scale-up before
+the admission capacity of 3. It counts running plus admitted waiting/upload work.
+Missing samples remain missing, never fabricated zero.
 
 Lead: reconcile the monitoring releases at their observed chart versions, including
 all existing rules/values. First run the owning adapter drift review tool,
@@ -103,7 +105,7 @@ helm --kube-context gke_based-hardware_us-central1_prod-omi-gke \
 kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
   rollout status deployment/prod-omi-diarizer-batch --timeout=900s
 kubectl --context gke_based-hardware_us-central1_prod-omi-gke get --raw \
-  '/apis/custom.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/pods/*/omi_diarization_v2_queue_depth?labelSelector=app.kubernetes.io%2Finstance%3Dprod-omi-diarizer-batch'
+  '/apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/omi_diarization_v2_queue_depth_max'
 ```
 
 Before cohort enablement require: one Ready pod on the dedicated pool; the programmed

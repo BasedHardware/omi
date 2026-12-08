@@ -154,7 +154,7 @@ class FinalPassRetries:
             record_queue_rows('speaker_final_pass', 'noop')
         return state, row
 
-    def settle(self, key, claim, outcome, *, now):
+    def settle(self, key, claim, outcome, *, now, retry_after_seconds=None):
         def finish(old):
             if not old or old['outcome'] or old['lease'] != claim['lease'] or old['token'] != claim['token']:
                 return old, None
@@ -165,7 +165,10 @@ class FinalPassRetries:
                 retry = False
             row = {**old, 'lease': None, 'lease_until': 0}
             if retry:
-                due = now + backoff(old['attempts'])
+                delay = backoff(old['attempts'])
+                if retry_after_seconds is not None:
+                    delay = max(delay, retry_after_seconds)
+                due = now + delay
                 row.update(token=uuid.uuid4().hex, due_at=due, repair_after=due + REPAIR_SECONDS)
             else:
                 # Keep a content-free reporting obligation until a fenced

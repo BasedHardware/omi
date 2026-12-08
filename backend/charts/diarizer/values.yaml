@@ -115,6 +115,8 @@ resources: {}
 autoscaling:
   # Optional Pods metric; requires a Prometheus custom-metrics adapter mapping.
   queueDepthAverageValue: null
+  # Optional external max-ready-pod metric; requires an external-metrics adapter mapping.
+  queueDepthExternalValue: null
   enabled: false
   minReplicas: 1
   maxReplicas: 100
