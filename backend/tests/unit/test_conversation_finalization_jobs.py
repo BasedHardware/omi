@@ -2016,6 +2016,59 @@ def test_complete_orphan_fences_a_live_processor_that_renewed_its_lease():
     assert transaction.updates == []
 
 
+@pytest.mark.parametrize(
+    'saved_output',
+    [{'summary_output_present': True}, {'summary_completed_at': 1234}, {'status': 'completed'}],
+)
+def test_idle_orphan_sweep_preserves_completed_enrichment(saved_output):
+    now = _now()
+    opened_at = now - timedelta(minutes=30)
+    row = _Ref(
+        'idle',
+        {
+            'status': 'processing',
+            'deferred': False,
+            'processing_admitted_at': opened_at,
+            'idle_backlog': dict(mode='title_emoji_full_on_open', opened_at=opened_at, conversation_id='idle'),
+            'structured': {'title': 'Saved title', 'overview': 'Saved notes'},
+            **saved_output,
+        },
+    )
+    tx = _Transaction()
+    result = processing_recovery._complete_orphan_conversation_txn(
+        tx, row, opened_at, now, expected_idle_open_at=opened_at
+    )
+    if row.data['status'] == 'completed':
+        assert result is False and tx.updates == []
+    else:
+        assert result is True
+        updated = {**row.data, **tx.updates[0][1]}
+        assert updated['status'] == 'completed'
+        assert updated['deferred'] is False
+        assert updated['idle_backlog']['opened_at'] == opened_at
+        assert updated['structured'] == row.data['structured']
+
+
+def test_idle_orphan_sweep_fences_a_different_first_open_receipt():
+    now = _now()
+    old_open = now - timedelta(minutes=30)
+    new_open = old_open + timedelta(minutes=1)
+    row = _Ref(
+        'idle',
+        {
+            'status': 'processing',
+            'deferred': False,
+            'processing_admitted_at': new_open,
+            'idle_backlog': dict(mode='title_emoji_full_on_open', opened_at=new_open, conversation_id='idle'),
+        },
+    )
+    tx = _Transaction()
+    assert not processing_recovery._complete_orphan_conversation_txn(
+        tx, row, new_open, now, expected_idle_open_at=old_open
+    )
+    assert tx.updates == []
+
+
 def test_complete_orphan_fences_deferred_and_terminal_and_discarded_rows():
     transaction = _Transaction()
     now = _now()

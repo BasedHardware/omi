@@ -61,7 +61,7 @@ from database.firestore_index_registry import (
 )
 from database.people_stats_cache import invalidate_people_stats_cache
 from models.client_processing import PROJECTION_FAMILY_FIELDS
-from database.conversation_idle_policy import deferred_reacquirable, idle_open_available
+from database.conversation_idle_policy import deferred_reacquirable, idle_open_available, idle_open_claim_at
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from models.conversation_continuity import continuation_timeout
 from config.finalization_notes import admit_v2_notes
@@ -3020,14 +3020,15 @@ def get_stale_processing_orphan_candidates(
                 job = _job_ref(client, job_id).get().to_dict() or {}
                 if job.get('status') not in TERMINAL_JOB_STATUSES:
                     continue
-            if admitted_at is not None:
-                collected.append(
-                    {'uid': uid, 'conversation_id': snapshot.id, 'processing_admitted_at': admitted_at, 'legacy': False}
-                )
-            else:
-                collected.append(
-                    {'uid': uid, 'conversation_id': snapshot.id, 'processing_admitted_at': None, 'legacy': True}
-                )
+            collected.append(
+                {
+                    'uid': uid,
+                    'conversation_id': snapshot.id,
+                    'processing_admitted_at': admitted_at,
+                    'legacy': admitted_at is None,
+                    'idle_open_claim_at': idle_open_claim_at(data, snapshot.id),
+                }
+            )
             if len(collected) >= safe_limit:
                 break
         if scanned > safe_max_scan:

@@ -1,17 +1,26 @@
 """Server-owned idle conversation marker and write fences."""
 
+from datetime import datetime
+
 from google.cloud import firestore
 from models.finalization_owner import python_owns_finalization
 
 
-def idle_open_available(row, cid):
+def _idle_first_open_marker(row, cid):
     marker = row.get('idle_backlog') or {}
-    return bool(
-        cid
-        and marker.get('conversation_id') == cid
-        and marker.get('mode') == 'title_emoji_full_on_open'
-        and marker.get('opened_at') is None
-    )
+    if cid and marker.get('conversation_id') == cid and marker.get('mode') == 'title_emoji_full_on_open':
+        return marker
+    return None
+
+
+def idle_open_available(row, cid):
+    marker = _idle_first_open_marker(row, cid)
+    return marker is not None and marker.get('opened_at') is None
+
+
+def idle_open_claim_at(row, cid) -> datetime | None:
+    opened_at = (_idle_first_open_marker(row, cid) or {}).get('opened_at')
+    return opened_at if isinstance(opened_at, datetime) else None
 
 
 def idle_processing_policy(uid, conversation_id, *, claim_title):
