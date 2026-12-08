@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from unittest import mock
 
+import pytest
+
 import scripts.support.find_stripe_entitlement_mismatches as scanner
 
 
@@ -19,22 +21,18 @@ def _stripe_sub(uid: str = "uid-1") -> scanner.StripeSub:
     )
 
 
-import pytest
-
-
-def test_firestore_database_defaults_to_omi_uc1_for_prod_and_default_for_dev(monkeypatch):
+def test_firestore_database_resolves_project_and_override(monkeypatch):
     monkeypatch.delenv("FIRESTORE_DATABASE_ID", raising=False)
-    monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
-    assert scanner.firestore_database("based-hardware") == "omi-uc1"
     assert scanner.firestore_database() == "omi-uc1"
     assert scanner.firestore_database("based-hardware-dev") == "(default)"
+    assert scanner.firestore_database("demo-emulator", "staging") == "staging"
+    monkeypatch.setenv("FIRESTORE_DATABASE_ID", "(default)")
+    with pytest.raises(ValueError, match="requires a named Firestore database"):
+        scanner.firestore_database()
+    assert scanner.firestore_database("based-hardware", "omi-uc1") == "omi-uc1"
 
     monkeypatch.setenv("FIRESTORE_DATABASE_ID", "omi-uc1")
-    assert scanner.firestore_database("based-hardware") == "omi-uc1"
-
-    monkeypatch.setenv("FIRESTORE_DATABASE_ID", "(default)")
-    with pytest.raises(ValueError, match="FIRESTORE_DATABASE_ID"):
-        scanner.firestore_database("based-hardware")
+    assert scanner.firestore_database() == "omi-uc1"
 
 
 def test_compare_firestore_targets_the_selected_database(monkeypatch):

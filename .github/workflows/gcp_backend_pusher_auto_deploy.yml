@@ -24,6 +24,7 @@ on:
       - 'backend/scripts/verify_pusher_source_closure.py'
       - 'backend/scripts/verify_pusher_live_deployment_gate.py'
       - 'backend/scripts/verify_pusher_dev_observability.py'
+      - 'backend/scripts/verify_pusher_image_revision_label.py'
       - 'backend/scripts/verify_pusher_promotion_evidence.py'
       - 'backend/scripts/pusher_release_receipt.py'
       - 'backend/scripts/pusher_semantic_probe.py'
@@ -167,7 +168,12 @@ jobs:
       - name: Build and Push Docker image
         run: |
           PUSHER_IMAGE_REPOSITORY="gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}"
-          docker build -t "${PUSHER_IMAGE_REPOSITORY}:${GITHUB_SHA::7}" -f backend/pusher/Dockerfile .
+          # Stamp the image config with the source that built it: production
+          # admission reads this digest from the registry with its own identity
+          # and cannot bind it to a commit without the label (SCA-6392).
+          docker build \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -t "${PUSHER_IMAGE_REPOSITORY}:${GITHUB_SHA::7}" -f backend/pusher/Dockerfile .
           python3 backend/scripts/runtime_image_contracts.py smoke \
             --dockerfile backend/pusher/Dockerfile \
             --image "${PUSHER_IMAGE_REPOSITORY}:${GITHUB_SHA::7}"
@@ -182,6 +188,15 @@ jobs:
             echo "PUSHER_IMAGE_DIGEST=$PUSHER_IMAGE_DIGEST"
             echo "PUSHER_IMAGE_REFERENCE=${PUSHER_IMAGE_REPOSITORY}@${PUSHER_IMAGE_DIGEST}"
           } >> "$GITHUB_ENV"
+
+      - name: Verify pushed Pusher image names the checked-out source
+        run: |
+          # Read the label back from the immutable digest, not the local build:
+          # this is the artifact production admission and the receipt name.
+          python3 backend/scripts/verify_pusher_image_revision_label.py \
+            --repository "$PUSHER_IMAGE_REPOSITORY" \
+            --digest "$PUSHER_IMAGE_DIGEST" \
+            --expected-sha "$GITHUB_SHA"
 
       - name: Verify Pusher static rollout controls
         run: |
