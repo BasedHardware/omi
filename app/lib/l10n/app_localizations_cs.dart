@@ -15825,7 +15825,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get pairingConnected => 'Připojeno';
 
   @override
-  String get pairingClosedCheckLight => 'Nesvítí červené světlo? Stiskněte tlačítko, dokud Omi nezavibruje.';
+  String get pairingClosedCheckLight => 'Nesvítí? Jednou stiskněte tlačítko a zapněte ho.';
 
   @override
   String get pairingClosedCheckCharge => 'Pořád nesvítí? Nabíjejte ho pár minut.';

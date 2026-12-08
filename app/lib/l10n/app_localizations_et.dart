@@ -15820,7 +15820,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get pairingConnected => 'Ühendatud';
 
   @override
-  String get pairingClosedCheckLight => 'Punast tuld pole? Vajuta nuppu, kuni Omi vibreerib.';
+  String get pairingClosedCheckLight => 'Tuld pole? Vajuta nuppu üks kord, et see sisse lülitada.';
 
   @override
   String get pairingClosedCheckCharge => 'Ikka tuld pole? Lae seda paar minutit.';

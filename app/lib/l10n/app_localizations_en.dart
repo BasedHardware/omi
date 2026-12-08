@@ -15809,7 +15809,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pairingConnected => 'Connected';
 
   @override
-  String get pairingClosedCheckLight => 'No red light? Press the button until Omi vibrates.';
+  String get pairingClosedCheckLight => 'No light? Press the button once to turn it on.';
 
   @override
   String get pairingClosedCheckCharge => 'Still no light? Charge it for a few minutes.';

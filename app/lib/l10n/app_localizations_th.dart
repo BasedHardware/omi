@@ -15753,7 +15753,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get pairingConnected => 'เชื่อมต่อแล้ว';
 
   @override
-  String get pairingClosedCheckLight => 'ไม่มีไฟสีแดงใช่ไหม กดปุ่มจนกว่า Omi จะสั่น';
+  String get pairingClosedCheckLight => 'ไม่มีไฟใช่ไหม กดปุ่มหนึ่งครั้งเพื่อเปิดเครื่อง';
 
   @override
   String get pairingClosedCheckCharge => 'ยังไม่มีไฟใช่ไหม ชาร์จไว้สักสองสามนาที';

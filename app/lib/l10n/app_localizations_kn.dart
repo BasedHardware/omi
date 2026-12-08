@@ -15879,7 +15879,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get pairingConnected => 'ಸಂಪರ್ಕಗೊಂಡಿದೆ';
 
   @override
-  String get pairingClosedCheckLight => 'ಕೆಂಪು ಬೆಳಕು ಇಲ್ಲವೇ? Omi ಕಂಪಿಸುವವರೆಗೆ ಬಟನ್ ಒತ್ತಿರಿ.';
+  String get pairingClosedCheckLight => 'ಯಾವುದೇ ಬೆಳಕು ಇಲ್ಲವೇ? ಆನ್ ಮಾಡಲು ಬಟನ್ ಅನ್ನು ಒಮ್ಮೆ ಒತ್ತಿರಿ.';
 
   @override
   String get pairingClosedCheckCharge => 'ಇನ್ನೂ ಬೆಳಕು ಇಲ್ಲವೇ? ಕೆಲವು ನಿಮಿಷ ಚಾರ್ಜ್ ಮಾಡಿ.';

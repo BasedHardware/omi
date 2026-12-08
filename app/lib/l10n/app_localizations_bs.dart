@@ -15851,7 +15851,7 @@ class AppLocalizationsBs extends AppLocalizations {
   String get pairingConnected => 'Povezano';
 
   @override
-  String get pairingClosedCheckLight => 'Nema crvenog svjetla? Pritisnite dugme dok Omi ne zavibrira.';
+  String get pairingClosedCheckLight => 'Nema svjetla? Pritisnite dugme jednom da ga uključite.';
 
   @override
   String get pairingClosedCheckCharge => 'I dalje nema svjetla? Punite ga nekoliko minuta.';

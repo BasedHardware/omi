@@ -15859,7 +15859,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get pairingConnected => 'Savienots';
 
   @override
-  String get pairingClosedCheckLight => 'Nav sarkanās gaismas? Spiediet pogu, līdz Omi novibrē.';
+  String get pairingClosedCheckLight => 'Nav gaismas? Vienreiz nospiediet pogu, lai to ieslēgtu.';
 
   @override
   String get pairingClosedCheckCharge => 'Joprojām nav gaismas? Uzlādējiet to dažas minūtes.';

@@ -15830,7 +15830,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get pairingConnected => 'Tilkoblet';
 
   @override
-  String get pairingClosedCheckLight => 'Ikke noe rødt lys? Trykk på knappen til Omi vibrerer.';
+  String get pairingClosedCheckLight => 'Ikke noe lys? Trykk én gang på knappen for å slå den på.';
 
   @override
   String get pairingClosedCheckCharge => 'Fortsatt ikke noe lys? Lad den i noen minutter.';

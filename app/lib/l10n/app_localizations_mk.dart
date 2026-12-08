@@ -15892,7 +15892,7 @@ class AppLocalizationsMk extends AppLocalizations {
   String get pairingConnected => 'Поврзано';
 
   @override
-  String get pairingClosedCheckLight => 'Нема црвено светло? Притиснете го копчето додека Omi не завибрира.';
+  String get pairingClosedCheckLight => 'Нема светло? Притиснете го копчето еднаш за да го вклучите.';
 
   @override
   String get pairingClosedCheckCharge => 'Сè уште нема светло? Полнете го неколку минути.';

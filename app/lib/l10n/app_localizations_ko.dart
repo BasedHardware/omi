@@ -15599,7 +15599,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingConnected => '연결됨';
 
   @override
-  String get pairingClosedCheckLight => '빨간 불이 없나요? Omi가 진동할 때까지 버튼을 누르세요.';
+  String get pairingClosedCheckLight => '불이 꺼져 있나요? 버튼을 한 번 눌러 켜세요.';
 
   @override
   String get pairingClosedCheckCharge => '그래도 불이 없나요? 몇 분간 충전하세요.';

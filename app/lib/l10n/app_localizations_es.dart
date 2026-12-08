@@ -15874,7 +15874,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get pairingConnected => 'Conectado';
 
   @override
-  String get pairingClosedCheckLight => '¿No hay luz roja? Pulsa el botón hasta que Omi vibre.';
+  String get pairingClosedCheckLight => '¿No hay luz? Pulsa el botón una vez para encenderlo.';
 
   @override
   String get pairingClosedCheckCharge => '¿Sigue sin luz? Cárgalo unos minutos.';

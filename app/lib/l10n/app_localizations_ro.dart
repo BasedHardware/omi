@@ -15892,7 +15892,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get pairingConnected => 'Conectat';
 
   @override
-  String get pairingClosedCheckLight => 'Nu e lumină roșie? Apasă butonul până când Omi vibrează.';
+  String get pairingClosedCheckLight => 'Nicio lumină? Apasă butonul o dată ca să-l pornești.';
 
   @override
   String get pairingClosedCheckCharge => 'Tot nu e lumină? Încarcă-l câteva minute.';

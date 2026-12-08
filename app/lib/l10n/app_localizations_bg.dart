@@ -15878,7 +15878,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get pairingConnected => 'Свързано';
 
   @override
-  String get pairingClosedCheckLight => 'Няма червена светлина? Натиснете бутона, докато Omi завибрира.';
+  String get pairingClosedCheckLight => 'Няма светлина? Натиснете бутона веднъж, за да го включите.';
 
   @override
   String get pairingClosedCheckCharge => 'Все още няма светлина? Заредете го за няколко минути.';

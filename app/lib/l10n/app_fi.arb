@@ -4804,7 +4804,7 @@
     "firstMemoryKeepTalking": "Jatka puhumista…",
     "permissionPrimingLocationSample": "Kahvilla Samin kanssa · Keskusta",
     "firstMemoryListeningPhone": "Kuunnellaan puhelimesi kautta",
-    "pairingClosedCheckLight": "Ei punaista valoa? Paina painiketta, kunnes Omi värisee.",
+    "pairingClosedCheckLight": "Ei valoa? Paina painiketta kerran, niin se käynnistyy.",
     "pairingClosedCheckCharge": "Ei vieläkään valoa? Lataa sitä muutaman minuutin.",
     "pairingClosedCheckNear": "Pidä Omia puhelimen vieressä ja yritä uudelleen.",
     "pairingPickerClosed": "Laiteparin muodostusikkuna suljettiin.",

@@ -4839,7 +4839,7 @@
     "firstMemoryKeepTalking": "Continuez à parler…",
     "permissionPrimingLocationSample": "Café avec Sam · Centre-ville",
     "firstMemoryListeningPhone": "Écoute via votre téléphone",
-    "pairingClosedCheckLight": "Pas de voyant rouge ? Appuyez sur le bouton jusqu'à ce qu'Omi vibre.",
+    "pairingClosedCheckLight": "Aucun voyant ? Appuyez une fois sur le bouton pour l'allumer.",
     "pairingClosedCheckCharge": "Toujours pas de voyant ? Rechargez-le quelques minutes.",
     "pairingClosedCheckNear": "Tenez Omi près de votre téléphone, puis réessayez.",
     "pairingPickerClosed": "La fenêtre de jumelage a été fermée.",

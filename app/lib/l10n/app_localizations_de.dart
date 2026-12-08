@@ -15948,7 +15948,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get pairingConnected => 'Verbunden';
 
   @override
-  String get pairingClosedCheckLight => 'Kein rotes Licht? Drücke die Taste, bis Omi vibriert.';
+  String get pairingClosedCheckLight => 'Kein Licht? Drücke die Taste einmal, um es einzuschalten.';
 
   @override
   String get pairingClosedCheckCharge => 'Immer noch kein Licht? Lade es ein paar Minuten auf.';

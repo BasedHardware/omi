@@ -15833,7 +15833,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get pairingConnected => 'Yhdistetty';
 
   @override
-  String get pairingClosedCheckLight => 'Ei punaista valoa? Paina painiketta, kunnes Omi värisee.';
+  String get pairingClosedCheckLight => 'Ei valoa? Paina painiketta kerran, niin se käynnistyy.';
 
   @override
   String get pairingClosedCheckCharge => 'Ei vieläkään valoa? Lataa sitä muutaman minuutin.';

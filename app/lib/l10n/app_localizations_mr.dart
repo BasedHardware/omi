@@ -15833,7 +15833,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get pairingConnected => 'कनेक्ट झाले';
 
   @override
-  String get pairingClosedCheckLight => 'लाल दिवा नाही? Omi कंपन होईपर्यंत बटण दाबा.';
+  String get pairingClosedCheckLight => 'दिवा नाही? चालू करण्यासाठी बटण एकदा दाबा.';
 
   @override
   String get pairingClosedCheckCharge => 'अजूनही दिवा नाही? काही मिनिटे चार्ज करा.';

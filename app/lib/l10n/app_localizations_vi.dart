@@ -15829,7 +15829,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get pairingConnected => 'Đã kết nối';
 
   @override
-  String get pairingClosedCheckLight => 'Không có đèn đỏ? Nhấn nút cho đến khi Omi rung.';
+  String get pairingClosedCheckLight => 'Không có đèn? Nhấn nút một lần để bật.';
 
   @override
   String get pairingClosedCheckCharge => 'Vẫn không có đèn? Sạc trong vài phút.';

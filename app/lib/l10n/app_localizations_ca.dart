@@ -15905,7 +15905,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get pairingConnected => 'Connectat';
 
   @override
-  String get pairingClosedCheckLight => 'No hi ha llum vermella? Prem el botó fins que l\'Omi vibri.';
+  String get pairingClosedCheckLight => 'No hi ha llum? Prem el botó un cop per encendre\'l.';
 
   @override
   String get pairingClosedCheckCharge => 'Encara no hi ha llum? Carrega\'l uns minuts.';

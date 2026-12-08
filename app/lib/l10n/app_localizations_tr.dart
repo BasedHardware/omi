@@ -15840,7 +15840,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pairingConnected => 'Bağlandı';
 
   @override
-  String get pairingClosedCheckLight => 'Kırmızı ışık yok mu? Omi titreyene kadar düğmeye basın.';
+  String get pairingClosedCheckLight => 'Işık yok mu? Açmak için düğmeye bir kez basın.';
 
   @override
   String get pairingClosedCheckCharge => 'Hâlâ ışık yok mu? Birkaç dakika şarj edin.';

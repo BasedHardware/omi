@@ -15863,7 +15863,7 @@ class AppLocalizationsBe extends AppLocalizations {
   String get pairingConnected => 'Падключана';
 
   @override
-  String get pairingClosedCheckLight => 'Няма чырвонага святла? Націсніце кнопку, пакуль Omi не завібруе.';
+  String get pairingClosedCheckLight => 'Няма святла? Націсніце кнопку адзін раз, каб уключыць яго.';
 
   @override
   String get pairingClosedCheckCharge => 'Святла ўсё яшчэ няма? Зарадзіце яго некалькі хвілін.';

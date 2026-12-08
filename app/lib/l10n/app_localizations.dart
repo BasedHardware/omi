@@ -27885,10 +27885,10 @@ abstract class AppLocalizations {
   /// **'Connected'**
   String get pairingConnected;
 
-  /// Checklist line 1 under 'The pairing window was closed.' Omi shows a red light when it is on and ready to pair.
+  /// Checklist line 1 under 'The pairing window was closed.' Only for a pendant showing no light (off): one short press turns it on. Never tell people to hold the button: a 3-second hold powers Omi off.
   ///
   /// In en, this message translates to:
-  /// **'No red light? Press the button until Omi vibrates.'**
+  /// **'No light? Press the button once to turn it on.'**
   String get pairingClosedCheckLight;
 
   /// Checklist line 2 under 'The pairing window was closed.' No light means off or an empty battery.

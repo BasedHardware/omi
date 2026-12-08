@@ -15858,7 +15858,7 @@ class AppLocalizationsUk extends AppLocalizations {
   String get pairingConnected => 'Підключено';
 
   @override
-  String get pairingClosedCheckLight => 'Немає червоного світла? Натисніть кнопку, доки Omi не завібрує.';
+  String get pairingClosedCheckLight => 'Індикатор не світиться? Натисніть кнопку один раз, щоб увімкнути пристрій.';
 
   @override
   String get pairingClosedCheckCharge => 'Світла досі немає? Заряджайте його кілька хвилин.';

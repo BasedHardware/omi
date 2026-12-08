@@ -4804,7 +4804,7 @@
     "firstMemoryKeepTalking": "พูดต่อไป…",
     "permissionPrimingLocationSample": "กาแฟกับ Sam · ใจกลางเมือง",
     "firstMemoryListeningPhone": "กำลังฟังผ่านโทรศัพท์ของคุณ",
-    "pairingClosedCheckLight": "ไม่มีไฟสีแดงใช่ไหม กดปุ่มจนกว่า Omi จะสั่น",
+    "pairingClosedCheckLight": "ไม่มีไฟใช่ไหม กดปุ่มหนึ่งครั้งเพื่อเปิดเครื่อง",
     "pairingClosedCheckCharge": "ยังไม่มีไฟใช่ไหม ชาร์จไว้สักสองสามนาที",
     "pairingClosedCheckNear": "วาง Omi ไว้ข้างโทรศัพท์ แล้วลองอีกครั้ง",
     "pairingPickerClosed": "ปิดหน้าต่างจับคู่แล้ว",

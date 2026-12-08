@@ -15837,7 +15837,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get pairingConnected => 'Ansluten';
 
   @override
-  String get pairingClosedCheckLight => 'Inget rött ljus? Tryck på knappen tills Omi vibrerar.';
+  String get pairingClosedCheckLight => 'Inget ljus? Tryck en gång på knappen för att slå på den.';
 
   @override
   String get pairingClosedCheckCharge => 'Fortfarande inget ljus? Ladda den i några minuter.';

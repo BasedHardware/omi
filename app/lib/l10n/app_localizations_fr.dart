@@ -15961,7 +15961,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get pairingConnected => 'Connecté';
 
   @override
-  String get pairingClosedCheckLight => 'Pas de voyant rouge ? Appuyez sur le bouton jusqu\'à ce qu\'Omi vibre.';
+  String get pairingClosedCheckLight => 'Aucun voyant ? Appuyez une fois sur le bouton pour l\'allumer.';
 
   @override
   String get pairingClosedCheckCharge => 'Toujours pas de voyant ? Rechargez-le quelques minutes.';

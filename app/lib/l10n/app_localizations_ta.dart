@@ -15940,7 +15940,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String get pairingConnected => 'இணைக்கப்பட்டது';
 
   @override
-  String get pairingClosedCheckLight => 'சிவப்பு விளக்கு இல்லையா? Omi அதிரும் வரை பொத்தானை அழுத்துங்கள்.';
+  String get pairingClosedCheckLight => 'விளக்கு இல்லையா? இயக்க பொத்தானை ஒருமுறை அழுத்துங்கள்.';
 
   @override
   String get pairingClosedCheckCharge => 'இன்னும் விளக்கு இல்லையா? சில நிமிடங்கள் சார்ஜ் செய்யுங்கள்.';

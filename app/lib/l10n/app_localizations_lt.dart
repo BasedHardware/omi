@@ -15849,7 +15849,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get pairingConnected => 'Prijungta';
 
   @override
-  String get pairingClosedCheckLight => 'Nėra raudonos lemputės? Spauskite mygtuką, kol Omi suvibruos.';
+  String get pairingClosedCheckLight => 'Nešviečia? Vieną kartą paspauskite mygtuką, kad įjungtumėte.';
 
   @override
   String get pairingClosedCheckCharge => 'Vis dar nešviečia? Pakraukite kelias minutes.';

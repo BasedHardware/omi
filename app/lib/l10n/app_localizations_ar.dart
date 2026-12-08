@@ -15738,7 +15738,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get pairingConnected => 'متصل';
 
   @override
-  String get pairingClosedCheckLight => 'لا يوجد ضوء أحمر؟ اضغط على الزر حتى يهتز Omi.';
+  String get pairingClosedCheckLight => 'لا يوجد ضوء؟ اضغط على الزر مرة واحدة لتشغيله.';
 
   @override
   String get pairingClosedCheckCharge => 'ما زال لا يوجد ضوء؟ اشحنه لبضع دقائق.';

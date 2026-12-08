@@ -4839,7 +4839,7 @@
     "firstMemoryKeepTalking": "Продолжайте говорить…",
     "permissionPrimingLocationSample": "Кофе с Sam · Центр города",
     "firstMemoryListeningPhone": "Слушаем через телефон",
-    "pairingClosedCheckLight": "Нет красного света? Нажмите кнопку, пока Omi не завибрирует.",
+    "pairingClosedCheckLight": "Индикатор не горит? Нажмите кнопку один раз, чтобы включить устройство.",
     "pairingClosedCheckCharge": "Света всё ещё нет? Зарядите его несколько минут.",
     "pairingClosedCheckNear": "Держите Omi рядом с телефоном и попробуйте снова.",
     "pairingPickerClosed": "Окно сопряжения закрыто.",

@@ -15841,7 +15841,7 @@ class AppLocalizationsUr extends AppLocalizations {
   String get pairingConnected => 'کنیکٹ ہو گیا';
 
   @override
-  String get pairingClosedCheckLight => 'سرخ روشنی نہیں؟ بٹن دبائیں جب تک Omi وائبریٹ نہ کرے۔';
+  String get pairingClosedCheckLight => 'روشنی نہیں؟ آن کرنے کے لیے بٹن ایک بار دبائیں۔';
 
   @override
   String get pairingClosedCheckCharge => 'اب بھی روشنی نہیں؟ اسے چند منٹ چارج کریں۔';

@@ -15593,7 +15593,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingConnected => '接続済み';
 
   @override
-  String get pairingClosedCheckLight => '赤いランプが点いていませんか？Omiが振動するまでボタンを押してください。';
+  String get pairingClosedCheckLight => 'ランプが点いていませんか？ボタンを1回押して電源を入れてください。';
 
   @override
   String get pairingClosedCheckCharge => 'まだ点灯しませんか？数分間充電してください。';

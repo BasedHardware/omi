@@ -15710,7 +15710,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get pairingConnected => 'מחובר';
 
   @override
-  String get pairingClosedCheckLight => 'אין אור אדום? לחצו על הכפתור עד ש-Omi ירטוט.';
+  String get pairingClosedCheckLight => 'אין אור? לחצו פעם אחת על הכפתור כדי להדליק אותו.';
 
   @override
   String get pairingClosedCheckCharge => 'עדיין אין אור? טענו אותו לכמה דקות.';

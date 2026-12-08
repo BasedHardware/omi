@@ -15935,7 +15935,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get pairingConnected => 'Συνδέθηκε';
 
   @override
-  String get pairingClosedCheckLight => 'Δεν υπάρχει κόκκινο φως; Πατήστε το κουμπί μέχρι να δονηθεί το Omi.';
+  String get pairingClosedCheckLight => 'Δεν ανάβει; Πατήστε το κουμπί μία φορά για να το ενεργοποιήσετε.';
 
   @override
   String get pairingClosedCheckCharge => 'Ακόμα δεν ανάβει; Φορτίστε το για λίγα λεπτά.';

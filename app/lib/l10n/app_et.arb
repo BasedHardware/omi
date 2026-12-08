@@ -4804,7 +4804,7 @@
     "firstMemoryKeepTalking": "Jätka rääkimist…",
     "permissionPrimingLocationSample": "Kohv Samiga · Kesklinn",
     "firstMemoryListeningPhone": "Kuulab sinu telefoni kaudu",
-    "pairingClosedCheckLight": "Punast tuld pole? Vajuta nuppu, kuni Omi vibreerib.",
+    "pairingClosedCheckLight": "Tuld pole? Vajuta nuppu üks kord, et see sisse lülitada.",
     "pairingClosedCheckCharge": "Ikka tuld pole? Lae seda paar minutit.",
     "pairingClosedCheckNear": "Hoia Omit telefoni kõrval ja proovi uuesti.",
     "pairingPickerClosed": "Sidumisaken suleti.",

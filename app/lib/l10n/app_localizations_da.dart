@@ -15819,7 +15819,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get pairingConnected => 'Forbundet';
 
   @override
-  String get pairingClosedCheckLight => 'Intet rødt lys? Tryk på knappen, indtil Omi vibrerer.';
+  String get pairingClosedCheckLight => 'Intet lys? Tryk én gang på knappen for at tænde den.';
 
   @override
   String get pairingClosedCheckCharge => 'Stadig intet lys? Oplad den i et par minutter.';
