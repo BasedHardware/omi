@@ -51,6 +51,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart' show ConversationTileState;
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
+import 'package:omi/services/experiments/home_empty_listening_hint.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_words_log.dart';
 import 'package:omi/services/live_preview/speech_after_end.dart';
@@ -947,6 +948,18 @@ class _ConversationsPageState extends State<ConversationsPage>
       items.add(const SizedBox(height: 10));
     }
 
+    // An Omi's Listening row is all Home shows: nothing listed, no finish, filter or explanation.
+    final omiListeningOnly = !hasListRows &&
+        defaultView &&
+        !convoProvider.hasActiveHomeFilter &&
+        source != null &&
+        source != 'phone' &&
+        convoProvider.homeEmptyExplanation == HomeEmptyExplanation.none &&
+        model.rows.length == 1 &&
+        model.rows.single is HomeLiveRow &&
+        (model.rows.single as HomeLiveRow).kind != HomeLiveKind.call &&
+        !(v3?.suppressListeningAfterFinish(captureId) ?? false);
+
     final Widget body;
     if (_cacheReadPending && !hasListRows) {
       body = const SliverToBoxAdapter(child: SizedBox.shrink());
@@ -962,6 +975,18 @@ class _ConversationsPageState extends State<ConversationsPage>
       );
     } else if (!hasListRows && loading) {
       body = _buildLoadingShimmer();
+    } else if (omiListeningOnly) {
+      // Only an Omi's Listening row, nothing listed yet: say when the conversation shows up (flag
+      // home-empty-listening-hint; off keeps the row alone).
+      body = ValueListenableBuilder<bool>(
+        valueListenable: HomeEmptyListeningHint.listenable,
+        builder: (context, on, _) => on
+            ? const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(child: NoConversationsHero(key: Key('home_empty_listening_hint'), listening: true)),
+              )
+            : const SliverToBoxAdapter(child: SizedBox.shrink()),
+      );
     } else if (!hasListRows && !model.isEmpty) {
       // Only the live row (or Finishing…): it opens Today on its own, with no hero under it.
       body = const SliverToBoxAdapter(child: SizedBox.shrink());

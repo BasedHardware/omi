@@ -12629,5 +12629,7 @@
     "activityLogTidiedPeople": "{count, plural, =1{סידר אדם אחד} other{סידר {count} אנשים}}",
     "yourDaysRecapTonight": "סיכום הערב בשעה {time}",
     "yourDaysNextMonth": "החודש הבא",
-    "yourDaysAskAboutWeek": "שאל על השבוע הזה"
+    "yourDaysAskAboutWeek": "שאל על השבוע הזה",
+    "homeListeningHintTitle": "השיחה שלך תופיע כאן",
+    "homeListeningHintMessage": "דברו כרגיל. סיכום יופיע כמה דקות אחרי שתסיימו."
 }

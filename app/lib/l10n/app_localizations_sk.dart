@@ -17097,4 +17097,10 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Vraveli ste, že bazalka vädne. Pripomenúť vám, aby ste ju poliali?';
+
+  @override
+  String get homeListeningHintTitle => 'Váš rozhovor sa zobrazí tu';
+
+  @override
+  String get homeListeningHintMessage => 'Hovorte ako zvyčajne. Zhrnutie sa zobrazí pár minút potom, ako skončíte.';
 }

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:omi/services/experiments/home_empty_listening_hint.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
 import 'package:omi/widgets/top_bar_glass.dart';
@@ -910,6 +911,131 @@ void main() {
       expect(find.byType(NoConversationsHero), findsNothing, reason: 'something is being captured: not a new account');
       expect(find.byType(EmptyConversationsWidget), findsNothing);
       await _dispose(tester, home);
+    });
+  });
+
+  group('home-empty-listening-hint', () {
+    final hint = find.byKey(const Key('home_empty_listening_hint'));
+    final hero = find.byType(NoConversationsHero);
+    const hintTitle = 'Your conversation shows up here';
+    const hintMessage = 'Talk as usual. A summary appears a few minutes after you finish.';
+
+    /// Home with nothing listed; [prepare] sets the capture and device before the first frame.
+    Future<_Home> emptyHome(WidgetTester tester, {required bool flag, void Function(_Home home)? prepare}) async {
+      HomeEmptyListeningHint.debugSetFlag(flag);
+      addTearDown(() => HomeEmptyListeningHint.debugSetFlag(false));
+      final home = await _pumpHome(tester, v3: true, prepare: prepare);
+      home.conversations
+        ..conversations = []
+        ..groupConversationsByDate();
+      home.liveOpen = false;
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump();
+      return home;
+    }
+
+    for (final flag in [true, false]) {
+      testWidgets('flag ${flag ? 'on' : 'off'}: an Omi listening with nothing listed', (tester) async {
+        await withClock(Clock.fixed(_now), () async {
+          final home = await emptyHome(tester, flag: flag);
+          expect(_placeholder, findsOneWidget, reason: 'the Listening row itself is unchanged');
+          expect(find.text('No conversations yet'), findsNothing);
+          if (flag) {
+            expect(hint, findsOneWidget);
+            expect(find.text(hintTitle), findsOneWidget);
+            expect(find.text(hintMessage), findsOneWidget);
+            expect(tester.getRect(hint).top, greaterThan(tester.getRect(_placeholder).bottom),
+                reason: 'the hint sits in the body under the row');
+          } else {
+            expect(hero, findsNothing, reason: "off is today's Home: the row alone");
+          }
+          await _dispose(tester, home);
+        });
+      });
+
+      testWidgets('flag ${flag ? 'on' : 'off'}: connected but not listening keeps No conversations yet',
+          (tester) async {
+        await withClock(Clock.fixed(_now), () async {
+          final home = await emptyHome(tester, flag: flag, prepare: (h) => h.capture.streaming = false);
+          expect(_placeholder, findsNothing);
+          expect(hint, findsNothing);
+          expect(find.text('No conversations yet'), findsOneWidget);
+          await _dispose(tester, home);
+        });
+      });
+
+      testWidgets('flag ${flag ? 'on' : 'off'}: no device keeps No conversations yet', (tester) async {
+        await withClock(Clock.fixed(_now), () async {
+          final home = await emptyHome(tester, flag: flag, prepare: (h) {
+            h.capture.streaming = false;
+            h.device.paired = null;
+          });
+          expect(hint, findsNothing);
+          expect(find.text('No conversations yet'), findsOneWidget);
+          await _dispose(tester, home);
+        });
+      });
+
+      testWidgets('flag ${flag ? 'on' : 'off'}: an explicit explanation wins over the hint', (tester) async {
+        await withClock(Clock.fixed(_now), () async {
+          final home = await emptyHome(tester, flag: flag);
+          home.conversations
+            ..homeEmptyExplanation = HomeEmptyExplanation.tooShort
+            ..ping();
+          await tester.pump();
+          expect(hint, findsNothing);
+          expect(find.text(hintTitle), findsNothing);
+          expect(_placeholder, findsOneWidget);
+          await _dispose(tester, home);
+        });
+      });
+
+      testWidgets('flag ${flag ? 'on' : 'off'}: the phone mic gets no hint', (tester) async {
+        await withClock(Clock.fixed(_now), () async {
+          final home = await emptyHome(tester, flag: flag, prepare: (h) => h.capture.source = 'phone');
+          expect(_placeholder, findsOneWidget);
+          expect(hint, findsNothing);
+          await _dispose(tester, home);
+        });
+      });
+    }
+
+    testWidgets('the hero keeps an explicit message over the listening copy', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const Scaffold(body: Center(child: NoConversationsHero(message: 'Too short', listening: true))),
+      ));
+      await tester.pump();
+      expect(find.text('No conversations yet'), findsOneWidget);
+      expect(find.text('Too short'), findsOneWidget);
+      expect(find.text(hintTitle), findsNothing);
+      expect(find.text(hintMessage), findsNothing);
+    });
+
+    testWidgets('flag on: right after End shows no hint', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        final home = await emptyHome(tester, flag: true);
+        expect(hint, findsOneWidget);
+        final pending = OptimisticProcessingPlaceholder.conversation(targetConversationId: 'live-1');
+        home.conversationsV3.startManualFinish(pending, null, captureId: home.capture.activeRecordingId);
+        await tester.pump();
+        expect(hint, findsNothing);
+        await _dispose(tester, home);
+      });
+    });
+
+    testWidgets('the flag turning on while listening shows the hint without a rebuild of Home', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        final home = await emptyHome(tester, flag: false);
+        expect(hint, findsNothing);
+        HomeEmptyListeningHint.debugSetFlag(true);
+        await tester.pump();
+        expect(hint, findsOneWidget);
+        await _dispose(tester, home);
+      });
     });
   });
 

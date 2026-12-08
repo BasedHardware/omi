@@ -5123,5 +5123,7 @@
     "yourDaysRecapTonight": "kokkuvõte täna kell {time}",
     "yourDaysNextMonth": "Järgmine kuu",
     "yourDaysAskAboutWeek": "Küsi selle nädala kohta",
-    "activityLogHistoryEmpty": "Pole midagi kuvada"
+    "activityLogHistoryEmpty": "Pole midagi kuvada",
+    "homeListeningHintTitle": "Sinu vestlus ilmub siia",
+    "homeListeningHintMessage": "Räägi nagu tavaliselt. Kokkuvõte ilmub paar minutit pärast lõpetamist."
 }

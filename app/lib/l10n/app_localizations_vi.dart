@@ -17099,4 +17099,11 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Bạn nói cây húng quế đang héo. Đặt lời nhắc tưới cây nhé?';
+
+  @override
+  String get homeListeningHintTitle => 'Cuộc trò chuyện của bạn sẽ hiện ở đây';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Cứ nói chuyện như bình thường. Bản tóm tắt sẽ hiện vài phút sau khi bạn nói xong.';
 }

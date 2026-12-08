@@ -16817,4 +16817,10 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => '你说罗勒蔫了。要我提醒你浇水吗？';
+
+  @override
+  String get homeListeningHintTitle => '你的对话会显示在这里';
+
+  @override
+  String get homeListeningHintMessage => '照常交谈即可。你结束后几分钟会出现摘要。';
 }

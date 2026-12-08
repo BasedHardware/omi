@@ -5123,5 +5123,7 @@
     "yourDaysRecapTonight": "samenvatting vanavond om {time}",
     "yourDaysNextMonth": "Volgende maand",
     "yourDaysAskAboutWeek": "Vraag over deze week",
-    "activityLogHistoryEmpty": "Niets te tonen"
+    "activityLogHistoryEmpty": "Niets te tonen",
+    "homeListeningHintTitle": "Je gesprek verschijnt hier",
+    "homeListeningHintMessage": "Praat zoals altijd. Een samenvatting verschijnt een paar minuten nadat je klaar bent."
 }

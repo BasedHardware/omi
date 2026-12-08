@@ -17150,4 +17150,11 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Вы сказали, что базилик вянет. Напомнить о поливе?';
+
+  @override
+  String get homeListeningHintTitle => 'Ваш разговор появится здесь';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Говорите как обычно. Краткое содержание появится через несколько минут после окончания.';
 }

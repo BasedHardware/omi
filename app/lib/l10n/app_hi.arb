@@ -5123,5 +5123,7 @@
     "yourDaysRecapTonight": "सारांश आज रात {time} बजे",
     "yourDaysNextMonth": "अगला महीना",
     "yourDaysAskAboutWeek": "इस सप्ताह के बारे में पूछें",
-    "activityLogHistoryEmpty": "दिखाने के लिए कुछ नहीं"
+    "activityLogHistoryEmpty": "दिखाने के लिए कुछ नहीं",
+    "homeListeningHintTitle": "आपकी बातचीत यहाँ दिखेगी",
+    "homeListeningHintMessage": "हमेशा की तरह बात करें। आपके खत्म करने के कुछ मिनट बाद सारांश दिखेगा।"
 }

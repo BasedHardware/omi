@@ -5158,5 +5158,7 @@
     "yourDaysRecapTonight": "özet bu akşam saat {time}",
     "yourDaysNextMonth": "Sonraki ay",
     "yourDaysAskAboutWeek": "Bu Hafta Hakkında Sor",
-    "activityLogHistoryEmpty": "Gösterilecek bir şey yok"
+    "activityLogHistoryEmpty": "Gösterilecek bir şey yok",
+    "homeListeningHintTitle": "Konuşmanız burada görünecek",
+    "homeListeningHintMessage": "Her zamanki gibi konuşun. Bitirdikten birkaç dakika sonra bir özet görünür."
 }

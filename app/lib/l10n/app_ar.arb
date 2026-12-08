@@ -5123,5 +5123,7 @@
     "yourDaysRecapTonight": "الملخص الليلة الساعة {time}",
     "yourDaysNextMonth": "الشهر التالي",
     "yourDaysAskAboutWeek": "اسأل عن هذا الأسبوع",
-    "activityLogHistoryEmpty": "لا شيء لعرضه"
+    "activityLogHistoryEmpty": "لا شيء لعرضه",
+    "homeListeningHintTitle": "ستظهر محادثتك هنا",
+    "homeListeningHintMessage": "تحدّث كالمعتاد. يظهر الملخص بعد بضع دقائق من انتهائك."
 }

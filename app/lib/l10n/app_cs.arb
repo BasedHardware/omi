@@ -5123,5 +5123,7 @@
     "yourDaysRecapTonight": "souhrn dnes večer v {time}",
     "yourDaysNextMonth": "Další měsíc",
     "yourDaysAskAboutWeek": "Zeptat se na tento týden",
-    "activityLogHistoryEmpty": "Nic k zobrazení"
+    "activityLogHistoryEmpty": "Nic k zobrazení",
+    "homeListeningHintTitle": "Váš rozhovor se zobrazí tady",
+    "homeListeningHintMessage": "Mluvte jako obvykle. Shrnutí se objeví pár minut poté, co skončíte."
 }

@@ -17152,4 +17152,10 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Bazylia więdnie. Przypomnieć o podlewaniu?';
+
+  @override
+  String get homeListeningHintTitle => 'Twoja rozmowa pojawi się tutaj';
+
+  @override
+  String get homeListeningHintMessage => 'Mów jak zwykle. Podsumowanie pojawi się kilka minut po zakończeniu.';
 }

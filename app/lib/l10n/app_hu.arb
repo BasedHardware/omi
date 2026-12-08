@@ -5219,5 +5219,7 @@
     "activityLogTidiedPeople": "{count, plural, =1{Rendbe tett 1 személyt} other{Rendbe tett {count} személyt}}",
     "yourDaysRecapTonight": "összefoglaló ma este {time}-kor",
     "yourDaysNextMonth": "Következő hónap",
-    "yourDaysAskAboutWeek": "Kérdezz erről a hétről"
+    "yourDaysAskAboutWeek": "Kérdezz erről a hétről",
+    "homeListeningHintTitle": "A beszélgetésed itt jelenik meg",
+    "homeListeningHintMessage": "Beszélj úgy, mint máskor. Pár perccel azután, hogy befejezed, megjelenik egy összefoglaló."
 }

@@ -5158,5 +5158,7 @@
     "yourDaysRecapTonight": "ringkasan malam ini pukul {time}",
     "yourDaysNextMonth": "Bulan berikutnya",
     "yourDaysAskAboutWeek": "Tanya Tentang Minggu Ini",
-    "activityLogHistoryEmpty": "Tidak ada yang bisa ditampilkan"
+    "activityLogHistoryEmpty": "Tidak ada yang bisa ditampilkan",
+    "homeListeningHintTitle": "Percakapan Anda muncul di sini",
+    "homeListeningHintMessage": "Bicara seperti biasa. Ringkasan muncul beberapa menit setelah Anda selesai."
 }

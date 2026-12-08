@@ -5123,5 +5123,7 @@
     "yourDaysRecapTonight": "santrauka šį vakarą {time}",
     "yourDaysNextMonth": "Kitas mėnuo",
     "yourDaysAskAboutWeek": "Klausti apie šią savaitę",
-    "activityLogHistoryEmpty": "Nėra ką rodyti"
+    "activityLogHistoryEmpty": "Nėra ką rodyti",
+    "homeListeningHintTitle": "Jūsų pokalbis bus rodomas čia",
+    "homeListeningHintMessage": "Kalbėkite kaip įprastai. Santrauka pasirodys praėjus kelioms minutėms po pabaigos."
 }

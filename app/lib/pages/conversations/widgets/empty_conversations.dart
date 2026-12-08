@@ -7,20 +7,24 @@ import 'package:omi/utils/l10n_extensions.dart';
 
 /// The unfiltered Home empty state, shared by initial and typed empty results.
 class NoConversationsHero extends StatelessWidget {
-  const NoConversationsHero({super.key, this.message});
+  const NoConversationsHero({super.key, this.message, this.listening = false});
 
   /// Why the list is empty after a recording that did not become a conversation.
   final String? message;
 
+  /// Under Home's Listening row: says when the conversation shows up. [message] wins.
+  final bool listening;
+
   @override
   Widget build(BuildContext context) {
+    final hint = listening && message == null;
     return Padding(
       padding: const EdgeInsets.only(bottom: 120),
       child: OmiEmptyState(
         icon: Icons.forum_rounded,
-        title: context.l10n.noConversationsYet,
+        title: hint ? context.l10n.homeListeningHintTitle : context.l10n.noConversationsYet,
         titleLayoutReference: context.l10n.noTasksYet,
-        message: message,
+        message: hint ? context.l10n.homeListeningHintMessage : message,
         messageLayoutReference: message == null ? context.l10n.tasksEmptyStateMessage : null,
       ),
     );

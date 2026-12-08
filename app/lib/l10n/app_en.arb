@@ -21192,5 +21192,13 @@
     "onboardingAgentExample47": "You said the basil was wilting. Want a watering reminder?",
     "@onboardingAgentExample47": {
         "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "homeListeningHintTitle": "Your conversation shows up here",
+    "@homeListeningHintTitle": {
+        "description": "Home empty state while an Omi is listening and the account has no conversations yet"
+    },
+    "homeListeningHintMessage": "Talk as usual. A summary appears a few minutes after you finish.",
+    "@homeListeningHintMessage": {
+        "description": "Home empty state message under homeListeningHintTitle: when the result appears"
     }
 }

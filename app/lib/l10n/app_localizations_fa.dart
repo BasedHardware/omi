@@ -17093,4 +17093,10 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'گفتید ریحان دارد پژمرده می‌شود. یادآوری کنم به آن آب بدهید؟';
+
+  @override
+  String get homeListeningHintTitle => 'گفتگوی شما اینجا نمایش داده می‌شود';
+
+  @override
+  String get homeListeningHintMessage => 'مثل همیشه صحبت کنید. چند دقیقه پس از پایان، خلاصه نمایش داده می‌شود.';
 }

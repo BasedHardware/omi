@@ -17238,4 +17238,10 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'துளசி வாடுவதாகச் சொன்னீர்கள். தண்ணீர் ஊற்ற நினைவூட்டவா?';
+
+  @override
+  String get homeListeningHintTitle => 'உங்கள் உரையாடல் இங்கே தோன்றும்';
+
+  @override
+  String get homeListeningHintMessage => 'வழக்கம் போல் பேசுங்கள். நீங்கள் முடித்த சில நிமிடங்களில் சுருக்கம் தோன்றும்.';
 }
