@@ -7427,6 +7427,118 @@
         "home-sample-conversation"
       ],
       "correlation": null
+    },
+    {
+      "id": "accessorySetupMigration",
+      "wire_name": "Accessory Setup Migration",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "no_pending_candidates",
+            "activation_timeout",
+            "session_invalidated",
+            "migration_attempts_exhausted",
+            "migration_deferred_busy",
+            "no_migration_items",
+            "migration_complete",
+            "migration_error",
+            "migration_timeout",
+            "picker_dismissed",
+            "dismissed",
+            "error",
+            "unknown"
+          ]
+        },
+        "migratedCount": {
+          "type": "int",
+          "wire_name": "migrated_count"
+        },
+        "remainingCount": {
+          "type": "int",
+          "wire_name": "remaining_count"
+        },
+        "attempts": {
+          "type": "int",
+          "wire_name": "attempts"
+        },
+        "pickerStarted": {
+          "type": "bool",
+          "wire_name": "picker_started"
+        },
+        "error": {
+          "type": "int",
+          "wire_name": "error",
+          "optional": true
+        },
+        "bluetoothPermission": {
+          "type": "enum",
+          "wire_name": "bluetooth_permission",
+          "values": [
+            "allowed",
+            "denied",
+            "restricted",
+            "not_determined",
+            "unknown"
+          ]
+        },
+        "authorizedCount": {
+          "type": "int",
+          "wire_name": "authorized_count",
+          "optional": true
+        }
+      },
+      "consumers": [
+        "ios-accessory-setup"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "connectAccessorySavedDevice",
+      "wire_name": "Connect Accessory Saved Device",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "savedDeviceAuthorized": {
+          "type": "bool",
+          "wire_name": "saved_device_authorized"
+        }
+      },
+      "consumers": [
+        "ios-accessory-setup"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "connectAccessoryListedDevice",
+      "wire_name": "Connect Accessory Listed Device",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "outcome": {
+          "type": "enum",
+          "wire_name": "outcome",
+          "values": [
+            "connected",
+            "failed",
+            "timeout",
+            "stopped"
+          ]
+        }
+      },
+      "consumers": [
+        "ios-accessory-setup"
+      ],
+      "correlation": null
     }
   ],
   "transport_dispositions": {

@@ -134,20 +134,24 @@ void main() {
     // A capture-session reset and a rebuilt handler must not repeat the same paid-period warning.
     scenario.handler.resetDialogFlag();
     scenario.recreateHandler();
+    scenario.captureChanged(recording: true);
+    scenario.setPlan(
+      PlanType.plus,
+      TranscriptionAllowanceSnapshot.modeOnDevice,
+      planAllowanceExhaustedReason,
+      currentPeriodEnd: 1800000000,
+    );
     scenario.captureChanged(recording: false);
     expect(scenario.queue.offers, 1);
     expect(scenario.queue.displays, 1);
 
-    // The next subscription period gets its own warning.
-    scenario.capture.freemiumThresholdReached = false;
-    scenario.captureChanged(recording: false);
+    // A period refresh makes the warning eligible even if the threshold stays active.
     scenario.setPlan(
       PlanType.plus,
       TranscriptionAllowanceSnapshot.modeOnDevice,
       planAllowanceExhaustedReason,
       currentPeriodEnd: 1802592000,
     );
-    scenario.capture.freemiumThresholdReached = true;
     scenario.captureChanged(recording: false);
     expect(scenario.queue.offers, 2);
     expect(scenario.queue.displays, 2);
@@ -214,7 +218,7 @@ void main() {
     scenario.captureChanged(recording: true);
     expect(scenario.queue.pendingIds, [kFreemiumPlansPromptId]);
 
-    scenario.setPlan(PlanType.architect, TranscriptionAllowanceSnapshot.modeBlocked, 'allowance_unavailable');
+    scenario.setPlan(PlanType.architect, TranscriptionAllowanceSnapshot.modeOnDevice, 'allowance_unavailable');
     scenario.captureChanged(recording: false);
     final displays = scenario.queue.displays;
     scenario.queue.dismiss();

@@ -12,6 +12,7 @@ from config.plan_catalog import configured_ladder_prices, validate_ladder_price
 from database.fsr_read_cache import fresh_reader, fresh_reads
 import database.play_subscriptions as play_subscriptions_db
 from utils import new_owner_offer, play_stripe_guard
+from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
 import os
@@ -598,7 +599,8 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
 
 
 @router.get('/v1/payments/available-plans', response_model=AvailablePlansResponse)
-def get_available_plans_endpoint(
+async def get_available_plans_endpoint(
+    request: Request,
     # Payment / plan surfaces must stay reachable even if BYOK fingerprints
     # drift (e.g. user rotated a key locally without re-activating). Otherwise
     # a broken-BYOK user can't see or change their plan to recover.
@@ -609,9 +611,23 @@ def get_available_plans_endpoint(
     x_storefront_region: Optional[str] = Header(None, alias=local_currency.REGION_HEADER),
 ):
     """Get available subscription plans with their price IDs and billing intervals."""
+    budget = billing_read_budget(request, 'available_plans')
+    response, localize = await run_billing_read(
+        budget, lambda: _get_available_plans(uid, x_app_platform, x_app_version, x_billing_currency)
+    )
+    if not localize:
+        return response
+    return await run_billing_read(
+        budget,
+        lambda: _localize_available_plans(response, uid, x_app_platform, x_storefront_region),
+        on_exhaustion=lambda: response,
+    )
+
+
+async def _get_available_plans(uid, x_app_platform, x_app_version, x_billing_currency):
     try:
         # Get user's current subscription to determine which plan is active
-        current_subscription = users_db.get_user_subscription(uid)
+        current_subscription = await read_billing_db(users_db.get_user_subscription, uid)
         current_price_id = None
         scheduled_price_id = None
         billing_currency = None
@@ -630,7 +646,15 @@ def get_available_plans_endpoint(
             )
         ):
             try:
-                stripe_sub = stripe.Subscription.retrieve(current_subscription.stripe_subscription_id).to_dict()
+                stripe_sub = (
+                    await read_billing_stripe(
+                        stripe_read,
+                        stripe.Subscription.retrieve,
+                        'subscriptions',
+                        'retrieve',
+                        current_subscription.stripe_subscription_id,
+                    )
+                ).to_dict()
                 billing_currency = subscription_currency(stripe_sub)
                 if stripe_sub and stripe_sub['items']['data']:
                     current_price_id = stripe_sub['items']['data'][0]['price']['id']
@@ -644,7 +668,14 @@ def get_available_plans_endpoint(
                     if customer_id:
                         try:
                             # Get all subscription schedules for this customer
-                            schedules = stripe.SubscriptionSchedule.list(customer=customer_id, limit=2)
+                            schedules = await read_billing_stripe(
+                                stripe_read,
+                                stripe.SubscriptionSchedule.list,
+                                'subscription_schedules',
+                                'list',
+                                customer=customer_id,
+                                limit=2,
+                            )
 
                             for schedule in schedules.data:
                                 # Check if this is an active schedule (not completed or canceled)
@@ -697,7 +728,7 @@ def get_available_plans_endpoint(
         # Architect record keeps its stored plan after the paid period ends,
         # and the mobile manage-only fast path would otherwise leave that user
         # with only their expired desktop SKU instead of the Omi Pro offer.
-        valid_subscription = users_db.get_user_valid_subscription(uid)
+        valid_subscription = await read_billing_db(users_db.get_user_valid_subscription, uid)
         current_plan = valid_subscription.plan if valid_subscription else PlanType.basic
         if not new_plans_enabled and current_plan == PlanType.operator:  # old clients: remapped Unlimited price
             current_plan = PlanType.unlimited
@@ -711,7 +742,11 @@ def get_available_plans_endpoint(
             if monthly_price_id:
                 try:
                     monthly_price = price_for_currency(
-                        stripe.Price.retrieve(monthly_price_id), billing_currency, allow_options=billed_in_option
+                        await read_billing_stripe(
+                            stripe_read, stripe.Price.retrieve, 'prices', 'retrieve', monthly_price_id
+                        ),
+                        billing_currency,
+                        allow_options=billed_in_option,
                     )
                     pricing_options.append(
                         PricingOption(
@@ -737,7 +772,11 @@ def get_available_plans_endpoint(
             if annual_price_id:
                 try:
                     annual_price = price_for_currency(
-                        stripe.Price.retrieve(annual_price_id), billing_currency, allow_options=billed_in_option
+                        await read_billing_stripe(
+                            stripe_read, stripe.Price.retrieve, 'prices', 'retrieve', annual_price_id
+                        ),
+                        billing_currency,
+                        allow_options=billed_in_option,
                     )
                     pricing_options.append(
                         PricingOption(
@@ -761,33 +800,35 @@ def get_available_plans_endpoint(
                         f"(price_id={annual_price_id}): {sanitize(str(e))}"
                     )
 
-        if billing_currency is None and current_plan == PlanType.basic and pricing_options:
-            try:
-                offer = local_currency.new_buyer_offer(
-                    x_app_platform,
-                    x_storefront_region,
-                    lambda: users_db.get_stripe_customer_id(uid),
-                    [option.id for option in pricing_options],
-                )
-            except Exception as e:  # noqa: BLE001 - today's catalog
-                logger.warning(f"Local currency offer unavailable: {type(e).__name__}")
-                offer = local_currency.BuyerOffer()
-            if offer.currency and offer.amounts:
-                return AvailablePlansResponse(plans=_localized_pricing_options(pricing_options, offer))
-
         if not pricing_options:
             raise HTTPException(
                 status_code=409 if billing_currency else 500,
                 detail="No plans are available in your billing currency. Please contact support.",
             )
 
-        return AvailablePlansResponse(plans=pricing_options)
+        return (
+            AvailablePlansResponse(plans=pricing_options),
+            billing_currency is None and current_plan == PlanType.basic,
+        )
 
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Error fetching available plans: {sanitize(str(e))}")
         raise HTTPException(status_code=500, detail="Failed to fetch available plans")
+
+
+async def _localize_available_plans(response, uid, platform, region):
+    try:
+        offer = await local_currency.billing_buyer_offer(
+            platform, region, lambda: users_db.get_stripe_customer_id(uid), [option.id for option in response.plans]
+        )
+    except Exception as exc:  # noqa: BLE001 - today's catalog
+        logger.warning('Local currency offer unavailable: %s', type(exc).__name__)
+        return response
+    if offer.currency and offer.amounts:
+        return AvailablePlansResponse(plans=_localized_pricing_options(response.plans, offer))
+    return response
 
 
 def _localized_pricing_options(options: List[PricingOption], offer: local_currency.BuyerOffer) -> List[PricingOption]:

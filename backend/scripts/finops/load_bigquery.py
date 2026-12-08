@@ -36,8 +36,22 @@ import uuid
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from assemble_spend_daily import assemble, read  # noqa: E402
 from assemble_unit_cost import COMPS  # noqa: E402
 import load_mercury  # noqa: E402
+import pull_vendor_balance  # noqa: E402
+from pull_stripe import RECOGNITION_FROM  # noqa: E402
+from settled_plan_costs import (  # noqa: E402
+    ALL_IN_COMPONENT,
+    MAX_BYTES,
+    MAX_DATES,
+    VARIABLE_COMPONENT,
+    allocate,
+    check_date_bound,
+    load_allocations,
+    plan_dates,
+    settlement_query,
+)
 
 AUTH_MODE = os.environ.get("FINOPS_AUTH", "local")  # 'local' (laptop cron) | 'cloudrun'
 if AUTH_MODE == "cloudrun":
@@ -334,8 +348,6 @@ def check_recognition_boundary(rows: list[dict], query=None) -> None:
     this run's slices. The run then fails, naming the spend backfill that restates the gap;
     a run that itself starts on or before RECOGNITION_FROM needs no check.
     """
-    from pull_stripe import RECOGNITION_FROM
-
     days = sorted(
         r["date"] for r in rows if r["line"] == "stripe_fees_subscription" and RECOGNIZED_NOTE in (r.get("note") or "")
     )
@@ -366,8 +378,6 @@ def load_spend_daily(
     replaced: set | None = None,
 ) -> dict:
     """Replace each producer's spend dates; add every replaced date to `replaced` when given."""
-    from assemble_spend_daily import assemble, read
-
     path = derived / "spend_daily.json"
     if not path.exists():
         return {}
@@ -477,8 +487,6 @@ def load_vendor_balance(raw: pathlib.Path, run_id: str, computed_at: str, ensure
     spend over the trailing snapshot window (recomputed whole, so the spread and
     reset rules can change without backfilling). Dark while the artifact is
     skipped: no table reads, writes or creation."""
-    import pull_vendor_balance
-
     path = raw / "vendor_balance_snapshot.json"
     if not path.exists():
         return {}
@@ -1039,15 +1047,6 @@ def refresh_settled_plan_allocations(dates: list[str], bq_fn, load_replace_fn) -
     ledger_all_in_total under each date's existing (run_id, computed_at) keeps Margin by plan
     reconciled without modifying base unit-cost driver rows or historical MRR rows.
     """
-    from settled_plan_costs import (
-        ALL_IN_COMPONENT,
-        MAX_BYTES,
-        MAX_DATES,
-        VARIABLE_COMPONENT,
-        allocate,
-        settlement_query,
-    )
-
     norm_dates = sorted({dt.date.fromisoformat(d).isoformat() for d in dates})
     if not norm_dates:
         return {}
@@ -1114,8 +1113,6 @@ def refresh_settled_plan_allocations(dates: list[str], bq_fn, load_replace_fn) -
 
 
 def main() -> None:
-    from settled_plan_costs import check_date_bound, load_allocations, plan_dates
-
     ap = argparse.ArgumentParser()
     ap.add_argument("--derived", required=True)
     ap.add_argument("--raw", required=True)

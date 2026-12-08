@@ -2714,7 +2714,9 @@ def _budget_counter(cause):
 
 
 def _dead_letter_counter(cause):
-    return finalization_service.OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(cause=cause)._value.get()
+    return finalization_service.OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(
+        cause=cause, engine='python', population='other'
+    )._value.get()
 
 
 @pytest.mark.anyio
@@ -3091,7 +3093,7 @@ async def test_success_path_is_unchanged_and_never_grants_a_requeue(monkeypatch,
 def test_dead_letter_counters_zero_initialize_the_closed_cause_set():
     causes = set(finalization_service.FINALIZATION_DEAD_LETTER_CAUSES)
     dead_letter_children = {
-        sample.labels['cause']
+        (sample.labels['cause'], sample.labels['engine'], sample.labels['population'])
         for sample in list(finalization_service.OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.collect())[0].samples
     }
     requeue_children = {
@@ -3100,7 +3102,9 @@ def test_dead_letter_counters_zero_initialize_the_closed_cause_set():
             0
         ].samples
     }
-    assert dead_letter_children == causes
+    assert dead_letter_children == {
+        (cause, 'python', population) for cause in causes for population in ('ordinary_sync', 'other')
+    }
     assert requeue_children == causes
     # The normalizer is load-bearing for the reconciler's wider live codes.
     assert finalization_service._normalize_dead_letter_cause('record_owner_contention') == 'unknown'

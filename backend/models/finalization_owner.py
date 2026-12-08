@@ -25,6 +25,34 @@ PIN_AUTHORITY_FIELD = 'go_finalization_pin_authority'
 REFUSAL = 'finalization_owned_elsewhere'
 
 
+def eligible_new_source(row: Mapping[str, Any], *, status: str | None = None) -> bool:
+    return (
+        row.get('source') in ('omi', 'phone')
+        and row.get('data_protection_level') in ('standard', 'enhanced')
+        and (row.get('status') if status is None else status) == 'completed'
+        and not any(
+            row.get(field)
+            for field in (
+                'recording',
+                'v3_derived',
+                'sync_live_target',
+                'sync_bridge_pending',
+                'sync_merged_into',
+                'capture_group',
+                'deleted',
+                'discarded',
+                'deferred',
+                'is_locked',
+                'is_call',
+                'calendar_event',
+                'calendar_event_id',
+                'photos',
+            )
+        )
+        and row.get('record_lane_owner') not in ('batch_live_v1', 'batch_sync_v1')
+    )
+
+
 def python_owns_finalization(row: Mapping[str, Any]) -> bool:
     if ENGINE_FIELD not in row:
         return EPOCH_FIELD not in row

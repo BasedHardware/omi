@@ -5682,11 +5682,10 @@
     "gcp_admin.yml": {
       "name": "Deploy Admin Dashboard to Cloud Run",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
+      "rationale": "Automatically deploy qualifying development pushes and dispatch production deploys manually through the approval gate.",
       "triggers": {
         "push": {
           "branches": [
-            "main",
             "development"
           ],
           "paths": [

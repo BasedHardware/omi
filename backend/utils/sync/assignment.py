@@ -8,12 +8,12 @@ no expiring lock that lets a late worker overwrite a newer transcript.
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from utils.sync import processing_hold, bridge_pending, go_finalization
+from utils.sync import processing_hold, bridge_pending
 from config.record_wal_duplicate import has_retained_custody
 from config.recorded_time import late_audio_intake_enabled
 from config.conversations_v3 import SPEECH_LANDED_FIELD
 from models.conversation_continuity import DEFAULT_GAP_SECONDS
-from models.finalization_owner import PIN_AUTHORITY_FIELD
+from models.finalization_owner import PIN_AUTHORITY_FIELD, eligible_new_source
 import time
 
 import logging
@@ -1065,7 +1065,7 @@ def assign_in_transaction(
             if any((row.get('data_protection_level') or 'enhanced') == 'enhanced' for row in [incoming, *records])
             else incoming['data_protection_level']
         )
-        if go_pin_authority is not None and created and not records and go_finalization.eligible_new_source(result):
+        if go_pin_authority is not None and created and not records and eligible_new_source(result):
             if processing_hold.FIELD in result:
                 result[processing_hold.FIELD][processing_hold.GO_CANDIDATE] = True
             elif (authority := go_pin_authority()) is not None:

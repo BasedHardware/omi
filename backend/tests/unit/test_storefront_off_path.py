@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from routers import payment
 from models.users import PlanType, Subscription, SubscriptionStatus
+from tests.support.billing_stripe import stub_billing_stripe
 
 
 @pytest.fixture(scope='module')
@@ -64,6 +65,7 @@ def test_v1_response_bytes_do_not_change_with_storefront_flag(
         'items': {'data': [{'price': {'id': f'price_{plan.upper()}_month'}}]},
     }
     monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda identifier: stripe_sub)
+    stub_billing_stripe(monkeypatch)
     headers = {'X-App-Platform': platform, 'X-App-Version': '99.0.0'}
     monkeypatch.delenv('STOREFRONT_LADDER_V1_ENABLED', raising=False)
     before = client.get('/v1/payments/available-plans', headers=headers)

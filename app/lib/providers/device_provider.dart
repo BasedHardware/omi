@@ -40,6 +40,7 @@ import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/notifications.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
@@ -1284,9 +1285,15 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   /// A reconnect the reader asked for (the phone mic sheet's Connect). The saved-pendant reconnect
   /// has no connecting state of its own, so its attempt shows as [isConnecting] on the header pill
   /// until it ends, connected or not. Completes when the attempt has ended.
+  ///
+  /// Under AccessorySetupKit a saved pendant the app was never given (from before the update, its
+  /// migration declined or refused) cannot reconnect at all, so Connect first offers Apple's picker
+  /// for it; picking it authorizes the saved identifier and the reconnect below then reaches it
+  /// (SCA-6563).
   Future<void> reconnectSavedDeviceFromUser(String trigger) async {
     updateConnectingStatus(true);
     try {
+      await AccessorySetup.instance.authorizeSaved(SharedPreferencesUtil().btDevice);
       await ServiceManager.instance().device.reconnectSavedDevice(trigger, userInitiated: true);
     } finally {
       updateConnectingStatus(false);
