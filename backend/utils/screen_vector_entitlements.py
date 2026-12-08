@@ -145,16 +145,20 @@ def _billed_price(uid: str, subscription: Any, *, force_refresh: bool, stripe_sn
         return price
 
 
+def needs_billed_identity(subscription: Any, *, force_refresh: bool = False) -> bool:
+    # Legacy-only hot paths can use the stored identity. The explicit GET
+    # refresh still checks the billed price used by the UI and allowance.
+    return bool(
+        _field(subscription, 'stripe_subscription_id')
+        and (force_refresh or configured_ladder_prices() or LADDER_V1_STRIPE_PRICES)
+    )
+
+
 def refresh_subscription(
     uid: str, subscription: Any, *, force_refresh: bool = False, stripe_snapshot: dict[str, Any] | None = None
 ) -> Any:
     """Copy only billed price identity, preserving real plan/period and input ownership."""
-    if not _field(subscription, 'stripe_subscription_id'):
-        return subscription
-    # With no ladder identity in service, every paid price retains legacy policy.
-    # Hot paths must not require a new desktop credential. Explicit GET refresh
-    # retains its existing provider read so current-price UI/allowance stay fresh.
-    if not force_refresh and not configured_ladder_prices() and not LADDER_V1_STRIPE_PRICES:
+    if not needs_billed_identity(subscription, force_refresh=force_refresh):
         return subscription
     price = _billed_price(uid, subscription, force_refresh=force_refresh, stripe_snapshot=stripe_snapshot)
     if isinstance(subscription, Mapping):

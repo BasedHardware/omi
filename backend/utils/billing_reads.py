@@ -2,14 +2,14 @@
 
 import asyncio
 import os
-from typing import Any, Callable, TypeVar
+from typing import Any, Awaitable, Callable, ParamSpec, TypeVar
 
 import stripe
 from fastapi import HTTPException, Request
 
 from database.firestore_read_scope import request_read_budget
 from database.redis_db import bounded_redis
-from utils.executors import db_executor, run_blocking
+from utils.executors import db_executor, run_blocking, stripe_executor
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import (
     LIST_READ_DEFAULT_BUDGET_SECONDS,
@@ -19,6 +19,7 @@ from utils.other.list_budget import (
 )
 
 T = TypeVar('T')
+P = ParamSpec('P')
 
 
 def billing_read_budget(request: Request, route: str) -> ListReadBudget:
@@ -31,7 +32,7 @@ def billing_read_budget(request: Request, route: str) -> ListReadBudget:
 
 async def run_billing_read(
     budget: ListReadBudget,
-    read: Callable[[], T],
+    read: Callable[[], Awaitable[T]],
     *,
     on_exhaustion: Callable[[], T] | None = None,
     fallback_mode: str = 'existing_prices',
@@ -39,16 +40,11 @@ async def run_billing_read(
     """Bound executor queueing and SDK/cache waits with the same deadline as RPCs."""
     deadline = asyncio.timeout(max(0, budget.remaining_seconds))
 
-    def read_before_deadline() -> T:
-        budget.check()
-        with bounded_redis():
-            return read()
-
     token = request_read_budget.set(budget)
     try:
         budget.check()
         async with deadline:
-            result = await run_blocking(db_executor, read_before_deadline)
+            result = await read()
         budget.check()  # Some legacy optional readers catch upstream errors.
         return result
     except TimeoutError:
@@ -76,6 +72,28 @@ async def run_billing_read(
         detail={'error': 'billing_read_budget_exhausted', 'retryable': True},
         headers={'Retry-After': '1'},
     )
+
+
+async def read_billing_db(read: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+    def read_on_worker() -> T:
+        budget = request_read_budget.get()
+        if budget is None:
+            return read(*args, **kwargs)
+        budget.check()
+        with bounded_redis():
+            return read(*args, **kwargs)
+
+    return await run_blocking(db_executor, read_on_worker)
+
+
+async def read_billing_stripe(read: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+    def read_on_worker() -> T:
+        budget = request_read_budget.get()
+        if budget is not None:
+            budget.check()
+        return read(*args, **kwargs)
+
+    return await run_blocking(stripe_executor, read_on_worker)
 
 
 def _stripe_client(timeout: float, api_key: str) -> tuple[stripe.StripeClient, type[Exception]]:

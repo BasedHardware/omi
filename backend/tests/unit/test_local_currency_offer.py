@@ -333,24 +333,24 @@ def _subscription_response():
     )
 
 
-def test_user_subscription_price_strings(env):
+async def test_user_subscription_price_strings(env):
     response = _subscription_response()
-    users_route._apply_local_currency_offer(response, 'fixture', 'android', 'JP')
+    await users_route._apply_local_currency_offer(response, 'fixture', 'android', 'JP')
     assert response.model_dump() == _subscription_response().model_dump()  # switch off
 
     env.on()
-    users_route._apply_local_currency_offer(response, 'fixture', 'android', None)
+    await users_route._apply_local_currency_offer(response, 'fixture', 'android', None)
     assert response.model_dump() == _subscription_response().model_dump()  # old app
-    users_route._apply_local_currency_offer(response, 'fixture', 'android', 'GB')
+    await users_route._apply_local_currency_offer(response, 'fixture', 'android', 'GB')
     assert [p.price_string for p in response.available_plans[0].prices] == ['£22.99/month', '£206.99/year']
 
     outside = _subscription_response()
-    users_route._apply_local_currency_offer(outside, 'fixture', 'android', 'FR')
+    await users_route._apply_local_currency_offer(outside, 'fixture', 'android', 'FR')
     assert outside.model_dump() == _subscription_response().model_dump()
 
     paid = _subscription_response()
     paid.subscription.plan = PlanType.unlimited_v2
-    users_route._apply_local_currency_offer(paid, 'fixture', 'android', 'GB')
+    await users_route._apply_local_currency_offer(paid, 'fixture', 'android', 'GB')
     assert paid.available_plans[0].prices[0].price_string == 'US$29.99/month'  # subscribers keep theirs
 
 

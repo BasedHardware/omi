@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import types
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import AsyncMock, ANY, MagicMock, patch
 
 from tests.support.billing_stripe import read_subscription_endpoint
 
@@ -638,7 +638,7 @@ def test_subscription_endpoint_falls_back_to_basic_when_no_valid_subscription():
     # instead of the basic plan the branch exists to return.
     with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=False)), patch.object(
         users_router, 'get_user_subscription', MagicMock(return_value=None)
-    ), patch.object(users_router, 'reconcile_basic_plan_with_stripe', MagicMock()), patch.object(
+    ), patch.object(users_router, 'reconcile_basic_plan_with_stripe', AsyncMock()), patch.object(
         users_router, 'get_user_valid_subscription', MagicMock(return_value=None)
     ), patch.object(
         users_router, 'get_monthly_usage_for_subscription', MagicMock(return_value={})
@@ -941,7 +941,7 @@ def test_subscription_snapshot_reuses_its_own_reads_for_the_allowance(
     ), patch.object(
         users_router, 'get_user_subscription', MagicMock(return_value=subscription)
     ), patch.object(
-        users_router, 'reconcile_basic_plan_with_stripe', MagicMock()
+        users_router, 'reconcile_basic_plan_with_stripe', AsyncMock()
     ), patch.object(
         users_router, 'get_user_valid_subscription', MagicMock(return_value=subscription)
     ), patch.object(
@@ -1206,7 +1206,7 @@ def test_closed_real_allowance_preserves_finite_snapshot_budget(monkeypatch, rea
     monkeypatch.setattr(users_router.users_db, 'get_stripe_customer_id', lambda uid: None)
     monkeypatch.setattr(users_router.users_db, 'is_byok_active', lambda uid: False)
     monkeypatch.setattr(users_router, 'get_user_subscription', lambda uid: subscription)
-    monkeypatch.setattr(users_router, 'reconcile_basic_plan_with_stripe', lambda *args, **kwargs: None)
+    monkeypatch.setattr(users_router, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
     monkeypatch.setattr(
         users_router,
         'get_user_valid_subscription',
@@ -1286,7 +1286,7 @@ def test_subscription_http_negotiates_catalog_ids_before_response_validation(
     monkeypatch.setattr(users_router.users_db, 'is_byok_active', lambda uid: False)
     monkeypatch.setattr(users_router, 'get_user_subscription', lambda uid: subscription.model_copy())
     monkeypatch.setattr(users_router, 'get_user_valid_subscription', lambda uid: subscription.model_copy())
-    monkeypatch.setattr(users_router, 'reconcile_basic_plan_with_stripe', lambda *args, **kwargs: None)
+    monkeypatch.setattr(users_router, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
     monkeypatch.setattr(users_router, 'get_monthly_usage_for_subscription', lambda uid: {'transcription_seconds': 10})
     monkeypatch.setattr(users_router, 'get_paid_plan_definitions', lambda *args, **kwargs: [])
     monkeypatch.setattr(users_router, 'should_hide_subscription_ui', lambda *args: False)

@@ -1,12 +1,14 @@
 """Exercise the request deadline through both billing GETs, with offline providers."""
 
+import asyncio
 import json
 import time
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from threading import Event
+from threading import Event, current_thread
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import requests
@@ -22,7 +24,8 @@ from database import redis_db
 from database.firestore_read_scope import request_read_budget
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from routers import payment, users
-from utils import local_currency
+from utils import billing_reads, local_currency
+from utils.other.list_budget import ListReadBudgetExhausted
 from utils.other.timeout import TimeoutMiddleware
 from utils.transcription_allowance import TranscriptionAllowance
 
@@ -40,7 +43,7 @@ def billing(monkeypatch):
     monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', '')
     monkeypatch.setattr(users, 'funded_processing_enabled', lambda _: False)
     monkeypatch.setattr(users, 'should_hide_subscription_ui', lambda *_: False)
-    monkeypatch.setattr(users, 'reconcile_basic_plan_with_stripe', lambda *_, **__: None)
+    monkeypatch.setattr(users, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
     monkeypatch.setattr(users.play_subscriptions_db, 'is_play_customer', lambda _: False)
     monkeypatch.setattr(
         users,
@@ -170,6 +173,41 @@ def test_handler_returns_inside_wall_if_sdk_does_not_return_in_time(billing):
         release.set()
 
 
+@pytest.mark.parametrize('path', [SUBSCRIPTION, PLANS])
+async def test_stalled_stripe_leaves_database_worker_free(billing, monkeypatch, path):
+    client, _ = billing
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '1')
+    monkeypatch.setattr(stripe, 'api_key', 'sk_test_fixture')
+    monkeypatch.setattr(users, 'get_generic_cache', lambda _: None)
+    entered = Event()
+    release = Event()
+    stripe_threads = []
+
+    def stall(self, method, url, **kwargs):
+        stripe_threads.append(current_thread().name)
+        entered.set()
+        release.wait(3)
+        raise requests.exceptions.ReadTimeout('fixture')
+
+    monkeypatch.setattr(requests.Session, 'request', stall)
+    with ThreadPoolExecutor(max_workers=1) as database_pool:
+        monkeypatch.setattr(billing_reads, 'db_executor', database_pool)
+        response_task = asyncio.create_task(asyncio.to_thread(client.get, path))
+        try:
+            assert await asyncio.to_thread(entered.wait, 2)
+            db_thread = await asyncio.wait_for(
+                billing_reads.read_billing_db(lambda: current_thread().name), timeout=0.5
+            )
+            assert db_thread != stripe_threads[0]
+            assert stripe_threads[0].startswith('stripe')
+            response = await asyncio.wait_for(response_task, timeout=2)
+            assert response.status_code == 503
+            assert response.headers['retry-after'] == '1'
+            assert response.json() == {'detail': {'error': 'billing_read_budget_exhausted', 'retryable': True}}
+        finally:
+            release.set()
+
+
 def test_subscription_success_and_every_rpc_uses_the_same_remaining_budget(billing, monkeypatch):
     client, api = billing
     calls = []
@@ -224,7 +262,7 @@ def test_local_currency_timeout_keeps_the_original_prices(billing, monkeypatch):
     monkeypatch.setattr(stripe, 'api_key', 'sk_test_fixture')
     monkeypatch.setattr(local_currency, 'offer_for', lambda *_: local_currency.DEFAULT)
     with monkeypatch.context() as no_offer:
-        no_offer.setattr(local_currency, 'cached_price_with_options', lambda price_id: {'id': price_id})
+        no_offer.setattr(local_currency, '_read_cached_options', lambda price_id: {'id': price_id})
         baseline = client.get(SUBSCRIPTION)
     assert baseline.status_code == 200
     monkeypatch.setattr(redis_db, 'get_generic_cache', lambda *_: None)
@@ -257,11 +295,12 @@ def test_local_currency_timeout_keeps_the_original_prices(billing, monkeypatch):
 
 
 def test_screen_vector_deadline_keeps_plan_and_allowance(billing, monkeypatch):
-    client, api = billing
+    client, _ = billing
 
-    def slow_capability(uid, *_args, **_kwargs):
-        api.batch_get_documents.side_effect = DeadlineExceeded('fixture')
-        users.users_db.get_stripe_customer_id(uid)
+    def slow_capability(*_args, **_kwargs):
+        budget = request_read_budget.get()
+        budget.mark_exhausted('deadline')
+        raise ListReadBudgetExhausted('deadline')
 
     monkeypatch.setattr(users.screen_vector_entitlements, 'resolve_subscription', slow_capability)
     response = client.get(SUBSCRIPTION)

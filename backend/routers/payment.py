@@ -12,7 +12,7 @@ from config.plan_catalog import configured_ladder_prices, validate_ladder_price
 from database.fsr_read_cache import fresh_reader, fresh_reads
 import database.play_subscriptions as play_subscriptions_db
 from utils import new_owner_offer, play_stripe_guard
-from utils.billing_reads import billing_read_budget, run_billing_read, stripe_read
+from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
 import os
@@ -621,10 +621,10 @@ async def get_available_plans_endpoint(
     )
 
 
-def _get_available_plans(uid, x_app_platform, x_app_version, x_billing_currency):
+async def _get_available_plans(uid, x_app_platform, x_app_version, x_billing_currency):
     try:
         # Get user's current subscription to determine which plan is active
-        current_subscription = users_db.get_user_subscription(uid)
+        current_subscription = await read_billing_db(users_db.get_user_subscription, uid)
         current_price_id = None
         scheduled_price_id = None
         billing_currency = None
@@ -643,11 +643,14 @@ def _get_available_plans(uid, x_app_platform, x_app_version, x_billing_currency)
             )
         ):
             try:
-                stripe_sub = stripe_read(
-                    stripe.Subscription.retrieve,
-                    'subscriptions',
-                    'retrieve',
-                    current_subscription.stripe_subscription_id,
+                stripe_sub = (
+                    await read_billing_stripe(
+                        stripe_read,
+                        stripe.Subscription.retrieve,
+                        'subscriptions',
+                        'retrieve',
+                        current_subscription.stripe_subscription_id,
+                    )
                 ).to_dict()
                 billing_currency = subscription_currency(stripe_sub)
                 if stripe_sub and stripe_sub['items']['data']:
@@ -662,7 +665,8 @@ def _get_available_plans(uid, x_app_platform, x_app_version, x_billing_currency)
                     if customer_id:
                         try:
                             # Get all subscription schedules for this customer
-                            schedules = stripe_read(
+                            schedules = await read_billing_stripe(
+                                stripe_read,
                                 stripe.SubscriptionSchedule.list,
                                 'subscription_schedules',
                                 'list',
@@ -721,7 +725,7 @@ def _get_available_plans(uid, x_app_platform, x_app_version, x_billing_currency)
         # Architect record keeps its stored plan after the paid period ends,
         # and the mobile manage-only fast path would otherwise leave that user
         # with only their expired desktop SKU instead of the Omi Pro offer.
-        valid_subscription = users_db.get_user_valid_subscription(uid)
+        valid_subscription = await read_billing_db(users_db.get_user_valid_subscription, uid)
         current_plan = valid_subscription.plan if valid_subscription else PlanType.basic
         if not new_plans_enabled and current_plan == PlanType.operator:  # old clients: remapped Unlimited price
             current_plan = PlanType.unlimited
@@ -735,7 +739,9 @@ def _get_available_plans(uid, x_app_platform, x_app_version, x_billing_currency)
             if monthly_price_id:
                 try:
                     monthly_price = price_for_currency(
-                        stripe_read(stripe.Price.retrieve, 'prices', 'retrieve', monthly_price_id),
+                        await read_billing_stripe(
+                            stripe_read, stripe.Price.retrieve, 'prices', 'retrieve', monthly_price_id
+                        ),
                         billing_currency,
                         allow_options=billed_in_option,
                     )
@@ -763,7 +769,9 @@ def _get_available_plans(uid, x_app_platform, x_app_version, x_billing_currency)
             if annual_price_id:
                 try:
                     annual_price = price_for_currency(
-                        stripe_read(stripe.Price.retrieve, 'prices', 'retrieve', annual_price_id),
+                        await read_billing_stripe(
+                            stripe_read, stripe.Price.retrieve, 'prices', 'retrieve', annual_price_id
+                        ),
                         billing_currency,
                         allow_options=billed_in_option,
                     )
@@ -807,9 +815,9 @@ def _get_available_plans(uid, x_app_platform, x_app_version, x_billing_currency)
         raise HTTPException(status_code=500, detail="Failed to fetch available plans")
 
 
-def _localize_available_plans(response, uid, platform, region):
+async def _localize_available_plans(response, uid, platform, region):
     try:
-        offer = local_currency.new_buyer_offer(
+        offer = await local_currency.billing_buyer_offer(
             platform, region, lambda: users_db.get_stripe_customer_id(uid), [option.id for option in response.plans]
         )
     except Exception as exc:  # noqa: BLE001 - today's catalog

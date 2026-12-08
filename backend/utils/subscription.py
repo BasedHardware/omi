@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Literal, Optional, Set, Tuple, overload
 from fastapi import HTTPException
 import stripe
 
-from utils.billing_reads import stripe_read
+from utils.billing_reads import read_billing_db, read_billing_stripe, stripe_read
 from database.firestore_read_scope import request_read_budget
 from utils import screen_vector_entitlements
 
@@ -1161,6 +1161,10 @@ def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
     different Stripe customer).
     """
     customer_id = users_db.get_stripe_customer_id(uid)
+    return _find_active_paid_subscription_for_customer(uid, customer_id)
+
+
+def _find_active_paid_subscription_for_customer(uid: str, customer_id: str | None) -> Optional[Subscription]:
     if not customer_id:
         return None
     try:
@@ -1853,7 +1857,13 @@ def _stored_paid_period_lapsed(subscription: Subscription) -> bool:
     return not end or datetime.fromtimestamp(end, tz=timezone.utc) < datetime.now(timezone.utc)
 
 
-def reconcile_basic_plan_with_stripe(
+def _persist_reconciled_subscription(uid: str, subscription: Subscription, customer_id: Any = None) -> None:
+    if customer_id and isinstance(customer_id, str):
+        users_db.set_stripe_customer_id(uid, customer_id)
+    users_db.update_user_subscription(uid, subscription.model_dump())
+
+
+async def reconcile_basic_plan_with_stripe(
     uid: str, subscription: Subscription | None, *, stripe_snapshot: Optional[Dict[str, Any]] = None
 ) -> Subscription | None:
     """
@@ -1872,8 +1882,12 @@ def reconcile_basic_plan_with_stripe(
     try:
         if subscription.stripe_subscription_id:
             try:
-                stripe_sub = stripe_read(
-                    stripe.Subscription.retrieve, 'subscriptions', 'retrieve', subscription.stripe_subscription_id
+                stripe_sub = await read_billing_stripe(
+                    stripe_read,
+                    stripe.Subscription.retrieve,
+                    'subscriptions',
+                    'retrieve',
+                    subscription.stripe_subscription_id,
                 )
             except Exception as e:
                 if request_read_budget.get() is not None and not (
@@ -1912,15 +1926,17 @@ def reconcile_basic_plan_with_stripe(
                                 subscription.cancel_at_period_end = stripe_sub_dict.get('cancel_at_period_end', False)
                                 subscription.current_price_id = price_id
                                 subscription.limits = get_plan_limits(plan_type)
-                                customer_id = stripe_sub_dict.get('customer')
-                                if customer_id and isinstance(customer_id, str):
-                                    users_db.set_stripe_customer_id(uid, customer_id)
-                                users_db.update_user_subscription(uid, subscription.model_dump())
+                                await read_billing_db(
+                                    _persist_reconciled_subscription, uid, subscription, stripe_sub_dict.get('customer')
+                                )
                                 return subscription
 
-        active = find_active_paid_subscription_for_user(uid)
+        customer_id = await read_billing_db(users_db.get_stripe_customer_id, uid)
+        if not customer_id:
+            return subscription
+        active = await read_billing_stripe(_find_active_paid_subscription_for_customer, uid, customer_id)
         if active:
-            users_db.update_user_subscription(uid, active.model_dump())
+            await read_billing_db(_persist_reconciled_subscription, uid, active)
             return active
 
     except Exception as e:

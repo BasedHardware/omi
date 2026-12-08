@@ -96,23 +96,27 @@ def payment_issue_from_stripe(
     return PaymentIssue(status=status, plan=plan)
 
 
+def needs_payment_issue_lookup(
+    stored: Optional[Subscription], stripe_subscription: Optional[Mapping[str, Any]]
+) -> bool:
+    if not stored or stored.plan != PlanType.basic:
+        return False
+    subscription_id = stored.stripe_subscription_id
+    # Organization grants store a one-time PaymentIntent here, not a subscription.
+    return bool(
+        subscription_id
+        and not subscription_id.startswith('pi_')
+        and stripe_subscription
+        and stripe_subscription.get('id') == subscription_id
+        and stripe_subscription.get('status') in RECOVERABLE_STATUSES
+    )
+
+
 def payment_issue_for(
     uid: str, stored: Optional[Subscription], stripe_subscription: Optional[Mapping[str, Any]]
 ) -> Optional[PaymentIssue]:
-    """The user's payable failed renewal, or None.
-
-    Reuses reconciliation's subscription snapshot and only reads its invoice for
-    a stored Basic plan. A failed reconciliation lookup never triggers a retry here.
-    """
-    if not stored or stored.plan != PlanType.basic:
-        return None
-    subscription_id = stored.stripe_subscription_id
-    # Organization grants store a one-time PaymentIntent here, not a subscription.
-    if not subscription_id or subscription_id.startswith('pi_'):
-        return None
-    if not stripe_subscription or stripe_subscription.get('id') != subscription_id:
-        return None
-    if stripe_subscription.get('status') not in RECOVERABLE_STATUSES:
+    """Reuse reconciliation's snapshot and only read its invoice for a stored Basic plan."""
+    if stripe_subscription is None or not needs_payment_issue_lookup(stored, stripe_subscription):
         return None
     try:
         invoice_id = stripe_subscription.get('latest_invoice')
