@@ -7,13 +7,20 @@ For the XIAO nRF52840 DevKit, see [`devkit/CMakePresets.json`](../devkit/CMakePr
 
 ## Workspace & Build
 
-The `west` workspace is not committed. Using the NCS version pinned in
-`scripts/ci/build-cv1.sh` (install via `nrfutil toolchain-manager`), create the
-workspace under `omi/firmware/v2.9.0` and build with sysbuild and the
-image-scoped config (do not create an untracked `prj.conf`):
+The `west` workspace is not committed. Install the NCS version pinned in
+`scripts/ci/build-cv1.sh` via `nrfutil toolchain-manager` (plus Python `ecdsa`,
+required by MCUboot's `imgtool` signing step — see `build-cv1.sh`), then
+initialize the workspace once and build with sysbuild and the image-scoped
+config (do not create an untracked `prj.conf`):
 
 ```bash
-cd omi/firmware/v2.9.0
+# One-time workspace bootstrap (run inside the nrfutil NCS shell; check build-cv1.sh for pinned SHA)
+mkdir -p omi/firmware/v2.9.0 && cd omi/firmware/v2.9.0
+west init -m https://github.com/nrfconnect/sdk-nrf --mr v2.9.0 .
+west update
+west zephyr-export
+
+# Build
 west build -b omi/nrf5340/cpuapp ../omi --sysbuild -d build --pristine always \
   -- -DBOARD_ROOT="$(cd .. && pwd)" -Domi_CONF_FILE="$(cd ../omi && pwd)/omi.conf"
 ```
@@ -62,8 +69,9 @@ without bumping patch versions or using SWD:
 3. **Never commit `+build` to `main`:** [`scripts/ci/cv1_release.py`](../scripts/ci/cv1_release.py)
    enforces plain `X.Y.Z` for QA and release builds.
 
-Flashing an unmodified older binary with a lower signed header version requires
-SWD ([`docs/cv1-bootloader.md`](../docs/cv1-bootloader.md)).
+Flashing an unmodified older binary with a lower signed header version — or
+recovering from a broken local build that cannot reach BLE (overwrite-only has
+no automatic runtime rollback) — requires SWD ([`docs/cv1-bootloader.md`](../docs/cv1-bootloader.md)).
 
 ## Release
 

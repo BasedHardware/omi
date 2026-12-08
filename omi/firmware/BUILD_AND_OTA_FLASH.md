@@ -13,4 +13,4 @@ so instructions stay in sync with the build.
 | MCUboot qualification & safe SWD wire flashing | [`docs/cv1-bootloader.md`](docs/cv1-bootloader.md) |
 | Release promotion, rollouts & `3.0.90–3.0.99` emergency reverts | [`docs/cv1-release-safety.md`](docs/cv1-release-safety.md), [`scripts/ci/README.md`](scripts/ci/README.md) |
 | Safe mode, simulator & fault injection | [`docs/safe-mode.md`](docs/safe-mode.md) |
-| DevKit (XIAO nRF52840, NCS 2.7.0) | [`devkit/CMakePresets.json`](devkit/CMakePresets.json) |
+| DevKit (XIAO nRF52840) | [`devkit/CMakePresets.json`](devkit/CMakePresets.json) |
