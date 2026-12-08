@@ -70,6 +70,20 @@ class TestListenCanaryRoutes(unittest.TestCase):
         live.update(plan(live, SECOND_SLOT, 10, 0))
         self.assertEqual(live['pathMatchers'][0]['pathRules'][0]['service'], SECOND_SLOT)
 
+    def test_plan_leaves_a_separate_display_rule_on_the_incumbent(self):
+        live = snapshot()
+        capture = {'paths': sorted(PATHS), 'service': INCUMBENT}
+        live['pathMatchers'][0]['pathRules'] = [
+            capture,
+            {'paths': sorted(DISPLAY_PATHS), 'service': INCUMBENT},
+            {'paths': ['/other'], 'service': 'other'},
+        ]
+        self.assertEqual(active_backend(live), INCUMBENT)
+        patch = plan(live, INCUMBENT, 0, 10)
+        self.assertEqual(patch['pathMatchers'][0]['pathRules'][1], live['pathMatchers'][0]['pathRules'][1])
+        list_rule = patch['pathMatchers'][0]['pathRules'][0]
+        self.assertEqual(frozenset(list_rule['paths']), PATHS)
+
     def test_plan_refuses_drift_and_skipped_stages(self):
         live = snapshot()
         with self.assertRaisesRegex(ValueError, 'one stage'):
