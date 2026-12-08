@@ -1,8 +1,30 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   isFirebaseTokenError,
   planFirebaseAdminInit,
 } from "@/lib/firebase/admin";
+import { firestoreDatabaseId } from "@/lib/firebase/database-id";
+
+describe("firestoreDatabaseId", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("uses the regional database for production or a project discovered by ADC", () => {
+    vi.stubEnv("NEXT_PUBLIC_FIRESTORE_DATABASE_ID", "");
+    expect(firestoreDatabaseId("based-hardware")).toBe("omi-uc1");
+    expect(firestoreDatabaseId(undefined)).toBe("omi-uc1");
+    expect(firestoreDatabaseId("based-hardware-dev")).toBe("(default)");
+  });
+
+  it("refuses the legacy production database while preserving a dev override", () => {
+    vi.stubEnv("NEXT_PUBLIC_FIRESTORE_DATABASE_ID", "(default)");
+    expect(() => firestoreDatabaseId("based-hardware")).toThrow(
+      /named database/
+    );
+    expect(firestoreDatabaseId("based-hardware-dev")).toBe("(default)");
+    vi.stubEnv("NEXT_PUBLIC_FIRESTORE_DATABASE_ID", "staging");
+    expect(firestoreDatabaseId("based-hardware-dev")).toBe("staging");
+  });
+});
 
 describe("isFirebaseTokenError", () => {
   it("classifies the SDK's bad-token codes (malformed, bad signature, expired, revoked)", () => {

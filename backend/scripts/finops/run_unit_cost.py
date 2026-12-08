@@ -38,6 +38,9 @@ import uuid
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1]))
+from database.firestore_target import PROD_DATABASE, PROD_PROJECT, resolve_database_id  # noqa: E402
+
 AUTH_MODE = os.environ.get("FINOPS_AUTH", "local")  # 'local' (laptop cron) | 'cloudrun'
 if AUTH_MODE == "cloudrun":
     import cloudrun as gcpauth  # noqa: E402
@@ -53,7 +56,10 @@ SETTLEMENT_LAG_DAYS = 2
 
 def firestore_database() -> str:
     """The Firestore database every pull in this run reads; recorded in the run manifest."""
-    return os.environ.get("FIRESTORE_DATABASE_ID") or "(default)"
+    database = resolve_database_id(PROD_PROJECT)
+    if database != PROD_DATABASE:
+        raise SystemExit(f"FinOps requires Firestore database {PROD_DATABASE}")
+    return database
 
 
 def pull_log_tail(log: pathlib.Path, n: int = 80) -> str:
@@ -271,6 +277,10 @@ def main() -> None:
     ap.add_argument("--recon-tolerance-pct", type=float, default=0.5)
     ap.add_argument("--allow-unsettled", action="store_true")
     a = ap.parse_args()
+    try:
+        firestore_database()
+    except ValueError as error:
+        ap.error(str(error))
 
     start = a.backfill_from or a.date
     end = a.date

@@ -182,7 +182,7 @@ jobs:
       - name: Deploy to Cloud Run Job
         id: deploy
         env:
-          FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
+          FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID || 'omi-uc1' }}
         run: |
           # Required mounts: a missing resource here must fail the deploy.
           secrets=/run/secrets/finops/OMI_PROMETHEUS_TOKEN/OMI_PROMETHEUS_TOKEN=OMI_PROMETHEUS_TOKEN:latest
@@ -218,7 +218,7 @@ jobs:
             fi
           done
           # INV-DATA-1: the database switch may only name a production database in based-hardware (SCA-6184).
-          case "$FIRESTORE_DATABASE_ID" in "(default)"|omi-uc1) ;; *) echo "FIRESTORE_DATABASE_ID=$FIRESTORE_DATABASE_ID is not a production database" >&2; exit 1;; esac
+          case "$FIRESTORE_DATABASE_ID" in omi-uc1) ;; *) echo "FIRESTORE_DATABASE_ID=$FIRESTORE_DATABASE_ID is not a production database" >&2; exit 1;; esac
           gcloud run jobs deploy "${{ env.SERVICE }}" \
             --project="${{ vars.GCP_PROJECT_ID }}" \
             --region="${{ env.REGION }}" \
