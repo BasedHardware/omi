@@ -28,7 +28,7 @@ import os
 import struct
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Tuple, cast
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import config.speaker_match_scores as match_scores
 
