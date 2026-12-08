@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from models.conversation import SearchRequest  # noqa: E402
 from utils.conversations.mcp_transcript_search import search_transcript_conversation_ids  # noqa: E402
 from utils.conversations.search import ConversationSearchUnavailableError  # noqa: E402
+from utils.other.list_budget import ListReadBudget  # noqa: E402
 
 
 def _conv(cid: str) -> dict:
@@ -121,6 +122,78 @@ def test_semantic_branch_skipped_for_later_pages_and_empty_query(monkeypatch, pa
     )
     assert result['current_page'] == page
     transcript.assert_not_awaited()
+
+
+@pytest.mark.parametrize('is_locked', [False, True])
+def test_exact_public_search_applies_lock_gate_and_projection_with_budget(monkeypatch, is_locked):
+    conversation_id = 'e8c05000-52f0-4a95-951c-ccd715523429'
+    row = {
+        'id': conversation_id,
+        'is_locked': is_locked,
+        'structured': {'title': 'Private title'},
+        'transcript_segments': [{'text': 'Private transcript'}],
+    }
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + 5)
+    hydrated = {}
+    healed = MagicMock()
+    projected = []
+    redacted = []
+
+    def get_by_id(_uid, _ids, **kwargs):
+        hydrated.update(kwargs)
+        return [row]
+
+    def project(conversation):
+        projected.append(conversation)
+        return conversation
+
+    def redact(conversations):
+        redacted.append(list(conversations))
+        return conversations
+
+    monkeypatch.setattr(conv, 'parse_exact_conversation_reference', lambda _query: conversation_id)
+    monkeypatch.setattr(conv.conversations_db, 'get_conversations_by_id_without_photos', get_by_id)
+    monkeypatch.setattr(conv, '_heal_locked_conversations_if_eligible', healed)
+    monkeypatch.setattr(conv.transcribing_hold, 'project', project)
+    monkeypatch.setattr(conv, 'redact_conversations_for_list', redact)
+
+    result = asyncio.run(
+        conv._search_conversation_page(SearchRequest(query=conversation_id), 'u1', None, None, request_budget=budget)
+    )
+
+    assert hydrated['read_budget'] is budget
+    healed.assert_called_once_with('u1', [row])
+    assert result['items'] == ([] if is_locked else [row])
+    assert projected == ([] if is_locked else [row])
+    assert redacted == ([[]] if is_locked else [[row]])
+
+
+def test_exact_candidate_search_keeps_locked_row_raw_without_access_writes(monkeypatch):
+    conversation_id = 'e8c05000-52f0-4a95-951c-ccd715523429'
+    row = {
+        'id': conversation_id,
+        'is_locked': True,
+        'structured': {'title': 'Private title'},
+        'transcript_segments': [{'text': 'Private transcript'}],
+    }
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + 5)
+    healed = MagicMock()
+    projected = MagicMock(side_effect=lambda conversation: conversation)
+    redacted = MagicMock()
+    monkeypatch.setattr(conv, 'parse_exact_conversation_reference', lambda _query: conversation_id)
+    monkeypatch.setattr(conv.conversations_db, 'get_conversations_by_id_without_photos', lambda *_a, **_kw: [row])
+    monkeypatch.setattr(conv, '_heal_locked_conversations_if_eligible', healed)
+    monkeypatch.setattr(conv.transcribing_hold, 'project', projected)
+    monkeypatch.setattr(conv, 'redact_conversations_for_list', redacted)
+
+    result = asyncio.run(
+        conv.search_task_conversation_candidates(SearchRequest(query=conversation_id), 'u1', budget=budget)
+    )
+
+    assert result['items'] == [row]
+    healed.assert_not_called()
+    projected.assert_not_called()
+    redacted.assert_not_called()
 
 
 @pytest.mark.parametrize('per_page,expected_cap', [(100, 200), (250, 250)])
@@ -279,7 +352,7 @@ def test_injected_typesense_timeout_keeps_503_contract_and_emits_attribution(mon
 
     fake_client.collections['conversations'].documents.search.side_effect = timeout_after_one_read
     constructor = MagicMock(return_value=fake_client)
-    monkeypatch.setattr(conversation_search.typesense, 'Client', constructor)
+    monkeypatch.setattr(conversation_search.typesense, 'Client', constructor, raising=False)
 
     app = FastAPI()
     app.include_router(conv.router)
