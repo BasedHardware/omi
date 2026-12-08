@@ -399,6 +399,16 @@ checks:
     triggers: ["scripts/worktree_env_doctor.py", ".github/scripts/test_worktree_env_doctor.py", "scripts/pre-push", "backend/scripts/needs-typecheck.sh", ".gitignore", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "One episodes-branch push took four attempts, each failing minutes into preflight on a missing local prerequisite (app package_config.json, backend/.venv, a SwiftPM .build recording absent binary artifacts); the doctor must stay the first phase and keep its triggers in step with the hook"
+  - id: required-check-triggers
+    command: ["python3", ".github/scripts/check_required_check_triggers.py"]
+    triggers: [".github/workflows/**", ".github/scripts/check_required_check_triggers.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#27478 / SCA-6392: catch path filters that suppress required checks before reaching the always-run backend gate"
+  - id: required-check-trigger-tests
+    command: ["python3", ".github/scripts/test_check_required_check_triggers.py"]
+    triggers: [".github/workflows/**", ".github/scripts/check_required_check_triggers.py", ".github/scripts/test_check_required_check_triggers.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#27478 / SCA-6392: exercise the required-check path-filter guard before push, including against candidate workflow definitions"
   - id: workflow-template-guards
     command: ["python3", ".github/scripts/test_check_workflow_template_guards.py"]
     triggers: [".github/workflows/**", ".github/scripts/check_workflow_template_guards.py", ".github/scripts/test_check_workflow_template_guards.py", ".github/checks-manifest.yaml"]
