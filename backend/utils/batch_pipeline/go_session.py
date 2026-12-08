@@ -14,61 +14,13 @@ import httpx
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
-from config.go_batch import production_session_cohort, session_cohort_contains, session_edge_key, workerd_endpoint
-from database.batch_engine_pin import EnginePin
+from config.go_batch import session_edge_key, workerd_endpoint
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable, read_workerd_receipt
 
 ADMISSION_PATH = '/internal/batch/session-admissions'
 MAX_ADMISSION_BYTES = 156 << 20  # Leave headroom below workerd's 160 MiB body cap.
 MAX_ADMISSION_UNIT_SECONDS = 3600  # Mono PCM16 at 16 kHz plus base64 fits in one request.
 MAX_UPLOAD_CHUNKS = 128
-STEP0_DAILY_ATTEMPTS = 500
-DAY_SECONDS = 24 * 60 * 60
-PYTHON_PIN = EnginePin()
-
-
-def owner_pin(uid, store=None):
-    from database.batch_engine_pin import owner_reference, read_pin
-    from database.batch_pipeline_store import FirestoreStore
-    from utils.sync.stage import current_stage
-
-    if store is None:
-        store = FirestoreStore(f'batch_pipeline_{current_stage()}')
-    snapshot = owner_reference(store, uid).get(timeout=2, retry=None)
-    return read_pin(snapshot.to_dict() or {})
-
-
-def _reserve_step0_attempt(uid):
-    from database.redis_db import bounded_redis, reserve_rate_limit_slot
-    from redis.exceptions import RedisError
-
-    day = int(time.time()) // DAY_SECONDS
-    owner = hashlib.sha256(uid.encode()).hexdigest()
-    try:
-        with bounded_redis():
-            allowed, _, _ = reserve_rate_limit_slot(
-                f'{day}:{owner}', 'batch-session-step0', STEP0_DAILY_ATTEMPTS, DAY_SECONDS
-            )
-    except RedisError as error:
-        raise GoAdmissionUnavailable('Go Batch Step 0 attempt counter unavailable') from error
-    if not allowed:
-        raise GoAdmissionUnavailable('Go Batch Step 0 daily attempt limit reached')
-
-
-def _limited_owner_pin(uid, store):
-    # Charge before Firestore and keep the slot even if the request is retried or the read fails.
-    if production_session_cohort():
-        _reserve_step0_attempt(uid)
-    return owner_pin(uid, store)
-
-
-async def admission_pin(uid, store=None):
-    """Use one non-retrying point read for cohort uploads and none for other owners."""
-    from utils.executors import db_executor, run_blocking
-
-    if not session_cohort_contains(uid):
-        return PYTHON_PIN
-    return await run_blocking(db_executor, _limited_owner_pin, uid, store)
 
 
 def is_handle(handle):

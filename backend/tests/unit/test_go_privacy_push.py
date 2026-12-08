@@ -197,8 +197,15 @@ def test_prod_step0_privacy_projection_and_push_are_cohort_only(destination, mon
     send = MagicMock()
     monkeypatch.setattr(batch_go_privacy, '_send', send)
 
-    assert batch_go_privacy.legacy_projection_enabled('cohort-owner')
-    assert not batch_go_privacy.legacy_projection_enabled('ordinary-python')
+    assert batch_go_privacy.in_privacy_scope('cohort-owner')
+    assert not batch_go_privacy.in_privacy_scope('ordinary-python')
     batch_go_privacy.push_owner_privacy(client, 'ordinary-python')
+    assert batch_go_privacy.push_conversation_deletion('ordinary-python', 'python-conversation')
     client.collection.assert_not_called()
     send.assert_not_called()
+
+    assert batch_go_privacy.push_conversation_deletion('prior-owner', 'go-conversation', required=True)
+    send.assert_called_once_with(
+        ('https://fixture.invalid/internal/batch/privacy/conversation-delete', 'fixture-audience'),
+        {'uid': 'prior-owner', 'conversation_id': 'go-conversation'},
+    )

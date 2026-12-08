@@ -59,9 +59,13 @@ def authority_fields(family: str, previous: dict, patch: dict | None, merge: boo
     return {**fields, 'go_revision': firestore.SERVER_TIMESTAMP}
 
 
-def legacy_projection_enabled(uid: str) -> bool:
+def legacy_projection_enabled() -> bool:
     """Keep the refresh source current even when HTTP delivery is disabled."""
-    return bool(workerd_url()) and (not production_session_cohort() or session_cohort_contains(uid))
+    return bool(workerd_url())
+
+
+def in_privacy_scope(uid: str) -> bool:
+    return not production_session_cohort() or session_cohort_contains(uid)
 
 
 def project_legacy_authority(transaction, client, reference, before, patch, merge) -> None:
@@ -124,7 +128,7 @@ def _send(target: tuple[str, str], body: dict) -> None:
 
 def push_owner_privacy(client, uid: str) -> None:
     """Use the current committed revision, even when a later writer won the race."""
-    if not legacy_projection_enabled(uid):
+    if not in_privacy_scope(uid):
         return
     try:
         target = _target()
@@ -157,6 +161,9 @@ def push_owner_privacy(client, uid: str) -> None:
 
 
 def push_conversation_deletion(uid: str, conversation_id: str, *, required: bool = False) -> bool:
+    # A durable notice for recorded Go custody still requires delivery after cohort handback.
+    if not required and not in_privacy_scope(uid):
+        return True
     try:
         target = _target()
         if target is not None:
