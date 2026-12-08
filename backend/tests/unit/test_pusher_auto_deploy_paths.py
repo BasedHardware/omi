@@ -14,6 +14,8 @@ def _trigger_paths() -> set[str]:
     paths_start = lines.index('    paths:') + 1
     paths = set()
     for line in lines[paths_start:]:
+        if line.startswith('      #'):
+            continue
         if not line.startswith('      - '):
             break
         paths.add(line.split("'", 2)[1])
@@ -56,6 +58,9 @@ def test_pusher_auto_deploy_tracks_its_shared_lifecycle_and_observability_import
         # SCA-6392: admission treats the whole directory as deployment controls,
         # so a finops or tooling script change must requalify like a probe change.
         'backend/scripts/**',
+        # Admission also compares the composed manifest's Pusher projection.
+        'backend/deploy/runtime_env.yaml',
+        'backend/deploy/compose_runtime_env.py',
         'backend/deploy/runtime_env/**',
         'config/diarization-cohort-stages.json',
         # Bound by source admission; a change requires a fresh qualification.
@@ -85,6 +90,12 @@ def test_pusher_auto_deploy_triggers_on_every_source_admission_control_path():
         for line in block.group(1).splitlines()
         if line.strip() and not line.strip().startswith('#')
     ]
+    manifest = re.search(r'RUNTIME_ENV_MANIFEST = ROOT / "([^"]+)"', source)
+    assert manifest is not None
     triggers = _trigger_paths()
     unwatched = [path for path in controls if not any(_covers(trigger, path) for trigger in triggers)]
     assert unwatched == []
+    # Admission also refuses when the composed manifest's Pusher projection
+    # differs, so the manifest and its composer must requalify the same way.
+    assert any(_covers(trigger, manifest.group(1)) for trigger in triggers)
+    assert any(_covers(trigger, 'backend/deploy/compose_runtime_env.py') for trigger in triggers)

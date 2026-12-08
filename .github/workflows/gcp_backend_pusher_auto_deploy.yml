@@ -37,6 +37,10 @@ on:
       - 'backend/Dockerfile.roles'
       - '.dockerignore'
       - 'backend/scripts/**'
+      # The composed manifest carries the Pusher runtime projection that
+      # admission compares semantically, and its composer writes it.
+      - 'backend/deploy/runtime_env.yaml'
+      - 'backend/deploy/compose_runtime_env.py'
       - 'backend/deploy/runtime_env/**'
       - 'config/diarization-cohort-stages.json'
       - '.github/scripts/verify_backend_release_admission.py'
