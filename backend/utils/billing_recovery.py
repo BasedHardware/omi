@@ -83,7 +83,7 @@ def local_hour(time_zone: Any, now: Optional[datetime] = None) -> Optional[int]:
         return None
     try:
         zone = ZoneInfo(time_zone)
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):
         return None
     return (now or datetime.now(timezone.utc)).astimezone(zone).hour
 

@@ -167,6 +167,11 @@ def test_local_hour_reads_the_stored_zone(zone, utc_hour, expected):
     assert billing_recovery.local_hour(zone, now) == expected
 
 
+@pytest.mark.parametrize('zone', ['America', 'Europe/', 'x' * 5000, '../etc/passwd'])
+def test_local_hour_treats_a_malformed_zone_as_unknown(zone):
+    assert billing_recovery.local_hour(zone) is None
+
+
 @pytest.mark.parametrize(
     'hour, quiet', [(21, False), (22, True), (23, True), (0, True), (7, True), (8, False), (None, True)]
 )

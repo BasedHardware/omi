@@ -1494,7 +1494,7 @@ async def _schedule_payment_recovery_notification(
         hour = billing_recovery.local_hour(await run_blocking(db_executor, notification_db.get_user_time_zone, uid))
         quiet = billing_recovery.in_quiet_hours(hour)
         if trial_mode == 'dry_run' or quiet:
-            # Claims nothing, so a later trigger for this invoice can still send.
+            # Claims nothing. No later webhook re-triggers this invoice, so a skipped push is lost, not delayed.
             logger.info(
                 'trial decline push skipped mode=%s quiet=%s uid=%s invoice=%s local_hour=%s',
                 trial_mode,
