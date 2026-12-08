@@ -182,6 +182,14 @@ static int lsm6dsl_timestamp_read(uint32_t *ts)
     return 0;
 }
 
+void lsm6dsl_power_off(void)
+{
+    int rc = gpio_pin_configure_dt(&lsm6dsl_en, GPIO_OUTPUT_INACTIVE);
+    if (rc) {
+        LOG_ERR("IMU rail disable failed (%d)", rc);
+    }
+}
+
 void lsm6dsl_time_prepare_for_system_off(void)
 {
     /* Requires a valid UTC epoch to be meaningful. */
@@ -247,6 +255,16 @@ int lsm6dsl_time_boot_adjust_rtc(void)
     if (base_epoch_s == 0) {
         LOG_DBG("boot adjust: no saved base");
         return 0;
+    }
+    /* An early critical cutoff can precede consumption of a saved base.
+     * A power-cycled sensor has lost its timer; never apply its wrapped delta. */
+    uint8_t ctrl;
+    err = i2c_reg_read_byte_dt(&lsm6dsl_i2c, LSM6DS_REG_CTRL10_C, &ctrl);
+    if (err) {
+        return err;
+    }
+    if (!(ctrl & LSM6DS_CTRL10_TIMER_EN)) {
+        return app_settings_save_lsm6dsl_time_base(0, 0);
     }
     LOG_INF("boot adjust: base_epoch_s=%llu base_ts=0x%06x", base_epoch_s, base_ts & 0x00FFFFFFu);
 

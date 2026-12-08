@@ -20,6 +20,8 @@ file(GLOB app_sources
     src/dock_wake.c
     src/mic.c
     src/battery.c
+    src/battery_adc.c
+    src/lib/core/battery_soc.c
     src/led.c
     src/haptic.c
     src/sd_card.c
