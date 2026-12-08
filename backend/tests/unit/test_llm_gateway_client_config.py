@@ -715,13 +715,22 @@ def test_llm_gateway_headers_never_forward_client_supplied_junk_platform() -> No
         assert LLM_GATEWAY_APP_PLATFORM_HEADER not in llm_gateway_headers(feature='chat_agent', platform=junk)
 
 
-def test_gateway_client_sends_budget_only_for_live_eligible_scope():
+@pytest.mark.parametrize(
+    'feature_name, flex, header',
+    [
+        ('conv_structure', 'on', background_flex.BUDGET_HEADER),
+        ('conversation_v3_summary', 'off', background_flex.BUDGET_HEADER),
+        ('conversation_v3_summary', 'on', background_flex.SUMMARY_BUDGET_HEADER),
+    ],
+)
+def test_gateway_client_sends_budget_only_for_live_eligible_scope(monkeypatch, feature_name, flex, header):
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', flex)
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'on')
     model = GatewayContextChatOpenAI(
-        api_key='test', model='omi:auto:conv-structure', omi_gateway_feature='conv_structure'
+        api_key='test', model=f"omi:auto:{feature_name.replace('_', '-')}", omi_gateway_feature=feature_name
     )
     now = datetime.now(timezone.utc)
-    feature = frozenset({'conv_structure'})
-    header = background_flex.BUDGET_HEADER
+    feature = frozenset({feature_name})
 
     def headers():
         return model._get_request_payload([HumanMessage(content='Synthetic prompt')]).get('extra_headers', {})
