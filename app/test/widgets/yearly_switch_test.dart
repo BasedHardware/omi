@@ -12,6 +12,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/settings/widgets/yearly_switch.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/experiments/yearly_switch_prompt_gate.dart';
 import 'package:omi/ui/ui.dart';
@@ -174,6 +175,7 @@ Future<_Usage> _pump(
   int? periodEnd,
   PlayBillingConfig? play,
   ConversationProvider? conversations,
+  HomeProvider? tabs,
 }) async {
   tester.view.physicalSize = const Size(430, 932);
   tester.view.devicePixelRatio = 1;
@@ -204,6 +206,7 @@ Future<_Usage> _pump(
       providers: [
         ChangeNotifierProvider<UsageProvider>.value(value: usage),
         if (conversations != null) ChangeNotifierProvider<ConversationProvider>.value(value: conversations),
+        if (tabs != null) ChangeNotifierProvider<HomeProvider>.value(value: tabs),
       ],
       child: MaterialApp(
         theme: buildOmiTheme(),
@@ -533,6 +536,60 @@ void main() {
       analytics.expectSingle('Subscription Yearly Switch Shown', {'surface': 'home'});
       expect(SharedPreferencesUtil().yearlySwitchHomeShows, 1);
       expect(SharedPreferencesUtil().yearlySwitchHomeShownAt, greaterThan(0));
+    });
+
+    testWidgets('a rebuild while another tab is in front spends no showing', (tester) async {
+      final backend = _Backend(offer: _offer());
+      final tabs = HomeProvider()..selectedIndex = HomeProvider.homeTab + 1;
+      addTearDown(tabs.dispose);
+      final conversations = _Conversations(const Duration(days: 1));
+      await _pump(tester, row(backend), periodEnd: _renewsIn(3), conversations: conversations, tabs: tabs);
+
+      // The app resumed on Tasks: Home's kept-alive slot rebuilds behind it.
+      await _pump(tester, row(backend), periodEnd: _renewsIn(3), conversations: conversations, tabs: tabs);
+      expect(rowKey, findsOneWidget);
+
+      expect(SharedPreferencesUtil().yearlySwitchHomeShows, 0);
+      expect(SharedPreferencesUtil().yearlySwitchHomeShownAt, 0);
+      expect(analytics.propertiesOf('Subscription Yearly Switch Shown'), isEmpty);
+    });
+
+    testWidgets('coming back to Home starts the showing that waited', (tester) async {
+      final backend = _Backend(offer: _offer());
+      final tabs = HomeProvider()..selectedIndex = HomeProvider.homeTab + 1;
+      addTearDown(tabs.dispose);
+      await _pump(
+        tester,
+        row(backend),
+        periodEnd: _renewsIn(3),
+        conversations: _Conversations(const Duration(days: 1)),
+        tabs: tabs,
+      );
+      expect(SharedPreferencesUtil().yearlySwitchHomeShows, 0);
+
+      tabs.setIndex(HomeProvider.homeTab);
+      await tester.pumpAndSettle();
+
+      expect(rowKey, findsOneWidget);
+      expect(SharedPreferencesUtil().yearlySwitchHomeShows, 1);
+      expect(SharedPreferencesUtil().yearlySwitchHomeShownAt, greaterThan(0));
+      analytics.expectSingle('Subscription Yearly Switch Shown', {'surface': 'home'});
+    });
+
+    testWidgets('another account on this phone starts its own count', (tester) async {
+      final backend = _Backend(offer: _offer());
+      SharedPreferencesUtil().uid = 'account-a';
+      SharedPreferencesUtil().yearlySwitchHomeShows = YearlySwitchHomeCadence.maxShows;
+      SharedPreferencesUtil().uid = 'account-b';
+      await _pump(
+        tester,
+        row(backend),
+        periodEnd: _renewsIn(3),
+        conversations: _Conversations(const Duration(days: 1)),
+      );
+
+      expect(rowKey, findsOneWidget);
+      expect(SharedPreferencesUtil().yearlySwitchHomeShows, 1);
     });
 
     testWidgets('the X closes this showing and it stays closed', (tester) async {
