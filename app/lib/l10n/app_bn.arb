@@ -12629,5 +12629,6 @@
     "activityLogTidiedPeople": "{count, plural, =1{১ জন মানুষ গোছানো হয়েছে} other{{count} জন মানুষ গোছানো হয়েছে}}",
     "yourDaysRecapTonight": "রিক্যাপ আজ রাত {time}",
     "yourDaysNextMonth": "পরবর্তী মাস",
-    "yourDaysAskAboutWeek": "এই সপ্তাহ সম্পর্কে জিজ্ঞাসা করুন"
+    "yourDaysAskAboutWeek": "এই সপ্তাহ সম্পর্কে জিজ্ঞাসা করুন",
+    "homeSampleConversationHint": "নমুনা কথোপকথনে ট্যাপ করে এর সারাংশ এবং Omi যে কাজটি খুঁজে পেয়েছে তা দেখুন।"
 }

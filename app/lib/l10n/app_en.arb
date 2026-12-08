@@ -21192,5 +21192,9 @@
     "onboardingAgentExample47": "You said the basil was wilting. Want a watering reminder?",
     "@onboardingAgentExample47": {
         "description": "An example notification from the person's AI assistant, shown in a rotating stack on the onboarding step that asks which AI they use. It shows that the AI can act on something said out loud. Must fit two short lines (about 80 characters); shorten if needed. People's names are examples and may be swapped for names common in the language."
+    },
+    "homeSampleConversationHint": "Tap the sample conversation to see its summary and the task Omi found.",
+    "@homeSampleConversationHint": {
+        "description": "Home hint above the sample conversation a new owner sees after onboarding when they skipped recording their first one. Tapping opens the sample."
     }
 }

@@ -1,6 +1,7 @@
 // Home shows one prompt. After payment and recordings at risk on this phone come voice setup,
 // the device guide, the new-owner offer, free minutes, a locked row in Today and Review. Connect
 // an Agent and the quiet-payer row fill an empty slot, after the switch-to-yearly row on its days.
+// A new owner whose only conversation is the onboarding sample gets the hint that points at it last.
 
 import 'dart:async';
 
@@ -11,8 +12,11 @@ import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/conversations/home/home_setup_reminder.dart';
 import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
+import 'package:omi/pages/conversations/home/sample_conversation_hint.dart';
+import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/pages/settings/widgets/yearly_switch.dart';
@@ -37,7 +41,17 @@ import 'package:omi/providers/usage_provider.dart';
 
 /// What can ask for the reader's attention in Today, most important first.
 /// [lockedRow] leaves the slot empty: the locked row in Today's list is the prompt.
-enum HomePrompt { payment, phoneOnly, voiceProfile, deviceGuide, newOwnerOffer, freeMinutes, lockedRow, review }
+enum HomePrompt {
+  payment,
+  phoneOnly,
+  voiceProfile,
+  deviceGuide,
+  newOwnerOffer,
+  freeMinutes,
+  lockedRow,
+  review,
+  sampleConversation,
+}
 
 /// The one prompt Home shows, or null. Pure, so the order is tested without widgets.
 HomePrompt? homePrompt({
@@ -49,6 +63,7 @@ HomePrompt? homePrompt({
   bool newOwnerReminder = false,
   bool lockedToday = false,
   required bool reviewWaiting,
+  bool sampleConversation = false,
 }) {
   if (paymentIssue) return HomePrompt.payment;
   // Audio that exists only on this phone and is at risk (a failed send, near the 60-day limit, or a
@@ -63,6 +78,8 @@ HomePrompt? homePrompt({
   // Recordings over the limit today: their Unlock row comes first under Today, nothing above it.
   if (lockedToday) return HomePrompt.lockedRow;
   if (reviewWaiting) return HomePrompt.review;
+  // Only the onboarding sample on Home: the hint points at it until tapped or dismissed.
+  if (sampleConversation) return HomePrompt.sampleConversation;
   return null;
 }
 
@@ -207,6 +224,8 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     final ownsOmi = minutes != null &&
         context.select<ConversationProvider?, bool>((c) => FreeMinutesWarning.ownsOmi(c?.conversations));
     final homeActive = context.select<HomeProvider?, bool>((h) => h == null || h.selectedIndex == HomeProvider.homeTab);
+    final sample = context.select<ConversationProvider?, ServerConversation?>(
+        (c) => SampleConversationHint.target(c?.conversations, answered: SampleConversationHint.answered(uid)));
     final prompt = homePrompt(
       paymentIssue: payment,
       phoneOnlyAlert: phoneOnly != null,
@@ -216,6 +235,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
       newOwnerReminder: newOwner != null,
       lockedToday: widget.lockedToday,
       reviewWaiting: review,
+      sampleConversation: sample != null,
     );
     void answerVoice() {
       if (!mounted || setup == null || SharedPreferencesUtil().uid != setup.uid) return;
@@ -273,6 +293,22 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
         ),
       HomePrompt.lockedRow => const SizedBox.shrink(),
       HomePrompt.review => const ReviewEntryCard(),
+      HomePrompt.sampleConversation => HomePromptCardRow(
+          key: const ValueKey('home-sample-conversation-hint'),
+          label: context.l10n.homeSampleConversationHint,
+          icon: Icons.touch_app_outlined,
+          onDismiss: () async {
+            await SampleConversationHint.answer(uid);
+            if (mounted) setState(() {});
+          },
+          onTap: () async {
+            await SampleConversationHint.answer(uid);
+            if (!context.mounted) return;
+            context.read<ConversationProvider>().onConversationTap(sample!.id);
+            await routeToPage(context, ConversationDetailPage(conversation: sample));
+            if (mounted) setState(() {});
+          },
+        ),
       null => const YearlySwitchHomeRow(fallback: HomeAgentCard(fallback: QuietPayerRow())),
     };
   }

@@ -12629,5 +12629,6 @@
     "activityLogTidiedPeople": "{count, plural, =1{Упарадкавана 1 асоба} other{Упарадкавана {count} асоб}}",
     "yourDaysRecapTonight": "падсумаванне сёння ў {time}",
     "yourDaysNextMonth": "Наступны месяц",
-    "yourDaysAskAboutWeek": "Спытаць пра гэты тыдзень"
+    "yourDaysAskAboutWeek": "Спытаць пра гэты тыдзень",
+    "homeSampleConversationHint": "Націсніце на прыкладную размову, каб убачыць яе зводку і задачу, якую знайшоў Omi."
 }

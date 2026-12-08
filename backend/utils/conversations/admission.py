@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Any
 
 from config.conversations_v3 import quality_guards_enabled, r20261026_02_gate_enabled
+from utils.conversations.onboarding_sample import is_onboarding_sample
 from utils.conversations.user_authority import protected_from_stored_media
 from utils.conversations.v3.word_floor import text_word_count
 
@@ -103,7 +104,8 @@ def owner_absence_conclusive(segments: Any, resolution: Any = None) -> bool:
 
 def blocks_personal_extraction(conversation: Any, consumer: str) -> bool:
     """Memories / action items / short tasks: R-20261026-02 plus a conclusive zero-owner card."""
-    if excluded_by_r20261026_02(conversation):
+    # The onboarding sample is fixed copy, never the owner's life: no consumer may derive from it.
+    if is_onboarding_sample(conversation) or excluded_by_r20261026_02(conversation):
         return True
     if consumer not in PERSONAL_CONSUMERS or not quality_guards_enabled() or conversation is None:
         return False

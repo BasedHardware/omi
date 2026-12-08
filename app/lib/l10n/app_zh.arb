@@ -5123,5 +5123,6 @@
     "yourDaysRecapTonight": "今晚{time}总结",
     "yourDaysNextMonth": "下个月",
     "yourDaysAskAboutWeek": "询问本周情况",
-    "activityLogHistoryEmpty": "暂无内容"
+    "activityLogHistoryEmpty": "暂无内容",
+    "homeSampleConversationHint": "点按示例对话，查看摘要和 Omi 找到的任务。"
 }

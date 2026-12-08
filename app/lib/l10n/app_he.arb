@@ -12629,5 +12629,6 @@
     "activityLogTidiedPeople": "{count, plural, =1{סידר אדם אחד} other{סידר {count} אנשים}}",
     "yourDaysRecapTonight": "סיכום הערב בשעה {time}",
     "yourDaysNextMonth": "החודש הבא",
-    "yourDaysAskAboutWeek": "שאל על השבוע הזה"
+    "yourDaysAskAboutWeek": "שאל על השבוע הזה",
+    "homeSampleConversationHint": "הקש על השיחה לדוגמה כדי לראות את הסיכום שלה ואת המשימה ש-Omi מצא."
 }

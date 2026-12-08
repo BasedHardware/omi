@@ -5123,5 +5123,6 @@
     "yourDaysRecapTonight": "підсумок сьогодні о {time}",
     "yourDaysNextMonth": "Наступний місяць",
     "yourDaysAskAboutWeek": "Запитати про цей тиждень",
-    "activityLogHistoryEmpty": "Немає даних"
+    "activityLogHistoryEmpty": "Немає даних",
+    "homeSampleConversationHint": "Торкніться прикладу розмови, щоб побачити її підсумок і завдання, яке знайшов Omi."
 }

@@ -33518,6 +33518,59 @@
         "title": "Section",
         "type": "object"
       },
+      "SeedSampleConversationRequest": {
+        "properties": {
+          "client": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client"
+          }
+        },
+        "title": "SeedSampleConversationRequest",
+        "type": "object"
+      },
+      "SeedSampleConversationResponse": {
+        "properties": {
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "outcome": {
+            "enum": [
+              "created",
+              "already_seeded",
+              "not_requested",
+              "disabled",
+              "no_account"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "created",
+          "outcome"
+        ],
+        "title": "SeedSampleConversationResponse",
+        "type": "object"
+      },
       "SeenRequest": {
         "properties": {
           "all": {
@@ -71814,6 +71867,100 @@
         "summary": "Submit Mobile Feedback",
         "tags": [
           "mobile-feedback"
+        ]
+      }
+    },
+    "/v1/onboarding/seed-conversation": {
+      "post": {
+        "operationId": "seed_onboarding_conversation_v1_onboarding_seed_conversation_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SeedSampleConversationRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeedSampleConversationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Seed Onboarding Conversation",
+        "tags": [
+          "onboarding"
         ]
       }
     },

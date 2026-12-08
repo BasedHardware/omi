@@ -5381,6 +5381,16 @@ export interface Section {
   source_segment_ids?: Array<string>;
 }
 
+export interface SeedSampleConversationRequest {
+  client?: string | null;
+}
+
+export interface SeedSampleConversationResponse {
+  conversation_id?: string | null;
+  created: boolean;
+  outcome: "created" | "already_seeded" | "not_requested" | "disabled" | "no_account";
+}
+
 export interface SeenRequest {
   all?: boolean;
   ids?: Array<string>;
@@ -7699,6 +7709,8 @@ export interface OmiApiSchemas {
   "SearchRequest": SearchRequest;
   "SearchedMemory": SearchedMemory;
   "Section": Section;
+  "SeedSampleConversationRequest": SeedSampleConversationRequest;
+  "SeedSampleConversationResponse": SeedSampleConversationResponse;
   "SeenRequest": SeenRequest;
   "SendMessageRequest": SendMessageRequest;
   "SendShareEmailRequest": SendShareEmailRequest;
@@ -11130,6 +11142,16 @@ export interface OmiApiPaths {
       operationId: "submit_mobile_feedback_v1_mobile_feedback_post";
       responses: {
         "201": MobileFeedbackReceipt;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/onboarding/seed-conversation": {
+    post: {
+      operationId: "seed_onboarding_conversation_v1_onboarding_seed_conversation_post";
+      responses: {
+        "200": SeedSampleConversationResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -19868,6 +19890,27 @@ export async function submit_mobile_feedback_v1_mobile_feedback_post(header: { X
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function seed_onboarding_conversation_v1_onboarding_seed_conversation_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: SeedSampleConversationRequest | null, init?: OmiApiClientInit): Promise<SeedSampleConversationResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/onboarding/seed-conversation`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function set_default_payment_method_endpoint_v1_payment_methods_default_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: SetDefaultPaymentMethodRequest, init?: OmiApiClientInit): Promise<PaymentMutationResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payment-methods/default`;
@@ -24989,4 +25032,4 @@ export async function get_speech_profile_v4_speech_profile_get(header: { authori
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-// Total: 567 client methods generated.
+// Total: 568 client methods generated.

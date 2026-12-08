@@ -12629,5 +12629,6 @@
     "activityLogTidiedPeople": "{count, plural, =1{Сређена 1 особа} other{Сређене особе: {count}}}",
     "yourDaysRecapTonight": "вечерашње резиме у {time}",
     "yourDaysNextMonth": "Следећи месец",
-    "yourDaysAskAboutWeek": "Питај за ову недељу"
+    "yourDaysAskAboutWeek": "Питај за ову недељу",
+    "homeSampleConversationHint": "Додирните пример разговора да видите његов сажетак и задатак који је Omi пронашао."
 }

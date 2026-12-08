@@ -17158,4 +17158,8 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Dijiste que la albahaca se marchita. ¿Te recuerdo regarla?';
+
+  @override
+  String get homeSampleConversationHint =>
+      'Toca la conversación de ejemplo para ver su resumen y la tarea que encontró Omi.';
 }

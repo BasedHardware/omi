@@ -5123,5 +5123,6 @@
     "yourDaysRecapTonight": "Zusammenfassung heute Abend um {time}",
     "yourDaysNextMonth": "Nächster Monat",
     "yourDaysAskAboutWeek": "Zu dieser Woche fragen",
-    "activityLogHistoryEmpty": "Nichts anzuzeigen"
+    "activityLogHistoryEmpty": "Nichts anzuzeigen",
+    "homeSampleConversationHint": "Tippe auf das Beispielgespräch, um die Zusammenfassung und die Aufgabe zu sehen, die Omi gefunden hat."
 }

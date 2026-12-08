@@ -17074,4 +17074,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'You said the basil was wilting. Want a watering reminder?';
+
+  @override
+  String get homeSampleConversationHint => 'Tap the sample conversation to see its summary and the task Omi found.';
 }

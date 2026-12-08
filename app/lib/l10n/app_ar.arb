@@ -5123,5 +5123,6 @@
     "yourDaysRecapTonight": "الملخص الليلة الساعة {time}",
     "yourDaysNextMonth": "الشهر التالي",
     "yourDaysAskAboutWeek": "اسأل عن هذا الأسبوع",
-    "activityLogHistoryEmpty": "لا شيء لعرضه"
+    "activityLogHistoryEmpty": "لا شيء لعرضه",
+    "homeSampleConversationHint": "اضغط على المحادثة النموذجية لترى ملخصها والمهمة التي وجدها Omi."
 }

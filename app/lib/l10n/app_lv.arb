@@ -5123,5 +5123,6 @@
     "yourDaysRecapTonight": "kopsavilkums šovakar plkst. {time}",
     "yourDaysNextMonth": "Nākamais mēnesis",
     "yourDaysAskAboutWeek": "Jautāt par šo nedēļu",
-    "activityLogHistoryEmpty": "Nav ko rādīt"
+    "activityLogHistoryEmpty": "Nav ko rādīt",
+    "homeSampleConversationHint": "Pieskarieties parauga sarunai, lai redzētu tās kopsavilkumu un uzdevumu, ko atrada Omi."
 }

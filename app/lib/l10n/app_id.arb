@@ -5158,5 +5158,6 @@
     "yourDaysRecapTonight": "ringkasan malam ini pukul {time}",
     "yourDaysNextMonth": "Bulan berikutnya",
     "yourDaysAskAboutWeek": "Tanya Tentang Minggu Ini",
-    "activityLogHistoryEmpty": "Tidak ada yang bisa ditampilkan"
+    "activityLogHistoryEmpty": "Tidak ada yang bisa ditampilkan",
+    "homeSampleConversationHint": "Ketuk contoh percakapan untuk melihat ringkasannya dan tugas yang ditemukan Omi."
 }

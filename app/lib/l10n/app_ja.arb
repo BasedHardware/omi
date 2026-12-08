@@ -5123,5 +5123,6 @@
     "yourDaysRecapTonight": "今夜{time}にまとめ",
     "yourDaysNextMonth": "次の月",
     "yourDaysAskAboutWeek": "この週について質問",
-    "activityLogHistoryEmpty": "表示するものはありません"
+    "activityLogHistoryEmpty": "表示するものはありません",
+    "homeSampleConversationHint": "サンプルの会話をタップすると、要約とOmiが見つけたタスクが表示されます。"
 }

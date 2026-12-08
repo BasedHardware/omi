@@ -114,12 +114,18 @@ enum ConversationSource {
 class ConversationExternalData {
   final String text;
 
-  ConversationExternalData({required this.text});
+  /// Set only on the sample conversation the server writes for a new owner who skipped their first
+  /// one (`external_data.onboarding_sample`, e.g. `v1`).
+  final String? onboardingSample;
 
-  factory ConversationExternalData.fromJson(Map<String, dynamic> json) =>
-      ConversationExternalData(text: json['text'] ?? '');
+  ConversationExternalData({required this.text, this.onboardingSample});
 
-  Map<String, dynamic> toJson() => {'text': text};
+  factory ConversationExternalData.fromJson(Map<String, dynamic> json) => ConversationExternalData(
+        text: json['text'] ?? '',
+        onboardingSample: json['onboarding_sample'] is String ? json['onboarding_sample'] as String : null,
+      );
+
+  Map<String, dynamic> toJson() => {'text': text, if (onboardingSample != null) 'onboarding_sample': onboardingSample};
 }
 
 // ignore: constant_identifier_names
@@ -431,6 +437,9 @@ class ServerConversation {
   /// rows the server discarded are the clips Home folds into one line per day.
   final String? contentKind;
   bool get isFoldedNoise => discarded && (contentKind == 'media' || contentKind == 'noise');
+
+  /// The fixed sample Home shows a new owner who skipped their first conversation. Not their speech.
+  bool get isOnboardingSample => externalIntegration?.onboardingSample != null;
   bool get isMergedDonor => syncMergedInto != null && syncMergedInto!.isNotEmpty;
   bool get isHiddenFromDefaultList => discarded || deleted || isMergedDonor;
   final bool isLocked;

@@ -5123,5 +5123,6 @@
     "yourDaysRecapTonight": "oppsummering i kveld kl. {time}",
     "yourDaysNextMonth": "Neste måned",
     "yourDaysAskAboutWeek": "Spør om denne uken",
-    "activityLogHistoryEmpty": "Ingenting å vise"
+    "activityLogHistoryEmpty": "Ingenting å vise",
+    "homeSampleConversationHint": "Trykk på eksempelsamtalen for å se sammendraget og oppgaven Omi fant."
 }

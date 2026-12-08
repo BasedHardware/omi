@@ -5123,5 +5123,6 @@
     "yourDaysRecapTonight": "สรุปคืนนี้เวลา {time}",
     "yourDaysNextMonth": "เดือนถัดไป",
     "yourDaysAskAboutWeek": "ถามเกี่ยวกับสัปดาห์นี้",
-    "activityLogHistoryEmpty": "ไม่มีอะไรให้แสดง"
+    "activityLogHistoryEmpty": "ไม่มีอะไรให้แสดง",
+    "homeSampleConversationHint": "แตะบทสนทนาตัวอย่างเพื่อดูสรุปและงานที่ Omi พบ"
 }

@@ -5123,5 +5123,6 @@
     "yourDaysRecapTonight": "yhteenveto tänään klo {time}",
     "yourDaysNextMonth": "Seuraava kuukausi",
     "yourDaysAskAboutWeek": "Kysy tästä viikosta",
-    "activityLogHistoryEmpty": "Ei näytettävää"
+    "activityLogHistoryEmpty": "Ei näytettävää",
+    "homeSampleConversationHint": "Napauta esimerkkikeskustelua nähdäksesi sen yhteenvedon ja tehtävän, jonka Omi löysi."
 }

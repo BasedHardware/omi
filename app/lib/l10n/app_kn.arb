@@ -12629,5 +12629,6 @@
     "activityLogTidiedPeople": "{count, plural, =1{1 ವ್ಯಕ್ತಿಯನ್ನು ವ್ಯವಸ್ಥಿತಗೊಳಿಸಲಾಗಿದೆ} other{{count} ವ್ಯಕ್ತಿಗಳನ್ನು ವ್ಯವಸ್ಥಿತಗೊಳಿಸಲಾಗಿದೆ}}",
     "yourDaysRecapTonight": "ಇಂದು ರಾತ್ರಿ {time}ಗೆ ಸಾರಾಂಶ",
     "yourDaysNextMonth": "ಮುಂದಿನ ತಿಂಗಳು",
-    "yourDaysAskAboutWeek": "ಈ ವಾರದ ಬಗ್ಗೆ ಕೇಳಿ"
+    "yourDaysAskAboutWeek": "ಈ ವಾರದ ಬಗ್ಗೆ ಕೇಳಿ",
+    "homeSampleConversationHint": "ಮಾದರಿ ಸಂಭಾಷಣೆಯನ್ನು ಟ್ಯಾಪ್ ಮಾಡಿ, ಅದರ ಸಾರಾಂಶ ಮತ್ತು Omi ಕಂಡುಕೊಂಡ ಕಾರ್ಯವನ್ನು ನೋಡಿ."
 }

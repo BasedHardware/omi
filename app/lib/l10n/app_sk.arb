@@ -5123,5 +5123,6 @@
     "yourDaysRecapTonight": "súhrn dnes večer o {time}",
     "yourDaysNextMonth": "Ďalší mesiac",
     "yourDaysAskAboutWeek": "Spýtať sa na tento týždeň",
-    "activityLogHistoryEmpty": "Nič na zobrazenie"
+    "activityLogHistoryEmpty": "Nič na zobrazenie",
+    "homeSampleConversationHint": "Ťuknite na ukážkový rozhovor a uvidíte jeho zhrnutie a úlohu, ktorú Omi našiel."
 }

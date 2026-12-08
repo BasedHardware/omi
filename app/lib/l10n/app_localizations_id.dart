@@ -17120,4 +17120,8 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Anda bilang kemangi mulai layu. Ingatkan untuk menyiramnya?';
+
+  @override
+  String get homeSampleConversationHint =>
+      'Ketuk contoh percakapan untuk melihat ringkasannya dan tugas yang ditemukan Omi.';
 }

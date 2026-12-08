@@ -5158,5 +5158,6 @@
     "yourDaysRecapTonight": "сводка сегодня вечером в {time}",
     "yourDaysNextMonth": "Следующий месяц",
     "yourDaysAskAboutWeek": "Спросить об этой неделе",
-    "activityLogHistoryEmpty": "Нечего показывать"
+    "activityLogHistoryEmpty": "Нечего показывать",
+    "homeSampleConversationHint": "Нажмите на пример разговора, чтобы увидеть его сводку и задачу, которую нашёл Omi."
 }

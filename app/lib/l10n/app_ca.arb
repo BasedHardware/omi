@@ -5123,5 +5123,6 @@
     "yourDaysRecapTonight": "resum aquesta nit a les {time}",
     "yourDaysNextMonth": "Mes següent",
     "yourDaysAskAboutWeek": "Pregunta sobre aquesta setmana",
-    "activityLogHistoryEmpty": "Res per mostrar"
+    "activityLogHistoryEmpty": "Res per mostrar",
+    "homeSampleConversationHint": "Toca la conversa de mostra per veure'n el resum i la tasca que ha trobat Omi."
 }

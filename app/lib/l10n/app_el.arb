@@ -5123,5 +5123,6 @@
     "yourDaysRecapTonight": "σύνοψη απόψε στις {time}",
     "yourDaysNextMonth": "Επόμενος μήνας",
     "yourDaysAskAboutWeek": "Ρωτήστε για αυτή την εβδομάδα",
-    "activityLogHistoryEmpty": "Τίποτα προς εμφάνιση"
+    "activityLogHistoryEmpty": "Τίποτα προς εμφάνιση",
+    "homeSampleConversationHint": "Πάτησε τη δείγμα συνομιλία για να δεις τη σύνοψή της και την εργασία που βρήκε το Omi."
 }

@@ -5123,5 +5123,6 @@
     "yourDaysRecapTonight": "rezumat diseară la {time}",
     "yourDaysNextMonth": "Luna următoare",
     "yourDaysAskAboutWeek": "Întreabă despre această săptămână",
-    "activityLogHistoryEmpty": "Nimic de afișat"
+    "activityLogHistoryEmpty": "Nimic de afișat",
+    "homeSampleConversationHint": "Atinge conversația exemplu ca să vezi rezumatul ei și sarcina găsită de Omi."
 }

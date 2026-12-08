@@ -17175,4 +17175,8 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Ai zis că busuiocul se ofilește. Îți amintesc să-l uzi?';
+
+  @override
+  String get homeSampleConversationHint =>
+      'Atinge conversația exemplu ca să vezi rezumatul ei și sarcina găsită de Omi.';
 }

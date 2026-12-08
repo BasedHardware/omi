@@ -671,6 +671,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       !conversation.discarded;
 
   void _recordResultViewed(ConversationDetailProvider provider, int identityEpoch) {
+    // The onboarding sample is fixed copy: neither a viewed result nor the first-summary paywall moment.
+    if (widget.conversation.isOnboardingSample) return;
     if (_resultViewedRecorded || !mounted || identityEpoch != AnalyticsManager.identityEpoch) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_resultViewedRecorded || !mounted || identityEpoch != AnalyticsManager.identityEpoch) return;

@@ -5158,5 +5158,6 @@
     "yourDaysRecapTonight": "récapitulatif ce soir à {time}",
     "yourDaysNextMonth": "Mois suivant",
     "yourDaysAskAboutWeek": "Poser des questions sur cette semaine",
-    "activityLogHistoryEmpty": "Rien à afficher"
+    "activityLogHistoryEmpty": "Rien à afficher",
+    "homeSampleConversationHint": "Touchez la conversation d'exemple pour voir son résumé et la tâche trouvée par Omi."
 }

@@ -29930,6 +29930,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'You said the basil was wilting. Want a watering reminder?'**
   String get onboardingAgentExample47;
+
+  /// Home hint above the sample conversation a new owner sees after onboarding when they skipped recording their first one. Tapping opens the sample.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap the sample conversation to see its summary and the task Omi found.'**
+  String get homeSampleConversationHint;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

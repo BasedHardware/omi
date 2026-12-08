@@ -93,6 +93,7 @@ APP_CLIENT_PREFIXES = (
     '/v1/knowledge-graph',
     '/v1/mcp',
     '/v1/memories',
+    '/v1/onboarding/seed-conversation',
     '/v1/payment-methods',
     '/v1/payments',
     '/v2/payments',

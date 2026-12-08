@@ -12629,5 +12629,6 @@
     "activityLogTidiedPeople": "{count, plural, =1{1 व्यक्तीची व्यवस्था केली} other{{count} व्यक्तींची व्यवस्था केली}}",
     "yourDaysRecapTonight": "आज रात्री {time} वाजता सारांश",
     "yourDaysNextMonth": "पुढील महिना",
-    "yourDaysAskAboutWeek": "या आठवड्याबद्दल विचारा"
+    "yourDaysAskAboutWeek": "या आठवड्याबद्दल विचारा",
+    "homeSampleConversationHint": "नमुना संभाषणावर टॅप करा आणि त्याचा सारांश व Omi ला सापडलेले काम पहा."
 }

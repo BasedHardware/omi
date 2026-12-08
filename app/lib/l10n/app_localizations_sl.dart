@@ -17126,4 +17126,8 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Omenili ste, da bazilika vene. Nastavim opomnik za zalivanje?';
+
+  @override
+  String get homeSampleConversationHint =>
+      'Tapnite primer pogovora, da vidite njegov povzetek in nalogo, ki jo je našel Omi.';
 }

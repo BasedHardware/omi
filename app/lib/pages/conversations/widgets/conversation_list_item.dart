@@ -13,7 +13,9 @@ import 'package:omi/backend/schema/episode.dart';
 import 'package:omi/pages/episodes/episode_page.dart';
 import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
+import 'package:omi/pages/conversations/home/sample_conversation_hint.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
 import 'package:omi/widgets/row_press.dart';
 import 'package:omi/pages/conversations/conversation_action_analytics.dart';
@@ -276,6 +278,8 @@ class _ConversationListItemState extends State<ConversationListItem> {
       }
     }
     HapticFeedback.selectionClick();
+    // Opening the sample answers the Home hint that points at it.
+    if (widget.conversation.isOnboardingSample) unawaited(SampleConversationHint.answer(SharedPreferencesUtil().uid));
     // The detail page seeds its provider from the supplied conversation
     // after its first frame. Notifying that provider before pushing the
     // route delayed visible navigation and rebuilt listeners behind it.

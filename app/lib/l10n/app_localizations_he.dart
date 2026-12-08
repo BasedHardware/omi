@@ -16968,4 +16968,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'אמרת שהבזיליקום נובל. להזכיר לך להשקות?';
+
+  @override
+  String get homeSampleConversationHint => 'הקש על השיחה לדוגמה כדי לראות את הסיכום שלה ואת המשימה ש-Omi מצא.';
 }

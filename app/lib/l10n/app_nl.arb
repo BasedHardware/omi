@@ -5123,5 +5123,6 @@
     "yourDaysRecapTonight": "samenvatting vanavond om {time}",
     "yourDaysNextMonth": "Volgende maand",
     "yourDaysAskAboutWeek": "Vraag over deze week",
-    "activityLogHistoryEmpty": "Niets te tonen"
+    "activityLogHistoryEmpty": "Niets te tonen",
+    "homeSampleConversationHint": "Tik op het voorbeeldgesprek om de samenvatting en de taak te zien die Omi vond."
 }

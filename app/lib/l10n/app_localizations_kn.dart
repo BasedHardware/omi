@@ -17153,4 +17153,8 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'ತುಳಸಿ ಬಾಡುತ್ತಿದೆ ಎಂದಿದ್ದಿರಿ. ನೀರು ಹಾಕಲು ನೆನಪಿಸಲೇ?';
+
+  @override
+  String get homeSampleConversationHint =>
+      'ಮಾದರಿ ಸಂಭಾಷಣೆಯನ್ನು ಟ್ಯಾಪ್ ಮಾಡಿ, ಅದರ ಸಾರಾಂಶ ಮತ್ತು Omi ಕಂಡುಕೊಂಡ ಕಾರ್ಯವನ್ನು ನೋಡಿ.';
 }

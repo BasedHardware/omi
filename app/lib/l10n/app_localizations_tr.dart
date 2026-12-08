@@ -17115,4 +17115,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Fesleğenin solduğunu söylediniz. Sulamayı hatırlatayım mı?';
+
+  @override
+  String get homeSampleConversationHint => 'Özetini ve Omi\'nin bulduğu görevi görmek için örnek sohbete dokun.';
 }

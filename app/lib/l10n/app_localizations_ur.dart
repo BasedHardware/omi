@@ -17114,4 +17114,8 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'آپ نے کہا تلسی مرجھا رہی ہے۔ پانی دینا یاد دلا دوں؟';
+
+  @override
+  String get homeSampleConversationHint =>
+      'نمونہ گفتگو پر ٹیپ کریں تاکہ اس کا خلاصہ اور Omi کو ملنے والا کام دیکھ سکیں۔';
 }

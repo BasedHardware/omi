@@ -17238,4 +17238,8 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Sie sagten, das Basilikum welkt. Soll ich Sie ans Gießen erinnern?';
+
+  @override
+  String get homeSampleConversationHint =>
+      'Tippe auf das Beispielgespräch, um die Zusammenfassung und die Aufgabe zu sehen, die Omi gefunden hat.';
 }

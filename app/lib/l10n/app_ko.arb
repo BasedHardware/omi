@@ -5123,5 +5123,6 @@
     "yourDaysRecapTonight": "오늘 밤 {time}에 요약",
     "yourDaysNextMonth": "다음 달",
     "yourDaysAskAboutWeek": "이번 주에 대해 물어보기",
-    "activityLogHistoryEmpty": "표시할 내용 없음"
+    "activityLogHistoryEmpty": "표시할 내용 없음",
+    "homeSampleConversationHint": "샘플 대화를 탭하면 요약과 Omi가 찾은 할 일을 볼 수 있어요."
 }

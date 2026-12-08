@@ -17169,4 +17169,8 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Рековте дека босилекот венее. Да ве потсетам да го полеете?';
+
+  @override
+  String get homeSampleConversationHint =>
+      'Допрете го примерниот разговор за да го видите неговото резиме и задачата што ја најде Omi.';
 }

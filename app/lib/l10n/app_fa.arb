@@ -12629,5 +12629,6 @@
     "activityLogTidiedPeople": "{count, plural, =1{۱ نفر مرتب شد} other{{count} نفر مرتب شدند}}",
     "yourDaysRecapTonight": "خلاصه امشب ساعت {time}",
     "yourDaysNextMonth": "ماه بعد",
-    "yourDaysAskAboutWeek": "پرسش درباره این هفته"
+    "yourDaysAskAboutWeek": "پرسش درباره این هفته",
+    "homeSampleConversationHint": "روی گفتگوی نمونه بزنید تا خلاصه آن و کاری را که Omi پیدا کرد ببینید."
 }

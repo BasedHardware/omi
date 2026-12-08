@@ -5123,5 +5123,6 @@
     "yourDaysRecapTonight": "обобщение тази вечер в {time}",
     "yourDaysNextMonth": "Следващ месец",
     "yourDaysAskAboutWeek": "Запитайте за тази седмица",
-    "activityLogHistoryEmpty": "Няма какво да се покаже"
+    "activityLogHistoryEmpty": "Няма какво да се покаже",
+    "homeSampleConversationHint": "Докоснете примерния разговор, за да видите обобщението му и задачата, която Omi откри."
 }

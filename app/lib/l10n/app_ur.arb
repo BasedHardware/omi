@@ -12629,5 +12629,6 @@
     "activityLogTidiedPeople": "{count, plural, =1{1 شخص کو مرتب کیا} other{{count} افراد کو مرتب کیا}}",
     "yourDaysRecapTonight": "خلاصہ آج رات {time} بجے",
     "yourDaysNextMonth": "اگلا مہینہ",
-    "yourDaysAskAboutWeek": "اس ہفتے کے بارے میں پوچھیں"
+    "yourDaysAskAboutWeek": "اس ہفتے کے بارے میں پوچھیں",
+    "homeSampleConversationHint": "نمونہ گفتگو پر ٹیپ کریں تاکہ اس کا خلاصہ اور Omi کو ملنے والا کام دیکھ سکیں۔"
 }
