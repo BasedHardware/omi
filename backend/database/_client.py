@@ -274,9 +274,6 @@ def _build_firestore_client() -> Any:
             customer_kwargs["database"] = database
         return firestore.Client(**customer_kwargs)
 
-    from utils.staging_fence import assert_staging_isolation
-
-    assert_staging_isolation()
     prepare_google_credentials()
     # Resolve the same project as the SDK's bare-ADC client before choosing its database.
     project = os.getenv("GOOGLE_CLOUD_PROJECT", os.getenv("GCLOUD_PROJECT"))

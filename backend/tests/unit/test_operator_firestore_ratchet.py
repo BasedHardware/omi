@@ -35,11 +35,26 @@ def test_operator_database_resolution(monkeypatch, project, emulator, database, 
     assert operator_firestore.operator_firestore_database(project) == expected
 
 
-def test_operator_rejects_an_explicit_production_default(monkeypatch):
+@pytest.mark.parametrize('bad_database', [' (default) ', 'omi-uc-1', 'omi_uc1'])
+def test_operator_rejects_unlisted_production_database(monkeypatch, bad_database):
     monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
-    monkeypatch.setenv('FIRESTORE_DATABASE_ID', ' (default) ')
+    monkeypatch.setenv('FIRESTORE_DATABASE_ID', bad_database)
     with pytest.raises(ValueError, match='FIRESTORE_DATABASE_ID'):
         operator_firestore.operator_firestore_database('based-hardware')
+
+
+def test_operator_resolves_missing_project_from_env_or_adc(monkeypatch):
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    monkeypatch.delenv('FIRESTORE_DATABASE_ID', raising=False)
+    monkeypatch.setenv('GOOGLE_CLOUD_PROJECT', 'based-hardware')
+    assert operator_firestore.resolve_operator_project(None) == 'based-hardware'
+    assert operator_firestore.operator_firestore_database(None) == 'omi-uc1'
+
+    monkeypatch.delenv('GOOGLE_CLOUD_PROJECT', raising=False)
+    monkeypatch.delenv('GCLOUD_PROJECT', raising=False)
+    monkeypatch.setattr('google.auth.default', lambda: (None, 'based-hardware'))
+    assert operator_firestore.resolve_operator_project(None) == 'based-hardware'
+    assert operator_firestore.operator_firestore_database(None) == 'omi-uc1'
 
 
 def test_migration_preserves_the_firebase_app_identity(monkeypatch):
