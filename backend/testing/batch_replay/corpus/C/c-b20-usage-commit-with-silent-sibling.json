@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "name": "c-b20-usage-commit-with-silent-sibling",
+  "tier": "C",
+  "rules": [
+    "B20"
+  ],
+  "clock": {
+    "epoch": "2026-01-02T12:00:00Z",
+    "mode": "virtual"
+  },
+  "policy": {
+    "batch_unit_policy": {
+      "schema_version": 1,
+      "batch_enabled": true,
+      "batch_percent": 100.0,
+      "live_admission_enabled": true,
+      "live_record_enabled": true
+    },
+    "flags": {
+      "max_unit_seconds": 35,
+      "BATCH_SHARD_SPREAD_ENABLED": false,
+      "lease_seconds": 120
+    }
+  },
+  "owners": [
+    {
+      "ref": "o1",
+      "id": "replay-c-b20-usage-commit-with-silent-sibling-o1",
+      "privacy_generation": 1,
+      "funding": {
+        "generation": 3,
+        "exhausted": false,
+        "own_key": false
+      }
+    }
+  ],
+  "audio": [
+    {
+      "ref": "a-u1",
+      "generator": "public_libri",
+      "seconds": 105,
+      "seed": 0,
+      "silent_repeats": [
+        1
+      ],
+      "sha256": "4df0b846760a0af811d69618f31e1a2d1462e0bb0865409efe1b1b2522ce9f82"
+    }
+  ],
+  "uploads": [
+    {
+      "ref": "u1",
+      "owner": "o1",
+      "audio": [
+        "a-u1"
+      ],
+      "mode": "sync_v2",
+      "capture_at": "+0s",
+      "conversation": "replay-c-b20-usage-commit-with-silent-sibling-c-u1",
+      "device": "d1"
+    }
+  ],
+  "recognizer": {
+    "timeline": "public-libri-v1",
+    "faults": {}
+  },
+  "script": [
+    {
+      "do": "upload",
+      "upload": "u1"
+    },
+    {
+      "do": "crash",
+      "at": "after_usage_commit"
+    },
+    {
+      "do": "pump",
+      "who": "pump_a"
+    },
+    {
+      "do": "checkpoint"
+    },
+    {
+      "do": "advance",
+      "at": "+121s"
+    },
+    {
+      "do": "pump",
+      "who": "pump_b"
+    },
+    {
+      "do": "drain"
+    },
+    {
+      "do": "checkpoint"
+    }
+  ],
+  "requires": [
+    "crash_hooks"
+  ]
+}

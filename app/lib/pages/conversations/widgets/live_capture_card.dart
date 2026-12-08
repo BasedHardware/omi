@@ -10,8 +10,9 @@ import 'package:omi/widgets/capture_sources.dart';
 ///
 /// The listening pill ([compact]) is one line: a small source glyph, a live dot, the short
 /// [status], and the latest words. It does not show how long the pendant has been connected —
-/// that clock is not the conversation. A problem ([explanation] set) turns the dot and the status
-/// amber and replaces the preview with [detail]; tapping that text opens a sheet that explains it.
+/// that clock is not the conversation. A problem ([explanation] set) replaces the preview with
+/// [detail]; tapping that text opens a sheet that explains it. The dot stays the accent and the
+/// status neutral unless [urgent] (audio is being lost), which turns both amber.
 /// Trailing: Pause while live, Resume only when [paused]. A [note] sits under the line only when set.
 ///
 /// Calls and Transcribe Later keep the stacked card: a source circle, the status, and the elapsed
@@ -24,6 +25,7 @@ class LiveCaptureCard extends StatelessWidget {
     required this.status,
     this.detail,
     this.explanation,
+    this.urgent = false,
     this.paused = false,
     this.compact = false,
     this.elapsed,
@@ -41,8 +43,11 @@ class LiveCaptureCard extends StatelessWidget {
   /// Line 2, after the timer: the consequence of the state, if any.
   final String? detail;
 
-  /// For a problem state: what the details sheet says. Marks the card with a warning glyph.
+  /// For a problem state: what the details sheet says. Makes the status tappable.
   final String? explanation;
+
+  /// Audio is being lost and the reader can fix it: the only state with the warning colour.
+  final bool urgent;
 
   /// The reader (or the pendant) paused capture: the trailing control resumes.
   final bool paused;
@@ -110,7 +115,7 @@ class LiveCaptureCard extends StatelessWidget {
   }
 
   /// One line: glyph, live dot, status, the latest words, Pause. A problem replaces the words
-  /// with [detail] and turns the dot and the status amber.
+  /// with [detail]; only an [urgent] one turns the dot amber.
   Widget _buildPill(BuildContext context) {
     final l10n = context.l10n;
     final problem = explanation != null;
@@ -118,8 +123,7 @@ class LiveCaptureCard extends StatelessWidget {
     final preview = problem
         ? (detail?.trim().isNotEmpty == true ? detail!.trim() : null)
         : (lastLine?.trim().isNotEmpty == true ? lastLine!.trim() : null);
-    final statusColor = problem ? OmiColors.warning : OmiColors.textPrimary;
-    final dotColor = problem ? OmiColors.warning : (paused ? OmiColors.textTertiary : OmiColors.danger);
+    final dotColor = urgent ? OmiColors.warning : (paused ? OmiColors.textTertiary : OmiColors.live);
     final sourceName = isCall
         ? l10n.captureSourceCall
         : source == 'phone'
@@ -130,7 +134,7 @@ class LiveCaptureCard extends StatelessWidget {
       status,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600, color: statusColor),
+      style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600),
     );
     if (problem) {
       statusText = Semantics(
@@ -262,7 +266,7 @@ class LiveCaptureCard extends StatelessWidget {
     ].join('  ·  ');
     Widget text = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
-        if (problem) ...[
+        if (urgent) ...[
           ExcludeSemantics(child: Icon(Icons.warning_amber_rounded, size: 18, color: OmiColors.warning)),
           const SizedBox(width: OmiSpacing.xxs),
         ],

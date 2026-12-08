@@ -861,7 +861,7 @@ export function UsageSectionContent({
 }: {
   allUsage: AllUsageData | null;
   subscription: UserSubscription | null;
-  onSubscriptionUpdate: () => void;
+  onSubscriptionUpdate: (cancellationConfirmed?: boolean) => void;
   cachedPlans: PricingOption[] | null;
 }) {
   const [activeTab, setActiveTab] = useState<PlanUsageTab>('plan');
@@ -1057,9 +1057,10 @@ export function UsageSectionContent({
       const result = await cancelSubscription();
       // The endpoint answers a recorded cancellation with status "ok".
       if (result?.status === 'ok') {
-        onSubscriptionUpdate();
+        onSubscriptionUpdate(true);
         setShowCancelConfirm(false);
       } else {
+        if (result?.status === 'conflict') onSubscriptionUpdate();
         setError(result?.message || 'Failed to cancel subscription');
       }
     } catch (err) {
@@ -1605,7 +1606,7 @@ function AccountSection({
   allUsage: AllUsageData | null;
   subscription: UserSubscription | null;
   cachedPlans: PricingOption[] | null;
-  onSubscriptionUpdate: () => void;
+  onSubscriptionUpdate: (cancellationConfirmed?: boolean) => void;
   onSignOut: () => void;
   onDeleteAccount: () => void;
 }) {
@@ -1745,6 +1746,7 @@ export function SettingsPage() {
   const [trainingDataOptIn, setTrainingDataOptInState] = useState(false);
   const [allUsage, setAllUsage] = useState<AllUsageData | null>(null);
   const [subscription, setSubscription] = useState<UserSubscription | null>(null);
+  const subscriptionRead = useRef(0);
   const [cachedPlans, setCachedPlans] = useState<PricingOption[] | null>(null);
 
   // Dialog states
@@ -1775,7 +1777,8 @@ export function SettingsPage() {
             setRecordingPermissionState(recording.enabled);
             setTrainingDataOptInState(training.opted_in);
             break;
-          case 'account':
+          case 'account': {
+            const read = ++subscriptionRead.current;
             // The merged Account section renders the former Profile and Account
             // groups together, so it loads both sets in one pass.
             const [lang, vocab, summary, usageData, sub, plansData] = await Promise.all([
@@ -1789,12 +1792,15 @@ export function SettingsPage() {
             setLanguage(lang);
             setVocabulary(vocab);
             setDailySummary(summary);
-            setAllUsage(usageData);
-            setSubscription(sub);
+            if (read === subscriptionRead.current) {
+              setAllUsage(usageData);
+              setSubscription(sub);
+            }
             if (plansData?.plans) {
               setCachedPlans(plansData.plans);
             }
             break;
+          }
           // sections not listed here don't need API calls
         }
         loadedSectionsRef.current.add(section);
@@ -1884,14 +1890,20 @@ export function SettingsPage() {
     }
   };
 
-  const refreshSubscription = async () => {
+  const refreshSubscription = async (cancellationConfirmed = false) => {
+    const read = ++subscriptionRead.current;
+    if (cancellationConfirmed) {
+      setSubscription((current) => current && { ...current, cancel_at_period_end: true });
+    }
     try {
       const [usageData, sub] = await Promise.all([
         getAllUsageData().catch(() => null),
         getUserSubscription().catch(() => null),
       ]);
-      setAllUsage(usageData);
-      setSubscription(sub);
+      if (read === subscriptionRead.current) {
+        if (usageData) setAllUsage(usageData);
+        if (sub) setSubscription(sub);
+      }
     } catch (error) {
       console.error('Failed to refresh subscription:', error);
     }

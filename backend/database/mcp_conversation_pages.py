@@ -8,11 +8,12 @@ REST surface (``apps_results``) without inflating the hosted tool reads.
 
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
-from database.released_memory_projection import projected_stream_list, projected_stream_iter
+from utils.conversation_page_cursor import BookmarkDict
+from database.released_memory_projection import projected_stream_iter
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
@@ -23,11 +24,15 @@ from config.firestore_read_levers import lever_enabled
 from ._client import get_firestore_client
 from .conversations import (
     document_data_with_revision,
-    prepare_conversation_for_read,
+    prepare_mcp_card_for_read,
     conversations_collection,
     is_visible_conversation,
 )
-from .mcp_read_queries import MCP_CONVERSATION_CARD_QUERY_SPECS, MCP_CONVERSATION_CARD_FIELD_PATHS
+from .mcp_read_queries import (
+    MCP_CONVERSATION_CARD_QUERY_SPECS,
+    MCP_CONVERSATION_CARD_FIELD_PATHS,
+    MCP_CONVERSATION_INGEST_QUERY,
+)
 from .helpers import prepare_for_read
 from utils.conversations import transcribing_hold
 
@@ -73,7 +78,7 @@ def _card_field_paths(extra_field_paths: Optional[Sequence[str]]) -> List[str]:
     ]
 
 
-@prepare_for_read(decrypt_func=prepare_conversation_for_read)
+@prepare_for_read(decrypt_func=prepare_mcp_card_for_read)
 def get_mcp_conversation_cards(
     uid: str,
     limit: int,
@@ -173,7 +178,7 @@ def get_mcp_conversation_cards(
     return conversations[:limit]
 
 
-@prepare_for_read(decrypt_func=prepare_conversation_for_read)
+@prepare_for_read(decrypt_func=prepare_mcp_card_for_read)
 def get_mcp_conversation_cards_page(
     uid: str,
     limit: int,
@@ -184,6 +189,7 @@ def get_mcp_conversation_cards_page(
     categories: Optional[List[str]] = None,
     firestore_client: Any = None,
     extra_field_paths: Optional[Sequence[str]] = None,
+    budget: Optional[ListReadBudget] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[Tuple[Any, str]]]:
     """Keyset page ordered ``(created_at DESC, __name__ DESC)`` for MCP lists.
 
@@ -238,33 +244,34 @@ def get_mcp_conversation_cards_page(
             if not isinstance(after_id, str) or not after_id.strip() or '/' in after_id:
                 raise ValueError('conversation keyset doc id is invalid')
             query = query.start_after({'created_at': after_ts, '__name__': collection.document(after_id)})
-        raw_docs = projected_stream_list(query, surface='mcp_cards')
-        if not raw_docs:
-            exhausted = True
+        fetched = 0
+        try:
+            for doc in projected_stream_iter(query, budget, surface='mcp_cards'):
+                fetched += 1
+                scanned += 1
+                raw = doc.to_dict() or {}
+                doc_created_at = raw.get('created_at')
+                if doc_created_at is None:
+                    # A tombstoned row with no created_at can't seed a resumable
+                    # keyset position (the next start_after would carry a None
+                    # timestamp and raise above). Stop the scan here instead of
+                    # handing back a cursor the following page would reject.
+                    exhausted = True
+                    break
+                last_position = (doc_created_at, doc.id)
+                conversation = document_data_with_revision(doc)
+                if conversation is None:
+                    continue
+                if not is_visible_conversation(conversation, presentation=True):
+                    continue
+                conversation.setdefault('id', doc.id)
+                visible.append(conversation)
+                visible_positions.append(last_position)
+        except ListReadBudgetExhausted:
             break
-        scanned += len(raw_docs)
-        for doc in raw_docs:
-            raw = doc.to_dict() or {}
-            doc_created_at = raw.get('created_at')
-            if doc_created_at is None:
-                # A tombstoned row with no created_at can't seed a resumable
-                # keyset position (the next start_after would carry a None
-                # timestamp and raise above). Stop the scan here instead of
-                # handing back a cursor the following page would reject.
-                exhausted = True
-                break
-            last_position = (doc_created_at, doc.id)
-            conversation = document_data_with_revision(doc)
-            if conversation is None:
-                continue
-            if not is_visible_conversation(conversation, presentation=True):
-                continue
-            conversation.setdefault('id', doc.id)
-            visible.append(conversation)
-            visible_positions.append(last_position)
         if exhausted:
             break
-        if len(raw_docs) < window_size:
+        if fetched < window_size:
             exhausted = True
             break
     page = visible[:limit]
@@ -275,3 +282,56 @@ def get_mcp_conversation_cards_page(
     else:
         resume = None
     return page, resume
+
+
+@prepare_for_read(decrypt_func=prepare_mcp_card_for_read)
+def get_mcp_conversation_ingest_page(
+    uid: str,
+    limit: int,
+    *,
+    ingested_since: datetime,
+    query_started: datetime,
+    after: Optional[Tuple[datetime, str]] = None,
+    pin: Optional[datetime] = None,
+    budget: Optional[ListReadBudget] = None,
+    firestore_client: Any = None,
+) -> Tuple[List[Dict[str, Any]], Optional[Tuple[datetime, str]], Optional[datetime], bool]:
+    """Scan one ascending raw window, keeping the position past filtered rows."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    collection = client.collection('users').document(uid).collection(conversations_collection)
+    query = MCP_CONVERSATION_INGEST_QUERY.build(
+        collection, {'ingested_since': ingested_since}, field_filter_factory=FieldFilter
+    )
+    query = (
+        query.order_by('arrival_at')
+        .order_by('__name__')
+        .select(_card_field_paths(None))
+        .limit(MCP_CARD_PAGE_SCAN_BUDGET)
+    )
+    if after is not None:
+        query = query.start_after(BookmarkDict(arrival_at=after[0], __name__=collection.document(after[1])))
+
+    rows = []
+    position = after
+    earliest_pin = query_started - timedelta(hours=24)
+    scanned = 0
+    try:
+        for doc in projected_stream_iter(query, budget, surface='mcp_cards'):
+            scanned += 1
+            row = document_data_with_revision(doc)
+            arrival = row.get('arrival_at') if row is not None else None
+            if row is None or not isinstance(arrival, datetime) or arrival.tzinfo is None:
+                continue
+            if not row.get('deleted') and not row.get('discarded'):
+                status = row.get('status')
+                if status in ('in_progress', 'processing', 'merging') and arrival >= earliest_pin:
+                    pin = arrival if pin is None else min(pin, arrival)
+                if status == 'completed' and is_visible_conversation(row, presentation=True):
+                    if len(rows) == limit:
+                        return rows, position, pin, True
+                    row['id'] = doc.id
+                    rows.append(row)
+            position = (arrival, doc.id)
+    except ListReadBudgetExhausted:
+        return rows, position, pin, True
+    return rows, position, pin, scanned == MCP_CARD_PAGE_SCAN_BUDGET

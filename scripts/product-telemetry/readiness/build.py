@@ -87,7 +87,7 @@ def tile_definitions(manifest, args):
     # Older snapshots use the same seven-day lookback from local midnight.
     first = label - timedelta(days=7)
     if "window_start" in series:
-        first = datetime.fromtimestamp(series["window_start"], label.tzinfo)
+        first = datetime.fromtimestamp(series.get("history_start", series["window_start"]), label.tzinfo)
     start_format = "%b %-d" if first.year == label.year else "%b %-d, %Y"
     bindings.update(
         coverage=first.strftime(start_format) + "–" + label.strftime("%b %-d, %Y"),
@@ -105,6 +105,7 @@ def tile_definitions(manifest, args):
                     id=args.dashboard,
                     type="text",
                     body=substitute(tile["body"], bindings),
+                    **({"agent_context": tile["agent_context"]} if "agent_context" in tile else {}),
                     layouts={"sm": tile["layout"]},
                 ),
             )

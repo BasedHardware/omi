@@ -15,7 +15,9 @@ from urllib.parse import quote, urlencode
 
 import requests
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request, Query, HTTPException
+import asyncio
+
+from fastapi import Depends, FastAPI, Request, Query, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
 from db import (
@@ -30,6 +32,18 @@ from db import (
     get_user_setting,
 )
 from models import ChatToolResponse
+from omi_plugin_auth import (
+    auth_ready,
+    clear_oauth,
+    finish_oauth,
+    page_account,
+    require_session,
+    require_status,
+    require_tool_call,
+    signin_required_page,
+    start_oauth,
+    start_session,
+)
 
 REQUEST_TIMEOUT = (5, 30)
 
@@ -531,7 +545,7 @@ async def get_omi_tools_manifest():
 # Chat Tool Endpoints
 # ============================================
 
-@app.post("/tools/list_events", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/list_events", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_list_events(request: Request):
     """List upcoming calendar events."""
     try:
@@ -602,7 +616,7 @@ async def tool_list_events(request: Request):
         return ChatToolResponse(error=f"Failed to list events: {str(e)}")
 
 
-@app.post("/tools/create_event", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/create_event", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_create_event(request: Request):
     """Create a new calendar event."""
     try:
@@ -714,7 +728,7 @@ async def tool_create_event(request: Request):
         return ChatToolResponse(error=f"Failed to create event: {str(e)}")
 
 
-@app.post("/tools/get_event", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/get_event", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_get_event(request: Request):
     """Get details of a specific event."""
     try:
@@ -789,7 +803,7 @@ async def tool_get_event(request: Request):
         return ChatToolResponse(error=f"Failed to get event: {str(e)}")
 
 
-@app.post("/tools/update_event", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/update_event", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_update_event(request: Request):
     """Update an existing calendar event."""
     try:
@@ -891,7 +905,7 @@ async def tool_update_event(request: Request):
         return ChatToolResponse(error=f"Failed to update event: {str(e)}")
 
 
-@app.post("/tools/delete_event", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/delete_event", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_delete_event(request: Request):
     """Delete a calendar event."""
     try:
@@ -930,7 +944,7 @@ async def tool_delete_event(request: Request):
         return ChatToolResponse(error=f"Failed to delete event: {str(e)}")
 
 
-@app.post("/tools/list_calendars", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/list_calendars", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_list_calendars(request: Request):
     """List all calendars available to the user."""
     try:
@@ -985,7 +999,7 @@ async def tool_list_calendars(request: Request):
 # ============================================
 
 @app.get("/")
-async def root(uid: str = Query(None)):
+async def root(request: Request, uid: str = Query(None), omi_token: str = Query(None)):
     """Root endpoint - Homepage."""
     if not uid:
         return {
@@ -999,13 +1013,16 @@ async def root(uid: str = Query(None)):
             }
         }
 
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("Google Calendar")
+
     tokens = get_google_tokens(uid)
 
     if not tokens:
         # uid is client-controlled and lands in href/action attributes below;
         # percent-encode once so a quote cannot break out of the attribute.
         auth_url = f"/auth/google?uid={quote(uid, safe='')}"
-        return HTMLResponse(content=f"""
+        return start_session(HTMLResponse(content=f"""
         <html>
             <head>
                 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1043,7 +1060,7 @@ async def root(uid: str = Query(None)):
                 </div>
             </body>
         </html>
-        """)
+        """), uid)
 
     # User is connected - fetch calendars for selection
     calendars = get_user_calendars(uid)
@@ -1066,7 +1083,7 @@ async def root(uid: str = Query(None)):
     else:
         calendar_options = '<option value="primary" selected>Primary Calendar</option>'
 
-    return HTMLResponse(content=f"""
+    return start_session(HTMLResponse(content=f"""
     <html>
         <head>
             <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1099,24 +1116,30 @@ async def root(uid: str = Query(None)):
                     <div class="example">"What do I have scheduled for Friday?"</div>
                 </div>
 
-                <a href="/disconnect?uid={quote(uid, safe='')}" class="btn btn-secondary btn-block">
-                    Disconnect Google Calendar
-                </a>
+                <form method="post" action="/disconnect?uid={html.escape(quote(uid, safe=''))}">
+                    <button type="submit" class="btn btn-secondary btn-block">
+                        Disconnect Google Calendar
+                    </button>
+                </form>
 
                 <div class="footer">Powered by <strong>Omi</strong></div>
             </div>
         </body>
     </html>
-    """)
+    """), uid)
 
 
 @app.get("/auth/google")
-async def google_auth(uid: str = Query(...)):
-    """Start Google OAuth2 flow."""
+async def google_auth(request: Request, uid: str = Query(...), omi_token: str = Query(None)):
+    """Start Google OAuth2 flow for the signed-in account."""
     if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
         raise HTTPException(status_code=500, detail="Google OAuth credentials not configured")
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("Google Calendar")
 
-    state = f"{uid}:{secrets.token_urlsafe(32)}"
+    # A random state, held server-side per account and bound to this browser.
+    response = RedirectResponse(url="/")
+    state = start_oauth(response, uid)
     store_oauth_state(uid, state)
 
     params = {
@@ -1129,12 +1152,13 @@ async def google_auth(uid: str = Query(...)):
         "state": state
     }
 
-    auth_url = f"{GOOGLE_AUTH_URL}?{urlencode(params)}"
-    return RedirectResponse(url=auth_url)
+    response.headers["location"] = f"{GOOGLE_AUTH_URL}?{urlencode(params)}"
+    return start_session(response, uid)
 
 
 @app.get("/auth/google/callback")
 async def google_callback(
+    request: Request,
     code: str = Query(None),
     state: str = Query(None),
     error: str = Query(None)
@@ -1170,15 +1194,17 @@ async def google_callback(
         </html>
         """, status_code=400)
 
-    # Extract uid from state
-    try:
-        uid = state.split(":")[0]
-    except:
-        return HTMLResponse(content="Invalid state", status_code=400)
+    # The account comes from the signed state cookie of the browser that started
+    # this flow, never from the state value itself.
+    uid = finish_oauth(request, state)
+    if not uid:
+        return HTMLResponse(
+            content="This sign-in link expired. Open Google Calendar settings from Omi again.", status_code=400
+        )
 
-    # Verify state
+    # Verify state against the value held server-side for that account
     stored_state = get_oauth_state(uid)
-    if stored_state != state:
+    if not isinstance(stored_state, str) or not secrets.compare_digest(stored_state.encode(), state.encode()):
         return HTMLResponse(content="State mismatch", status_code=400)
 
     delete_oauth_state(uid)
@@ -1213,7 +1239,7 @@ async def google_callback(
 
         store_google_tokens(uid, access_token, refresh_token or "", expires_at)
 
-        return HTMLResponse(content=f"""
+        connected = HTMLResponse(content=f"""
         <html>
             <head>
                 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1243,26 +1269,29 @@ async def google_callback(
             </body>
         </html>
         """)
+        return clear_oauth(start_session(connected, uid))
 
     except Exception as e:
         log(f"OAuth error: {e}")
         import traceback
         traceback.print_exc()
-        return HTMLResponse(content=f"Authentication error: {html.escape(str(e))}", status_code=500)
+        return HTMLResponse(content="Authentication error. Please try connecting again.", status_code=500)
 
 
 @app.get("/setup/google")
-async def check_setup(uid: str = Query(...)):
+async def check_setup(request: Request, uid: str = Query(...)):
     """Check if user has completed Google Calendar setup."""
+    require_status(request, uid)
     tokens = get_google_tokens(uid)
     return {"is_setup_completed": tokens is not None}
 
 
-@app.get("/disconnect")
-async def disconnect(uid: str = Query(...)):
-    """Disconnect Google Calendar."""
+@app.post("/disconnect")
+async def disconnect(request: Request, uid: str = Query(...)):
+    """Disconnect Google Calendar. Requires the signed-in settings session for this account."""
+    require_session(request, uid)
     delete_google_tokens(uid)
-    return RedirectResponse(url=f"/?uid={quote(uid, safe='')}")
+    return RedirectResponse(url=f"/?uid={quote(uid, safe='')}", status_code=303)
 
 
 @app.post("/update-calendar")
@@ -1272,8 +1301,9 @@ async def update_calendar(request: Request):
     uid = form_data.get("uid")
     calendar_id = form_data.get("calendar_id")
 
-    if not uid:
+    if not isinstance(uid, str) or not uid:
         raise HTTPException(status_code=400, detail="User ID is required")
+    require_session(request, uid)
 
     if calendar_id:
         store_user_setting(uid, "default_calendar", calendar_id)
@@ -1284,6 +1314,7 @@ async def update_calendar(request: Request):
 
 @app.get("/health")
 async def health_check():
+    await asyncio.to_thread(auth_ready)
     """Health check endpoint."""
     return {"status": "healthy", "service": "google-calendar-omi"}
 

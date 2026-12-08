@@ -15,6 +15,7 @@ endif()
 target_sources(app PRIVATE
   ../src/main.c
   ../src/safe_mode.c
+  ../src/dock_wake.c
   ../src/boot_telemetry.c
   ../src/boot_telemetry_logic.c
   ../src/diagnostics_packet.c

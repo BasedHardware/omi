@@ -35,7 +35,7 @@ def make_delivery(recording, monkeypatch, adapter_kind):
     key = reprocess.key(f.binding.owner_id, 'capture')
     ref = f.client.collection(reprocess.COLLECTION).document(key)
 
-    def mutate(row_id, operation):
+    def mutate(row_id, operation, **_kwargs):
         tx = f.client.transaction()
         row_ref = f.client.collection(reprocess.COLLECTION).document(row_id)
         old = row_ref.get(transaction=tx).to_dict()

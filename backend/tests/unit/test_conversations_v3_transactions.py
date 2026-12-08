@@ -4,6 +4,7 @@ from database import conversations_v3_leases as leases
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 
 from database import conversations_v3_processing as writers
+from database import summary_auto_retry_arm
 
 from datetime import datetime, timedelta, timezone
 from contextlib import contextmanager
@@ -914,6 +915,35 @@ def test_projection_partitions_bytes_and_keeps_pending_until_last_batch(
     assert len(observations) >= 4
     assert all(observations[:-1]) and observations[-1] is False
     assert len(strict.rows[R]['claims']) == 128
+
+
+def test_committed_outline_failures_arm_the_automatic_summary_retry(strict, monkeypatch):
+    """SCA-6950: outline failures are the largest retryable cohort; transcription failures never arm."""
+    strict.rows[R] = {'id': 'r', 'recording': True, 'v3_pending': True, 'status': 'completed'}
+    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
+    rows = [
+        {
+            'id': cid,
+            'started_at': AT,
+            'finished_at': AT,
+            'v3_recording_ids': ['r'],
+            'transcript_segments': [{'text': 'hello there'}],
+            **writers.failure_patch(reason=reason),
+        }
+        for cid, reason in (('outline', 'outline'), ('transcription', 'transcription'))
+    ]
+    armed = []
+
+    def arm(uid, row, *, firestore_client=None):
+        if summary_auto_retry_arm.v3_armable(row, row):
+            armed.append((uid, row['id']))
+        return True
+
+    monkeypatch.setattr(summary_auto_retry_arm, 'arm_after_commit', arm)
+    store.commit_projection(
+        'synthetic', token, {'r': {**strict.rows[R], '_v3_revision': 1}}, {}, rows, [], firestore_client=strict
+    )
+    assert armed == [('synthetic', 'outline')]
 
 
 def test_terminal_failure_metric_failure_does_not_stop_later_projection_batches(strict, monkeypatch):

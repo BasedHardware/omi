@@ -8,11 +8,12 @@ no expiring lock that lets a late worker overwrite a newer transcript.
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from utils.sync import processing_hold, bridge_pending
+from utils.sync import processing_hold, bridge_pending, go_finalization
 from config.record_wal_duplicate import has_retained_custody
 from config.recorded_time import late_audio_intake_enabled
 from config.conversations_v3 import SPEECH_LANDED_FIELD
 from models.conversation_continuity import DEFAULT_GAP_SECONDS
+from models.finalization_owner import PIN_AUTHORITY_FIELD
 import time
 
 import logging
@@ -26,7 +27,7 @@ from config.sync_safety_wal import sync_safety_wal_enabled
 from config.sync_lineage import sync_lineage_resolve_enabled
 from database import transcript_pointer
 from database._client import firestore_document_kind, firestore_error_document_path, is_document_size_limit_error
-from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS
+from database.batch_privacy_attempt import omit_unchanged_conversation_authority
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, STRUCTURAL_REASONS
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
@@ -105,6 +106,10 @@ _T = TypeVar('_T')
 
 class SyncAssignmentDiscoveryRequired(Exception):
     """Restart read-only target rerouting with bounded live metadata hints."""
+
+
+class SyncAssignmentCreateRequiresLookup(Exception):
+    """The speculative create needs the normal source lookup."""
 
 
 # Firestore rejects any write that leaves a document above 1 MiB
@@ -251,6 +256,8 @@ def assign_in_transaction(
     discover_on_reroute: bool = False,
     record_obligations: Callable[[], tuple[dict, ...]] | None = None,
     absorb_contained_processed_donor: bool = False,
+    go_pin_authority: Callable[[], dict | None] | None = None,
+    try_source_create: bool = False,
 ) -> tuple[dict, bool, list[dict]]:
     """Production transaction body; injected codecs preserve encryption in adapters.
 
@@ -288,6 +295,9 @@ def assign_in_transaction(
     end_cuts = incoming.pop(END_CUTS_KEY, None)
     collection = user_ref.collection('conversations')
     read: dict[str, dict | None] = {}
+    if try_source_create:
+        # Commit must use create on this exact key to prove the assumption.
+        read[incoming['id']] = None
 
     def load(cid: str) -> dict | None:
         if cid not in read:
@@ -603,6 +613,7 @@ def assign_in_transaction(
             extent['started_at'] = incoming['started_at'] + timedelta(seconds=min(s['start'] for s in selected))
             extent['finished_at'] = incoming['started_at'] + timedelta(seconds=max(s['end'] for s in selected))
         recorded_input_finish = extent['finished_at']
+        own_extent = {**extent}
         if plan_target_id and plan_target:
             matched[plan_target_id] = plan_target
             target_span = (
@@ -629,6 +640,8 @@ def assign_in_transaction(
                 ids = {isolated_id}
             else:
                 ids = {row['id'] for row in index.read(extent) if interval_matches(row, extent)}
+                if try_source_create and ids - {incoming['id']}:
+                    raise SyncAssignmentCreateRequiresLookup()
                 ids.update(cid for cid in (candidate_id, incoming['id'], own_id, target_hint) if cid)
             ids -= excluded
             before = len(matched)
@@ -694,13 +707,12 @@ def assign_in_transaction(
                 )
         if merge_before_processing.enabled():
             if not plan_target_id and not receipt_owner and processed_ids:
-                # Keep an enriched identity as the parent, preferring the retry
-                # anchor. Late bridges must never turn completed notes into a
-                # discarded donor after the maximum hold has elapsed.
+                # Completed notes are never a donor. Parent: the retry anchor, else the earliest one this audio touches.
+                near = {cid for cid in processed_ids if interval_matches(matched[cid], own_extent)} or processed_ids
                 canonical = (
                     own_id
                     if own_id is not None and own_id in processed_ids
-                    else min(processed_ids, key=lambda cid: (matched[cid]['started_at'], cid))
+                    else min(near, key=lambda cid: (matched[cid]['started_at'], cid))
                 )
             protected_donors = processed_ids - {canonical}
             if absorb_contained_processed_donor and plan_target_id and own_id in protected_donors:
@@ -1053,6 +1065,13 @@ def assign_in_transaction(
             if any((row.get('data_protection_level') or 'enhanced') == 'enhanced' for row in [incoming, *records])
             else incoming['data_protection_level']
         )
+        if go_pin_authority is not None and created and not records and go_finalization.eligible_new_source(result):
+            if processing_hold.FIELD in result:
+                result[processing_hold.FIELD][processing_hold.GO_CANDIDATE] = True
+            elif (authority := go_pin_authority()) is not None:
+                result['finalization_engine'] = 'pending'
+                result['finalization_owner_epoch'] = 1
+                result[PIN_AUTHORITY_FIELD] = authority
         ancestor_updates: dict[str, dict] = {}
         flatten_donors = (
             {cid: raw for cid, raw in matched.items() if cid != canonical} if flatten and smart_live_target else {}
@@ -1164,7 +1183,7 @@ def assign_in_transaction(
         payload = encode(result)
         payload.pop('photos', None)
         if current is not None:
-            _omit_unchanged_authority_fields(payload, current)
+            omit_unchanged_conversation_authority(payload, current)
         estimated_bytes = _stored_document_bytes(collection.document(canonical), payload, current, invalidate)
         absorption_bytes = max(
             [estimated_bytes]
@@ -1500,6 +1519,14 @@ def assign_in_transaction(
         chosen.created,
         chosen.survivors,
     )
+    if try_source_create and (
+        not created
+        or canonical != incoming['id']
+        or matched
+        or extra_plans
+        or (result.get(processing_hold.FIELD) or {}).get(processing_hold.GO_CANDIDATE) is not True
+    ):
+        raise SyncAssignmentCreateRequiresLookup()
     if redrive_target and any(
         (row := accepted.matched.get(accepted.canonical) or {}).get('discarded')
         and (record_span is None or not is_automatic_discard(row))
@@ -1523,7 +1550,11 @@ def assign_in_transaction(
             invalidate(clears)
             for field in clears:
                 payload.pop(field, None)
-            transaction.set(collection.document(accepted.canonical), payload)
+            reference = collection.document(accepted.canonical)
+            if try_source_create:
+                transaction.create(reference, payload)
+            else:
+                transaction.set(reference, payload)
         else:
             invalidate(payload)
             transaction.update(collection.document(accepted.canonical), payload)
@@ -1534,6 +1565,14 @@ def assign_in_transaction(
         for cid, patch in (accepted.custody_updates or {}).items():
             transaction.update(collection.document(cid), patch)
         index.write(accepted.result, set(accepted.matched) | {accepted.canonical})
+        if accepted.created:
+            # The encoder can add a first-week stamp. Return the committed
+            # scheduling fields to the producer alongside the logical row.
+            for field in ('finished_at', 'created_at', 'started_at', 'first_week_summary', 'processing_tier'):
+                if field in payload:
+                    accepted.result[field] = deepcopy(payload[field])
+                else:
+                    accepted.result.pop(field, None)
     if extra_plans:
         result['_sync_size_rollover_rows'] = [(p.result, p.created) for p in extra_plans]
         survivors = [s for p in [chosen, *extra_plans] for s in p.survivors]
@@ -1565,21 +1604,6 @@ def assign_in_transaction(
     result['_sync_projected_size_bucket'] = projected_size_bucket(chosen.estimated_bytes)
     capture_assignment_metrics(result, [chosen, *extra_plans])
     return result, created, survivors
-
-
-def _omit_unchanged_authority_fields(payload: dict, current: dict) -> None:
-    """Drop authority fields the update would rewrite with the value already stored.
-
-    ``current`` is this transaction's read of the row, so an omitted field is
-    still the committed value (a concurrent change aborts the transaction).
-    An update replaces only the fields it names, so the stored document is
-    identical; the batch-privacy fence then rotates the owner's token only for
-    a real authority change. A field absent from the row is never omitted:
-    absent consent means enabled, which an explicit value may change.
-    """
-    for field in CONVERSATION_AUTHORITY_FIELDS:
-        if field in payload and field in current and payload[field] == current[field]:
-            del payload[field]
 
 
 def _donor_redirect_patch(row: dict, canonical: str) -> dict:

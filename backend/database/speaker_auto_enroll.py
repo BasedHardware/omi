@@ -8,6 +8,7 @@ from uuid import uuid4
 from google.cloud import firestore
 
 from database.batch_account_authority import account_authority_writer_enabled, mutate_account_authority
+from database.batch_go_privacy import legacy_projection_enabled, project_legacy_authority, push_owner_privacy
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.batch_account_authority_schema import ACCOUNT_FIELD_GROUPS, SPEAKER_PRIVACY_VERSION, USER_COLLECTION
 from database.people_generation import bump_people_generation
@@ -228,6 +229,7 @@ def update_privacy(
         )
     stable_id = operation_id or uuid4().hex
     user = client.collection('users').document(uid)
+    changes_cloud_sync = 'private_cloud_sync_enabled' in updates
 
     @firestore.transactional
     def commit(transaction):
@@ -269,6 +271,8 @@ def update_privacy(
                 )
                 if not result.applied:
                     return False, owner.get(recurring_voice_privacy.SCRUB_FIELD)
+            elif changes_cloud_sync and legacy_projection_enabled():
+                project_legacy_authority(transaction, client, user, owner, patch, None if owner else False)
             if recurring is not None and owner:
                 recurring_voices.write_profiles(transaction, user, owner, recurring)
             for ref in people:
@@ -290,6 +294,8 @@ def update_privacy(
             rpc_deadline.bind_firestore_client(client)
             needs_scrub, pending = _client.run_transactional(client, commit)
     recurring_voice_privacy.log_phase('committed', started, trace_id)
+    if changes_cloud_sync:
+        push_owner_privacy(client, uid)
     scrub_started = rpc_deadline.now()
     if request_deadline is not None and pending and budget:
         recurring_voice_privacy.log_phase(

@@ -11,6 +11,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/capture/capture_stall_ledger.dart';
 import 'package:omi/services/experiments/device_dropoff_telemetry.dart';
+import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/device_dropoff_signals.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -662,6 +663,17 @@ class DeviceHealthTelemetry {
       final outage = stored['identity_epoch'] == identityEpoch ? stored : {};
       diagnostics['outage_open_since'] = outage['open_since'];
       diagnostics['outage_resolved_days'] = outage['resolved_days'];
+      // The mute spans the phone already keeps (one per mute, any path). Read
+      // only: the daily row stores nothing of its own for them.
+      final muteWindows = LegacyPauseWindowStore.loadWindows(prefs);
+      diagnostics['capture_mute_windows'] = [
+        for (final window in muteWindows)
+          {'start': window.start * 1000, if (window.end != null) 'end': window.end! * 1000}
+      ];
+      // A full store has dropped older spans; days before the oldest kept one are unknown.
+      if (muteWindows.length >= LegacyPauseWindowStore.maxIntervals) {
+        diagnostics['capture_mute_windows_from'] = muteWindows.first.start * 1000;
+      }
       final package = emissionContext == null ? await PackageInfo.fromPlatform() : null;
       final phone = emissionContext != null
           ? null

@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "name": "f-before-enrichment-mark",
+  "tier": "F",
+  "rules": [
+    "B20",
+    "B21"
+  ],
+  "clock": {
+    "epoch": "2026-01-02T12:00:00Z",
+    "mode": "virtual"
+  },
+  "policy": {
+    "batch_unit_policy": {
+      "schema_version": 1,
+      "batch_enabled": true,
+      "batch_percent": 100.0,
+      "live_admission_enabled": true,
+      "live_record_enabled": true
+    },
+    "flags": {
+      "max_unit_seconds": 35,
+      "BATCH_SHARD_SPREAD_ENABLED": false,
+      "lease_seconds": 120
+    }
+  },
+  "owners": [
+    {
+      "ref": "o1",
+      "id": "replay-f-before-enrichment-mark-o1",
+      "privacy_generation": 1,
+      "funding": {
+        "generation": 3,
+        "exhausted": false,
+        "own_key": false
+      }
+    }
+  ],
+  "audio": [
+    {
+      "ref": "a-u1",
+      "generator": "public_libri",
+      "seconds": 105,
+      "seed": 0,
+      "sha256": "1bb47081d027873a8680fd3a49d1aa8251d802b40e1617465cf3e5bf489c2b81"
+    },
+    {
+      "ref": "a-u2",
+      "generator": "public_libri",
+      "seconds": 35,
+      "seed": 1,
+      "sha256": "f2b4c685fa4145d875384fd29198c869eb14619a4a002b2b71b009e0c5ef9b09"
+    }
+  ],
+  "uploads": [
+    {
+      "ref": "u1",
+      "owner": "o1",
+      "audio": [
+        "a-u1"
+      ],
+      "mode": "sync_v2",
+      "capture_at": "+0s",
+      "conversation": "replay-f-before-enrichment-mark-c-u1",
+      "device": "d1"
+    },
+    {
+      "ref": "u2",
+      "owner": "o1",
+      "audio": [
+        "a-u2"
+      ],
+      "mode": "sync_v2",
+      "capture_at": "+40s",
+      "conversation": "replay-f-before-enrichment-mark-c-u2",
+      "device": "d1"
+    }
+  ],
+  "recognizer": {
+    "timeline": "public-libri-v1",
+    "faults": {}
+  },
+  "script": [
+    {
+      "do": "upload",
+      "upload": "u1"
+    },
+    {
+      "do": "crash",
+      "at": "before_enrichment_mark"
+    },
+    {
+      "do": "pump",
+      "who": "pump_a"
+    },
+    {
+      "do": "checkpoint"
+    },
+    {
+      "do": "upload",
+      "upload": "u2"
+    },
+    {
+      "do": "advance",
+      "at": "+121s"
+    },
+    {
+      "do": "pump",
+      "who": "pump_b"
+    },
+    {
+      "do": "drain"
+    },
+    {
+      "do": "checkpoint"
+    }
+  ],
+  "requires": [
+    "crash_hooks"
+  ]
+}

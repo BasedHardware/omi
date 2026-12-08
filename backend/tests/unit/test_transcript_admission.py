@@ -152,6 +152,8 @@ def test_repeated_foreign_sentence_across_live_batches_has_bounded_state(monkeyp
 
 def test_repetition_does_not_cross_distinct_speech_or_time_reset(monkeypatch):
     monkeypatch.setenv(FLAG, 'serve')
+    # Media-noise rules alone: with CONVERSATIONS_V3_QUALITY_GUARDS on, a 3-word ASCII sentence starts its own run.
+    monkeypatch.setenv('CONVERSATIONS_V3_QUALITY_GUARDS', 'off')
     state = AdmissionState()
     for n in range(2):
         segment = dict(raw('这是合成的句子。'), id=f'synthetic-{n}', start=n * 5, end=(n + 1) * 5)

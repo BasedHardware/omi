@@ -9,6 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 import database.outbox_firestore as outbox_firestore_module
+from database.enrichment_outbox_schema import RECEIPT_OWNER_FIELD, receipt_owner_key
 from database.outbox import Claim, Outcome
 from database.outbox_firestore import ENRICHMENT_OUTBOX as outbox, firestore_outbox
 from database.outbox import OutboxKind
@@ -24,7 +25,7 @@ PAYLOAD = {'conversation_id': 'c', 'language': 'en'}
 def rows(state, monkeypatch):  # noqa: F811
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
     monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id, **_kwargs: False)
     return state
 
 
@@ -120,7 +121,7 @@ def test_claim_key_fences_stale_wakes_busy_leases_and_not_due_rows(rows):
 
 def test_privacy_fence_discards_before_claim(rows, monkeypatch):
     _enqueue(1.0)
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id: True)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id, **_kwargs: True)
     assert outbox.claim_key(KEY, rows[0][KEY]['task_token'], 120, now=10) is Outcome.DISCARDED
 
 
@@ -194,6 +195,7 @@ def test_record_summary_keeps_a_dormant_receipt(rows):
     assert outbox.ack(claim, 'processed', now=11)
     receipt = state_rows[KEY]
     assert receipt['dormant'] and receipt['summary_seen'] and receipt['uid'] is None
+    assert receipt[RECEIPT_OWNER_FIELD] == receipt_owner_key('u')
     assert 'summary_seen_by' not in receipt
 
 

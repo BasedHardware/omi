@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import runpy
 import shlex
@@ -377,13 +378,13 @@ def test_dev_fails_fast_when_the_deploy_identity_cannot_sign_as_the_named_signer
     assert "GCP_CREDENTIALS key rotated to another" in block
 
 
-def test_dev_rechecks_pusher_attributed_telemetry_after_rollout_before_semantic_probe() -> None:
+def test_dev_auto_deploy_skips_retired_dev_grafana_and_still_runs_semantic_probe() -> None:
     record = AUTO.index("Record exact live development Pusher deployment receipt")
-    telemetry = AUTO.index("Verify deployed development finalization telemetry and alert route")
     probe = AUTO.index("Probe deployed development Pusher finalization semantics")
 
-    assert record < telemetry < probe
-    assert "--phase postrollout" in AUTO[telemetry:probe]
+    assert record < probe
+    assert "monitor.omiapi.com" not in AUTO
+    assert "python3 backend/scripts/verify_pusher_live_alert_route.py" not in AUTO
 
 
 def test_prod_records_runtime_identity_after_rollout_without_calling_workflow_success_state() -> None:
@@ -414,18 +415,18 @@ def test_dev_and_prod_validate_semantic_runtime_admission_before_cluster_mutatio
     assert prod_admission < prod_publish < prod_canary
 
 
-def test_dev_and_prod_require_the_live_finalization_alert_route_before_publishing() -> None:
-    dev_alert = AUTO.index("verify_pusher_live_alert_route.py")
-    dev_publish = AUTO.index('docker push "${PUSHER_IMAGE_REPOSITORY}:${GITHUB_SHA::7}"')
+def test_prod_requires_the_live_finalization_alert_route_before_publishing() -> None:
     prod_alert = MANUAL.index("verify_pusher_live_alert_route.py")
     prod_publish = MANUAL.index("gcloud container images add-tag --quiet")
 
-    assert dev_alert < dev_publish
     assert prod_alert < prod_publish
-    assert "secrets.MONITOR_GRAFANA_TOKEN" in AUTO
-    assert "secrets.GRAFANA_TOKEN" not in AUTO
+    assert "monitor.omiapi.com" not in MANUAL
     assert "secrets.MONITOR_GRAFANA_TOKEN" in MANUAL
     assert "secrets.GRAFANA_TOKEN" not in MANUAL
+    steps = {step["name"]: step for step in yaml.safe_load(MANUAL)["jobs"]["deploy"]["steps"] if "name" in step}
+    assert steps["Verify live finalization alert route before publishing"]["if"] == (
+        "env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'"
+    )
 
 
 def test_prod_rechecks_live_finalization_alerts_after_rollout_before_final_pass() -> None:
@@ -562,3 +563,101 @@ def test_prod_canary_reuses_the_workload_identity_bound_shared_ksa() -> None:
     # that same shared KSA instead of creating a release-named one.
     assert 'backend/scripts/pusher_canary_from_live.py workload' in install
     assert '--live-deployment prod-omi-pusher' in install
+
+
+def test_verify_only_selects_read_only_job_and_shares_dispatch_config():
+    jobs = yaml.safe_load(MANUAL)['jobs']
+    verify = jobs['pusher-verify-only']
+    assert verify['if'] == "inputs.pusher_verify_helm_revision != ''"
+    assert all(
+        jobs[job]['if'].startswith("inputs.pusher_verify_helm_revision == '' &&")
+        for job in ('deploy', 'pusher-image-only')
+    )
+    assert all(jobs['deploy']['permissions'][name] == access for name, access in verify['permissions'].items())
+    assert verify['environment'] == 'prod'
+    deploy_steps = {step.get('name'): step for step in jobs['deploy']['steps']}
+    verify_steps = {step['name']: step for step in verify['steps']}
+    compare_step = verify_steps['Compare stored Helm and dispatch ConfigMap to live Pusher']
+    bind_lease_inputs = 'Bind shared record token lease rollout inputs'
+    assert verify_steps[bind_lease_inputs] == deploy_steps[bind_lease_inputs]
+    assert verify['steps'].index(verify_steps[bind_lease_inputs]) < verify['steps'].index(compare_step)
+    assert compare_step['env'] == deploy_steps['Apply non-secret pusher runtime config']['env']
+    assert (
+        verify_steps['Resolve production pusher runtime targets']['run']
+        == deploy_steps['Resolve production pusher runtime targets']['run']
+    )
+    assert verify_steps['Google Auth (prod WIF)']['with'] == deploy_steps['Google Auth (prod WIF)']['with']
+
+
+@pytest.mark.parametrize('drift', [None, 'template', 'monitor', 'bulk_monitor', 'config'])
+def test_verify_only_reports_hashes_and_keys_without_values(monkeypatch, capsys, drift):
+    monkeypatch.syspath_prepend(str(ROOT / 'backend/scripts'))
+    import verify_pusher_helm_baseline as verifier
+
+    def template(flag):
+        env = [{'name': 'MEMORY_ENABLED', 'value': 'on'}, {'name': 'FLAG', 'value': flag}]
+        return {'spec': {'containers': [{'name': 'pusher', 'env': env}]}}
+
+    stored = [
+        {'kind': 'Deployment', 'metadata': {'name': verifier.RELEASE}, 'spec': {'template': template('stored-value')}},
+        *(
+            {'kind': 'PodMonitoring', 'metadata': {'name': monitor}, 'spec': {'private': 'monitor-value'}}
+            for monitor in verifier.MONITORS
+        ),
+    ]
+    config = {'metadata': {'name': verifier.CONFIG, 'resourceVersion': '123'}, 'data': {'KEY': 'config-value'}}
+    commands = {
+        (
+            'helm',
+            '-n',
+            verifier.NAMESPACE,
+            'get',
+            'manifest',
+            verifier.RELEASE,
+            '--revision',
+            '207',
+        ): yaml.safe_dump_all(stored),
+        ('backend/scripts/deploy-backend-config.sh', '--render-only'): json.dumps(config),
+    }
+    live = {
+        ('deployment', verifier.RELEASE): {
+            'metadata': {'generation': 3400, 'annotations': {'deployment.kubernetes.io/revision': '270'}},
+            'spec': {'template': template('stored-value')},
+        },
+        ('configmap', verifier.CONFIG): config,
+        **{('podmonitoring', monitor): {'spec': {'private': 'monitor-value'}} for monitor in verifier.MONITORS},
+    }
+    if drift == 'template':
+        live_template = template('live-value')
+        live_template['spec']['nodeSelector'] = {'pool': 'private-pool'}
+        live['deployment', verifier.RELEASE]['spec']['template'] = live_template
+    elif drift in ('monitor', 'bulk_monitor'):
+        monitor = verifier.MONITORS[drift == 'bulk_monitor']
+        live['podmonitoring', monitor]['spec']['private'] = 'live-monitor-value'
+    elif drift == 'config':
+        live['configmap', verifier.CONFIG] = {**config, 'data': {'KEY': 'live-config-value'}}
+
+    monkeypatch.setattr(verifier, 'read', lambda _label, *command: commands[command])
+    monkeypatch.setattr(verifier, 'live_json', lambda kind, name: live[kind, name])
+    monkeypatch.setenv('ENVIRONMENT', 'prod')
+    monkeypatch.setenv('HELM_REVISION', '207')
+    assert verifier.main() == int(drift is not None)
+    output = capsys.readouterr().out
+    report = json.loads(output)
+    assert report['helm_revision'] == 207
+    assert report['deployment_revision'] == '270'
+    template_evidence = report['pod_template']
+    assert (template_evidence['stored_sha256'] != template_evidence['live_sha256']) == (drift == 'template')
+    assert template_evidence['env']['changed'] == (['FLAG'] if drift == 'template' else [])
+    if drift == 'template':
+        assert 'differing pod fields: nodeSelector' in template_evidence['semantic_difference']
+    for name, monitor_drift in zip(verifier.MONITORS, ('monitor', 'bulk_monitor')):
+        spec = report['pod_monitoring'][name]
+        assert (spec['stored_spec_sha256'] != spec['live_spec_sha256']) == (drift == monitor_drift)
+        assert spec['changed'] == (['private'] if drift == monitor_drift else [])
+    config_evidence = report['config_map']
+    assert (config_evidence['dispatch_sha256'] != config_evidence['live_sha256']) == (drift == 'config')
+    assert config_evidence['changed'] == (['KEY'] if drift == 'config' else [])
+    assert all(
+        value not in output for value in ('stored-value', 'live-value', 'monitor-value', 'config-value', 'private-pool')
+    )

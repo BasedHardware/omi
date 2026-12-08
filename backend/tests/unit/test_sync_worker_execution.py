@@ -496,7 +496,7 @@ async def test_worker_preflight_keeps_live_authority_and_privacy_shadow(executio
         observed.append(current_attempt())
         assert privacy.assert_batch_write_allowed(store, store.transaction(), 'synthetic') == 7
         if blocked:
-            # Deliberately bypass the writer token bump: shadow must detect it.
+            # Bypass the token bump to exercise the independent live deletion fence.
             store.rows[('account_deletions', 'synthetic')] = {'wipe_status': 'pending'}
         assert privacy.assert_batch_write_allowed(store, store.transaction(), 'synthetic') == 7
         row = json.loads(redis.get('sync_job:job'))
@@ -508,9 +508,9 @@ async def test_worker_preflight_keeps_live_authority_and_privacy_shadow(executio
     monkeypatch.setattr(ledger_completion, 'bind_or_converge_sync_ledger_completion', preflight)
     assert await worker_job.execute(LEASE, Client()) is (not blocked)
     assert live._value.get() == before_live + (1 if blocked else 2)
-    assert shadow._value.get() == before_shadow + (1 if blocked else 2)
-    assert hits._value.get() == before_hits + 1
-    assert mismatch._value.get() == before_mismatch + int(blocked)
+    assert shadow._value.get() == before_shadow + 2
+    assert hits._value.get() == before_hits + (0 if blocked else 1)
+    assert mismatch._value.get() == before_mismatch
     assert len(observed) == 1 and observed[0] is not None and observed[0]._closed
     assert cleanup.await_count == (0 if blocked else 1)
     assert current_attempt() is None

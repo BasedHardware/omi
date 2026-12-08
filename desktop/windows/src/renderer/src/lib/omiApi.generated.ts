@@ -566,6 +566,7 @@ export interface AppSubscriptionDetails {
 }
 
 export interface AppSubscriptionResponse {
+  has_cancellable_subscription?: boolean | null;
   subscription?: AppSubscriptionDetails | null;
 }
 
@@ -3088,8 +3089,10 @@ export interface FreeMinutesWarning {
 
 export interface FullConversation {
   apps_results?: Array<AppResult>;
+  arrival_at?: string | null;
   calendar_event_id?: string | null;
   call_platform?: string | null;
+  clock?: string | null;
   finished_at: string | null;
   id: string;
   is_call?: boolean | null;
@@ -3103,6 +3106,7 @@ export interface FullConversation {
   structured: SimpleStructured;
   transcript_segments?: Array<SimpleTranscriptSegment>;
   truncated?: boolean;
+  updated_at?: string | null;
 }
 
 export interface GenerateAppIconRequest {
@@ -4454,6 +4458,8 @@ export interface PlanIdentitySubscription {
   provider?: "play" | null;
   status?: SubscriptionStatus;
   stripe_subscription_id?: string | null;
+  trial_end?: number | null;
+  trial_start?: number | null;
 }
 
 export interface PlanIdentityUserSubscriptionResponse {
@@ -5609,8 +5615,10 @@ export interface SimpleChatMessage {
 
 export interface SimpleConversation {
   apps_results?: Array<AppResult>;
+  arrival_at?: string | null;
   calendar_event_id?: string | null;
   call_platform?: string | null;
+  clock?: string | null;
   finished_at: string | null;
   id: string;
   is_call?: boolean | null;
@@ -5622,6 +5630,7 @@ export interface SimpleConversation {
   source?: string | null;
   started_at: string | null;
   structured: SimpleStructured;
+  updated_at?: string | null;
 }
 
 export interface SimplePerson {
@@ -5974,6 +5983,8 @@ export interface Subscription {
   provider?: "play" | null;
   status?: SubscriptionStatus;
   stripe_subscription_id?: string | null;
+  trial_end?: number | null;
+  trial_start?: number | null;
 }
 
 export interface SubscriptionPlan {

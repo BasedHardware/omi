@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "name": "c-b05-stale-seal-and-claim-timeout",
+  "tier": "C",
+  "rules": [
+    "B05",
+    "B28"
+  ],
+  "clock": {
+    "epoch": "2026-01-02T12:00:00Z",
+    "mode": "virtual"
+  },
+  "policy": {
+    "batch_unit_policy": {
+      "schema_version": 1,
+      "batch_enabled": true,
+      "batch_percent": 100.0,
+      "live_admission_enabled": true,
+      "live_record_enabled": true
+    },
+    "flags": {
+      "max_unit_seconds": 35,
+      "BATCH_SHARD_SPREAD_ENABLED": false,
+      "lease_seconds": 120
+    }
+  },
+  "owners": [
+    {
+      "ref": "o1",
+      "id": "replay-c-b05-stale-seal-and-claim-timeout-o1",
+      "privacy_generation": 1,
+      "funding": {
+        "generation": 3,
+        "exhausted": false,
+        "own_key": false
+      }
+    }
+  ],
+  "audio": [
+    {
+      "ref": "a-u1",
+      "generator": "public_libri",
+      "seconds": 35,
+      "seed": 0,
+      "sha256": "d556fb4755433205499fe48c4dc03e69703aad7cb9b8385d2e41be7e536b3701"
+    }
+  ],
+  "uploads": [
+    {
+      "ref": "u1",
+      "owner": "o1",
+      "audio": [
+        "a-u1"
+      ],
+      "mode": "record",
+      "capture_at": "+0s",
+      "conversation": "replay-c-b05-stale-seal-and-claim-timeout-c-u1",
+      "device": "d1",
+      "open_tail": true
+    }
+  ],
+  "recognizer": {
+    "timeline": "public-libri-v1",
+    "faults": {}
+  },
+  "script": [
+    {
+      "do": "upload",
+      "upload": "u1"
+    },
+    {
+      "do": "record_seal",
+      "upload": "u1",
+      "proof": "valid",
+      "who": "seal_a",
+      "fault": "child_timeout"
+    },
+    {
+      "do": "record_seal",
+      "upload": "u1",
+      "proof": "valid",
+      "who": "seal_b"
+    },
+    {
+      "do": "advance",
+      "at": "+271s"
+    },
+    {
+      "do": "set_flag",
+      "name": "record_capture_eligible",
+      "value": false
+    },
+    {
+      "do": "record_seal",
+      "upload": "u1",
+      "proof": "stale"
+    },
+    {
+      "do": "record_repair",
+      "partition": 0,
+      "interrupt": true
+    },
+    {
+      "do": "advance",
+      "at": "+1801s"
+    },
+    {
+      "do": "record_repair",
+      "partition": 0
+    },
+    {
+      "do": "drain"
+    },
+    {
+      "do": "checkpoint"
+    }
+  ],
+  "requires": [
+    "record_seal",
+    "record_repair"
+  ]
+}

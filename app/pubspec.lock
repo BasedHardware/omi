@@ -1252,6 +1252,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.4.16"
+  klaviyo_flutter_sdk:
+    dependency: "direct main"
+    description:
+      name: klaviyo_flutter_sdk
+      sha256: f9bb7121c3b836b75044645534cafcd53398b5e1482ddce3b15417cefd53a178
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.5.0"
   latlong2:
     dependency: "direct main"
     description:

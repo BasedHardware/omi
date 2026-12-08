@@ -1,6 +1,9 @@
 package httpx_test
 
 import (
+	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -144,6 +147,92 @@ func TestRetryAfter(t *testing.T) {
 			t.Errorf("%q: got %v, want %v", value, got, want)
 		}
 	}
+}
+
+func TestNewRejectsNonPositiveTimeoutAndNilClock(t *testing.T) {
+	t.Parallel()
+	if _, err := httpx.New("http://127.0.0.1", 1, 0, clock.System{}); err == nil {
+		t.Fatal("zero timeout accepted")
+	}
+	if _, err := httpx.New("http://127.0.0.1", 1, time.Second, nil); err == nil {
+		t.Fatal("nil clock accepted")
+	}
+	if _, err := httpx.New("http://127.0.0.1", -1, time.Second, clock.System{}); err == nil {
+		t.Fatal("negative idle accepted")
+	}
+}
+
+func TestRetryAfterCapsAtFifteenMinutes(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 19, 11, 0, 0, 0, time.UTC)
+	if got := httpx.RetryAfter("86400", now); got != 15*time.Minute {
+		t.Fatalf("86400 = %v, want 15m", got)
+	}
+	if got := httpx.RetryAfter("0", now); got != 0 {
+		t.Fatalf("0 = %v", got)
+	}
+	if got := httpx.RetryAfter("17", now); got != 17*time.Second {
+		t.Fatalf("17 = %v", got)
+	}
+}
+
+func TestDoKeepsCancelOnTheTransportFault(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c := client(t, func(http.ResponseWriter, *http.Request) {})
+	fault := c.Do(ctx, httpx.Request{Method: http.MethodGet, Path: "/x"})
+	if fault == nil || fault.Kind != httpx.FaultTransport || !errors.Is(fault.Cause(), context.Canceled) {
+		t.Fatalf("fault = %+v cause %v", fault, faultCause(fault))
+	}
+	if fault.String() != "no response" {
+		t.Fatalf("String() = %q", fault.String())
+	}
+}
+
+func TestHeaderStallReturnsWithinClientTimeout(t *testing.T) {
+	t.Parallel()
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if closeErr := ln.Close(); closeErr != nil {
+			t.Errorf("close listener: %v", closeErr)
+		}
+	}()
+	accepted := make(chan struct{})
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			return
+		}
+		close(accepted)
+		defer func() {
+			if closeErr := conn.Close(); closeErr != nil {
+				t.Errorf("close conn: %v", closeErr)
+			}
+		}()
+		time.Sleep(2 * time.Second)
+	}()
+	c, err := httpx.New("http://"+ln.Addr().String(), 1, 300*time.Millisecond, clock.System{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	start := time.Now()
+	fault := c.Do(context.Background(), httpx.Request{Method: http.MethodGet, Path: "/"})
+	elapsed := time.Since(start)
+	if fault == nil || fault.Kind != httpx.FaultTransport || elapsed > 2*time.Second {
+		t.Fatalf("fault=%v elapsed=%s", fault, elapsed)
+	}
+}
+
+func faultCause(f *httpx.Fault) error {
+	if f == nil {
+		return nil
+	}
+	return f.Cause()
 }
 
 func TestPathEscapesEachSegment(t *testing.T) {

@@ -64,6 +64,14 @@ COUNTED_STATUSES = ("active", "trialing", "past_due")
 FEE_FILE = "stripe_fee_daily.json"
 FEE_WINDOW_DAYS = 90
 FEE_MAX_PAGES = 2000
+TRIAL_FILE = "trial_conversion_daily.json"
+# First UTC day with a live daily plan_revenue_daily snapshot (pre-Nov 8 was backfilled).
+TRIAL_SERIES_START = "2026-11-08"
+TRIAL_STANDARD_MAX_DAYS = 31
+TRIAL_COHORT_LOOKBACK_DAYS = 60
+TRIAL_FOLLOW_UP_DAYS = 7
+TRIAL_CREATION_LOOKBACK_DAYS = 120
+TRIAL_DAYS_PER_MONTH = 30.44
 # A subscription fee is recognized over the billing period its charge paid for
 # (David 2026-12-04: the same basis as MRR, so an annual plan's upfront fee is
 # not booked against one day of revenue). An annual period that started up to a
@@ -560,6 +568,264 @@ def summarize_book(subscriptions, price_plan: dict) -> dict:
     }
 
 
+def subscription_interval(sub: dict) -> str:
+    items = sub.get("items") or {}
+    data = items.get("data") or []
+    intervals = {((it.get("price") or {}).get("recurring") or {}).get("interval") for it in data}
+    for interval in ("month", "year"):
+        if not items.get("has_more") and intervals == {interval}:
+            return interval
+    return "other"
+
+
+def subscription_usd_monthly(sub: dict) -> float:
+    total = 0.0
+    for it in (sub.get("items") or {}).get("data") or []:
+        price = it.get("price") or {}
+        if (price.get("currency") or "usd").lower() != "usd":
+            continue
+        total += apply_coupon(monthly_amount(price, it.get("quantity") or 1), sub)
+    return total
+
+
+def compute_trial_conversion_daily(
+    subscriptions: list[dict],
+    paid_invoices: list[dict],
+    start: str,
+    end: str,
+) -> list[dict]:
+    """Reconstruct daily <=31d standard trial counts, rolling 60d cohort conversion rates,
+    and daily expected MRR credit (Option A, David 2026-12-06).
+
+    Clamps `start` to TRIAL_SERIES_START (2026-11-08, first live daily plan_revenue_daily
+    snapshot); dates before that stay absent/NULL rather than mixing a backfilled book.
+    Only aggregate counts and dollar totals are emitted (no customer or subscription IDs).
+    """
+    start_day = max(dt.date.fromisoformat(start), dt.date.fromisoformat(TRIAL_SERIES_START))
+    end_day = dt.date.fromisoformat(end)
+    if start_day > end_day:
+        return []
+
+    max_std_sec = TRIAL_STANDARD_MAX_DAYS * 86400
+    cohort_lookback_sec = TRIAL_COHORT_LOOKBACK_DAYS * 86400
+    follow_up_sec = TRIAL_FOLLOW_UP_DAYS * 86400
+    creation_lookback_sec = TRIAL_CREATION_LOOKBACK_DAYS * 86400
+
+    # Index positive paid invoice payment timestamps by subscription ID.
+    paid_by_sub: dict[str, list[int]] = collections.defaultdict(list)
+    for inv in paid_invoices:
+        if inv.get("status") != "paid" or (inv.get("amount_paid") or 0) <= 0:
+            continue
+        details = (inv.get("parent") or {}).get("subscription_details") or {}
+        sub_id = inv.get("subscription") or details.get("subscription")
+        if not sub_id:
+            continue
+        paid_at = (inv.get("status_transitions") or {}).get("paid_at")
+        if paid_at is None:
+            paid_at = inv.get("created")
+        if paid_at is not None:
+            paid_by_sub[str(sub_id)].append(int(paid_at))
+
+    # Pre-extract Omi-plan subscriptions with trial bounds (exclude marketplace app_id and incomplete).
+    parsed = []
+    for s in subscriptions:
+        if (s.get("metadata") or {}).get("app_id"):
+            continue
+        if s.get("status") in ("incomplete", "incomplete_expired"):
+            continue
+        ts, te = s.get("trial_start"), s.get("trial_end")
+        if ts is None or te is None or te <= ts:
+            continue
+        created = s.get("created")
+        if created is None:
+            continue
+        parsed.append(
+            (
+                str(s["id"]),
+                int(created),
+                int(ts),
+                int(te),
+                int(s["canceled_at"]) if s.get("canceled_at") is not None else None,
+                int(s["ended_at"]) if s.get("ended_at") is not None else None,
+                subscription_interval(s),
+                subscription_usd_monthly(s),
+            )
+        )
+
+    rows = []
+    day = start_day
+    while day <= end_day:
+        day_end = int(dt.datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=dt.timezone.utc).timestamp())
+        cohort_lo = day_end - cohort_lookback_sec
+        cohort_hi = day_end - follow_up_sec
+        creation_lo = day_end - creation_lookback_sec
+
+        std_counts = {"month": 0, "year": 0, "other": 0}
+        std_mrr = {"month": 0.0, "year": 0.0, "other": 0.0}
+        long_trialing = 0
+        cohort_counts = {"month": 0, "year": 0, "other": 0}
+        conv_counts = {"month": 0, "year": 0, "other": 0}
+
+        for sub_id, created, ts, te, canceled_at, ended_at, interval, usd_mrr in parsed:
+            is_standard = (te - ts) <= max_std_sec
+
+            # 1. Active trial at end of UTC day D (not yet canceled/ended).
+            if ts <= day_end < te:
+                if (canceled_at is None or canceled_at > day_end) and (ended_at is None or ended_at > day_end):
+                    if is_standard:
+                        std_counts[interval] += 1
+                        std_mrr[interval] += usd_mrr
+                    else:
+                        long_trialing += 1
+
+            # 2. Rolling 60-day standard-trial conversion cohort ending 7-60d before day_end.
+            if is_standard and creation_lo <= created <= day_end and cohort_lo <= te <= cohort_hi:
+                cohort_counts[interval] += 1
+                paid_times = paid_by_sub.get(sub_id)
+                if paid_times and any(te < pt <= te + follow_up_sec and pt <= day_end for pt in paid_times):
+                    conv_counts[interval] += 1
+
+        cohort_total = sum(cohort_counts.values())
+        cohort_conv = sum(conv_counts.values())
+        if cohort_total > 0:
+            blended_cohort = cohort_conv / cohort_total
+            rate_month = (conv_counts["month"] / cohort_counts["month"]) if cohort_counts["month"] else blended_cohort
+            rate_year = (conv_counts["year"] / cohort_counts["year"]) if cohort_counts["year"] else blended_cohort
+            std_total = sum(std_counts.values())
+            total_trialing = std_total + long_trialing
+            credited_share = (std_total / total_trialing) if total_trialing else 0.0
+            mix_month = (std_counts["month"] / std_total) if std_total else 0.0
+            mix_year = (std_counts["year"] / std_total) if std_total else 0.0
+            blended_rate = (mix_month * rate_month + mix_year * rate_year) if std_total else blended_cohort
+            expected_mrr_usd = (
+                std_mrr["month"] * rate_month + std_mrr["year"] * rate_year + std_mrr["other"] * blended_cohort
+            )
+            credit_day = expected_mrr_usd / TRIAL_DAYS_PER_MONTH
+            rows.append(
+                {
+                    "date": day.isoformat(),
+                    "standard_trialing_subs": std_total,
+                    "long_trialing_subs": long_trialing,
+                    "total_trialing_subs": total_trialing,
+                    "credited_trial_share": round(credited_share, 6),
+                    "conversion_rate_month": round(rate_month, 6),
+                    "conversion_rate_year": round(rate_year, 6),
+                    "trialing_mix_month": round(mix_month, 6),
+                    "trialing_mix_year": round(mix_year, 6),
+                    "trial_conversion_rate": round(blended_rate, 6),
+                    "trial_credit_usd_day": round(credit_day, 4),
+                    "cohort_trials": cohort_total,
+                    "cohort_converted": cohort_conv,
+                }
+            )
+        day += dt.timedelta(days=1)
+    return rows
+
+
+def _record_trial_fallback(reason: str) -> None:
+    """Emit shared fallback telemetry when trial conversion reconstruction is skipped."""
+    try:
+        from utils.observability.fallback import record_fallback
+    except ImportError:
+        # The FinOps job image ships only scripts/finops, so the shared emitter is absent
+        # there; never drop the degraded outcome silently.
+        sys.stderr.write("WARNING finops fallback stripe_trial_conversion -> skipped reason=%s\n" % reason)
+        return
+    record_fallback(
+        component="other",
+        from_mode="stripe_trial_conversion",
+        to_mode="skipped",
+        reason=reason,
+        outcome="degraded",
+    )
+
+
+def pull_trial_conversion(get, raw: pathlib.Path, subscriptions: list[dict], start: str, end: str) -> None:
+    """Pull paid invoices once and emit aggregate daily trial conversion + credit rows."""
+    path = raw / TRIAL_FILE
+    path.unlink(missing_ok=True)
+    start_day = max(dt.date.fromisoformat(start), dt.date.fromisoformat(TRIAL_SERIES_START))
+    end_day = dt.date.fromisoformat(end)
+    if start_day > end_day:
+        path.write_text(
+            json.dumps({"status": "ready", "start": start_day.isoformat(), "end": end_day.isoformat(), "rows": []})
+        )
+        return
+    # Paid invoices can be created slightly before trial_end; reach back across the full
+    # earliest cohort creation bound so no qualifying conversion invoice is missed.
+    earliest_created = (
+        int(dt.datetime(start_day.year, start_day.month, start_day.day, tzinfo=dt.timezone.utc).timestamp())
+        - TRIAL_CREATION_LOOKBACK_DAYS * 86400
+    )
+    end_ts = int(dt.datetime(end_day.year, end_day.month, end_day.day, 23, 59, 59, tzinfo=dt.timezone.utc).timestamp())
+    paid_invoices: list[dict] = []
+    starting: str | None = None
+    try:
+        for _ in range(FEE_MAX_PAGES):
+            params: dict = {
+                "status": "paid",
+                "limit": 100,
+                "created[gte]": earliest_created,
+                "created[lte]": end_ts,
+            }
+            if starting:
+                params["starting_after"] = starting
+            page = get("/invoices", **params)
+            data = page.get("data") or []
+            paid_invoices.extend(data)
+            if not page.get("has_more"):
+                break
+            if not data or data[-1]["id"] == starting:
+                raise FeeUnavailable("stripe trial invoices pagination did not advance")
+            starting = data[-1]["id"]
+        else:
+            raise FeeUnavailable("stripe trial invoices exceeded %d-page budget" % FEE_MAX_PAGES)
+    except urllib.error.HTTPError as error:
+        if error.code in (401, 403):
+            sys.stderr.write("WARNING: Stripe trial conversion skipped: invoice read permission unavailable\n")
+            _record_trial_fallback("permission_unavailable")
+            path.write_text(json.dumps({"status": "skipped", "reason": "permission_unavailable"}))
+            return
+        sys.stderr.write("WARNING: Stripe trial conversion skipped: HTTP %d\n" % error.code)
+        _record_trial_fallback("http_error")
+        path.write_text(json.dumps({"status": "skipped", "reason": "error"}))
+        return
+    except (FeeUnavailable, OSError, ValueError, SystemExit) as error:
+        sys.stderr.write("WARNING: Stripe trial conversion skipped: %s\n" % error)
+        _record_trial_fallback("error")
+        path.write_text(json.dumps({"status": "skipped", "reason": "error"}))
+        return
+
+    rows = compute_trial_conversion_daily(subscriptions, paid_invoices, start_day.isoformat(), end_day.isoformat())
+    path.write_text(
+        json.dumps(
+            {
+                "status": "ready",
+                "start": start_day.isoformat(),
+                "end": end_day.isoformat(),
+                "invoices_scanned": len(paid_invoices),
+                "rows": rows,
+            },
+            indent=1,
+        )
+    )
+    if rows:
+        last = rows[-1]
+        sys.stderr.write(
+            "Stripe trial conversion %s..%s (%d days, %d paid invoices): latest std=%d long=%d conv=%.1f%% credit=$%.2f/d\n"
+            % (
+                rows[0]["date"],
+                last["date"],
+                len(rows),
+                len(paid_invoices),
+                last["standard_trialing_subs"],
+                last["long_trialing_subs"],
+                last["trial_conversion_rate"] * 100.0,
+                last["trial_credit_usd_day"],
+            )
+        )
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--raw", required=True)
@@ -567,6 +833,12 @@ def main() -> None:
         "--end",
         default=dt.datetime.now(dt.timezone.utc).date().isoformat(),
         help="last fee UTC day, inclusive; the fee window refreshes 90 days ending here",
+    )
+    ap.add_argument(
+        "--trial-start",
+        default=None,
+        help="first UTC day for trial_conversion_daily reconstruction (clamped to %s; default --end)"
+        % TRIAL_SERIES_START,
     )
     a = ap.parse_args()
     hdr = auth_header()
@@ -605,7 +877,8 @@ def main() -> None:
                 break
             starting = r["data"][-1]["id"]
 
-    book = summarize_book(subscriptions(), price_plan)
+    subs = list(subscriptions())
+    book = summarize_book(subs, price_plan)
     raw = pathlib.Path(a.raw)
     raw.mkdir(parents=True, exist_ok=True)
     (raw / "stripe_plan_mrr.json").write_text(json.dumps(book, indent=1))
@@ -623,8 +896,9 @@ def main() -> None:
             json.dumps(book["non_usd_mrr_native"]) if book["non_usd_mrr_native"] else "",
         )
     )
-    # After the book: a fee-leg skip must never lose the subscription snapshot.
+    # After the book: fee or trial-conversion skips must never lose the subscription snapshot.
     pull_fees(get, raw, a.end)
+    pull_trial_conversion(get, raw, subs, a.trial_start or a.end, a.end)
 
 
 if __name__ == "__main__":

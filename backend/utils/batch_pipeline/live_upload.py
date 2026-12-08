@@ -35,6 +35,7 @@ from config.batch_pipeline_language import admission_language_exclusion_enabled,
 from database.conversations import claim_record_lane_owner
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.record_wal_capacity import CapacityExceeded
 from database.sync_ledger import LEDGER_RETENTION_DAYS
 from database.record_custody_append import resolve_target
 from database.sync_record_wait_cache import (
@@ -57,7 +58,7 @@ from utils.batch_pipeline import record_wal_duplicate, record_wal_settle_shadow
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
-from utils.sync import designed_refusal
+from utils.sync import capture_receipt_telemetry, designed_refusal
 from utils.sync.stage import current_stage
 from utils.sync.capture_manifest import RECOVERY_HEADER, verify_coverage_recovery_handle
 from utils.sync.record_token_lease import handoff_committed
@@ -148,6 +149,10 @@ def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str =
         # Designed custody wait: mark the request's own final 503 for the rollout guard,
         # using the trace bound by the handler. The failure reasons stay unmarked and count.
         designed_refusal.mark_designed_refusal(f'record_wait_{reason.value}')
+    # Route-scoped attribution for SCA-7276: carry the answer vocabulary on the
+    # response itself. A wrapper that replaces this 503 drops it and the event
+    # reports ``unknown`` instead of a reason that no longer describes the answer.
+    capture_receipt_telemetry.mark(response, reason=reason.value, branch=path, memo=memo)
     response.coverage_wait = reason is RecordUploadWait.AUDIO_COVERAGE_UNPROVEN
     return response
 
@@ -156,6 +161,23 @@ def _pending(reason: RecordUploadWait, record: str | None = None, *, path: str =
 # until record state changes. Content-level waits (coverage, receipts) are not
 # memoized here, since another WAL of the same conversation may already be provable.
 _MEMOIZED_WAITS = frozenset({RecordUploadWait.RECORD_JOBS_MISSING, RecordUploadWait.RESERVATION_PENDING})
+
+
+def _handoff_failure_branch(error: Exception) -> str:
+    """Name why the exact-original handoff failed, in a closed vocabulary.
+
+    ``record_wal_handoff.handoff`` raises for four distinct conditions, and only
+    the last one is a failed write. Counting capacity, privacy and malformed-WAL
+    refusals as write failures would corrupt the branch mix SCA-7276 uses to
+    choose a custody mitigation, so each gets its own bounded branch.
+    """
+    if isinstance(error, CapacityExceeded):
+        return 'capacity'
+    if isinstance(error, BatchPrivacyBlocked):
+        return 'privacy'
+    if isinstance(error, ValueError):
+        return 'wal_invalid'
+    return 'exact_original_write'
 
 
 async def conversation_pending(reason: RecordUploadWait, uid: str, conversation_id: str | None):
@@ -552,10 +574,14 @@ async def registered_record_response(
                 device=client_device_id,
                 admit_recovery=True,
             )
-        except Exception:
+        except Exception as error:
             # Storage and integrity refusals keep the original on the phone
             # and allow a later paced retry. Only a merged donor parks it.
             record_wal_metrics.answers.labels('refused').inc()
+            # Keep the coverage wait's reason/memo, but name the handoff exit
+            # (capacity/privacy/wal_invalid/write) apart from a genuine coverage
+            # miss (SCA-7276).
+            capture_receipt_telemetry.rebranch(response, _handoff_failure_branch(error))
         else:
             if held is not None:
                 handoff_committed()
@@ -666,9 +692,14 @@ async def _answer_registered_upload(
                 source=source,
                 device=client_device_id,
             )
-        except Exception:
+        except Exception as error:
             record_wal_metrics.answers.labels('refused').inc()
-            return _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content)
+            # The exact-original handoff failed; capacity, privacy and
+            # malformed-WAL refusals are not write failures, so the branch split
+            # keeps them out of the write count (SCA-7276).
+            response = _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content)
+            capture_receipt_telemetry.rebranch(response, _handoff_failure_branch(error))
+            return response
         if held is not None:
             handoff_committed()
             if held.get('status') == 'completed':

@@ -177,7 +177,6 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       channelKey: 'channel',
       channelName: NotificationChannelStrings.omiChannelName,
       channelDescription: NotificationChannelStrings.omiChannelDescription,
-      defaultColor: const Color(0xFF9D50DD),
       ledColor: Colors.white,
     ),
   ]);
@@ -598,6 +597,7 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
+  Timer? _deviceSignalHeartbeat;
   final AppSessionTelemetry _appSessionTelemetry = AppSessionTelemetry();
   late final PhoneBatterySampleTelemetry _phoneBatteryTelemetry = PhoneBatterySampleTelemetry(
     captureContext: () {
@@ -633,7 +633,10 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       _performanceTelemetry.attach();
       unawaited(_phoneBatteryTelemetry.start());
       PlatformManager.instance.analytics.recordTelemetryHealth();
-      if (ClientTelemetryFlags.migrationEnabled) installClientTelemetryTransport();
+      if (ClientTelemetryFlags.migrationEnabled) {
+        installClientTelemetryTransport();
+        _startDeviceSignalHeartbeat();
+      }
     }
     if (SharedPreferencesUtil().devLogsToFileEnabled) {
       DebugLogManager.setEnabled(true);
@@ -644,6 +647,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _stopDeviceSignalHeartbeat();
     WidgetsBinding.instance.removeObserver(this);
     if (!PhysicalQualification.enabled) _performanceTelemetry.dispose();
     _phoneBatteryTelemetry.dispose();
@@ -678,11 +682,27 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     unawaited(SyncUploadGate.instance.reconcileFairUseStatus());
   }
 
+  void _startDeviceSignalHeartbeat() {
+    if (!ClientTelemetryFlags.migrationEnabled) return;
+    void report() {
+      if (AnalyticsManager.deviceSignalTrackingEnabled) ClientTelemetry.instance.observeDeviceHeartbeat();
+    }
+
+    report();
+    _deviceSignalHeartbeat ??= Timer.periodic(const Duration(minutes: 5), (_) => report());
+  }
+
+  void _stopDeviceSignalHeartbeat() {
+    _deviceSignalHeartbeat?.cancel();
+    _deviceSignalHeartbeat = null;
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
 
     if (state == AppLifecycleState.resumed) {
+      if (!PhysicalQualification.enabled) _startDeviceSignalHeartbeat();
       OnboardingSyncRuntime.setActive(true);
       unawaited(LivePreviewSetup.instance.resumePendingAsset());
       if (!PhysicalQualification.enabled) {
@@ -699,6 +719,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         _performanceTelemetry.onLifecycleState(state);
       }
     } else if (state == AppLifecycleState.paused) {
+      _stopDeviceSignalHeartbeat();
       OnboardingSyncRuntime.setActive(false);
       ClientTelemetry.instance.onBackground();
       if (!PhysicalQualification.enabled) {
@@ -708,6 +729,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       SyncReconciler.instance.onBackground();
       _onAppPaused();
     } else if (state == AppLifecycleState.detached) {
+      _stopDeviceSignalHeartbeat();
       ClientTelemetry.instance.onBackground();
       _deinit();
     }

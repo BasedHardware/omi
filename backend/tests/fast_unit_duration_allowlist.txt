@@ -593,3 +593,6 @@ tests/unit/test_conversations_v3_end_requests.py::test_tap_counts_every_request_
 tests/unit/test_conversations_v3_end_requests.py::test_the_by_arm_twins_carry_the_arm_as_a_label_only[]
 tests/unit/test_conversations_v3_end_requests.py::test_the_by_arm_twins_carry_the_arm_as_a_label_only[end_open_conversation]
 tests/unit/test_conversations_v3_end_requests.py::test_the_stamps_are_written_once_and_a_retried_pass_observes_nothing_again
+# Encodes and spools two hours of PCM to exercise the production request cap.
+# Assertions passed at 1.59s and 1.22s CPU on CI run 47486642995.
+tests/unit/test_batch_go_engine.py::test_two_hour_capture_uses_bounded_posts_with_one_upload_handle

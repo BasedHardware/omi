@@ -11,6 +11,8 @@ projection through the real response model behind a real FastAPI route.
 
 import os
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 os.environ.setdefault(
     'ENCRYPTION_SECRET',
@@ -20,6 +22,7 @@ os.environ.setdefault(
 import pytest  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from google.api_core.exceptions import DeadlineExceeded, PermissionDenied  # noqa: E402
 
 from config.memory_rollout import universal_memory_capabilities  # noqa: E402
 from models.memory_evidence import (  # noqa: E402
@@ -188,3 +191,169 @@ def test_archive_product_search_response_serializes_matching_page():
     assert [item['memory_id'] for item in body['items']] == ['mem-archive']
     assert body['items'][0]['agent_use'] == 'explicit_archive_memory'
     assert body['archive_capability_granted'] is True
+
+
+@pytest.fixture
+def budgeted_product_search(monkeypatch):
+    from database.firestore_retry import FIRESTORE_NO_RETRY
+    from routers import memory_product
+    from utils.other.list_budget import list_read_budget_for_request
+    from utils.other.timeout import TimeoutMiddleware
+
+    monkeypatch.setenv('HTTP_GET_TIMEOUT', '30')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '20')
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"canonical_statuses_dedupe": 0}')
+    elapsed = 3.0
+    budget = None
+    calls = []
+
+    def make_budget(request, **kwargs):
+        nonlocal budget
+        assert budget is None
+        started = request.state.omi_request_started_monotonic
+        budget = list_read_budget_for_request(request, clock=lambda: started + elapsed, **kwargs)
+        return budget
+
+    def rpc(name, result, *, control=False):
+        def read(*args, timeout, retry):
+            nonlocal elapsed
+            expected_timeout = min(2.0, 20.0 - elapsed) if control else 20.0 - elapsed
+            assert retry is FIRESTORE_NO_RETRY
+            assert timeout == pytest.approx(expected_timeout)
+            calls.append(name)
+            elapsed += 0.5
+            return result
+
+        return read
+
+    def snapshot(path, data=None):
+        return SimpleNamespace(
+            id=path.rsplit('/', 1)[-1],
+            exists=data is not None,
+            reference=SimpleNamespace(path=path),
+            to_dict=lambda: data,
+        )
+
+    gate_path = 'memory_control/global_read_gate'
+    rollout_path = 'users/u1/memory_control/state'
+    canonical_path = 'users/u1/memory_items'
+    legacy_path = 'users/u1/memories/legacy'
+    gate = snapshot(gate_path, {'memory_reads_enabled': True, 'kill_switch_active': False})
+    control_docs = {gate_path: gate, rollout_path: snapshot(rollout_path)}
+    legacy = snapshot(
+        legacy_path,
+        {
+            'id': 'legacy',
+            'content': 'coffee',
+            'category': 'interesting',
+            'created_at': NOW,
+            'updated_at': NOW,
+            'visibility': 'private',
+        },
+    )
+    canonical = [
+        snapshot(f'{canonical_path}/{name}', _memory_item(name, tier=MemoryLayer.long_term).model_dump())
+        for name in ('canonical-b', 'canonical-a')
+    ]
+    query = Mock()
+    query.select.return_value = query
+    query.order_by.return_value = query
+    query.limit.return_value = query
+    query.stream.side_effect = rpc('legacy index', [legacy])
+    scan = Mock(side_effect=rpc('canonical scan', canonical))
+
+    def document(path):
+        if path in control_docs:
+            getter = rpc('authorization', control_docs[path], control=True)
+        else:
+            getter = rpc('suppression point read', snapshot(path))
+        return SimpleNamespace(path=path, get=getter)
+
+    def get_all(refs, **kwargs):
+        if refs[0].path == legacy_path:
+            return rpc('hydrate', [legacy])(**kwargs)
+        # Missing reference identity activates the existing point-read fallback.
+        return rpc('suppression batch', [SimpleNamespace(exists=False)])(**kwargs)
+
+    query.document.side_effect = lambda name: document(f'users/u1/memories/{name}')
+    db = SimpleNamespace(
+        document=document,
+        collection=lambda path: (
+            SimpleNamespace(stream=scan)
+            if path == canonical_path
+            else SimpleNamespace(document=lambda uid: SimpleNamespace(collection=lambda name: query))
+        ),
+        get_all=get_all,
+    )
+    monkeypatch.setattr(memory_product, 'db', db)
+    monkeypatch.setattr(memory_product, '_current_time', lambda: NOW)
+    monkeypatch.setattr(memory_product, 'list_read_budget_for_request', make_budget)
+    app = FastAPI()
+    app.add_middleware(TimeoutMiddleware, methods_timeout={'GET': 30})
+    app.include_router(memory_product.router)
+    app.dependency_overrides[memory_product.auth.get_current_user_uid] = lambda: 'u1'
+
+    def failing_scan(error):
+        def snapshots():
+            nonlocal elapsed
+            yield canonical[0]
+            if isinstance(error, DeadlineExceeded):
+                elapsed = 20.0
+            raise error
+
+        scan.side_effect = rpc('canonical scan', snapshots())
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        yield client, calls, failing_scan, lambda: elapsed
+
+
+def test_product_search_budget_reaches_all_reads_and_preserves_released_page(budgeted_product_search):
+    client, calls, _, _ = budgeted_product_search
+    response = client.get('/memory/search', params={'query': 'coffee', 'limit': 2, 'offset': 1, 'view': 'archive'})
+
+    assert response.status_code == 200
+    assert calls == [
+        'authorization',
+        'authorization',
+        'canonical scan',
+        'legacy index',
+        'legacy index',
+        'suppression batch',
+        'suppression point read',
+        'suppression point read',
+        'suppression point read',
+        'hydrate',
+    ]
+    body = response.json()
+    assert [item['memory_id'] for item in body['items']] == ['canonical-a', 'canonical-b']
+    assert (body['total_count'], body['returned_count'], body['offset']) == (3, 2, 1)
+
+
+@pytest.mark.parametrize('exhaustion', ['deadline', 'documents'])
+def test_product_search_scan_exhaustion_returns_retry_before_get_deadline(
+    budgeted_product_search, monkeypatch, exhaustion
+):
+    client, calls, failing_scan, elapsed = budgeted_product_search
+    if exhaustion == 'deadline':
+        failing_scan(DeadlineExceeded('synthetic deadline'))
+    else:
+        monkeypatch.setenv('OMI_LIST_READ_MAX_DOCUMENTS', '2')
+
+    response = client.get('/memory/search', params={'query': 'coffee'})
+
+    assert response.status_code == 503
+    assert response.json() == {'detail': 'memory_search_busy'}
+    assert response.headers['Retry-After'] == '1'
+    assert elapsed() <= 20.0
+    assert calls == ['authorization', 'authorization', 'canonical scan']
+
+
+def test_product_search_backing_store_error_does_not_return_empty_page(budgeted_product_search):
+    client, calls, failing_scan, _ = budgeted_product_search
+    failing_scan(PermissionDenied('synthetic permission failure'))
+
+    response = client.get('/memory/search', params={'query': 'coffee'})
+
+    assert response.status_code == 503
+    assert response.json() == {'detail': 'Canonical memory unavailable'}
+    assert calls == ['authorization', 'authorization', 'canonical scan']

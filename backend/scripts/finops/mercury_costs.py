@@ -9,6 +9,8 @@ import json
 import pathlib
 import re
 
+import finops_config
+
 DAYS_PER_MONTH = Decimal('30.4375')
 ANNUAL_REPEAT_MIN_DAYS = 304  # ~10 months: yearly spacing, not monthly or quarterly
 ANNUAL_REPEAT_MAX_DAYS = 426  # ~14 months
@@ -43,10 +45,12 @@ CATEGORIES = {
     'other_opex',
     'excluded',
 }
-DEFAULT_MAX_UNCATEGORIZED_USD = Decimal('2500')
+# The operating threshold lives in the private map (`max_uncategorized_usd`, required for
+# schema v2); a legacy schema v1 map without one tolerates no annual uncategorized spend.
+DEFAULT_MAX_UNCATEGORIZED_USD = Decimal('0')
 # Vendor labels for rule-classified aggregates; never a raw counterparty name.
 SYNTHETIC_VENDORS = ('mercury_category', 'category_data', 'uncategorized_payment')
-MAP_PATH = pathlib.Path(__file__).with_name('mercury_vendor_map.json')
+MAP_PATH: pathlib.Path | None = None
 
 
 class MercuryError(RuntimeError):
@@ -57,8 +61,13 @@ def normalize(value: str) -> str:
     return re.sub(r'[^a-z0-9]+', ' ', value.lower()).strip()
 
 
-def load_map(path: pathlib.Path = MAP_PATH) -> dict:
-    config = json.loads(path.read_text())
+def load_map(path: pathlib.Path | None = None) -> dict:
+    target = (
+        path
+        if path is not None
+        else (MAP_PATH if MAP_PATH is not None else finops_config.resolve('mercury_vendor_map.json'))
+    )
+    config = json.loads(target.read_text())
     schema_version = config.get('schema_version')
     if schema_version not in (1, 2):
         raise MercuryError('unsupported Mercury vendor map')
@@ -78,6 +87,8 @@ def load_map(path: pathlib.Path = MAP_PATH) -> dict:
                 or category not in CATEGORIES
             ):
                 raise MercuryError('invalid Mercury category rule')
+    if schema_version == 2 and 'max_uncategorized_usd' not in config:
+        raise MercuryError('Mercury vendor map v2 requires max_uncategorized_usd')
     try:
         max_uncategorized = Decimal(str(config.get('max_uncategorized_usd', DEFAULT_MAX_UNCATEGORIZED_USD)))
     except Exception:

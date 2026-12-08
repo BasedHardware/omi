@@ -3,7 +3,6 @@ package finalizationdocs
 import (
 	"context"
 	"fmt"
-	"maps"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
@@ -48,19 +47,22 @@ func claimFanout(tx *docstore.Tx, ref jobTarget, job document, claim finalizatio
 // ApplyAndClaimFanout stages finalization and its fanout intent under the
 // same lease and source checks.
 func (s Store) ApplyAndClaimFanout(ctx context.Context, g queue.Guarded, claim finalization.Claim, inline, suppressEffects bool,
-	apply func(*docstore.Tx, map[string]any) error,
+	apply func(*docstore.Tx, map[string]any) (bool, error),
 ) (finalization.Fanout, error) {
 	if !s.SyncOnly {
 		return finalization.Fanout{}, finalization.ErrInvalid
 	}
 	var fanout finalization.Fanout
+	var homeReady bool
 	err := s.withJob(ctx, g, claim, "fanout_apply", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		if !owns(job, claim) || field[string](job, "fanout_status") == completed {
 			return queue.ErrLease
 		}
 		row := bound().row // withJob already checked the exact bound source.
-		if err := apply(tx, row); err != nil {
-			return err
+		var applyErr error
+		homeReady, applyErr = apply(tx, row)
+		if applyErr != nil {
+			return applyErr
 		}
 		snapshot := fanoutSnapshot(row)
 		snapshot.NoDerivedEffects = snapshot.NoDerivedEffects || suppressEffects
@@ -74,7 +76,40 @@ func (s Store) ApplyAndClaimFanout(ctx context.Context, g queue.Guarded, claim f
 		fanout, stageErr = stageFanout(tx, ref, job, claim, now, snapshot)
 		return stageErr
 	})
+	if err == nil && homeReady {
+		// Python observes the first durable notes receipt immediately after its
+		// commit, before effects. Keep the observation best effort and fenced.
+		fanout.SummaryLedgerObserved = s.observeSummaryLedger(ctx, g, claim, fanout.Conversation.SyncRevision, true)
+	}
 	return fanout, err
+}
+
+// SettleEmptyDiscard commits the folded discard and closes its job together.
+// Empty transcripts have no outbound effects to settle between those writes.
+func (s Store) SettleEmptyDiscard(ctx context.Context, g queue.Guarded, claim finalization.Claim,
+	apply func(*docstore.Tx, map[string]any) error,
+) (finalization.Fanout, error) {
+	if !s.SyncOnly || !claim.Intent.FoldedSync() {
+		return finalization.Fanout{}, finalization.ErrInvalid
+	}
+	var revision int64
+	err := s.withFoldedJob(ctx, g, claim, "fanout_apply", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
+		if !owns(job, claim) || field[string](job, "fanout_status") == completed {
+			return queue.ErrLease
+		}
+		row := bound().row
+		revision = field[int64](row, "sync_content_revision")
+		if err := apply(tx, row); err != nil {
+			return err
+		}
+		_, err := settleSyncFanout(tx, ref, job, claim, revision, false, now)
+		return err
+	})
+	if err != nil {
+		return finalization.Fanout{}, err
+	}
+	s.observeSummaryLedger(ctx, g, claim, revision, false)
+	return finalization.Fanout{State: finalization.FanoutSettled}, nil
 }
 
 func stageFanout(tx *docstore.Tx, ref jobTarget, job document, claim finalization.Claim, now time.Time, snapshot finalization.Conversation) (finalization.Fanout, error) {
@@ -125,10 +160,12 @@ func fanoutSnapshot(row document) finalization.Conversation {
 
 // CompleteFanout commits only a claim owned by the current lease and only while
 // the conversation remains bound, completed and undiscarded.
-func (s Store) CompleteFanout(ctx context.Context, g queue.Guarded, claim finalization.Claim, dropped bool) (finalization.TerminalState, error) {
+func (s Store) CompleteFanout(ctx context.Context, g queue.Guarded, claim finalization.Claim, dropped, summaryLedgerObserved bool) (finalization.TerminalState, error) {
 	state := finalization.TerminalPending
+	var ledgerRevision int64
 	err := s.withJob(ctx, g, claim, "fanout_complete", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		state = finalization.TerminalPending
+		ledgerRevision = 0
 		if !owns(job, claim) {
 			return queue.ErrLease
 		}
@@ -146,23 +183,33 @@ func (s Store) CompleteFanout(ctx context.Context, g queue.Guarded, claim finali
 		if field[string](job, "fanout_status") == completed {
 			return nil
 		}
-		patch := document{
-			"fanout_status": completed, "fanout_completed_at": now, "updated_at": now,
-			"go_delivery_dropped": dropped,
-		}
 		if !s.SyncOnly {
-			return ref.update(tx, patch)
+			return ref.update(tx, document{
+				"fanout_status": completed, "fanout_completed_at": now, "updated_at": now,
+				"go_delivery_dropped": dropped,
+			})
 		}
 		// Sync has already settled its reference effects receipt.
 		// Commit fanout and job closure together under this same live binding.
-		maps.Copy(job, patch)
-		job["fanout_key"] = fanoutKey(job, claim)
-		job["fanout_lease_epoch"] = field[int64](job, "lease_epoch")
-		job["go_fanout_sync_revision"] = field[int64](row, "sync_content_revision")
-		state = success(job)
-		return closeJob(tx, ref, job, state, "", now)
+		var settleErr error
+		state, settleErr = settleSyncFanout(tx, ref, job, claim, field[int64](row, "sync_content_revision"), dropped, now)
+		ledgerRevision = summaryLedgerRevision(job, row)
+		return settleErr
 	})
+	if err == nil && !summaryLedgerObserved {
+		s.observeSummaryLedger(ctx, g, claim, ledgerRevision, false)
+	}
 	return state, err
+}
+
+func settleSyncFanout(tx *docstore.Tx, ref jobTarget, job document, claim finalization.Claim, revision int64, dropped bool, now time.Time) (finalization.TerminalState, error) {
+	job["fanout_status"], job["fanout_completed_at"] = completed, now
+	job["go_delivery_dropped"] = dropped
+	job["fanout_key"] = fanoutKey(job, claim)
+	job["fanout_lease_epoch"] = field[int64](job, "lease_epoch")
+	job["go_fanout_sync_revision"] = revision
+	state := success(job)
+	return state, closeJob(tx, ref, job, state, "", now)
 }
 
 func validateFanoutCompletion(job, row document, claim finalization.Claim, syncOnly bool) error {
@@ -199,29 +246,38 @@ func owns(job document, claim finalization.Claim) bool {
 		field[int64](job, wireEpochField) == field[int64](job, "lease_epoch")
 }
 
-func boundConversation(tx *docstore.Tx, claim finalization.Claim) (docstore.Ref, document, error) {
+func boundConversation(tx *docstore.Tx, claim finalization.Claim) boundSnapshot {
 	ref, err := conversationRef(claim.Intent.Ref)
 	if err != nil {
-		return docstore.Ref{}, nil, err
-	}
-	deleted, err := conversationTombstoned(tx, claim.Intent.Ref)
-	if err != nil || deleted {
-		return ref, nil, err
+		return boundSnapshot{err: err}
 	}
 	var row document
-	found, err := tx.Get(ref, &row)
+	version, err := tx.GetVersion(ref, &row)
 	if err != nil {
-		return ref, nil, err
+		return boundSnapshot{ref: ref, err: err}
+	}
+	if version.IsZero() {
+		return boundSnapshot{ref: ref, missing: true}
+	}
+	// A missing source cannot own a folded job. Existing sources still
+	// enroll the tombstone in the same transaction before any use or write.
+	deleted, err := conversationTombstoned(tx, claim.Intent.Ref)
+	if err != nil || deleted {
+		return boundSnapshot{ref: ref, err: err}
 	}
 	// Only the exact Go short-clip discard may finish its existing claim.
 	ownedDiscard := claim.Intent.Trigger == rules.SyncUpdate && ownsSyncMinimum(row) &&
 		field[bool](row, finalization.SyncMinimumDiscardedField)
-	if !found || field[bool](row, "deleted") || field[bool](row, "is_deleted") ||
-		(field[bool](row, "discarded") && !ownedDiscard) || field[bool](row, "is_locked") || field[string](row, "data_protection_level") == "private" ||
-		field[string](row, "finalization_job_id") != claim.Intent.JobID || field[int64](row, "finalization_revision") != claim.Intent.Revision {
-		return ref, nil, nil
+	id := field[string](row, "finalization_job_id")
+	if claim.Intent.FoldedSync() {
+		id = foldedJobID(row, field[map[string]any](row, foldedCustodyField))
 	}
-	return ref, row, nil
+	if field[bool](row, "deleted") || field[bool](row, "is_deleted") ||
+		(field[bool](row, "discarded") && !ownedDiscard) || field[bool](row, "is_locked") || field[string](row, "data_protection_level") == "private" ||
+		id != claim.Intent.JobID || field[int64](row, "finalization_revision") != claim.Intent.Revision {
+		return boundSnapshot{ref: ref}
+	}
+	return boundSnapshot{ref: ref, row: row, version: version}
 }
 
 func conversationTombstoned(tx *docstore.Tx, ref finalization.Ref) (bool, error) {

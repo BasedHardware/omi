@@ -5,6 +5,7 @@ from typing import Any
 import os
 import time
 from google.cloud import firestore
+from google.api_core.exceptions import AlreadyExists
 import config.speaker_match_scores as match_scores
 from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD, OPEN_LOOP_EXTRACTIONS_FIELD
 
@@ -106,25 +107,43 @@ def encode_sync_assignment_plan(uid: str, client: Any, transaction: Any, payload
     return home_visibility_index.stamp(encoded, current)
 
 
-def run_sync_assignment(client: Any, assign: Any, full_ids: frozenset[str], *, retry_contention: bool = False):
+def run_sync_assignment(
+    client: Any,
+    assign: Any,
+    full_ids: frozenset[str],
+    *,
+    retry_contention: bool = False,
+    try_source_create: bool = False,
+):
     from database.transcript_pointer import run_preloaded_transactional as run_transactional
     from database.firestore_transaction_retry import run_with_transaction_contention_retry
 
-    if (
+    from utils.sync.assignment import SyncAssignmentCreateRequiresLookup
+
+    use_sdk_retries = (
         not retry_contention
         and os.getenv('SYNC_ASSIGNMENT_CONTENTION_RETRY_ENABLED', 'false').strip().lower() != 'true'
-    ):
-        return run_transactional(client, assign, full_ids=full_ids)
-    return run_with_transaction_contention_retry(
-        client.transaction,
-        # attempts=1: the outer budget owns every attempt, so an expired chain
-        # costs one bounded outer retry instead of up to three inner restarts
-        # (which multiplied the worst case to 15 chains).
-        lambda transaction: run_transactional(
-            client, assign, full_ids=full_ids, initial_transaction=transaction, attempts=1
-        ),
-        operation_name='sync_assignment',
     )
+
+    def run(**kwargs):
+        if use_sdk_retries:
+            return run_transactional(client, assign, full_ids=full_ids, **kwargs)
+        return run_with_transaction_contention_retry(
+            client.transaction,
+            # The outer budget owns every attempt, including ID expiry.
+            lambda transaction: run_transactional(
+                client, assign, full_ids=full_ids, initial_transaction=transaction, attempts=1, **kwargs
+            ),
+            operation_name='sync_assignment',
+        )
+
+    if try_source_create and not full_ids:
+        try:
+            return run(try_source_create=True)
+        except (AlreadyExists, SyncAssignmentCreateRequiresLookup):
+            # A rejected create leaves all assignment and index writes unapplied.
+            pass
+    return run()
 
 
 class SyncAssignmentClock:

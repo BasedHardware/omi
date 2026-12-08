@@ -37,8 +37,10 @@ List<Wal> pendingWorkRows(Iterable<Wal> wals, {int? nowSeconds}) {
   return _pendingWorkRows(rows, hidden.contains, nowSeconds);
 }
 
-List<Wal> _pendingWorkRows(Iterable<Wal> rows, bool Function(String) hidden, int? nowSeconds) =>
-    _visibleSyncRows(rows.where((w) => w.countsAsPendingWork(nowSeconds: nowSeconds)).toList(), hidden);
+/// A server-held upload ([Wal.serverHeld]) is not waiting on anything the reader can watch: it
+/// leaves every pending amount and is not listed as stalled either. It stays `uploaded`.
+List<Wal> _pendingWorkRows(Iterable<Wal> rows, bool Function(String) hidden, int? nowSeconds) => _visibleSyncRows(
+    rows.where((w) => !w.serverHeld && w.countsAsPendingWork(nowSeconds: nowSeconds)).toList(), hidden);
 
 List<Wal> _visibleSyncRows(List<Wal> pending, bool Function(String) hidden) {
   final visible = pending.where((w) => !(_onDevice(w) && hidden(w.id))).toList();
@@ -318,6 +320,7 @@ class WalDerivedViews {
 
   List<Wal> _list(int bucket, {bool newest = false}) => _buckets[bucket].list(newest ? _newestFirst : _byOrder);
   int get legacyPendingCount => _buckets[0].members.length;
+  int get syncedCount => _buckets[1].members.length;
   int get corruptedCount => _buckets[2].members.length;
   int get deletableCount => _buckets[5].members.length;
   List<Wal> get legacyPending => _list(0);
@@ -345,7 +348,7 @@ class WalDerivedViews {
         (_pendingWorkComputedAt != null && now < _pendingWorkComputedAt!)) {
       _pendingWorkComputedAt = now;
       _stalledUploads = null;
-      final candidates = [...uploaded, ...syncing];
+      final candidates = [...uploaded.where((w) => !w.serverHeld), ...syncing];
       _pendingWork = List.unmodifiable(_pendingWorkRows(candidates, _hidden.containsKey, now));
       final deadlines = candidates.map((w) => w.pendingWorkExpiresAt).whereType<int>().where((t) => t > now);
       _pendingWorkDeadline = deadlines.isEmpty ? null : deadlines.reduce(min);
@@ -372,7 +375,8 @@ class WalDerivedViews {
   List<Wal> stalledUploadsAt({int? nowSeconds}) {
     pendingWorkAt(nowSeconds: nowSeconds);
     return _stalledUploads ??= List.unmodifiable(_visibleSyncRows(
-        uploaded.where((w) => !w.countsAsPendingWork(nowSeconds: nowSeconds)).toList(), _hidden.containsKey));
+        uploaded.where((w) => !w.serverHeld && !w.countsAsPendingWork(nowSeconds: nowSeconds)).toList(),
+        _hidden.containsKey));
   }
 
   Map<DateTime, int>? _pendingSecondsByDay;
@@ -448,13 +452,14 @@ class _ViewEntry {
         start = w.timerStart,
         hiddenId = !_onDevice(w) && (w.status == WalStatus.uploaded || w.status == WalStatus.synced) ? w.id : null,
         membership = [
+          // The Pending and Synced lists of the single-file sync page. A server-held upload is listed as synced.
           w.status != WalStatus.synced &&
               w.status != WalStatus.uploadRejected &&
               w.status != WalStatus.corrupted &&
               w.status != WalStatus.outsideRecoveryWindow &&
               w.status != WalStatus.unsupportedAudio &&
-              (w.status == WalStatus.miss || w.status == WalStatus.uploaded || w.isSyncing),
-          w.status == WalStatus.synced,
+              (w.status == WalStatus.miss || (w.status == WalStatus.uploaded && !w.serverHeld) || w.isSyncing),
+          w.status == WalStatus.synced || (w.status == WalStatus.uploaded && w.serverHeld && !w.isSyncing),
           w.status == WalStatus.corrupted ||
               w.status == WalStatus.outsideRecoveryWindow ||
               w.status == WalStatus.unsupportedAudio,

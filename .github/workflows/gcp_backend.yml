@@ -746,6 +746,7 @@ jobs:
             .github/actions/firestore-readiness
             backend/scripts
             backend/database
+            backend/deploy
 
       - name: Verify serving Firestore indexes
         uses: ./.github/firestore-workflow/.github/actions/firestore-readiness
@@ -1149,12 +1150,23 @@ jobs:
           persist-credentials: false
 
       - name: Release values
+        env:
+          ENABLE_WORKERD_ERASE: ${{ vars.WORKERD_ERASE_ENABLED }}
+          ERASE_ADDRESS: ${{ vars.WORKERD_ERASE_INTERNAL_IP }}
+          ERASE_TLS_SECRET: ${{ vars.WORKERD_ERASE_TLS_SECRET }}
+          ERASE_AUDIENCE: ${{ vars.WORKERD_ERASE_AUDIENCE }}
+          ERASE_CALLER_SUBJECT: ${{ vars.WORKERD_ERASE_CALLER_SUBJECT }}
         run: |
           set -euo pipefail
-          # workerd installs values-prod.yaml only. The batchshadow chart defaults to disabled,
-          # so its install adds one fixed activation file that the identity check also renders.
+          # The identity check and install use the same release values.
           if [[ "$RELEASE" == prod-omi-batchshadow ]]; then
             printf 'enabled: true\n' > "$RUNNER_TEMP/release-values.yaml"
+            echo "RELEASE_VALUES=$RUNNER_TEMP/release-values.yaml" >> "$GITHUB_ENV"
+          elif [[ "$ACTION" == install && "$ENABLE_WORKERD_ERASE" == true ]]; then
+            jq -n --arg address "$ERASE_ADDRESS" --arg tls "$ERASE_TLS_SECRET" \
+              --arg audience "$ERASE_AUDIENCE" --arg subject "$ERASE_CALLER_SUBJECT" \
+              '{erase:{enabled:true,loadBalancerIP:$address,tlsSecret:$tls,audience:$audience,callerSubject:$subject}}' \
+              > "$RUNNER_TEMP/release-values.yaml"
             echo "RELEASE_VALUES=$RUNNER_TEMP/release-values.yaml" >> "$GITHUB_ENV"
           else
             echo "RELEASE_VALUES=" >> "$GITHUB_ENV"
@@ -1192,6 +1204,7 @@ jobs:
         id: before
         env:
           REQUESTED_REVISION: ${{ inputs.workerd_helm_revision }}
+          ERASE_ROLLBACK_DISARMED: ${{ vars.WORKERD_ERASE_ROLLBACK_DISARMED }}
         run: |
           set -euo pipefail
           if ! status_err="$(helm -n "$NAMESPACE" status "$RELEASE" 2>&1 >/dev/null)"; then
@@ -1216,10 +1229,30 @@ jobs:
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
           { echo "### Prod workerd before"; echo "- Helm revision: \`$revision\`"; echo "- Image: \`$image\`"; } >> "$GITHUB_STEP_SUMMARY"
           helm -n "$NAMESPACE" history "$RELEASE" --max 5
-          # This job carries values-prod.yaml only. With private intake live, an install would
-          # silently withdraw the route and a rollback could too, while the Cloud Run notifier
-          # still points at it. Intake changes follow the README's ordered procedure instead.
-          live_intake="$(helm -n "$NAMESPACE" get values "$RELEASE" --all -o json | jq -r '.intake.enabled // false')"
+          # A normal install or rollback must preserve routes with live consumers.
+          live_values="$(helm -n "$NAMESPACE" get values "$RELEASE" --all -o json)"
+          live_intake="$(jq -r '.intake.enabled // false' <<< "$live_values")"
+          if [[ "$RELEASE" == prod-omi-workerd && "$(jq -r '.erase.enabled // false' <<< "$live_values")" == true ]]; then
+            target_values='{}'
+            if [[ "$ACTION" == rollback ]]; then
+              [[ "$REQUESTED_REVISION" =~ ^[1-9][0-9]*$ ]] || exit 1
+              target_values="$(helm -n "$NAMESPACE" get values "$RELEASE" --revision "$REQUESTED_REVISION" --all -o json)"
+            elif [[ -n "$RELEASE_VALUES" ]]; then
+              # Workerd protected values are generated as JSON before the Helm steps.
+              target_values="$(cat "$RELEASE_VALUES")"
+            fi
+            if ! jq -e --argjson live "$live_values" '
+              def listener: .erase | {enabled, loadBalancerIP, tlsSecret, audience, callerSubject};
+              (.erase.enabled == true) and (listener == ($live | listener))
+            ' <<< "$target_values" >/dev/null; then
+              # After executor disarm, restore a listener-off revision before changing its inputs.
+              [[ "$ACTION" == rollback && "$ERASE_ROLLBACK_DISARMED" == true &&
+                 "$(jq -r '.erase.enabled | if . == null then false else . end' <<< "$target_values")" == false ]] || {
+                echo '::error::Refusing to change or remove the running queue-erase listener. Disarm the executor and roll back to a listener-off revision first.' >&2
+                exit 1
+              }
+            fi
+          fi
           if [[ "$live_intake" != false ]]; then
             echo "::error::$RELEASE has intake.enabled=$live_intake; refusing $ACTION while private intake is live." >&2
             exit 1
