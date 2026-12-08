@@ -109,7 +109,7 @@ When creating/updating the Omi app, use these URLs:
 | `WHOOP_CLIENT_ID` | Whoop OAuth Client ID | Yes |
 | `WHOOP_CLIENT_SECRET` | Whoop OAuth Client Secret | Yes |
 | `OMI_PLUGIN_APP_ID` | This app's Omi app ID, as registered in the backend's `OMI_PLUGIN_TRANSPORT_JSON` | Yes |
-| `OMI_PLUGIN_SIGNING_KEY` | The 32+ byte key registered for this app in `OMI_PLUGIN_TRANSPORT_JSON`. Unset, chat tools and settings fail closed (`omi_plugin_auth.py`) | Yes |
+| `OMI_PLUGIN_VERIFY_KEYS` | Environment-specific Ed25519 public keyring from Omi backend Release | Yes |
 | `WHOOP_REDIRECT_URI` | OAuth callback URL | Yes |
 | `PORT` | Server port (default: 8080) | No |
 | `REDIS_URL` | Redis connection URL | No (uses file storage if not set) |
@@ -141,3 +141,6 @@ When creating/updating the Omi app, use these URLs:
 - **RHR (Resting Heart Rate)**: Lower is generally better
 - **Sleep Performance**: How well you met your sleep need
 - **Sleep Efficiency**: Time asleep vs time in bed
+
+Deployment requires a stable `OMI_PLUGIN_COOKIE_SECRET` and one replay store.
+See [Plugin Transport v2](../../backend/docs/plugin-transport.md) for configuration.

@@ -134,6 +134,10 @@ class ApprovalRecordMismatch(ValueError):
     """The current Multica record no longer matches the pinned approval."""
 
 
+class FrozenSourceSnapshotUnproven(RuntimeError):
+    """A live source document cannot be proven to match its epoch version."""
+
+
 def multica_json(args: list[str], *, lookup: str) -> Any:
     cli_path = os.getenv('MULTICA_CLI_PATH')
     if not cli_path:
@@ -336,6 +340,7 @@ class Reconciler:
         source: Any,
         now: datetime,
         *,
+        source_frozen_no_pitr: bool = False,
         now_fn: Callable[[], datetime] | None = None,
         report: Report | None = None,
         delete_object_fn: Callable[[str, str], None] | None = None,
@@ -344,6 +349,7 @@ class Reconciler:
         approval_readback_fn: Callable[[dict[str, Any]], None] | None = None,
     ):
         self.target, self.source, self.now = target, source, now
+        self.source_frozen_no_pitr = source_frozen_no_pitr
         self._now_fn = now_fn or (lambda: self.now)
         self.report = report if report is not None else Report()
         self._delete_object_fn = delete_object_fn or (lambda uid, uri: delete_batch_object(uid, uri, timeout=5))
@@ -392,6 +398,11 @@ class Reconciler:
         return ref.get(**kwargs)
 
     def at_epoch(self, path: str, kind: str, fields: tuple[str, ...]) -> Any:
+        if self.source_frozen_no_pitr:
+            snapshot = self.get(self.source.document(path), kind, fields)
+            if snapshot.exists and (snapshot.update_time is None or time_key(snapshot.update_time) > time_key(EPOCH)):
+                raise FrozenSourceSnapshotUnproven('live source document has no update time at or before the epoch')
+            return snapshot
         self.report.read(kind)
         # EPOCH is a whole minute after the frozen source write boundary.
         return sweeps._historical_scope(  # pyright: ignore[reportPrivateUsage]
@@ -1221,6 +1232,11 @@ def run(reconciler: Reconciler, manifest: list[dict] | None, apply: bool) -> tup
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--migration-epoch', required=True, choices=('2026-12-05T23:37:00Z',))
+    parser.add_argument(
+        '--source-frozen-no-pitr',
+        action='store_true',
+        help='for a frozen source with no PITR, use live epoch point reads and require existing versions at or before the epoch',
+    )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--dry-run', action='store_true', help='explicitly select the default read-only mode')
     modes.add_argument('--apply', action='store_true')
@@ -1325,6 +1341,7 @@ def main(argv=None) -> int:
                 target,
                 source,
                 now,
+                source_frozen_no_pitr=args.source_frozen_no_pitr,
                 now_fn=lambda: datetime.now(timezone.utc),
                 approval_readback_fn=approval_readback_fn,
             )
@@ -1343,7 +1360,13 @@ def main(argv=None) -> int:
                 rpc_deadline.bind_firestore_client(firestore.Client(project=PROJECT, database=database))
                 for database in (TARGET, SOURCE)
             )
-            reconciler = Reconciler(target, source, now, now_fn=lambda: datetime.now(timezone.utc))
+            reconciler = Reconciler(
+                target,
+                source,
+                now,
+                source_frozen_no_pitr=args.source_frozen_no_pitr,
+                now_fn=lambda: datetime.now(timezone.utc),
+            )
             summary, custody_plan = run_custody_plan(reconciler, max_reads=args.max_reads)
             write_custody_plan(args.write_custody_plan, custody_plan)
         else:
@@ -1352,7 +1375,13 @@ def main(argv=None) -> int:
                 rpc_deadline.bind_firestore_client(firestore.Client(project=PROJECT, database=database))
                 for database in (TARGET, SOURCE)
             )
-            reconciler = Reconciler(target, source, now, now_fn=lambda: datetime.now(timezone.utc))
+            reconciler = Reconciler(
+                target,
+                source,
+                now,
+                source_frozen_no_pitr=args.source_frozen_no_pitr,
+                now_fn=lambda: datetime.now(timezone.utc),
+            )
             summary, ready = run(reconciler, manifest, args.apply)
             if args.write_plan and ready:
                 write_plan(args.write_plan, ready)

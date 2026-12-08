@@ -8408,6 +8408,14 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Jūsų nemokamas bandomasis laikotarpis tęsiasi iki $date. Iki tol nieko nemokate.';
+  }
+
+  @override
+  String get keepMyTrial => 'Palikti bandomąjį laikotarpį';
+
+  @override
   String get ifYouCancel => 'Jei atšauksite:';
 
   @override
@@ -9066,6 +9074,17 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Laukiama sinchronizavimo';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Automatinis įkėlimas išjungtas';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automatinis įkėlimas išjungtas, nes naudojate savo transkripcijos paslaugą. „Sinchronizuoti“ išsiunčia šiuos įrašus į Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automatinis įkėlimas išjungtas, nes „Automatinis sinchronizavimas“ išjungtas. „Sinchronizuoti“ išsiunčia šiuos įrašus į Omi.';
 
   @override
   String get syncStatusRetrying => 'Nepavyko apdoroti — bandoma dar kartą';
@@ -15215,6 +15234,9 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Jūsų Omi planas neprasidėjo. Atnaujinkite kortelę, kad jį įjungtumėte.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Atnaujinkite kortelę, kad vėl naudotumėte $plan';
   }
@@ -15833,6 +15855,15 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Prijungta';
+
+  @override
+  String get pairingClosedCheckLight => 'Nešviečia? Vieną kartą paspauskite mygtuką, kad įjungtumėte.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Vis dar nešviečia? Pakraukite kelias minutes.';
+
+  @override
+  String get pairingClosedCheckNear => 'Laikykite Omi prie telefono ir bandykite dar kartą.';
 
   @override
   String get pairingPickerClosed => 'Susiejimo langas uždarytas.';
@@ -17112,4 +17143,33 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Sakėte, kad bazilikas vysta. Priminti palaistyti?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Kalbėkite kaip įprastai. Santrauka pasirodys praėjus kelioms minutėms po pabaigos.';
+
+  @override
+  String get homeSampleConversationTitle => 'Jūsų pirmoji diena su Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Pavyzdys';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Odontologijos klinika turi perkelti jūsų ketvirtadienio dantų valymą. Pasiūlė penktadienį 10 val. ir palaikys laiką, jei paskambinsite iki trečiadienio.';
+
+  @override
+  String get homeSampleConversationTask =>
+      'Iki trečiadienio paskambinti į odontologijos kliniką ir patvirtinti penktadienį 10 val.';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Laba diena, skambiname iš odontologijos klinikos. Turime perkelti jūsų ketvirtadienio dantų valymą.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Penktadienis galėtų tikti. Pasitikrinsiu ir perskambinsiu.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Gerai. Penktadienį 10 val. laisva. Paskambinkite iki trečiadienio ir palaikysime.';
 }

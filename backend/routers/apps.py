@@ -18,6 +18,7 @@ import httpx
 import jwt
 from typing import List, Mapping, Optional
 from urllib.parse import urlparse
+from redis.exceptions import RedisError
 from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from ulid import ULID
 from fastapi import APIRouter, Body, Depends, Form, UploadFile, File, HTTPException, Header, Query, Request
@@ -44,7 +45,15 @@ from utils.http_client import (
     safe_request_targets,
 )
 from utils.multipart import APP_IMAGE_MAX_PART_SIZE, MultipartMaxPartSizeRoute, max_part_size
-from utils.plugin_transport import authorize_app_setup, plugin_transport, strip_launch_credentials
+from utils.plugin_transport import (
+    ZAPIER_CONNECTION,
+    authorize_app_setup,
+    opaque_connection_token,
+    plugin_transport,
+    replace_query_params,
+    strip_launch_credentials,
+)
+from utils.plugin_transport_wire import nonce_key, nonce_ttl, single_header
 from utils.plugin_backup_audio import backup_audio_manifest
 from utils.mcp_client import (
     discover_oauth_metadata,
@@ -86,6 +95,7 @@ from database.apps import (
 from database.webhook_health import clear_app_webhook_health
 from database.auth import get_user_from_uid
 from database.redis_db import (
+    request_deadline_redis_client,
     get_generic_cache,
     set_generic_cache,
     get_specific_user_review,
@@ -1399,29 +1409,60 @@ def get_app_details(
 
 @router.get('/v1/apps/{app_id}/backup-audio/{conversation_id}', include_in_schema=False)
 @router.head('/v1/apps/{app_id}/backup-audio/{conversation_id}', include_in_schema=False)
-def get_plugin_backup_audio(app_id: str, conversation_id: str, request: Request, authorization: str = Header('')):
-    """Internal, conversation-scoped plugin read; never accepts a query UID."""
-    return backup_audio_manifest(app_id, conversation_id, authorization, include_audio=request.method == 'GET')
+def get_plugin_backup_audio(app_id: str, conversation_id: str, request: Request):
+    """Internal, conversation-scoped plugin read."""
+    return backup_audio_manifest(
+        app_id, conversation_id, _plugin_bearer(request), include_audio=request.method == 'GET'
+    )
+
+
+def _plugin_bearer(request: Request) -> str:
+    try:
+        return single_header(request, 'Authorization') or ''
+    except ValueError:
+        raise HTTPException(status_code=401, detail='Expected one plugin credential') from None
 
 
 @router.post('/v1/apps/{app_id}/zapier-connection', include_in_schema=False)
-def issue_zapier_connection(app_id: str, authorization: str = Header('')):
-    """Exchange a signed setup grant for a Zapier connection credential."""
+def issue_zapier_connection(app_id: str, request: Request):
+    """Exchange a one-use launch grant for a Zapier connection credential."""
     try:
         transport = plugin_transport(app_id)
     except ValueError:
         transport = None
     if transport is None:
         raise HTTPException(status_code=503, detail='Zapier transport is unavailable')
+    if ZAPIER_CONNECTION not in transport.capabilities:
+        raise HTTPException(status_code=403, detail='App cannot issue Zapier credentials')
 
-    scheme, _, setup_token = authorization.partition(' ')
+    scheme, _, setup_token = _plugin_bearer(request).partition(' ')
     if scheme.lower() != 'bearer' or not setup_token:
         raise HTTPException(status_code=401, detail='Zapier setup credential is required')
     try:
-        token = transport.zapier_connection_token(setup_token)
+        claims = transport.decode(setup_token, 'setup')
+        uid = claims['sub']
+        auth.enforce_account_deletion_http_access(uid)
+        app_data = get_available_app_by_id(app_id, uid)
+        integration = (app_data or {}).get('external_integration') or {}
+        urls = [
+            integration.get('app_home_url'),
+            *(step.get('url') for step in integration.get('auth_steps') or [] if isinstance(step, dict)),
+        ]
+        if not any(url and all(claims.get(k) == v for k, v in transport.launch_binding(url).items()) for url in urls):
+            raise ValueError('Grant does not match the app setup URL')
     except (ValueError, jwt.PyJWTError):
         raise HTTPException(status_code=401, detail='Invalid or expired Zapier setup credential') from None
-    return JSONResponse({'token': token}, headers={'Cache-Control': 'no-store'})
+
+    ttl = nonce_ttl(claims)
+    if ttl <= 0:
+        raise HTTPException(status_code=401, detail='Zapier setup credential expired')
+    try:
+        consumed = request_deadline_redis_client().set(nonce_key(claims), '1', nx=True, ex=ttl)
+    except RedisError:
+        raise HTTPException(status_code=503, detail='Zapier exchange is unavailable') from None
+    if not consumed:
+        raise HTTPException(status_code=401, detail='Zapier setup credential was already used')
+    return JSONResponse({'token': opaque_connection_token(uid)}, headers={'Cache-Control': 'no-store'})
 
 
 @router.get('/v1/app-categories', tags=['v1'], response_model=List[AppSelectOption])
@@ -2519,8 +2560,11 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
             setup_url = app.external_integration.setup_completed_url
             try:
                 transport = plugin_transport(app.id)
-                if transport:
-                    setup_url = transport.setup_url(setup_url, uid, 'status')
+                setup_url = (
+                    transport.setup_url(setup_url, uid, 'status')
+                    if transport
+                    else replace_query_params(setup_url, uid=uid)
+                )
             except ValueError:
                 raise HTTPException(
                     status_code=503, detail='This app connection is not configured correctly. Please try later.'
@@ -2542,11 +2586,10 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                 )
             res = None
             for pinned_url, pin_kwargs in pinned_targets:
-                separator = '&' if '?' in pinned_url else '?'
                 try:
                     async with get_webhook_semaphore():
                         res = await client.get(
-                            f'{pinned_url}{separator}uid={uid}',
+                            pinned_url,
                             headers=pin_kwargs['headers'],
                             extensions=pin_kwargs['extensions'],
                             follow_redirects=False,

@@ -8441,6 +8441,14 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Perioada ta de probă gratuită durează până pe $date. Până atunci nu plătești nimic.';
+  }
+
+  @override
+  String get keepMyTrial => 'Păstrează perioada de probă';
+
+  @override
   String get ifYouCancel => 'Dacă anulezi:';
 
   @override
@@ -9100,6 +9108,17 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Așteaptă sincronizarea';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Încărcare automată oprită';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Încărcarea automată este oprită deoarece folosești propriul furnizor de transcriere. „Sincronizează” trimite aceste înregistrări către Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Încărcarea automată este oprită deoarece „Sincronizare automată” este oprită. „Sincronizează” trimite aceste înregistrări către Omi.';
 
   @override
   String get syncStatusRetrying => 'Procesarea a eșuat — se reîncearcă';
@@ -15256,6 +15275,9 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Planul dvs. Omi nu a început. Actualizați cardul pentru a-l activa.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Actualizați cardul pentru a recupera $plan';
   }
@@ -15876,6 +15898,15 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Conectat';
+
+  @override
+  String get pairingClosedCheckLight => 'Nicio lumină? Apasă butonul o dată ca să-l pornești.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Tot nu e lumină? Încarcă-l câteva minute.';
+
+  @override
+  String get pairingClosedCheckNear => 'Ține Omi lângă telefon, apoi încearcă din nou.';
 
   @override
   String get pairingPickerClosed => 'Fereastra de asociere a fost închisă.';
@@ -17164,4 +17195,30 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Ai zis că busuiocul se ofilește. Îți amintesc să-l uzi?';
+
+  @override
+  String get homeListeningHintMessage => 'Vorbește ca de obicei. Un rezumat apare la câteva minute după ce termini.';
+
+  @override
+  String get homeSampleConversationTitle => 'Prima ta zi cu Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Exemplu';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Cabinetul stomatologic trebuie să-ți mute detartrajul de joi. Ți-au oferit vineri la 10 și îl păstrează dacă suni înapoi până miercuri.';
+
+  @override
+  String get homeSampleConversationTask => 'Sună la cabinetul stomatologic până miercuri ca să confirmi vineri la 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Bună ziua, vă sunăm de la cabinetul stomatologic. Trebuie să vă mutăm detartrajul de joi.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Vinerea ar putea merge. Verific și vă sun înapoi.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Sigur. Vineri la 10 e liber. Sunați-ne până miercuri și vi-l păstrăm.';
 }

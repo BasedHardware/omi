@@ -103,8 +103,8 @@ on:
 # release, so prod serializes on that release's lock (deploy-gke-<service>-prod), not prod-train. Queued in
 # prod-train, a batch run replaced a pending Listen deploy (run 46829709282, 2026-12-02T07:07Z). The ramp
 # controller still holds while any of these runs (backend/scripts/prod_train_lock.py reads every prod writer).
-# Publish-only builds and pushes an image and writes no prod surface, so it takes one group per source
-# commit and never displaces a pending batch deploy. break_glass_lock no longer changes the group.
+# Publish-only takes a registry-only group per source. The interactive lane namespaces its
+# source as diarizer-<sha> so its runs cannot displace pending batch publishes.
 concurrency:
   group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'publish-only' && format('publish-batch-pipeline-worker-prod-{0}', github.event.inputs.branch) || format('deploy-gke-{0}-{1}', github.event.inputs.service || 'diarizer', github.event.inputs.environment) }}
   cancel-in-progress: false
@@ -254,12 +254,20 @@ jobs:
             exit 1
           }
           if [[ "$MODE" == publish-only ]]; then
-            [[ "${{ inputs.environment }}" == prod && "$SERVICE" == batch-pipeline-worker \
-               && "$GITHUB_REF" == refs/heads/main && "$BREAK_GLASS_LOCK" != true \
-               && "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] || {
-              echo "Publish-only requires the main workflow, prod batch-pipeline-worker, a full source SHA and the shared lock" >&2
+            [[ "${{ inputs.environment }}" == prod && "$SERVICE" =~ ^(diarizer|batch-pipeline-worker)$ \
+               && "$GITHUB_REF" == refs/heads/main && "$BREAK_GLASS_LOCK" != true ]] || {
+              echo "Publish-only requires the main workflow, prod diarizer or batch-pipeline-worker and no break-glass lock bypass" >&2
               exit 1
             }
+            if [[ "$SERVICE" == diarizer ]]; then
+              [[ "$SOURCE_REF" =~ ^diarizer-[0-9a-f]{40}$ ]] || {
+                echo "Interactive publish-only requires branch=diarizer-<full source SHA>" >&2
+                exit 1
+              }
+            elif [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Batch worker publish-only requires a full source SHA in branch" >&2
+              exit 1
+            fi
             [[ "$PRESERVE_LIVE" != true && "$DRY_RUN" != true \
                && -z "$LIVE_BASELINE$ROLLBACK_RECEIPT$CANDIDATE_DIGEST$RELEASE_VERSION" ]] || {
               echo "Publish-only cannot be combined with image deploy inputs" >&2
@@ -313,6 +321,9 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$DEPLOY_ENVIRONMENT" == prod ]]; then
+            if [[ "$MODE" == publish-only && "$SERVICE" == diarizer ]]; then
+              DEPLOY_REF="${DEPLOY_REF#diarizer-}"
+            fi
             git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
             source_sha=$(git rev-parse origin/main)
             if [[ "$DEPLOY_REF" != main ]]; then
@@ -362,7 +373,7 @@ jobs:
         with:
           source_sha: ${{ steps.vars.outputs.source_sha }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
-          database: ${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
+          database: ${{ github.event.inputs.environment == 'prod' && 'omi-uc1' || vars.FIRESTORE_DATABASE_ID || '(default)' }}
           workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github' || 'projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github' }}
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 
@@ -457,8 +468,13 @@ jobs:
           IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
           DOCKERFILE: ${{ steps.target.outputs.dockerfile }}
           MODE: ${{ inputs.mode }}
+          SOURCE_SHA: ${{ steps.vars.outputs.source_sha }}
         run: |
           image="${IMAGE_REPOSITORY}:${{ steps.vars.outputs.short_sha }}"
+          if [[ "$MODE" == publish-only && "$SERVICE" == diarizer ]]; then
+            # Keep publish-only builds off the tags used by standard interactive deploys.
+            image="${IMAGE_REPOSITORY}:${SOURCE_SHA}"
+          fi
           # B7: every image names its source commit and tree, so a digest can be promoted by tree equality.
           docker build -t "$image" -f "$DOCKERFILE" \
             --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
@@ -467,7 +483,7 @@ jobs:
           docker push "$image"
           # diarizer-batch deploys by digest with the tag emptied, matching the
           # batch install runbook; batch-pipeline-worker has always pinned its digest.
-          if [[ "$SERVICE" == "batch-pipeline-worker" || "$SERVICE" == "diarizer-batch" ]]; then
+          if [[ "$MODE" == publish-only || "$SERVICE" == "batch-pipeline-worker" || "$SERVICE" == "diarizer-batch" ]]; then
             image_digest="$(gcloud container images describe "$image" --format='value(image_summary.digest)')"
             if [[ ! "$image_digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
               echo "Registry did not return a valid image digest for $image"
@@ -476,7 +492,11 @@ jobs:
             echo "image_digest=$image_digest" >> "$GITHUB_OUTPUT"
             if [[ "$MODE" == publish-only ]]; then
               {
-                echo "### Worker image published"
+                if [[ "$SERVICE" == diarizer ]]; then
+                  echo "### Interactive Diarizer image published"
+                else
+                  echo "### Worker image published"
+                fi
                 echo "${IMAGE_REPOSITORY}@${image_digest}"
                 echo "Source: $(git rev-parse HEAD)"
                 echo "Tree: $(git rev-parse 'HEAD^{tree}')"

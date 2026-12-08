@@ -79,6 +79,10 @@ on:
         description: 'Protected production Pusher image-only evidence: non-secret JSON of run and record ids (schema 2)'
         required: false
         default: ''
+      pusher_verify_helm_revision:
+        description: 'Verify-only on prod Pusher. Enter the stored Helm revision (not the Deployment revision).'
+        required: false
+        default: ''
       pusher_canary_only:
         description: 'Production Pusher only: stop after the isolated canary qualifies (no shared-config apply, no Helm)'
         required: false
@@ -114,7 +118,7 @@ env:
 
 jobs:
   deploy:
-    if: inputs.pusher_image_only == '' || inputs.pusher_image_only == 'disabled'
+    if: inputs.pusher_verify_helm_revision == '' && (inputs.pusher_image_only == '' || inputs.pusher_image_only == 'disabled')
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     env:
       # A canary_only run stops after the isolated canary and its inverse receipt.
@@ -393,7 +397,7 @@ jobs:
         with:
           source_sha: ${{ env.FIRESTORE_GATE_SOURCE_SHA }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
-          database: ${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
+          database: ${{ github.event.inputs.environment == 'prod' && 'omi-uc1' || vars.FIRESTORE_DATABASE_ID || '(default)' }}
           workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github' || 'projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github' }}
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 
@@ -461,11 +465,9 @@ jobs:
           python3 backend/scripts/validate-backend-runtime-env.py --env "${{ vars.ENV }}"
 
       - name: Verify live finalization alert route before publishing
-        if: env.SERVICE == 'pusher'
+        if: env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'
         env:
-          # Dest: repo MONITOR_GRAFANA_TOKEN → monitor.omiapi.com
-          # Prod: environment MONITOR_GRAFANA_TOKEN → monitor.omi.me
-          # Use only the environment-specific monitor token above.
+          # Prod: environment MONITOR_GRAFANA_TOKEN → monitor.omi.me (dev monitoring retired).
           MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
         run: |
           set -euo pipefail
@@ -474,14 +476,9 @@ jobs:
           cleanup() { rm -f "$token_file"; unset MONITOR_GRAFANA_TOKEN; }
           trap cleanup EXIT
           test -n "$MONITOR_GRAFANA_TOKEN"
-          case "${{ vars.ENV }}" in
-            dev|development) grafana_url=https://monitor.omiapi.com ;;
-            prod) grafana_url=https://monitor.omi.me ;;
-            *) echo "Unsupported Grafana environment." >&2; exit 1 ;;
-          esac
           printf '%s' "$MONITOR_GRAFANA_TOKEN" > "$token_file"
           python3 backend/scripts/verify_pusher_live_alert_route.py \
-            --grafana-url "$grafana_url" \
+            --grafana-url https://monitor.omi.me \
             --token-file "$token_file" \
             --phase prepublish
 
@@ -519,7 +516,9 @@ jobs:
               --dockerfile backend/Dockerfile \
               --image gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG}
           else
-            docker build -t gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG} -f backend/pusher/Dockerfile .
+            docker build \
+              --label "org.opencontainers.image.revision=${CHECKED_OUT_SHA}" \
+              -t gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG} -f backend/pusher/Dockerfile .
             python3 backend/scripts/runtime_image_contracts.py smoke \
               --dockerfile backend/pusher/Dockerfile \
               --image gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG}
@@ -541,6 +540,10 @@ jobs:
             echo "PUSHER_IMAGE_DIGEST=$PUSHER_IMAGE_DIGEST"
             echo "PUSHER_IMAGE_REFERENCE=${PUSHER_IMAGE_REPOSITORY}@${PUSHER_IMAGE_DIGEST}"
           } >> "$GITHUB_ENV"
+          python3 backend/scripts/verify_pusher_image_revision_label.py \
+            --repository "$PUSHER_IMAGE_REPOSITORY" \
+            --digest "$PUSHER_IMAGE_DIGEST" \
+            --expected-sha "$CHECKED_OUT_SHA"
 
       - name: Get GKE credentials
         uses: google-github-actions/get-gke-credentials@v3
@@ -1294,7 +1297,7 @@ jobs:
           telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
 
   pusher-image-only:
-    if: inputs.pusher_image_only != '' && inputs.pusher_image_only != 'disabled'
+    if: inputs.pusher_verify_helm_revision == '' && inputs.pusher_image_only != '' && inputs.pusher_image_only != 'disabled'
     environment: prod
     permissions:
       actions: read
@@ -1371,7 +1374,7 @@ jobs:
         with:
           source_sha: ${{ inputs.branch }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
-          database: ${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
+          database: omi-uc1
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 
@@ -1472,3 +1475,145 @@ jobs:
           status: failure
           telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+  pusher-verify-only:
+    if: inputs.pusher_verify_helm_revision != ''
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HELM_REVISION: ${{ inputs.pusher_verify_helm_revision }}
+    steps:
+      - name: Validate verify-only dispatch
+        env:
+          TARGET_ENV: ${{ inputs.environment }}
+          SOURCE: ${{ inputs.branch }}
+          IMAGE_ONLY: ${{ inputs.pusher_image_only }}
+          CANARY_ONLY: ${{ inputs.pusher_canary_only }}
+          SKIP_LOCK: ${{ inputs.break_glass_lock }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REPOSITORY" != BasedHardware/omi || "$GITHUB_REF" != refs/heads/main ||
+                "$GITHUB_SHA" != "$GITHUB_WORKFLOW_SHA" || "$GITHUB_RUN_ATTEMPT" != 1 ||
+                "$TARGET_ENV" != prod || "$SERVICE" != pusher ||
+                ( "$SOURCE" != main && "$SOURCE" != "$GITHUB_WORKFLOW_SHA" ) ||
+                ! "$HELM_REVISION" =~ ^[1-9][0-9]{0,8}$ ||
+                ( -n "$IMAGE_ONLY" && "$IMAGE_ONLY" != disabled ) ||
+                "$CANARY_ONLY" == true || "$SKIP_LOCK" == true ]]; then
+            echo "Verify-only requires a first-attempt prod Pusher dispatch on immutable main, with a Helm revision and no competing mode." >&2
+            exit 1
+          fi
+
+      - name: Check out immutable workflow controls
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Google Auth (prod WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Get production GKE credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: ${{ env.REGION }}
+          project_id: based-hardware
+
+      - name: Resolve production pusher runtime targets
+        id: pusher-runtime-targets
+        run: |
+          set -euo pipefail
+          SYNC_SERVICE_URL="$(
+            gcloud run services describe backend-sync \
+              --region="${{ env.REGION }}" \
+              --project="${{ vars.GCP_PROJECT_ID }}" \
+              --format='value(status.url)'
+          )"
+          SYNC_TASKS_INVOKER_SA="$(
+            gcloud run services describe backend-sync \
+              --region="${{ env.REGION }}" \
+              --project="${{ vars.GCP_PROJECT_ID }}" \
+              --format=json \
+              | jq -r '.spec.template.spec.containers[0].env[]? | select(.name == "SYNC_TASKS_INVOKER_SA") | .value'
+          )"
+          test -n "$SYNC_SERVICE_URL"
+          test -n "$SYNC_TASKS_INVOKER_SA"
+          {
+            echo "account_deletion_handler_url=${SYNC_SERVICE_URL}/v1/users/account-deletion-wipes/run"
+            echo "sync_tasks_handler_url=${SYNC_SERVICE_URL}/v2/sync-jobs/run"
+            echo "sync_tasks_invoker_sa=${SYNC_TASKS_INVOKER_SA}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Bind shared record token lease rollout inputs
+        shell: bash
+        env:
+          RECORD_TOKEN_LEASE_MODE: ${{ vars.RECORD_TOKEN_LEASE_MODE || 'off' }}
+          RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT: ${{ vars.RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT || '0' }}
+          RECORD_TOKEN_LEASE_SECONDS: ${{ vars.RECORD_TOKEN_LEASE_SECONDS || '3600' }}
+          RECORD_TOKEN_LEASE_DEPLOYED_AT: ${{ vars.RECORD_TOKEN_LEASE_DEPLOYED_AT || '0' }}
+        run: |
+          python3 - <<'PYTHON'
+          import math, os
+          mode = os.environ['RECORD_TOKEN_LEASE_MODE']
+          percent = int(os.environ['RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT'])
+          seconds = int(os.environ['RECORD_TOKEN_LEASE_SECONDS'])
+          epoch = float(os.environ['RECORD_TOKEN_LEASE_DEPLOYED_AT'])
+          if mode not in {'off', 'shadow', 'serve'} or not 0 <= percent <= 100 or not 1800 <= seconds <= 7200:
+              raise ValueError('invalid record token lease rollout vector')
+          if not math.isfinite(epoch) or epoch < 0 or (mode != 'off' and epoch <= 0):
+              raise ValueError('enabled record token leases require a pinned release epoch')
+          epoch_value = str(int(epoch)) if epoch.is_integer() else repr(epoch)
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              for key, value in {'RECORD_TOKEN_LEASE_MODE': mode, 'RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT': percent,
+                                 'RECORD_TOKEN_LEASE_SECONDS': seconds, 'RECORD_TOKEN_LEASE_DEPLOYED_AT': epoch_value}.items():
+                  output.write(f'{key}={value}\n')
+          PYTHON
+
+      # The workflow contract test keeps these bindings paired with the deploy step.
+      - name: Compare stored Helm and dispatch ConfigMap to live Pusher
+        env:
+          LADDER_V1_PLUS_MONTH_PRICE_ID: ${{ vars.LADDER_V1_PLUS_MONTH_PRICE_ID }}
+          LADDER_V1_PLUS_YEAR_PRICE_ID: ${{ vars.LADDER_V1_PLUS_YEAR_PRICE_ID }}
+          LADDER_V1_PRO_MONTH_PRICE_ID: ${{ vars.LADDER_V1_PRO_MONTH_PRICE_ID }}
+          LADDER_V1_PRO_YEAR_PRICE_ID: ${{ vars.LADDER_V1_PRO_YEAR_PRICE_ID }}
+          LADDER_V1_ARCHITECT_MONTH_PRICE_ID: ${{ vars.LADDER_V1_ARCHITECT_MONTH_PRICE_ID }}
+          LADDER_V1_ARCHITECT_YEAR_PRICE_ID: ${{ vars.LADDER_V1_ARCHITECT_YEAR_PRICE_ID }}
+          ACCOUNT_DELETION_HANDLER_URL: ${{ steps.pusher-runtime-targets.outputs.account_deletion_handler_url }}
+          CONVERSATION_SUMMARIZED_APP_IDS: ${{ vars.CONVERSATION_SUMMARIZED_APP_IDS }}
+          ENVIRONMENT: ${{ vars.ENV }}
+          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+          MCP_AUTHORIZATION_SERVER_URL: ${{ vars.MCP_AUTHORIZATION_SERVER_URL }}
+          MCP_OAUTH_CHATGPT_CLIENT_ID: ${{ vars.MCP_OAUTH_CHATGPT_CLIENT_ID }}
+          MCP_OAUTH_CHATGPT_REDIRECT_URIS: ${{ vars.MCP_OAUTH_CHATGPT_REDIRECT_URIS }}
+          MCP_OAUTH_CLAUDE_CLIENT_ID: ${{ vars.MCP_OAUTH_CLAUDE_CLIENT_ID }}
+          MCP_OAUTH_CLAUDE_CLIENT_NAME: ${{ vars.MCP_OAUTH_CLAUDE_CLIENT_NAME }}
+          MCP_OAUTH_CLAUDE_REDIRECT_URIS: ${{ vars.MCP_OAUTH_CLAUDE_REDIRECT_URIS }}
+          MCP_OAUTH_PUBLIC_CLIENT_ID: ${{ vars.MCP_OAUTH_PUBLIC_CLIENT_ID }}
+          MCP_OAUTH_PUBLIC_REDIRECT_URIS: ${{ vars.MCP_OAUTH_PUBLIC_REDIRECT_URIS }}
+          MCP_RESOURCE_URL: ${{ vars.MCP_RESOURCE_URL }}
+          RAPID_API_HOST: ${{ vars.RAPID_API_HOST }}
+          REDIS_DB_HOST: ${{ vars.REDIS_DB_HOST }}
+          STT_PRERECORDED_MODEL: parakeet,modulate-velma-2
+          PRERECORDED_SONIOX_FAILOVER_ENABLED: "true"
+          STT_SERVICE_MODELS: modulate-velma-2,soniox,dg-nova-3,parakeet
+          SYNC_TASKS_HANDLER_URL: ${{ steps.pusher-runtime-targets.outputs.sync_tasks_handler_url }}
+          SYNC_TASKS_INVOKER_SA: ${{ steps.pusher-runtime-targets.outputs.sync_tasks_invoker_sa }}
+          TYPESENSE_HOST: ${{ vars.TYPESENSE_HOST }}
+          TWILIO_ACCOUNT_SID: ${{ vars.TWILIO_ACCOUNT_SID }}
+          TWILIO_API_KEY_SID: ${{ vars.TWILIO_API_KEY_SID }}
+          TWILIO_TWIML_APP_SID: ${{ vars.TWILIO_TWIML_APP_SID }}
+          X_OAUTH_CLIENT_ID: ${{ vars.X_OAUTH_CLIENT_ID }}
+          X_OAUTH_REDIRECT_URI: ${{ vars.X_OAUTH_REDIRECT_URI }}
+        run: |
+          python3 -m pip install -q pyyaml
+          python3 backend/scripts/verify_pusher_helm_baseline.py

@@ -1021,6 +1021,9 @@ runs:
           --config-env
           --expected-env-state="$RUNNER_TEMP/backend-runtime-env-state.json"
         )
+        # No request-based CPU here: the API service runs in-process background
+        # work after a request returns (transcript imports, maintenance loops),
+        # which CPU throttling starves between requests.
         if [[ -n "$GMP_CANDIDATE_TAG" ]]; then
           args+=(--tag="$GMP_CANDIDATE_TAG")
         fi
@@ -1410,7 +1413,7 @@ runs:
           --concurrency=${{ inputs.runtime_env == 'prod' && '80' || '40' }}
           --min-instances=${{ inputs.runtime_env == 'prod' && '3' || '0' }}
           --max-instances=${{ steps.live-integration-max-scale.outputs.max_scale }}
-          --no-cpu-throttling
+          ${{ inputs.runtime_env == 'prod' && '--no-cpu-throttling' || '--cpu-throttling' }}
         env_vars: |-
           ${{ steps.runtime-env.outputs.backend_integration_env_vars }}
           OMI_BACKEND_RELEASE_SHA=${{ inputs.admitted_sha }}
@@ -1463,6 +1466,7 @@ runs:
             --config-env
             --expected-env-state="$RUNNER_TEMP/backend-runtime-env-state.json"
           )
+          if [[ "${{ inputs.runtime_env }}" != prod ]]; then args+=(--cpu-throttling); fi
           if [[ -n "$GMP_CANDIDATE_TAG" ]]; then args+=(--tag="$GMP_CANDIDATE_TAG"); fi
           python3 "$DEPLOY_CONTROL_SCRIPTS/attach_cloud_run_gmp_sidecar.py" "${args[@]}"
         done

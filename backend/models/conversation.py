@@ -442,9 +442,10 @@ class ConversationSpeakers(BaseModel):
     version: int = 1
     participant_speaker_ids: List[int] = []
     input_membership_sha256: SkipJsonSchema[Optional[str]] = Field(default=None, exclude=True)
+    owner_profile_compared: SkipJsonSchema[Optional[bool]] = Field(default=None, exclude=True)
 
     @model_serializer(mode='wrap')
-    def _serialize_membership(self, handler, info):
+    def _serialize_storage_receipts(self, handler, info):
         data = handler(self)
         excluded = info.exclude if isinstance(info.exclude, (dict, set, frozenset)) else ()
         included = info.include
@@ -455,6 +456,13 @@ class ConversationSpeakers(BaseModel):
             and (included is None or 'input_membership_sha256' in included)
         ):
             data['input_membership_sha256'] = self.input_membership_sha256
+        if (
+            info.mode != 'json'
+            and 'owner_profile_compared' not in excluded
+            and (included is None or 'owner_profile_compared' in included)
+        ):
+            # A downgraded pass must clear a receipt left by a previous map merge.
+            data['owner_profile_compared'] = self.owner_profile_compared
         return data
 
 

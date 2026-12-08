@@ -8422,6 +8422,14 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Je gratis proefperiode loopt tot $date. Tot die tijd betaal je niets.';
+  }
+
+  @override
+  String get keepMyTrial => 'Proefperiode houden';
+
+  @override
   String get ifYouCancel => 'Als je annuleert:';
 
   @override
@@ -9080,6 +9088,17 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Wacht op synchronisatie';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Automatisch uploaden staat uit';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automatisch uploaden staat uit omdat je je eigen transcriptieprovider gebruikt. ‘Synchroniseren’ stuurt deze opnames naar Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automatisch uploaden staat uit omdat ‘Automatisch synchroniseren’ uit staat. ‘Synchroniseren’ stuurt deze opnames naar Omi.';
 
   @override
   String get syncStatusRetrying => 'Verwerken mislukt — opnieuw proberen';
@@ -15235,6 +15254,9 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Je Omi-abonnement is niet gestart. Werk je kaart bij om het aan te zetten.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Werk je kaart bij om $plan terug te krijgen';
   }
@@ -15855,6 +15877,15 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Verbonden';
+
+  @override
+  String get pairingClosedCheckLight => 'Geen lampje? Druk één keer op de knop om hem aan te zetten.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Nog steeds geen lampje? Laad hem een paar minuten op.';
+
+  @override
+  String get pairingClosedCheckNear => 'Houd Omi naast je telefoon en probeer het opnieuw.';
 
   @override
   String get pairingPickerClosed => 'Het koppelvenster is gesloten.';
@@ -17139,4 +17170,32 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Je zei dat de basilicum slap hangt. Zal ik je herinneren water te geven?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Praat zoals altijd. Een samenvatting verschijnt een paar minuten nadat je klaar bent.';
+
+  @override
+  String get homeSampleConversationTitle => 'Je eerste dag met Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Voorbeeld';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'De tandartspraktijk moet je gebitsreiniging van donderdag verzetten. Ze boden vrijdag om 10 uur aan en houden die vrij als je voor woensdag terugbelt.';
+
+  @override
+  String get homeSampleConversationTask => 'Bel de tandartspraktijk voor woensdag om vrijdag 10 uur te bevestigen';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Hallo, u spreekt met de tandartspraktijk. We moeten uw gebitsreiniging van donderdag verzetten.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Vrijdag zou kunnen. Ik kijk het na en bel u terug.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij.';
 }

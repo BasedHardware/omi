@@ -106,7 +106,7 @@ When creating/updating the Omi app, use these URLs:
 | `GOOGLE_CLIENT_SECRET` | Google OAuth Client Secret | Yes |
 | `GOOGLE_REDIRECT_URI` | OAuth callback URL | Yes |
 | `OMI_PLUGIN_APP_ID` | This app's Omi app ID, as registered in the backend's `OMI_PLUGIN_TRANSPORT_JSON` | Yes |
-| `OMI_PLUGIN_SIGNING_KEY` | The 32+ byte key registered for this app in `OMI_PLUGIN_TRANSPORT_JSON`. Unset, chat tools and settings fail closed (`omi_plugin_auth.py`) | Yes |
+| `OMI_PLUGIN_VERIFY_KEYS` | Environment-specific Ed25519 public keyring from Omi backend Release | Yes |
 | `PORT` | Server port (default: 8080) | No |
 | `REDIS_URL` | Redis connection URL | No (uses file storage if not set) |
 
@@ -118,3 +118,6 @@ When creating/updating the Omi app, use these URLs:
 - "Schedule a dentist appointment on Friday at 10am"
 - "Delete my 3pm meeting"
 - "Reschedule my team sync to 4pm"
+
+Deployment requires a stable `OMI_PLUGIN_COOKIE_SECRET` and one replay store.
+See [Plugin Transport v2](../../backend/docs/plugin-transport.md) for configuration.

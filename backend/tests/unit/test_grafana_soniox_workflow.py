@@ -1,7 +1,10 @@
-"""Keep the existing Grafana workflow's Soniox route scoped and reversible."""
+"""Keep the Grafana workflow's production alert scopes isolated and reversible."""
 
+import os
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 WORKFLOW = Path(__file__).resolve().parents[3] / '.github/workflows/grafana_dashboard_provisioning.yml'
@@ -21,11 +24,18 @@ def test_soniox_scope_is_prod_gated_and_skips_every_dashboard_write():
     job = workflow['jobs']['provision']
     steps = job['steps']
 
-    assert inputs['alert_scope']['options'] == ['all', 'soniox-alert', 'sca-2116-page-alarms']
+    assert inputs['alert_scope']['options'] == [
+        'all',
+        'soniox-alert',
+        'sca-2116-page-alarms',
+        'capture-retry-cap-shadow',
+    ]
     assert inputs['alert_scope']['default'] == 'all'
     assert inputs['alert_operation']['options'] == ['apply', 'restore']
-    assert job['environment'] == "${{ matrix.environment == 'prod' && 'prod' || 'development' }}"
+    assert job['environment'] == 'prod'
+    assert job['if'] == "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
     assert job['concurrency']['group'] == 'grafana-alert-provisioning-${{ matrix.environment }}'
+    assert 'monitor.omiapi.com' not in WORKFLOW.read_text()
 
     assert (
         step_by_name(steps, 'Provision dashboards')['if']
@@ -128,14 +138,14 @@ def test_scoped_dispatch_wiring_is_pinned():
 def test_page_alarms_use_the_protected_job_and_upload_before_any_write():
     workflow = load_workflow()
     job = workflow['jobs']['provision']
-    assert job['if'] == "github.ref == 'refs/heads/main'"
-    assert job['environment'] == "${{ matrix.environment == 'prod' && 'prod' || 'development' }}"
+    assert job['if'] == "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
+    assert job['environment'] == 'prod'
     assert job['concurrency']['group'] == 'grafana-alert-provisioning-${{ matrix.environment }}'
     steps = job['steps']
     capture = step_by_name(steps, 'Capture the SCA-2116 page-alarm preimage')
     preserve = step_by_name(steps, 'Preserve SCA-2116 preimage before any rule write')
     apply = step_by_name(steps, 'Apply only the five SCA-2116 page alarms')
-    origin = step_by_name(steps, 'Verify the SCA-2116 backup came from a completed main dispatch')
+    origin = step_by_name(steps, 'Verify the backup came from a completed main dispatch')
     download = step_by_name(steps, 'Download the selected SCA-2116 apply backup')
     restore = step_by_name(steps, 'Restore only the five SCA-2116 page alarms')
     condition = (
@@ -143,7 +153,9 @@ def test_page_alarms_use_the_protected_job_and_upload_before_any_write():
         "&& inputs.alert_scope == 'sca-2116-page-alarms' && inputs.alert_operation == "
     )
     assert capture['if'] == preserve['if'] == apply['if'] == condition + "'apply'"
-    assert origin['if'] == download['if'] == restore['if'] == condition + "'restore'"
+    assert download['if'] == restore['if'] == condition + "'restore'"
+    assert "inputs.alert_scope == 'sca-2116-page-alarms'" in origin['if']
+    assert "inputs.alert_operation == 'restore'" in origin['if']
     assert steps.index(origin) < steps.index(download) < steps.index(restore)
     assert '.head_sha == $sha' in origin['run']
     assert '.head_branch == "main"' in origin['run']
@@ -157,3 +169,77 @@ def test_page_alarms_use_the_protected_job_and_upload_before_any_write():
     assert download['with']['name'] == 'sca-2116-page-alarms-${{ inputs.source_run_id }}'
     assert 'provision_page_alarms.py restore' in restore['run']
     assert 'backend/scripts/provision_page_alarms.py' not in workflow['on']['push']['paths']
+
+
+def test_retry_cap_apply_and_restore_are_isolated_and_backup_bound():
+    workflow = load_workflow()
+    job = workflow['jobs']['provision']
+    assert job['if'] == "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
+    assert job['needs'] == 'validate'
+    assert job['environment'] == 'prod'
+    assert job['concurrency']['group'] == 'grafana-alert-provisioning-${{ matrix.environment }}'
+    steps = job['steps']
+    capture = step_by_name(steps, 'Capture the retry-cap alert preimage')
+    preserve = step_by_name(steps, 'Preserve the retry-cap preimage before any rule write')
+    apply = step_by_name(steps, 'Apply only the retry-cap shadow alert')
+    origin = step_by_name(steps, 'Verify the backup came from a completed main dispatch')
+    download = step_by_name(steps, 'Download the selected retry-cap apply backup')
+    restore = step_by_name(steps, 'Restore only the retry-cap shadow alert')
+    condition = (
+        "github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' "
+        "&& inputs.alert_scope == 'capture-retry-cap-shadow' && inputs.alert_operation == "
+    )
+    assert capture['if'] == preserve['if'] == apply['if'] == condition + "'apply'"
+    assert download['if'] == restore['if'] == condition + "'restore'"
+    assert "inputs.alert_scope == 'capture-retry-cap-shadow'" in origin['if']
+    assert "inputs.alert_operation == 'restore'" in origin['if']
+    assert steps.index(capture) < steps.index(preserve) < steps.index(apply)
+    assert steps.index(origin) < steps.index(download) < steps.index(restore)
+    assert "provision_retry_cap_alert.py prepare" in capture['run']
+    assert "provision_retry_cap_alert.py apply" in apply['run']
+    assert "provision_retry_cap_alert.py restore" in restore['run']
+    assert preserve['uses'].startswith('actions/upload-artifact@')
+    assert preserve['with']['if-no-files-found'] == 'error'
+    assert preserve['with']['name'] == 'capture-retry-cap-shadow-${{ github.run_id }}'
+    assert download['uses'].startswith('actions/download-artifact@')
+    assert download['with']['name'] == 'capture-retry-cap-shadow-${{ inputs.source_run_id }}'
+    assert download['with']['run-id'] == '${{ inputs.source_run_id }}'
+    assert 'backend/scripts/provision_retry_cap_alert.py' not in workflow['on']['push']['paths']
+
+
+@pytest.mark.parametrize(
+    'overrides,expected',
+    [
+        ({}, 'Selected alert UID: omi-capture-retry-cap-shadow-7d'),
+        ({'GITHUB_REF': 'refs/heads/feature'}, 'requires main and prod'),
+        ({'ENVIRONMENT': 'dev'}, 'requires main and prod'),
+        ({'MONITORING_SCOPE': 'census'}, 'cannot be combined with a dashboard scope'),
+        ({'SOURCE_SHA': 'b' * 40}, 'differs from the qualified source_sha'),
+        ({'ALERT_OPERATION': 'restore', 'SOURCE_RUN_ID': ''}, 'requires a positive source_run_id'),
+        ({'ALERT_OPERATION': 'restore', 'SOURCE_RUN_ID': '123', 'SOURCE_SHA': 'b' * 40}, ''),
+    ],
+)
+def test_retry_cap_validation_runs_offline(overrides, expected):
+    validate = step_by_name(load_workflow()['jobs']['validate']['steps'], 'Validate alert scope and operation')
+    env = {
+        **os.environ,
+        'EVENT_NAME': 'workflow_dispatch',
+        'GITHUB_REF': 'refs/heads/main',
+        'GITHUB_SHA': 'a' * 40,
+        'ENVIRONMENT': 'prod',
+        'ALERT_SCOPE': 'capture-retry-cap-shadow',
+        'ALERT_OPERATION': 'apply',
+        'MONITORING_SCOPE': 'full',
+        'SOURCE_SHA': 'a' * 40,
+        **overrides,
+    }
+    env.pop('MONITOR_GRAFANA_TOKEN', None)
+    result = subprocess.run(
+        ['bash', '-c', validate['run']], cwd=WORKFLOW.parents[2], env=env, capture_output=True, text=True
+    )
+    if not overrides or expected == '':
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == expected
+    else:
+        assert result.returncode != 0
+        assert expected in result.stderr

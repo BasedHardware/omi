@@ -8398,6 +8398,14 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Vaše bezplatná zkušební verze běží do $date. Do té doby nic neplatíte.';
+  }
+
+  @override
+  String get keepMyTrial => 'Ponechat zkušební verzi';
+
+  @override
   String get ifYouCancel => 'Pokud zrušíte:';
 
   @override
@@ -9055,6 +9063,17 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Čeká na synchronizaci';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Automatické nahrávání vypnuto';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automatické nahrávání je vypnuté, protože používáte vlastního poskytovatele přepisu. „Synchronizovat“ odešle tyto nahrávky do Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automatické nahrávání je vypnuté, protože je vypnutá volba „Automatická synchronizace“. „Synchronizovat“ odešle tyto nahrávky do Omi.';
 
   @override
   String get syncStatusRetrying => 'Zpracování selhalo — opakuji';
@@ -15194,6 +15213,9 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Váš plán Omi nezačal. Aktualizujte kartu a zapněte ho.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Aktualizujte kartu a obnovte $plan';
   }
@@ -15809,6 +15831,15 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Připojeno';
+
+  @override
+  String get pairingClosedCheckLight => 'Nesvítí? Jednou stiskněte tlačítko a zapněte ho.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Pořád nesvítí? Nabíjejte ho pár minut.';
+
+  @override
+  String get pairingClosedCheckNear => 'Podržte Omi u telefonu a zkuste to znovu.';
 
   @override
   String get pairingPickerClosed => 'Okno párování bylo zavřeno.';
@@ -17085,4 +17116,29 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Zmínili jste, že bazalka vadne. Připomenout zalévání?';
+
+  @override
+  String get homeListeningHintMessage => 'Mluvte jako obvykle. Shrnutí se objeví pár minut poté, co skončíte.';
+
+  @override
+  String get homeSampleConversationTitle => 'Váš první den s Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Ukázka';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Zubní ordinace musí přesunout vaše čištění ze čtvrtka. Nabídli pátek v 10 a podrží ho, když jim do středy zavoláte.';
+
+  @override
+  String get homeSampleConversationTask => 'Zavolat do zubní ordinace do středy a potvrdit pátek v 10';
+
+  @override
+  String get homeSampleConversationLine1 => 'Dobrý den, tady zubní ordinace. Musíme přesunout vaše čištění ve čtvrtek.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Pátek by mohl jít. Podívám se a zavolám vám zpátky.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Dobře. Pátek v 10 je volný. Zavolejte do středy a podržíme ho.';
 }

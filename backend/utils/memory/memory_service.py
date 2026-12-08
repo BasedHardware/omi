@@ -3806,14 +3806,21 @@ class MemoryService:
             next_offset=next_offset,
         )
 
-    def search_mcp(self, uid: str, query: str, *, limit: int = 5) -> List[McpSearchPayload]:
+    def search_mcp(
+        self,
+        uid: str,
+        query: str,
+        *,
+        limit: int = 5,
+        project_fields: Callable[[Dict[str, Any]], Dict[str, Any]] = memory_provenance_timestamps,
+    ) -> List[McpSearchPayload]:
         return [
             {
                 "id": match.memory.id,
                 "content": match.memory.content,
                 "category": match.memory.category.value,
                 "relevance_score": round(float(match.score), 4),
-                **memory_provenance_timestamps(match.memory.model_dump()),
+                **project_fields(match.memory.model_dump()),
             }
             for match in self.search(uid, query, limit=limit)
         ]

@@ -138,3 +138,41 @@ for the observed sustained breach. The threshold and source freshness gates
 are unchanged. The rule's annotations carry the disposition and review date.
 The scoped production apply and the other four UIDs are covered in
 [the pipeline alert runbook](../../charts/monitoring/batch-projection/pipeline-alerts.md#sca-2116-five-page-alarm-disposition).
+
+## Apply the capture retry-cap shadow alert in production
+
+Release qualifies the full current `main` SHA after independent SHIP on the
+implementation head and green required checks. Use a window without concurrent
+Grafana rule writers or UI edits. The legacy provisioning API has no
+conditional PUT.
+
+Dispatch **Provision Grafana dashboards** on `main` with `environment=prod`,
+`scope=full`, `alert_scope=capture-retry-cap-shadow`, `alert_operation=apply`,
+and the qualified full main SHA as `source_sha`. The run refuses a different
+dispatch SHA or any change to the rule definition from `e7643c6d`. Offline,
+`python3 backend/scripts/provision_retry_cap_alert.py dry-run` prints the
+single selected UID `omi-capture-retry-cap-shadow-7d`.
+
+The protected production job captures the raw live preimage and non-target
+fingerprints. The artifact `capture-retry-cap-shadow-<run_id>` must upload
+before a PUT. The job then applies the one rule and reads it back against the
+reviewed definition and the non-target baseline. Retain the artifact with the
+release evidence before its 15-day expiry. Use a new dispatch for a fresh apply.
+
+Read back through the authenticated production Viewer credential. Verify the
+target's datasource is `gmp-cloud-run` and its expression matches
+`batch-queue-safety.json` at `e7643c6d`. Compare the live non-target
+fingerprints to the artifact and require zero changes. Record the reviewed
+head, qualified dispatch SHA, run URL, artifact, UTC readback time, target
+datasource and expression, and non-target change count in SCA-7377.
+
+### Restore the captured definition
+
+Dispatch the same production scope on `main` with `alert_operation=restore`,
+the original apply's `source_run_id`, and its full `source_sha`. A completed
+apply with a failed job is eligible if it uploaded the backup. Restore verifies
+the source run and the artifact's identity and scope. It skips the PUT if the
+rule is already at its preimage, restores the captured definition if the applied
+definition is live, and stops on any other target drift. It then verifies the
+preimage and checks that non-target fingerprints match the pre-restore baseline.
+Record the restore run and authenticated readback in SCA-7377.

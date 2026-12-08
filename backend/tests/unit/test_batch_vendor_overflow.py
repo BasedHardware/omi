@@ -13,6 +13,7 @@ from config.policy import BatchUnitPolicy
 from database import batch_pipeline_store as bps
 from tests.unit.test_batch_language_eligibility import admitted, upload
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+from utils.batch_pipeline import intake_support
 from utils.batch_pipeline import gpu_overflow, intake
 from utils.batch_pipeline import route_selection as rs
 from utils.batch_pipeline import vendor_route_contracts as c
@@ -199,7 +200,7 @@ def test_sync_predecessor_route_matrix(
         return saturated
 
     monkeypatch.setattr(gpu_overflow, 'saturated', backlog)
-    route, provider, deferred = intake._select_intake_route(
+    route, provider, deferred = intake_support.select_intake_route(
         SUPPORTED,
         uid=UID,
         byok=False,
@@ -631,9 +632,11 @@ async def test_intake_never_starts_a_capable_unit_on_a_vendor_for_capacity(monke
     monkeypatch.setattr(intake, 'priority_for', lambda lane, age: priority)
     monkeypatch.setattr(intake.gpu_overflow, 'saturated', lambda *args: pytest.fail('backlog read at admission'))
     decisions, stamps = [], []
-    select, stamp = intake.select_route, intake.route_overflow_language
-    monkeypatch.setattr(intake, 'select_route', lambda *a, **k: decisions.append(select(*a, **k)) or decisions[-1])
-    monkeypatch.setattr(intake, 'route_overflow_language', lambda *a: stamps.append(stamp(*a)) or stamps[-1])
+    select, stamp = intake_support.select_route, intake_support.route_overflow_language
+    monkeypatch.setattr(
+        intake_support, 'select_route', lambda *a, **k: decisions.append(select(*a, **k)) or decisions[-1]
+    )
+    monkeypatch.setattr(intake_support, 'route_overflow_language', lambda *a: stamps.append(stamp(*a)) or stamps[-1])
     response, staged, _ = await upload(
         monkeypatch, user_language='en', single=True, mode='draining', batch_percent=100.0
     )
@@ -646,7 +649,7 @@ async def test_intake_never_starts_a_capable_unit_on_a_vendor_for_capacity(monke
 async def test_intake_never_stamps_while_legacy_is_on(monkeypatch):
     _cohort(monkeypatch)
     monkeypatch.setattr(intake.gpu_overflow, 'saturated', lambda store: False)
-    monkeypatch.setattr(intake, 'route_overflow_language', lambda *a: pytest.fail('stamped with legacy on'))
+    monkeypatch.setattr(intake_support, 'route_overflow_language', lambda *a: pytest.fail('stamped with legacy on'))
     response, staged, _ = await upload(monkeypatch, user_language='en', single=True, mode='on')
     assert admitted(response, staged)
 

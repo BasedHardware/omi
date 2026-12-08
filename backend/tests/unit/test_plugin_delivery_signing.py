@@ -14,11 +14,11 @@ import pytest
 import utils.app_integrations as integrations
 import utils.retrieval.tools.app_tools as app_tools
 from models.app import ChatTool
+from testing.plugin_transport_test_keys import config_for
 from utils.plugin_transport import PluginTransport, canonical_payload
 
 pytestmark = pytest.mark.usefixtures('public_dns')
 
-KEY = 'synthetic-transport-secret-at-least-32-bytes'
 APP = 'signed-tools'
 BASE = 'https://tools.example.invalid'
 HEADER = 'X-Omi-Plugin-Authorization'
@@ -28,8 +28,10 @@ PARAMETERS = {"properties": {"text": {"type": "string", "description": "text"}},
 
 @pytest.fixture
 def registered(monkeypatch):
-    monkeypatch.setenv('OMI_PLUGIN_TRANSPORT_JSON', json.dumps({APP: {'base_url': BASE, 'key': KEY}}))
-    return PluginTransport(APP, BASE, KEY)
+    for name, value in config_for().items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv('OMI_PLUGIN_TRANSPORT_JSON', json.dumps({APP: {'base_url': BASE}}))
+    return PluginTransport(APP, BASE)
 
 
 def _breaker():
@@ -74,6 +76,39 @@ async def test_registered_tool_call_is_signed_for_account_path_method_and_body(r
     assert claims['method'] == 'POST'
     assert sent['json']['uid'] == 'user-a'
     assert claims['sha256'] == hashlib.sha256(canonical_payload(sent['json'])).hexdigest()
+
+
+@pytest.mark.asyncio
+async def test_signed_get_uses_the_final_query_and_empty_body(registered):
+    from urllib.parse import urlsplit
+
+    import httpx
+
+    from utils.plugin_transport_wire import check_delivery
+    from starlette.requests import Request
+
+    result, request = await _call_tool(BASE + '/tools/%70ost_text?tag=one&tag=&tag=two', method='GET')
+    assert 'ok' in result
+    method, url = request.call_args.args
+    sent = request.call_args.kwargs
+    assert 'json' not in sent and 'params' not in sent
+    parts = urlsplit(url)
+    verified = Request(
+        {
+            'type': 'http',
+            'method': method,
+            'raw_path': httpx.URL(url).raw_path.split(b'?')[0],
+            'query_string': parts.query.encode(),
+            'headers': [],
+        }
+    )
+    claims = registered.decode(sent['headers'][HEADER], 'delivery')
+    check_delivery(verified, claims, 'user-a', b'')
+    assert httpx.URL(url).params.get_list('tag') == ['one', '', 'two']
+    assert httpx.URL(url).params['text'] == 'héllo'
+    verified.scope['query_string'] = parts.query.replace('tag=one', 'tag=changed').encode()
+    with pytest.raises(ValueError):
+        check_delivery(verified, claims, 'user-a', b'')
 
 
 @pytest.mark.asyncio
@@ -124,7 +159,7 @@ def _wire_realtime(monkeypatch, app):
     monkeypatch.setattr(integrations, 'latest_wins_start', lambda uid: 1)
     monkeypatch.setattr(integrations, 'latest_wins_check', lambda uid, version: True)
     client = SimpleNamespace(post=AsyncMock(return_value=SimpleNamespace(status_code=200, json=lambda: {})))
-    monkeypatch.setattr(integrations, 'get_webhook_client', lambda: client)
+    monkeypatch.setattr(integrations, 'get_pinned_delivery_client', lambda: client)
     return client
 
 

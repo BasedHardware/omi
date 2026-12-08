@@ -1147,6 +1147,90 @@ def _mobile_eligibility_env(**overrides: str) -> dict[str, str]:
     return env
 
 
+@pytest.mark.parametrize(
+    "workflow, gate_id, gate_name, work_ids, scope_env, result_prefixes",
+    [
+        (
+            "backend-hermetic-e2e.yml",
+            "merge-gate",
+            "Backend Hermetic Merge Gate",
+            [
+                "hermetic-e2e-merge-group",
+                "listen-pusher-stack-gauntlet-merge-group",
+                "sync-cloud-tasks-stack-gauntlet-merge-group",
+            ],
+            {"SCOPE_RESULT": "skipped"},
+            ["MG_HERMETIC", "MG_LISTEN", "MG_SYNC"],
+        ),
+        (
+            "desktop-swift-ci.yml",
+            "desktop-swift",
+            "Desktop Swift Build & Tests",
+            ["desktop-swift-verify", "desktop-swift-release-compile"],
+            {
+                "CHANGES_RESULT": "success",
+                "FULL_CI": "true",
+                "SHOULD_RUN": "true",
+                "STATIC_REQUIRED": "true",
+                "TESTS_REQUIRED": "true",
+                "COMPILE_REQUIRED": "true",
+                "RELEASE_REQUIRED": "true",
+            },
+            ["VERIFY", "RELEASE"],
+        ),
+    ],
+)
+def test_merge_group_cancellation_is_isolated_and_fails_closed(
+    workflow, gate_id, gate_name, work_ids, scope_env, result_prefixes, tmp_path
+):
+    path = BACKEND_DIR.parent / ".github/workflows" / workflow
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert "write" not in document["permissions"].values()
+    jobs = document["jobs"]
+    assert {job_id for job_id, job in jobs.items() if job.get("permissions", {}).get("actions") == "write"} == {
+        f"cancel-failed-{work_id}" for work_id in work_ids
+    }
+    for work_id in work_ids:
+        coordinator = jobs[f"cancel-failed-{work_id}"]
+        condition = "github.event_name == 'merge_group' && failure()"
+        if "needs" in jobs[work_id]:
+            condition += f" && needs.{work_id}.result == 'failure'"
+        assert coordinator["if"] == "${{ " + condition + " }}"
+        assert coordinator["needs"] == work_id
+        assert coordinator["permissions"] == {"actions": "write"}
+        assert coordinator["timeout-minutes"] == 1
+        assert coordinator["steps"] == [
+            {
+                "name": "Cancel this merge-group run",
+                "env": {"GH_TOKEN": "${{ github.token }}"},
+                "run": 'gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"',
+            }
+        ]
+
+    gate = jobs[gate_id]
+    assert gate["name"] == gate_name
+    assert "always()" in gate["if"]
+    assert set(work_ids) <= set(gate["needs"])
+    step = gate["steps"][0]
+    assert step["if"] in {
+        "${{ always() }}",
+        "${{ github.event_name == 'merge_group' || !cancelled() }}",
+    }
+    env = {"EVENT_NAME": "merge_group", "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"), **scope_env}
+    for prefix in result_prefixes:
+        env[f"{prefix}_RESULT"] = "success"
+        if prefix.startswith("MG_"):
+            env[f"{prefix}_SCOPE_READY"] = "true"
+            env[f"{prefix}_SELECTED"] = "true"
+    # The default Actions bash runner enables errexit.
+    script = "set -e\n" + step["run"]
+    passed, _ = _run_step(script, env, {}, tmp_path)
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+    for prefix in result_prefixes:
+        cancelled, _ = _run_step(script, env | {f"{prefix}_RESULT": "cancelled"}, {}, tmp_path)
+        assert cancelled.returncode != 0, cancelled.stdout + cancelled.stderr
+
+
 def test_mobile_release_eligibility_requires_both_far_timezone_suites(tmp_path):
     step = _workflow_run_step("mobile-app-checks.yml", "Aggregate conditional mobile checks")
     run = step["run"]
@@ -1802,6 +1886,7 @@ _SYNTHETIC_GATE = """      - uses: actions/checkout@v7
         with:
           source_sha: ${{ github.sha }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+          database: ${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
           workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 """
@@ -2867,6 +2952,7 @@ def _composite_control_root(tmp_path: Path) -> Path:
         '__init__.py',
         'firestore_index_registry.py',
         'firestore_query_types.py',
+        'firestore_target.py',
         'home_feed_queries.py',
         'mcp_read_queries.py',
         'review_queries.py',
@@ -2910,6 +2996,8 @@ def _run_composite(
     head_sha=None,
     verify_credential_project='false',
     run_validate_step=False,
+    project='dev-project',
+    database='(default)',
 ):
     workspace = tmp_path / 'ws'
     control = _composite_control_root(tmp_path)
@@ -2943,8 +3031,8 @@ def _run_composite(
 
     substitutions = {
         'inputs.source_sha': source_sha,
-        'inputs.project_id': 'dev-project',
-        'inputs.database': '(default)',
+        'inputs.project_id': project,
+        'inputs.database': database,
         'inputs.verify_credential_project': verify_credential_project,
         'inputs.artifact_suffix': '',
         'runner.temp': str(runner_temp),
@@ -3027,6 +3115,10 @@ def test_firestore_readiness_composite_executes_hermetically(tmp_path):
     check, _ = _run_composite(tmp_path / 'mismatch', live_indexes=ready_live, head_sha='0' * 40)
     assert check.returncode == 1
     assert 'Firestore source mismatch' in check.stdout
+
+    check, _ = _run_composite(tmp_path / 'stale-prod', live_indexes=[], project='based-hardware')
+    assert check.returncode == 1
+    assert 'Invalid production Firestore database' in check.stdout
 
 
 def test_notifications_job_deploy_restores_singleton_before_action_and_reattaches():

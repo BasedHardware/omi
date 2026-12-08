@@ -54,6 +54,7 @@ from utils.conversations.final_pass_errors import error_details
 from utils.conversations import final_pass_split as splitting
 from utils.conversations.final_pass_dependencies import transient_cause
 from utils.conversations.final_pass_pyannote import run_final_pass, OUTCOMES, OWNER_DELTA
+from utils.conversations.speaker_resolution_inputs import owner_comparison_receipt
 from utils.manual_speaker_assignments import manual_owner_reserved
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import BatchFinalPassOutcome, ReasonFamily, reason_label
@@ -726,7 +727,9 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
     print_options = {'allow_audio_repair': False}
     if expected is not None:
         print_options['require_complete'] = True
-    cache = {key: {'embedding': vector} for key, vector in load_prints(uid, **print_options).items()}
+    voiceprints = load_prints(uid, **print_options)
+    cache = {key: {'embedding': vector} for key, vector in voiceprints.items()}
+    owner_voiceprint_available = 'user' in cache
     words.sort(key=lambda w: w['timestamp'])
     passed, outcome = run_final_pass(
         pcm,
@@ -843,7 +846,7 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
                 for segment in copy.transcript_segments
                 for piece in (splits.get(segment.id) or [segment])
             ]
-        apply(copy, *plan, owner_voiceprint_available=bool(cache and 'user' in cache), scope=scope)
+        apply(copy, *plan, owner_voiceprint_available=owner_voiceprint_available, scope=scope)
         return copy
 
     candidate, partial_resolution = None, None
@@ -933,6 +936,19 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
                     outcome['centroids'][voice]['embedding'], {k: v['embedding'] for k, v in cache.items()}
                 )
             segment.speaker_identity_status = 'user' if segment.is_user else 'not_user' if pid else 'no_match'
+    candidate.speaker_resolution.owner_profile_compared = owner_comparison_receipt(
+        candidate.transcript_segments,
+        updates,
+        statuses,
+        owner_voiceprint_available=owner_voiceprint_available,
+        complete=(
+            complete
+            and not missing
+            and not unassigned
+            and outcome.get('owner_name_decisive') is True
+            and getattr(voiceprints, 'complete', True)
+        ),
+    )
     projected = {s.id: s for s in candidate.transcript_segments}
     speech_mix = dict(owner=0.0, person=0.0, recurring=0.0, unnamed=0.0)
     for word in outcome['assignments']:

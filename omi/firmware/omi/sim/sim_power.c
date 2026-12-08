@@ -24,6 +24,7 @@
 #include <zephyr/settings/settings.h>
 #include <zephyr/sys/poweroff.h>
 
+#include "dock_wake.h"
 #include "lib/core/capture_mute.h"
 #include "lib/core/settings.h"
 #include "posix_board_if.h"
@@ -41,11 +42,18 @@ volatile void *omi_sim_retained_ram(size_t *size);
 static const struct omi_sim_plan *plan;
 static const struct gpio_dt_spec button = GPIO_DT_SPEC_GET(DT_NODELABEL(usr_btn), gpios);
 static const struct gpio_dt_spec charger = GPIO_DT_SPEC_GET(DT_NODELABEL(bat_chg_pin), gpios);
+static const struct gpio_dt_spec vin_pin = GPIO_DT_SPEC_GET(DT_NODELABEL(vin_detect_pin), gpios);
 
 static const char *exit_class = "stop";
 static bool exiting;
 static bool button_pressed;
 static bool charging;
+static bool vin_high;
+static enum dock_wake_arm_mode armed_vin_mode = DOCK_WAKE_ARM_NONE;
+static bool armed_button_release;
+static unsigned int dock_ack_count;
+static unsigned int dock_ack_duty;
+static unsigned int dock_ack_ms;
 static atomic_t battery_mv;
 static atomic_t connected;
 static atomic_t sd_state;
@@ -74,18 +82,16 @@ void nrf_reset_resetreas_clear(int reg, uint32_t mask)
 
 /* ---- pins ------------------------------------------------------------- */
 
-/* Physical level: usr_btn and the charger status pin are both active low. */
+/* Physical level: usr_btn and the charger status pin are active low; VIN_DETECT is active high. */
 static void drive_pins(void)
 {
     (void) gpio_emul_input_set(button.port, button.pin, button_pressed ? 0 : 1);
     (void) gpio_emul_input_set(charger.port, charger.pin, charging ? 0 : 1);
+    (void) gpio_emul_input_set(vin_pin.port, vin_pin.pin, vin_high ? 1 : 0);
 }
 
-/* gpio_emul forces a pulled-up input high whenever production reconfigures
- * it; a real pull-up does not override a held button or an asserting charger.
- * Configure fires the pin's callbacks, so re-drive the scripted level there.
- */
 static struct gpio_callback reassert_cb;
+static struct gpio_callback reassert_vin_cb;
 static bool reasserting;
 static void reassert(const struct device *port, struct gpio_callback *cb, gpio_port_pins_t pins)
 {
@@ -98,6 +104,29 @@ static void reassert(const struct device *port, struct gpio_callback *cb, gpio_p
     reasserting = true;
     drive_pins();
     reasserting = false;
+}
+
+void omi_sim_dock_wake_capture(struct dock_wake_capture *out)
+{
+    if (!out || !plan) {
+        return;
+    }
+    out->button_latched = plan->button_latched != 0;
+    out->vin_latched = plan->vin_latched != 0;
+    out->prev_vin_arm = (enum dock_wake_arm_mode) plan->prev_vin_arm;
+}
+
+void omi_sim_dock_wake_record_arm(enum dock_wake_arm_mode vin_arm, bool button_wake_on_release)
+{
+    armed_vin_mode = vin_arm;
+    armed_button_release = button_wake_on_release;
+}
+
+void omi_sim_dock_wake_record_ack(uint8_t duty_pct, uint32_t duration_ms)
+{
+    dock_ack_count++;
+    dock_ack_duty = duty_pct;
+    dock_ack_ms = duration_ms;
 }
 
 bool omi_sim_button_pressed(void)
@@ -155,7 +184,9 @@ static void print_state(void)
              "SIMSTATE: {\"exit\":\"%s\",\"uptime_ms\":%lld,\"safe\":%s,\"latched\":%s,\"latch_reason\":%u,"
              "\"boot_count\":%u,\"bootstate\":%u,\"muted\":%u,\"should_capture\":%s,\"sd_paused\":%s,"
              "\"is_off\":%s,\"feeds\":%u,\"button_pressed\":%s,\"button_held_at_poweroff\":%s,"
-             "\"charging\":%s,\"battery_mv\":%d,\"settings_writes\":%u,\"sd_mount_attempts\":%u,"
+             "\"charging\":%s,\"vin\":%s,\"vin_arm\":%u,\"button_wake_on_release\":%s,"
+             "\"dock_ack_count\":%u,\"dock_ack_duty\":%u,\"dock_ack_ms\":%u,"
+             "\"battery_mv\":%d,\"settings_writes\":%u,\"sd_mount_attempts\":%u,"
              "\"sd_ready\":%s,\"sd_written\":%u,\"sd_dropped\":%u,\"sd_gated\":%u,\"sd_io_errors\":%u}",
              exit_class,
              (long long) (poweroff_ms >= 0 ? poweroff_ms : k_uptime_get()),
@@ -172,6 +203,12 @@ static void print_state(void)
              button_pressed ? "true" : "false",
              button_held_at_poweroff ? "true" : "false",
              charging ? "true" : "false",
+             vin_high ? "true" : "false",
+             (unsigned int) armed_vin_mode,
+             armed_button_release ? "true" : "false",
+             dock_ack_count,
+             dock_ack_duty,
+             dock_ack_ms,
              omi_sim_battery_mv(),
              settings_writes,
              omi_sim_sd_mount_attempts(),
@@ -322,6 +359,11 @@ static void apply(const struct omi_sim_event *ev)
         printk("SIM: charger %s\n", charging ? "on" : "off");
         drive_pins();
         break;
+    case OMI_SIM_EV_VIN:
+        vin_high = ev->value != 0;
+        printk("SIM: vin %s\n", vin_high ? "on" : "off");
+        drive_pins();
+        break;
     case OMI_SIM_EV_BATTERY_MV:
         atomic_set(&battery_mv, ev->value);
         printk("SIM: battery %d mV\n", ev->value);
@@ -378,6 +420,7 @@ static int sim_hw_init(void)
     plan = omi_sim_host_plan();
     button_pressed = plan->button_pressed != 0;
     charging = plan->charging != 0;
+    vin_high = plan->vin_high != 0;
     atomic_set(&battery_mv, plan->battery_mv);
     atomic_set(&connected, plan->connected);
     atomic_set(&sd_state, plan->sd_state);
@@ -400,8 +443,11 @@ static int sim_hw_init(void)
     /* Inputs without pull flags: the scripted level is the electrical level. */
     (void) gpio_pin_configure(button.port, button.pin, GPIO_INPUT);
     (void) gpio_pin_configure(charger.port, charger.pin, GPIO_INPUT);
+    (void) gpio_pin_configure(vin_pin.port, vin_pin.pin, GPIO_INPUT);
     gpio_init_callback(&reassert_cb, reassert, BIT(button.pin) | BIT(charger.pin));
     (void) gpio_add_callback(button.port, &reassert_cb);
+    gpio_init_callback(&reassert_vin_cb, reassert, BIT(vin_pin.pin));
+    (void) gpio_add_callback(vin_pin.port, &reassert_vin_cb);
     drive_pins();
     wdt_start();
 

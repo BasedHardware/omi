@@ -518,7 +518,24 @@ jobs:
       }}
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout required-check trigger inputs
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows
+            .github/scripts/check_required_check_triggers.py
+          sparse-checkout-cone-mode: false
+      - name: Verify required checks are not path-filtered
+        timeout-minutes: 2
+        run: |
+          trigger_guard_env="$RUNNER_TEMP/required-check-triggers"
+          python3 -m venv "$trigger_guard_env"
+          "$trigger_guard_env/bin/python" -m pip install --disable-pip-version-check --timeout 15 --retries 2 PyYAML==6.0.3
+          "$trigger_guard_env/bin/python" .github/scripts/check_required_check_triggers.py
       - name: Require every shard and the guardrails to pass
+        if: ${{ !cancelled() }}
         env:
           # A matrix job's aggregate result is 'success' only when every
           # shard instance succeeded, which is exactly the fail-closed

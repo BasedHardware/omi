@@ -1349,9 +1349,9 @@ class WorkflowTests(unittest.TestCase):
     DRY_RUN_REACHABLE_RUN_STEPS = {
         ("worker-env-rehearsal", 0, "Validate production rehearsal inputs"): "ae4b47144b99818bc92ae2cb535648175bb1b99539e6c8705e0b3c4b3f5e7991",
         ("worker-env-rehearsal", 4, "Rehearse forward and round-trip env patches"): "623237f73c54782db870ae6466dd5c64f494081b368f23f102c31a8f19df1785",
-        ("deploy", 0, "Validate Environment Input"): "7eba9d49d09afb47cf07145ab25c441fb36d2d4de08d02c6cd7910c262e0de39",
+        ("deploy", 0, "Validate Environment Input"): "711af0308a13de0d30d3f3cf74946f3a4ceed856df29f50398864ed3336f0d74",
         ("deploy", 1, "Delete huge unnecessary tools folder"): "5a5faacb04df5aab268eb9209ca091013f37c875222610c5a0ddd92bbd270e8a",
-        ("deploy", 3, "Select merged production source and image tag"): "1709ee2f2b5b7c1ab9f196388895376722cdb85e24eaab03e5aa538751fd26bc",
+        ("deploy", 3, "Select merged production source and image tag"): "2d5c8dacc781541ea25633c34cbd21c0b5a58e9b8a5676c78517e3454face672",
         ("deploy", 7, "Resolve deployment target"): "70e03ebe8dfbbf768522c6bc295b2c93c160c8e9346d29e3946a3afe55df14b5",
         ("deploy", 11, None): "37e80faecb6c46539e3d79a02169716302de6d9ec0e83e2b7ad178fbf2a580ad",  # gcloud auth configure-docker
         ("deploy", 13, "Verify promoted worker digest"): "9080586f173024cb3c3fd20295f495db90547de05fb4c7b42c43964241b16970",
@@ -1396,7 +1396,7 @@ class WorkflowTests(unittest.TestCase):
         ("deploy", 2, "actions/checkout@v7"): "4fb614bb7e46760136a1991dd31d5e0934afebee07489e943bb30fa4bb1a189f",
         ("deploy", 4, "actions/checkout@v7"): "916d1ded8ce1eb439bca8f087ad3a66e64824ff9b75fed95ce43fd08140f601a",
         ("deploy", 5, "actions/checkout@v7"): "8c9eab6928e5655a728362466db709d227f3660e503754eb317b62c158fc065a",
-        ("deploy", 6, "./.github/firestore-workflow/.github/actions/firestore-readiness"): "6058fce7403b5bd8dcff6c85324f01eaa8d2c8159e2680b17aeb952fee1f3cd6",
+        ("deploy", 6, "./.github/firestore-workflow/.github/actions/firestore-readiness"): "31a9ada4467faa694772b16ddaecde142cccaa85ae835804039e6ea0da0b387b",
         ("deploy", 8, "google-github-actions/auth@v3"): "3286efbdc0d1bd5adf1bf9c3afe2c88d539cd036e9aa5a42b0edb88fd9a62f40",
         ("deploy", 9, "google-github-actions/auth@v3"): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
         ("deploy", 10, "google-github-actions/setup-gcloud@v3"): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",

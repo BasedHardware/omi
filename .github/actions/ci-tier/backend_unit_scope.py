@@ -6,12 +6,15 @@ check until `ready_for_review`. Non-draft pull requests publish this check and c
 pull request that changes nothing the suite covers, the shards are skipped and the gate job reports success.
 
 Pull requests use the unit workflow's push paths. Merge groups use backend/** for the unit suite and
-the workflow's pull-request paths for emulator proofs. Missing or unreadable changed files fail closed.
+the workflow's pull-request paths; the emulator proofs name a `--paths-preset` because their policy lives
+in this file, not in the trigger. Missing or unreadable changed files fail closed.
 
     backend_unit_scope.py --workflow .github/workflows/backend-unit-tests.yml --event pull_request \
         --repo OWNER/REPO --pr 123        # writes applies=true|false and reason=... to $GITHUB_OUTPUT
     backend_unit_scope.py --workflow .github/workflows/backend-unit-tests.yml --event merge_group \
         --changed-files-file /tmp/merge-group-paths
+    backend_unit_scope.py --event pull_request --paths-preset emulator-proofs \
+        --changed-files-file /tmp/pull-request-paths
 """
 import argparse
 import os
@@ -20,6 +23,155 @@ import subprocess
 import sys
 
 FILE_LIMIT = 3000      # the pull-request files API stops here; at or past it the list is not trusted
+
+# The emulator proofs' path policy. It lives here, not in the workflow's
+# `pull_request.paths` filter, because the required "Backend emulator proofs"
+# check must report on every pull request (#27478, SCA-6392): an eligible
+# change runs the proofs, and a path-ineligible change reports the same check
+# with the proof steps skipped. The merge group reads this same list.
+#
+# One glob per line in GitHub path-filter syntax. Re-derive from
+# run-emulator-proofs.sh when a proof is added.
+EMULATOR_PROOF_PATHS = (
+    "backend/utils/memory/**",
+    "backend/database/**",
+    "backend/models/memory_apply.py",
+    "backend/models/daily_sweep_dispatch.py",
+    "backend/utils/llm/memories.py",
+    "backend/models/product_memory.py",
+    "backend/scripts/*_emulator_test.py",
+    "backend/tests/integration/test_record_custody_append_emulator.py",
+    "backend/tests/unit/test_record_seal_nojob_emulator.py",
+    "backend/testing/lifecycle_properties/**",
+    "backend/testing/lifecycle_sim/**",
+    "backend/scripts/run-emulator-proofs.sh",
+    "backend/llm_gateway/**",
+    "backend/tests/integration/test_llm_gateway_idempotency_firestore.py",
+    "backend/tests/integration/test_summary_task_promotion_emulator.py",
+    "backend/tests/integration/test_candidate_accept_expiry_emulator.py",
+    "backend/tests/unit/test_enrichment_age_gate_unpark_emulator.py",
+    "backend/scripts/unpark_enrichment_age_gate.py",
+    "backend/testing/replay_harness/**",
+    "backend/testing/hermetic_network.py",
+    "backend/testing/store_fixtures.py",
+    "backend/tests/integration/test_replay_harness_firestore.py",
+    "backend/tests/unit/test_replay_harness*.py",
+    "backend/utils/conversations/**",
+    "backend/services/conversation_finalization.py",
+    "backend/routers/conversation_finalization.py",
+    "backend/tests/integration/test_replay_harness_titling_firestore.py",
+    "backend/utils/batch_pipeline/**",
+    "backend/config/record_*.py",
+    "backend/config/batch_pipeline*.py",
+    "backend/config/audio_archive.py",
+    "backend/config/policy/**",
+    "backend/utils/executors.py",
+    "backend/testing/pipeline_sim/clock.py",
+    "backend/utils/other/storage.py",
+    "backend/utils/other/local_storage.py",
+    "backend/utils/other/raw_audio*.py",
+    "backend/pylock.toml",
+    "firebase.json",
+    "firestore.rules",
+    ".github/workflows/backend-emulator-proofs.yml",
+    "backend/config/*.py",
+    "backend/deploy/*.py",
+    "backend/diarizer/*.py",
+    "backend/models/*.py",
+    "backend/omi_logging.py",
+    "backend/routers/*.py",
+    "backend/routers/listen/**",
+    "backend/scripts/__init__.py",
+    "backend/scripts/audit_conversation_purge_remainders.py",
+    "backend/scripts/backend_import_graph.py",
+    "backend/scripts/batch_pipeline_poll_state_census.py",
+    "backend/scripts/check_cloud_run_env_drift.py",
+    "backend/scripts/reconcile_batch_projection_ghost_holds.py",
+    "backend/services/*.py",
+    "backend/services/users/**",
+    "backend/testing/batch_push_chain/**",
+    "backend/testing/firestore_read_budget.py",
+    "backend/testing/listen_pusher_stack/**",
+    "backend/testing/outbox_sim.py",
+    "backend/testing/parity_pack_v0/**",
+    "backend/testing/pipeline_sim/**",
+    "backend/tests/__init__.py",
+    "backend/tests/conftest.py",
+    "backend/tests/integration/test_batch_allowance_holds.py",
+    "backend/tests/integration/test_batch_held_dead_letter_firestore.py",
+    "backend/tests/integration/test_batch_pipeline_intake_firestore.py",
+    "backend/tests/integration/test_batch_pipeline_live_firestore.py",
+    "backend/tests/integration/test_batch_pipeline_projection_firestore.py",
+    "backend/tests/integration/test_batch_pipeline_projection_followup_firestore.py",
+    "backend/tests/integration/test_batch_pipeline_silence_sizing_firestore.py",
+    "backend/tests/integration/test_batch_projection_ghost_holds_firestore.py",
+    "backend/tests/integration/test_batch_projection_held_dead_letter_firestore.py",
+    "backend/tests/integration/test_batch_push_wakes_whole_chain_firestore.py",
+    "backend/tests/integration/test_conversation_batch_purge_emulator.py",
+    "backend/tests/integration/test_conversation_purge_coalescing_emulator.py",
+    "backend/tests/integration/test_conversation_purge_mixed_version_emulator.py",
+    "backend/tests/integration/test_conversations_v3_finish_emulator.py",
+    "backend/tests/integration/test_firestore_read_budget_batch_unit.py",
+    "backend/tests/integration/test_firestore_read_budget_conversation_page.py",
+    "backend/tests/integration/test_firestore_read_budget_idle.py",
+    "backend/tests/integration/test_firestore_read_budget_sync.py",
+    "backend/tests/integration/test_held_custody_conformance.py",
+    "backend/tests/integration/test_held_partial_cursor_emulator.py",
+    "backend/tests/integration/test_parity_outbox_durability.py",
+    "backend/tests/integration/test_partial_pull_conformance.py",
+    "backend/tests/integration/test_pending_deletion_conformance.py",
+    "backend/tests/integration/test_pipeline_ledger_firestore.py",
+    "backend/tests/integration/test_pull_batch_parity.py",
+    "backend/tests/integration/test_recovery_admission_conformance.py",
+    "backend/tests/integration/test_recovery_custody_conformance.py",
+    "backend/tests/integration/test_replay_harness_privacy_firestore.py",
+    "backend/tests/integration/test_screen_sync_frame_queue_emulator.py",
+    "backend/tests/integration/test_store_conformance.py",
+    "backend/tests/integration/test_summary_debt_repair_firestore.py",
+    "backend/tests/integration/test_sync_reprocess_emulator.py",
+    "backend/tests/support/__init__.py",
+    "backend/tests/support/lifecycle_ast.py",
+    "backend/tests/support/lifecycle_state_table.py",
+    "backend/tests/support/lifecycle_writer_inventory.py",
+    "backend/tests/support/pre_coalescing_worker.py",
+    "backend/tests/unit/__init__.py",
+    "backend/tests/unit/fixtures/__init__.py",
+    "backend/tests/unit/fixtures/batch_shadow_metadata_query.py",
+    "backend/tests/unit/fixtures/legacy_projection_release.py",
+    "backend/tests/unit/fixtures/strict_firestore_transaction.py",
+    "backend/tests/unit/test_batch_pipeline_artifacts.py",
+    "backend/tests/unit/test_batch_pipeline_owner_chain_projection.py",
+    "backend/tests/unit/test_batch_pipeline_projection_release.py",
+    "backend/tests/unit/test_batch_pipeline_scheduler.py",
+    "backend/tests/unit/test_candidate_accept_expiry.py",
+    "backend/tests/unit/test_record_wal_handoff_emulator.py",
+    "backend/utils/*.py",
+    "backend/utils/account_cutover/**",
+    "backend/utils/agent_capabilities/**",
+    "backend/utils/capture/**",
+    "backend/utils/enrichment/**",
+    "backend/utils/home_feed/**",
+    "backend/utils/llm/**",
+    "backend/utils/llms/**",
+    "backend/utils/mcp_server/**",
+    "backend/utils/media/**",
+    "backend/utils/messaging/**",
+    "backend/utils/observability/**",
+    "backend/utils/open_loops/**",
+    "backend/utils/other/**",
+    "backend/utils/retrieval/**",
+    "backend/utils/rollout/**",
+    "backend/utils/screen_frames/**",
+    "backend/utils/speaker_tag_prompts/**",
+    "backend/utils/speakers/**",
+    "backend/utils/stt/**",
+    "backend/utils/sync/**",
+    "backend/utils/task_intelligence/**",
+    "backend/utils/translation_core/**",
+    "backend/utils/workers/**",
+    ".github/actions/ci-tier/backend_unit_scope.py",
+)
+PATH_PRESETS = {"emulator-proofs": EMULATOR_PROOF_PATHS}
 
 
 def workflow_paths(text, event):
@@ -73,11 +225,15 @@ def changed_files(repo, pr, runner=subprocess.run):
     return [line for line in done.stdout.splitlines() if line]
 
 
-def decide(event, workflow_text, repo, pr, runner=subprocess.run, merge_group_files=None, merge_group_filter="backend"):
+def decide(event, workflow_text, repo, pr, runner=subprocess.run, merge_group_files=None,
+           merge_group_filter="backend", path_patterns=None, pull_request_files=None):
     """(applies, reason). Anything unexpected applies."""
     if event == "merge_group":
         try:
-            patterns = workflow_paths(workflow_text, "pull_request") if merge_group_filter == "pull_request" else ["backend/**"]
+            if path_patterns is not None:
+                patterns = path_patterns
+            else:
+                patterns = workflow_paths(workflow_text, "pull_request") if merge_group_filter == "pull_request" else ["backend/**"]
             if not patterns:
                 return True, "no pull-request paths found in the workflow"
             if merge_group_files is None:
@@ -94,12 +250,15 @@ def decide(event, workflow_text, repo, pr, runner=subprocess.run, merge_group_fi
     if event != "pull_request":
         return True, f"{event or 'unknown'} event"
     try:
-        patterns = workflow_paths(workflow_text, "push")
+        patterns = path_patterns if path_patterns is not None else workflow_paths(workflow_text, "push")
         if not patterns:
-            return True, "no push paths found in the workflow"
-        if not repo or not str(pr).isdigit():
-            return True, "pull request not identified"
-        files = changed_files(repo, pr, runner)
+            return True, "no paths found for the event"
+        if pull_request_files is not None:
+            files = pull_request_files
+        else:
+            if not repo or not str(pr).isdigit():
+                return True, "pull request not identified"
+            files = changed_files(repo, pr, runner)
         if not files:
             return True, "the pull request lists no changed files"
         if len(files) >= FILE_LIMIT:
@@ -119,6 +278,7 @@ def main(argv=None):
     parser.add_argument("--repo", default=os.environ.get("REPO", ""))
     parser.add_argument("--pr", default=os.environ.get("PR_NUMBER", ""))
     parser.add_argument("--changed-files-file", default=os.environ.get("CHANGED_FILES_FILE", ""))
+    parser.add_argument("--paths-preset", choices=sorted(PATH_PRESETS), default=os.environ.get("PATHS_PRESET", ""))
     parser.add_argument("--merge-group-filter", choices=("backend", "pull_request"), default="backend")
     args = parser.parse_args(argv)
     try:
@@ -126,16 +286,20 @@ def main(argv=None):
             text = stream.read()
     except OSError:
         text = ""
-    merge_group_files = None
-    if args.event == "merge_group" and args.changed_files_file:
+    changed = None
+    if args.changed_files_file:
         try:
             with open(args.changed_files_file, "rb") as stream:
-                merge_group_files = [os.fsdecode(path) for path in stream.read().split(b"\0") if path]
+                changed = [os.fsdecode(path) for path in stream.read().split(b"\0") if path]
         except OSError:
             pass
+    patterns = PATH_PRESETS[args.paths_preset] if args.paths_preset else None
     applies, reason = decide(
         args.event, text, args.repo, args.pr,
-        merge_group_files=merge_group_files, merge_group_filter=args.merge_group_filter,
+        merge_group_files=changed if args.event == "merge_group" else None,
+        merge_group_filter=args.merge_group_filter,
+        path_patterns=patterns,
+        pull_request_files=changed if args.event == "pull_request" else None,
     )
     line = f"applies={'true' if applies else 'false'}\nreason={reason}\n"
     output = os.environ.get("GITHUB_OUTPUT")

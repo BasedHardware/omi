@@ -12,7 +12,19 @@ Workerd installs session-log routes when the authenticated sync edge and
 workerd share `GO_BATCH_SESSION_EDGE_KEY`. The edge uses the existing
 `GO_BATCH_WORKERD_URL` and `GO_BATCH_WORKERD_AUDIENCE` workload route and
 issues a short-lived owner assertion for the UID authenticated by the phone
-endpoint. The existing batch GPU plane uses `GO_BATCH_COMPUTE_AUDIENCE` and
+endpoint. A pin is written only after an authenticated request to the session
+readiness route succeeds. The sync edge looks up a pin once for a UID listed
+in GO_BATCH_SESSION_UID_ALLOWLIST. Other uploads have zero extra pin reads.
+The example deployment leaves the list empty. The first cohort may add at
+most one owner-document read per upload attempt, so its incremental daily
+read ceiling equals the maximum daily attempts for the cohort, including
+retries. Establish that ceiling before enabling the cohort. The separate
+500-read daily allowance covers operator handoffs only.
+
+Keep Go-owned UIDs listed while transport is paused. Existing pins still
+fence Python admission, and retries receive the retryable sync response until
+Go is reachable again. Complete custody handback before removing a UID.
+The existing batch GPU plane uses `GO_BATCH_COMPUTE_AUDIENCE` and
 `GO_BATCH_COMPUTE_SUBJECT`.
 
 The edge splits decoded audio into requests capped at 156 MiB. Each request

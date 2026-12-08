@@ -2918,7 +2918,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/subscription-payment-recovery.sql"
+    "contracts/analytics/consumers/subscription-payment-recovery.sql",
+    "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
    ]
   },
   "Subscription Payment Issue Shown": {
@@ -2926,7 +2927,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/subscription-payment-recovery.sql"
+    "contracts/analytics/consumers/subscription-payment-recovery.sql",
+    "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
    ]
   },
   "Subscription Payment Issue Update Tapped": {
@@ -2934,7 +2936,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/subscription-payment-recovery.sql"
+    "contracts/analytics/consumers/subscription-payment-recovery.sql",
+    "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
    ]
   },
   "Subscription Plan Changed": {
@@ -3702,6 +3705,36 @@
     "contracts/analytics/consumers/agent-connect.sql"
    ],
    "note": "Mobile Home agent card swiped away. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Home Sample Conversation Shown": {
+   "est_events_per_day": 160,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-sample-conversation.sql"
+   ],
+   "note": "Mobile Home drew the app-only sample conversation for an account with an empty, loaded list; at most once per account per app session. Pre-launch upper estimate from Onboarding Step Found Omi Completed (155 a day); replace with a 7-day count once a release carries it.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+  },
+  "Home Sample Conversation Opened": {
+   "est_events_per_day": 60,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-sample-conversation.sql"
+   ],
+   "note": "Mobile Home sample conversation row tapped; opens the read-only sample page. Pre-launch upper estimate from Onboarding Step Found Omi Completed (155 a day); replace with a 7-day count once a release carries it.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+  },
+  "Home Sample Conversation Dismissed": {
+   "est_events_per_day": 30,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-sample-conversation.sql"
+   ],
+   "note": "Mobile Home sample conversation swiped away; gone for good for that account on that device. Pre-launch upper estimate from Onboarding Step Found Omi Completed (155 a day); replace with a 7-day count once a release carries it.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
   },
   "MCP Key Created": {
    "est_events_per_day": 60,

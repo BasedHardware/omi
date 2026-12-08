@@ -3979,7 +3979,8 @@
             "on_phone_banner",
             "held_recording",
             "held_recording_detail",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "held_audio"
           ]
         },
         "currentPlan": {
@@ -4086,7 +4087,8 @@
             "on_phone_banner",
             "held_recording",
             "held_recording_detail",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "held_audio"
           ]
         }
       },
@@ -4419,6 +4421,11 @@
         "hasDetails": {
           "type": "bool",
           "wire_name": "has_details"
+        },
+        "trialNotice": {
+          "type": "int",
+          "wire_name": "trial_notice",
+          "optional": true
         }
       },
       "consumers": [
@@ -4452,6 +4459,11 @@
             "none",
             "unknown"
           ]
+        },
+        "trialNotice": {
+          "type": "int",
+          "wire_name": "trial_notice",
+          "optional": true
         }
       },
       "consumers": [
@@ -4485,6 +4497,11 @@
             "none",
             "unknown"
           ]
+        },
+        "trialNotice": {
+          "type": "int",
+          "wire_name": "trial_notice",
+          "optional": true
         }
       },
       "consumers": [
@@ -4505,7 +4522,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4527,7 +4545,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4549,7 +4568,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4571,7 +4591,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4593,7 +4614,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         },
         "reason": {
@@ -4625,7 +4647,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4903,7 +4926,8 @@
             "on_phone_banner",
             "held_recording",
             "held_recording_detail",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "held_audio"
           ]
         }
       },
@@ -5573,7 +5597,13 @@
       "replaced_by": null,
       "phase": "point",
       "intent": null,
-      "properties": {},
+      "properties": {
+        "trialChargeDeclined": {
+          "type": "int",
+          "wire_name": "trial_charge_declined",
+          "optional": true
+        }
+      },
       "consumers": [
         "subscription-payment-recovery"
       ],
@@ -5586,7 +5616,13 @@
       "replaced_by": null,
       "phase": "point",
       "intent": null,
-      "properties": {},
+      "properties": {
+        "trialChargeDeclined": {
+          "type": "int",
+          "wire_name": "trial_charge_declined",
+          "optional": true
+        }
+      },
       "consumers": [
         "subscription-payment-recovery"
       ],
@@ -5599,7 +5635,13 @@
       "replaced_by": null,
       "phase": "point",
       "intent": null,
-      "properties": {},
+      "properties": {
+        "trialChargeDeclined": {
+          "type": "int",
+          "wire_name": "trial_charge_declined",
+          "optional": true
+        }
+      },
       "consumers": [
         "subscription-payment-recovery"
       ],
@@ -7344,6 +7386,45 @@
       "properties": {},
       "consumers": [
         "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeSampleConversationShown",
+      "wire_name": "Home Sample Conversation Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-sample-conversation"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeSampleConversationOpened",
+      "wire_name": "Home Sample Conversation Opened",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-sample-conversation"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeSampleConversationDismissed",
+      "wire_name": "Home Sample Conversation Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "home-sample-conversation"
       ],
       "correlation": null
     }

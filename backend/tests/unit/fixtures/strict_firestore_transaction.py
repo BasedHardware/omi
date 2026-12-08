@@ -189,6 +189,8 @@ class StrictFirestoreDocument:
                     'finalization_revision',
                 ],
                 ['external_data', 'created_at', 'deleted', 'sync_merged_from', 'status'],
+                ['external_data', 'created_at', 'deleted', 'sync_merged_from', 'status', 'sync_batch_session_id'],
+                ['sync_batch_session_id'],
                 [
                     'discarded',
                     'deleted',

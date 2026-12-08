@@ -13,6 +13,7 @@ import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
+import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 
 import '../support/capture/capture_replay_world.dart';
@@ -121,7 +122,9 @@ class _RecordingWedgeMonitor extends CaptureWedgeMonitor {
   @override
   void setTranscriptExpected(int handle, bool expected) => transcriptExpected.add(expected);
   @override
-  int onCaptureSessionConnected({required String deviceId, required String source}) => ++connected;
+  int onCaptureSessionConnected(
+          {required String deviceId, required String source, bool audioPausesInSilence = false}) =>
+      ++connected;
   @override
   void onCaptureSessionEnded(int handle, {required int binaryBytesSent, bool intentional = false}) {
     endedIntentionally.add(intentional);
@@ -834,6 +837,59 @@ void main() {
       await world.settle();
       expect(events, ['end_forwarded']);
       expect(world.processCalls, 1);
+    });
+
+    Future<void> engageCountCap() async {
+      final pending = List.generate(
+        maxRetainedCaptureWalCount,
+        (i) => Wal(
+          timerStart: 1000 + i,
+          codec: BleAudioCodec.opus,
+          seconds: 10,
+          storage: WalStorage.disk,
+          status: WalStatus.miss,
+        ),
+      );
+      phone().testWals = [...phone().testWals, ...pending];
+      await phone().enforceRetentionPolicyForTesting();
+      expect(phone().retentionRisk?.reason, WalRetentionRisk.countCapReason);
+      expect(phone().retentionRisk!.refusesAudio, isFalse);
+    }
+
+    test('SCA-7309: the count cap (no frame refused) still parks, holds the backlog and sends nothing live', () async {
+      // Milestone 4B: a backlog over maxRetainedCaptureWalCount kept the socket streaming and the backlog
+      // draining the whole time the phone lay locked.
+      await engageCountCap();
+      final socket = world.socket!;
+      await lockAndPark();
+      expect(socket.closeCalls, 1);
+      final hold = RecordingTransferCoordinator.instance.holdsBacklogForParkedUplink;
+      expect(hold, isNotNull);
+      expect(hold!(), isTrue, reason: 'count-cap backlog uploads only in the park bursts');
+      final sent = socket.sentBinary.length;
+      final before = await walFrames();
+      emitSequentialAudio(50);
+      await world.settle();
+      // INV-CAP-1: every frame is still admitted to the safety WAL while parked.
+      expect(phone().lastFrameAccepted, isTrue);
+      expect(world.controller.lockedUplinkParkForTesting.parked, isTrue);
+      expect(socket.sentBinary.length, sent);
+      await world.elapse(LockedUplinkPark.burstInterval);
+      expect(events, contains('burst'));
+      world.controller.onAppLifecycleChanged(AppLifecycleState.resumed);
+      await world.settle();
+      expect(await walFrames(), greaterThanOrEqualTo(before + 50));
+    });
+
+    test('SCA-7309: a retention risk that refuses audio still blocks the park', () async {
+      await engageCountCap();
+      world.freeDiskBytes = minFreeDiskReserveBytes;
+      expect(await phone().ensureStorageAdmission(bytes: 1024, admittedGeneration: phone().sessionGeneration), isFalse);
+      expect(phone().retentionRisk?.refusesAudio, isTrue);
+      world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+      await world.elapse(LockedUplinkPark.debounce);
+      expect(world.controller.lockedUplinkParkForTesting.parked, isFalse);
+      expect(world.controller.lockedUplinkParkForTesting.blocker, LockedUplinkParkBlocker.retentionRisk);
     });
 
     test('F5: CaptureController.dispose closes park timers immediately', () async {

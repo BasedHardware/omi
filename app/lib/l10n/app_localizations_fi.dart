@@ -8402,6 +8402,14 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Ilmainen kokeilusi on voimassa $date asti. Siihen asti et maksa mitään.';
+  }
+
+  @override
+  String get keepMyTrial => 'Pidä kokeilu';
+
+  @override
   String get ifYouCancel => 'Jos peruutat:';
 
   @override
@@ -9059,6 +9067,17 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Odottaa synkronointia';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Automaattinen lähetys pois päältä';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automaattinen lähetys on pois päältä, koska käytät omaa litterointipalveluasi. ”Synkronoi” lähettää nämä tallenteet Omiin.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automaattinen lähetys on pois päältä, koska ”Automaattinen synkronointi” on pois päältä. ”Synkronoi” lähettää nämä tallenteet Omiin.';
 
   @override
   String get syncStatusRetrying => 'Käsittely epäonnistui — yritetään uudelleen';
@@ -15198,6 +15217,9 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Omi-tilauksesi ei alkanut. Päivitä korttisi ottaaksesi sen käyttöön.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Päivitä kortti saadaksesi $plan takaisin';
   }
@@ -15817,6 +15839,15 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Yhdistetty';
+
+  @override
+  String get pairingClosedCheckLight => 'Ei valoa? Paina painiketta kerran, niin se käynnistyy.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Ei vieläkään valoa? Lataa sitä muutaman minuutin.';
+
+  @override
+  String get pairingClosedCheckNear => 'Pidä Omia puhelimen vieressä ja yritä uudelleen.';
 
   @override
   String get pairingPickerClosed => 'Laiteparin muodostusikkuna suljettiin.';
@@ -17099,4 +17130,33 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Sanoit, että basilika nuutuu. Muistutanko kastelusta?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Puhu kuten tavallisesti. Yhteenveto näkyy muutama minuutti sen jälkeen, kun lopetat.';
+
+  @override
+  String get homeSampleConversationTitle => 'Ensimmäinen päiväsi Omin kanssa';
+
+  @override
+  String get homeSampleConversationLabel => 'Esimerkki';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Hammaslääkäri joutuu siirtämään torstain hammaspuhdistuksesi. He tarjosivat perjantaita kello 10 ja pitävät ajan, jos soitat takaisin keskiviikkoon mennessä.';
+
+  @override
+  String get homeSampleConversationTask =>
+      'Soita hammaslääkärille keskiviikkoon mennessä ja vahvista perjantai kello 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Hei, täällä hammaslääkärin vastaanotto. Meidän pitää siirtää torstain hammaspuhdistuksenne.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Perjantai voisi sopia. Tarkistan ja soitan takaisin.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Selvä. Perjantaina kello 10 on vapaata. Soittakaa keskiviikkoon mennessä, niin pidämme ajan.';
 }

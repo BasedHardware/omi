@@ -197,7 +197,7 @@ BODY_DIGEST = {
     'database.conversation_batch_purge_jobs.RunProgress.segments': '8abb8d7ed330ab91cc91af8b792809121c06605ff0180e0c90da4b66d6e3ef45',
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
-    'database.conversation_batch_purge_jobs.run_job': '014d04b13eb68e59af11c061be1f0b926b3509dfe1964d717cb9fc14677dc94e',
+    'database.conversation_batch_purge_jobs.run_job': '9dacbd7acb165dee4c34f88b06979add2ec784a458aa75a75a81b979e8b71f81',
     'database.batch_pipeline_store.promote_record_recoveries': 'ce853ebe262f00a49241f670f28e23dfa0951d37cda42e1da34a966899c1ecd1',
     'database.record_custody_receipts.prune': 'a01ec56fc4132450ccd96a0eb11f59bfbdfdb8e7760e8c8d565f11ccd3af8e23',
     'database.action_items.FirestoreActionItems.iter_all': '1bc86d38c0b932c87e130090fde9d1105a6ca0df82c636b7dca0e2fd24c9d6d3',
@@ -457,6 +457,16 @@ _add(
             'collection': ['conversation_batch_purge_jobs', 'conversation_erasure_jobs'],
             'post_window': [False, True],
         },
+    )
+)
+_add(
+    DriverEntry(
+        'database.go_conversation_purge.reconcile',
+        neutrals={'limit': _LIMIT},
+        patchers=(
+            _stub('database.go_conversation_purge.workerd_url', 'https://fixture.invalid'),
+            lambda client: unittest.mock.patch('database._client.get_firestore_client', return_value=client),
+        ),
     )
 )
 # Post-window artifact sweep intent has the same bounded due-at query.
@@ -2372,7 +2382,15 @@ _add(
             'categories': [None, ['one'], ['one', 'two']],
             'extra_field_paths': [None, ('created_at',)],
         },
-        neutrals={'limit': _LIMIT},
+        neutrals={'limit': _LIMIT, 'budget': _BUDGET},
+    )
+)
+_add(
+    DriverEntry(
+        'database.mcp_conversation_pages.get_mcp_conversation_ingest_page',
+        base={'uid': UID, 'ingested_since': T0, 'query_started': T1},
+        domains={'after': [None, (T0, 'doc-1')]},
+        neutrals={'limit': _LIMIT, 'budget': _BUDGET, 'pin': (None, 'watermark state; no filter effect')},
     )
 )
 _add(DriverEntry('database.mcp_oauth.list_user_grants', base={'uid': UID}))
@@ -2842,9 +2860,16 @@ _add(
         domains={'user_document_loaded': [False, True], 'legacy_token': [None, 'legacy-1']},
     )
 )
-_add(DriverEntry('database.notifications.get_newest_conversation_at', base={'uid': UID}))
+_add(DriverEntry('database.notifications.get_newest_conversation', base={'uid': UID}))
 _add(DriverEntry('database.notifications.get_paid_plan_users', base={'limit': 20000}))
-_add(DriverEntry('database.notifications.has_omi_device_conversation', base={'uid': UID}))
+_add(DriverEntry('database.summary_ready_push.get_first_conversations', base={'uid': UID, 'limit': 100}))
+_add(DriverEntry('database.summary_ready_push.has_fresh_summary', base={'uid': UID, 'since': 1764950400.0}))
+_add(
+    DriverEntry(
+        'database.summary_ready_push.get_recent_signups',
+        base={'since': datetime(2026, 11, 10, tzinfo=timezone.utc), 'limit': 20000},
+    )
+)
 _add(
     DriverEntry(
         'database.notifications.get_users_for_daily_summary_indexed',
@@ -3096,6 +3121,28 @@ def _seed_sync_retirement(client, combo, trial):
 _SYNC_PROD = (
     _stub('database.sync_backfill_sequencer.production_stage', True),
     _stub('database.sync_redrive.enabled', False),
+)
+
+
+def _seed_go_status(client, combo, trial):
+    # A cancelled receipt exits after the bounded lookup and needs no privacy reads.
+    client.queue_results(
+        [
+            client.snapshot(f'users/{UID}/sync_content_ledger/receipt', {'engine': 'go', 'status': 'owner_cancelled'}),
+        ]
+    )
+
+
+_add(
+    DriverEntry(
+        'utils.sync.go_batch_status._go_status_ledger_row',
+        base={'uid': UID, 'job_id': 'bp_go_shape'},
+        setup=_seed_go_status,
+        patchers=(
+            _stub('utils.sync.stage.current_stage', 'prod'),
+            lambda client: unittest.mock.patch('database._client.get_data_plane_firestore_client', return_value=client),
+        ),
+    )
 )
 
 

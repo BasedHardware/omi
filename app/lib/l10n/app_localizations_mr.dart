@@ -8410,6 +8410,14 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'तुमची मोफत चाचणी $date पर्यंत चालेल. त्यापूर्वी तुम्ही काहीही भरत नाही.';
+  }
+
+  @override
+  String get keepMyTrial => 'माझी चाचणी ठेवा';
+
+  @override
   String get ifYouCancel => 'जर तू रद्द करतोस:';
 
   @override
@@ -9067,6 +9075,17 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'सिंक होण्याची प्रतीक्षा';
+
+  @override
+  String get syncStatusAutoUploadOff => 'स्वयंचलित अपलोड बंद आहे';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'तुम्ही तुमचा स्वतःचा ट्रान्सक्रिप्शन प्रदाता वापरता, त्यामुळे स्वयंचलित अपलोड बंद आहे. “सिंक करा” ही रेकॉर्डिंग Omi कडे पाठवते.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      '“स्वयंचलित सिंक” बंद असल्यामुळे स्वयंचलित अपलोड बंद आहे. “सिंक करा” ही रेकॉर्डिंग Omi कडे पाठवते.';
 
   @override
   String get syncStatusRetrying => 'प्रक्रिया करता आली नाही — पुन्हा प्रयत्न';
@@ -15200,6 +15219,9 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'तुमचा Omi प्लॅन सुरू झाला नाही. तो सुरू करण्यासाठी तुमचे कार्ड अपडेट करा.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan परत मिळवण्यासाठी कार्ड अपडेट करा';
   }
@@ -15817,6 +15839,15 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get pairingConnected => 'कनेक्ट झाले';
+
+  @override
+  String get pairingClosedCheckLight => 'दिवा नाही? चालू करण्यासाठी बटण एकदा दाबा.';
+
+  @override
+  String get pairingClosedCheckCharge => 'अजूनही दिवा नाही? काही मिनिटे चार्ज करा.';
+
+  @override
+  String get pairingClosedCheckNear => 'Omi फोनजवळ धरा, मग पुन्हा प्रयत्न करा.';
 
   @override
   String get pairingPickerClosed => 'पेअरिंग विंडो बंद झाली.';
@@ -17091,4 +17122,31 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'बेसिल कोमेजतंय, असं म्हणालात. पाणी घालायची आठवण देऊ?';
+
+  @override
+  String get homeListeningHintMessage => 'नेहमीप्रमाणे बोला. तुम्ही संपवल्यानंतर काही मिनिटांनी सारांश दिसेल.';
+
+  @override
+  String get homeSampleConversationTitle => 'Omi सोबत तुमचा पहिला दिवस';
+
+  @override
+  String get homeSampleConversationLabel => 'नमुना';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'डेंटल क्लिनिकला तुमची गुरुवारची दात स्वच्छतेची वेळ बदलायची आहे. त्यांनी शुक्रवारी 10 वाजता वेळ दिली आहे आणि बुधवारपर्यंत फोन केल्यास ती राखून ठेवतील.';
+
+  @override
+  String get homeSampleConversationTask => 'शुक्रवारी 10 वाजता निश्चित करण्यासाठी बुधवारपर्यंत डेंटल क्लिनिकला फोन करा';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'नमस्कार, डेंटल क्लिनिकमधून बोलतोय. तुमची गुरुवारची स्वच्छतेची वेळ बदलावी लागेल.';
+
+  @override
+  String get homeSampleConversationLine2 => 'शुक्रवार चालू शकेल. मी बघून परत फोन करतो.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'ठीक आहे. शुक्रवारी 10 वाजता वेळ मोकळी आहे. बुधवारपर्यंत फोन करा, आम्ही ती राखून ठेवू.';
 }

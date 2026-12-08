@@ -290,11 +290,12 @@ extension _CaptureUplinkPolicy on CaptureController {
   }
 
   /// The coordinator holds background historical uploads only while this park holds the uplink and
-  /// no retention risk needs the disk freed (locked_uplink_park.dart unparks on that too).
+  /// no retention risk needs the disk freed (locked_uplink_park.dart unparks on that too). The count
+  /// cap refuses no audio, so it keeps the hold: the backlog uploads in the park bursts.
   bool _parkHoldsHistoricalUploads() {
     if (_captureControllerDisposed || !_lockedPark.parked) return false;
     final phone = _wal.getSyncs().phone;
-    return phone is LocalWalSyncImpl && phone.retentionRisk == null;
+    return phone is LocalWalSyncImpl && phone.retentionRisk?.refusesAudio != true;
   }
 
   bool _pendantDurableRingCustodyActive() {
@@ -322,7 +323,8 @@ extension _CaptureUplinkPolicy on CaptureController {
       walSupported: _isWalSupported,
       pendantRingCustody: experiment && _pendantDurableRingCustodyActive(),
       lastFrameAccepted: phone?.lastFrameAccepted ?? false,
-      retentionRisk: phone?.retentionRisk != null,
+      // Only a risk that can refuse audio blocks the park; the count cap is a warning (SCA-7309).
+      retentionRisk: phone?.retentionRisk?.refusesAudio == true,
       storageBackpressure: phone?.pendantStorageBackpressureActive ?? false,
       voiceCommand: _voiceCommandSession != null,
       onboarding: deviceOnboardingProvider?.isOnboardingActive == true,
@@ -371,7 +373,7 @@ extension _CaptureUplinkPolicy on CaptureController {
         ? 'wal_refused'
         : !_pendantDurableRingCustodyActive()
             ? 'no_durable_custody'
-            : phone.retentionRisk != null
+            : phone.retentionRisk?.refusesAudio == true
                 ? 'retention_risk'
                 : phone.pendantStorageBackpressureActive
                     ? 'storage_backpressure'

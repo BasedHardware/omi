@@ -8424,6 +8424,14 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Tu prueba gratuita dura hasta el $date. No pagas nada antes de esa fecha.';
+  }
+
+  @override
+  String get keepMyTrial => 'Mantener mi prueba';
+
+  @override
   String get ifYouCancel => 'Si cancelas:';
 
   @override
@@ -9086,6 +9094,17 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Esperando para sincronizar';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Subida automática desactivada';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'La subida automática está desactivada porque usas tu propio proveedor de transcripción. «Sinc» envía estas grabaciones a Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'La subida automática está desactivada porque «Sincronización automática» está desactivada. «Sinc» envía estas grabaciones a Omi.';
 
   @override
   String get syncStatusRetrying => 'No se pudo procesar — reintentando';
@@ -15238,6 +15257,9 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Tu plan de Omi no empezó. Actualiza tu tarjeta para activarlo.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Actualízala para recuperar $plan';
   }
@@ -15858,6 +15880,15 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Conectado';
+
+  @override
+  String get pairingClosedCheckLight => '¿No hay luz? Pulsa el botón una vez para encenderlo.';
+
+  @override
+  String get pairingClosedCheckCharge => '¿Sigue sin luz? Cárgalo unos minutos.';
+
+  @override
+  String get pairingClosedCheckNear => 'Acerca Omi a tu teléfono y vuelve a intentarlo.';
 
   @override
   String get pairingPickerClosed => 'Se cerró la ventana de emparejamiento.';
@@ -17147,4 +17178,32 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Dijiste que la albahaca se marchita. ¿Te recuerdo regarla?';
+
+  @override
+  String get homeListeningHintMessage => 'Habla como siempre. Un resumen aparece unos minutos después de que termines.';
+
+  @override
+  String get homeSampleConversationTitle => 'Tu primer día con Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Ejemplo';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'La clínica dental tiene que cambiar tu limpieza del jueves. Te ofrecieron el viernes a las 10 y te lo guardan si llamas antes del miércoles.';
+
+  @override
+  String get homeSampleConversationTask =>
+      'Llamar a la clínica dental antes del miércoles para confirmar el viernes a las 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Hola, te llamamos de la clínica dental. Tenemos que cambiar tu limpieza del jueves.';
+
+  @override
+  String get homeSampleConversationLine2 => 'El viernes me podría ir bien. Lo miro y les vuelvo a llamar.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Claro. El viernes a las 10 está libre. Llámanos antes del miércoles y te lo guardamos.';
 }

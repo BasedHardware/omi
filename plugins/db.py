@@ -51,22 +51,30 @@ def get_notion_database_id(uid: str) -> str:
 # **********************************************************
 # ************ ZAPIER UTILS ************
 # **********************************************************
-def store_zapier_user_status(uid: str, status: str, connection_id: str | None = None):
-    status_key = f'zapier_user_status:{uid}'
-    if connection_id is not None or status == 'disabled':
-        r.mset({status_key: status, f'zapier_connection_id:{uid}': connection_id or ''})
-    else:
-        r.set(status_key, status)
+def get_zapier_connection(uid: str) -> tuple[bytes | None, bytes | None]:
+    status, slot = r.mget(f'zapier_user_status:{uid}', f'zapier_connection_id:{uid}')
+    return status, slot
 
 
-def get_zapier_user_status(uid: str) -> str:
+def store_zapier_connection(uid: str, status: str, slot: str, expected: tuple) -> bool:
+    """Replace the status and credential together if the setup exchange is still current."""
+    keys = (f'zapier_user_status:{uid}', f'zapier_connection_id:{uid}')
+    with r.pipeline() as transaction:
+        try:
+            transaction.watch(*keys)
+            if tuple(transaction.mget(*keys)) != expected:
+                return False
+            transaction.multi()
+            transaction.mset(dict(zip(keys, (status, slot))))
+            transaction.execute()
+            return True
+        except redis.WatchError:
+            return False
+
+
+def get_zapier_user_status(uid: str) -> str | None:
     val = r.get(f'zapier_user_status:{uid}')
     return val.decode('utf-8') if val else None
-
-
-def get_zapier_connection_id(uid: str) -> str | None:
-    status, connection_id = r.mget(f'zapier_user_status:{uid}', f'zapier_connection_id:{uid}')
-    return connection_id.decode('utf-8') if status == b'enabled' and connection_id else None
 
 
 def get_zapier_subscribes(uid: str):

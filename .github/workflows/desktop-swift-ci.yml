@@ -587,6 +587,34 @@ jobs:
           require_success "$TESTS_REQUIRED" "desktop Swift tests" "$TEST_OUTCOME"
           require_success "$COMPILE_REQUIRED" "desktop Swift app and test compilation" "$COMPILE_OUTCOME"
 
+  cancel-failed-desktop-swift-verify:
+    name: "Cancel merge-group run (Desktop Swift Static & Test Contracts failure)"
+    runs-on: ubuntu-latest
+    needs: desktop-swift-verify
+    if: ${{ github.event_name == 'merge_group' && failure() && needs.desktop-swift-verify.result == 'failure' }}
+    timeout-minutes: 1
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel this merge-group run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
+  cancel-failed-desktop-swift-release-compile:
+    name: "Cancel merge-group run (Desktop Swift Release Compile failure)"
+    runs-on: ubuntu-latest
+    needs: desktop-swift-release-compile
+    if: ${{ github.event_name == 'merge_group' && failure() && needs.desktop-swift-release-compile.result == 'failure' }}
+    timeout-minutes: 1
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel this merge-group run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
   desktop-swift:
     # Keep this name a literal: desktop release planning looks this check up by
     # exact name on the source SHA. GitHub does not evaluate `name:` for a
@@ -603,6 +631,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Require static contracts and Swift tests
+        if: ${{ github.event_name == 'merge_group' || !cancelled() }}
         env:
           FULL_CI: ${{ needs.changes.outputs.full_ci }}
           CHANGES_RESULT: ${{ needs.changes.result }}
