@@ -15824,13 +15824,13 @@ class AppLocalizationsSk extends AppLocalizations {
   String get pairingConnected => 'Pripojené';
 
   @override
-  String get pairingClosedCheckLight => 'Nesvieti? Raz stlačte tlačidlo a zapnite ho.';
+  String get pairingClosedCheckLight => 'Uistite sa, že je zariadenie zapnuté.';
 
   @override
-  String get pairingClosedCheckCharge => 'Stále nesvieti? Nabíjajte ho pár minút.';
+  String get pairingClosedCheckCharge => 'Skontrolujte, či je zariadenie dostatočne nabité.';
 
   @override
-  String get pairingClosedCheckNear => 'Podržte Omi pri telefóne a skúste to znova.';
+  String get pairingClosedCheckNear => 'Podržte zariadenie pri telefóne a skúste to znova.';
 
   @override
   String get pairingPickerClosed => 'Okno párovania bolo zatvorené.';

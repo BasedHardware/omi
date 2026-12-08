@@ -15879,13 +15879,13 @@ class AppLocalizationsKn extends AppLocalizations {
   String get pairingConnected => 'ಸಂಪರ್ಕಗೊಂಡಿದೆ';
 
   @override
-  String get pairingClosedCheckLight => 'ಯಾವುದೇ ಬೆಳಕು ಇಲ್ಲವೇ? ಆನ್ ಮಾಡಲು ಬಟನ್ ಅನ್ನು ಒಮ್ಮೆ ಒತ್ತಿರಿ.';
+  String get pairingClosedCheckLight => 'ನಿಮ್ಮ ಸಾಧನ ಆನ್ ಆಗಿದೆಯೇ ಎಂದು ಖಚಿತಪಡಿಸಿಕೊಳ್ಳಿ.';
 
   @override
-  String get pairingClosedCheckCharge => 'ಇನ್ನೂ ಬೆಳಕು ಇಲ್ಲವೇ? ಕೆಲವು ನಿಮಿಷ ಚಾರ್ಜ್ ಮಾಡಿ.';
+  String get pairingClosedCheckCharge => 'ನಿಮ್ಮ ಸಾಧನದಲ್ಲಿ ಸಾಕಷ್ಟು ಚಾರ್ಜ್ ಇದೆಯೇ ಎಂದು ಪರಿಶೀಲಿಸಿ.';
 
   @override
-  String get pairingClosedCheckNear => 'Omi ಅನ್ನು ಫೋನ್ ಪಕ್ಕದಲ್ಲಿ ಹಿಡಿದು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+  String get pairingClosedCheckNear => 'ನಿಮ್ಮ ಸಾಧನವನ್ನು ಫೋನ್‌ನ ಪಕ್ಕದಲ್ಲಿ ಹಿಡಿದು ಮತ್ತೊಮ್ಮೆ ಪ್ರಯತ್ನಿಸಿ.';
 
   @override
   String get pairingPickerClosed => 'ಜೋಡಣೆ ವಿಂಡೋವನ್ನು ಮುಚ್ಚಲಾಗಿದೆ.';

@@ -15841,13 +15841,13 @@ class AppLocalizationsUr extends AppLocalizations {
   String get pairingConnected => 'کنیکٹ ہو گیا';
 
   @override
-  String get pairingClosedCheckLight => 'روشنی نہیں؟ آن کرنے کے لیے بٹن ایک بار دبائیں۔';
+  String get pairingClosedCheckLight => 'یقینی بنائیں کہ آپ کا آلہ آن ہے۔';
 
   @override
-  String get pairingClosedCheckCharge => 'اب بھی روشنی نہیں؟ اسے چند منٹ چارج کریں۔';
+  String get pairingClosedCheckCharge => 'دیکھیں کہ آپ کے آلے میں کافی چارج ہے۔';
 
   @override
-  String get pairingClosedCheckNear => 'Omi کو فون کے پاس رکھیں، پھر دوبارہ کوشش کریں۔';
+  String get pairingClosedCheckNear => 'اپنے آلے کو فون کے پاس رکھیں، پھر دوبارہ کوشش کریں۔';
 
   @override
   String get pairingPickerClosed => 'پیئرنگ ونڈو بند کر دی گئی۔';

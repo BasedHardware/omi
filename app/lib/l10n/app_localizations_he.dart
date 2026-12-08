@@ -15710,13 +15710,13 @@ class AppLocalizationsHe extends AppLocalizations {
   String get pairingConnected => 'מחובר';
 
   @override
-  String get pairingClosedCheckLight => 'אין אור? לחצו פעם אחת על הכפתור כדי להדליק אותו.';
+  String get pairingClosedCheckLight => 'ודאו שהמכשיר מופעל.';
 
   @override
-  String get pairingClosedCheckCharge => 'עדיין אין אור? טענו אותו לכמה דקות.';
+  String get pairingClosedCheckCharge => 'בדקו שהמכשיר טעון מספיק.';
 
   @override
-  String get pairingClosedCheckNear => 'החזיקו את Omi ליד הטלפון ונסו שוב.';
+  String get pairingClosedCheckNear => 'החזיקו את המכשיר ליד הטלפון ונסו שוב.';
 
   @override
   String get pairingPickerClosed => 'חלון הצימוד נסגר.';

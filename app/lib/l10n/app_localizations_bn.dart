@@ -15821,13 +15821,13 @@ class AppLocalizationsBn extends AppLocalizations {
   String get pairingConnected => 'সংযুক্ত';
 
   @override
-  String get pairingClosedCheckLight => 'কোনো আলো নেই? চালু করতে বোতামটি একবার চাপুন।';
+  String get pairingClosedCheckLight => 'আপনার ডিভাইসটি চালু আছে কি না নিশ্চিত করুন।';
 
   @override
-  String get pairingClosedCheckCharge => 'এখনও আলো নেই? কয়েক মিনিট চার্জ করুন।';
+  String get pairingClosedCheckCharge => 'আপনার ডিভাইসে যথেষ্ট চার্জ আছে কি না দেখুন।';
 
   @override
-  String get pairingClosedCheckNear => 'Omi ফোনের পাশে ধরে রাখুন, তারপর আবার চেষ্টা করুন।';
+  String get pairingClosedCheckNear => 'ডিভাইসটি আপনার ফোনের পাশে রেখে আবার চেষ্টা করুন।';
 
   @override
   String get pairingPickerClosed => 'পেয়ারিং উইন্ডো বন্ধ করা হয়েছে।';

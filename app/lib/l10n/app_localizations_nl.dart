@@ -15871,13 +15871,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get pairingConnected => 'Verbonden';
 
   @override
-  String get pairingClosedCheckLight => 'Geen lampje? Druk één keer op de knop om hem aan te zetten.';
+  String get pairingClosedCheckLight => 'Zorg dat je apparaat aanstaat.';
 
   @override
-  String get pairingClosedCheckCharge => 'Nog steeds geen lampje? Laad hem een paar minuten op.';
+  String get pairingClosedCheckCharge => 'Controleer of je apparaat voldoende is opgeladen.';
 
   @override
-  String get pairingClosedCheckNear => 'Houd Omi naast je telefoon en probeer het opnieuw.';
+  String get pairingClosedCheckNear => 'Houd je apparaat naast je telefoon en probeer het opnieuw.';
 
   @override
   String get pairingPickerClosed => 'Het koppelvenster is gesloten.';

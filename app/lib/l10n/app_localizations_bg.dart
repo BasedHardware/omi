@@ -15878,13 +15878,13 @@ class AppLocalizationsBg extends AppLocalizations {
   String get pairingConnected => 'Свързано';
 
   @override
-  String get pairingClosedCheckLight => 'Няма светлина? Натиснете бутона веднъж, за да го включите.';
+  String get pairingClosedCheckLight => 'Уверете се, че устройството ви е включено.';
 
   @override
-  String get pairingClosedCheckCharge => 'Все още няма светлина? Заредете го за няколко минути.';
+  String get pairingClosedCheckCharge => 'Проверете дали устройството ви има достатъчно заряд.';
 
   @override
-  String get pairingClosedCheckNear => 'Дръжте Omi до телефона си и опитайте отново.';
+  String get pairingClosedCheckNear => 'Доближете устройството до телефона си и опитайте отново.';
 
   @override
   String get pairingPickerClosed => 'Прозорецът за сдвояване беше затворен.';

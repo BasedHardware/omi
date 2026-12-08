@@ -15567,13 +15567,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingConnected => '已连接';
 
   @override
-  String get pairingClosedCheckLight => '没有灯？按一下按钮开机。';
+  String get pairingClosedCheckLight => '请确认设备已开机。';
 
   @override
-  String get pairingClosedCheckCharge => '还是没有灯？充电几分钟。';
+  String get pairingClosedCheckCharge => '请检查设备的电量是否充足。';
 
   @override
-  String get pairingClosedCheckNear => '把 Omi 放在手机旁边，然后重试。';
+  String get pairingClosedCheckNear => '将设备放在手机旁边，然后重试。';
 
   @override
   String get pairingPickerClosed => '配对窗口已关闭。';

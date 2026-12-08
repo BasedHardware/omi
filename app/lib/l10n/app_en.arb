@@ -19454,17 +19454,17 @@
     "@pairingConnected": {
         "description": "Status on the pairing screen once the Omi is connected."
     },
-    "pairingClosedCheckLight": "No light? Press the button once to turn it on.",
+    "pairingClosedCheckLight": "Make sure your device is on.",
     "@pairingClosedCheckLight": {
-        "description": "Checklist line 1 under 'The pairing window was closed.' Only for a pendant showing no light (off): one short press turns it on. Never tell people to hold the button: a 3-second hold powers Omi off."
+        "description": "First checklist line after the pairing window closes. Asks the user to check whether their device is on."
     },
-    "pairingClosedCheckCharge": "Still no light? Charge it for a few minutes.",
+    "pairingClosedCheckCharge": "Check that your device has enough charge.",
     "@pairingClosedCheckCharge": {
-        "description": "Checklist line 2 under 'The pairing window was closed.' No light means off or an empty battery."
+        "description": "Second checklist line after the pairing window closes. Asks the user to check the charge on their device."
     },
-    "pairingClosedCheckNear": "Hold Omi next to your phone, then try again.",
+    "pairingClosedCheckNear": "Hold your device next to your phone, then try again.",
     "@pairingClosedCheckNear": {
-        "description": "Checklist line 3 under 'The pairing window was closed.' Above the Try Again button."
+        "description": "Third checklist line after the pairing window closes. Asks the user to move their device near the phone before retrying."
     },
     "pairingPickerClosed": "The pairing window was closed.",
     "@pairingPickerClosed": {

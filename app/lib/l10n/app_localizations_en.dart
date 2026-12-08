@@ -15809,13 +15809,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pairingConnected => 'Connected';
 
   @override
-  String get pairingClosedCheckLight => 'No light? Press the button once to turn it on.';
+  String get pairingClosedCheckLight => 'Make sure your device is on.';
 
   @override
-  String get pairingClosedCheckCharge => 'Still no light? Charge it for a few minutes.';
+  String get pairingClosedCheckCharge => 'Check that your device has enough charge.';
 
   @override
-  String get pairingClosedCheckNear => 'Hold Omi next to your phone, then try again.';
+  String get pairingClosedCheckNear => 'Hold your device next to your phone, then try again.';
 
   @override
   String get pairingPickerClosed => 'The pairing window was closed.';

@@ -15820,13 +15820,13 @@ class AppLocalizationsEt extends AppLocalizations {
   String get pairingConnected => 'Ühendatud';
 
   @override
-  String get pairingClosedCheckLight => 'Tuld pole? Vajuta nuppu üks kord, et see sisse lülitada.';
+  String get pairingClosedCheckLight => 'Veendu, et seade on sisse lülitatud.';
 
   @override
-  String get pairingClosedCheckCharge => 'Ikka tuld pole? Lae seda paar minutit.';
+  String get pairingClosedCheckCharge => 'Kontrolli, et seadme aku oleks piisavalt laetud.';
 
   @override
-  String get pairingClosedCheckNear => 'Hoia Omit telefoni kõrval ja proovi uuesti.';
+  String get pairingClosedCheckNear => 'Hoia seadet telefoni kõrval ja proovi uuesti.';
 
   @override
   String get pairingPickerClosed => 'Sidumisaken suleti.';

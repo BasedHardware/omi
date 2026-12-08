@@ -15872,13 +15872,13 @@ class AppLocalizationsPl extends AppLocalizations {
   String get pairingConnected => 'Połączono';
 
   @override
-  String get pairingClosedCheckLight => 'Brak światła? Naciśnij przycisk raz, aby go włączyć.';
+  String get pairingClosedCheckLight => 'Upewnij się, że urządzenie jest włączone.';
 
   @override
-  String get pairingClosedCheckCharge => 'Nadal brak światła? Ładuj go przez kilka minut.';
+  String get pairingClosedCheckCharge => 'Sprawdź, czy urządzenie jest wystarczająco naładowane.';
 
   @override
-  String get pairingClosedCheckNear => 'Trzymaj Omi obok telefonu i spróbuj ponownie.';
+  String get pairingClosedCheckNear => 'Przytrzymaj urządzenie obok telefonu i spróbuj ponownie.';
 
   @override
   String get pairingPickerClosed => 'Okno parowania zostało zamknięte.';

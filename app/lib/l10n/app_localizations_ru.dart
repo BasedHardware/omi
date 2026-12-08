@@ -15876,13 +15876,13 @@ class AppLocalizationsRu extends AppLocalizations {
   String get pairingConnected => 'Подключено';
 
   @override
-  String get pairingClosedCheckLight => 'Индикатор не горит? Нажмите кнопку один раз, чтобы включить устройство.';
+  String get pairingClosedCheckLight => 'Убедитесь, что устройство включено.';
 
   @override
-  String get pairingClosedCheckCharge => 'Света всё ещё нет? Зарядите его несколько минут.';
+  String get pairingClosedCheckCharge => 'Проверьте, достаточно ли заряжено устройство.';
 
   @override
-  String get pairingClosedCheckNear => 'Держите Omi рядом с телефоном и попробуйте снова.';
+  String get pairingClosedCheckNear => 'Поднесите устройство к телефону и попробуйте снова.';
 
   @override
   String get pairingPickerClosed => 'Окно сопряжения закрыто.';

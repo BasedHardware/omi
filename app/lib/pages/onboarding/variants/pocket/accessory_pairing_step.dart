@@ -142,6 +142,12 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
       AccessoryPairingPhase.failed when listing && _flow.onListedDevice => null,
       AccessoryPairingPhase.failed => accessoryPairingFailureText(context, _flow.failure),
     };
+    final closedChecks = [
+      (icon: Icons.touch_app_rounded, text: l10n.pairingClosedCheckLight),
+      (icon: Icons.battery_charging_full_rounded, text: l10n.pairingClosedCheckCharge),
+      (icon: Icons.phone_iphone_rounded, text: l10n.pairingClosedCheckNear),
+    ];
+    final pickerClosed = phase == AccessoryPairingPhase.cancelled;
     return OnboardingStep(
       card: OnboardingCard(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -161,36 +167,41 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
           if (status != null)
             Semantics(
               liveRegion: true,
-              child: Row(
+              container: true,
+              excludeSemantics: pickerClosed,
+              label: pickerClosed ? [status, for (final check in closedChecks) check.text].join('\n') : null,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (_flow.isBusy || (phase == AccessoryPairingPhase.idle && !listing && !empty)) ...[
-                    const OmiSpinner(size: OmiSpinnerSize.small),
-                    const SizedBox(width: OmiSpacing.xs),
-                  ],
-                  if (connected) ...[
-                    Icon(Icons.check_circle, size: 18, color: OmiColors.success),
-                    const SizedBox(width: OmiSpacing.xs),
-                  ],
-                  Expanded(
-                    key: const Key('pairing_accessory_status'),
-                    child: Text(status, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                  Row(
+                    children: [
+                      if (_flow.isBusy || (phase == AccessoryPairingPhase.idle && !listing && !empty)) ...[
+                        const OmiSpinner(size: OmiSpinnerSize.small),
+                        const SizedBox(width: OmiSpacing.xs),
+                      ],
+                      if (connected) ...[
+                        Icon(Icons.check_circle, size: 18, color: OmiColors.success),
+                        const SizedBox(width: OmiSpacing.xs),
+                      ],
+                      Expanded(
+                        key: const Key('pairing_accessory_status'),
+                        child: Text(status, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                      ),
+                    ],
                   ),
+                  if (pickerClosed) ...[
+                    const SizedBox(height: OmiSpacing.md),
+                    Column(
+                      key: const Key('pairing_accessory_closed_checklist'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final check in closedChecks) _CheckRow(icon: check.icon, text: check.text),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
-          // A closed sheet was often empty: the pendant was off, flat or too far away.
-          if (phase == AccessoryPairingPhase.cancelled) ...[
-            const SizedBox(height: OmiSpacing.md),
-            Column(
-              key: const Key('pairing_accessory_closed_checklist'),
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _CheckRow(icon: Icons.touch_app_rounded, text: l10n.pairingClosedCheckLight),
-                _CheckRow(icon: Icons.battery_charging_full_rounded, text: l10n.pairingClosedCheckCharge),
-                _CheckRow(icon: Icons.phone_iphone_rounded, text: l10n.pairingClosedCheckNear),
-              ],
-            ),
-          ],
           // In the scrolling content, so a long list never pushes the actions off screen.
           if (listing) ...[
             const SizedBox(height: OmiSpacing.lg),

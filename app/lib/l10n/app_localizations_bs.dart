@@ -15851,13 +15851,13 @@ class AppLocalizationsBs extends AppLocalizations {
   String get pairingConnected => 'Povezano';
 
   @override
-  String get pairingClosedCheckLight => 'Nema svjetla? Pritisnite dugme jednom da ga uključite.';
+  String get pairingClosedCheckLight => 'Provjerite je li vaš uređaj uključen.';
 
   @override
-  String get pairingClosedCheckCharge => 'I dalje nema svjetla? Punite ga nekoliko minuta.';
+  String get pairingClosedCheckCharge => 'Provjerite je li uređaj dovoljno napunjen.';
 
   @override
-  String get pairingClosedCheckNear => 'Držite Omi pored telefona, pa pokušajte ponovo.';
+  String get pairingClosedCheckNear => 'Približite uređaj telefonu pa pokušajte ponovo.';
 
   @override
   String get pairingPickerClosed => 'Prozor za uparivanje je zatvoren.';

@@ -15892,13 +15892,13 @@ class AppLocalizationsMk extends AppLocalizations {
   String get pairingConnected => 'Поврзано';
 
   @override
-  String get pairingClosedCheckLight => 'Нема светло? Притиснете го копчето еднаш за да го вклучите.';
+  String get pairingClosedCheckLight => 'Проверете дали уредот е вклучен.';
 
   @override
-  String get pairingClosedCheckCharge => 'Сè уште нема светло? Полнете го неколку минути.';
+  String get pairingClosedCheckCharge => 'Проверете дали уредот е доволно наполнет.';
 
   @override
-  String get pairingClosedCheckNear => 'Држете го Omi до телефонот, па обидете се повторно.';
+  String get pairingClosedCheckNear => 'Држете го уредот до телефонот, па обидете се повторно.';
 
   @override
   String get pairingPickerClosed => 'Прозорецот за спарување беше затворен.';

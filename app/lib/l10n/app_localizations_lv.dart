@@ -15859,13 +15859,13 @@ class AppLocalizationsLv extends AppLocalizations {
   String get pairingConnected => 'Savienots';
 
   @override
-  String get pairingClosedCheckLight => 'Nav gaismas? Vienreiz nospiediet pogu, lai to ieslēgtu.';
+  String get pairingClosedCheckLight => 'Pārliecinieties, vai ierīce ir ieslēgta.';
 
   @override
-  String get pairingClosedCheckCharge => 'Joprojām nav gaismas? Uzlādējiet to dažas minūtes.';
+  String get pairingClosedCheckCharge => 'Pārbaudiet, vai ierīce ir pietiekami uzlādēta.';
 
   @override
-  String get pairingClosedCheckNear => 'Turiet Omi blakus tālrunim un mēģiniet vēlreiz.';
+  String get pairingClosedCheckNear => 'Turiet ierīci blakus tālrunim un mēģiniet vēlreiz.';
 
   @override
   String get pairingPickerClosed => 'Savienošanas logs tika aizvērts.';

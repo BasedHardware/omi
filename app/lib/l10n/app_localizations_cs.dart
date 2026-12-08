@@ -15825,13 +15825,13 @@ class AppLocalizationsCs extends AppLocalizations {
   String get pairingConnected => 'Připojeno';
 
   @override
-  String get pairingClosedCheckLight => 'Nesvítí? Jednou stiskněte tlačítko a zapněte ho.';
+  String get pairingClosedCheckLight => 'Ujistěte se, že je zařízení zapnuté.';
 
   @override
-  String get pairingClosedCheckCharge => 'Pořád nesvítí? Nabíjejte ho pár minut.';
+  String get pairingClosedCheckCharge => 'Zkontrolujte, zda je zařízení dostatečně nabité.';
 
   @override
-  String get pairingClosedCheckNear => 'Podržte Omi u telefonu a zkuste to znovu.';
+  String get pairingClosedCheckNear => 'Přidržte zařízení u telefonu a zkuste to znovu.';
 
   @override
   String get pairingPickerClosed => 'Okno párování bylo zavřeno.';

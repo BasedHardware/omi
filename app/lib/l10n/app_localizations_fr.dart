@@ -15961,13 +15961,13 @@ class AppLocalizationsFr extends AppLocalizations {
   String get pairingConnected => 'Connecté';
 
   @override
-  String get pairingClosedCheckLight => 'Aucun voyant ? Appuyez une fois sur le bouton pour l\'allumer.';
+  String get pairingClosedCheckLight => 'Vérifiez que votre appareil est allumé.';
 
   @override
-  String get pairingClosedCheckCharge => 'Toujours pas de voyant ? Rechargez-le quelques minutes.';
+  String get pairingClosedCheckCharge => 'Vérifiez que votre appareil est suffisamment chargé.';
 
   @override
-  String get pairingClosedCheckNear => 'Tenez Omi près de votre téléphone, puis réessayez.';
+  String get pairingClosedCheckNear => 'Tenez votre appareil près de votre téléphone, puis réessayez.';
 
   @override
   String get pairingPickerClosed => 'La fenêtre de jumelage a été fermée.';

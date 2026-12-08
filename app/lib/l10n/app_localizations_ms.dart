@@ -15865,13 +15865,13 @@ class AppLocalizationsMs extends AppLocalizations {
   String get pairingConnected => 'Disambungkan';
 
   @override
-  String get pairingClosedCheckLight => 'Tiada lampu? Tekan butang sekali untuk menghidupkannya.';
+  String get pairingClosedCheckLight => 'Pastikan peranti anda dihidupkan.';
 
   @override
-  String get pairingClosedCheckCharge => 'Masih tiada lampu? Cas selama beberapa minit.';
+  String get pairingClosedCheckCharge => 'Pastikan cas bateri peranti anda mencukupi.';
 
   @override
-  String get pairingClosedCheckNear => 'Letakkan Omi di sebelah telefon, kemudian cuba lagi.';
+  String get pairingClosedCheckNear => 'Dekatkan peranti anda dengan telefon, kemudian cuba lagi.';
 
   @override
   String get pairingPickerClosed => 'Tetingkap pemasangan ditutup.';

@@ -15882,13 +15882,13 @@ class AppLocalizationsHu extends AppLocalizations {
   String get pairingConnected => 'Csatlakoztatva';
 
   @override
-  String get pairingClosedCheckLight => 'Nincs fény? Nyomd meg egyszer a gombot a bekapcsoláshoz.';
+  String get pairingClosedCheckLight => 'Győződj meg róla, hogy az eszköz be van kapcsolva.';
 
   @override
-  String get pairingClosedCheckCharge => 'Még mindig nincs fény? Töltsd néhány percig.';
+  String get pairingClosedCheckCharge => 'Ellenőrizd, hogy az eszköz kellően fel van töltve.';
 
   @override
-  String get pairingClosedCheckNear => 'Tartsd az Omit a telefon mellé, majd próbáld újra.';
+  String get pairingClosedCheckNear => 'Tartsd az eszközt a telefonod mellé, majd próbáld újra.';
 
   @override
   String get pairingPickerClosed => 'A párosítási ablak bezárult.';

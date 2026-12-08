@@ -15935,13 +15935,13 @@ class AppLocalizationsEl extends AppLocalizations {
   String get pairingConnected => 'Συνδέθηκε';
 
   @override
-  String get pairingClosedCheckLight => 'Δεν ανάβει; Πατήστε το κουμπί μία φορά για να το ενεργοποιήσετε.';
+  String get pairingClosedCheckLight => 'Βεβαιώσου ότι η συσκευή σου είναι ενεργοποιημένη.';
 
   @override
-  String get pairingClosedCheckCharge => 'Ακόμα δεν ανάβει; Φορτίστε το για λίγα λεπτά.';
+  String get pairingClosedCheckCharge => 'Έλεγξε αν η συσκευή σου έχει αρκετή φόρτιση.';
 
   @override
-  String get pairingClosedCheckNear => 'Κρατήστε το Omi δίπλα στο τηλέφωνο και δοκιμάστε ξανά.';
+  String get pairingClosedCheckNear => 'Κράτησε τη συσκευή σου δίπλα στο τηλέφωνό σου και δοκίμασε ξανά.';
 
   @override
   String get pairingPickerClosed => 'Το παράθυρο σύζευξης έκλεισε.';

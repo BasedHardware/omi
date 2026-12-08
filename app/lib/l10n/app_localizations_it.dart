@@ -15904,13 +15904,13 @@ class AppLocalizationsIt extends AppLocalizations {
   String get pairingConnected => 'Connesso';
 
   @override
-  String get pairingClosedCheckLight => 'Nessuna luce? Premi il pulsante una volta per accenderlo.';
+  String get pairingClosedCheckLight => 'Assicurati che il dispositivo sia acceso.';
 
   @override
-  String get pairingClosedCheckCharge => 'Ancora nessuna luce? Ricaricalo per qualche minuto.';
+  String get pairingClosedCheckCharge => 'Controlla che il dispositivo sia abbastanza carico.';
 
   @override
-  String get pairingClosedCheckNear => 'Tieni Omi vicino al telefono, poi riprova.';
+  String get pairingClosedCheckNear => 'Tieni il dispositivo vicino al telefono, poi riprova.';
 
   @override
   String get pairingPickerClosed => 'La finestra di abbinamento è stata chiusa.';

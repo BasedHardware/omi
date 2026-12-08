@@ -15849,13 +15849,13 @@ class AppLocalizationsLt extends AppLocalizations {
   String get pairingConnected => 'Prijungta';
 
   @override
-  String get pairingClosedCheckLight => 'Nešviečia? Vieną kartą paspauskite mygtuką, kad įjungtumėte.';
+  String get pairingClosedCheckLight => 'Įsitikinkite, kad įrenginys įjungtas.';
 
   @override
-  String get pairingClosedCheckCharge => 'Vis dar nešviečia? Pakraukite kelias minutes.';
+  String get pairingClosedCheckCharge => 'Patikrinkite, ar įrenginys pakankamai įkrautas.';
 
   @override
-  String get pairingClosedCheckNear => 'Laikykite Omi prie telefono ir bandykite dar kartą.';
+  String get pairingClosedCheckNear => 'Priglauskite įrenginį prie telefono ir bandykite dar kartą.';
 
   @override
   String get pairingPickerClosed => 'Susiejimo langas uždarytas.';
