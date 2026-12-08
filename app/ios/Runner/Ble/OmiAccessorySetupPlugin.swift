@@ -567,7 +567,8 @@ private final class OmiAccessorySessionCore {
         let authorized = authorizedIds
         let migrated = devices.filter { authorized.contains($0.id) }.map(\.id)
         let remaining = devices.filter { !authorized.contains($0.id) }.map(\.id)
-        let presented = migrationPresented
+        // A dismissal is a sheet the person saw, even on an iOS that sent no `pickerDidPresent`.
+        let presented = migrationPresented || reason == "picker_dismissed"
         migrationPresented = false
         let declines = OmiAccessoryMigrationPolicy.declines(
             after: OmiAccessoryMigrationStore.declines, presented: presented,

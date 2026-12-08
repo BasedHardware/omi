@@ -388,7 +388,9 @@ void main() {
           rssi: 0,
           locator: locator ?? DeviceLocator.bluetooth(deviceId: id),
         );
-    AccessorySetup session(List<String> held, List<String> calls, {bool supported = true}) => AccessorySetup(
+    AccessorySetup session(List<String> held, List<String> calls,
+            {bool supported = true, String state = 'authorized'}) =>
+        AccessorySetup(
           isIOS: true,
           invoke: (method, [args]) async {
             calls.add(method);
@@ -396,7 +398,7 @@ void main() {
               'isSupported' => supported,
               'status' => {
                   'accessories': [
-                    for (final id in held) {'bluetoothId': id.toLowerCase(), 'state': 'authorized'},
+                    for (final id in held) {'bluetoothId': id.toLowerCase(), 'state': state},
                   ],
                 },
               'pick' => {'outcome': 'picked', 'bluetoothId': savedId, 'serviceUuid': omiServiceUuid},
@@ -411,6 +413,10 @@ void main() {
       expect(await session(const [savedId], calls).needsAuthorization(savedId), isFalse, reason: 'case-insensitive');
       expect(await session(const [savedId], calls, supported: false).needsAuthorization(savedId), isFalse);
       expect(await session(const [], calls).needsAuthorization(''), isFalse);
+      expect(await session(const [savedId], calls, state: 'unauthorized').needsAuthorization(savedId), isTrue,
+          reason: 'an entry iOS reports unauthorized is still unreachable');
+      expect(
+          await session(const [savedId], calls, state: 'awaitingAuthorization').needsAuthorization(savedId), isFalse);
     });
 
     test('a status the channel cannot answer never opens the picker', () async {

@@ -149,6 +149,7 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
     finish = plugin[/private func finishMigration\(reason: String\) \{.*?\n    }\n/m]
     assert_includes finish, 'OmiAccessoryMigrationPolicy.declines('
     assert_includes finish, 'presented: presented'
+    assert_includes finish, 'migrationPresented || reason == "picker_dismissed"'
     assert_match(/case \.pickerDidPresent:.*?if case \.migrating = operation \{ migrationPresented = true \}/m, plugin)
     assert_equal 1, plugin.scan('setDeclines(').length - 1, 'declines are written only when a migration ends'
   end

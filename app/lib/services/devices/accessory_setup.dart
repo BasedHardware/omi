@@ -384,7 +384,12 @@ class AccessorySetup {
       final accessories = status is Map ? status['accessories'] : null;
       if (accessories is! List) return false;
       final id = bluetoothId.toUpperCase();
-      return !accessories.any((a) => a is Map && (a['bluetoothId'] as Object?)?.toString().toUpperCase() == id);
+      // An entry iOS reports as unauthorized is still unreachable; one awaiting authorization is
+      // already on its way and the picker would not list it.
+      return !accessories.any((a) =>
+          a is Map &&
+          (a['bluetoothId'] as Object?)?.toString().toUpperCase() == id &&
+          (a['state'] == 'authorized' || a['state'] == 'awaitingAuthorization'));
     } catch (e) {
       Logger.debug('AccessorySetup.status failed: $e');
       return false;
