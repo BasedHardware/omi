@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "உங்கள் இலவச சோதனை {date} வரை நீடிக்கும். அதற்கு முன் நீங்கள் எதையும் செலுத்த வேண்டியதில்லை.",
+    "keepMyTrial": "சோதனையைத் தொடரவும்",
     "ifYouCancel": "நீங்கள் ரத்து செய்யினால்:",
     "@ifYouCancel": {
         "description": "Header for consequences list"
@@ -12104,6 +12106,7 @@
     "referralClaimShort": "பெறுக",
     "paymentDeclinedTitle": "உங்கள் கார்டு நிராகரிக்கப்பட்டது",
     "paymentDeclinedMonthlyMessage": "கார்டைப் புதுப்பிக்கவும், அல்லது {plan} ஐ மாதம் {price}க்கு மீண்டும் பெறவும்",
+    "trialChargeDeclinedMessage": "உங்கள் Omi திட்டம் தொடங்கவில்லை. அதை இயக்க உங்கள் கார்டைப் புதுப்பிக்கவும்.",
     "paymentDeclinedMessage": "{plan} மீண்டும் பெற கார்டைப் புதுப்பிக்கவும்",
     "hasLinkedTasksLabel": "இணைக்கப்பட்ட பணிகள் உள்ளன",
     "hasTasksFilter": "பணிகள் உள்ளவை",
@@ -12287,6 +12290,9 @@
     "firstMemoryGotYourVoice": "உங்கள் குரல் அடையாளம் காணப்பட்டது",
     "paywallTrialPerMonth": "{price}/மாதம்",
     "firstMemoryKeepTalking": "தொடர்ந்து பேசுங்கள்…",
+    "pairingClosedCheckLight": "விளக்கு இல்லையா? இயக்க பொத்தானை ஒருமுறை அழுத்துங்கள்.",
+    "pairingClosedCheckCharge": "இன்னும் விளக்கு இல்லையா? சில நிமிடங்கள் சார்ஜ் செய்யுங்கள்.",
+    "pairingClosedCheckNear": "Omi-ஐ ஃபோன் அருகில் வைத்து மீண்டும் முயலுங்கள்.",
     "pairingPickerClosed": "இணைத்தல் சாளரம் மூடப்பட்டது.",
     "syncCardNoNewRecordings": "ஒத்திசைக்க புதிய பதிவுகள் இல்லை",
     "localAudioKeepRecentConfirmTitle": "கடந்த 7 நாட்களை மட்டும் வைத்திருக்கவா?",
@@ -12629,5 +12635,13 @@
     "activityLogTidiedPeople": "{count, plural, =1{1 நபரைச் சீரமைத்தது} other{{count} நபர்களைச் சீரமைத்தது}}",
     "yourDaysRecapTonight": "இன்றிரவு {time} க்கு சுருக்கம்",
     "yourDaysNextMonth": "அடுத்த மாதம்",
-    "yourDaysAskAboutWeek": "இந்த வாரம் பற்றிக் கேட்கவும்"
+    "yourDaysAskAboutWeek": "இந்த வாரம் பற்றிக் கேட்கவும்",
+    "homeListeningHintMessage": "வழக்கம் போல் பேசுங்கள். நீங்கள் முடித்த சில நிமிடங்களில் சுருக்கம் தோன்றும்.",
+    "homeSampleConversationTitle": "Omi உடன் உங்கள் முதல் நாள்",
+    "homeSampleConversationLabel": "மாதிரி",
+    "homeSampleConversationSummary": "பல் மருத்துவமனை உங்கள் வியாழக்கிழமை பல் சுத்தம் செய்யும் நேரத்தை மாற்ற வேண்டும். வெள்ளிக்கிழமை 10 மணியை வழங்கினார்கள், புதன்கிழமைக்குள் அழைத்தால் அதை வைத்திருப்பார்கள்.",
+    "homeSampleConversationTask": "வெள்ளிக்கிழமை 10 மணியை உறுதிசெய்ய புதன்கிழமைக்குள் பல் மருத்துவமனையை அழைக்கவும்",
+    "homeSampleConversationLine1": "வணக்கம், பல் மருத்துவமனையிலிருந்து பேசுகிறோம். உங்கள் வியாழக்கிழமை சுத்தம் செய்யும் நேரத்தை மாற்ற வேண்டும்.",
+    "homeSampleConversationLine2": "வெள்ளிக்கிழமை சரியாக இருக்கலாம். பார்த்துவிட்டு திரும்ப அழைக்கிறேன்.",
+    "homeSampleConversationLine3": "சரி. வெள்ளிக்கிழமை 10 மணி காலியாக உள்ளது. புதன்கிழமைக்குள் அழையுங்கள், நாங்கள் அதை வைத்திருக்கிறோம்."
 }

@@ -1021,9 +1021,9 @@ runs:
           --config-env
           --expected-env-state="$RUNNER_TEMP/backend-runtime-env-state.json"
         )
-        if [[ "${{ inputs.runtime_env }}" != prod ]]; then
-          args+=(--cpu-throttling)
-        fi
+        # No request-based CPU here: the API service runs in-process background
+        # work after a request returns (transcript imports, maintenance loops),
+        # which CPU throttling starves between requests.
         if [[ -n "$GMP_CANDIDATE_TAG" ]]; then
           args+=(--tag="$GMP_CANDIDATE_TAG")
         fi

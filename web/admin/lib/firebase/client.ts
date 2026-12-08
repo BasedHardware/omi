@@ -4,6 +4,8 @@ import { getFirestore, type Firestore } from "firebase/firestore";
 import { getFunctions, type Functions } from "firebase/functions";
 import { getStorage, type FirebaseStorage } from "firebase/storage";
 
+import { firestoreDatabaseId } from "./database-id";
+
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
   authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
@@ -35,12 +37,10 @@ function getFirebaseAuth(): Auth {
 }
 
 function getFirebaseDb(): Firestore {
-  // Unset keeps the default database; set it to the regional database at cutover (SCA-6184).
-  if (!_db)
-    _db = getFirestore(
-      getFirebaseApp(),
-      process.env.NEXT_PUBLIC_FIRESTORE_DATABASE_ID || "(default)"
-    );
+  if (!_db) {
+    const app = getFirebaseApp();
+    _db = getFirestore(app, firestoreDatabaseId(app.options.projectId));
+  }
   return _db;
 }
 

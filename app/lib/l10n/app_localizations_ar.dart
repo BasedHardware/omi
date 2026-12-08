@@ -8342,6 +8342,14 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'تستمر فترتك التجريبية المجانية حتى $date. لن تدفع شيئًا قبل ذلك.';
+  }
+
+  @override
+  String get keepMyTrial => 'الاحتفاظ بفترتي التجريبية';
+
+  @override
   String get ifYouCancel => 'إذا ألغيت:';
 
   @override
@@ -15117,6 +15125,9 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'لم تبدأ خطة Omi الخاصة بك. حدّث بطاقتك لتفعيلها.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'حدّث بطاقتك لاستعادة $plan';
   }
@@ -15733,6 +15744,15 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get pairingConnected => 'متصل';
+
+  @override
+  String get pairingClosedCheckLight => 'لا يوجد ضوء؟ اضغط على الزر مرة واحدة لتشغيله.';
+
+  @override
+  String get pairingClosedCheckCharge => 'ما زال لا يوجد ضوء؟ اشحنه لبضع دقائق.';
+
+  @override
+  String get pairingClosedCheckNear => 'ضع Omi بجوار هاتفك، ثم حاول مرة أخرى.';
 
   @override
   String get pairingPickerClosed => 'تم إغلاق نافذة الاقتران.';
@@ -16995,4 +17015,29 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'قلت إن الريحان يذبل. أذكّرك بسقيه؟';
+
+  @override
+  String get homeListeningHintMessage => 'تحدّث كالمعتاد. يظهر الملخص بعد بضع دقائق من انتهائك.';
+
+  @override
+  String get homeSampleConversationTitle => 'يومك الأول مع Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'مثال';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'تحتاج عيادة الأسنان إلى تغيير موعد تنظيف أسنانك يوم الخميس. عرضوا يوم الجمعة الساعة 10 وسيحجزونه إذا اتصلت بهم قبل الأربعاء.';
+
+  @override
+  String get homeSampleConversationTask => 'اتصل بعيادة الأسنان قبل الأربعاء لتأكيد الجمعة الساعة 10';
+
+  @override
+  String get homeSampleConversationLine1 => 'مرحبًا، معك عيادة الأسنان. نحتاج إلى تغيير موعد تنظيف أسنانك يوم الخميس.';
+
+  @override
+  String get homeSampleConversationLine2 => 'قد يناسبني يوم الجمعة. سأتحقق وأعاود الاتصال بك.';
+
+  @override
+  String get homeSampleConversationLine3 => 'حسنًا. الجمعة الساعة 10 متاح. اتصل بنا قبل الأربعاء وسنحجزه لك.';
 }

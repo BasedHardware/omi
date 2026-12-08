@@ -145,6 +145,14 @@ def test_owner_orphan_sweep_stays_inside_owner_namespace_and_checks_versions(mon
     blob.delete.assert_called_once_with(if_generation_match=42)
 
 
+def test_completion_ttl_targets_the_production_database(monkeypatch):
+    monkeypatch.delenv('FIRESTORE_DATABASE_ID', raising=False)
+    assert all('/databases/omi-uc1/' in resource for resource in ttl_resources('based-hardware'))
+    assert all('/databases/(default)/' in resource for resource in ttl_resources('based-hardware-dev'))
+    with pytest.raises(ValueError, match='requires a named Firestore database'):
+        ttl_resources('based-hardware', '(default)')
+
+
 def test_completion_ttl_manifest_is_stage_bounded_and_has_no_privacy_authorities():
     resources = ttl_resources('demo-synthetic', 'synthetic-db')
     assert len(resources) == len(set(resources)) == 19

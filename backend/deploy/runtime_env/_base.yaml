@@ -954,6 +954,7 @@ environment_shared:
             secret: SCREEN_FRAME_SIGNING_SECRET
             version: latest
         env:
+          TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
           CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
           DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
@@ -1384,6 +1385,7 @@ environment_shared:
             secret: GOOGLE_MAPS_API_KEY
             version: latest
         env:
+          TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
           CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
           DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
@@ -1764,6 +1766,7 @@ environment_shared:
             secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
             version: latest
         env:
+          TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
           CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
           DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
@@ -2126,6 +2129,7 @@ environment_shared:
             secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
             version: latest
         env:
+          TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
           CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
           DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
@@ -2508,6 +2512,8 @@ environment_shared:
           NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
           CALLS_RECAP_MODE: {value: 'off', category: rollout}
           SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
+          SUMMARY_READY_PUSH_MODE: {value: 'off', category: rollout}
+          TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
       x-connector-sync-job:
         flags:
           --task-timeout: 3600s

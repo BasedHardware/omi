@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "Tatagal ang iyong libreng trial hanggang {date}. Wala kang babayaran bago iyon.",
+    "keepMyTrial": "Panatilihin ang Trial",
     "ifYouCancel": "Kung magcancel ka:",
     "@ifYouCancel": {
         "description": "Header for consequences list"
@@ -12104,6 +12106,7 @@
     "referralClaimShort": "Kunin",
     "paymentDeclinedTitle": "Tinanggihan ang iyong card",
     "paymentDeclinedMonthlyMessage": "I-update ang card, o ibalik ang {plan} sa {price} bawat buwan",
+    "trialChargeDeclinedMessage": "Hindi nagsimula ang iyong Omi plan. I-update ang iyong card para i-on ito.",
     "paymentDeclinedMessage": "I-update ang card para maibalik ang {plan}",
     "hasLinkedTasksLabel": "May mga naka-link na gawain",
     "hasTasksFilter": "May mga gawain",
@@ -12287,6 +12290,9 @@
     "firstMemoryGotYourVoice": "Nakilala na ang boses mo",
     "paywallTrialPerMonth": "{price}/buwan",
     "firstMemoryKeepTalking": "Magpatuloy sa pagsasalita…",
+    "pairingClosedCheckLight": "Walang ilaw? Pindutin nang isang beses ang button para buksan ito.",
+    "pairingClosedCheckCharge": "Wala pa ring ilaw? I-charge ito nang ilang minuto.",
+    "pairingClosedCheckNear": "Ilapit ang Omi sa iyong phone, saka subukan ulit.",
     "pairingPickerClosed": "Isinara ang window ng pagpapares.",
     "syncCardNoNewRecordings": "Walang bagong recording na isi-sync",
     "localAudioKeepRecentConfirmTitle": "Huling 7 araw lang ang itago?",
@@ -12629,5 +12635,13 @@
     "activityLogTidiedPeople": "{count, plural, =1{Inayos ang 1 tao} other{Inayos ang {count} tao}}",
     "yourDaysRecapTonight": "buod ngayong gabi sa {time}",
     "yourDaysNextMonth": "Susunod na buwan",
-    "yourDaysAskAboutWeek": "Magtanong Tungkol sa Linggong Ito"
+    "yourDaysAskAboutWeek": "Magtanong Tungkol sa Linggong Ito",
+    "homeListeningHintMessage": "Mag-usap gaya ng dati. Lalabas ang buod ilang minuto pagkatapos mong matapos.",
+    "homeSampleConversationTitle": "Ang unang araw mo kasama ang Omi",
+    "homeSampleConversationLabel": "Halimbawa",
+    "homeSampleConversationSummary": "Kailangang ilipat ng dental clinic ang paglilinis ng ngipin mo sa Huwebes. Inalok nila ang Biyernes ng 10 at itatabi nila ito kung tatawag ka ulit bago mag-Miyerkules.",
+    "homeSampleConversationTask": "Tawagan ang dental clinic bago mag-Miyerkules para kumpirmahin ang Biyernes ng 10",
+    "homeSampleConversationLine1": "Hello, taga-dental clinic po ito. Kailangan po naming ilipat ang paglilinis ninyo sa Huwebes.",
+    "homeSampleConversationLine2": "Puwede siguro sa Biyernes. Titingnan ko at tatawag ako ulit.",
+    "homeSampleConversationLine3": "Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin."
 }

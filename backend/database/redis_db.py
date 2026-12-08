@@ -1063,6 +1063,11 @@ def claim_payment_recovery_notification(uid: str, invoice_id: str) -> bool:
     )
 
 
+def payment_recovery_notification_claimed(uid: str, invoice_id: str) -> bool:
+    """Read-only twin of ``claim_payment_recovery_notification``. Errors propagate."""
+    return bool(r.exists(f'users:{uid}:payment_recovery_notification:{invoice_id}'))
+
+
 TRIAL_ENDING_NOTIFICATION_TTL_SECONDS = 60 * 24 * 60 * 60
 
 

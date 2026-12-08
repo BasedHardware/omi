@@ -8461,6 +8461,14 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Η δωρεάν δοκιμή σας διαρκεί έως τις $date. Μέχρι τότε δεν πληρώνετε τίποτα.';
+  }
+
+  @override
+  String get keepMyTrial => 'Διατήρηση δοκιμής';
+
+  @override
   String get ifYouCancel => 'Αν ακυρώσετε:';
 
   @override
@@ -15305,6 +15313,10 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage =>
+      'Το πρόγραμμα Omi δεν ξεκίνησε. Ενημερώστε την κάρτα σας για να το ενεργοποιήσετε.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Ενημερώστε την κάρτα για να αποκτήσετε ξανά το $plan';
   }
@@ -15929,6 +15941,15 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Συνδέθηκε';
+
+  @override
+  String get pairingClosedCheckLight => 'Δεν ανάβει; Πατήστε το κουμπί μία φορά για να το ενεργοποιήσετε.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Ακόμα δεν ανάβει; Φορτίστε το για λίγα λεπτά.';
+
+  @override
+  String get pairingClosedCheckNear => 'Κρατήστε το Omi δίπλα στο τηλέφωνο και δοκιμάστε ξανά.';
 
   @override
   String get pairingPickerClosed => 'Το παράθυρο σύζευξης έκλεισε.';
@@ -17225,4 +17246,32 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Είπατε ότι ο βασιλικός μαραίνεται. Να σας θυμίσω να τον ποτίσετε;';
+
+  @override
+  String get homeListeningHintMessage => 'Μιλήστε όπως συνήθως. Μια σύνοψη εμφανίζεται λίγα λεπτά αφού τελειώσετε.';
+
+  @override
+  String get homeSampleConversationTitle => 'Η πρώτη σας μέρα με το Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Δείγμα';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Το οδοντιατρείο πρέπει να μεταφέρει τον καθαρισμό σας από την Πέμπτη. Πρότειναν Παρασκευή στις 10 και θα τον κρατήσουν αν τους πάρετε έως την Τετάρτη.';
+
+  @override
+  String get homeSampleConversationTask =>
+      'Πάρτε το οδοντιατρείο έως την Τετάρτη για να επιβεβαιώσετε Παρασκευή στις 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Γεια σας, από το οδοντιατρείο. Πρέπει να μεταφέρουμε τον καθαρισμό σας της Πέμπτης.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Η Παρασκευή ίσως μου κάνει. Θα το δω και θα σας πάρω.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε.';
 }

@@ -8412,6 +8412,14 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Ücretsiz deneme süren $date tarihine kadar sürüyor. O tarihe kadar hiçbir şey ödemezsin.';
+  }
+
+  @override
+  String get keepMyTrial => 'Denememi koru';
+
+  @override
   String get ifYouCancel => 'İptal ederseniz:';
 
   @override
@@ -15220,6 +15228,9 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Omi planınız başlamadı. Açmak için kartınızı güncelleyin.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan planınızı geri almak için kartınızı güncelleyin';
   }
@@ -15835,6 +15846,15 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Bağlandı';
+
+  @override
+  String get pairingClosedCheckLight => 'Işık yok mu? Açmak için düğmeye bir kez basın.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Hâlâ ışık yok mu? Birkaç dakika şarj edin.';
+
+  @override
+  String get pairingClosedCheckNear => 'Omi\'yi telefonunuzun yanında tutun, sonra tekrar deneyin.';
 
   @override
   String get pairingPickerClosed => 'Eşleştirme penceresi kapatıldı.';
@@ -17115,4 +17135,30 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Fesleğenin solduğunu söylediniz. Sulamayı hatırlatayım mı?';
+
+  @override
+  String get homeListeningHintMessage => 'Her zamanki gibi konuşun. Bitirdikten birkaç dakika sonra bir özet görünür.';
+
+  @override
+  String get homeSampleConversationTitle => 'Omi ile ilk gününüz';
+
+  @override
+  String get homeSampleConversationLabel => 'Örnek';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Diş kliniği perşembe günkü diş temizliğinizi ertelemek zorunda. Cuma saat 10\'u önerdiler ve çarşambaya kadar geri ararsanız saati tutacaklar.';
+
+  @override
+  String get homeSampleConversationTask => 'Cuma saat 10\'u onaylamak için çarşambaya kadar diş kliniğini arayın';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Merhaba, diş kliniğinden arıyoruz. Perşembe günkü diş temizliğinizi ertelememiz gerekiyor.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Cuma olabilir. Bakıp sizi geri ararım.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Tabii. Cuma saat 10 boş. Çarşambaya kadar ararsanız sizin için tutarız.';
 }

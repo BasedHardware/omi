@@ -2993,13 +2993,14 @@ enum SubscriptionCancelConfirmedReason {
 }
 
 final class SubscriptionCancelConfirmed extends RegisteredEvent {
-  const SubscriptionCancelConfirmed({required this.reason, required this.hasDetails});
+  const SubscriptionCancelConfirmed({required this.reason, required this.hasDetails, this.trialNotice});
   final SubscriptionCancelConfirmedReason reason;
   final bool hasDetails;
+  final int? trialNotice;
   @override
   String get wireName => "Subscription Cancel Confirmed";
   @override
-  Map<String, Object> get properties => {"reason": reason.wireName, "has_details": hasDetails};
+  Map<String, Object> get properties => {"reason": reason.wireName, "has_details": hasDetails, if (trialNotice != null) "trial_notice": trialNotice!};
 }
 
 enum SubscriptionCancelKeptPlanReason {
@@ -3017,13 +3018,14 @@ enum SubscriptionCancelKeptPlanReason {
 }
 
 final class SubscriptionCancelKeptPlan extends RegisteredEvent {
-  const SubscriptionCancelKeptPlan({required this.step, required this.reason});
+  const SubscriptionCancelKeptPlan({required this.step, required this.reason, this.trialNotice});
   final int step;
   final SubscriptionCancelKeptPlanReason reason;
+  final int? trialNotice;
   @override
   String get wireName => "Subscription Cancel Kept Plan";
   @override
-  Map<String, Object> get properties => {"step": step, "reason": reason.wireName};
+  Map<String, Object> get properties => {"step": step, "reason": reason.wireName, if (trialNotice != null) "trial_notice": trialNotice!};
 }
 
 enum SubscriptionCancelAbandonedReason {
@@ -3041,13 +3043,14 @@ enum SubscriptionCancelAbandonedReason {
 }
 
 final class SubscriptionCancelAbandoned extends RegisteredEvent {
-  const SubscriptionCancelAbandoned({required this.step, required this.reason});
+  const SubscriptionCancelAbandoned({required this.step, required this.reason, this.trialNotice});
   final int step;
   final SubscriptionCancelAbandonedReason reason;
+  final int? trialNotice;
   @override
   String get wireName => "Subscription Cancel Abandoned";
   @override
-  Map<String, Object> get properties => {"step": step, "reason": reason.wireName};
+  Map<String, Object> get properties => {"step": step, "reason": reason.wireName, if (trialNotice != null) "trial_notice": trialNotice!};
 }
 
 enum SubscriptionYearlySwitchShownSurface {
@@ -3800,27 +3803,30 @@ final class WalUploadRefused extends RegisteredEvent {
 }
 
 final class SubscriptionPaymentIssueShown extends RegisteredEvent {
-  const SubscriptionPaymentIssueShown();
+  const SubscriptionPaymentIssueShown({this.trialChargeDeclined});
+  final int? trialChargeDeclined;
   @override
   String get wireName => "Subscription Payment Issue Shown";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (trialChargeDeclined != null) "trial_charge_declined": trialChargeDeclined!};
 }
 
 final class SubscriptionPaymentIssueUpdateTapped extends RegisteredEvent {
-  const SubscriptionPaymentIssueUpdateTapped();
+  const SubscriptionPaymentIssueUpdateTapped({this.trialChargeDeclined});
+  final int? trialChargeDeclined;
   @override
   String get wireName => "Subscription Payment Issue Update Tapped";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (trialChargeDeclined != null) "trial_charge_declined": trialChargeDeclined!};
 }
 
 final class SubscriptionPaymentIssuePortalOpened extends RegisteredEvent {
-  const SubscriptionPaymentIssuePortalOpened();
+  const SubscriptionPaymentIssuePortalOpened({this.trialChargeDeclined});
+  final int? trialChargeDeclined;
   @override
   String get wireName => "Subscription Payment Issue Portal Opened";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (trialChargeDeclined != null) "trial_charge_declined": trialChargeDeclined!};
 }
 
 final class SubscriptionPaymentIssueMonthlyShown extends RegisteredEvent {
@@ -4661,6 +4667,30 @@ final class HomeAgentCardDismissed extends RegisteredEvent {
   const HomeAgentCardDismissed();
   @override
   String get wireName => "Home Agent Card Dismissed";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeSampleConversationShown extends RegisteredEvent {
+  const HomeSampleConversationShown();
+  @override
+  String get wireName => "Home Sample Conversation Shown";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeSampleConversationOpened extends RegisteredEvent {
+  const HomeSampleConversationOpened();
+  @override
+  String get wireName => "Home Sample Conversation Opened";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class HomeSampleConversationDismissed extends RegisteredEvent {
+  const HomeSampleConversationDismissed();
+  @override
+  String get wireName => "Home Sample Conversation Dismissed";
   @override
   Map<String, Object> get properties => {};
 }

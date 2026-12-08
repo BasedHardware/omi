@@ -41,7 +41,10 @@ def _green_health(platform: str, *, build: str | None, stage: str = "hop"):
 
 _RELEASE_HEALTH_GREEN = patch.object(train, "evaluate_rollout_health", side_effect=_green_health)
 _BETA_SOAK_IMPLEMENTATION = train.ios_build_beta_soak_ready
+_BETA_SOAK_STATUS_IMPLEMENTATION = train.ios_build_beta_soak
 _BETA_SOAK_READY = patch.object(train, "ios_build_beta_soak_ready", return_value=(True, "soaked 24h"))
+# Candidate selection reads the soak status; by default the newest build has soaked.
+_BETA_SOAK_STATUS = patch.object(train, "ios_build_beta_soak", return_value=(train.SOAK_READY, "soaked 24h"))
 _CANARY_SYNC_NOOP = patch.object(train, "_sync_canary_builds", return_value=True)
 _APPROVED_BUILD = patch.object(train, "ios_version_build", return_value={"id": "b1334", "attributes": {"version": "1334"}})
 _STORE_BUILD_LOOKUP = patch.object(train, "ios_version_build_number", return_value="1")
@@ -49,6 +52,7 @@ _LEGACY_PLAY = patch.dict(train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "false
 def setUpModule():
     _RELEASE_HEALTH_GREEN.start()
     _BETA_SOAK_READY.start()
+    _BETA_SOAK_STATUS.start()
     _CANARY_SYNC_NOOP.start()
     _STORE_BUILD_LOOKUP.start()
     _LEGACY_PLAY.start()
@@ -58,6 +62,7 @@ def tearDownModule():
     _LEGACY_PLAY.stop()
     _STORE_BUILD_LOOKUP.stop()
     _CANARY_SYNC_NOOP.stop()
+    _BETA_SOAK_STATUS.stop()
     _BETA_SOAK_READY.stop()
     _RELEASE_HEALTH_GREEN.stop()
 
@@ -197,6 +202,104 @@ class StateFetchTests(unittest.TestCase):
         self.assertEqual([c["filter[preReleaseVersion.version]"][0] for c in listed], ["1.0.555", "1.0.554"])
         self.assertTrue(all(c["filter[expired]"] == ["false"] and c["filter[processingState]"] == ["VALID"] for c in listed))
 
+    WAITING = (train.SOAK_WAITING, "exact build is absent from the external beta group")
+    YOUNG = (train.SOAK_WAITING, "ASC beta age 3.0h / 20h")
+    READY = (train.SOAK_READY, "ASC beta age 23.0h / 20h")
+
+    def production_asc(self, attached=()):
+        """Builds 1336..1333 of 1.0.554; `attached` maps an App Store version id to its build number."""
+        builds = [build("b1336", "1336"), build("b1335", "1335"), build("b1334", "1334"), build("b1333", "1333")]
+        responses = live_responses(builds={"1.0.554": builds})
+        by_state = responses[("GET", VERSIONS_PATH)]
+
+        def versions(query):
+            if "filter[versionString]" in query:
+                return [version(id_, "1.0.554", "REJECTED") for id_ in dict(attached)]
+            return by_state(query)
+
+        responses[("GET", VERSIONS_PATH)] = versions
+        for id_, number in dict(attached).items():
+            responses[("GET", f"/v1/appStoreVersions/{id_}/build")] = None if number is None else build(f"b{number}", number)
+        return FakeASC(responses)
+
+    def production_candidate(self, soak, attached=()):
+        asc = self.production_asc(attached)
+        with patch.object(train, "ios_build_beta_soak", side_effect=lambda build_id: soak[build_id]) as status:
+            candidate = train.ios_production_candidate(asc, "1.0.553")
+        return candidate, [call.args[0] for call in status.call_args_list]
+
+    def test_production_candidate_is_the_newest_beta_soaked_build(self):
+        candidate, read = self.production_candidate({"b1336": self.WAITING, "b1335": self.YOUNG, "b1334": self.READY})
+        self.assertEqual(candidate, train.IOSCandidate("b1334", "1.0.554", 1334))
+        self.assertEqual(read, ["b1336", "b1335", "b1334"])
+
+    def test_production_candidate_stays_the_newest_build_when_none_has_soaked(self):
+        candidate, read = self.production_candidate({b: self.YOUNG for b in ("b1336", "b1335", "b1334", "b1333")})
+        self.assertEqual(candidate, train.IOSCandidate("b1336", "1.0.554", 1336))
+        self.assertEqual(len(read), 4)
+
+    def test_production_candidate_never_skips_a_build_whose_soak_is_unreadable(self):
+        for reason in ("beta soak evidence unavailable: HTTP 503", "missing or unreadable ASC uploadedDate"):
+            with self.subTest(reason=reason):
+                soak = {"b1336": self.WAITING, "b1335": (train.SOAK_UNREADABLE, reason), "b1334": self.READY}
+                candidate, read = self.production_candidate(soak)
+                self.assertEqual(candidate, train.IOSCandidate("b1336", "1.0.554", 1336))
+                self.assertEqual(read, ["b1336", "b1335"])
+
+    def test_production_candidate_never_goes_behind_a_build_the_store_version_already_carries(self):
+        # 1335 replaced 1334 on the App Store version once (a rejected binary, a blocking fix):
+        # the soaked 1334 must not be submitted again.
+        soak = {"b1336": self.WAITING, "b1335": self.YOUNG, "b1334": self.READY}
+        candidate, _ = self.production_candidate(soak, attached={"v554": "1335"})
+        self.assertEqual(candidate, train.IOSCandidate("b1336", "1.0.554", 1336))
+        for attached in ({"v554": "1334"}, {"v554": "1333"}, {"v554": None}, {}):
+            with self.subTest(attached=attached):
+                candidate, _ = self.production_candidate(soak, attached=attached)
+                self.assertEqual(candidate, train.IOSCandidate("b1334", "1.0.554", 1334))
+
+    def test_production_candidate_keeps_the_newest_build_when_the_attached_build_is_unreadable(self):
+        asc = self.production_asc(attached={"v554": "1334"})
+        asc.responses[("GET", "/v1/appStoreVersions/v554/build")] = (503, {})
+        soak = {"b1336": self.WAITING, "b1335": self.READY}
+        with patch.object(train, "ios_build_beta_soak", side_effect=lambda build_id: soak[build_id]):
+            candidate = train.ios_production_candidate(asc, "1.0.553")
+        self.assertEqual(candidate, train.IOSCandidate("b1336", "1.0.554", 1336))
+
+    def test_production_candidate_reads_only_the_newest_builds(self):
+        for oldest_build in (1300, 1301):
+            with self.subTest(oldest_build=oldest_build):
+                builds = [build(f"b{number}", str(number)) for number in range(oldest_build, 1331)]
+                asc = FakeASC(live_responses(builds={"1.0.555": builds}))
+                soak = {"b1300": self.READY}
+                with (
+                    patch.object(
+                        train, "ios_build_beta_soak", side_effect=lambda build_id: soak.get(build_id, self.WAITING)
+                    ) as status,
+                    patch.object(train, "log") as log,
+                ):
+                    candidate = train.ios_production_candidate(asc, "1.0.553")
+                self.assertEqual(candidate, train.IOSCandidate("b1330", "1.0.555", 1330))
+                self.assertEqual(
+                    [call.args[0] for call in status.call_args_list], [f"b{number}" for number in range(1330, 1300, -1)]
+                )
+                if oldest_build == 1300:
+                    log.assert_called_once_with(
+                        "iOS 1.0.555: no beta-soaked build among the newest 30 builds "
+                        "(oldest scanned: 1301). Older builds were not checked."
+                    )
+                else:
+                    log.assert_not_called()
+
+    def test_fetched_state_carries_the_soaked_candidate_and_the_watch_keeps_the_newest(self):
+        soak = {"b1336": self.WAITING, "b1335": self.YOUNG, "b1334": self.READY}
+        with patch.object(train, "ios_build_beta_soak", side_effect=lambda build_id: soak[build_id]) as status:
+            state = train.fetch_ios_state(self.production_asc())
+            self.assertEqual(state.candidate, train.IOSCandidate("b1334", "1.0.554", 1334))
+            status.reset_mock()
+            watch = train.fetch_ios_state(self.production_asc(), soaked_candidate=False)
+        self.assertEqual(watch.candidate, train.IOSCandidate("b1336", "1.0.554", 1336))
+        status.assert_not_called()
+
     def test_versions_are_read_per_state_because_the_unfiltered_listing_hides_them(self):
         asc = FakeASC(live_responses())
         state = train.fetch_ios_state(asc)
@@ -269,7 +372,8 @@ class IOSBetaSoakTests(unittest.TestCase):
         self.addCleanup(rest.stop)
 
     def ready(self):
-        ready, reason = _BETA_SOAK_IMPLEMENTATION(self.build_id, now=self.now)
+        with patch.object(train, "ios_build_beta_soak", _BETA_SOAK_STATUS_IMPLEMENTATION):
+            ready, reason = _BETA_SOAK_IMPLEMENTATION(self.build_id, now=self.now)
         self.assertEqual(self.asc.mutations(), [])
         return ready, reason
 
@@ -284,6 +388,42 @@ class IOSBetaSoakTests(unittest.TestCase):
             with self.subTest(timestamp=timestamp):
                 self.asc.responses[path] = {"attributes": {"submittedDate": timestamp}}
                 self.assertEqual(self.ready()[0], ready)
+
+    def test_approval_carried_over_without_a_submission_uses_upload_age(self):
+        # Apple's answer for a later build of a version already approved for beta.
+        path = ("GET", f"/v1/builds/{self.build_id}/betaAppReviewSubmission")
+        self.asc.responses[path] = {"attributes": {"betaReviewState": "APPROVED", "submittedDate": None}}
+        self.assertTrue(self.ready()[0])
+        self.build["attributes"]["uploadedDate"] = "2026-12-05T08:00:00Z"
+        self.assertFalse(self.ready()[0])
+        for state in ("WAITING_FOR_REVIEW", "IN_REVIEW", "REJECTED", None):
+            with self.subTest(state=state):
+                self.build["attributes"]["uploadedDate"] = "2026-12-04T00:00:00Z"
+                self.asc.responses[path] = {"attributes": {"betaReviewState": state, "submittedDate": None}}
+                self.assertIn("submittedDate", self.ready()[1])
+
+    def test_status_separates_not_there_yet_from_unreadable(self):
+        def status():
+            return _BETA_SOAK_STATUS_IMPLEMENTATION(self.build_id, now=self.now)[0]
+
+        self.assertEqual(status(), train.SOAK_READY)
+        self.build["attributes"]["uploadedDate"] = "2026-12-05T08:00:00Z"
+        self.assertEqual(status(), train.SOAK_WAITING)
+        self.build["attributes"]["uploadedDate"] = None
+        self.assertEqual(status(), train.SOAK_UNREADABLE)
+        self.build["attributes"]["uploadedDate"] = "2026-12-04T00:00:00Z"
+        self.build["relationships"]["betaGroups"]["data"].clear()
+        self.assertEqual(status(), train.SOAK_WAITING)
+        self.asc.responses[("GET", f"/v1/builds/{self.build_id}")] = (503, {})
+        self.assertEqual(status(), train.SOAK_UNREADABLE)
+
+    def test_status_is_unreadable_for_a_future_upload_or_a_malformed_review_date(self):
+        self.build["attributes"]["uploadedDate"] = "2027-01-01T00:00:00+00:00"
+        self.assertEqual(_BETA_SOAK_STATUS_IMPLEMENTATION(self.build_id, now=self.now)[0], train.SOAK_UNREADABLE)
+        self.build["attributes"]["uploadedDate"] = "2026-12-04T00:00:00Z"
+        path = ("GET", f"/v1/builds/{self.build_id}/betaAppReviewSubmission")
+        self.asc.responses[path] = {"attributes": {"betaReviewState": "IN_REVIEW", "submittedDate": "garbage"}}
+        self.assertEqual(_BETA_SOAK_STATUS_IMPLEMENTATION(self.build_id, now=self.now)[0], train.SOAK_UNREADABLE)
 
     def test_requires_current_exact_group_installability(self):
         self.detail["externalBuildState"] = "BETA_APPROVED"
@@ -725,7 +865,9 @@ class RunIOSTests(unittest.TestCase):
     def test_advance_mode_only_checks_the_phase_window(self):
         asc = FakeASC(live_responses())
         with patch.object(train, "ios_phased_release_action", return_value=("none", "phased rollout is 5.0h old (< 12h observation window)")) as check:
-            summary = train.run_ios(dry_run=False, release_date="2026-10-06", advance_only=True, asc=asc)
+            with patch.object(train, "ios_build_beta_soak") as soak:
+                summary = train.run_ios(dry_run=False, release_date="2026-10-06", advance_only=True, asc=asc)
+            soak.assert_not_called()  # the watch never selects a candidate to submit
         self.assertEqual(summary, "ios=advance (phased rollout is 5.0h old (< 12h observation window))")
         check.assert_called_once()
         self.assertEqual(asc.mutations(), [])

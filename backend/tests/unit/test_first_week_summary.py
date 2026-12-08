@@ -29,6 +29,11 @@ from utils.enrichment import age_gate, fresh_demotion, outbox  # noqa: E402
 PAID = 1_790_000_000
 HOUR = 3600
 
+# The prod runtime contracts below are ~380KB and ~150KB. Plain ``yaml.safe_load`` is
+# PyYAML's pure-Python loader (~0.45s CPU for both files), which sits at the fast-unit
+# duration guard's ceiling on CI; libyaml is the loader the deploy composer itself uses.
+_LOADER = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
+
 
 @pytest.fixture(autouse=True)
 def _enable_feature_for_behavior_tests(monkeypatch):
@@ -342,8 +347,8 @@ def test_first_week_binding_uses_its_reserved_queue_and_falls_back(monkeypatch):
 
 def test_production_first_week_flag_matches_pr1_scope():
     key = guarantee.FIRST_WEEK_ENABLED_ENV
-    overlay = yaml.safe_load((BACKEND_DIR / 'deploy/runtime_env/prod.overlay.yaml').read_text())['overlay']
-    prod = yaml.safe_load((BACKEND_DIR / 'deploy/runtime_env.yaml').read_text())['environments']['prod']
+    overlay = yaml.load((BACKEND_DIR / 'deploy/runtime_env/prod.overlay.yaml').read_text(), Loader=_LOADER)['overlay']
+    prod = yaml.load((BACKEND_DIR / 'deploy/runtime_env.yaml').read_text(), Loader=_LOADER)['environments']['prod']
 
     def value(env, name=key):
         entry = env.get(name)

@@ -8403,6 +8403,14 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Bản dùng thử miễn phí của bạn kéo dài đến $date. Bạn không phải trả gì trước ngày đó.';
+  }
+
+  @override
+  String get keepMyTrial => 'Giữ bản dùng thử';
+
+  @override
   String get ifYouCancel => 'Nếu bạn hủy:';
 
   @override
@@ -15205,6 +15213,9 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Gói Omi của bạn chưa bắt đầu. Hãy cập nhật thẻ để bật gói.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Cập nhật thẻ để dùng lại $plan';
   }
@@ -15824,6 +15835,15 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Đã kết nối';
+
+  @override
+  String get pairingClosedCheckLight => 'Không có đèn? Nhấn nút một lần để bật.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Vẫn không có đèn? Sạc trong vài phút.';
+
+  @override
+  String get pairingClosedCheckNear => 'Để Omi cạnh điện thoại, rồi thử lại.';
 
   @override
   String get pairingPickerClosed => 'Đã đóng cửa sổ ghép nối.';
@@ -17099,4 +17119,32 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Bạn nói cây húng quế đang héo. Đặt lời nhắc tưới cây nhé?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Cứ nói chuyện như bình thường. Bản tóm tắt sẽ hiện vài phút sau khi bạn nói xong.';
+
+  @override
+  String get homeSampleConversationTitle => 'Ngày đầu tiên của bạn với Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Mẫu';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Phòng khám nha khoa cần dời lịch cạo vôi răng thứ Năm của bạn. Họ đề xuất thứ Sáu lúc 10 giờ và sẽ giữ chỗ nếu bạn gọi lại trước thứ Tư.';
+
+  @override
+  String get homeSampleConversationTask => 'Gọi phòng khám nha khoa trước thứ Tư để xác nhận thứ Sáu lúc 10 giờ';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Xin chào, đây là phòng khám nha khoa. Chúng tôi cần dời lịch cạo vôi răng thứ Năm của bạn.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Thứ Sáu có thể được. Để tôi xem rồi gọi lại.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.';
 }

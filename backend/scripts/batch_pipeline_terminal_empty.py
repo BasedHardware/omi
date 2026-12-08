@@ -24,6 +24,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from database.operator_firestore import operator_firestore_database
 from utils.rollout_cohorts import configure_rollout_runtime
 import batch_pipeline_held_disposition as held
 from google.cloud import firestore, storage
@@ -216,7 +217,7 @@ def main():
     configure_rollout_runtime()
     if args.metadata_only:
         require(not args.apply, 'metadata_cannot_apply')
-        client = firestore.Client(project='based-hardware')
+        client = firestore.Client(project='based-hardware', database=operator_firestore_database('based-hardware'))
         store = FirestoreStore('batch_pipeline_prod', firestore_client=client)
         docs = list(
             client.collection('batch_pipeline_prod_jobs')
@@ -264,7 +265,7 @@ def main():
     secret, bucket = os.getenv('ENCRYPTION_SECRET', '').encode(), os.getenv('BUCKET_BATCH_PIPELINE', '')
     require(len(secret) >= 32 and bool(bucket), 'secure_runtime_material_required')
     os.environ['OMI_ENV_STAGE'] = args.stage
-    client = firestore.Client(project='based-hardware')
+    client = firestore.Client(project='based-hardware', database=operator_firestore_database('based-hardware'))
     store = FirestoreStore('batch_pipeline_prod', firestore_client=client)
 
     class ReadOnlyStore:

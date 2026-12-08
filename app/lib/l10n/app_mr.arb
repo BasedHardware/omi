@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "तुमची मोफत चाचणी {date} पर्यंत चालेल. त्यापूर्वी तुम्ही काहीही भरत नाही.",
+    "keepMyTrial": "माझी चाचणी ठेवा",
     "ifYouCancel": "जर तू रद्द करतोस:",
     "@ifYouCancel": {
         "description": "Header for consequences list"
@@ -12104,6 +12106,7 @@
     "referralClaimShort": "मिळवा",
     "paymentDeclinedTitle": "तुमचे कार्ड नाकारले गेले",
     "paymentDeclinedMonthlyMessage": "कार्ड अपडेट करा, किंवा {plan} महिन्याला {price} मध्ये परत मिळवा",
+    "trialChargeDeclinedMessage": "तुमचा Omi प्लॅन सुरू झाला नाही. तो सुरू करण्यासाठी तुमचे कार्ड अपडेट करा.",
     "paymentDeclinedMessage": "{plan} परत मिळवण्यासाठी कार्ड अपडेट करा",
     "hasLinkedTasksLabel": "जोडलेली कार्ये आहेत",
     "hasTasksFilter": "कार्ये असलेले",
@@ -12287,6 +12290,9 @@
     "firstMemoryGotYourVoice": "तुमचा आवाज ओळखला",
     "paywallTrialPerMonth": "{price}/महिना",
     "firstMemoryKeepTalking": "बोलत राहा…",
+    "pairingClosedCheckLight": "दिवा नाही? चालू करण्यासाठी बटण एकदा दाबा.",
+    "pairingClosedCheckCharge": "अजूनही दिवा नाही? काही मिनिटे चार्ज करा.",
+    "pairingClosedCheckNear": "Omi फोनजवळ धरा, मग पुन्हा प्रयत्न करा.",
     "pairingPickerClosed": "पेअरिंग विंडो बंद झाली.",
     "syncCardNoNewRecordings": "सिंक करण्यासाठी नवीन रेकॉर्डिंग नाहीत",
     "localAudioKeepRecentConfirmTitle": "फक्त मागील 7 दिवस ठेवायचे?",
@@ -12629,5 +12635,13 @@
     "activityLogTidiedPeople": "{count, plural, =1{1 व्यक्तीची व्यवस्था केली} other{{count} व्यक्तींची व्यवस्था केली}}",
     "yourDaysRecapTonight": "आज रात्री {time} वाजता सारांश",
     "yourDaysNextMonth": "पुढील महिना",
-    "yourDaysAskAboutWeek": "या आठवड्याबद्दल विचारा"
+    "yourDaysAskAboutWeek": "या आठवड्याबद्दल विचारा",
+    "homeListeningHintMessage": "नेहमीप्रमाणे बोला. तुम्ही संपवल्यानंतर काही मिनिटांनी सारांश दिसेल.",
+    "homeSampleConversationTitle": "Omi सोबत तुमचा पहिला दिवस",
+    "homeSampleConversationLabel": "नमुना",
+    "homeSampleConversationSummary": "डेंटल क्लिनिकला तुमची गुरुवारची दात स्वच्छतेची वेळ बदलायची आहे. त्यांनी शुक्रवारी 10 वाजता वेळ दिली आहे आणि बुधवारपर्यंत फोन केल्यास ती राखून ठेवतील.",
+    "homeSampleConversationTask": "शुक्रवारी 10 वाजता निश्चित करण्यासाठी बुधवारपर्यंत डेंटल क्लिनिकला फोन करा",
+    "homeSampleConversationLine1": "नमस्कार, डेंटल क्लिनिकमधून बोलतोय. तुमची गुरुवारची स्वच्छतेची वेळ बदलावी लागेल.",
+    "homeSampleConversationLine2": "शुक्रवार चालू शकेल. मी बघून परत फोन करतो.",
+    "homeSampleConversationLine3": "ठीक आहे. शुक्रवारी 10 वाजता वेळ मोकळी आहे. बुधवारपर्यंत फोन करा, आम्ही ती राखून ठेवू."
 }

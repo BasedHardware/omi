@@ -312,12 +312,13 @@ def test_cli_defaults_to_dry_run_and_writes_nothing(tmp_path, capsys):
 
 def test_cli_apply_binds_env_to_project_and_never_prints_uid(tmp_path, capsys):
     db = StrictFirestore()
-    projects = []
-    assert _cli(tmp_path, '--apply', factory=lambda **kw: projects.append(kw['project']) or db) == 0
+    calls = []
+    assert _cli(tmp_path, '--apply', factory=lambda **kw: calls.append((kw['project'], kw['database'])) or db) == 0
     out = capsys.readouterr().out
     # Dev membership lives on the shared customer data plane the dev runtime reads.
-    assert projects == ['based-hardware'] and UID not in out and '"after": true' in out
+    assert calls == [('based-hardware', 'omi-uc1')] and UID not in out and '"after": true' in out
     assert db.rows[('rollout_cohorts', UID)]['cohorts']['dev']['go-finalization'] is True
+    assert _cli(tmp_path, '--database', '(default)') == 2
 
 
 def test_cli_apply_requires_the_matching_operator_tier(tmp_path, monkeypatch, capsys):

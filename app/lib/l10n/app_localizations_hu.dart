@@ -8439,6 +8439,14 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Az ingyenes próbaidőszakod $date-ig tart. Addig nem fizetsz semmit.';
+  }
+
+  @override
+  String get keepMyTrial => 'Próbaidőszak megtartása';
+
+  @override
   String get ifYouCancel => 'Ha lemondod:';
 
   @override
@@ -15261,6 +15269,9 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Az Omi-csomagja nem indult el. Frissítse a kártyáját a bekapcsoláshoz.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Frissítse a kártyát a(z) $plan visszaállításához';
   }
@@ -15877,6 +15888,15 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Csatlakoztatva';
+
+  @override
+  String get pairingClosedCheckLight => 'Nincs fény? Nyomd meg egyszer a gombot a bekapcsoláshoz.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Még mindig nincs fény? Töltsd néhány percig.';
+
+  @override
+  String get pairingClosedCheckNear => 'Tartsd az Omit a telefon mellé, majd próbáld újra.';
 
   @override
   String get pairingPickerClosed => 'A párosítási ablak bezárult.';
@@ -17160,4 +17180,31 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Mondtad, hogy hervad a bazsalikom. Emlékeztesselek a locsolásra?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Beszélj úgy, mint máskor. Pár perccel azután, hogy befejezed, megjelenik egy összefoglaló.';
+
+  @override
+  String get homeSampleConversationTitle => 'Az első napod az Omival';
+
+  @override
+  String get homeSampleConversationLabel => 'Minta';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'A fogorvosi rendelőnek át kell tennie a csütörtöki fogkőeltávolításodat. Péntek 10 órát ajánlották, és megtartják, ha szerdáig visszahívod őket.';
+
+  @override
+  String get homeSampleConversationTask => 'Szerdáig hívd fel a fogorvosi rendelőt, és erősítsd meg a péntek 10 órát';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Jó napot, a fogorvosi rendelőből hívom. Át kell tennünk a csütörtöki fogkőeltávolítását.';
+
+  @override
+  String get homeSampleConversationLine2 => 'A péntek jó lehet. Megnézem, és visszahívom.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.';
 }

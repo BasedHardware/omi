@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "دوره آزمایشی رایگان شما تا {date} ادامه دارد. تا آن زمان هیچ هزینه‌ای نمی‌پردازید.",
+    "keepMyTrial": "حفظ دوره آزمایشی",
     "ifYouCancel": "اگر لغو کنید:",
     "@ifYouCancel": {
         "description": "Header for consequences list"
@@ -12104,6 +12106,7 @@
     "referralClaimShort": "دریافت",
     "paymentDeclinedTitle": "کارت شما رد شد",
     "paymentDeclinedMonthlyMessage": "کارت را به‌روزرسانی کنید یا {plan} را با ماهانه {price} برگردانید",
+    "trialChargeDeclinedMessage": "طرح Omi شما شروع نشد. برای فعال کردن آن، کارت خود را به‌روز کنید.",
     "paymentDeclinedMessage": "برای بازگرداندن {plan} کارت را به‌روزرسانی کنید",
     "hasLinkedTasksLabel": "دارای کارهای مرتبط",
     "hasTasksFilter": "دارای کار",
@@ -12287,6 +12290,9 @@
     "firstMemoryGotYourVoice": "صدایتان را شناختیم",
     "paywallTrialPerMonth": "{price}/ماه",
     "firstMemoryKeepTalking": "به صحبت ادامه دهید…",
+    "pairingClosedCheckLight": "چراغی روشن نیست؟ یک بار دکمه را فشار دهید تا روشن شود.",
+    "pairingClosedCheckCharge": "هنوز چراغ روشن نیست؟ چند دقیقه شارژش کنید.",
+    "pairingClosedCheckNear": "Omi را کنار گوشی نگه دارید و دوباره امتحان کنید.",
     "pairingPickerClosed": "پنجره جفت‌سازی بسته شد.",
     "syncCardNoNewRecordings": "ضبط جدیدی برای همگام‌سازی نیست",
     "localAudioKeepRecentConfirmTitle": "فقط ۷ روز اخیر نگه داشته شود؟",
@@ -12629,5 +12635,13 @@
     "activityLogTidiedPeople": "{count, plural, =1{۱ نفر مرتب شد} other{{count} نفر مرتب شدند}}",
     "yourDaysRecapTonight": "خلاصه امشب ساعت {time}",
     "yourDaysNextMonth": "ماه بعد",
-    "yourDaysAskAboutWeek": "پرسش درباره این هفته"
+    "yourDaysAskAboutWeek": "پرسش درباره این هفته",
+    "homeListeningHintMessage": "مثل همیشه صحبت کنید. چند دقیقه پس از پایان، خلاصه نمایش داده می‌شود.",
+    "homeSampleConversationTitle": "نخستین روز شما با Omi",
+    "homeSampleConversationLabel": "نمونه",
+    "homeSampleConversationSummary": "مطب دندانپزشکی باید وقت جرم‌گیری پنجشنبه شما را جابه‌جا کند. جمعه ساعت ۱۰ را پیشنهاد دادند و اگر تا چهارشنبه تماس بگیرید نگهش می‌دارند.",
+    "homeSampleConversationTask": "تا چهارشنبه با مطب دندانپزشکی تماس بگیر و جمعه ساعت ۱۰ را تأیید کن",
+    "homeSampleConversationLine1": "سلام، از مطب دندانپزشکی تماس می‌گیریم. باید وقت جرم‌گیری پنجشنبه شما را جابه‌جا کنیم.",
+    "homeSampleConversationLine2": "شاید جمعه بشود. بررسی می‌کنم و دوباره تماس می‌گیرم.",
+    "homeSampleConversationLine3": "حتماً. جمعه ساعت ۱۰ خالی است. تا چهارشنبه تماس بگیرید تا نگهش داریم."
 }

@@ -30,6 +30,7 @@ import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
 import 'package:omi/pages/conversations/home_rows.dart' show isFailedConversation;
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
+import 'package:omi/pages/conversations/home/home_sample_conversation.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home_rows_health.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
@@ -51,6 +52,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart' show ConversationTileState;
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
+import 'package:omi/services/experiments/home_sample_conversation_gate.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_words_log.dart';
 import 'package:omi/services/live_preview/speech_after_end.dart';
@@ -157,7 +159,12 @@ String conversationLoadMoreFilterKey({
 /// scrolls. Search, folders, starred and places live in the search overlay the header's search
 /// button opens.
 class ConversationsPage extends StatefulWidget {
-  const ConversationsPage({super.key, this.requestInitialLoad = true, this.pendingWork, this.openDaySummary});
+  const ConversationsPage({
+    super.key,
+    this.requestInitialLoad = true,
+    this.pendingWork,
+    this.openDaySummary,
+  });
 
   /// Production stays true. Widget tests that already call
   /// [ConversationProvider.getInitialConversations] inside `runAsync` pass
@@ -396,6 +403,15 @@ class _ConversationsPageState extends State<ConversationsPage>
 
   PendingWorkStore get _pendingWork => widget.pendingWork ?? PendingWorkStore.instance;
 
+  void _onSampleFlag() {
+    if (mounted) setState(() {});
+  }
+
+  void _dismissSample(String uid) {
+    unawaited(HomeSampleConversation.retire(uid));
+    if (mounted) setState(() {});
+  }
+
   /// Rebuilds rows whose in-progress state can pass its deadline with nothing else changing.
   Timer? _deadlineTicker;
 
@@ -416,6 +432,7 @@ class _ConversationsPageState extends State<ConversationsPage>
       setState(() {});
     });
     unawaited(_pendingWork.refresh());
+    HomeSampleConversationGate.listenable.addListener(_onSampleFlag);
     // v3 Home knows its mode from the first frame, so a cache this account wrote holds the skeleton
     // from then on. The other Homes learn theirs from a read, and keep the skeleton.
     final conversations = context.read<ConversationProvider>();
@@ -579,6 +596,7 @@ class _ConversationsPageState extends State<ConversationsPage>
 
   @override
   void dispose() {
+    HomeSampleConversationGate.listenable.removeListener(_onSampleFlag);
     if (_v3Watching) _v3?.unwatch();
     _v3Watching = false;
     _stopV3Quick();
@@ -947,8 +965,64 @@ class _ConversationsPageState extends State<ConversationsPage>
       items.add(const SizedBox(height: 10));
     }
 
+    // The sample conversation: drawn here only, never a conversation in any provider or count.
+    final sampleUid = SharedPreferencesUtil().uid;
+    var sampleRetired = HomeSampleConversation.retired(sampleUid);
+    if (!sampleRetired && convoProvider.conversations.isNotEmpty) {
+      // A real conversation exists: the sample is gone for good on this account.
+      sampleRetired = true;
+      unawaited(HomeSampleConversation.retire(sampleUid));
+    }
+    // Everything but the flag: only then does Home ask for it (own request, once per 15 minutes).
+    final sampleEligible = HomeSampleConversation.shows(
+      flagOn: true,
+      retired: sampleRetired,
+      defaultView: defaultView,
+      filtered: convoProvider.hasActiveHomeFilter,
+      loadedEmpty: apiPhase == ApiViewPhase.empty && !_isBootstrapping,
+      loading: loading,
+      loadFailed: convoProvider.conversationsLoadFailed,
+      hasListRows: hasListRows,
+      conversations: convoProvider.conversations.length + processing.length,
+      explainingRecording: convoProvider.homeEmptyExplanation != HomeEmptyExplanation.none,
+    );
+    if (sampleEligible) WidgetsBinding.instance.addPostFrameCallback((_) => HomeSampleConversationGate.refreshIfDue());
+    // Until this session's answer says on, Home is today's Home.
+    final showSample = sampleEligible && HomeSampleConversationGate.enabled;
+    if (showSample) WidgetsBinding.instance.addPostFrameCallback((_) => HomeSampleConversation.noteShown(sampleUid));
+
+    // Clears the floating chat bar, or the taller merge action bar that replaces it in selection mode;
+    // both sit on top of the same system inset.
+    final bottomClearance =
+        convoProvider.isSelectionModeActive ? 160 + homeBottomInset(context) : homeChatBarClearance(context);
+
+    // An Omi capture row is all Home shows: nothing listed, no call, finish, filter or explanation.
+    // Whether that capture is listening right now is the hint's own select (HomeListeningHint).
+    final liveRow = model.rows.length == 1 ? model.rows.single : null;
+    final omiCaptureOnly = !hasListRows &&
+        defaultView &&
+        !callActive &&
+        !convoProvider.hasActiveHomeFilter &&
+        convoProvider.homeEmptyExplanation == HomeEmptyExplanation.none &&
+        liveRow is HomeLiveRow &&
+        liveRow.kind == HomeLiveKind.capture &&
+        !(v3?.suppressListeningAfterFinish(captureId) ?? false);
+
     final Widget body;
-    if (_cacheReadPending && !hasListRows) {
+    // The listening hint goes in Today's box, right under the row it explains (before any prompt).
+    var listeningHint = false;
+    if (showSample) {
+      listeningHint = omiCaptureOnly;
+      // Under the Listening row when one is open. The list itself is still empty: the empty
+      // state's typed key stays on it. The sample is not a conversation: the listening hint still
+      // shows, in Today's box under that row.
+      body = SliverToBoxAdapter(
+        child: KeyedSubtree(
+          key: const ValueKey('omi.conversations.empty'),
+          child: HomeSampleConversationRow(onDismiss: () => _dismissSample(sampleUid)),
+        ),
+      );
+    } else if (_cacheReadPending && !hasListRows) {
       body = const SliverToBoxAdapter(child: SizedBox.shrink());
     } else if (_isBootstrapping && !hasListRows) {
       body = _buildLoadingShimmer();
@@ -962,6 +1036,11 @@ class _ConversationsPageState extends State<ConversationsPage>
       );
     } else if (!hasListRows && loading) {
       body = _buildLoadingShimmer();
+    } else if (omiCaptureOnly) {
+      // Only an Omi's Listening row, nothing listed yet: say when the conversation shows up (flag
+      // home-empty-listening-hint; off keeps the row alone).
+      listeningHint = true;
+      body = const SliverToBoxAdapter(child: SizedBox.shrink());
     } else if (!hasListRows && !model.isEmpty) {
       // Only the live row (or Finishing…): it opens Today on its own, with no hero under it.
       body = const SliverToBoxAdapter(child: SizedBox.shrink());
@@ -1041,6 +1120,9 @@ class _ConversationsPageState extends State<ConversationsPage>
               SliverToBoxAdapter(
                 child: Column(children: [
                   ...todayLead,
+                  // Not const: rebuilt with Home, so Home's one-minute rebuild can ask for its rule again.
+                  // ignore: prefer_const_constructors
+                  if (listeningHint) HomeListeningHint(),
                   HomePromptHeading(
                     key: const ValueKey('today_prompt'),
                     heading: todayLead.isEmpty ? DateListItem(date: homeDay(now), isFirst: true) : null,
@@ -1054,15 +1136,7 @@ class _ConversationsPageState extends State<ConversationsPage>
             if (hasListRows && showTypedStatus && apiPhase != ApiViewPhase.empty)
               SliverToBoxAdapter(child: ConversationApiStatus(provider: convoProvider)),
             body,
-            // Clears the floating chat bar, or the taller merge action bar that replaces it in
-            // selection mode; both sit on top of the same system inset.
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: convoProvider.isSelectionModeActive
-                    ? 160 + homeBottomInset(context)
-                    : homeChatBarClearance(context),
-              ),
-            ),
+            SliverToBoxAdapter(child: SizedBox(height: bottomClearance)),
           ],
         ),
       ),

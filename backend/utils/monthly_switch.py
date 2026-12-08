@@ -328,7 +328,9 @@ def switch(uid: str, subscription_id: str, price_id: str, expected_amount: int, 
     if not invoice_id:
         raise Refused('no_open_invoice')
     invoice = stripe.Invoice.retrieve(invoice_id).to_dict()
-    if payment_issue_from_stripe(uid, sub, invoice) is None:
+    issue = payment_issue_from_stripe(uid, sub, invoice)
+    # A declined first charge after a trial is fixed by updating the card, never by a switch.
+    if issue is None or issue.kind != 'renewal_declined':
         raise Refused('no_payment_issue')
     reason = refusal(sub, invoice)
     if reason:

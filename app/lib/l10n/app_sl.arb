@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "Vaše brezplačno preizkusno obdobje traja do {date}. Do takrat ne plačate ničesar.",
+    "keepMyTrial": "Obdrži preizkus",
     "ifYouCancel": "Če prekličeš:",
     "@ifYouCancel": {
         "description": "Header for consequences list"
@@ -12104,6 +12106,7 @@
     "referralClaimShort": "Prevzemi",
     "paymentDeclinedTitle": "Vaša kartica je bila zavrnjena",
     "paymentDeclinedMonthlyMessage": "Posodobite kartico ali znova dobite {plan} za {price} na mesec",
+    "trialChargeDeclinedMessage": "Vaš paket Omi se ni začel. Posodobite kartico, da ga vklopite.",
     "paymentDeclinedMessage": "Posodobite kartico, da znova dobite {plan}",
     "hasLinkedTasksLabel": "Ima povezane naloge",
     "hasTasksFilter": "Z nalogami",
@@ -12287,6 +12290,9 @@
     "firstMemoryGotYourVoice": "Tvoj glas je prepoznan",
     "paywallTrialPerMonth": "{price}/mes.",
     "firstMemoryKeepTalking": "Nadaljuj z govorom…",
+    "pairingClosedCheckLight": "Ni lučke? Enkrat pritisnite gumb, da ga vklopite.",
+    "pairingClosedCheckCharge": "Še vedno ni lučke? Polnite ga nekaj minut.",
+    "pairingClosedCheckNear": "Držite Omi ob telefonu in poskusite znova.",
     "pairingPickerClosed": "Okno za povezovanje je bilo zaprto.",
     "syncCardNoNewRecordings": "Ni novih posnetkov za sinhronizacijo",
     "localAudioKeepRecentConfirmTitle": "Želite obdržati samo zadnjih 7 dni?",
@@ -12629,5 +12635,13 @@
     "activityLogTidiedPeople": "{count, plural, =1{Počiščena 1 oseba} other{Počiščene osebe: {count}}}",
     "yourDaysRecapTonight": "povzetek danes zvečer ob {time}",
     "yourDaysNextMonth": "Naslednji mesec",
-    "yourDaysAskAboutWeek": "Vprašaj o tem tednu"
+    "yourDaysAskAboutWeek": "Vprašaj o tem tednu",
+    "homeListeningHintMessage": "Govorite kot običajno. Povzetek se prikaže nekaj minut po tem, ko končate.",
+    "homeSampleConversationTitle": "Vaš prvi dan z Omijem",
+    "homeSampleConversationLabel": "Primer",
+    "homeSampleConversationSummary": "Zobna ambulanta mora prestaviti vaše čiščenje zob s četrtka. Ponudili so petek ob 10 in ga bodo zadržali, če jih pokličete do srede.",
+    "homeSampleConversationTask": "Do srede poklicati zobno ambulanto in potrditi petek ob 10",
+    "homeSampleConversationLine1": "Pozdravljeni, kličemo iz zobne ambulante. Prestaviti moramo vaše čiščenje zob v četrtek.",
+    "homeSampleConversationLine2": "Petek bi lahko ustrezal. Preverim in vas pokličem nazaj.",
+    "homeSampleConversationLine3": "Velja. Petek ob 10 je prost. Pokličite do srede in ga zadržimo."
 }
