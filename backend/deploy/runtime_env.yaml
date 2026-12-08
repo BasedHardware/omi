@@ -7453,7 +7453,7 @@ environments:
             DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
-            SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
+            SILENT_DEVICE_PUSH_MODE: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery

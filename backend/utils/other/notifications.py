@@ -529,8 +529,12 @@ async def start_cron_job() -> None:
         # job-lock fail-open (Redis maxmemory). Summaries still fail-open.
         if acquired:
             await send_daily_notification()
-            await _run_silent_device_push()
-        summary_outcome = await send_daily_summary_notification()
+        # Beside the recap, never ahead of it: the recap starts on time whatever the pass does.
+        silent_pass = asyncio.ensure_future(_run_silent_device_push(acquired))
+        try:
+            summary_outcome = await send_daily_summary_notification()
+        finally:
+            await silent_pass
         if not summary_outcome.ok:
             logger.error('Daily summary cron run failed: %s', summary_outcome.error_text)
     finally:
@@ -538,10 +542,10 @@ async def start_cron_job() -> None:
             await run_blocking(db_executor, redis_db.release_notifications_job_run_lock, token)
 
 
-async def _run_silent_device_push() -> None:
-    """The 48 h silent-device push pass; off by env, and neither its failure nor a hang costs the recap."""
-    if silent_device_push_mode() == SILENT_DEVICE_MODE_OFF:
-        return  # off schedules no task, so it cannot delay the recap
+async def _run_silent_device_push(run_locked: bool) -> None:
+    """The silent-device push pass; off by env, and neither its failure nor a hang costs the recap."""
+    if not run_locked or silent_device_push_mode() == SILENT_DEVICE_MODE_OFF:
+        return  # no pass without the job's run lock, and off reads nothing
     try:
         await asyncio.wait_for(run_silent_device_push(), timeout=SILENT_DEVICE_PASS_TIMEOUT_SECONDS)
     except Exception as error:
