@@ -1019,6 +1019,8 @@ def _reapply_current_manual_assignments(uid: str, write_data: dict, existing: di
         for field in ('transcript_segments', 'transcript_segments_compressed', 'data_protection_level'):
             if field in existing:
                 write_data[field] = existing[field]
+        if isinstance(write_data.get('speaker_resolution'), dict):
+            write_data['speaker_resolution']['owner_profile_compared'] = None
         return
     receipt = decode_manual_speaker_assignments(
         uid, existing.get('manual_speaker_assignments'), bool(existing.get('manual_speaker_assignments_compressed'))
@@ -6380,7 +6382,14 @@ def get_last_completed_conversation(uid: str) -> Optional[dict]:
 
 
 def promote_final_pass_if_current(
-    uid, conversation_id, segments, *, expected_updated_at, clock_offset, firestore_client=None
+    uid,
+    conversation_id,
+    segments,
+    *,
+    expected_updated_at,
+    clock_offset,
+    owner_profile_compared=False,
+    firestore_client=None,
 ):
     """Revision-fenced speaker-only promotion preserving the stored transcript."""
     if expected_updated_at is None or not authoritative_for(uid):
@@ -6433,6 +6442,16 @@ def promote_final_pass_if_current(
         )
         patch['speaker_resolution'] = {
             'status': 'resolved',
+            'owner_profile_compared': (
+                True
+                if owner_profile_compared
+                and all(
+                    s.get('speaker_identity_status') != 'no_match'
+                    or str(s.get('speaker_match_source') or '').startswith('final_centroid:')
+                    for s in patch['transcript_segments']
+                )
+                else None
+            ),
             'participant_speaker_ids': sorted(
                 {
                     s['speaker_id']

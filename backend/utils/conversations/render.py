@@ -154,6 +154,7 @@ def _strip_match_scores(conv: Dict[str, Any]) -> Dict[str, Any]:
     resolution = conv.get('speaker_resolution')
     if isinstance(resolution, dict):
         resolution.pop('input_membership_sha256', None)
+        resolution.pop('owner_profile_compared', None)
     for segment in conv.get('transcript_segments') or []:
         if isinstance(segment, dict):
             segment.pop('speaker_match_scores', None)
