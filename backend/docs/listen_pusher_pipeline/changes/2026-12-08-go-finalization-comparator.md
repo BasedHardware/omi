@@ -5,8 +5,10 @@ closed-to-summary histogram and finalization dead-letter counter. Each event
 still contributes once to its metric. Dashboard queries that aggregate the
 existing metric and bucket names include both populations. The rollout guard
 can select the ordinary sync population. Serving processes export empty
-comparator series and the four admission label pairs at startup. Python
-admissions are counted after creation of an eligible sync conversation.
+comparator series and the bounded admission label pairs at startup. Python
+admissions are counted after creation of an eligible sync conversation, or
+after Python settles a hold that was still a Go candidate. An eligible
+creation offered to Go that stays on Python uses the `pin_declined` reason.
 
 The `backend` and `backend-sync` Cloud Run scrape profiles keep these series
 and attach the receiving revision. The cohort CLI targets the shared

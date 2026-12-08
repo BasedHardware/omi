@@ -43,7 +43,7 @@ from database.firestore_transaction_retry import FirestoreContentionExhausted
 from models.finalization_owner import eligible_new_source
 from models.conversation_enums import ConversationStatus
 from utils.conversations import finalization_status
-from utils.sync import go_finalization
+from utils.sync import go_finalization, processing_hold
 from utils.cloud_tasks import (
     enqueue_listen_finalization_job,
     is_listen_finalization_dispatch_configured,
@@ -253,13 +253,12 @@ def ingest_sync_conversation(
     if created:
         if assigned.get('finalization_engine') == 'pending':
             record_admission('go', 'admitted')
-        elif (
-            decision is not None
-            and decision[0] == 'python'
-            and not assigned.get('sync_merged_from')
-            and eligible_new_source(assigned)
-        ):
-            record_admission(*decision)
+        elif decision is not None and not assigned.get('sync_merged_from') and eligible_new_source(assigned):
+            hold = assigned.get(processing_hold.FIELD) or {}
+            # A held Go candidate is counted when its owner is settled.
+            if hold.get(processing_hold.GO_CANDIDATE) is not True:
+                reason = decision[1] if decision[0] == 'python' else 'pin_declined'
+                record_admission('python', reason)
         observe_completed_conversation_shape(uid, assigned)
     return assigned, created, survivors
 

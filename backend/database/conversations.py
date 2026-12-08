@@ -6546,7 +6546,7 @@ def complete_sync_processing_hold(
     def finish(transaction, observed=None):
         existing = observed if observed is not None else ref.get(transaction=transaction).to_dict() or {}
         if not python_owns_finalization(existing):
-            return False
+            return False, False
         deleting = deletion.get(transaction=transaction)
         deletion_status = normalize_account_deletion_status(
             marker_exists=deleting.exists, raw_status=(deleting.to_dict() or {}).get('wipe_status')
@@ -6557,7 +6557,7 @@ def complete_sync_processing_hold(
             or existing.get('deleted')
             or existing.get('sync_content_revision') != expected_revision
         ):
-            return False
+            return False, False
         state = dict(existing.get(processing_hold.FIELD) or {})
         if go_hold is not None:
             from models.finalization_owner import PIN_AUTHORITY_FIELD
@@ -6573,7 +6573,7 @@ def complete_sync_processing_hold(
                 .get(transaction=transaction)
                 .exists
             ):
-                return False
+                return False, False
         updates = processing_hold.settlement_patch(
             existing,
             snapshot,
@@ -6584,13 +6584,13 @@ def complete_sync_processing_hold(
         if go_hold is not None:
             authority = pin_authority(transaction, client, uid)
             if authority is None:
-                return False
+                return False, False
             updates[PIN_AUTHORITY_FIELD] = authority
         if observed is None:
             transaction.update(ref, updates)
         else:
             transaction.update(ref, updates, option=firestore.LastUpdateOption(observed['updated_at']))
-        return True
+        return True, go_hold is None and state.get(processing_hold.GO_CANDIDATE) is True
 
     if (
         go_hold is not None
@@ -6602,9 +6602,15 @@ def complete_sync_processing_hold(
         # The callback already read this exact source. Enroll both deletion
         # authorities live and use the source's server version at commit.
         try:
-            return run_transactional(client, finish, go_source)
+            written, _ = run_transactional(client, finish, go_source)
+            return written
         except (FailedPrecondition, NotFound):
             # A concurrent metadata update can be compatible with the same
             # hold. Re-evaluate the normal predicates against the current row.
             pass
-    return run_transactional(client, finish)
+    written, declined_go_pin = run_transactional(client, finish)
+    if declined_go_pin:
+        from utils.rollout.go_finalization_admission import record_admission
+
+        record_admission('python', 'pin_declined')
+    return written

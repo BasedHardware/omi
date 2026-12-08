@@ -160,6 +160,29 @@ def test_python_admission_counts_only_a_committed_ordinary_sync_creation(monkeyp
     record.assert_called_once_with('python', 'not_member')
 
 
+@pytest.mark.parametrize(
+    ('ownership', 'expected_admission'),
+    [
+        ({}, ('python', 'pin_declined')),
+        ({'finalization_engine': 'pending'}, ('go', 'admitted')),
+        ({'sync_processing_hold': {'held': True, 'go_admission_candidate': True}}, None),
+    ],
+)
+def test_go_offer_accounts_for_the_committed_admission(monkeypatch, ownership, expected_admission):
+    row = {'id': 'new', 'status': 'completed', 'source': 'omi', 'data_protection_level': 'standard', **ownership}
+    monkeypatch.setattr(lifecycle_service.go_finalization, 'new_source_decision', lambda uid: ('go', 'admitted'))
+    monkeypatch.setattr(conversations_db, 'assign_sync_conversation', lambda *_args, **_kwargs: (row, True, []))
+    record = Mock()
+    monkeypatch.setattr(lifecycle_service, 'record_admission', record)
+
+    lifecycle_service.ingest_sync_conversation('uid', {'status': 'completed'})
+
+    if expected_admission is None:
+        record.assert_not_called()
+    else:
+        record.assert_called_once_with(*expected_admission)
+
+
 def test_lifecycle_service_allows_only_declared_transitions(lifecycle_store):
     lifecycle_store.put_conversation(
         'uid', 'conversation', status=ConversationStatus.in_progress.value, discarded=False

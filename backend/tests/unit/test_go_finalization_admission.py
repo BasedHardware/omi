@@ -226,7 +226,13 @@ def test_closed_and_non_member_paths_add_no_firestore_operations(monkeypatch):
 
 def test_admission_labels_exist_before_the_first_decision():
     labels = {tuple(sample.labels.values()) for sample in admission.ADMISSIONS.collect()[0].samples}
-    assert labels == {('python', 'closed'), ('python', 'not_member'), ('go', 'admitted'), ('go', 'bucket')}
+    assert labels == {
+        ('python', 'closed'),
+        ('python', 'not_member'),
+        ('python', 'pin_declined'),
+        ('go', 'admitted'),
+        ('go', 'bucket'),
+    }
 
 
 @pytest.mark.parametrize('reason', ['admitted', 'bucket'])
