@@ -15,6 +15,29 @@ def jobs(text):
     return dict(zip(chunks[1::2], chunks[2::2]))
 
 
+def permissions(text, indentation):
+    """Return a permissions mapping, or None when the block is absent."""
+    header = " " * indentation + "permissions:"
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if line != header:
+            continue
+        result = {}
+        for entry in lines[index + 1:]:
+            if not entry.strip() or entry.lstrip().startswith("#"):
+                continue
+            entry_indent = len(entry) - len(entry.lstrip())
+            if entry_indent <= indentation:
+                break
+            if entry_indent != indentation + 2:
+                continue
+            match = re.fullmatch(r"([\w-]+): (read|write|none)", entry.strip())
+            if match:
+                result[match.group(1)] = match.group(2)
+        return result
+    return None
+
+
 # Deliberate, reviewed budget changes to nightly-reusable jobs. The default
 # contract is that a PR never changes a reusable job's runner or timeout, so
 # the nightly graph's cost stays what CI budgets. Record the new value here
@@ -242,6 +265,38 @@ class WorkflowTests(unittest.TestCase):
                         self.assertRegex(body, r"if: .*github.event_name == 'merge_group' && failure\(\)", name)
                     if "issues: write" in body or "id-token: write" in body:
                         self.assertRegex(body, r"if: .*inputs\.nightly_main_sha == ''", name)
+
+    def test_nightly_callers_grant_callee_permissions(self):
+        levels = {"none": 0, "read": 1, "write": 2}
+        nightly_permissions = permissions(self.nightly, 0) or {}
+        violations = []
+        for caller, caller_body in jobs(self.nightly).items():
+            callee = re.search(r"(?m)^    uses: \./\.github/workflows/([\w-]+\.yml)$", caller_body)
+            if not callee:
+                continue
+            filename = callee.group(1)
+            caller_permissions = permissions(caller_body, 4)
+            if caller_permissions is None:
+                caller_permissions = nightly_permissions
+
+            callee_text = (WORKFLOWS / filename).read_text()
+            callee_workflow_permissions = permissions(callee_text, 0)
+            for callee_job, body in jobs(callee_text).items():
+                callee_permissions = permissions(body, 4)
+                if callee_permissions is None:
+                    callee_permissions = callee_workflow_permissions
+                if callee_permissions is None:
+                    # An undeclared callee permission map inherits the caller's ceiling.
+                    continue
+                for permission, requested in callee_permissions.items():
+                    granted = caller_permissions.get(permission, "none")
+                    if levels[requested] > levels[granted]:
+                        violations.append(
+                            f"nightly job '{caller}' grants {permission}:{granted}, "
+                            f"but callee job '{callee_job}' in '{filename}' requests "
+                            f"{permission}:{requested}"
+                        )
+        self.assertEqual(violations, [], "\n".join(violations))
 
     def test_reusable_jobs_keep_their_existing_runner_and_timeout(self):
         # Compare with this tree's integration base, never a newer main fetched

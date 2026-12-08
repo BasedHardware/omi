@@ -84,6 +84,11 @@ jobs:
     uses: ./.github/workflows/backend-go-checks.yml
     with:
       nightly_main_sha: ${{ needs.source.outputs.main_sha }}
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+      pull-requests: read
 
   desktop-backend-contracts:
     needs: source
