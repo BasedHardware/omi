@@ -6215,7 +6215,7 @@
     "gcp_backend_pusher_auto_deploy.yml": {
       "name": "Auto Deploy Backend Pusher to GKE (Development)",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory. 2026-10-21 plan B B2: backend/omi_logging.py added to the pusher source-closure paths. 2026-10-22 plan B B3: backend/Dockerfile.roles added \u2014 a qualification may name the backend-pusher role image, so its image definition joins the bake trigger closure. SCA-4763: the canary inverse helper and pusher_image_rehearsal.py added, so a change to the code that produces the canary inverse receipt requires a fresh qualification; later SCA-4763 fix: pusher_image_only.py and pusher_canary_from_live.py join the closure because source admission compares them, so a verifier change must re-qualify main. SCA-6744 adds the Listen route reader and guard to the main-push closure so the prior dev receipt is replaced when the listener source controls change. Retired dev monitor.omiapi.com alert-route steps and verify_pusher_live_alert_route.py push path. SCA-6392 also qualifies main after changes to monitoring alert definitions because source admission binds that directory.",
+      "rationale": "Initial workflow inventory. 2026-10-21 plan B B2: backend/omi_logging.py added to the pusher source-closure paths. 2026-10-22 plan B B3: backend/Dockerfile.roles added \u2014 a qualification may name the backend-pusher role image, so its image definition joins the bake trigger closure. SCA-4763: the canary inverse helper and pusher_image_rehearsal.py added, so a change to the code that produces the canary inverse receipt requires a fresh qualification; later SCA-4763 fix: pusher_image_only.py and pusher_canary_from_live.py join the closure because source admission compares them, so a verifier change must re-qualify main. SCA-6744 adds the Listen route reader and guard to the main-push closure so the prior dev receipt is replaced when the listener source controls change. Retired dev monitor.omiapi.com alert-route steps and verify_pusher_live_alert_route.py push path. SCA-6392 also qualifies main after changes to monitoring alert definitions because source admission binds that directory. SCA-6392 adds verify_pusher_image_revision_label.py to the closure: the guard that reads the pushed digest's source revision label gates the receipt, so a change to it must re-qualify main.",
       "triggers": {
         "push": {
           "branches": [
@@ -6238,6 +6238,7 @@
             "backend/scripts/verify_pusher_source_closure.py",
             "backend/scripts/verify_pusher_live_deployment_gate.py",
             "backend/scripts/verify_pusher_dev_observability.py",
+            "backend/scripts/verify_pusher_image_revision_label.py",
             "backend/scripts/verify_pusher_promotion_evidence.py",
             "backend/scripts/pusher_release_receipt.py",
             "backend/scripts/pusher_semantic_probe.py",
