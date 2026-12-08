@@ -81,6 +81,7 @@
     "based-hardware-batch-pipeline-staging": {
       "env": "BUCKET_BATCH_PIPELINE",
       "project": "based-hardware",
+      "note": "David 2026-12-08 (SCA-6157): unclaimed free-tier allowance_held audio still parked after rollover has 60-day server retention from staging. At day 59 the job enters dead/input_expiring before the day-60 GCS lifecycle Delete. The phone retains its local copy.",
       "protected_prefixes": [""],
       "holds": ["allowance_hold_retry_max", "vendor_failover_held_stale_grace_max", "scheduler_requeue_delay_max",
                 "artifact_cleanup_after_projection", "upload_pending", "batch_finalization_alarm"],

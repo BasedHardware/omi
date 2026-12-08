@@ -2,12 +2,12 @@
 
 Current `held / allowance_exhausted` GPU jobs enter `allowance_held` with
 `merge_pending=false`. Every recording, immutable identity, attempt history,
-policy snapshot and obligation remains. Parking deletes nothing, but the staged
-input still sits in the 60-day staging bucket. A hold that is still unreleased at
-day 59 enters the `input_expiring` backstop described in
-[held-staging-inputs.md](held-staging-inputs.md#allowance-holds-day-59-is-a-backstop);
-under David's 2026-12-01 ruling the idle backlog lane releases it long before then. A
-previous sticky hold without a current decision never qualifies. Provider-STT,
+policy snapshot and obligation remains when the job enters the hold. Unclaimed
+free-tier staged audio still parked after rollover has 60-day server retention,
+measured from staging. At day 59 the backstop moves the held job to
+`dead/input_expiring` ahead of the day-60 GCS staging lifecycle deletion.
+See [held-staging-inputs.md](held-staging-inputs.md#allowance-holds-day-59-is-a-backstop).
+A previous sticky hold without a current decision never qualifies. Provider-STT,
 fair-use, budget-only denials, allowed/decisionless retries and worker failures
 keep their existing recovery.
 
@@ -305,14 +305,13 @@ If any remain, investigate the controller and recheck before rollover.
 Rollback sets the switch `off` on backend-integration. The next rollover then
 re-offers as before.
 
-Accumulation and expiry (panel F1/F3): with the switch on, held stock is no
-longer drained monthly; until the manual Process path (SCA-6157 C) ships it
-leaves only through an authority change. David's policy (2026-12-01) is warn,
-then expire: staged audio is deleted by the 60-day bucket lifecycle. This PR
-must not merge before the bounded exit for `allowance_held` staged input
-(#26512: age alert at 51 days and a reasoned dead-letter before deletion) and
-its `retention_contract.json` hold declaration. Watch
-`omi_batch_allowance_held_units`; it is expected to grow between rollovers.
+David approved 60-day server retention on 2026-12-08 for unclaimed free-tier
+`allowance_held` audio still parked after rollover. The staged-input age
+warning at 51 days and the day-59 terminal backstop were added in #26512. GCS
+deletes the staged object under the day-60 lifecycle rule. The phone retains
+its local copy through #26970. Once #27016 is serving and enabled, idle workers
+can drain closed-month held audio when spare capacity exists. Watch
+`omi_batch_allowance_held_units` between rollovers.
 
 ## Legacy (pre-December) stock (SCA-6157, December 2026)
 

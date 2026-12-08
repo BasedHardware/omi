@@ -360,10 +360,12 @@ STATES = (
             alert_required=False,
             deadline_exemption=(
                 'SCA-2195/SCA-6157: an owner authority change (plan, grant, support credit) or the owner releases it; '
-                'a month rollover alone does not. Staged input ages out at the 60-day bucket lifecycle.'
+                'a month rollover alone does not. Unclaimed free-tier audio still parked after rollover has '
+                '60-day server retention from staging, with a day-59 dead/input_expiring transition before '
+                'the day-60 GCS lifecycle deletion. The phone retains its local copy.'
             ),
             entry_writers=(Writer('database/batch_pipeline_allowance_hold.py', 'park'),),
-            note='Current held/allowance_exhausted only; custody retained, outside retry and pending-work sweeps.',
+            note='Current held/allowance_exhausted only. Outside retry and pending-work sweeps.',
         ),
     )
     + tuple(
