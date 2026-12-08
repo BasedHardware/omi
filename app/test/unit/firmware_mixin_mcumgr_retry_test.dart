@@ -83,6 +83,67 @@ void main() {
       expect(provider.resets, recovered ? 0 : 1);
     });
   }
+
+  testWidgets('preserves stage failureClass when update throws after upload starts', (tester) async {
+    final first = _Manager(errorCode: 'OtherError', emitState: mcumgr.FirmwareUpgradeState.upload);
+    final second = _Manager(errorCode: null);
+    final factory = _Factory(first, second);
+    final provider = _DeviceProvider();
+    final analytics = _Analytics();
+    final key = GlobalKey<_FirmwareState>();
+    await tester.pumpWidget(InheritedProvider<DeviceProvider>.value(
+      value: provider,
+      child: _FirmwareHarness(key: key, factory: factory, analytics: analytics),
+    ));
+    final state = key.currentState!;
+
+    await tester.runAsync(() async {
+      final directory = await Directory.systemTemp.createTemp('firmware-stage-');
+      try {
+        final file = await File('${directory.path}/firmware.zip').writeAsBytes([1]);
+        await state.startMCUDfu(BtDevice.empty(), zipFilePath: file.path);
+      } finally {
+        await directory.delete(recursive: true);
+      }
+    });
+    await tester.pump();
+
+    expect(factory.acquisitions, 1);
+    expect(analytics.events.map((row) => row.name), ['Firmware Update Started', 'Firmware Update Failed']);
+    expect(analytics.events.last.properties['failure_class'], 'upload_error');
+  });
+
+  testWidgets('bounds a wedged kill cleanup so a subsequent update still starts', (tester) async {
+    final hungKill = Completer<void>();
+    final first = _Manager(errorCode: 'OtherError', killCompleter: hungKill);
+    final second = _Manager(errorCode: null);
+    final factory = _Factory(first, second, expectFirstKillCompleted: false);
+    final provider = _DeviceProvider();
+    final analytics = _Analytics();
+    final key = GlobalKey<_FirmwareState>();
+    await tester.pumpWidget(InheritedProvider<DeviceProvider>.value(
+      value: provider,
+      child: _FirmwareHarness(key: key, factory: factory, analytics: analytics),
+    ));
+    final state = key.currentState!;
+
+    await tester.runAsync(() async {
+      final directory = await Directory.systemTemp.createTemp('firmware-wedged-kill-');
+      try {
+        final file = await File('${directory.path}/firmware.zip').writeAsBytes([1]);
+        await state.startMCUDfu(BtDevice.empty(), zipFilePath: file.path);
+        await state.startMCUDfu(BtDevice.empty(), zipFilePath: file.path);
+      } finally {
+        hungKill.complete();
+        await directory.delete(recursive: true);
+      }
+    });
+    await tester.pump();
+
+    expect(factory.acquisitions, 2);
+    expect(second.updates, 1);
+    expect(state.isInstalling, isTrue);
+  });
 }
 
 class _FirmwareHarness extends StatefulWidget {
@@ -105,6 +166,9 @@ class _FirmwareState extends State<_FirmwareHarness> with FirmwareMixin<_Firmwar
   @override
   FirmwareUpdateTelemetry createFirmwareTelemetry(BtDevice device, String protocol) =>
       FirmwareUpdateTelemetry.start(device: device, protocol: protocol, analytics: widget.analytics);
+
+  @override
+  Duration get mcuCleanupTimeout => const Duration(milliseconds: 20);
 
   @override
   Future<void> waitBeforeMcuRetry() async => retryDelays++;
@@ -148,27 +212,30 @@ class _Analytics extends Fake implements AnalyticsManager {
 }
 
 class _Factory implements mcumgr.UpdateManagerFactory {
-  _Factory(this.first, this.second);
+  _Factory(this.first, this.second, {this.expectFirstKillCompleted = true});
 
   final _Manager first;
   final _Manager second;
+  final bool expectFirstKillCompleted;
   int acquisitions = 0;
 
   @override
   Future<mcumgr.FirmwareUpdateManager> getUpdateManager(String deviceId) async {
     if (acquisitions++ == 0) return first;
-    expect(first.kills, 1);
+    if (expectFirstKillCompleted) expect(first.kills, 1);
     expect(first.hasListeners, isFalse);
     return second;
   }
 }
 
 class _Manager extends Fake implements mcumgr.FirmwareUpdateManager {
-  _Manager({required this.errorCode, this.sendProgress = false});
+  _Manager({required this.errorCode, this.sendProgress = false, this.emitState, this.killCompleter});
 
   final String? errorCode;
   final bool sendProgress;
-  final states = StreamController<mcumgr.FirmwareUpgradeState>.broadcast();
+  final mcumgr.FirmwareUpgradeState? emitState;
+  final Completer<void>? killCompleter;
+  final states = StreamController<mcumgr.FirmwareUpgradeState>.broadcast(sync: true);
   final progress = StreamController<mcumgr.ProgressUpdate>.broadcast(sync: true);
   final logs = _Logger();
   int kills = 0;
@@ -191,6 +258,7 @@ class _Manager extends Fake implements mcumgr.FirmwareUpdateManager {
     mcumgr.FirmwareUpgradeConfiguration configuration = const mcumgr.FirmwareUpgradeConfiguration(),
   }) async {
     updates++;
+    if (emitState != null) states.add(emitState!);
     if (sendProgress) progress.add(mcumgr.ProgressUpdate(1, 2, DateTime.now()));
     if (errorCode != null) throw PlatformException(code: errorCode!);
   }
@@ -198,6 +266,7 @@ class _Manager extends Fake implements mcumgr.FirmwareUpdateManager {
   @override
   Future<void> kill() async {
     expect(hasListeners, isFalse);
+    if (killCompleter != null) await killCompleter!.future;
     kills++;
     await Future.wait([states.close(), progress.close(), logs.messages.close()]);
   }

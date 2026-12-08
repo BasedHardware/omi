@@ -181,13 +181,24 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     return startMCUDfu(btDevice, fileInAssets: fileInAssets, zipFilePath: zipFilePath);
   }
 
+  @visibleForTesting
+  Duration get mcuCleanupTimeout => const Duration(seconds: 5);
+
+  Future<void> _awaitMcuCleanup(String message) => killMcuUpdateManager().timeout(mcuCleanupTimeout, onTimeout: () {
+        Logger.debug(message);
+      });
+
   Future<void> killMcuUpdateManager() {
     final manager = _mcuUpdateManager;
     if (manager == null) return _mcuCleanup ?? Future<void>.value();
     _mcuUpdateManager = null;
     final subscriptions = List.of(_mcuSubscriptions);
     _mcuSubscriptions.clear();
-    return _mcuCleanup = _releaseMcuManager(manager, subscriptions);
+    late final Future<void> cleanup;
+    cleanup = _releaseMcuManager(manager, subscriptions).whenComplete(() {
+      if (identical(_mcuCleanup, cleanup)) _mcuCleanup = null;
+    });
+    return _mcuCleanup = cleanup;
   }
 
   Future<void> _releaseMcuManager(
@@ -249,7 +260,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
     try {
       // Read the archive once, even when the native handle needs to be reacquired.
       final images = await processZipFile(bytes);
-      await killMcuUpdateManager();
+      await _awaitMcuCleanup('DFU manager cleanup timed out before starting update');
       for (var attempt = 0; mounted; attempt++) {
         final manager = await managerFactory!.getUpdateManager(btDevice.id);
         if (!mounted) {
@@ -322,10 +333,10 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
               error.code == 'UpdateManagerDoesNotExist' &&
               !transportAdvanced;
           if (!canRetry) {
-            failTransport('native_dfu_error', error);
+            failTransport(failureClass(), error);
             return;
           }
-          await killMcuUpdateManager();
+          await _awaitMcuCleanup('DFU manager cleanup timed out before retrying update');
           if (!mounted) return;
           await waitBeforeMcuRetry();
         }
@@ -428,9 +439,7 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       targetVersion: latestFirmwareDetails['version']?.toString(),
     );
     // Killing the DFU owner must not extend the verification deadline.
-    await killMcuUpdateManager().timeout(const Duration(seconds: 5), onTimeout: () {
-      Logger.debug('DFU manager cleanup timed out; resuming reconnect verification');
-    });
+    await _awaitMcuCleanup('DFU manager cleanup timed out; resuming reconnect verification');
     provider.resetFirmwareUpdateState();
     final result = await verification;
     switch (result.outcome) {
