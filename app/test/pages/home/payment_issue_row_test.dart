@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -181,14 +182,16 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await _pump(tester, _response(issue: _pastDue), portalUrl: 'https://billing.stripe.com/test', textScale: 3.2);
+    await _pump(tester, _response(issue: _pastDue),
+        portalUrl: 'https://billing.stripe.com/test', textScale: 3.2, inHomeList: true);
 
     expect(tester.takeException(), isNull);
-    final rect = tester.getRect(row);
-    expect(rect.right, lessThanOrEqualTo(402));
-    expect(rect.bottom, lessThanOrEqualTo(874));
+    for (final text in ['Your card was declined', 'Update it to get Omi Pro back']) {
+      expect(tester.renderObject<RenderParagraph>(find.text(text)).didExceedMaxLines, isFalse, reason: text);
+    }
+    expect(tester.getRect(row).right, lessThanOrEqualTo(402));
 
-    await tester.tap(row);
+    await tester.tap(find.text('Your card was declined'));
     await tester.pumpAndSettle();
     expect(find.text('portal https://billing.stripe.com/test'), findsOneWidget);
   });
@@ -455,9 +458,13 @@ void main() {
       await _pump(tester, _response(issue: _trialDeclined), textScale: 3.2, inHomeList: true);
 
       expect(tester.takeException(), isNull);
-      final rect = tester.getRect(row);
-      expect(rect.right, lessThanOrEqualTo(402));
-      expect(rect.bottom, lessThanOrEqualTo(874));
+      // The row may be taller than the screen at this size (Home scrolls); it never runs off the side.
+      expect(tester.getRect(row).right, lessThanOrEqualTo(402));
+      // Every word reads: no "Your car..." or "Your Omi plan did n..." cut.
+      for (final text in ['Your card was declined', trialLine]) {
+        expect(tester.renderObject<RenderParagraph>(find.text(text)).didExceedMaxLines, isFalse, reason: text);
+      }
+      await writeSurfaceRender(tester, 'home-row-payment-trial-largest-text');
     });
 
     testWidgets('a Play build shows the same neutral line and opens nothing', (tester) async {

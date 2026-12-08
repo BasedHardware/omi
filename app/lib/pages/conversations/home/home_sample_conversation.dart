@@ -79,9 +79,14 @@ class HomeSampleConversationRow extends StatelessWidget {
     return HomeRowShell(
       key: const ValueKey('home_sample_conversation_row'),
       tile: HomeRowTile(
-        child: Text(HomeSampleConversation.emoji, style: OmiType.title3.copyWith(fontWeight: FontWeight.w500)),
+        // The tile stays 36pt: at large text sizes the emoji shrinks to fit it instead of clipping.
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(HomeSampleConversation.emoji, style: OmiType.title3.copyWith(fontWeight: FontWeight.w500)),
+        ),
       ),
       title: l10n.homeSampleConversationTitle,
+      titleMaxLines: 2,
       subtitleWidget: const Align(alignment: AlignmentDirectional.centerStart, child: SampleLabel()),
       semanticsLabel: '${l10n.homeSampleConversationTitle}, ${l10n.homeSampleConversationLabel}',
       onTap: () {

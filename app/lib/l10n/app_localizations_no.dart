@@ -17105,9 +17105,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get onboardingAgentExample47 => 'Du sa at basilikumen visner. Minne deg på å vanne den?';
 
   @override
-  String get homeListeningHintTitle => 'Samtalen din vises her';
-
-  @override
   String get homeListeningHintMessage => 'Snakk som vanlig. Et sammendrag vises noen minutter etter at du er ferdig.';
 
   @override
@@ -17118,17 +17115,17 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Dette eksempelet viser hva Omi lager av en samtale. Bruk Omi i dag og ta opp en samtale. Når Omi har behandlet den, vises sammendraget og eventuelle oppgaver på Hjem.';
+      'Tannlegen må flytte tannrensen din på torsdag. De tilbød fredag kl. 10 og holder av tiden hvis du ringer tilbake innen onsdag.';
 
   @override
-  String get homeSampleConversationTask => 'Bruk Omi i dag og ta opp en samtale.';
+  String get homeSampleConversationTask => 'Ring tannlegen innen onsdag og bekreft fredag kl. 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Er det din nye Omi?';
+  String get homeSampleConversationLine1 => 'Hei, det er fra tannlegen. Vi må flytte tannrensen din på torsdag.';
 
   @override
-  String get homeSampleConversationLine2 => 'Ja. Jeg har den på i dag for å ta opp en samtale.';
+  String get homeSampleConversationLine2 => 'Fredag kan passe. Jeg sjekker og ringer tilbake.';
 
   @override
-  String get homeSampleConversationLine3 => 'Og etterpå får du et sammendrag og oppgaver?';
+  String get homeSampleConversationLine3 => 'Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av.';
 }

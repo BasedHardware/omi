@@ -16822,9 +16822,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onboardingAgentExample47 => '你说罗勒蔫了。要我提醒你浇水吗？';
 
   @override
-  String get homeListeningHintTitle => '你的对话会显示在这里';
-
-  @override
   String get homeListeningHintMessage => '照常交谈即可。你结束后几分钟会出现摘要。';
 
   @override
@@ -16834,17 +16831,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeSampleConversationLabel => '示例';
 
   @override
-  String get homeSampleConversationSummary => '这个示例展示了 Omi 从一段对话中生成的内容。今天戴上你的 Omi，录下一段对话。Omi 处理完成后，摘要和任务会出现在主页上。';
+  String get homeSampleConversationSummary => '牙科诊所需要改你周四的洗牙预约。他们提供周五上午 10 点，周三前回电就会帮你保留。';
 
   @override
-  String get homeSampleConversationTask => '今天戴上你的 Omi，录下一段对话。';
+  String get homeSampleConversationTask => '周三前给牙科诊所回电，确认周五上午 10 点';
 
   @override
-  String get homeSampleConversationLine1 => '这是你的新 Omi 吗？';
+  String get homeSampleConversationLine1 => '你好，这里是牙科诊所。我们需要改一下你周四的洗牙预约。';
 
   @override
-  String get homeSampleConversationLine2 => '是的。我今天戴着它来录一段对话。';
+  String get homeSampleConversationLine2 => '周五可能可以。我确认一下再给你回电。';
 
   @override
-  String get homeSampleConversationLine3 => '然后你会收到摘要和任务？';
+  String get homeSampleConversationLine3 => '好的。周五上午 10 点有空。周三前打给我们，我们就帮你留着。';
 }

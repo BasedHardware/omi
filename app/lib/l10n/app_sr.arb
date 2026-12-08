@@ -12631,13 +12631,12 @@
     "yourDaysRecapTonight": "вечерашње резиме у {time}",
     "yourDaysNextMonth": "Следећи месец",
     "yourDaysAskAboutWeek": "Питај за ову недељу",
-    "homeListeningHintTitle": "Ваш разговор ће се појавити овде",
     "homeListeningHintMessage": "Причајте као и обично. Резиме се појави неколико минута након што завршите.",
     "homeSampleConversationTitle": "Ваш први дан са Omi",
     "homeSampleConversationLabel": "Пример",
-    "homeSampleConversationSummary": "Овај пример показује шта Omi направи од разговора. Носите Omi данас и снимите разговор. Када га Omi обради, резиме и задаци појављују се на почетном екрану.",
-    "homeSampleConversationTask": "Носите Omi данас и снимите разговор.",
-    "homeSampleConversationLine1": "Је ли то твој нови Omi?",
-    "homeSampleConversationLine2": "Да. Носим га данас да снимим разговор.",
-    "homeSampleConversationLine3": "И онда добијеш резиме и задатке?"
+    "homeSampleConversationSummary": "Стоматолошка ординација мора да помери ваше чишћење зуба са четвртка. Понудили су петак у 10 и задржаће термин ако их позовете до среде.",
+    "homeSampleConversationTask": "Позови стоматолошку ординацију до среде и потврди петак у 10",
+    "homeSampleConversationLine1": "Добар дан, овде стоматолошка ординација. Морамо да померимо ваше чишћење у четвртак.",
+    "homeSampleConversationLine2": "Петак би могао да одговара. Проверићу и позвати вас.",
+    "homeSampleConversationLine3": "Може. Петак у 10 је слободан. Позовите до среде и задржаћемо га."
 }

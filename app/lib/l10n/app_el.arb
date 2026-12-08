@@ -5125,13 +5125,12 @@
     "yourDaysNextMonth": "Επόμενος μήνας",
     "yourDaysAskAboutWeek": "Ρωτήστε για αυτή την εβδομάδα",
     "activityLogHistoryEmpty": "Τίποτα προς εμφάνιση",
-    "homeListeningHintTitle": "Η συνομιλία σας θα εμφανιστεί εδώ",
     "homeListeningHintMessage": "Μιλήστε όπως συνήθως. Μια σύνοψη εμφανίζεται λίγα λεπτά αφού τελειώσετε.",
     "homeSampleConversationTitle": "Η πρώτη σας μέρα με το Omi",
     "homeSampleConversationLabel": "Δείγμα",
-    "homeSampleConversationSummary": "Αυτό το δείγμα δείχνει τι φτιάχνει το Omi από μια συζήτηση. Φορέστε το Omi σας σήμερα και καταγράψτε μια συζήτηση. Αφού το Omi την επεξεργαστεί, η σύνοψη και τυχόν εργασίες εμφανίζονται στην Αρχική.",
-    "homeSampleConversationTask": "Φορέστε το Omi σας σήμερα και καταγράψτε μια συζήτηση.",
-    "homeSampleConversationLine1": "Αυτό είναι το καινούργιο σου Omi;",
-    "homeSampleConversationLine2": "Ναι. Το φοράω σήμερα για να καταγράψω μια συζήτηση.",
-    "homeSampleConversationLine3": "Και μετά παίρνεις σύνοψη και εργασίες;"
+    "homeSampleConversationSummary": "Το οδοντιατρείο πρέπει να μεταφέρει τον καθαρισμό σου από την Πέμπτη. Πρότειναν Παρασκευή στις 10 και θα τον κρατήσουν αν τους πάρεις έως την Τετάρτη.",
+    "homeSampleConversationTask": "Πάρε το οδοντιατρείο έως την Τετάρτη για να επιβεβαιώσεις Παρασκευή στις 10",
+    "homeSampleConversationLine1": "Γεια σας, από το οδοντιατρείο. Πρέπει να μεταφέρουμε τον καθαρισμό σας της Πέμπτης.",
+    "homeSampleConversationLine2": "Η Παρασκευή ίσως μου κάνει. Θα το δω και θα σας πάρω.",
+    "homeSampleConversationLine3": "Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε."
 }

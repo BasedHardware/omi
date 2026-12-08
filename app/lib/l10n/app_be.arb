@@ -12631,13 +12631,12 @@
     "yourDaysRecapTonight": "падсумаванне сёння ў {time}",
     "yourDaysNextMonth": "Наступны месяц",
     "yourDaysAskAboutWeek": "Спытаць пра гэты тыдзень",
-    "homeListeningHintTitle": "Ваша размова з'явіцца тут",
     "homeListeningHintMessage": "Размаўляйце як звычайна. Кароткі змест з'явіцца праз некалькі хвілін пасля таго, як вы скончыце.",
     "homeSampleConversationTitle": "Ваш першы дзень з Omi",
     "homeSampleConversationLabel": "Прыклад",
-    "homeSampleConversationSummary": "Гэты прыклад паказвае, што Omi робіць з размовы. Надзеньце Omi сёння і запішыце размову. Пасля таго як Omi яе апрацуе, кароткі змест і задачы з'явяцца на галоўнай.",
-    "homeSampleConversationTask": "Надзеньце Omi сёння і запішыце размову.",
-    "homeSampleConversationLine1": "Гэта твой новы Omi?",
-    "homeSampleConversationLine2": "Так. Я нашу яго сёння, каб запісаць размову.",
-    "homeSampleConversationLine3": "А потым ты атрымаеш кароткі змест і задачы?"
+    "homeSampleConversationSummary": "Стаматалогія мусіць перанесці вашу чыстку зубоў з чацвярга. Прапанавалі пятніцу а 10 і пакінуць час, калі вы ператэлефануеце да серады.",
+    "homeSampleConversationTask": "Патэлефанаваць у стаматалогію да серады і пацвердзіць пятніцу а 10",
+    "homeSampleConversationLine1": "Добры дзень, гэта стаматалогія. Нам трэба перанесці вашу чыстку ў чацвер.",
+    "homeSampleConversationLine2": "Пятніца можа падысці. Я праверу і ператэлефаную.",
+    "homeSampleConversationLine3": "Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем."
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
@@ -7,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/http/api_presentation.dart';
 import 'package:omi/backend/http/conversation_api_contract.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home/home_sample_conversation.dart';
 import 'package:omi/pages/conversations/widgets/date_list_item.dart';
 import 'package:omi/providers/conversation_provider.dart';
@@ -86,7 +88,7 @@ void main() {
       await tester.tap(row);
       await settleRenderFrames(tester, frames: 12);
       expect(find.byType(SampleConversationPage), findsOneWidget);
-      expect(find.text('Wear your Omi today and record a conversation.'), findsOneWidget);
+      expect(find.text('Call the dental office by Wednesday to confirm Friday at 10'), findsOneWidget);
       await captureRenderFrame(tester, '00${brightness.index * 4 + 3}-mobile-ios-sample-detail-$theme');
     });
 
@@ -111,4 +113,30 @@ void main() {
       await captureRenderFrame(tester, '00${brightness.index * 4 + 4}-mobile-ios-home-after-dismiss-$theme');
     });
   }
+
+  // At the largest iOS text size the whole title reads on two lines and the emoji fits its tile.
+  testWidgets('largest text: the full title, the emoji inside its tile', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 3.2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpEmptyHome(tester, brightness: Brightness.light);
+    expect(tester.takeException(), isNull);
+    final title = tester.renderObject<RenderParagraph>(find.text('Your first day with Omi'));
+    expect(title.didExceedMaxLines, isFalse, reason: 'no "Your first ..." cut');
+    final tile = find.descendant(of: row, matching: find.byType(HomeRowTile));
+    final emoji = find.descendant(of: tile, matching: find.text(HomeSampleConversation.emoji));
+    final tileRect = tester.getRect(tile);
+    final emojiRect = tester.getRect(emoji);
+    expect(tileRect.size, const Size.square(HomeRowShell.tileExtent), reason: 'the tile keeps its size');
+    expect(tileRect.contains(emojiRect.topLeft) && tileRect.contains(emojiRect.bottomRight - const Offset(0.01, 0.01)),
+        isTrue,
+        reason: 'emoji $emojiRect inside tile $tileRect');
+    await captureRenderFrame(tester, '011-mobile-ios-home-sample-largest-text');
+  });
+
+  testWidgets('default text: the sample row title stays one line', (tester) async {
+    await pumpEmptyHome(tester, brightness: Brightness.light);
+    final title = tester.getRect(find.text('Your first day with Omi'));
+    final style = tester.widget<Text>(find.text('Your first day with Omi')).style ?? const TextStyle();
+    expect(title.height, lessThan((style.fontSize ?? 16) * 2), reason: 'one line at default size');
+  });
 }

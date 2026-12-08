@@ -17146,9 +17146,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get onboardingAgentExample47 => 'Anda kata selasih dah layu. Nak saya ingatkan untuk siram?';
 
   @override
-  String get homeListeningHintTitle => 'Perbualan anda dipaparkan di sini';
-
-  @override
   String get homeListeningHintMessage =>
       'Bercakap seperti biasa. Ringkasan dipaparkan beberapa minit selepas anda selesai.';
 
@@ -17160,17 +17157,19 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Contoh ini menunjukkan apa yang dihasilkan Omi daripada perbualan. Pakai Omi anda hari ini dan rakam satu perbualan. Selepas Omi memprosesnya, ringkasan dan sebarang tugasan muncul di Laman Utama.';
+      'Klinik pergigian perlu menukar sesi cuci gigi anda pada hari Khamis. Mereka menawarkan Jumaat pukul 10 dan akan menyimpannya jika anda telefon semula sebelum Rabu.';
 
   @override
-  String get homeSampleConversationTask => 'Pakai Omi anda hari ini dan rakam satu perbualan.';
+  String get homeSampleConversationTask => 'Telefon klinik pergigian sebelum Rabu untuk sahkan Jumaat pukul 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Itu Omi baharu kamu?';
+  String get homeSampleConversationLine1 =>
+      'Helo, ini klinik pergigian. Kami perlu menukar sesi cuci gigi anda pada hari Khamis.';
 
   @override
-  String get homeSampleConversationLine2 => 'Ya. Saya memakainya hari ini untuk merakam perbualan.';
+  String get homeSampleConversationLine2 => 'Jumaat mungkin boleh. Saya semak dan telefon semula.';
 
   @override
-  String get homeSampleConversationLine3 => 'Lepas itu kamu dapat ringkasan dan tugasan?';
+  String get homeSampleConversationLine3 =>
+      'Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan.';
 }

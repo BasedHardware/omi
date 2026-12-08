@@ -16973,9 +16973,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get onboardingAgentExample47 => 'אמרת שהבזיליקום נובל. להזכיר לך להשקות?';
 
   @override
-  String get homeListeningHintTitle => 'השיחה שלך תופיע כאן';
-
-  @override
   String get homeListeningHintMessage => 'דברו כרגיל. סיכום יופיע כמה דקות אחרי שתסיימו.';
 
   @override
@@ -16986,17 +16983,17 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'הדוגמה הזו מראה מה Omi מפיק משיחה. ענדו את ה-Omi היום והקליטו שיחה. אחרי ש-Omi יעבד אותה, הסיכום וכל משימה יופיעו בדף הבית.';
+      'מרפאת השיניים צריכה להזיז את הניקוי שלך מיום חמישי. הציעו יום שישי ב-10 וישמרו אותו אם תחזור אליהם עד יום רביעי.';
 
   @override
-  String get homeSampleConversationTask => 'ענדו את ה-Omi היום והקליטו שיחה.';
+  String get homeSampleConversationTask => 'להתקשר למרפאת השיניים עד יום רביעי ולאשר את שישי ב-10';
 
   @override
-  String get homeSampleConversationLine1 => 'זה ה-Omi החדש שלך?';
+  String get homeSampleConversationLine1 => 'שלום, מדברים ממרפאת השיניים. אנחנו צריכים להזיז את הניקוי שלך ביום חמישי.';
 
   @override
-  String get homeSampleConversationLine2 => 'כן. אני עונד אותו היום כדי להקליט שיחה.';
+  String get homeSampleConversationLine2 => 'שישי יכול להתאים. אבדוק ואחזור אליכם.';
 
   @override
-  String get homeSampleConversationLine3 => 'ואחר כך מקבלים סיכום ומשימות?';
+  String get homeSampleConversationLine3 => 'בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו.';
 }

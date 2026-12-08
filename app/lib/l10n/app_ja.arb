@@ -5125,13 +5125,12 @@
     "yourDaysNextMonth": "次の月",
     "yourDaysAskAboutWeek": "この週について質問",
     "activityLogHistoryEmpty": "表示するものはありません",
-    "homeListeningHintTitle": "会話はここに表示されます",
     "homeListeningHintMessage": "いつも通り話してください。話し終えて数分後に要約が表示されます。",
     "homeSampleConversationTitle": "Omiとの最初の1日",
     "homeSampleConversationLabel": "サンプル",
-    "homeSampleConversationSummary": "このサンプルは、Omiが会話から作るものを示しています。今日Omiを身につけて、会話を録音してください。Omiが処理すると、要約とタスクがホームに表示されます。",
-    "homeSampleConversationTask": "今日Omiを身につけて、会話を録音する。",
-    "homeSampleConversationLine1": "それが新しいOmi？",
-    "homeSampleConversationLine2": "うん。会話を録音するために今日つけてるんだ。",
-    "homeSampleConversationLine3": "そのあと要約とタスクが届くの？"
+    "homeSampleConversationSummary": "歯医者から、木曜日のクリーニングの予約を変更したいと連絡がありました。金曜日の10時が空いていて、水曜日までに折り返せば確保してくれます。",
+    "homeSampleConversationTask": "水曜日までに歯医者に電話して金曜日10時を確定する",
+    "homeSampleConversationLine1": "こんにちは、歯科医院です。木曜日のクリーニングの予約を変更させていただけますか。",
+    "homeSampleConversationLine2": "金曜日なら大丈夫かもしれません。確認して折り返します。",
+    "homeSampleConversationLine3": "わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。"
 }

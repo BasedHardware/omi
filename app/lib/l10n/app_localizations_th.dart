@@ -17019,9 +17019,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get onboardingAgentExample47 => 'คุณบอกว่าต้นโหระพาเริ่มเหี่ยว ให้ตั้งเตือนรดน้ำไหม?';
 
   @override
-  String get homeListeningHintTitle => 'บทสนทนาของคุณจะแสดงที่นี่';
-
-  @override
   String get homeListeningHintMessage => 'พูดคุยตามปกติ สรุปจะแสดงขึ้นไม่กี่นาทีหลังจากคุณพูดจบ';
 
   @override
@@ -17032,17 +17029,18 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'ตัวอย่างนี้แสดงสิ่งที่ Omi สร้างจากบทสนทนา สวม Omi ของคุณวันนี้และบันทึกบทสนทนา หลังจาก Omi ประมวลผลแล้ว สรุปและงานต่างๆ จะปรากฏในหน้าหลัก';
+      'คลินิกทันตกรรมต้องเลื่อนนัดขูดหินปูนวันพฤหัสของคุณ เขาเสนอวันศุกร์ 10 โมง และจะกันไว้ให้ถ้าคุณโทรกลับภายในวันพุธ';
 
   @override
-  String get homeSampleConversationTask => 'สวม Omi ของคุณวันนี้และบันทึกบทสนทนา';
+  String get homeSampleConversationTask => 'โทรหาคลินิกทันตกรรมภายในวันพุธเพื่อยืนยันวันศุกร์ 10 โมง';
 
   @override
-  String get homeSampleConversationLine1 => 'นั่น Omi เครื่องใหม่ของเธอเหรอ';
+  String get homeSampleConversationLine1 =>
+      'สวัสดีค่ะ โทรจากคลินิกทันตกรรมนะคะ เราต้องขอเลื่อนนัดขูดหินปูนวันพฤหัสของคุณค่ะ';
 
   @override
-  String get homeSampleConversationLine2 => 'ใช่ วันนี้ใส่ไว้เพื่อบันทึกบทสนทนา';
+  String get homeSampleConversationLine2 => 'วันศุกร์น่าจะได้ ขอเช็กก่อนแล้วจะโทรกลับครับ';
 
   @override
-  String get homeSampleConversationLine3 => 'แล้วหลังจากนั้นเธอจะได้สรุปกับงานใช่ไหม';
+  String get homeSampleConversationLine3 => 'ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ';
 }

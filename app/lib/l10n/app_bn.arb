@@ -12631,13 +12631,12 @@
     "yourDaysRecapTonight": "রিক্যাপ আজ রাত {time}",
     "yourDaysNextMonth": "পরবর্তী মাস",
     "yourDaysAskAboutWeek": "এই সপ্তাহ সম্পর্কে জিজ্ঞাসা করুন",
-    "homeListeningHintTitle": "আপনার কথোপকথন এখানে দেখা যাবে",
     "homeListeningHintMessage": "স্বাভাবিকভাবে কথা বলুন। আপনি শেষ করার কয়েক মিনিট পরে একটি সারাংশ দেখা যাবে।",
     "homeSampleConversationTitle": "Omi-এর সঙ্গে আপনার প্রথম দিন",
     "homeSampleConversationLabel": "নমুনা",
-    "homeSampleConversationSummary": "এই নমুনা দেখায় একটি কথোপকথন থেকে Omi কী তৈরি করে। আজ আপনার Omi পরুন এবং একটি কথোপকথন রেকর্ড করুন। Omi এটি প্রক্রিয়া করার পরে, সারাংশ এবং যেকোনো কাজ হোমে দেখা যাবে।",
-    "homeSampleConversationTask": "আজ আপনার Omi পরুন এবং একটি কথোপকথন রেকর্ড করুন।",
-    "homeSampleConversationLine1": "এটা কি তোমার নতুন Omi?",
-    "homeSampleConversationLine2": "হ্যাঁ। একটা কথোপকথন রেকর্ড করতে আজ এটা পরে আছি।",
-    "homeSampleConversationLine3": "তারপর তুমি একটা সারাংশ আর কাজগুলো পাবে?"
+    "homeSampleConversationSummary": "ডেন্টাল অফিসকে আপনার বৃহস্পতিবারের দাঁত পরিষ্কারের সময় বদলাতে হবে। তারা শুক্রবার ১০টার সময় দিয়েছে, বুধবারের মধ্যে ফোন করলে সেটা রেখে দেবে।",
+    "homeSampleConversationTask": "শুক্রবার ১০টা নিশ্চিত করতে বুধবারের মধ্যে ডেন্টাল অফিসে ফোন করুন",
+    "homeSampleConversationLine1": "হ্যালো, ডেন্টাল অফিস থেকে বলছি। আপনার বৃহস্পতিবারের দাঁত পরিষ্কারের সময় বদলাতে হবে।",
+    "homeSampleConversationLine2": "শুক্রবার হতে পারে। আমি দেখে আপনাকে ফোন করছি।",
+    "homeSampleConversationLine3": "ঠিক আছে। শুক্রবার ১০টা খালি আছে। বুধবারের মধ্যে ফোন করলে আমরা রেখে দেব।"
 }

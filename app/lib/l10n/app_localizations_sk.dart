@@ -17102,9 +17102,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get onboardingAgentExample47 => 'Vraveli ste, že bazalka vädne. Pripomenúť vám, aby ste ju poliali?';
 
   @override
-  String get homeListeningHintTitle => 'Váš rozhovor sa zobrazí tu';
-
-  @override
   String get homeListeningHintMessage => 'Hovorte ako zvyčajne. Zhrnutie sa zobrazí pár minút potom, ako skončíte.';
 
   @override
@@ -17115,17 +17112,18 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Táto ukážka ukazuje, čo Omi vytvorí z rozhovoru. Noste dnes Omi a nahrajte rozhovor. Keď ho Omi spracuje, zhrnutie a prípadné úlohy sa zobrazia na Domov.';
+      'Zubná ambulancia musí presunúť vaše čistenie zubov zo štvrtka. Ponúkli piatok o 10 a podržia ho, ak im do stredy zavoláte.';
 
   @override
-  String get homeSampleConversationTask => 'Noste dnes Omi a nahrajte rozhovor.';
+  String get homeSampleConversationTask => 'Zavolať do zubnej ambulancie do stredy a potvrdiť piatok o 10';
 
   @override
-  String get homeSampleConversationLine1 => 'To je tvoje nové Omi?';
+  String get homeSampleConversationLine1 =>
+      'Dobrý deň, tu zubná ambulancia. Musíme presunúť vaše čistenie zubov vo štvrtok.';
 
   @override
-  String get homeSampleConversationLine2 => 'Áno. Dnes ho nosím, aby som nahral rozhovor.';
+  String get homeSampleConversationLine2 => 'Piatok by mohol ísť. Pozriem sa a zavolám vám späť.';
 
   @override
-  String get homeSampleConversationLine3 => 'A potom dostaneš zhrnutie a úlohy?';
+  String get homeSampleConversationLine3 => 'Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho.';
 }

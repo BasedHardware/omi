@@ -5125,13 +5125,12 @@
     "yourDaysNextMonth": "Nächster Monat",
     "yourDaysAskAboutWeek": "Zu dieser Woche fragen",
     "activityLogHistoryEmpty": "Nichts anzuzeigen",
-    "homeListeningHintTitle": "Dein Gespräch erscheint hier",
     "homeListeningHintMessage": "Sprich ganz normal. Eine Zusammenfassung erscheint ein paar Minuten, nachdem du fertig bist.",
     "homeSampleConversationTitle": "Dein erster Tag mit Omi",
     "homeSampleConversationLabel": "Beispiel",
-    "homeSampleConversationSummary": "Dieses Beispiel zeigt, was Omi aus einem Gespräch macht. Trag dein Omi heute und nimm ein Gespräch auf. Sobald Omi es verarbeitet hat, erscheinen die Zusammenfassung und alle Aufgaben auf der Startseite.",
-    "homeSampleConversationTask": "Trag dein Omi heute und nimm ein Gespräch auf.",
-    "homeSampleConversationLine1": "Ist das dein neues Omi?",
-    "homeSampleConversationLine2": "Ja. Ich trage es heute, um ein Gespräch aufzunehmen.",
-    "homeSampleConversationLine3": "Und danach bekommst du eine Zusammenfassung und Aufgaben?"
+    "homeSampleConversationSummary": "Die Zahnarztpraxis muss deine Zahnreinigung am Donnerstag verschieben. Sie bieten Freitag um 10 an und halten den Termin, wenn du bis Mittwoch zurückrufst.",
+    "homeSampleConversationTask": "Bis Mittwoch die Zahnarztpraxis anrufen und Freitag um 10 bestätigen",
+    "homeSampleConversationLine1": "Hallo, hier ist die Zahnarztpraxis. Wir müssen Ihre Zahnreinigung am Donnerstag verschieben.",
+    "homeSampleConversationLine2": "Freitag könnte passen. Ich schaue nach und rufe zurück.",
+    "homeSampleConversationLine3": "Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir ihn."
 }

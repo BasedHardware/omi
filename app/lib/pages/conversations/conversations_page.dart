@@ -1011,13 +1011,17 @@ class _ConversationsPageState extends State<ConversationsPage>
     final Widget body;
     if (showSample) {
       // Under the Listening row when one is open. The list itself is still empty: the empty
-      // state's typed key stays on it.
-      body = SliverToBoxAdapter(
+      // state's typed key stays on it. The sample is not a conversation, so the listening hint
+      // still sits right under that row.
+      final sample = SliverToBoxAdapter(
         child: KeyedSubtree(
           key: const ValueKey('omi.conversations.empty'),
           child: HomeSampleConversationRow(onDismiss: () => _dismissSample(sampleUid)),
         ),
       );
+      // Not const: the hint rebuilds with Home, so Home's one-minute rebuild can ask for its rule again.
+      // ignore: prefer_const_constructors
+      body = omiCaptureOnly ? SliverMainAxisGroup(slivers: [HomeListeningHintSliver(), sample]) : sample;
     } else if (_cacheReadPending && !hasListRows) {
       body = const SliverToBoxAdapter(child: SizedBox.shrink());
     } else if (_isBootstrapping && !hasListRows) {
@@ -1035,7 +1039,9 @@ class _ConversationsPageState extends State<ConversationsPage>
     } else if (omiCaptureOnly) {
       // Only an Omi's Listening row, nothing listed yet: say when the conversation shows up (flag
       // home-empty-listening-hint; off keeps the row alone).
-      body = HomeListeningHintSliver(bottomClearance: bottomClearance);
+      // Not const: rebuilt with Home, so Home's one-minute rebuild can ask for the rule again.
+      // ignore: prefer_const_constructors
+      body = HomeListeningHintSliver();
     } else if (!hasListRows && !model.isEmpty) {
       // Only the live row (or Finishing…): it opens Today on its own, with no hero under it.
       body = const SliverToBoxAdapter(child: SizedBox.shrink());

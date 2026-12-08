@@ -17128,9 +17128,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get onboardingAgentExample47 => 'Sakėte, kad bazilikas vysta. Priminti palaistyti?';
 
   @override
-  String get homeListeningHintTitle => 'Jūsų pokalbis bus rodomas čia';
-
-  @override
   String get homeListeningHintMessage =>
       'Kalbėkite kaip įprastai. Santrauka pasirodys praėjus kelioms minutėms po pabaigos.';
 
@@ -17142,17 +17139,20 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Šis pavyzdys rodo, ką Omi padaro iš pokalbio. Šiandien nešiokite Omi ir įrašykite pokalbį. Kai Omi jį apdoros, santrauka ir užduotys atsiras pagrindiniame ekrane.';
+      'Odontologijos klinika turi perkelti jūsų ketvirtadienio dantų valymą. Pasiūlė penktadienį 10 val. ir palaikys laiką, jei paskambinsite iki trečiadienio.';
 
   @override
-  String get homeSampleConversationTask => 'Šiandien nešiokite Omi ir įrašykite pokalbį.';
+  String get homeSampleConversationTask =>
+      'Iki trečiadienio paskambinti į odontologijos kliniką ir patvirtinti penktadienį 10 val.';
 
   @override
-  String get homeSampleConversationLine1 => 'Ar tai tavo naujas Omi?';
+  String get homeSampleConversationLine1 =>
+      'Laba diena, skambiname iš odontologijos klinikos. Turime perkelti jūsų ketvirtadienio dantų valymą.';
 
   @override
-  String get homeSampleConversationLine2 => 'Taip. Šiandien jį nešioju, kad įrašyčiau pokalbį.';
+  String get homeSampleConversationLine2 => 'Penktadienis galėtų tikti. Pasitikrinsiu ir perskambinsiu.';
 
   @override
-  String get homeSampleConversationLine3 => 'O paskui gauni santrauką ir užduotis?';
+  String get homeSampleConversationLine3 =>
+      'Gerai. Penktadienį 10 val. laisva. Paskambinkite iki trečiadienio ir palaikysime.';
 }

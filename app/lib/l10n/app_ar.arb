@@ -5125,13 +5125,12 @@
     "yourDaysNextMonth": "الشهر التالي",
     "yourDaysAskAboutWeek": "اسأل عن هذا الأسبوع",
     "activityLogHistoryEmpty": "لا شيء لعرضه",
-    "homeListeningHintTitle": "ستظهر محادثتك هنا",
     "homeListeningHintMessage": "تحدّث كالمعتاد. يظهر الملخص بعد بضع دقائق من انتهائك.",
     "homeSampleConversationTitle": "يومك الأول مع Omi",
     "homeSampleConversationLabel": "مثال",
-    "homeSampleConversationSummary": "يوضح هذا المثال ما يصنعه Omi من محادثة. ارتدِ Omi اليوم وسجّل محادثة. بعد أن يعالجها Omi، يظهر الملخص وأي مهام في الصفحة الرئيسية.",
-    "homeSampleConversationTask": "ارتدِ Omi اليوم وسجّل محادثة.",
-    "homeSampleConversationLine1": "هل هذا جهاز Omi الجديد؟",
-    "homeSampleConversationLine2": "نعم. سأرتديه اليوم لأسجّل محادثة.",
-    "homeSampleConversationLine3": "وبعدها تحصل على ملخص وأي مهام؟"
+    "homeSampleConversationSummary": "تحتاج عيادة الأسنان إلى تغيير موعد تنظيف أسنانك يوم الخميس. عرضوا يوم الجمعة الساعة 10 وسيحجزونه إذا اتصلت بهم قبل الأربعاء.",
+    "homeSampleConversationTask": "اتصل بعيادة الأسنان قبل الأربعاء لتأكيد الجمعة الساعة 10",
+    "homeSampleConversationLine1": "مرحبًا، معك عيادة الأسنان. نحتاج إلى تغيير موعد تنظيف أسنانك يوم الخميس.",
+    "homeSampleConversationLine2": "قد يناسبني يوم الجمعة. سأتحقق وأعاود الاتصال بك.",
+    "homeSampleConversationLine3": "حسنًا. الجمعة الساعة 10 متاح. اتصل بنا قبل الأربعاء وسنحجزه لك."
 }

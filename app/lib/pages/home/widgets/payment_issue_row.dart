@@ -96,12 +96,12 @@ class _PaymentIssueRowState extends State<PaymentIssueRow> {
       key: const ValueKey('payment_issue_row'),
       tile: HomeRowTile(child: Icon(Icons.credit_card_off_outlined, size: 20, color: OmiColors.danger)),
       title: l10n.paymentDeclinedTitle,
+      // Every word here is the action: title and message wrap in full at any text size.
+      titleMaxLines: null,
       subtitleWidget: Text(
         message,
         key: playBuild ? const ValueKey('payment_issue_plan_paused') : null,
         style: HomeRowShell.subtitleStyle,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
       ),
       semanticsLabel: '${l10n.paymentDeclinedTitle}, $message',
       // On a Play build nothing opens, so the row is not a button.

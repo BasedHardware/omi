@@ -17247,9 +17247,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get onboardingAgentExample47 => 'Sabi mo nalalanta ang basil. I-remind kitang diligan ito?';
 
   @override
-  String get homeListeningHintTitle => 'Lalabas dito ang iyong usapan';
-
-  @override
   String get homeListeningHintMessage =>
       'Mag-usap gaya ng dati. Lalabas ang buod ilang minuto pagkatapos mong matapos.';
 
@@ -17261,17 +17258,20 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Ipinapakita ng halimbawang ito kung ano ang ginagawa ng Omi mula sa isang usapan. Isuot ang iyong Omi ngayon at mag-record ng usapan. Kapag naproseso na ito ng Omi, lalabas sa Home ang buod at anumang gawain.';
+      'Kailangang ilipat ng dental clinic ang paglilinis ng ngipin mo sa Huwebes. Inalok nila ang Biyernes ng 10 at itatabi nila ito kung tatawag ka ulit bago mag-Miyerkules.';
 
   @override
-  String get homeSampleConversationTask => 'Isuot ang iyong Omi ngayon at mag-record ng usapan.';
+  String get homeSampleConversationTask =>
+      'Tawagan ang dental clinic bago mag-Miyerkules para kumpirmahin ang Biyernes ng 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Iyan ba ang bago mong Omi?';
+  String get homeSampleConversationLine1 =>
+      'Hello, taga-dental clinic po ito. Kailangan po naming ilipat ang paglilinis ninyo sa Huwebes.';
 
   @override
-  String get homeSampleConversationLine2 => 'Oo. Suot ko ito ngayon para mag-record ng usapan.';
+  String get homeSampleConversationLine2 => 'Puwede siguro sa Biyernes. Titingnan ko at tatawag ako ulit.';
 
   @override
-  String get homeSampleConversationLine3 => 'Tapos makakakuha ka ng buod at mga gawain?';
+  String get homeSampleConversationLine3 =>
+      'Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin.';
 }

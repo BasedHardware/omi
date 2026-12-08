@@ -5125,13 +5125,12 @@
     "yourDaysNextMonth": "Наступний місяць",
     "yourDaysAskAboutWeek": "Запитати про цей тиждень",
     "activityLogHistoryEmpty": "Немає даних",
-    "homeListeningHintTitle": "Ваша розмова з'явиться тут",
     "homeListeningHintMessage": "Говоріть як зазвичай. Підсумок з'явиться за кілька хвилин після завершення.",
     "homeSampleConversationTitle": "Ваш перший день з Omi",
     "homeSampleConversationLabel": "Приклад",
-    "homeSampleConversationSummary": "Цей приклад показує, що Omi робить із розмови. Одягніть Omi сьогодні й запишіть розмову. Коли Omi її обробить, підсумок і завдання з'являться на головній.",
-    "homeSampleConversationTask": "Одягніть Omi сьогодні й запишіть розмову.",
-    "homeSampleConversationLine1": "Це твій новий Omi?",
-    "homeSampleConversationLine2": "Так. Ношу його сьогодні, щоб записати розмову.",
-    "homeSampleConversationLine3": "А потім ти отримаєш підсумок і завдання?"
+    "homeSampleConversationSummary": "Стоматологія має перенести вашу чистку зубів із четверга. Запропонували пʼятницю о 10 і залишать час, якщо ви передзвоните до середи.",
+    "homeSampleConversationTask": "Зателефонувати в стоматологію до середи й підтвердити пʼятницю о 10",
+    "homeSampleConversationLine1": "Добрий день, це стоматологія. Нам потрібно перенести вашу чистку в четвер.",
+    "homeSampleConversationLine2": "Пʼятниця може підійти. Я перевірю й передзвоню.",
+    "homeSampleConversationLine3": "Добре. У пʼятницю о 10 вільно. Зателефонуйте до середи, і ми його залишимо."
 }

@@ -17165,9 +17165,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get onboardingAgentExample47 => 'Mondtad, hogy hervad a bazsalikom. Emlékeztesselek a locsolásra?';
 
   @override
-  String get homeListeningHintTitle => 'A beszélgetésed itt jelenik meg';
-
-  @override
   String get homeListeningHintMessage =>
       'Beszélj úgy, mint máskor. Pár perccel azután, hogy befejezed, megjelenik egy összefoglaló.';
 
@@ -17179,17 +17176,18 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Ez a minta megmutatja, mit készít az Omi egy beszélgetésből. Viseld ma az Omit, és rögzíts egy beszélgetést. Miután az Omi feldolgozta, az összefoglaló és a feladatok megjelennek a Kezdőlapon.';
+      'A fogorvosi rendelőnek át kell tennie a csütörtöki fogkőeltávolításodat. Péntek 10 órát ajánlották, és megtartják, ha szerdáig visszahívod őket.';
 
   @override
-  String get homeSampleConversationTask => 'Viseld ma az Omit, és rögzíts egy beszélgetést.';
+  String get homeSampleConversationTask => 'Szerdáig hívd fel a fogorvosi rendelőt, és erősítsd meg a péntek 10 órát';
 
   @override
-  String get homeSampleConversationLine1 => 'Ez az új Omid?';
+  String get homeSampleConversationLine1 =>
+      'Jó napot, a fogorvosi rendelőből hívom. Át kell tennünk a csütörtöki fogkőeltávolítását.';
 
   @override
-  String get homeSampleConversationLine2 => 'Igen. Ma viselem, hogy rögzítsek egy beszélgetést.';
+  String get homeSampleConversationLine2 => 'A péntek jó lehet. Megnézem, és visszahívom.';
 
   @override
-  String get homeSampleConversationLine3 => 'És utána kapsz egy összefoglalót és a feladatokat?';
+  String get homeSampleConversationLine3 => 'Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.';
 }

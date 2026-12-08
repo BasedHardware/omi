@@ -17146,9 +17146,6 @@ class AppLocalizationsPt extends AppLocalizations {
   String get onboardingAgentExample47 => 'Você disse que o manjericão está murchando. Quer um lembrete para regar?';
 
   @override
-  String get homeListeningHintTitle => 'Sua conversa aparece aqui';
-
-  @override
   String get homeListeningHintMessage => 'Fale normalmente. Um resumo aparece alguns minutos depois que você terminar.';
 
   @override
@@ -17159,17 +17156,18 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Este exemplo mostra o que o Omi cria a partir de uma conversa. Use seu Omi hoje e grave uma conversa. Depois que o Omi processá-la, o resumo e as tarefas aparecem no Início.';
+      'O consultório dentário precisa remarcar sua limpeza de quinta-feira. Ofereceram sexta às 10 e vão segurar o horário se você ligar de volta até quarta.';
 
   @override
-  String get homeSampleConversationTask => 'Use seu Omi hoje e grave uma conversa.';
+  String get homeSampleConversationTask => 'Ligar para o consultório dentário até quarta para confirmar sexta às 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Esse é o seu Omi novo?';
+  String get homeSampleConversationLine1 =>
+      'Olá, aqui é do consultório dentário. Precisamos remarcar sua limpeza de quinta-feira.';
 
   @override
-  String get homeSampleConversationLine2 => 'Sim. Estou usando hoje para gravar uma conversa.';
+  String get homeSampleConversationLine2 => 'Sexta pode dar certo. Vou ver e ligo de volta.';
 
   @override
-  String get homeSampleConversationLine3 => 'E depois você recebe um resumo e as tarefas?';
+  String get homeSampleConversationLine3 => 'Claro. Sexta às 10 está livre. Ligue até quarta e seguramos para você.';
 }

@@ -17142,9 +17142,6 @@ class AppLocalizationsBe extends AppLocalizations {
   String get onboardingAgentExample47 => 'Вы казалі, што базілік вяне. Нагадаць паліць?';
 
   @override
-  String get homeListeningHintTitle => 'Ваша размова з\'явіцца тут';
-
-  @override
   String get homeListeningHintMessage =>
       'Размаўляйце як звычайна. Кароткі змест з\'явіцца праз некалькі хвілін пасля таго, як вы скончыце.';
 
@@ -17156,17 +17153,18 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Гэты прыклад паказвае, што Omi робіць з размовы. Надзеньце Omi сёння і запішыце размову. Пасля таго як Omi яе апрацуе, кароткі змест і задачы з\'явяцца на галоўнай.';
+      'Стаматалогія мусіць перанесці вашу чыстку зубоў з чацвярга. Прапанавалі пятніцу а 10 і пакінуць час, калі вы ператэлефануеце да серады.';
 
   @override
-  String get homeSampleConversationTask => 'Надзеньце Omi сёння і запішыце размову.';
+  String get homeSampleConversationTask => 'Патэлефанаваць у стаматалогію да серады і пацвердзіць пятніцу а 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Гэта твой новы Omi?';
+  String get homeSampleConversationLine1 => 'Добры дзень, гэта стаматалогія. Нам трэба перанесці вашу чыстку ў чацвер.';
 
   @override
-  String get homeSampleConversationLine2 => 'Так. Я нашу яго сёння, каб запісаць размову.';
+  String get homeSampleConversationLine2 => 'Пятніца можа падысці. Я праверу і ператэлефаную.';
 
   @override
-  String get homeSampleConversationLine3 => 'А потым ты атрымаеш кароткі змест і задачы?';
+  String get homeSampleConversationLine3 =>
+      'Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.';
 }

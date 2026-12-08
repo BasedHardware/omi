@@ -5125,13 +5125,12 @@
     "yourDaysNextMonth": "Nākamais mēnesis",
     "yourDaysAskAboutWeek": "Jautāt par šo nedēļu",
     "activityLogHistoryEmpty": "Nav ko rādīt",
-    "homeListeningHintTitle": "Jūsu saruna parādīsies šeit",
     "homeListeningHintMessage": "Runājiet kā parasti. Kopsavilkums parādās dažas minūtes pēc tam, kad beidzat.",
     "homeSampleConversationTitle": "Jūsu pirmā diena ar Omi",
     "homeSampleConversationLabel": "Paraugs",
-    "homeSampleConversationSummary": "Šis paraugs parāda, ko Omi izveido no sarunas. Valkājiet Omi šodien un ierakstiet sarunu. Kad Omi to būs apstrādājis, kopsavilkums un uzdevumi parādīsies sākumlapā.",
-    "homeSampleConversationTask": "Valkājiet Omi šodien un ierakstiet sarunu.",
-    "homeSampleConversationLine1": "Vai tas ir tavs jaunais Omi?",
-    "homeSampleConversationLine2": "Jā. Šodien to valkāju, lai ierakstītu sarunu.",
-    "homeSampleConversationLine3": "Un pēc tam tu saņem kopsavilkumu un uzdevumus?"
+    "homeSampleConversationSummary": "Zobārstniecībai jāpārceļ tava ceturtdienas zobu tīrīšana. Viņi piedāvāja piektdienu plkst. 10 un paturēs laiku, ja atzvanīsi līdz trešdienai.",
+    "homeSampleConversationTask": "Līdz trešdienai piezvanīt uz zobārstniecību un apstiprināt piektdienu plkst. 10",
+    "homeSampleConversationLine1": "Labdien, zvanām no zobārstniecības. Mums jāpārceļ jūsu ceturtdienas zobu tīrīšana.",
+    "homeSampleConversationLine2": "Piektdiena varētu derēt. Pārbaudīšu un atzvanīšu.",
+    "homeSampleConversationLine3": "Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim."
 }
