@@ -15255,6 +15255,9 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Вашият план Omi не стартира. Обновете картата си, за да го включите.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Обновете картата, за да възстановите $plan';
   }

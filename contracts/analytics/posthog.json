@@ -2918,7 +2918,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/subscription-payment-recovery.sql"
+    "contracts/analytics/consumers/subscription-payment-recovery.sql",
+    "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
    ]
   },
   "Subscription Payment Issue Shown": {
@@ -2926,7 +2927,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/subscription-payment-recovery.sql"
+    "contracts/analytics/consumers/subscription-payment-recovery.sql",
+    "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
    ]
   },
   "Subscription Payment Issue Update Tapped": {
@@ -2934,7 +2936,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/subscription-payment-recovery.sql"
+    "contracts/analytics/consumers/subscription-payment-recovery.sql",
+    "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
    ]
   },
   "Subscription Plan Changed": {

@@ -4598,6 +4598,7 @@
     "referralClaimShort": "Revendică",
     "paymentDeclinedTitle": "Cardul dvs. a fost refuzat",
     "paymentDeclinedMonthlyMessage": "Actualizați cardul sau recuperați {plan} pentru {price} pe lună",
+    "trialChargeDeclinedMessage": "Planul dvs. Omi nu a început. Actualizați cardul pentru a-l activa.",
     "paymentDeclinedMessage": "Actualizați cardul pentru a recupera {plan}",
     "hasLinkedTasksLabel": "Are sarcini asociate",
     "hasTasksFilter": "Cu sarcini",

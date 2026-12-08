@@ -4598,6 +4598,7 @@
     "referralClaimShort": "पाएं",
     "paymentDeclinedTitle": "आपका कार्ड अस्वीकार हो गया",
     "paymentDeclinedMonthlyMessage": "कार्ड अपडेट करें, या {plan} वापस पाएं {price} प्रति माह में",
+    "trialChargeDeclinedMessage": "आपका Omi प्लान शुरू नहीं हुआ। इसे चालू करने के लिए अपना कार्ड अपडेट करें।",
     "paymentDeclinedMessage": "{plan} वापस पाने के लिए कार्ड अपडेट करें",
     "hasLinkedTasksLabel": "लिंक किए गए कार्य हैं",
     "hasTasksFilter": "कार्य वाले",

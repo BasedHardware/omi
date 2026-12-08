@@ -4598,6 +4598,7 @@
     "referralClaimShort": "Lunasta",
     "paymentDeclinedTitle": "Korttisi hylättiin",
     "paymentDeclinedMonthlyMessage": "Päivitä kortti tai saa {plan} takaisin hintaan {price} kuukaudessa",
+    "trialChargeDeclinedMessage": "Omi-tilauksesi ei alkanut. Päivitä korttisi ottaaksesi sen käyttöön.",
     "paymentDeclinedMessage": "Päivitä kortti saadaksesi {plan} takaisin",
     "hasLinkedTasksLabel": "Sisältää liitettyjä tehtäviä",
     "hasTasksFilter": "Tehtäviä sisältävät",

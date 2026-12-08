@@ -4633,6 +4633,7 @@
     "referralClaimShort": "Klaim",
     "paymentDeclinedTitle": "Kartu Anda ditolak",
     "paymentDeclinedMonthlyMessage": "Perbarui kartu, atau dapatkan kembali {plan} seharga {price} per bulan",
+    "trialChargeDeclinedMessage": "Paket Omi Anda tidak dimulai. Perbarui kartu Anda untuk mengaktifkannya.",
     "paymentDeclinedMessage": "Perbarui kartu untuk mendapatkan kembali {plan}",
     "hasLinkedTasksLabel": "Memiliki tugas tertaut",
     "hasTasksFilter": "Dengan tugas",

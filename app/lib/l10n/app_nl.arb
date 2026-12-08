@@ -4598,6 +4598,7 @@
     "referralClaimShort": "Claimen",
     "paymentDeclinedTitle": "Uw kaart is geweigerd",
     "paymentDeclinedMonthlyMessage": "Werk je kaart bij of krijg {plan} terug voor {price} per maand",
+    "trialChargeDeclinedMessage": "Je Omi-abonnement is niet gestart. Werk je kaart bij om het aan te zetten.",
     "paymentDeclinedMessage": "Werk je kaart bij om {plan} terug te krijgen",
     "hasLinkedTasksLabel": "Bevat gekoppelde taken",
     "hasTasksFilter": "Met taken",

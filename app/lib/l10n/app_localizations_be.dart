@@ -15242,6 +15242,9 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Ваш план Omi не пачаўся. Абнавіце картку, каб уключыць яго.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Абнавіце картку, каб вярнуць $plan';
   }

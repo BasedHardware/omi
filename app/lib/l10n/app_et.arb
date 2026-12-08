@@ -4598,6 +4598,7 @@
     "referralClaimShort": "Lunasta",
     "paymentDeclinedTitle": "Sinu kaart lükati tagasi",
     "paymentDeclinedMonthlyMessage": "Uuenda kaarti või saa {plan} tagasi hinnaga {price} kuus",
+    "trialChargeDeclinedMessage": "Sinu Omi pakett ei alanud. Uuenda oma kaarti, et see sisse lülitada.",
     "paymentDeclinedMessage": "Uuenda kaarti, et {plan} tagasi saada",
     "hasLinkedTasksLabel": "Sisaldab seotud ülesandeid",
     "hasTasksFilter": "Ülesannetega",

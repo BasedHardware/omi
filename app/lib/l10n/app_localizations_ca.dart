@@ -15280,6 +15280,9 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'El teu pla d\'Omi no ha començat. Actualitza la targeta per activar-lo.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Actualitza-la per recuperar $plan';
   }

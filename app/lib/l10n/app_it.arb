@@ -4598,6 +4598,7 @@
     "referralClaimShort": "Riscatta",
     "paymentDeclinedTitle": "La tua carta è stata rifiutata",
     "paymentDeclinedMonthlyMessage": "Aggiornala o riavi {plan} a {price} al mese",
+    "trialChargeDeclinedMessage": "Il tuo piano Omi non è partito. Aggiorna la carta per attivarlo.",
     "paymentDeclinedMessage": "Aggiornala per riavere {plan}",
     "hasLinkedTasksLabel": "Contiene attività collegate",
     "hasTasksFilter": "Con attività",

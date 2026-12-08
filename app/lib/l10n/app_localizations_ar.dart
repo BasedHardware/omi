@@ -15117,6 +15117,9 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'لم تبدأ خطة Omi الخاصة بك. حدّث بطاقتك لتفعيلها.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'حدّث بطاقتك لاستعادة $plan';
   }

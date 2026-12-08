@@ -12104,6 +12104,7 @@
     "referralClaimShort": "Kunin",
     "paymentDeclinedTitle": "Tinanggihan ang iyong card",
     "paymentDeclinedMonthlyMessage": "I-update ang card, o ibalik ang {plan} sa {price} bawat buwan",
+    "trialChargeDeclinedMessage": "Hindi nagsimula ang iyong Omi plan. I-update ang iyong card para i-on ito.",
     "paymentDeclinedMessage": "I-update ang card para maibalik ang {plan}",
     "hasLinkedTasksLabel": "May mga naka-link na gawain",
     "hasTasksFilter": "May mga gawain",

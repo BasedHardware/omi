@@ -4598,6 +4598,7 @@
     "referralClaimShort": "领取",
     "paymentDeclinedTitle": "您的银行卡被拒绝",
     "paymentDeclinedMonthlyMessage": "更新银行卡，或恢复使用 {plan}，每月 {price}",
+    "trialChargeDeclinedMessage": "您的 Omi 方案未能开始。更新银行卡即可开启。",
     "paymentDeclinedMessage": "更新银行卡以恢复使用 {plan}",
     "hasLinkedTasksLabel": "包含关联任务",
     "hasTasksFilter": "有任务",

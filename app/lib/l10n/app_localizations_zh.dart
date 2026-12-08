@@ -14958,6 +14958,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => '您的 Omi 方案未能开始。更新银行卡即可开启。';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '更新银行卡以恢复使用 $plan';
   }

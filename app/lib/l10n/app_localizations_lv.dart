@@ -15239,6 +15239,9 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Jūsu Omi plāns nesākās. Atjauniniet karti, lai to ieslēgtu.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Atjauniniet karti, lai atgūtu $plan';
   }

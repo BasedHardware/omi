@@ -26835,6 +26835,12 @@ abstract class AppLocalizations {
   /// **'Update it, or get {plan} back for {price} a month'**
   String paymentDeclinedMonthlyMessage(String plan, String price);
 
+  /// Home row line under 'Your card was declined' when the first charge after the free trial failed, so the paid plan never began. No price.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi plan did not start. Update your card to turn it on.'**
+  String get trialChargeDeclinedMessage;
+
   /// Home row line under 'Your card was declined'. it = the card; plan = a product name such as Omi Pro
   ///
   /// In en, this message translates to:

@@ -14989,6 +14989,9 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Omi 플랜이 시작되지 않았어요. 카드를 업데이트하면 켜집니다.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan을 다시 이용하려면 카드를 업데이트하세요';
   }

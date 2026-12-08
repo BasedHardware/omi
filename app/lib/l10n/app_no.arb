@@ -4598,6 +4598,7 @@
     "referralClaimShort": "Løs inn",
     "paymentDeclinedTitle": "Kortet ditt ble avvist",
     "paymentDeclinedMonthlyMessage": "Oppdater kortet, eller få {plan} tilbake for {price} i måneden",
+    "trialChargeDeclinedMessage": "Omi-abonnementet ditt startet ikke. Oppdater kortet ditt for å slå det på.",
     "paymentDeclinedMessage": "Oppdater kortet for å få {plan} tilbake",
     "hasLinkedTasksLabel": "Har tilknyttede oppgaver",
     "hasTasksFilter": "Med oppgaver",

@@ -4598,6 +4598,7 @@
     "referralClaimShort": "Nhận",
     "paymentDeclinedTitle": "Thẻ của bạn đã bị từ chối",
     "paymentDeclinedMonthlyMessage": "Cập nhật thẻ, hoặc dùng lại {plan} với {price} mỗi tháng",
+    "trialChargeDeclinedMessage": "Gói Omi của bạn chưa bắt đầu. Hãy cập nhật thẻ để bật gói.",
     "paymentDeclinedMessage": "Cập nhật thẻ để dùng lại {plan}",
     "hasLinkedTasksLabel": "Có nhiệm vụ được liên kết",
     "hasTasksFilter": "Có nhiệm vụ",

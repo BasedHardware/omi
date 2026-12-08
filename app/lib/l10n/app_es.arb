@@ -4598,6 +4598,7 @@
     "referralClaimShort": "Reclamar",
     "paymentDeclinedTitle": "Tu tarjeta fue rechazada",
     "paymentDeclinedMonthlyMessage": "Actualízala o recupera {plan} por {price} al mes",
+    "trialChargeDeclinedMessage": "Tu plan de Omi no empezó. Actualiza tu tarjeta para activarlo.",
     "paymentDeclinedMessage": "Actualízala para recuperar {plan}",
     "hasLinkedTasksLabel": "Tiene tareas vinculadas",
     "hasTasksFilter": "Con tareas",

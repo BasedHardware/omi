@@ -12104,6 +12104,7 @@
     "referralClaimShort": "دریافت",
     "paymentDeclinedTitle": "کارت شما رد شد",
     "paymentDeclinedMonthlyMessage": "کارت را به‌روزرسانی کنید یا {plan} را با ماهانه {price} برگردانید",
+    "trialChargeDeclinedMessage": "طرح Omi شما شروع نشد. برای فعال کردن آن، کارت خود را به‌روز کنید.",
     "paymentDeclinedMessage": "برای بازگرداندن {plan} کارت را به‌روزرسانی کنید",
     "hasLinkedTasksLabel": "دارای کارهای مرتبط",
     "hasTasksFilter": "دارای کار",

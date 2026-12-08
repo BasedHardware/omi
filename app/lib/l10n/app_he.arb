@@ -12104,6 +12104,7 @@
     "referralClaimShort": "קבלה",
     "paymentDeclinedTitle": "הכרטיס שלך נדחה",
     "paymentDeclinedMonthlyMessage": "עדכנו את הכרטיס או קבלו שוב את {plan} ב-{price} לחודש",
+    "trialChargeDeclinedMessage": "התוכנית שלך ב-Omi לא התחילה. עדכן את הכרטיס כדי להפעיל אותה.",
     "paymentDeclinedMessage": "עדכנו את הכרטיס כדי לקבל שוב את {plan}",
     "hasLinkedTasksLabel": "כולל משימות מקושרות",
     "hasTasksFilter": "עם משימות",

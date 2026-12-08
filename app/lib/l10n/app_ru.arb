@@ -4633,6 +4633,7 @@
     "referralClaimShort": "Получить",
     "paymentDeclinedTitle": "Ваша карта отклонена",
     "paymentDeclinedMonthlyMessage": "Обновите карту или верните {plan} за {price} в месяц",
+    "trialChargeDeclinedMessage": "Ваш план Omi не начался. Обновите карту, чтобы включить его.",
     "paymentDeclinedMessage": "Обновите карту, чтобы вернуть {plan}",
     "hasLinkedTasksLabel": "Есть связанные задачи",
     "hasTasksFilter": "С задачами",

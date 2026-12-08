@@ -12104,6 +12104,7 @@
     "referralClaimShort": "حاصل کریں",
     "paymentDeclinedTitle": "آپ کا کارڈ مسترد ہو گیا",
     "paymentDeclinedMonthlyMessage": "کارڈ اپ ڈیٹ کریں، یا {plan} ماہانہ {price} میں واپس حاصل کریں",
+    "trialChargeDeclinedMessage": "آپ کا Omi پلان شروع نہیں ہوا۔ اسے آن کرنے کے لیے اپنا کارڈ اپ ڈیٹ کریں۔",
     "paymentDeclinedMessage": "{plan} واپس حاصل کرنے کے لیے کارڈ اپ ڈیٹ کریں",
     "hasLinkedTasksLabel": "منسلک کام موجود ہیں",
     "hasTasksFilter": "کام والے",

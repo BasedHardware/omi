@@ -4633,6 +4633,7 @@
     "referralClaimShort": "Al",
     "paymentDeclinedTitle": "Kartınız reddedildi",
     "paymentDeclinedMonthlyMessage": "Kartınızı güncelleyin veya {plan} planını aylık {price} ile geri alın",
+    "trialChargeDeclinedMessage": "Omi planınız başlamadı. Açmak için kartınızı güncelleyin.",
     "paymentDeclinedMessage": "{plan} planınızı geri almak için kartınızı güncelleyin",
     "hasLinkedTasksLabel": "Bağlı görevleri var",
     "hasTasksFilter": "Görev içerenler",

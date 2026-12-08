@@ -4598,6 +4598,7 @@
     "referralClaimShort": "받기",
     "paymentDeclinedTitle": "카드가 거절되었습니다",
     "paymentDeclinedMonthlyMessage": "카드를 업데이트하거나 {plan}을 월 {price}에 다시 이용하세요",
+    "trialChargeDeclinedMessage": "Omi 플랜이 시작되지 않았어요. 카드를 업데이트하면 켜집니다.",
     "paymentDeclinedMessage": "{plan}을 다시 이용하려면 카드를 업데이트하세요",
     "hasLinkedTasksLabel": "연결된 작업 있음",
     "hasTasksFilter": "작업 있음",
