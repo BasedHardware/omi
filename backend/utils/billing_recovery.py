@@ -20,6 +20,8 @@ from typing import Any, Mapping, Optional
 
 import stripe
 
+from utils.billing_reads import stripe_read
+
 from models.users import PaymentIssue, PlanType, Subscription
 from utils import monthly_switch
 from utils.observability.fallback import record_fallback
@@ -122,6 +124,22 @@ def payment_issue_from_stripe(
     return PaymentIssue(status=status, plan=plan)
 
 
+def needs_payment_issue_lookup(
+    stored: Optional[Subscription], stripe_subscription: Optional[Mapping[str, Any]]
+) -> bool:
+    if not stored or stored.plan != PlanType.basic:
+        return False
+    subscription_id = stored.stripe_subscription_id
+    # Organization grants store a one-time PaymentIntent here, not a subscription.
+    return bool(
+        subscription_id
+        and not subscription_id.startswith('pi_')
+        and stripe_subscription
+        and stripe_subscription.get('id') == subscription_id
+        and stripe_subscription.get('status') in RECOVERABLE_STATUSES
+    )
+
+
 def payment_issue_for(
     uid: str, stored: Optional[Subscription], stripe_subscription: Optional[Mapping[str, Any]]
 ) -> Optional[PaymentIssue]:
@@ -130,20 +148,12 @@ def payment_issue_for(
     Reuses reconciliation's subscription snapshot and only reads its invoice for
     a stored Basic plan. A failed reconciliation lookup never triggers a retry here.
     """
-    if not stored or stored.plan != PlanType.basic:
-        return None
-    subscription_id = stored.stripe_subscription_id
-    # Organization grants store a one-time PaymentIntent here, not a subscription.
-    if not subscription_id or subscription_id.startswith('pi_'):
-        return None
-    if not stripe_subscription or stripe_subscription.get('id') != subscription_id:
-        return None
-    if stripe_subscription.get('status') not in RECOVERABLE_STATUSES:
+    if stripe_subscription is None or not needs_payment_issue_lookup(stored, stripe_subscription):
         return None
     try:
         invoice_id = stripe_subscription.get('latest_invoice')
         invoice = (
-            stripe.Invoice.retrieve(invoice_id).to_dict()  # type: ignore[reportDeprecated]  # stripe public serialization API
+            stripe_read(stripe.Invoice.retrieve, 'invoices', 'retrieve', invoice_id).to_dict()  # type: ignore[reportDeprecated]  # stripe public serialization API
             if isinstance(invoice_id, str) and invoice_id
             else None
         )
