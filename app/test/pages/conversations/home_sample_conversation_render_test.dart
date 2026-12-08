@@ -97,6 +97,30 @@ void main() {
           tester, '${(brightness.index + 12).toString().padLeft(3, '0')}-mobile-ios-home-listening-hint-sample-$theme');
     });
 
+    // Review round 1: with a prompt under Today, the hint stays under the Listening row, above the prompt.
+    for (final withSample in [true, false]) {
+      testWidgets('Listening, hint, then the prompt${withSample ? ', then the sample' : ''} ($theme)', (tester) async {
+        HomeEmptyListeningHint.debugSetFlag(true);
+        addTearDown(HomeEmptyListeningHint.debugReset);
+        if (!withSample) HomeSampleConversationGate.debugSetFlag(false);
+        await pumpEmptyHome(tester, brightness: brightness, live: AuditLive.pendant, prompt: true);
+        final hint = find.byKey(const Key('home_empty_listening_hint'));
+        final prompt = find.byKey(const ValueKey('home-voice-setup'));
+        final listening = find.ancestor(of: find.text('Listening').first, matching: find.byType(HomeRowShell)).first;
+        expect(hint, findsOneWidget);
+        expect(prompt, findsOneWidget);
+        expect(tester.getRect(hint).top - tester.getRect(listening).bottom, inInclusiveRange(0, 16));
+        expect(tester.getRect(prompt).top, greaterThanOrEqualTo(tester.getRect(hint).bottom));
+        if (withSample) {
+          expect(tester.getRect(row).top, greaterThanOrEqualTo(tester.getRect(prompt).bottom));
+          await captureRenderFrame(tester,
+              '${(brightness.index + 14).toString().padLeft(3, '0')}-mobile-ios-home-listening-hint-prompt-sample-$theme');
+        } else {
+          expect(row, findsNothing);
+        }
+      });
+    }
+
     testWidgets('the sample page ($theme)', (tester) async {
       await pumpEmptyHome(tester, brightness: brightness);
       await tester.tap(row);

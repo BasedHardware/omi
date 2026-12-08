@@ -17274,7 +17274,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Le cabinet dentaire doit déplacer ton détartrage de jeudi. Ils proposent vendredi à 10 h et le gardent si tu rappelles avant mercredi.';
+      'Le cabinet dentaire doit déplacer votre détartrage de jeudi. Ils proposent vendredi à 10 h et le gardent si vous rappelez avant mercredi.';
 
   @override
   String get homeSampleConversationTask => 'Appeler le cabinet dentaire avant mercredi pour confirmer vendredi à 10 h';

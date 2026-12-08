@@ -17188,7 +17188,8 @@ class AppLocalizationsMk extends AppLocalizations {
       'Стоматолошката ординација мора да го помести вашето чистење од четврток. Понудија петок во 10 и ќе го чуваат ако се јавите до среда.';
 
   @override
-  String get homeSampleConversationTask => 'Јави се во стоматолошката ординација до среда за да потврдиш петок во 10';
+  String get homeSampleConversationTask =>
+      'Јавете се во стоматолошката ординација до среда за да потврдите петок во 10';
 
   @override
   String get homeSampleConversationLine1 =>

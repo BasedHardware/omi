@@ -56,6 +56,13 @@
       "description": "Forced Listening + hint + sample, headless Home shell render, light | dark. The box glyph is the test font's missing emoji.",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-listening-hint-prompt-sample-render.png",
+      "platform": "mobile-ios",
+      "description": "Forced Listening state with the 'Teach Omi your voice' prompt, headless Home shell render, light: Listening row, hint line, prompt, sample.",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }

@@ -17135,7 +17135,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Klinik gigi perlu memindahkan jadwal pembersihan gigimu hari Kamis. Mereka menawarkan Jumat pukul 10 dan akan menahannya jika kamu menelepon balik sebelum Rabu.';
+      'Klinik gigi perlu memindahkan jadwal pembersihan gigi Anda hari Kamis. Mereka menawarkan Jumat pukul 10 dan akan menahannya jika Anda menelepon balik sebelum Rabu.';
 
   @override
   String get homeSampleConversationTask => 'Telepon klinik gigi sebelum Rabu untuk konfirmasi Jumat pukul 10';

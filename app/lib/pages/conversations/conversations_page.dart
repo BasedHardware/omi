@@ -997,7 +997,7 @@ class _ConversationsPageState extends State<ConversationsPage>
         convoProvider.isSelectionModeActive ? 160 + homeBottomInset(context) : homeChatBarClearance(context);
 
     // An Omi capture row is all Home shows: nothing listed, no call, finish, filter or explanation.
-    // Whether that capture is listening right now is the hint's own select (HomeListeningHintSliver).
+    // Whether that capture is listening right now is the hint's own select (HomeListeningHint).
     final liveRow = model.rows.length == 1 ? model.rows.single : null;
     final omiCaptureOnly = !hasListRows &&
         defaultView &&
@@ -1009,19 +1009,19 @@ class _ConversationsPageState extends State<ConversationsPage>
         !(v3?.suppressListeningAfterFinish(captureId) ?? false);
 
     final Widget body;
+    // The listening hint goes in Today's box, right under the row it explains (before any prompt).
+    var listeningHint = false;
     if (showSample) {
+      listeningHint = omiCaptureOnly;
       // Under the Listening row when one is open. The list itself is still empty: the empty
-      // state's typed key stays on it. The sample is not a conversation, so the listening hint
-      // still sits right under that row.
-      final sample = SliverToBoxAdapter(
+      // state's typed key stays on it. The sample is not a conversation: the listening hint still
+      // shows, in Today's box under that row.
+      body = SliverToBoxAdapter(
         child: KeyedSubtree(
           key: const ValueKey('omi.conversations.empty'),
           child: HomeSampleConversationRow(onDismiss: () => _dismissSample(sampleUid)),
         ),
       );
-      // Not const: the hint rebuilds with Home, so Home's one-minute rebuild can ask for its rule again.
-      // ignore: prefer_const_constructors
-      body = omiCaptureOnly ? SliverMainAxisGroup(slivers: [HomeListeningHintSliver(), sample]) : sample;
     } else if (_cacheReadPending && !hasListRows) {
       body = const SliverToBoxAdapter(child: SizedBox.shrink());
     } else if (_isBootstrapping && !hasListRows) {
@@ -1039,9 +1039,8 @@ class _ConversationsPageState extends State<ConversationsPage>
     } else if (omiCaptureOnly) {
       // Only an Omi's Listening row, nothing listed yet: say when the conversation shows up (flag
       // home-empty-listening-hint; off keeps the row alone).
-      // Not const: rebuilt with Home, so Home's one-minute rebuild can ask for the rule again.
-      // ignore: prefer_const_constructors
-      body = HomeListeningHintSliver();
+      listeningHint = true;
+      body = const SliverToBoxAdapter(child: SizedBox.shrink());
     } else if (!hasListRows && !model.isEmpty) {
       // Only the live row (or Finishing…): it opens Today on its own, with no hero under it.
       body = const SliverToBoxAdapter(child: SizedBox.shrink());
@@ -1121,6 +1120,9 @@ class _ConversationsPageState extends State<ConversationsPage>
               SliverToBoxAdapter(
                 child: Column(children: [
                   ...todayLead,
+                  // Not const: rebuilt with Home, so Home's one-minute rebuild can ask for its rule again.
+                  // ignore: prefer_const_constructors
+                  if (listeningHint) HomeListeningHint(),
                   HomePromptHeading(
                     key: const ValueKey('today_prompt'),
                     heading: todayLead.isEmpty ? DateListItem(date: homeDay(now), isFirst: true) : null,

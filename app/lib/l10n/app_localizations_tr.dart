@@ -17130,10 +17130,10 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Diş kliniği perşembe günkü diş temizliğini ertelemek zorunda. Cuma saat 10\'u önerdiler ve çarşambaya kadar geri ararsan saati tutacaklar.';
+      'Diş kliniği perşembe günkü diş temizliğinizi ertelemek zorunda. Cuma saat 10\'u önerdiler ve çarşambaya kadar geri ararsanız saati tutacaklar.';
 
   @override
-  String get homeSampleConversationTask => 'Cuma saat 10\'u onaylamak için çarşambaya kadar diş kliniğini ara';
+  String get homeSampleConversationTask => 'Cuma saat 10\'u onaylamak için çarşambaya kadar diş kliniğini arayın';
 
   @override
   String get homeSampleConversationLine1 =>

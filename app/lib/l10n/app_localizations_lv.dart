@@ -17148,7 +17148,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Zobārstniecībai jāpārceļ tava ceturtdienas zobu tīrīšana. Viņi piedāvāja piektdienu plkst. 10 un paturēs laiku, ja atzvanīsi līdz trešdienai.';
+      'Zobārstniecībai jāpārceļ jūsu ceturtdienas zobu tīrīšana. Viņi piedāvāja piektdienu plkst. 10 un paturēs laiku, ja atzvanīsiet līdz trešdienai.';
 
   @override
   String get homeSampleConversationTask =>

@@ -17144,7 +17144,7 @@ class AppLocalizationsBs extends AppLocalizations {
       'Stomatološka ordinacija mora pomjeriti vaše čišćenje zuba s četvrtka. Ponudili su petak u 10 i zadržat će termin ako ih nazovete do srijede.';
 
   @override
-  String get homeSampleConversationTask => 'Nazovi stomatološku ordinaciju do srijede i potvrdi petak u 10';
+  String get homeSampleConversationTask => 'Nazvati stomatološku ordinaciju do srijede i potvrditi petak u 10';
 
   @override
   String get homeSampleConversationLine1 =>

@@ -36,8 +36,9 @@ class NoConversationsHero extends StatelessWidget {
 
 /// One plain line right under an Omi's Listening row while nothing real is listed: when the
 /// conversation shows up. Only while the flag is on and the Omi is listening right now, else nothing.
-class HomeListeningHintSliver extends StatelessWidget {
-  const HomeListeningHintSliver({super.key});
+/// Drawn in Today's box between the Listening row and any prompt, so it never reads as the prompt's.
+class HomeListeningHint extends StatelessWidget {
+  const HomeListeningHint({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -49,19 +50,20 @@ class HomeListeningHintSliver extends StatelessWidget {
     if (listening) WidgetsBinding.instance.addPostFrameCallback((_) => HomeEmptyListeningHint.refreshIfDue());
     return ValueListenableBuilder<bool>(
       valueListenable: HomeEmptyListeningHint.listenable,
-      builder: (context, on, _) => SliverToBoxAdapter(
-        child: !(on && listening)
-            ? const SizedBox.shrink()
-            : Padding(
-                // Lined up with the row's text: the row's side margin plus its card padding.
-                padding: const EdgeInsets.fromLTRB(30, OmiSpacing.xxs, 30, 0),
+      builder: (context, on, _) => !(on && listening)
+          ? const SizedBox.shrink()
+          : Padding(
+              // Lined up with the row's text: the row's side margin plus its card padding.
+              padding: const EdgeInsets.fromLTRB(30, OmiSpacing.xxs, 30, 0),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
                 child: Text(
                   context.l10n.homeListeningHintMessage,
                   key: const Key('home_empty_listening_hint'),
                   style: HomeRowShell.subtitleStyle,
                 ),
               ),
-      ),
+            ),
     );
   }
 }

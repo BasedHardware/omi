@@ -17180,7 +17180,7 @@ class AppLocalizationsBg extends AppLocalizations {
       'Зъболекарският кабинет трябва да премести почистването ви от четвъртък. Предложиха петък в 10 и ще го запазят, ако се обадите до сряда.';
 
   @override
-  String get homeSampleConversationTask => 'Обади се в зъболекарския кабинет до сряда, за да потвърдиш петък в 10';
+  String get homeSampleConversationTask => 'Обадете се в зъболекарския кабинет до сряда, за да потвърдите петък в 10';
 
   @override
   String get homeSampleConversationLine1 =>

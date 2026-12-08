@@ -17126,7 +17126,7 @@ class AppLocalizationsSr extends AppLocalizations {
       'Стоматолошка ординација мора да помери ваше чишћење зуба са четвртка. Понудили су петак у 10 и задржаће термин ако их позовете до среде.';
 
   @override
-  String get homeSampleConversationTask => 'Позови стоматолошку ординацију до среде и потврди петак у 10';
+  String get homeSampleConversationTask => 'Позвати стоматолошку ординацију до среде и потврдити петак у 10';
 
   @override
   String get homeSampleConversationLine1 =>

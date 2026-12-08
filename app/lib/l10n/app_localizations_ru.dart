@@ -17179,5 +17179,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get homeSampleConversationLine2 => 'Пятница может подойти. Я проверю и перезвоню.';
 
   @override
-  String get homeSampleConversationLine3 => 'Хорошо. В пятницу в 10 свободно. Перезвоните до среды, и мы его оставим.';
+  String get homeSampleConversationLine3 =>
+      'Хорошо. В пятницу в 10 свободно. Перезвоните до среды, и мы оставим это время за вами.';
 }
