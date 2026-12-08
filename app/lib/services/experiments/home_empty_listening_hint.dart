@@ -2,92 +2,153 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import 'package:omi/backend/preferences.dart';
-import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/backend/http/api/flags.dart';
+import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/schema/gen/flags_wire.g.dart' show GeneratedClientFlag;
+import 'package:omi/services/auth/auth_token_result.dart' show AuthSessionSnapshot;
+import 'package:omi/services/auth_service.dart';
 
 /// Home with nothing listed under a live Omi: say when the conversation shows up.
 ///
-/// Omi flag [enabledFlag]. On only while the signed-in account's analytics identity has settled to
-/// it, its last flag reload succeeded and the answer is on; anything else (signed out, anonymous,
-/// an account handoff, a failed reload, no rule) is off. Follows every flag reload in the app, so
-/// a rule change reaches an open Home at the next successful one.
+/// Omi flag [enabledFlag], read by this gate's own request to the authenticated flag store
+/// (`GET /v1/flags`). On only after a request made for the current signed-in session answered
+/// with the rule on. Signed out, anonymous, a new session (even for the same account), a failed
+/// request and no rule are off. Home asks only while it could show the hint, at most once per
+/// [refreshEvery] for one session, so a rule change reaches an open eligible Home within that time.
 abstract final class HomeEmptyListeningHint {
   static const enabledFlag = 'home-empty-listening-hint';
-
-  /// Home asks for a reload at most this often for one account, on opening and on coming back to
-  /// the front, and not at all when any reload for it succeeded this recently.
   static const refreshEvery = Duration(minutes: 15);
 
   static final ValueNotifier<bool> _on = ValueNotifier(false);
-  static bool _started = false;
   static bool _pinned = false;
-  static String? _askedFor;
+  static StreamSubscription<int>? _sessionEvents;
+
+  /// The session the current answer, the last ask and the request in flight belong to.
+  static AuthSessionSnapshot? _answeredFor;
+  static AuthSessionSnapshot? _askedFor;
   static DateTime? _askedAt;
+  static AuthSessionSnapshot? _inFlightFor;
+
+  static AuthSessionSnapshot? Function() _capture = _authSession;
+  static bool Function(AuthSessionSnapshot session) _isCurrent = _authSessionCurrent;
+  static Future<ApiResult<List<GeneratedClientFlag>>> Function() _fetch = _fetchFlags;
+  static Stream<int> Function() _sessionChanges = _authSessionChanges;
+  static DateTime Function() _now = DateTime.now;
 
   /// Rebuild on this; [enabled] is its current value.
   static ValueListenable<bool> get listenable => _on;
 
   static bool get enabled => _on.value;
 
-  /// Called when Home opens; later calls do nothing.
-  static void start() {
-    if (_started || _pinned) return;
-    _started = true;
-    AnalyticsManager.settledIdentity.addListener(_resolve);
-    AnalyticsManager.flagReloads.addListener(_resolve);
-    _resolve();
-  }
-
-  /// The signed-in account, once analytics has settled to it; null signed out, anonymous or mid-handoff.
-  static String? _owner() {
-    final uid = SharedPreferencesUtil().uid;
-    return uid.isNotEmpty && AnalyticsManager.settledIdentity.value == uid ? uid : null;
-  }
-
-  static void _resolve() {
-    if (_pinned) return;
-    final owner = _owner();
-    final last = AnalyticsManager.flagReloads.value;
-    _on.value = owner != null &&
-        last != null &&
-        last.identity == owner &&
-        last.ok &&
-        AnalyticsManager().isBooleanFeatureEnabledCached(enabledFlag);
-  }
-
-  /// Home opened or came back to the front: reload the account's flags unless that is not due.
-  /// Joins a reload already running; its outcome arrives through [AnalyticsManager.flagReloads].
+  /// Home could show the hint now: ask for this session's answer unless one was asked within
+  /// [refreshEvery] or is in flight.
   static void refreshIfDue() {
     if (_pinned) return;
-    final owner = _owner();
-    if (owner == null) return;
-    final now = DateTime.now();
-    final last = AnalyticsManager.flagReloads.value;
-    if (last != null && last.identity == owner && last.ok && now.difference(last.at) < refreshEvery) return;
+    _sessionEvents ??= _sessionChanges().listen((_) => _retire());
+    final session = _capture();
+    if (session == null) return _retire();
+    if (_answeredFor != null && !_same(_answeredFor, session)) _retire();
+    if (_same(_inFlightFor, session)) return;
+    final now = _now();
     final askedAt = _askedAt;
-    if (_askedFor == owner && askedAt != null && now.difference(askedAt) < refreshEvery) return;
-    _askedFor = owner;
+    if (_same(_askedFor, session) && askedAt != null && now.difference(askedAt) < refreshEvery) return;
+    _askedFor = session;
     _askedAt = now;
-    unawaited(AnalyticsManager().reloadFeatureFlags());
+    _inFlightFor = session;
+    unawaited(_ask(session));
   }
 
-  /// Tests and debug harnesses: pins the answer; no account read follows until [debugReset].
+  static Future<void> _ask(AuthSessionSnapshot session) async {
+    ApiResult<List<GeneratedClientFlag>>? result;
+    try {
+      result = await _fetch();
+    } catch (_) {}
+    // Retired or replaced while waiting, or the session ended: the answer is not this Home's.
+    if (!_same(_inFlightFor, session)) return;
+    _inFlightFor = null;
+    if (!_isCurrent(session)) return _retire();
+    var on = false;
+    if (result case ApiSuccess(:final data)) {
+      for (final flag in data) {
+        if (flag.key == enabledFlag && flag.variant == null) on = flag.enabled;
+      }
+    }
+    _answeredFor = session;
+    _on.value = on;
+  }
+
+  /// A session ended or changed: drop its answer, its throttle and any request still running.
+  static void _retire() {
+    _answeredFor = null;
+    _askedFor = null;
+    _askedAt = null;
+    _inFlightFor = null;
+    _on.value = false;
+  }
+
+  static bool _same(AuthSessionSnapshot? a, AuthSessionSnapshot? b) =>
+      a != null && b != null && a.ownerUid == b.ownerUid && a.generation == b.generation;
+
+  static AuthSessionSnapshot? _authSession() {
+    try {
+      return AuthService.instance.captureSessionSnapshot();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static bool _authSessionCurrent(AuthSessionSnapshot session) {
+    try {
+      return AuthService.instance.isSessionSnapshotCurrent(session);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<ApiResult<List<GeneratedClientFlag>>> _fetchFlags() => const OmiFlagsApi().getClientFlags();
+
+  static Stream<int> _authSessionChanges() {
+    try {
+      return AuthService.instance.sessionGenerationEvents;
+    } catch (_) {
+      return const Stream.empty();
+    }
+  }
+
+  /// Tests and debug harnesses: pins the answer; no request follows until [debugReset].
   @visibleForTesting
   static void debugSetFlag(bool flag) {
     _pinned = true;
     _on.value = flag;
   }
 
+  /// Tests: replaces the auth session, flag request, session-change stream and clock.
+  @visibleForTesting
+  static void debugConfigure({
+    required AuthSessionSnapshot? Function() session,
+    required bool Function(AuthSessionSnapshot session) isCurrent,
+    required Future<ApiResult<List<GeneratedClientFlag>>> Function() fetch,
+    Stream<int> Function()? sessionChanges,
+    DateTime Function()? now,
+  }) {
+    debugReset();
+    _capture = session;
+    _isCurrent = isCurrent;
+    _fetch = fetch;
+    _sessionChanges = sessionChanges ?? () => const Stream.empty();
+    _now = now ?? DateTime.now;
+  }
+
   @visibleForTesting
   static void debugReset() {
-    if (_started) {
-      AnalyticsManager.settledIdentity.removeListener(_resolve);
-      AnalyticsManager.flagReloads.removeListener(_resolve);
-    }
-    _started = false;
+    unawaited(_sessionEvents?.cancel());
+    _sessionEvents = null;
     _pinned = false;
-    _askedFor = null;
-    _askedAt = null;
-    _on.value = false;
+    _capture = _authSession;
+    _isCurrent = _authSessionCurrent;
+    _fetch = _fetchFlags;
+    _sessionChanges = _authSessionChanges;
+    _now = DateTime.now;
+    _retire();
   }
 }

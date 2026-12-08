@@ -1,174 +1,157 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:package_info_plus/package_info_plus.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/schema/gen/flags_wire.g.dart' show GeneratedClientFlag;
+import 'package:omi/services/auth/auth_token_result.dart' show AuthSessionSnapshot;
 import 'package:omi/services/experiments/home_empty_listening_hint.dart';
-import 'package:omi/utils/analytics/analytics_adapter.dart';
-import 'package:omi/utils/analytics/analytics_manager.dart';
 
-/// Flag store stand-in: [flags] is the cached snapshot; each reload waits for the test to answer it.
-class _Flags
-    implements AnalyticsAdapter, AnalyticsIdentityAdapter, AnalyticsFeatureFlagAdapter, AnalyticsBooleanFlagAdapter {
-  final flags = <String, bool>{};
-  final reloads = <Completer<bool>>[];
-  bool _initialized = false;
-
-  @override
-  bool get isInitialized => _initialized;
-
-  @override
-  Future<void> init() async => _initialized = true;
-
-  @override
-  Future<String> settleIdentity(String? identity, {required bool reset}) async => identity ?? 'anonymous-device';
-
-  @override
-  bool isBooleanFeatureEnabledCached(String key) => flags[key] == true;
-
-  @override
-  Future<bool> isBooleanFeatureEnabled(String key) async => flags[key] == true;
-
-  @override
-  Future<bool> isFeatureEnabled(String key) async => flags[key] == true;
-
-  @override
-  Future<bool> reloadFeatureFlags() {
-    final reply = Completer<bool>();
-    reloads.add(reply);
-    return reply.future;
-  }
-
-  @override
-  Future<Object?> getFeatureFlagPayload(String key) async => null;
-
-  @override
-  Future<String?> getFeatureFlagVariant(String key) async => null;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => null;
-}
+typedef _Reply = ApiResult<List<GeneratedClientFlag>>;
 
 const _key = HomeEmptyListeningHint.enabledFlag;
+_Reply _rule(bool on) => ApiSuccess([GeneratedClientFlag(key: _key, enabled: on)]);
+const _Reply _noRule = ApiSuccess(<GeneratedClientFlag>[GeneratedClientFlag(key: 'other-flag', enabled: true)]);
+const _Reply _failed = ApiFailure(ApiProblem(ApiProblemKind.transport));
+
+/// The signed-in session and the flag store, as the gate sees them through its seams.
+class _World {
+  AuthSessionSnapshot? session = const AuthSessionSnapshot(ownerUid: 'owner-a', generation: 1);
+  final requests = <({AuthSessionSnapshot? session, Completer<_Reply> reply})>[];
+  final sessionChanges = StreamController<int>.broadcast(sync: true);
+  DateTime now = DateTime(2026, 12, 8, 9);
+
+  void install() => HomeEmptyListeningHint.debugConfigure(
+        session: () => session,
+        isCurrent: (s) => session != null && session!.ownerUid == s.ownerUid && session!.generation == s.generation,
+        fetch: () {
+          final reply = Completer<_Reply>();
+          requests.add((session: session, reply: reply));
+          return reply.future;
+        },
+        sessionChanges: () => sessionChanges.stream,
+        now: () => now,
+      );
+
+  Future<void> answer(_Reply reply, {int? index}) async {
+    requests[index ?? requests.length - 1].reply.complete(reply);
+    await pumpEventQueue();
+  }
+
+  /// Sign-out, then sign-in; [uid] defaults to the same account.
+  void signInAgain({String? uid}) {
+    final previous = session!;
+    session = null;
+    sessionChanges.add(previous.generation + 1);
+    session = AuthSessionSnapshot(ownerUid: uid ?? previous.ownerUid, generation: previous.generation + 2);
+    sessionChanges.add(previous.generation + 2);
+  }
+}
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  late _Flags store;
+  late _World world;
 
-  Future<void> signIn(String uid) async {
-    SharedPreferencesUtil().uid = uid;
-    AnalyticsManager().bindIdentity(uid);
-    await pumpEventQueue();
-  }
-
-  setUp(() async {
-    AnalyticsManager.resetForTesting();
-    HomeEmptyListeningHint.debugReset();
-    SharedPreferences.setMockInitialValues({});
-    PackageInfo.setMockInitialValues(
-        appName: 'Omi Test', packageName: 'com.omi.test', version: '1', buildNumber: '1', buildSignature: '');
-    await SharedPreferencesUtil.init();
-    store = _Flags();
-    AnalyticsManager.configure(store);
-    await AnalyticsManager.init();
+  setUp(() {
+    world = _World()..install();
   });
 
-  tearDown(() {
-    HomeEmptyListeningHint.debugReset();
-    AnalyticsManager.resetForTesting();
-  });
+  tearDown(HomeEmptyListeningHint.debugReset);
 
-  Future<void> answer(bool ok) async {
-    store.reloads.last.complete(ok);
-    await pumpEventQueue();
-  }
-
-  test('on only after a successful reload says on', () async {
-    await signIn('owner-a');
-    store.flags[_key] = true;
-    HomeEmptyListeningHint.start();
-    expect(HomeEmptyListeningHint.enabled, isFalse, reason: 'a cached answer alone is not a reload');
+  test('on only after its own request for this session says on', () async {
+    expect(HomeEmptyListeningHint.enabled, isFalse);
     HomeEmptyListeningHint.refreshIfDue();
-    await answer(true);
+    expect(world.requests, hasLength(1));
+    await world.answer(_rule(true));
     expect(HomeEmptyListeningHint.enabled, isTrue);
   });
 
-  test('a failed reload is off even with on cached for the account', () async {
-    await signIn('owner-a');
-    store.flags[_key] = true;
-    HomeEmptyListeningHint.start();
+  test('no rule for the key is off', () async {
     HomeEmptyListeningHint.refreshIfDue();
-    await answer(true);
+    await world.answer(_noRule);
+    expect(HomeEmptyListeningHint.enabled, isFalse);
+  });
+
+  test('a failed refresh is off, even after on', () async {
+    HomeEmptyListeningHint.refreshIfDue();
+    await world.answer(_rule(true));
+    world.now = world.now.add(HomeEmptyListeningHint.refreshEvery);
+    HomeEmptyListeningHint.refreshIfDue();
+    await world.answer(_failed);
+    expect(HomeEmptyListeningHint.enabled, isFalse);
+  });
+
+  test('a rule turned off reaches an open Home on its next refresh', () async {
+    HomeEmptyListeningHint.refreshIfDue();
+    await world.answer(_rule(true));
+    world.now = world.now.add(HomeEmptyListeningHint.refreshEvery);
+    HomeEmptyListeningHint.refreshIfDue();
+    await world.answer(_rule(false));
+    expect(HomeEmptyListeningHint.enabled, isFalse);
+  });
+
+  test('a reply that arrives after sign-out and sign-in to the same account is dropped', () async {
+    HomeEmptyListeningHint.refreshIfDue();
+    final stale = world.requests.single;
+    world.signInAgain();
+    HomeEmptyListeningHint.refreshIfDue();
+    expect(world.requests, hasLength(2), reason: 'the new session asks for itself, it does not join the old request');
+    stale.reply.complete(_rule(true));
+    await pumpEventQueue();
+    expect(HomeEmptyListeningHint.enabled, isFalse, reason: "the old session's answer is not this session's");
+    await world.answer(_rule(false));
+    expect(HomeEmptyListeningHint.enabled, isFalse);
+  });
+
+  test("the new session's answer is its own after the old request comes back late", () async {
+    HomeEmptyListeningHint.refreshIfDue();
+    world.signInAgain();
+    HomeEmptyListeningHint.refreshIfDue();
+    await world.answer(_rule(true), index: 1);
     expect(HomeEmptyListeningHint.enabled, isTrue);
-    unawaited(AnalyticsManager().reloadFeatureFlags());
-    await answer(false);
-    expect(HomeEmptyListeningHint.enabled, isFalse);
+    await world.answer(_failed, index: 0);
+    expect(HomeEmptyListeningHint.enabled, isTrue, reason: "the old session's failure does not reach the new one");
   });
 
-  test("another gate's reload toggles an open Home both ways", () async {
-    await signIn('owner-a');
-    HomeEmptyListeningHint.start();
-    store.flags[_key] = true;
-    unawaited(AnalyticsManager().refreshBooleanFeatureFlag('mobile-experimental-design'));
-    await answer(true);
+  test('a result for another account is dropped and the old answer cleared', () async {
+    HomeEmptyListeningHint.refreshIfDue();
+    await world.answer(_rule(true));
     expect(HomeEmptyListeningHint.enabled, isTrue);
-    store.flags[_key] = false;
-    unawaited(AnalyticsManager().reloadFeatureFlags());
-    await answer(true);
-    expect(HomeEmptyListeningHint.enabled, isFalse, reason: 'rollback reaches the open Home');
-  });
-
-  test('signed out with an anonymous analytics identity: no request and off', () async {
-    store.flags[_key] = true;
-    AnalyticsManager().bindIdentity('');
-    await pumpEventQueue();
-    HomeEmptyListeningHint.start();
+    world.now = world.now.add(HomeEmptyListeningHint.refreshEvery);
     HomeEmptyListeningHint.refreshIfDue();
-    await pumpEventQueue();
-    expect(store.reloads, isEmpty);
-    expect(HomeEmptyListeningHint.enabled, isFalse);
-  });
-
-  test('an account handoff clears the old answer and ignores its late reply', () async {
-    await signIn('owner-a');
-    store.flags[_key] = true;
-    HomeEmptyListeningHint.start();
-    HomeEmptyListeningHint.refreshIfDue();
-    await answer(true);
-    expect(HomeEmptyListeningHint.enabled, isTrue);
-    unawaited(AnalyticsManager().reloadFeatureFlags());
-    final lateForA = store.reloads.last;
-    await signIn('owner-b');
-    expect(HomeEmptyListeningHint.enabled, isFalse);
-    lateForA.complete(true);
+    final forA = world.requests.last;
+    world.signInAgain(uid: 'owner-b');
+    expect(HomeEmptyListeningHint.enabled, isFalse, reason: "A's answer leaves with A");
+    forA.reply.complete(_rule(true));
     await pumpEventQueue();
     expect(HomeEmptyListeningHint.enabled, isFalse);
   });
 
-  test('Home joins a reload in flight and skips one that just succeeded', () async {
-    await signIn('owner-a');
-    HomeEmptyListeningHint.start();
-    unawaited(AnalyticsManager().reloadFeatureFlags());
+  test('signed out or anonymous: no request and off', () async {
+    world.session = null;
+    world.install();
     HomeEmptyListeningHint.refreshIfDue();
-    await pumpEventQueue();
-    expect(store.reloads, hasLength(1), reason: 'one request for both');
-    await answer(true);
-    HomeEmptyListeningHint.refreshIfDue();
-    await pumpEventQueue();
-    expect(store.reloads, hasLength(1), reason: 'a fresh success needs no second request');
+    expect(world.requests, isEmpty);
+    expect(HomeEmptyListeningHint.enabled, isFalse);
   });
 
-  test('after a failed reload Home does not ask again inside the window', () async {
-    await signIn('owner-a');
-    HomeEmptyListeningHint.start();
+  test('a reply that lands after sign-out is dropped', () async {
     HomeEmptyListeningHint.refreshIfDue();
-    await answer(false);
-    HomeEmptyListeningHint.refreshIfDue();
-    HomeEmptyListeningHint.refreshIfDue();
-    await pumpEventQueue();
-    expect(store.reloads, hasLength(1), reason: 'bounded: one ask per ${HomeEmptyListeningHint.refreshEvery}');
+    world.session = null;
+    await world.answer(_rule(true));
     expect(HomeEmptyListeningHint.enabled, isFalse);
+  });
+
+  test('at most one ask per window per session, none while one is in flight', () async {
+    HomeEmptyListeningHint.refreshIfDue();
+    HomeEmptyListeningHint.refreshIfDue();
+    expect(world.requests, hasLength(1));
+    await world.answer(_failed);
+    HomeEmptyListeningHint.refreshIfDue();
+    world.now = world.now.add(const Duration(minutes: 14));
+    HomeEmptyListeningHint.refreshIfDue();
+    expect(world.requests, hasLength(1), reason: 'bounded: one ask per ${HomeEmptyListeningHint.refreshEvery}');
+    world.now = world.now.add(const Duration(minutes: 1));
+    HomeEmptyListeningHint.refreshIfDue();
+    expect(world.requests, hasLength(2));
   });
 }

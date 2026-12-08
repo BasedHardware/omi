@@ -39,6 +39,9 @@ class NoConversationsHero extends StatelessWidget {
         title: hint ? context.l10n.homeListeningHintTitle : context.l10n.noConversationsYet,
         titleLayoutReference: context.l10n.noTasksYet,
         message: hint ? context.l10n.homeListeningHintMessage : message,
+        // Guidance to act on: the light page's secondary grey is under 4.5:1, so use the darker grey
+        // Home's row subtitles use. Dark keeps the shared colour.
+        messageColor: hint && OmiColors.active == OmiPalette.light ? OmiColors.textTertiary : null,
         messageLayoutReference: message == null ? context.l10n.tasksEmptyStateMessage : null,
       ),
     );
@@ -59,6 +62,9 @@ class HomeListeningHintSliver extends StatelessWidget {
     final listening = context.select<CaptureProvider, bool>((c) =>
         c.liveCaptureSource == ConversationSource.omi.name &&
         EpisodePresentation.displayState(c) == CaptureDisplayState.listening);
+    // Only here could Home show the hint, so only here does it ask (bounded by the gate). Home
+    // rebuilds on opening, on coming back to the front and once a minute.
+    if (listening) WidgetsBinding.instance.addPostFrameCallback((_) => HomeEmptyListeningHint.refreshIfDue());
     return ValueListenableBuilder<bool>(
       valueListenable: HomeEmptyListeningHint.listenable,
       builder: (context, on, _) => !(on && listening)

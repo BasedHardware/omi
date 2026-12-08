@@ -51,7 +51,6 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart' show ConversationTileState;
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
-import 'package:omi/services/experiments/home_empty_listening_hint.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_words_log.dart';
 import 'package:omi/services/live_preview/speech_after_end.dart';
@@ -378,7 +377,6 @@ class _ConversationsPageState extends State<ConversationsPage>
       _wasBackgrounded = false;
       _syncV3Watch();
       _scheduleDayRollover();
-      HomeEmptyListeningHint.refreshIfDue();
       if (mounted) setState(() {});
     }
   }
@@ -404,8 +402,6 @@ class _ConversationsPageState extends State<ConversationsPage>
   @override
   void initState() {
     super.initState();
-    HomeEmptyListeningHint.start();
-    HomeEmptyListeningHint.refreshIfDue();
     _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addObserver(this);
     final lifecycle = WidgetsBinding.instance.lifecycleState;
@@ -417,7 +413,6 @@ class _ConversationsPageState extends State<ConversationsPage>
       if (life == AppLifecycleState.paused || life == AppLifecycleState.hidden || life == AppLifecycleState.detached) {
         return;
       }
-      HomeEmptyListeningHint.refreshIfDue();
       setState(() {});
     });
     unawaited(_pendingWork.refresh());
