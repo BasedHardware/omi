@@ -168,25 +168,47 @@ def test_gateway_requires_reserved_address():
 
 
 @pytest.mark.parametrize('digest', ['a' * 64, 'b' * 64])
-def test_batch_warm_fallback_rolls_with_primary_image_in_the_same_release(digest):
+def test_batch_warm_fallback_rolls_with_primary_image_in_the_same_release(digest, tmp_path):
     directory = CHARTS / 'diarizer'
-    output = subprocess.check_output(
-        [
-            'helm',
-            'template',
-            'prod-omi-diarizer-batch',
-            str(directory),
-            '--namespace',
-            'prod-omi-backend',
-            '-f',
-            str(directory / 'prod_omi_diarizer_values.yaml'),
-            '-f',
-            str(directory / 'prod_omi_diarizer_batch_values.yaml'),
-            '--set-string',
-            'image.digest=sha256:' + digest,
-        ],
-        text=True,
+    args = [
+        'helm',
+        'template',
+        'prod-omi-diarizer-batch',
+        str(directory),
+        '--namespace',
+        'prod-omi-backend',
+        '-f',
+        str(directory / 'prod_omi_diarizer_values.yaml'),
+        '-f',
+        str(directory / 'prod_omi_diarizer_batch_values.yaml'),
+        '--set-string',
+        'image.digest=sha256:' + digest,
+    ]
+    production = [obj for obj in yaml.safe_load_all(subprocess.check_output(args, text=True)) if obj]
+    assert not any(
+        obj['kind'] == 'Deployment' and obj['metadata']['name'] == 'prod-omi-diarizer-batch-fallback'
+        for obj in production
     )
+
+    warm_values = tmp_path / 'warm-fallback-values.yaml'
+    warm_values.write_text(
+        yaml.safe_dump(
+            {
+                'warmFallback': {
+                    'enabled': True,
+                    'maxTotalReplicas': 6,
+                    'nodeSelector': {
+                        'service': 'diarizer-batch',
+                        'env': 'prod',
+                        'cloud.google.com/gke-nodepool': 'diarizer-batch-pool',
+                        'cloud.google.com/gke-provisioning': 'standard',
+                    },
+                }
+            }
+        ),
+        encoding='utf-8',
+    )
+    output = subprocess.check_output(args + ['-f', str(warm_values)], text=True)
     documents = [obj for obj in yaml.safe_load_all(output) if obj]
     burst = {(obj['kind'], obj['metadata']['name']): (obj, '') for obj in documents}
     assert len(documents) == len(burst)  # No duplicate Helm resource identities.

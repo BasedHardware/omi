@@ -754,7 +754,7 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
         owner_reserved=manual_owner_reserved(receipt),
         lane='batch',
         include_assignments=True,
-        diarizer_backend=HttpDiarizer('pyannote', reserve_attempt=reserve_attempt),
+        diarizer_backend=HttpDiarizer('pyannote', reserve_attempt=reserve_attempt, defer_admission_429=True),
         record_outcome=False,
     )
     if passed is None:
