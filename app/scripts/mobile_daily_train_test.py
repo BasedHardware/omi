@@ -197,6 +197,39 @@ class StateFetchTests(unittest.TestCase):
         self.assertEqual([c["filter[preReleaseVersion.version]"][0] for c in listed], ["1.0.555", "1.0.554"])
         self.assertTrue(all(c["filter[expired]"] == ["false"] and c["filter[processingState]"] == ["VALID"] for c in listed))
 
+    def production_candidate(self, soak):
+        builds = [build("b1336", "1336"), build("b1335", "1335"), build("b1334", "1334"), build("b1333", "1333")]
+        asc = FakeASC(live_responses(builds={"1.0.554": builds}))
+        with patch.object(train, "ios_build_beta_soak_ready", side_effect=lambda build_id: soak[build_id]) as ready:
+            candidate = train.ios_production_candidate(asc, "1.0.553")
+        return candidate, [call.args[0] for call in ready.call_args_list]
+
+    def test_production_candidate_is_the_newest_beta_soaked_build(self):
+        absent = (False, "exact build is absent from the external beta group")
+        soak = {"b1336": absent, "b1335": (False, "ASC beta age 3.0h / 20h"), "b1334": (True, "ASC beta age 23.0h / 20h")}
+        candidate, read = self.production_candidate(soak)
+        self.assertEqual(candidate, train.IOSCandidate("b1334", "1.0.554", 1334))
+        self.assertEqual(read, ["b1336", "b1335", "b1334"])
+
+    def test_production_candidate_stays_the_newest_build_when_none_has_soaked(self):
+        waiting = (False, "ASC beta age 3.0h / 20h")
+        candidate, read = self.production_candidate({b: waiting for b in ("b1336", "b1335", "b1334", "b1333")})
+        self.assertEqual(candidate, train.IOSCandidate("b1336", "1.0.554", 1336))
+        self.assertEqual(len(read), 4)
+
+    def test_production_candidate_never_skips_a_build_whose_soak_is_unreadable(self):
+        soak = {"b1336": (False, f"{train.BETA_SOAK_UNAVAILABLE}: HTTP 503"), "b1335": (True, "ASC beta age 23.0h / 20h")}
+        candidate, read = self.production_candidate(soak)
+        self.assertEqual(candidate, train.IOSCandidate("b1336", "1.0.554", 1336))
+        self.assertEqual(read, ["b1336"])
+
+    def test_fetched_state_carries_the_soaked_candidate_not_the_newest_build(self):
+        asc = FakeASC(live_responses(builds={"1.0.554": [build("b1335", "1335"), build("b1334", "1334")]}))
+        soak = {"b1335": (False, "exact build is absent from the external beta group"), "b1334": (True, "ASC beta age 23.0h / 20h")}
+        with patch.object(train, "ios_build_beta_soak_ready", side_effect=lambda build_id: soak[build_id]):
+            state = train.fetch_ios_state(asc)
+        self.assertEqual(state.candidate, train.IOSCandidate("b1334", "1.0.554", 1334))
+
     def test_versions_are_read_per_state_because_the_unfiltered_listing_hides_them(self):
         asc = FakeASC(live_responses())
         state = train.fetch_ios_state(asc)
@@ -285,6 +318,19 @@ class IOSBetaSoakTests(unittest.TestCase):
                 self.asc.responses[path] = {"attributes": {"submittedDate": timestamp}}
                 self.assertEqual(self.ready()[0], ready)
 
+    def test_approval_carried_over_without_a_submission_uses_upload_age(self):
+        # Apple's answer for a later build of a version already approved for beta.
+        path = ("GET", f"/v1/builds/{self.build_id}/betaAppReviewSubmission")
+        self.asc.responses[path] = {"attributes": {"betaReviewState": "APPROVED", "submittedDate": None}}
+        self.assertTrue(self.ready()[0])
+        self.build["attributes"]["uploadedDate"] = "2026-12-05T08:00:00Z"
+        self.assertFalse(self.ready()[0])
+        for state in ("WAITING_FOR_REVIEW", "IN_REVIEW", "REJECTED", None):
+            with self.subTest(state=state):
+                self.build["attributes"]["uploadedDate"] = "2026-12-04T00:00:00Z"
+                self.asc.responses[path] = {"attributes": {"betaReviewState": state, "submittedDate": None}}
+                self.assertIn("submittedDate", self.ready()[1])
+
     def test_requires_current_exact_group_installability(self):
         self.detail["externalBuildState"] = "BETA_APPROVED"
         self.assertIn("not installable", self.ready()[1])
@@ -330,8 +376,9 @@ class RunIOSTests(unittest.TestCase):
             train, "ios_build_beta_soak_ready", return_value=(False, "missing receipt")
         ) as soak, patch.object(train, "_sampling_ready") as sampling, patch.object(train, "submit_ios_candidate") as submit:
             result = train.run_ios(dry_run=False, release_date="2026-10-06", asc=FakeASC(live_responses()))
-        self.assertIn("waiting-beta-soak", result)
-        soak.assert_called_once_with("b1334")
+        self.assertIn("waiting-beta-soak 1.0.554 (1334)", result)
+        # Selection reads both builds, then the run re-checks the exact candidate.
+        self.assertEqual([call.args[0] for call in soak.call_args_list], ["b1334", "b1333", "b1334"])
         sampling.assert_not_called()
         submit.assert_not_called()
 
@@ -373,8 +420,9 @@ class RunIOSTests(unittest.TestCase):
             train, "ios_phased_release_paused", return_value=False
         ), patch.object(train, "ios_build_beta_soak_ready", return_value=(False, "missing receipt")) as soak:
             result = train.run_ios(dry_run=False, release_date="2026-10-06", asc=FakeASC(live_responses()))
-        self.assertIn("waiting-beta-soak", result)
-        soak.assert_called_once_with("b1334")
+        self.assertIn("waiting-beta-soak 1.0.554 (1334)", result)
+        # Selection reads both builds, then the run re-checks the exact candidate.
+        self.assertEqual([call.args[0] for call in soak.call_args_list], ["b1334", "b1333", "b1334"])
 
     def test_dry_run_reads_everything_and_mutates_nothing(self):
         asc = FakeASC(live_responses())

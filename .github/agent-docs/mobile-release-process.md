@@ -26,11 +26,20 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    On a health HOLD at or after 12 hours, the watch skips the jump to 100%
    and Apple's native phase continues. Only an operator resumes a paused phase.
 
+The iOS production candidate is the newest build of the candidate version
+whose soak is ready, not the newest internal build: internal builds land every
+few hours and only one a day is promoted to `Everyone`, so the newest build has
+rarely soaked. When no build is ready, or a newer build's soak evidence cannot
+be read, the train reports the wait on the newest build and submits nothing.
+
 For iOS production admission, the exact App Store Connect build must currently
 belong to the external `Everyone` group and be installable (`IN_BETA_TESTING`).
 All candidates, including pinned and already-approved builds, need at least
 20 hours since the later of ASC's build `uploadedDate` and the linked Beta App
-Review `submittedDate`. Builds with no review submission use `uploadedDate`.
+Review `submittedDate`. Builds with no review submission use `uploadedDate`,
+and so does a build whose review record is `APPROVED` with a null
+`submittedDate`: Apple carries the approval over to later builds of a version
+it already approved and submits nothing for them.
 Missing or malformed required timestamps, a future timestamp, or an unreadable
 relationship holds production. The timestamp measures the age of the upload
 or review submission. ASC's current group membership and installability

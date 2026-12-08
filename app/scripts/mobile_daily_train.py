@@ -59,6 +59,9 @@ import mobile_testflight_canary as testflight  # noqa: E402
 IOS_PUBLIC_BETA_GROUP = "Everyone"
 IOS_BETA_GROUP_BUILD_PAGES = 10  # x200 builds; the group listing keeps expired builds
 IOS_BETA_MIN_SOAK_HOURS = 20.0
+# Newest builds of the candidate version the production train reads soak evidence for.
+IOS_SOAK_SCAN_BUILDS = 30
+BETA_SOAK_UNAVAILABLE = "beta soak evidence unavailable"
 
 APP_ID = promote.APP_ID
 PACKAGE_NAME = promote.PACKAGE_NAME
@@ -458,6 +461,34 @@ def ios_candidate(asc: ASCCall, live_version: str) -> IOSCandidate | None:
     return None
 
 
+def ios_production_candidate(asc: ASCCall, live_version: str) -> IOSCandidate | None:
+    """The build the production train may submit: the newest beta-soaked build of the candidate version.
+
+    Internal builds land every few hours and only one a day is promoted to the external beta group, so
+    the newest processed build is rarely the one that soaked. Requiring it deadlocks the train behind
+    every later internal build. Pick the newest build whose exact soak evidence is ready instead. When
+    none is ready, or the evidence cannot be read, return the newest build so the run reports the wait
+    on it and submits nothing.
+    """
+    newest = ios_candidate(asc, live_version)
+    if newest is None:
+        return None
+    for number, build_id in sorted(ios_valid_builds(asc, newest.version), reverse=True)[:IOS_SOAK_SCAN_BUILDS]:
+        ready, reason = ios_build_beta_soak_ready(build_id)
+        if ready:
+            if number != newest.build_number:
+                log(
+                    f"iOS candidate {newest.version} ({number}) is the newest beta-soaked build ({reason}); "
+                    f"newer internal build {newest.build_number} has not soaked"
+                )
+            return IOSCandidate(build_id, newest.version, number)
+        if reason.startswith(BETA_SOAK_UNAVAILABLE):
+            # An unreadable newer build may be the soaked one: never fall through to an older build.
+            log(f"iOS {newest.version} ({number}): {reason}; keeping the newest build as the candidate")
+            return newest
+    return newest
+
+
 def ios_build_version_id(asc: ASCCall, build_id: str) -> str | None:
     """App Store version the build is attached to, or None when it was never submitted."""
     payload = _asc_get(asc, f"/v1/builds/{build_id}/appStoreVersion", optional=True)
@@ -473,7 +504,7 @@ def fetch_ios_state(asc: ASCCall) -> IOSState:
         raise TrainError("App Store Connect reports no live (READY_FOR_SALE) iOS version")
     in_flight = tuple(v for state in IN_FLIGHT_STATES for v in ios_versions_in_state(asc, state))
     pending = tuple(ios_versions_in_state(asc, PENDING_STATE))
-    candidate = ios_candidate(asc, live_version)
+    candidate = ios_production_candidate(asc, live_version)
     candidate_version_id = ios_build_version_id(asc, candidate.build_id) if candidate and pending else None
     return IOSState(live_version, in_flight, pending, candidate, candidate_version_id)
 
@@ -730,10 +761,15 @@ def ios_build_beta_soak_ready(build_id: str, *, now: datetime | None = None) -> 
         review = _asc_get(_asc_rest_json, f"/v1/builds/{build_id}/betaAppReviewSubmission", optional=True)
         start = uploaded_at
         if review is not None:
-            submitted_at = _asc_timestamp(_attributes(review).get("submittedDate"))
-            if submitted_at is None:
-                return False, "missing or unreadable ASC Beta App Review submittedDate"
-            start = max(start, submitted_at)
+            review_attrs = _attributes(review)
+            submitted = review_attrs.get("submittedDate")
+            # A later build of a version Apple already approved for beta carries the approval with a
+            # null submittedDate: nothing was submitted for it, so its upload dates the soak.
+            if not (submitted is None and review_attrs.get("betaReviewState") == "APPROVED"):
+                submitted_at = _asc_timestamp(submitted)
+                if submitted_at is None:
+                    return False, "missing or unreadable ASC Beta App Review submittedDate"
+                start = max(start, submitted_at)
         age = now - start
         if age < timedelta(0):
             return False, "ASC beta timestamp is in the future"
@@ -742,7 +778,7 @@ def ios_build_beta_soak_ready(build_id: str, *, now: datetime | None = None) -> 
             f"ASC beta age {hours:.1f}h / {IOS_BETA_MIN_SOAK_HOURS:g}h"
         )
     except BETA_READBACK_ERRORS as exc:
-        return False, f"beta soak evidence unavailable: {exc}"
+        return False, f"{BETA_SOAK_UNAVAILABLE}: {exc}"
 
 
 def ios_review_sampling_builds(rest_call) -> list[str]:
