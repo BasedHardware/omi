@@ -442,6 +442,67 @@ final class OmiBleManager: NSObject {
     /// on the first powered-on state.
     private var deferredConnects: [String] = []
 
+    // MARK: - Accessory picker
+
+    private var centralReleasedForPicker = false
+    private var pickerRestoreWaiters: [() -> Void] = []
+
+    /// Steps the central aside so Apple's accessory picker can open (`OmiAccessoryPickerPolicy`). A
+    /// connected pendant, a user scan or presence probe keeps it. A saved pendant that is only waiting to
+    /// reconnect does not: its scan and pending connect pause, and the new central's first powered-on
+    /// state reconciles it again (`adapter_on`), so a cancelled sheet resumes the reconnect.
+    func releaseCentralForPicker() -> OmiAccessoryPickerPolicy.Central {
+        let decision = OmiAccessoryPickerPolicy.central(
+            exists: centralManager != nil, alreadyReleased: centralReleasedForPicker,
+            authorization: CBManager.authorization,
+            connected: peripherals.values.filter { $0.state == .connected }.count + headlessRetiringLinks.count,
+            inUse: isScanning || pendingScan != nil || presenceProbe != nil || !deferredConnects.isEmpty
+        )
+        if decision == .released, let central = centralManager {
+            // Pause saved reconnects while the old central can still stop its scan.
+            for uuid in savedScanTargets.union(diagnosticScanTargets) { endSavedScan(uuid, reason: "picker_release") }
+            savedRetryTasks.values.forEach { $0.cancel() }
+            savedRetryTasks.removeAll()
+            central.stopScan()
+            // Peripheral objects belong to the central that made them. None is connected here; drop
+            // them so the new central retrieves its own. A Dart connect in flight replays on it.
+            for (uuid, peripheral) in peripherals.sorted(by: { $0.key < $1.key }) {
+                if peripheral.state != .disconnected, dartConnectionTargets.contains(uuid),
+                   !deferredConnects.contains(uuid) {
+                    deferredConnects.append(uuid)
+                }
+                peripheral.delegate = nil
+            }
+            let dropped = peripherals.count
+            peripherals.removeAll()
+            central.delegate = nil
+            centralManager = nil
+            centralReleasedForPicker = true
+            appendLifecycleEvent("central_released_for_picker")
+            NSLog("[OmiBle] CBCentralManager released for the accessory picker (saved=\(savedReconnect.count), dropped=\(dropped))")
+        }
+        return decision
+    }
+
+    /// Recreates the central released for the picker. [done] runs once it has reported its state (2 s
+    /// at most), so a connect asked right after the pick meets a ready central; at once otherwise.
+    func restoreCentralAfterPicker(_ done: @escaping () -> Void) {
+        guard centralReleasedForPicker else {
+            done()
+            return
+        }
+        centralReleasedForPicker = false
+        pickerRestoreWaiters.append(done)
+        createCentralManager()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.finishPickerRestore() }
+    }
+
+    private func finishPickerRestore() {
+        let waiters = pickerRestoreWaiters
+        pickerRestoreWaiters.removeAll()
+        waiters.forEach { $0() }
+    }
+
     func markBackgroundTelemetryStart() {
         audioBatches.setBackground(bleAudioBackgroundWindowEnabled)
         guard !isBackgroundTelemetryWindowActive else { return }
@@ -1937,6 +1998,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
             NSLog("[OmiBle] Executing queued scan (timeout=\(pending.timeout))")
             startScan(timeout: pending.timeout, serviceUuids: pending.serviceUuids)
         }
+        finishPickerRestore()
     }
 
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {

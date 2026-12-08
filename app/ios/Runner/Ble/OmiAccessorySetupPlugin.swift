@@ -106,8 +106,10 @@ struct OmiSavedPeripheral: Equatable {
 
 enum OmiAccessoryMigrationStore {
     private static let knownKey = "omi_ask_known_peripherals"
-    private static let attemptsKey = "omi_ask_migration_attempts"
-    static let maxAttempts = 3
+    /// Counts migration sheets the person saw and closed without migrating. 1.0.603 to 1.0.605 counted
+    /// every attempt under `omi_ask_migration_attempts`, sheets iOS refused (550) included, and stopped
+    /// asking after three; a new key gives those installs a fresh count (SCA-6563).
+    private static let declinesKey = "omi_ask_migration_declines"
 
     /// Peripherals AccessorySetupKit already holds for this app (picked or migrated). Persisted so
     /// later launches create the central at once instead of waiting for session activation.
@@ -119,10 +121,10 @@ enum OmiAccessoryMigrationStore {
         try? SafeDefaults.store(.array(ids.sorted().map { .string($0) }), forKey: knownKey, in: UserDefaults.standard)
     }
 
-    static var attempts: Int { UserDefaults.standard.integer(forKey: attemptsKey) }
+    static var declines: Int { UserDefaults.standard.integer(forKey: declinesKey) }
 
-    static func setAttempts(_ value: Int) {
-        try? SafeDefaults.store(.int(value), forKey: attemptsKey, in: UserDefaults.standard)
+    static func setDeclines(_ value: Int) {
+        try? SafeDefaults.store(.int(value), forKey: declinesKey, in: UserDefaults.standard)
     }
 
     /// Saved BLE devices with a catalog descriptor, deduplicated by identifier.
@@ -277,7 +279,15 @@ final class OmiAccessorySession: NSObject {
                 // Only native-owned outcome/reason codes. The result can also contain a peripheral ID and name.
                 let outcome = result["outcome"] as? String ?? "unknown"
                 let reason = result["error"] as? String ?? "none"
-                Self.trace("pick_result outcome=\(outcome) error=\(reason)")
+                let stage = result["stage"] as? String ?? "none"
+                let appState = result["appState"] as? String ?? "none"
+                let retry = result["retry"] as? String ?? "none"
+                let launch = result["sessionLaunch"] as? String ?? "none"
+                let central = result["central"] as? String ?? "none"
+                let refusal = result["refusal"] as? String ?? "none"
+                Self.trace(
+                    "pick_result outcome=\(outcome) error=\(reason) stage=\(stage) app_state=\(appState) launch=\(launch) retry=\(retry) central=\(central) refusal=\(refusal)"
+                )
                 completion(result)
             }
             return
@@ -305,6 +315,32 @@ private final class OmiAccessorySessionCore {
     private let session = ASAccessorySession()
     private var active = false
     private var invalidated = false
+    /// The error the invalidation carried; its domain and code are reported with a refused pick.
+    private var invalidationError: NSError?
+    /// How this process started, reported with every pick: `user_launch` when the app became active
+    /// within `launchWindow` of activation, `background_launch` when it did so later or not yet (iOS
+    /// started it without anyone opening it), `unknown` before either. `UIApplication` state at
+    /// activation cannot tell them apart: no scene is connected yet, so it reads `background` on
+    /// every launch.
+    private var sessionLaunch = "unknown"
+    private var launchObserver: NSObjectProtocol?
+    private static let launchWindow: TimeInterval = 10
+    /// `UIApplication` state when the current pick asked for the sheet.
+    private var pickAppState = "unknown"
+    /// The current pick's second `showPicker` after iOS refused the first with 550: `asked`, then
+    /// `shown` once the sheet presents, or `failed`.
+    private var pickRetry: String?
+    /// Bumped by every pick that asks for a sheet, so a delayed retry never runs for a later pick.
+    private var pickGeneration = 0
+    /// `ASErrorCodePickerRestricted`: "Picker restricted due to application in background".
+    private static let pickerRestricted = 550
+    /// How long a refused pick waits for the app to become active before it asks once more.
+    private static let restrictedWait: TimeInterval = 2
+    /// What the current pick did with the central, and the app-wide Bluetooth permission it met.
+    private var pickCentral = OmiAccessoryPickerPolicy.Central.none
+    private var pickBluetooth = "unknown"
+    /// Whether the current migration's sheet was on screen; only then can the person have declined it.
+    private var migrationPresented = false
 
     private enum Operation {
         case migrating([OmiSavedPeripheral])
@@ -335,6 +371,7 @@ private final class OmiAccessorySessionCore {
     }
 
     func activate() {
+        watchLaunch()
         let saved = OmiAccessoryMigrationStore.savedPeripherals()
         let known = OmiAccessoryMigrationStore.known
         let candidates = saved.filter { !known.contains($0.id) }
@@ -352,6 +389,25 @@ private final class OmiAccessorySessionCore {
         session.activate(on: DispatchQueue.main) { [weak self] event in
             self?.handle(event)
         }
+    }
+
+    /// Settles `sessionLaunch` on the first activation of the app, or after `launchWindow` without one.
+    private func watchLaunch() {
+        guard launchObserver == nil, sessionLaunch == "unknown" else { return }
+        let requested = Date()
+        let settle: (Bool) -> Void = { [weak self] becameActive in
+            guard let self, self.sessionLaunch == "unknown" else { return }
+            if let observer = self.launchObserver { NotificationCenter.default.removeObserver(observer) }
+            self.launchObserver = nil
+            let after = Date().timeIntervalSince(requested)
+            // Wall-clock time: a process suspended after a background launch can be resumed much later.
+            self.sessionLaunch = becameActive && after <= Self.launchWindow ? "user_launch" : "background_launch"
+            OmiAccessorySession.trace("session_launch kind=\(self.sessionLaunch) became_active=\(becameActive) after_s=\(Int(after))")
+        }
+        launchObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { _ in settle(true) }
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + Self.launchWindow) { settle(false) }
     }
 
     // MARK: Events
@@ -376,6 +432,7 @@ private final class OmiAccessorySessionCore {
             OmiAccessorySession.trace("session_invalidated")
             active = false
             invalidated = true
+            invalidationError = event.error as NSError?
             NSLog("[OmiAccessorySetup] session invalidated: \(String(describing: event.error))")
             finishOperation(error: event.error)
             reportMigration(reason: "session_invalidated", remaining: pendingMigration.count, error: event.error)
@@ -414,6 +471,8 @@ private final class OmiAccessorySessionCore {
             }
         case .pickerDidPresent:
             OmiAccessorySession.trace("picker_presented operation=\(state)")
+            if pickRetry == "asked" { pickRetry = "shown" }
+            if case .migrating = operation { migrationPresented = true }
             NSLog("[OmiAccessorySetup] picker presented")
         case .pickerDidDismiss:
             OmiAccessorySession.trace("picker_dismissed operation=\(state)")
@@ -464,8 +523,8 @@ private final class OmiAccessorySessionCore {
             pendingMigration = []
             return
         }
-        guard OmiAccessoryMigrationStore.attempts < OmiAccessoryMigrationStore.maxAttempts else {
-            NSLog("[OmiAccessorySetup] migration declined \(OmiAccessoryMigrationStore.attempts) times; not asking again")
+        guard OmiAccessoryMigrationPolicy.shouldAsk(declines: OmiAccessoryMigrationStore.declines) else {
+            NSLog("[OmiAccessorySetup] migration declined \(OmiAccessoryMigrationStore.declines) times; not asking again")
             reportMigration(reason: "migration_attempts_exhausted", remaining: remaining.count)
             owner?.allowCentral(reason: "migration_attempts_exhausted")
             return
@@ -511,11 +570,11 @@ private final class OmiAccessorySessionCore {
             owner?.allowCentral(reason: "no_migration_items")
             return
         }
-        OmiAccessorySession.trace("migration_started count=\(items.count) attempt=\(OmiAccessoryMigrationStore.attempts + 1)")
+        OmiAccessorySession.trace("migration_started count=\(items.count) declines=\(OmiAccessoryMigrationStore.declines)")
         migrationPickerStarted = true
         operation = .migrating(devices)
+        migrationPresented = false
         if #available(iOS 26.0, *) { session.pickerDisplaySettings = nil }
-        OmiAccessoryMigrationStore.setAttempts(OmiAccessoryMigrationStore.attempts + 1)
         NSLog("[OmiAccessorySetup] migrating \(items.count) saved device(s)")
         session.showPicker(for: items) { [weak self] error in
             guard let self else { return }
@@ -542,14 +601,23 @@ private final class OmiAccessorySessionCore {
         let authorized = authorizedIds
         let migrated = devices.filter { authorized.contains($0.id) }.map(\.id)
         let remaining = devices.filter { !authorized.contains($0.id) }.map(\.id)
+        // A dismissal is a sheet the person saw, even on an iOS that sent no `pickerDidPresent`.
+        let presented = migrationPresented || reason == "picker_dismissed"
+        migrationPresented = false
+        let declines = OmiAccessoryMigrationPolicy.declines(
+            after: OmiAccessoryMigrationStore.declines, presented: presented,
+            timedOut: reason == "migration_timeout", remaining: remaining.count
+        )
+        OmiAccessoryMigrationStore.setDeclines(declines)
         reportMigration(
             reason: invalidated ? "session_invalidated" : reason,
             migrated: migrated.count, remaining: remaining.count, error: error
         )
-        if remaining.isEmpty { OmiAccessoryMigrationStore.setAttempts(0) }
         pendingMigration = []
         NSLog("[OmiAccessorySetup] migration finished (\(reason)): migrated=\(migrated.count) remaining=\(remaining.count)")
-        OmiAccessorySession.trace("migration_finished reason=\(reason) migrated=\(migrated.count) remaining=\(remaining.count)")
+        OmiAccessorySession.trace(
+            "migration_finished reason=\(reason) migrated=\(migrated.count) remaining=\(remaining.count) presented=\(presented) declines=\(declines)"
+        )
         owner?.allowCentral(reason: "migration_\(reason)")
         owner?.emit(["event": "migrationFinished", "reason": reason, "migrated": migrated, "remaining": remaining])
     }
@@ -569,7 +637,7 @@ private final class OmiAccessorySessionCore {
             "reason": reason,
             "migrated_count": min(migrated, 100),
             "remaining_count": min(remaining, 100),
-            "attempts": min(max(OmiAccessoryMigrationStore.attempts, 0), OmiAccessoryMigrationStore.maxAttempts),
+            "attempts": min(max(OmiAccessoryMigrationStore.declines, 0), OmiAccessoryMigrationPolicy.maxDeclines),
             "picker_started": migrationPickerStarted,
             "bluetooth_permission": permission,
         ]
@@ -595,13 +663,20 @@ private final class OmiAccessorySessionCore {
     func pick(preferKnownExcluding exclude: [String]?, completion: @escaping ([String: Any]) -> Void) {
         OmiAccessorySession.trace("pick_requested active=\(active) invalidated=\(invalidated)")
         guard active, !invalidated else {
-            completion(["outcome": "unavailable", "error": "session_inactive"])
+            var failure = diagnostics(stage: "pick_inactive", appState: Self.appState())
+            failure["outcome"] = "unavailable"
+            failure["error"] = "session_inactive"
+            if let error = invalidationError {
+                failure["nativeDomain"] = error.domain
+                failure["nativeCode"] = error.code
+            }
+            completion(failure)
             return
         }
         switch operation {
         case .migrating:
             NSLog("[OmiAccessorySetup] pick refused: migration in progress")
-            completion(["outcome": "unavailable", "error": "busy_migrating"])
+            completion(["outcome": "unavailable", "error": "busy_migrating", "stage": "migrating"])
             return
         case .picking(let previous):
             if let requested = pickerRequestedAt, Date().timeIntervalSince(requested) < Self.supersedeWindow {
@@ -618,6 +693,9 @@ private final class OmiAccessorySessionCore {
             operation = nil
             pickedAccessory = nil
             pickerError = nil
+            // A central that pick released stays released: this pick takes it over, for its own sheet
+            // or to bring it back below.
+            pickCentral = .none
             previous(["outcome": "cancelled", "error": "stale"])
         case nil:
             break
@@ -633,8 +711,11 @@ private final class OmiAccessorySessionCore {
                 var result = Self.describe(known)
                 result["outcome"] = "picked"
                 result["known"] = true
+                result["sessionLaunch"] = sessionLaunch
                 NSLog("[OmiAccessorySetup] handing back set-up accessory \(result["bluetoothId"] ?? "?") without the picker")
-                completion(result)
+                // No sheet and no `finishOperation` here: a central a stale pick released comes back
+                // before Dart connects (a no-op when none was released).
+                OmiBleManager.shared.restoreCentralAfterPicker { completion(result) }
                 return
             }
         }
@@ -659,6 +740,9 @@ private final class OmiAccessorySessionCore {
         pickerError = nil
         pickerRequestedAt = Date()
         discoveredForPick = []
+        pickAppState = Self.appState()
+        pickRetry = nil
+        pickGeneration += 1
         if #available(iOS 26.1, *) {
             // The app names each pendant it is shown ("Omi #1", "Omi #2", or the name it advertises),
             // strongest signal first, instead of the sheet listing several identical "Omi" rows
@@ -668,12 +752,83 @@ private final class OmiAccessorySessionCore {
             settings.discoveryTimeout = .long
             session.pickerDisplaySettings = settings
         }
-        OmiAccessorySession.trace("show_picker")
+        // iOS refuses the sheet (550) while the app-wide Bluetooth permission from before the picker is
+        // answered and a central is alive, on every tap (#27486). An idle central steps aside for the
+        // sheet and is back when the pick ends; one a device uses stays.
+        pickBluetooth = OmiAccessoryPickerPolicy.name(CBManager.authorization)
+        pickCentral = OmiBleManager.shared.releaseCentralForPicker()
+        OmiAccessorySession.trace(
+            "show_picker app_state=\(pickAppState) bluetooth=\(pickBluetooth) central=\(pickCentral.rawValue)"
+        )
+        showPicker(items, generation: pickGeneration, retried: false)
+    }
+
+    /// Asks for the sheet. iOS refuses it with 550 when the app is not active as the request runs (a
+    /// sheet still closing, a system prompt up); the other 550, a live central, is dealt with before
+    /// this (`pick`, #27486). The first 550 of a pick waits up to [restrictedWait] for the app to
+    /// become active, then asks once more.
+    private func showPicker(_ items: [ASPickerDisplayItem], generation: Int, retried: Bool) {
         session.showPicker(for: items) { [weak self] error in
             guard let self, let error else { return }
             NSLog("[OmiAccessorySetup] showPicker failed: \(error.localizedDescription)")
-            self.finishOperation(error: error)
+            let failure = error as NSError
+            guard case .picking = self.operation, generation == self.pickGeneration else { return }
+            guard !retried, failure.domain == ASErrorDomain, failure.code == Self.pickerRestricted else {
+                if retried { self.pickRetry = "failed" }
+                self.finishOperation(error: error)
+                return
+            }
+            OmiAccessorySession.trace("picker_restricted app_state=\(Self.appState()) retrying")
+            Self.whenActive(timeout: Self.restrictedWait) { [weak self] in
+                guard let self, case .picking = self.operation, generation == self.pickGeneration else { return }
+                OmiAccessorySession.trace("show_picker_retry app_state=\(Self.appState())")
+                self.pickRetry = "asked"
+                self.showPicker(items, generation: generation, retried: true)
+            }
         }
+    }
+
+    /// Runs [block] once the app is active (shortly after, when it already is, so a transition that
+    /// refused the sheet can finish), or after [timeout].
+    private static func whenActive(timeout: TimeInterval, _ block: @escaping () -> Void) {
+        if UIApplication.shared.applicationState == .active {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: block)
+            return
+        }
+        var observer: NSObjectProtocol?
+        var ran = false
+        let once = {
+            guard !ran else { return }
+            ran = true
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            block()
+        }
+        observer = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { _ in once() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: once)
+    }
+
+    static func appState() -> String {
+        switch UIApplication.shared.applicationState {
+        case .active: return "active"
+        case .inactive: return "inactive"
+        case .background: return "background"
+        @unknown default: return "unknown"
+        }
+    }
+
+    /// Bounded context for a pick result: where it stopped, the session's invalidation, the app's state
+    /// at the pick, how the process launched, and the 550 retry.
+    private func diagnostics(stage: String, appState: String, retry: String? = nil) -> [String: Any] {
+        var result: [String: Any] = [
+            "stage": stage,
+            "invalidated": invalidated,
+            "appState": appState,
+            "sessionLaunch": sessionLaunch,
+        ]
+        if let retry { result["retry"] = retry }
+        return result
     }
 
     private static func errorCode(_ error: NSError) -> String {
@@ -683,33 +838,58 @@ private final class OmiAccessorySessionCore {
     /// Ends a pick. The picker reports the chosen accessory before it dismisses.
     private func finishOperation(error: Error?) {
         switch operation {
-        case .picking(let completion):
+        case .picking(let report):
             operation = nil
             pickerRequestedAt = nil
+            let central = pickCentral.rawValue
+            let bluetooth = pickBluetooth
+            pickCentral = .none
+            // The central released for the sheet is back, and has reported its state, before Dart hears
+            // the result and asks to connect.
+            let completion: ([String: Any]) -> Void = { result in
+                var result = result
+                result["central"] = central
+                result["bluetooth"] = bluetooth
+                OmiBleManager.shared.restoreCentralAfterPicker { report(result) }
+            }
             discoveredForPick = []
             let picked = pickedAccessory
             pickedAccessory = nil
             let setupError = pickerError
             pickerError = nil
+            let retry = pickRetry
+            pickRetry = nil
             if let picked, picked.bluetoothIdentifier != nil {
                 var result = Self.describe(picked)
                 result["outcome"] = "picked"
+                result["sessionLaunch"] = sessionLaunch
+                if let retry { result["retry"] = retry }
                 completion(result)
                 return
             }
             let failure = error ?? setupError
             if let failure = failure as NSError? {
                 if failure.domain == ASErrorDomain, failure.code == ASError.Code.userCancelled.rawValue {
-                    completion(["outcome": "cancelled", "error": Self.errorCode(failure)])
+                    var result: [String: Any] = [
+                        "outcome": "cancelled", "error": Self.errorCode(failure), "sessionLaunch": sessionLaunch,
+                    ]
+                    if let retry { result["retry"] = retry }
+                    completion(result)
                 } else {
-                    completion([
-                        "outcome": setupError != nil ? "failed" : "unavailable",
-                        "error": Self.errorCode(failure),
-                    ])
+                    let stage = setupError != nil ? "setup" : invalidated ? "picker_invalidated" : "show_picker"
+                    var result = diagnostics(stage: stage, appState: pickAppState, retry: retry)
+                    result["outcome"] = setupError != nil ? "failed" : "unavailable"
+                    result["error"] = Self.errorCode(failure)
+                    result["nativeDomain"] = failure.domain
+                    result["nativeCode"] = failure.code
+                    if let refusal = OmiAccessoryPickerPolicy.refusal(failure) { result["refusal"] = refusal }
+                    completion(result)
                 }
                 return
             }
-            completion(["outcome": "cancelled"])
+            var result: [String: Any] = ["outcome": "cancelled", "sessionLaunch": sessionLaunch]
+            if let retry { result["retry"] = retry }
+            completion(result)
         case .migrating:
             finishMigration(reason: error == nil ? "dismissed" : "error", error: error)
         case nil:
@@ -836,7 +1016,7 @@ private final class OmiAccessorySessionCore {
 
 /// Channel `com.omi/accessory_setup` (Dart: `lib/services/devices/accessory_setup.dart`):
 /// - `status` → `{supported, active, centralAllowed, accessories: [{bluetoothId, name, state, serviceUuid?, companyId?}]}`
-/// - `pick {preferKnownExcluding?: [id]}` → `{outcome: picked|cancelled|failed|unavailable, bluetoothId?, name?, serviceUuid?, companyId?, known?, error?}`
+/// - `pick {preferKnownExcluding?: [id]}` → `{outcome: picked|cancelled|failed|unavailable, bluetoothId?, name?, serviceUuid?, companyId?, known?, error?, stage?, invalidated?, appState?, sessionLaunch?, retry?, nativeDomain?, nativeCode?, central?, bluetooth?, refusal?}`
 /// - `remove {bluetoothId}` → `{removed, found, error?}`
 /// - `nearby {ids: [id], seconds}` → `{id: rssi}` for those near the phone (0 = already linked to it)
 /// - native → Dart `onEvent {event: accessoryAdded|accessoryChanged|accessoryRemoved|migrationFinished|migrationTelemetry, …}`
