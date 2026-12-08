@@ -542,7 +542,10 @@ private final class OmiAccessorySessionCore {
         let authorized = authorizedIds
         let migrated = devices.filter { authorized.contains($0.id) }.map(\.id)
         let remaining = devices.filter { !authorized.contains($0.id) }.map(\.id)
-        reportMigration(reason: reason, migrated: migrated.count, remaining: remaining.count, error: error)
+        reportMigration(
+            reason: invalidated ? "session_invalidated" : reason,
+            migrated: migrated.count, remaining: remaining.count, error: error
+        )
         if remaining.isEmpty { OmiAccessoryMigrationStore.setAttempts(0) }
         pendingMigration = []
         NSLog("[OmiAccessorySetup] migration finished (\(reason)): migrated=\(migrated.count) remaining=\(remaining.count)")

@@ -548,7 +548,7 @@
    "identified": true,
    "purpose": "debug",
    "reader": [
-    "contracts/analytics/consumers/ios-accessory-setup.sql"
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
    ]
   },
   "Account Created": {
@@ -1052,7 +1052,7 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/ios-accessory-setup.sql"
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
    ]
   },
   "Connect Accessory Picker": {
@@ -1060,14 +1060,14 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/ios-accessory-setup.sql"
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
    ]
   },
   "Connect Accessory Saved Device": {
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/ios-accessory-setup.sql"
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
    ]
   },
   "Connect Device Page Opened": {

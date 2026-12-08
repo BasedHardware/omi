@@ -216,6 +216,8 @@ counted 99 retained events in the complete UTC days Dec 1 through Dec 7.
 Weighting by `100 / omi_sample_pct` gave 4,950 events, rounded up to
 708 per day for the contract.
 
+The [HogQL outcomes query](../../../contracts/analytics/consumers/ios-accessory-setup-outcomes.sql)
+groups the four events by app namespace, build, and their outcome fields.
 The three new events inherit the 2% default. Measure seven complete days
 after release before proposing full coverage. Keeping the migration diagnostic
 above 2% also requires an unexpired waiver signed by David Zhang. #27681
