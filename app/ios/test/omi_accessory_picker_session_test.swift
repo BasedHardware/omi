@@ -174,7 +174,7 @@ final class SessionHarness {
     static func describe(_ accessory: ASAccessory) -> [String: Any] {
         ["bluetoothId": accessory.bluetoothIdentifier?.uuidString ?? "", "name": "Omi"]
     }
-    func finishMigration(reason: String) {}
+    func finishMigration(reason: String, error: Error? = nil) {}
 
     /// Apple's sheet went away (the session's dismiss event ends the pick this way).
     func sheetDismissed() { finishOperation(error: nil) }
