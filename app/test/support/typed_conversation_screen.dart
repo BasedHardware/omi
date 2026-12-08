@@ -116,7 +116,6 @@ Future<Widget> buildTypedConversationScreen(
   bool initializePreferences = true,
   bool requestInitialLoad = false,
   PendingWorkStore? pendingWork,
-  Future<bool> Function()? sampleConversationEnabled,
 }) async {
   if (initializePreferences) {
     SharedPreferences.setMockInitialValues({});
@@ -162,7 +161,6 @@ Future<Widget> buildTypedConversationScreen(
           body: ConversationsPage(
         requestInitialLoad: requestInitialLoad,
         pendingWork: pendingWork ?? inertPendingWorkStore(),
-        sampleConversationEnabled: sampleConversationEnabled,
       )),
     ),
   );

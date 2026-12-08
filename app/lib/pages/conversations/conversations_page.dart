@@ -164,7 +164,6 @@ class ConversationsPage extends StatefulWidget {
     this.requestInitialLoad = true,
     this.pendingWork,
     this.openDaySummary,
-    this.sampleConversationEnabled,
   });
 
   /// Production stays true. Widget tests that already call
@@ -177,9 +176,6 @@ class ConversationsPage extends StatefulWidget {
 
   /// Injectable for tests; defaults to [PendingWorkStore.instance].
   final PendingWorkStore? pendingWork;
-
-  /// Test seam; defaults to [HomeSampleConversationGate.isEnabled].
-  final Future<bool> Function()? sampleConversationEnabled;
 
   @override
   State<ConversationsPage> createState() => _ConversationsPageState();
@@ -407,25 +403,8 @@ class _ConversationsPageState extends State<ConversationsPage>
 
   PendingWorkStore get _pendingWork => widget.pendingWork ?? PendingWorkStore.instance;
 
-  /// The sample conversation's flag answer for [_sampleFlagUid]; off until a read says on.
-  bool _sampleFlagOn = false;
-  String? _sampleFlagUid;
-
-  Future<void> _readSampleFlag() async {
-    final uid = SharedPreferencesUtil().uid;
-    bool on;
-    try {
-      on = await (widget.sampleConversationEnabled ?? HomeSampleConversationGate.isEnabled)();
-    } catch (_) {
-      on = false;
-    }
-    if (!mounted || SharedPreferencesUtil().uid != uid) return;
-    if (on != _sampleFlagOn || _sampleFlagUid != uid) {
-      setState(() {
-        _sampleFlagOn = on;
-        _sampleFlagUid = uid;
-      });
-    }
+  void _onSampleFlag() {
+    if (mounted) setState(() {});
   }
 
   void _dismissSample(String uid) {
@@ -453,7 +432,7 @@ class _ConversationsPageState extends State<ConversationsPage>
       setState(() {});
     });
     unawaited(_pendingWork.refresh());
-    unawaited(_readSampleFlag());
+    HomeSampleConversationGate.listenable.addListener(_onSampleFlag);
     // v3 Home knows its mode from the first frame, so a cache this account wrote holds the skeleton
     // from then on. The other Homes learn theirs from a read, and keep the skeleton.
     final conversations = context.read<ConversationProvider>();
@@ -617,6 +596,7 @@ class _ConversationsPageState extends State<ConversationsPage>
 
   @override
   void dispose() {
+    HomeSampleConversationGate.listenable.removeListener(_onSampleFlag);
     if (_v3Watching) _v3?.unwatch();
     _v3Watching = false;
     _stopV3Quick();
@@ -640,7 +620,6 @@ class _ConversationsPageState extends State<ConversationsPage>
     _lastLoadMoreRequestKey = null;
     unawaited(_v3?.refresh());
     unawaited(_pendingWork.refresh());
-    unawaited(_readSampleFlag());
     Provider.of<CaptureProvider>(context, listen: false).refreshInProgressConversations();
     await Future.wait([
       convoProvider.getInitialConversations(),
@@ -994,18 +973,22 @@ class _ConversationsPageState extends State<ConversationsPage>
       sampleRetired = true;
       unawaited(HomeSampleConversation.retire(sampleUid));
     }
-    final showSample = HomeSampleConversation.shows(
-      flagOn: _sampleFlagOn && _sampleFlagUid == sampleUid,
+    // Everything but the flag: only then does Home ask for it (own request, once per 15 minutes).
+    final sampleEligible = HomeSampleConversation.shows(
+      flagOn: true,
       retired: sampleRetired,
       defaultView: defaultView,
       filtered: convoProvider.hasActiveHomeFilter,
-      loadedEmpty: apiPhase == ApiViewPhase.empty && !_isBootstrapping && !_cacheReadPending,
+      loadedEmpty: apiPhase == ApiViewPhase.empty && !_isBootstrapping,
       loading: loading,
       loadFailed: convoProvider.conversationsLoadFailed,
       hasListRows: hasListRows,
       conversations: convoProvider.conversations.length + processing.length,
       explainingRecording: convoProvider.homeEmptyExplanation != HomeEmptyExplanation.none,
     );
+    if (sampleEligible) WidgetsBinding.instance.addPostFrameCallback((_) => HomeSampleConversationGate.refreshIfDue());
+    // Until this session's answer says on, Home is today's Home.
+    final showSample = sampleEligible && HomeSampleConversationGate.enabled;
     if (showSample) WidgetsBinding.instance.addPostFrameCallback((_) => HomeSampleConversation.noteShown(sampleUid));
 
     // Clears the floating chat bar, or the taller merge action bar that replaces it in selection mode;

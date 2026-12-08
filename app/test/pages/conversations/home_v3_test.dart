@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:omi/services/experiments/home_empty_listening_hint.dart';
+import 'package:omi/services/experiments/home_sample_conversation_gate.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
 import 'package:omi/widgets/top_bar_glass.dart';
@@ -616,11 +617,7 @@ class _PageGate {
 }
 
 Widget _app(_Home home,
-    {Key? boundary,
-    ThemeData? theme,
-    List<LocalRecording> recordings = const [],
-    UsageProvider? usage,
-    bool sampleConversation = false}) {
+    {Key? boundary, ThemeData? theme, List<LocalRecording> recordings = const [], UsageProvider? usage}) {
   return RepaintBoundary(
       key: boundary,
       child: MultiProvider(
@@ -669,7 +666,6 @@ Widget _app(_Home home,
           home: Scaffold(
             body: ConversationsPage(
               requestInitialLoad: home.page != null,
-              sampleConversationEnabled: () async => sampleConversation,
               openDaySummary: (_) async => const ApiFailure(ApiProblem(ApiProblemKind.transport)),
               pendingWork: PendingWorkStore(
                 loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
@@ -698,10 +694,11 @@ Future<_Home> _pumpHome(WidgetTester tester,
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+  HomeSampleConversationGate.debugSetFlag(sampleConversation);
+  addTearDown(HomeSampleConversationGate.debugReset);
   final home = _Home(v3: v3, remembered: remembered, page: page, cache: cache)..liveOpen = liveOpen;
   prepare?.call(home);
-  await tester.pumpWidget(_app(home,
-      boundary: boundary, theme: theme, recordings: recordings, usage: usage, sampleConversation: sampleConversation));
+  await tester.pumpWidget(_app(home, boundary: boundary, theme: theme, recordings: recordings, usage: usage));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
   await tester.pump(const Duration(milliseconds: 300));
@@ -1389,6 +1386,52 @@ void main() {
       expect(find.byType(NoConversationsHero), findsNothing);
       expect(home.conversations.conversations, isEmpty, reason: 'the sample is never a conversation');
       await _dispose(tester, home);
+    });
+  });
+
+  group('sample conversation, empty account', () {
+    final sample = find.byKey(const ValueKey('home_sample_conversation_row'));
+
+    Future<_Home> emptyHome(WidgetTester tester, {List<LocalRecording> recordings = const []}) async {
+      final home = await _pumpHome(tester, v3: true, sampleConversation: true, recordings: recordings, prepare: (home) {
+        home.conversations
+          ..conversations = []
+          ..groupConversationsByDate()
+          ..listStatus = const ApiViewState(phase: ApiViewPhase.empty);
+      });
+      home.liveOpen = false;
+      home.capture.streaming = false;
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump();
+      return home;
+    }
+
+    testWidgets('a saved recording listed: the recording, no sample', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        final saved = _saved('s-empty', _now.subtract(const Duration(minutes: 30)), 60, LocalRecordingState.processing,
+            uploadedAt: _now.subtract(const Duration(minutes: 5)));
+        final home = await emptyHome(tester, recordings: [saved]);
+        expect(find.byType(RecordingListItem), findsOneWidget);
+        expect(sample, findsNothing);
+        await _dispose(tester, home);
+      });
+    });
+
+    testWidgets('Home explaining a too-short or discarded recording: the explanation, no sample', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        final home = await emptyHome(tester);
+        expect(sample, findsOneWidget);
+        for (final explanation in [HomeEmptyExplanation.tooShort, HomeEmptyExplanation.discardedOnly]) {
+          home.conversations
+            ..homeEmptyExplanation = explanation
+            ..ping();
+          await tester.pump();
+          expect(sample, findsNothing, reason: '$explanation');
+          expect(find.byType(NoConversationsHero), findsOneWidget);
+        }
+        await _dispose(tester, home);
+      });
     });
   });
 

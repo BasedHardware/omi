@@ -8,14 +8,17 @@ import 'package:omi/backend/http/api_presentation.dart';
 import 'package:omi/backend/http/conversation_api_contract.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/conversations/home/home_sample_conversation.dart';
+import 'package:omi/pages/conversations/widgets/date_list_item.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/home_provider.dart';
 import 'package:omi/services/experiments/home_sample_conversation_gate.dart';
 
 import '../../../integration_test/visual_audit/scenarios/capture.dart' show AuditCaptureProvider, AuditLive;
 import '../../helpers/render_shells.dart';
 
 /// Home's sample conversation in the real Home shell (header, device pill, prompt slot, Ask Omi
-/// bar), light and dark: alone, under the Listening row, its page, and Home after a dismissal.
+/// bar), light and dark: alone, under the Listening row, its page, Home after a dismissal, and
+/// under a prompt row with Today's heading.
 /// With `--dart-define=OMI_RENDER_OUTPUT=<dir>` it writes the PR evidence PNGs.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -25,16 +28,16 @@ void main() {
     await SharedPreferencesUtil.init();
     SharedPreferencesUtil().uid = 'render-uid';
     HomeSampleConversation.resetSession();
-    HomeSampleConversationGate.resetSession();
-    HomeSampleConversationGate.debugValue = true;
+    HomeSampleConversationGate.debugSetFlag(true);
     HomeSampleConversation.track = (_) {};
   });
-  tearDown(HomeSampleConversationGate.resetSession);
+  tearDown(HomeSampleConversationGate.debugReset);
 
   final row = find.byKey(const ValueKey('home_sample_conversation_row'));
 
   /// Home with an empty list that has been read.
-  Future<void> pumpEmptyHome(WidgetTester tester, {required Brightness brightness, AuditLive? live}) async {
+  Future<void> pumpEmptyHome(WidgetTester tester,
+      {required Brightness brightness, AuditLive? live, bool prompt = false}) async {
     final provider = composeTypedConversationProvider(
       ConversationApi(baseUrl: 'http://fixture.invalid/', send: (_) async => http.Response('[]', 200)),
     );
@@ -46,7 +49,15 @@ void main() {
       brightness: brightness,
       conversations: const [],
       capture: live == null ? null : AuditCaptureProvider(live),
-      providers: [ChangeNotifierProvider<ConversationProvider>.value(value: provider)],
+      providers: [
+        ChangeNotifierProvider<ConversationProvider>.value(value: provider),
+        // A new owner's Omi is connected and the voice is not set up yet: Teach Omi your voice.
+        if (prompt)
+          ChangeNotifierProvider<HomeProvider>(
+              create: (_) => HomeProvider()
+                ..hasSpeakerProfile = false
+                ..speakerProfileKnown = true),
+      ],
     );
     await settleRenderFrames(tester);
   }
@@ -77,6 +88,18 @@ void main() {
       expect(find.byType(SampleConversationPage), findsOneWidget);
       expect(find.text('Wear your Omi today and record a conversation.'), findsOneWidget);
       await captureRenderFrame(tester, '00${brightness.index * 4 + 3}-mobile-ios-sample-detail-$theme');
+    });
+
+    testWidgets('a prompt row under Today, the sample below it ($theme)', (tester) async {
+      await pumpEmptyHome(tester, brightness: brightness, prompt: true);
+      final prompt = find.byKey(const ValueKey('home-voice-setup'));
+      expect(prompt, findsOneWidget);
+      expect(find.byType(DateListItem), findsOneWidget, reason: "Today's heading, over the prompt");
+      expect(row, findsOneWidget);
+      expect(tester.getRect(find.byType(DateListItem)).bottom, lessThanOrEqualTo(tester.getRect(row).top));
+      expect(tester.getRect(row).top, greaterThanOrEqualTo(tester.getRect(prompt).bottom));
+      await captureRenderFrame(
+          tester, '${(brightness.index + 9).toString().padLeft(3, '0')}-mobile-ios-home-prompt-sample-$theme');
     });
 
     testWidgets('Home after the sample is dismissed ($theme)', (tester) async {
