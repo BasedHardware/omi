@@ -1,9 +1,36 @@
+import { generateKeyPairSync } from "node:crypto";
+import { deleteApp, getApp } from "firebase-admin/app";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  getDb,
   isFirebaseTokenError,
   planFirebaseAdminInit,
 } from "@/lib/firebase/admin";
 import { firestoreDatabaseId } from "@/lib/firebase/database-id";
+
+describe("getDb", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("initializes a local service account against the dev default database", async () => {
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    vi.stubEnv("FIREBASE_PROJECT_ID", "based-hardware-dev");
+    vi.stubEnv(
+      "FIREBASE_CLIENT_EMAIL",
+      "sa@based-hardware-dev.iam.gserviceaccount.com"
+    );
+    vi.stubEnv(
+      "FIREBASE_PRIVATE_KEY",
+      privateKey.export({ type: "pkcs8", format: "pem" }).toString()
+    );
+    vi.stubEnv("NEXT_PUBLIC_FIRESTORE_DATABASE_ID", "");
+
+    try {
+      expect(getDb().databaseId).toBe("(default)");
+    } finally {
+      await deleteApp(getApp());
+    }
+  });
+});
 
 describe("firestoreDatabaseId", () => {
   afterEach(() => vi.unstubAllEnvs());

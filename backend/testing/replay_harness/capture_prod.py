@@ -24,7 +24,7 @@ import secrets
 import time
 from urllib.parse import quote, urlsplit
 
-from database.firestore_target import PROD_DATABASE, PROD_PROJECT, resolve_database_id
+from database.firestore_target import PROD_PROJECT, resolve_database_id
 
 from .capture_schema import blob_fact, enum_fact, json_bytes, manifest_stub
 from .guard import (
@@ -37,7 +37,6 @@ from .guard import (
     without_uid,
 )
 
-FIRESTORE_ROOT = f'https://firestore.googleapis.com/v1/projects/{PROD_PROJECT}/databases/{PROD_DATABASE}/documents'
 STORAGE_ROOT = 'https://storage.googleapis.com/storage/v1'
 PREFIX = 'batch_pipeline_prod_'
 ADMISSION_FIELDS = (

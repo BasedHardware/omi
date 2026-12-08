@@ -87,6 +87,7 @@ function ensureInitialized() {
   try {
     if (plan.mode === "service-account-key") {
       admin.initializeApp({
+        projectId: plan.projectId,
         credential: admin.credential.cert({
           projectId: plan.projectId,
           clientEmail: process.env.FIREBASE_CLIENT_EMAIL,

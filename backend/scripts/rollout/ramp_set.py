@@ -24,7 +24,7 @@ from google.cloud import firestore
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from database import rollout_cohorts as store  # noqa: E402
-from database.firestore_target import DEFAULT_DATABASE, resolve_database_id  # noqa: E402
+from database.firestore_target import resolve_database_id  # noqa: E402
 from scripts.rollout.ramp_controller import DEFAULT_TARGET, DRAINING_PRECONDITIONS, QUALITY_FLOOR  # noqa: E402
 from utils.rollout.runtime_percent import write_ramp  # noqa: E402
 from scripts.rollout import live_preflight  # noqa: E402
@@ -118,8 +118,6 @@ def main(argv: Sequence[str] | None = None, *, client_factory: Callable[..., Any
     args = build_parser().parse_args(argv)
     env_project, default_database = DEFAULT_TARGET[args.env]
     project = args.project or env_project
-    if project != env_project and args.env == 'prod':
-        default_database = DEFAULT_DATABASE
     try:
         database = resolve_database_id(project, args.database, default=default_database)
     except ValueError as error:

@@ -27,7 +27,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
-from database.firestore_target import PROD_DATABASE, resolve_database_id
+from database.firestore_target import resolve_database_id
 from utils.sync.legacy_dark import (
     DARK_CONFIRMATION_SECONDS,
     LEGACY_QUEUES,
@@ -36,8 +36,8 @@ from utils.sync.legacy_dark import (
 )
 
 ENVIRONMENTS = {
-    # env: (project, firestore database, cloud tasks location)
-    'prod': ('based-hardware', PROD_DATABASE, 'us-central1'),
+    # env: (project, environment-specific database override, cloud tasks location)
+    'prod': ('based-hardware', None, 'us-central1'),
     'staging': ('based-hardware-dev', 'staging', 'us-central1'),
 }
 MONITORING = 'https://monitoring.googleapis.com'

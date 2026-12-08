@@ -47,7 +47,7 @@ from google.cloud import firestore
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from database import rollout_cohorts as store  # noqa: E402
-from database.firestore_target import DEFAULT_DATABASE, PROD_DATABASE, resolve_database_id  # noqa: E402
+from database.firestore_target import resolve_database_id  # noqa: E402
 from utils.observability.reasons import RampReason  # noqa: E402
 from scripts.rollout import live_preflight  # noqa: E402
 from utils.rollout.runtime_percent import RampSnapshot, clamp_nesting, write_ramp  # noqa: E402
@@ -803,7 +803,7 @@ def stop_notice(env: str, cause: str, last_percent: float | None) -> str:
 
 
 EXPECTED_TIER = {'prod': 'prod-operator', 'staging': 'dev-operator'}
-DEFAULT_TARGET = {'prod': ('based-hardware', PROD_DATABASE), 'staging': ('based-hardware-dev', 'staging')}
+DEFAULT_TARGET = {'prod': ('based-hardware', None), 'staging': ('based-hardware-dev', 'staging')}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -871,8 +871,6 @@ def main(
         return 2
     env_project, default_database = DEFAULT_TARGET[args.env]
     project = args.project or env_project
-    if project != env_project and args.env == 'prod':
-        default_database = DEFAULT_DATABASE
     try:
         database = resolve_database_id(project, args.database, default=default_database)
     except ValueError as error:

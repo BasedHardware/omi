@@ -19,7 +19,7 @@ import google.auth
 from google.auth.transport.requests import AuthorizedSession
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from database.firestore_target import PROD_DATABASE, PROD_PROJECT, resolve_database_id  # noqa: E402
+from database.firestore_target import PROD_PROJECT, resolve_database_id  # noqa: E402
 
 RESULT_FIELDS = (
     'owner_key',
@@ -123,8 +123,6 @@ def decode_dict(fields):
 
 class ReadOnlyFirestore:
     """REST avoids keeping a gRPC stream open during related-document reads."""
-
-    root = f'https://firestore.googleapis.com/v1/projects/{PROD_PROJECT}/databases/{PROD_DATABASE}/documents'
 
     def __init__(self, *, database=None):
         database = resolve_database_id(PROD_PROJECT, database)
