@@ -77,7 +77,7 @@ from database.redis_db import (
     try_acquire_user_platform_write_lock,
 )
 from utils.other.request_deadline import request_deadline_remaining_seconds
-from utils.other.list_budget import budgeted_document_get
+from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_get_all
 from models.users import (
     LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
     LOCATION_CONTEXT_PURPOSE,
@@ -1247,13 +1247,14 @@ def get_person_by_name(uid: str, name: str):
     return project_person_learning(uid, person, firestore_client=db)
 
 
-def get_people_by_ids(uid: str, person_ids: list[str]):
+def get_people_by_ids(uid: str, person_ids: list[str], *, budget: Optional[ListReadBudget] = None):
     """Fetch people docs by ID using db.get_all().
 
     Note: db.get_all() returns results in arbitrary order (Firestore behavior).
     Callers must not assume the result order matches person_ids order.
     Dismissed people are returned on purpose: callers resolve IDs already stored on past
     segments, and dismissal hides a profile from lists without rewriting that history.
+    Budgeted callers use the stored names without reconciling the voice-learning ledger.
     """
     if not person_ids:
         return []
@@ -1262,12 +1263,16 @@ def get_people_by_ids(uid: str, person_ids: list[str]):
     # legacy docs that may not have a stored 'id' field.
     doc_refs = [people_ref.document(pid) for pid in person_ids]
     all_people, cache = [], {}
-    for doc in db.get_all(doc_refs):
+    for doc in budgeted_get_all(db, doc_refs, budget):
         if doc.exists:
             data = doc.to_dict()
             data.setdefault('id', doc.id)
             if parse_snapshot_or_none(Person, doc, document_id_field='id') is not None:
-                all_people.append(project_person_learning(uid, data, firestore_client=db, projection_cache=cache))
+                all_people.append(
+                    data
+                    if budget is not None
+                    else project_person_learning(uid, data, firestore_client=db, projection_cache=cache)
+                )
     return all_people
 
 

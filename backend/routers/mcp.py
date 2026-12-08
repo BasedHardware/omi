@@ -569,7 +569,7 @@ class FullConversation(SimpleConversation):
 
 class ListedConversationWithTranscript(FullConversation):
     # include_transcript=true on the list: why this card carries no transcript
-    # (paid_plan_required or not_found); null when the transcript is attached.
+    # (paid_plan_required, not_found, or read_budget_exhausted); null when attached.
     transcript_error: Optional[str] = None
 
 
@@ -689,7 +689,8 @@ def _conversations_with_transcripts(
     def name_speakers(rows: List[Dict[str, Any]]) -> None:
         readable = [row for row in rows if not row.get("is_locked", False)]
         if readable:
-            populate_speaker_names(uid, readable)
+            budget.check()
+            populate_speaker_names(uid, readable, budget=budget)
 
     transcripts = mcp_conversation_handlers.CardTranscripts(
         uid, page, chunk=_REST_LIST_TRANSCRIPT_READ_CHUNK, on_batch=name_speakers, budget=budget
@@ -700,51 +701,57 @@ def _conversations_with_transcripts(
     for index, conv in enumerate(page):
         card = conversation_card(transcribing_hold.project(conv))
         card["apps_results"] = conv.get("apps_results") or []
-        try:
-            full = transcripts.get(index)
-        except ListReadBudgetExhausted:
-            next_cursor = (
-                mcp_conversation_handlers.conversation_list_cursor_after(
-                    uid,
-                    last_returned,
-                    cursor_kind='rest_get_conversations',
-                    start_dt=start_date,
-                    end_dt=end_date,
-                    categories=categories,
-                )
-                if last_returned is not None
-                else None
-            )
-            if next_cursor is None:
-                next_cursor = cursor or mcp_conversation_handlers.rest_conversation_retry_cursor(
-                    uid, offset, start_date, end_date, categories
-                )
-            break
-        if full is None:
-            card["transcript_error"] = "not_found"
-        elif full.get("is_locked", False):
-            card["transcript_error"] = "paid_plan_required"
+        # The card page may already have spent the shared budget. Its cards were
+        # admitted, so return them with an explicit transcript error and keep the
+        # page's post-card cursor instead of discarding them at the request cursor.
+        if budget.truncated:
+            card["transcript_error"] = "read_budget_exhausted"
         else:
-            segments, truncated = bounded_transcript_segments(
-                full.get("transcript_segments"),
-                max_segments=MCP_REST_CONVERSATION_MAX_SEGMENTS,
-                max_chars=MCP_REST_CONVERSATION_MAX_CHARS,
-                extra_keys=("speaker_name",),
-            )
-            chars = sum(len(str(s.get("text") or "")) + len(str(s.get("original_text") or "")) for s in segments)
-            if items and used_chars + chars > MCP_REST_CONVERSATION_LIST_TRANSCRIPT_MAX_CHARS:
-                next_cursor = mcp_conversation_handlers.conversation_list_cursor_after(
-                    uid,
-                    page[index - 1],
-                    cursor_kind="rest_get_conversations",
-                    start_dt=start_date,
-                    end_dt=end_date,
-                    categories=categories,
+            try:
+                full = transcripts.get(index)
+            except ListReadBudgetExhausted:
+                next_cursor = (
+                    mcp_conversation_handlers.conversation_list_cursor_after(
+                        uid,
+                        last_returned,
+                        cursor_kind='rest_get_conversations',
+                        start_dt=start_date,
+                        end_dt=end_date,
+                        categories=categories,
+                    )
+                    if last_returned is not None
+                    else None
                 )
+                if next_cursor is None:
+                    next_cursor = cursor or mcp_conversation_handlers.rest_conversation_retry_cursor(
+                        uid, offset, start_date, end_date, categories
+                    )
                 break
-            used_chars += chars
-            card["transcript_segments"] = segments
-            card["truncated"] = truncated
+            if full is None:
+                card["transcript_error"] = "not_found"
+            elif full.get("is_locked", False):
+                card["transcript_error"] = "paid_plan_required"
+            else:
+                segments, truncated = bounded_transcript_segments(
+                    full.get("transcript_segments"),
+                    max_segments=MCP_REST_CONVERSATION_MAX_SEGMENTS,
+                    max_chars=MCP_REST_CONVERSATION_MAX_CHARS,
+                    extra_keys=("speaker_name",),
+                )
+                chars = sum(len(str(s.get("text") or "")) + len(str(s.get("original_text") or "")) for s in segments)
+                if items and used_chars + chars > MCP_REST_CONVERSATION_LIST_TRANSCRIPT_MAX_CHARS:
+                    next_cursor = mcp_conversation_handlers.conversation_list_cursor_after(
+                        uid,
+                        page[index - 1],
+                        cursor_kind="rest_get_conversations",
+                        start_dt=start_date,
+                        end_dt=end_date,
+                        categories=categories,
+                    )
+                    break
+                used_chars += chars
+                card["transcript_segments"] = segments
+                card["truncated"] = truncated
         try:
             model = ListedConversationWithTranscript.model_validate(card)
         except Exception as e:  # noqa: BLE001 - one malformed record must not 500 the page
