@@ -2021,7 +2021,12 @@ FIELD_SITES = {
             "existing['record_audio_partial']",
             ('record_audio_partial',),
         ),
-        ('promote_final_pass_if_current.commit', 'status', "'resolved'", ('participant_speaker_ids', 'status')),
+        (
+            'promote_final_pass_if_current.commit',
+            'status',
+            "'resolved'",
+            ('owner_profile_compared', 'participant_speaker_ids', 'status'),
+        ),
         ('restore_conversation_from_discarded._restore', 'summary_due_at', 'due', ('summary_due_at',)),
         ('restore_conversation_from_discarded._restore', 'summary_due_at', 'due', ('summary_due_at',)),
         ('transition_conversation_status', 'status', 'status', ('status',)),
