@@ -122,19 +122,25 @@ def fragment_title(title: Any) -> bool:
 
 
 def _sparse_script_placeholder(segments, words, seconds):
-    if not seconds or seconds < 180 or not 1 <= len(segments) <= 12 or words > 120:
+    # Calibrated on real Velma near-silence cards (0.06–0.71 script-words/s, 19–56% timestamp
+    # coverage across 25 s spans, <60 whitespace tokens) vs real CJK speech (>=1.56 script-words/s).
+    if not seconds or seconds < 90 or not 1 <= len(segments) <= 20 or words / seconds > 0.75:
         return False
     duration = previous = 0.0
     texts = []
     for segment in segments:
         start, end = _field(segment, 'start'), _field(segment, 'end')
-        if type(start) not in (int, float) or type(end) not in (int, float) or not previous <= start < end <= seconds:
+        if (
+            type(start) not in (int, float)
+            or type(end) not in (int, float)
+            or not previous - 0.05 <= start < end <= seconds + 0.5
+        ):
             return False
         duration += end - start
         previous = end
         texts.append(str(_field(segment, 'text', '') or ''))
     text = ' '.join(texts)
-    return duration <= seconds * 0.1 and len(text.split()) < FRAGMENT_MAX_WORDS and has_unspaced_script(text)
+    return duration <= seconds * 0.6 and len(text.split()) < FRAGMENT_MAX_WORDS and has_unspaced_script(text)
 
 
 def home_hide_reason(*, title: Any, words: int, seconds: float | None, manual_end: bool, segments=()) -> str | None:

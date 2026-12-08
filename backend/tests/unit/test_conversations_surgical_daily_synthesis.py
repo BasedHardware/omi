@@ -886,3 +886,52 @@ def test_planner_sparse_script_admission(monkeypatch, title, continuous, manual,
         row['starred'] = True
         row = planner.build('u', window, recordings, row)
     assert row['home_hidden'] is hidden
+
+
+def test_sparse_script_placeholder_hides_velma_25s_spans_and_keeps_real_cjk_rate():
+    # Real Dec 7 0803044d shape: 1132.47s envelope, 12 Velma ~25s spans (~19% coverage, last end 1132.5s), 70 script words.
+    velma_long = [
+        TranscriptSegment(is_user=False, text='ただいま。' if i % 2 else 'Hmm.', start=i * 94.0, end=i * 94.0 + 18.0)
+        for i in range(11)
+    ] + [TranscriptSegment(is_user=False, text='いただきます。', start=1131.8, end=1132.5)]
+    assert (
+        admission.home_hide_reason(
+            title='Unclear Japanese Fragment',
+            words=70,
+            seconds=1132.47,
+            manual_end=False,
+            segments=velma_long,
+        )
+        == admission.FRAGMENT_TITLE_REASON
+    )
+    # Real Dec 6 13924b6d shape: 202.2s envelope, 5 Velma ~25s spans (~50% coverage), 78 script words, 20 whitespace tokens.
+    velma_brief = [
+        TranscriptSegment(is_user=False, text='Takk for at du sa pa! うん。', start=0.0, end=25.0),
+        TranscriptSegment(is_user=False, text='フフフ。', start=25.0, end=53.6),
+        TranscriptSegment(is_user=False, text='例えば、このような状況ではありません。', start=125.0, end=165.0),
+    ]
+    assert (
+        admission.home_hide_reason(
+            title='Brief Multilingual Room Talk',
+            words=78,
+            seconds=202.2,
+            manual_end=False,
+            segments=velma_brief,
+        )
+        == admission.FRAGMENT_TITLE_REASON
+    )
+    # Dense real CJK speech (1.6 script-words/sec) stays visible even with a generic title and 50% coverage.
+    dense_cjk = [
+        TranscriptSegment(is_user=False, text='我们今天讨论一下产品发布的进度安排和具体指标' * 3, start=0.0, end=45.0),
+        TranscriptSegment(is_user=False, text='好的我等下把文档整理完发给大家一起确认' * 3, start=60.0, end=105.0),
+    ]
+    assert (
+        admission.home_hide_reason(
+            title='Unclear Chinese Speech',
+            words=320,
+            seconds=200.0,
+            manual_end=False,
+            segments=dense_cjk,
+        )
+        is None
+    )
