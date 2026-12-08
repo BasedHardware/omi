@@ -2513,6 +2513,7 @@ environment_shared:
           CALLS_RECAP_MODE: {value: 'off', category: rollout}
           SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
           SUMMARY_READY_PUSH_MODE: {value: 'off', category: rollout}
+          TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
       x-connector-sync-job:
         flags:
           --task-timeout: 3600s

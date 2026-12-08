@@ -373,6 +373,159 @@ def test_silent_device_pass_is_skipped_without_the_run_lock() -> None:
         assert calls == ['summary']
 
 
+def test_trial_decline_pass_runs_after_the_silent_device_pass_in_the_same_task() -> None:
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def silent_pass() -> None:
+            await asyncio.sleep(0)
+            calls.append('silent_device')
+
+        async def trial_pass() -> None:
+            calls.append('trial_decline')
+
+        notifications.run_silent_device_push = silent_pass
+        notifications.silent_device_push_mode = lambda: 'on'
+        notifications.run_trial_decline_deferred_push = trial_pass
+        notifications.trial_decline_push_mode = lambda: 'dry_run'
+        asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary', 'silent_device', 'trial_decline']
+
+
+@pytest.mark.parametrize('trial_mode', ['off', 'on'])
+def test_the_recap_starts_at_the_same_point_with_the_trial_decline_pass_on_or_off(trial_mode) -> None:
+    """The recap starts before either pass can run, whatever the trial switch says."""
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls: list[str] = []
+
+        async def fake_daily() -> None:
+            calls.append('daily')
+
+        async def recap() -> Any:
+            calls.append('recap_started')
+            await asyncio.sleep(0)
+            return notifications.DailySummaryCronOutcome(ok=True)
+
+        async def silent_pass() -> None:
+            calls.append('silent_device')
+
+        async def trial_pass() -> None:
+            calls.append('trial_decline')
+
+        notifications.send_daily_notification = fake_daily
+        notifications.send_daily_summary_notification = recap
+        notifications.run_silent_device_push = silent_pass
+        notifications.silent_device_push_mode = lambda: 'on'
+        notifications.run_trial_decline_deferred_push = trial_pass
+        notifications.trial_decline_push_mode = lambda: trial_mode
+        asyncio.run(notifications.start_cron_job())
+
+        expected = ['daily', 'recap_started', 'silent_device']
+        assert calls == (expected + ['trial_decline'] if trial_mode == 'on' else expected)
+
+
+def test_trial_decline_pass_is_skipped_without_the_run_lock() -> None:
+    with _loaded_notifications() as (notifications, _db, redis_db):
+
+        def acquire(_token: str, ttl: int = 55 * 60) -> bool:
+            raise RuntimeError('redis down')
+
+        redis_db.try_acquire_notifications_job_run_lock = acquire
+        calls = _install_send_spies(notifications)
+
+        async def spy_pass() -> None:
+            calls.append('trial_decline')
+
+        notifications.run_trial_decline_deferred_push = spy_pass
+        notifications.trial_decline_push_mode = lambda: 'on'
+        asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['summary']
+
+
+def test_a_failing_silent_pass_still_runs_the_trial_decline_pass_and_its_failure_keeps_the_recap(caplog) -> None:
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def failing_silent() -> None:
+            raise RuntimeError('firestore down')
+
+        async def failing_trial() -> None:
+            calls.append('trial_decline')
+            raise RuntimeError('redis down')
+
+        notifications.run_silent_device_push = failing_silent
+        notifications.silent_device_push_mode = lambda: 'on'
+        notifications.run_trial_decline_deferred_push = failing_trial
+        notifications.trial_decline_push_mode = lambda: 'on'
+        with caplog.at_level(logging.ERROR):
+            asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary', 'trial_decline']
+        assert 'silent_device_push pass failed error_type=RuntimeError' in caplog.text
+        assert 'trial_decline_deferred_push pass failed error_type=RuntimeError' in caplog.text
+
+
+def test_a_trial_decline_pass_that_hangs_is_given_up_on_and_the_lock_is_released(caplog) -> None:
+    with _loaded_notifications() as (notifications, _db, redis_db):
+        released: list[str] = []
+        redis_db.release_notifications_job_run_lock = lambda token: released.append(token)
+        calls = _install_send_spies(notifications)
+
+        async def hanging_pass() -> None:
+            calls.append('trial_decline')
+            await asyncio.Event().wait()  # never set: only the job's timeout ends it
+
+        notifications.run_trial_decline_deferred_push = hanging_pass
+        notifications.trial_decline_push_mode = lambda: 'on'
+        notifications.TRIAL_DECLINE_PASS_TIMEOUT_SECONDS = 0.5
+
+        with caplog.at_level(logging.ERROR):
+            asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary', 'trial_decline'] and len(released) == 1
+        assert 'trial_decline_deferred_push pass failed error_type=TimeoutError' in caplog.text
+
+
+def test_a_silent_pass_that_timed_out_skips_the_trial_pass_so_workers_stay_at_8(caplog) -> None:
+    """The timed-out silent pass may still hold its 8 workers; the trial pass must not add 8 more."""
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def hanging_silent() -> None:
+            await asyncio.Event().wait()
+
+        async def trial_pass() -> None:
+            calls.append('trial_decline')
+
+        notifications.run_silent_device_push = hanging_silent
+        notifications.silent_device_push_mode = lambda: 'on'
+        notifications.SILENT_DEVICE_PASS_TIMEOUT_SECONDS = 0.5
+        notifications.run_trial_decline_deferred_push = trial_pass
+        notifications.trial_decline_push_mode = lambda: 'on'
+
+        with caplog.at_level(logging.WARNING):
+            asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary']
+        assert 'trial_decline_deferred_push pass skipped reason=silent_pass_timed_out' in caplog.text
+
+
+def test_the_trial_decline_pass_is_off_unless_its_switch_names_a_mode(monkeypatch) -> None:
+    monkeypatch.delenv('TRIAL_DECLINE_PUSH_MODE', raising=False)
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        def pass_called():
+            calls.append('trial_decline')
+            return asyncio.sleep(0)
+
+        notifications.run_trial_decline_deferred_push = pass_called
+        asyncio.run(notifications.start_cron_job())
+        assert calls == ['daily', 'summary']
+
+
 def test_send_daily_wear_disabled_does_not_bulk_send() -> None:
     with _loaded_notifications() as (notifications, _db, _redis):
         sent: list[object] = []
@@ -524,3 +677,37 @@ def test_summary_ready_pass_reads_nothing_while_off(monkeypatch, value) -> None:
         asyncio.run(notifications.start_cron_job())
 
         assert calls == ['daily', 'summary']
+
+
+@pytest.mark.parametrize('silent_hangs', [False, True])
+def test_all_three_passes_run_in_order_and_only_the_trial_pass_skips_after_a_silent_timeout(
+    monkeypatch, silent_hangs
+) -> None:
+    import utils.other.summary_ready_push as summary_ready
+
+    monkeypatch.setenv(summary_ready.MODE_ENV, 'on')
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def silent_pass() -> None:
+            calls.append('silent_device')
+            if silent_hangs:
+                await asyncio.Event().wait()
+
+        async def trial_pass() -> None:
+            calls.append('trial_decline')
+
+        async def summary_pass(now=None) -> None:
+            calls.append('summary_ready')
+
+        notifications.run_silent_device_push = silent_pass
+        notifications.silent_device_push_mode = lambda: 'on'
+        notifications.SILENT_DEVICE_PASS_TIMEOUT_SECONDS = 0.5
+        notifications.run_trial_decline_deferred_push = trial_pass
+        notifications.trial_decline_push_mode = lambda: 'on'
+        monkeypatch.setattr(summary_ready, 'run_summary_ready_push', summary_pass)
+
+        asyncio.run(notifications.start_cron_job())
+
+        passes = ['silent_device'] + ([] if silent_hangs else ['trial_decline']) + ['summary_ready']
+        assert calls == ['daily', 'summary'] + passes

@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 import pytest
 
 from models.users import PaymentIssue, PlanType, Subscription, SubscriptionStatus, UserSubscriptionResponse
-from utils import billing_recovery
+from utils import billing_recovery, payment_recovery_push
 
 NOW = int(datetime.now(timezone.utc).timestamp())
 DAY = 86400
@@ -164,19 +164,19 @@ def test_trial_added_to_a_subscription_that_already_ran_shows_nothing(overrides)
 def test_local_hour_reads_the_stored_zone(zone, utc_hour, expected):
     now = datetime(2026, 12, 8, utc_hour, 30, tzinfo=timezone.utc)
 
-    assert billing_recovery.local_hour(zone, now) == expected
+    assert payment_recovery_push.local_hour(zone, now) == expected
 
 
 @pytest.mark.parametrize('zone', ['America', 'Europe/', 'x' * 5000, '../etc/passwd'])
 def test_local_hour_treats_a_malformed_zone_as_unknown(zone):
-    assert billing_recovery.local_hour(zone) is None
+    assert payment_recovery_push.local_hour(zone) is None
 
 
 @pytest.mark.parametrize(
     'hour, quiet', [(21, False), (22, True), (23, True), (0, True), (7, True), (8, False), (None, True)]
 )
 def test_quiet_hours_are_22_to_08_and_an_unknown_zone_is_quiet(hour, quiet):
-    assert billing_recovery.in_quiet_hours(hour) is quiet
+    assert payment_recovery_push.in_quiet_hours(hour) is quiet
 
 
 def test_each_kind_has_its_own_switch_and_copy():
