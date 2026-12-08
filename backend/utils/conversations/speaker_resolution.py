@@ -61,6 +61,8 @@ from utils.conversations.speaker_resolution_inputs import (
     measured_embedding_seconds,
     transcript_membership,
     batch_provider_keys,
+    owner_comparison_receipt,
+    ResolutionVoiceprints,
     started_at as _started_at,
     manifest_span_load as _manifest_span_load,
 )
@@ -221,7 +223,7 @@ def _duration(segment: TranscriptSegment) -> float:
 def load_voiceprints_for_resolution(
     uid: str, *, allow_audio_repair: bool = True, require_complete: bool = False
 ) -> Dict[str, np.ndarray]:
-    prints: Dict[str, np.ndarray] = {}
+    prints = ResolutionVoiceprints()
     try:
         owner = load_owner_embedding(uid, users=users_db, allow_audio_repair=allow_audio_repair)
         if owner is not None:
@@ -230,14 +232,16 @@ def load_voiceprints_for_resolution(
         logger.warning('event=speaker_resolution_owner_profile outcome=failed exception_type=%s', type(error).__name__)
         if require_complete:
             raise
+        prints.complete = False
     # Owner recognition is plan-independent: an entitlement read failure fails
-    # closed for person prints only, never for the owner's own voiceprint.
+    # closed for person prints only, never for the owner's own voiceprint (ruling: R-20261002-01).
     try:
         named_allowed = named_speaker_prompts_allowed(uid)
     except Exception as error:
         logger.warning('event=speaker_resolution_entitlement outcome=failed exception_type=%s', type(error).__name__)
         if require_complete:
             raise
+        prints.complete = False
         return prints
     if not named_allowed:
         return prints
@@ -253,6 +257,7 @@ def load_voiceprints_for_resolution(
         )
         if require_complete:
             raise
+        prints.complete = False
         return prints
     for person in people or []:
         embedding = validated_embedding(
@@ -930,6 +935,8 @@ def resolve_speakers_for_processing(
             )
         )
         if resolution_enabled() and not final_record and not skip_automatic:
+            if conversation.speaker_resolution is not None:
+                conversation.speaker_resolution.owner_profile_compared = None
             _resolve(
                 uid,
                 conversation,
@@ -1566,7 +1573,17 @@ def _resolve(
     owner_diagnostics.resolver_counts(coverage=resolution.coverage)
     if resolution.coverage >= MIN_RESOLVED_COVERAGE:
         conversation.speaker_resolution = ConversationSpeakers(
-            status='resolved', version=RESOLUTION_VERSION, participant_speaker_ids=resolution.significant_speaker_ids
+            status='resolved',
+            version=RESOLUTION_VERSION,
+            participant_speaker_ids=resolution.significant_speaker_ids,
+            owner_profile_compared=owner_comparison_receipt(
+                segments,
+                resolution.speaker_ids,
+                resolution.voice_identity_statuses,
+                owner_voiceprint_available=resolution.owner_voiceprint_available,
+                complete=resolution.coverage == 1.0 and getattr(voiceprints, 'complete', True),
+                voice_distances=resolution.voice_distances,
+            ),
         )
     else:
         # Voices found so far are applied, but the rest of the conversation is
@@ -1642,11 +1659,12 @@ def _resolve_original_batch(uid, conversation, *, receipt, deadline, max_embeddi
             for s in conversation.transcript_segments
             if s.id not in evidence.vectors or s.id not in keys or text_window_refusal(s.start, s.end) is not None
         }
+        voiceprints = load_voiceprints_for_resolution(uid, allow_audio_repair=allow_owner_audio_repair)
         result = resolve_conversation_speakers(
             conversation.transcript_segments,
             evidence.vectors,
             manual_speakers=_manual_speakers(receipt),
-            voiceprints=load_voiceprints_for_resolution(uid, allow_audio_repair=allow_owner_audio_repair),
+            voiceprints=voiceprints,
             embedding_seconds=evidence.seconds,
             abstained_segment_ids=abstained,
             grouping='batch_authoritative',
@@ -1687,6 +1705,14 @@ def _resolve_original_batch(uid, conversation, *, receipt, deadline, max_embeddi
             version=RESOLUTION_VERSION,
             participant_speaker_ids=result.significant_speaker_ids,
             input_membership_sha256=transcript_membership(conversation.transcript_segments),
+            owner_profile_compared=owner_comparison_receipt(
+                conversation.transcript_segments,
+                result.speaker_ids,
+                result.voice_identity_statuses,
+                owner_voiceprint_available=result.owner_voiceprint_available,
+                complete=result.coverage == 1.0 and getattr(voiceprints, 'complete', True),
+                voice_distances=result.voice_distances,
+            ),
         )
         retained = [r for r in (conversation.speaker_match_scores or []) if r['stage'] != 'resolution']
         conversation.speaker_match_scores = match_scores.merge(retained, result.match_scores)

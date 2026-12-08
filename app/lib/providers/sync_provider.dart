@@ -41,6 +41,7 @@ import 'package:omi/utils/audio_player_utils.dart';
 import 'package:omi/utils/conversation_sync_utils.dart';
 import 'package:omi/utils/sync/offline_processing_display.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
+import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/utils/waveform_utils.dart';
 
@@ -622,8 +623,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         drain: _drainEligibleWals,
         drainLiveCapture: _drainLiveCaptureWals,
         drainParkedBurst: _drainParkedBurstWals,
-        autoUploadEnabled: () =>
-            !SharedPreferencesUtil().useCustomStt && SharedPreferencesUtil().autoSyncOfflineRecordings,
+        autoUploadEnabled: () => autoUploadOff() == null,
         connectivityChanges: ConnectivityService().onConnectionChange,
         initiallyConnected: ConnectivityService().isConnected,
         onTransferAdmitted: () => _admittedWorkGeneration = _isDisposed ? -1 : _sessionGeneration,
@@ -1882,8 +1882,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   }
 }
 
-/// The one status every sync surface reads; see [AudioPipelineStatus]. An extension so test and
-/// audit fakes only provide the three inputs it reads.
+/// The one status every sync surface reads ([AudioPipelineStatus]); an extension, so fakes provide only its inputs.
 extension SyncPipelineStatusView on SyncProvider {
   /// [rows] lets a caller that already read `derivedWals.pendingWork` in the same pass reuse it.
   AudioPipelineStatus pipelineStatus({required bool online, int? nowSeconds, List<Wal>? rows}) {
@@ -1893,6 +1892,7 @@ extension SyncPipelineStatusView on SyncProvider {
       transferActive: transfer,
       uploadsFailing: uploadsFailing,
       online: online,
+      manualSyncOnly: autoUploadOffShown(syncing: syncState.isSyncing) != null,
       ringSeconds: transfer ? readyRingSeconds : 0,
       nowSeconds: nowSeconds,
     );

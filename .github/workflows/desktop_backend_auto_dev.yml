@@ -339,6 +339,8 @@ jobs:
         id: attach-gmp-sidecar
         run: |
           python3 backend/scripts/attach_cloud_run_gmp_sidecar.py \
+            --config-env \
+            --cpu-throttling \
             --project="${{ vars.GCP_PROJECT_ID }}" \
             --region="$REGION" \
             --service="$SERVICE" \

@@ -1,0 +1,90 @@
+// Package sessionstore persists the tenant-scoped batch session log in Postgres.
+package sessionstore
+
+import (
+	"context"
+	"crypto/sha256"
+	"embed"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+//go:embed migrations/*.sql
+var migrations embed.FS
+
+// Store persists session and chunk state in Postgres.
+type Store struct {
+	pool  *pgxpool.Pool
+	queue *queue.Store
+}
+
+var _ session.Store = (*Store)(nil)
+
+// New constructs a session store using the supplied pool and queue.
+func New(pool *pgxpool.Pool, q *queue.Store) *Store { return &Store{pool: pool, queue: q} }
+
+// Migrate applies the session log migrations.
+func (s *Store) Migrate(ctx context.Context) error {
+	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(6617271580795099304)"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS schema_sessionstore (name text PRIMARY KEY, checksum text NOT NULL)"); err != nil {
+			return err
+		}
+		return s.checkSchema(ctx, tx, tx)
+	})
+}
+
+type database interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+// Ready checks that the session log schema is current.
+func (s *Store) Ready(ctx context.Context) error { return s.checkSchema(ctx, s.pool, nil) }
+
+func (s *Store) checkSchema(ctx context.Context, db database, apply pgx.Tx) error {
+	files, err := migrations.ReadDir("migrations")
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		raw, err := migrations.ReadFile("migrations/" + file.Name())
+		if err != nil {
+			return err
+		}
+		checksum := fmt.Sprintf("%x", sha256.Sum256(raw))
+		var got string
+		err = db.QueryRow(ctx, "SELECT checksum FROM schema_sessionstore WHERE name=$1", file.Name()).Scan(&got)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows) && apply != nil:
+			if _, writeErr := apply.Exec(ctx, string(raw)); writeErr != nil {
+				return fmt.Errorf("session migration %s: %w", file.Name(), writeErr)
+			}
+			if _, writeErr := apply.Exec(ctx, "INSERT INTO schema_sessionstore VALUES ($1,$2)", file.Name(), checksum); writeErr != nil {
+				return writeErr
+			}
+		case err != nil:
+			return fmt.Errorf("session schema %s: %w", file.Name(), err)
+		case got != checksum:
+			return fmt.Errorf("session schema %s checksum mismatch", file.Name())
+		}
+	}
+	return nil
+}
+
+func rollbackSession(ctx context.Context, tx pgx.Tx, result *error) {
+	cleanup, cancel := pg.Cleanup(ctx, 3*time.Second)
+	defer cancel()
+	if err := tx.Rollback(cleanup); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+		*result = errors.Join(*result, err)
+	}
+}

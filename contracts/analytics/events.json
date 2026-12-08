@@ -3979,7 +3979,8 @@
             "on_phone_banner",
             "held_recording",
             "held_recording_detail",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "held_audio"
           ]
         },
         "currentPlan": {
@@ -4086,7 +4087,8 @@
             "on_phone_banner",
             "held_recording",
             "held_recording_detail",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "held_audio"
           ]
         }
       },
@@ -4505,7 +4507,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4527,7 +4530,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4549,7 +4553,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4571,7 +4576,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4593,7 +4599,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         },
         "reason": {
@@ -4625,7 +4632,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4903,7 +4911,8 @@
             "on_phone_banner",
             "held_recording",
             "held_recording_detail",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "held_audio"
           ]
         }
       },
@@ -5785,7 +5794,8 @@
         }
       },
       "consumers": [
-        "pendant-ring-read-disconnects"
+        "pendant-ring-read-disconnects",
+        "device-link-build-health"
       ],
       "correlation": null
     },

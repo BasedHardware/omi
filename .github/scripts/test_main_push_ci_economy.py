@@ -2,8 +2,8 @@
 """Static workflow contract for main-push CI runner economy.
 
 A burst of main merges must not queue a full superseded CI suite for every
-intermediate SHA, and must not cancel the one run already in flight. Workflows
-that retain main-push checks use a ref-keyed concurrency group with
+intermediate SHA, and must not cancel the one run already in flight. Most
+workflows that retain main-push checks use a ref-keyed concurrency group with
 `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`: PR runs still
 supersede that PR's older run, while on main the running run finishes and
 GitHub replaces only the pending run. Workflows that no longer trigger on
@@ -48,7 +48,6 @@ COLLAPSE_WORKFLOW_GROUPS = {
     "backend-checks.yml": "backend-checks-${{ github.event.pull_request.number || github.ref }}-" + NIGHTLY_SUFFIX,
     "desktop-checks.yml": "desktop-checks-${{ github.event.pull_request.number || github.ref }}-" + NIGHTLY_SUFFIX,
     "python-cli-ci.yml": "python-cli-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}-" + NIGHTLY_SUFFIX,
-    "repo-checks.yml": "repo-checks-${{ github.event.pull_request.number || github.ref }}-" + NIGHTLY_SUFFIX,
     "web-checks.yml": "web-checks-${{ github.event.pull_request.number || github.ref }}-" + NIGHTLY_SUFFIX,
 }
 
@@ -59,12 +58,18 @@ COLLAPSE_PUSH_GUARDED_WORKFLOW_GROUPS = {
 }
 
 PUSH_RANGE_WORKFLOW_GROUPS = {
-    "backend-go-checks.yml": "backend-go-checks-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'push' && format('push-{0}', github.run_id) || (inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal') }}",
+    "backend-go-checks.yml": (
+        "backend-go-checks-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'push' && format('push-{0}', github.run_id) || (inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal') }}",
+        "true",
+    ),
+    "repo-checks.yml": (
+        "repo-checks-${{ github.event.pull_request.number || (github.event_name == 'push' && format('push-{0}', github.run_id)) || github.ref }}-" + NIGHTLY_SUFFIX,
+        PR_CANCEL,
+    ),
 }
 
 TRIMMED_MAIN_PUSH_WORKFLOWS = {
     "backend-checks.yml": {"workflow_call", "pull_request"},
-    "repo-checks.yml": {"workflow_call", "pull_request"},
     "backend-hermetic-e2e.yml": {"workflow_call", "pull_request", "schedule", "merge_group", "workflow_dispatch"},
     "openapi-contract.yml": {"workflow_call", "pull_request", "workflow_dispatch"},
     "backend-emulator-proofs.yml": {"workflow_call", "pull_request", "merge_group"},
@@ -272,12 +277,38 @@ class MainPushCICollapseContractTests(unittest.TestCase):
             jobs["check"]["if"],
         )
 
-    def test_backend_go_main_pushes_keep_distinct_publisher_ranges(self):
-        for name, expected_group in PUSH_RANGE_WORKFLOW_GROUPS.items():
+    def test_main_push_ranges_keep_distinct_workflow_runs(self):
+        for name, (expected_group, expected_cancel) in PUSH_RANGE_WORKFLOW_GROUPS.items():
             with self.subTest(workflow=name):
                 concurrency = load_workflow(name)["concurrency"]
                 self.assertEqual(expected_group, concurrency["group"])
-                self.assertEqual("true", str(concurrency["cancel-in-progress"]).lower())
+                actual_cancel = concurrency["cancel-in-progress"]
+                if not (isinstance(expected_cancel, str) and expected_cancel.startswith("${{")):
+                    actual_cancel = str(actual_cancel).lower()
+                self.assertEqual(expected_cancel, actual_cancel)
+
+    def test_repo_checks_runs_only_the_per_commit_manifest_for_main_pushes(self):
+        workflow = load_workflow("repo-checks.yml")
+        push = workflow["on"]["push"]
+        self.assertEqual({"branches": ["main"]}, push)
+        self.assertNotIn("paths", push, "every main push range must reach the PR-body manifest")
+
+        jobs = workflow["jobs"]
+        self.assertEqual("github.event_name == 'push'", jobs["main-push-manifest"]["if"])
+        self.assertIn("github.event_name != 'push'", jobs["hygiene"]["if"])
+        self.assertIn("github.event_name != 'push'", jobs["formatting"]["if"])
+        self.assertEqual("read", workflow["permissions"]["pull-requests"])
+
+        run_step = next(
+            step for step in jobs["main-push-manifest"]["steps"]
+            if step.get("name") == "Run main-push deterministic check manifest"
+        )
+        self.assertEqual("${{ github.token }}", run_step["env"]["GITHUB_TOKEN"])
+        self.assertEqual("${{ github.repository }}", run_step["env"]["GITHUB_REPOSITORY"])
+        self.assertIn("--base \"$DIFF_BASE\"", run_step["run"])
+        self.assertIn("--head \"$GITHUB_SHA\"", run_step["run"])
+        self.assertIn("--pr-body-per-commit", run_step["run"])
+        self.assertNotIn("--skip-pr-body-checks", run_step["run"])
 
     def test_backend_hermetic_keeps_pr_and_non_push_runs_isolated(self):
         workflow = load_workflow("backend-hermetic-e2e.yml")

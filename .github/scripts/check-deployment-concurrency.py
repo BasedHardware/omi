@@ -68,7 +68,7 @@ LOCK_CONTRACTS = {
     ),
     "gcp_backend_auto_dev.yml": LockContract("deploy-backend-stack-development"),
     "gcp_cloud_run_metrics_egress.yml": LockContract(
-        "deploy-cloud-run-metrics-egress-${{ github.event.inputs.environment || 'development' }}"
+        "deploy-cloud-run-metrics-egress-${{ github.event.inputs.environment || 'prod' }}"
     ),
     "gcp_backend_listen_helm.yml": LockContract(
         "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment || 'development') }}"

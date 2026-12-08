@@ -9079,6 +9079,17 @@ class AppLocalizationsBs extends AppLocalizations {
   String get syncStatusWaiting => 'Čeka sinkronizaciju';
 
   @override
+  String get syncStatusAutoUploadOff => 'Automatsko otpremanje isključeno';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automatsko otpremanje je isključeno jer koristite vlastiti provajder transkripcije. „Sinhronizuj“ šalje ove snimke u Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automatsko otpremanje je isključeno jer je opcija „Automatska sinkronizacija“ isključena. „Sinhronizuj“ šalje ove snimke u Omi.';
+
+  @override
   String get syncStatusRetrying => 'Obrada nije uspjela — ponovni pokušaj';
 
   @override

@@ -16875,6 +16875,24 @@ abstract class AppLocalizations {
   /// **'Waiting to sync'**
   String get syncStatusWaiting;
 
+  /// Offline Sync row status for a recording on the phone that is not uploaded by itself because automatic upload is off. Replaces Waiting to sync.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic upload off'**
+  String get syncStatusAutoUploadOff;
+
+  /// One line on Offline Sync and On the Way when recordings stay on the phone because a third-party transcription provider is selected. Sync is the existing Sync button.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic upload is off because you use your own transcription provider. Sync sends these recordings to Omi.'**
+  String get autoUploadOffCustomStt;
+
+  /// One line on Offline Sync and On the Way when recordings stay on the phone because the Auto-Sync switch in device settings is off. Sync is the existing Sync button.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic upload is off because Auto-Sync is turned off. Sync sends these recordings to Omi.'**
+  String get autoUploadOffAutoSync;
+
   /// No description provided for @syncStatusRetrying.
   ///
   /// In en, this message translates to:

@@ -9076,6 +9076,17 @@ class AppLocalizationsUr extends AppLocalizations {
   String get syncStatusWaiting => 'سنک ہونے کا منتظر';
 
   @override
+  String get syncStatusAutoUploadOff => 'خودکار اپ لوڈ بند ہے';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'خودکار اپ لوڈ بند ہے کیونکہ آپ اپنا ذاتی ٹرانسکرپشن فراہم کنندہ استعمال کرتے ہیں۔ ”ہم وقت“ ان ریکارڈنگز کو Omi پر بھیجتا ہے۔';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'خودکار اپ لوڈ بند ہے کیونکہ ”خودکار مطابقت“ بند ہے۔ ”ہم وقت“ ان ریکارڈنگز کو Omi پر بھیجتا ہے۔';
+
+  @override
   String get syncStatusRetrying => 'پروسیس نہیں ہو سکا — دوبارہ کوشش';
 
   @override

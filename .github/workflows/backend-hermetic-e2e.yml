@@ -718,12 +718,55 @@ jobs:
     steps: *merge_group_sync_cloud_tasks_stack_gauntlet_steps
 
 
+  cancel-failed-hermetic-e2e-merge-group:
+    name: "Cancel merge-group run (Hermetic Backend E2E failure)"
+    runs-on: ubuntu-latest
+    needs: hermetic-e2e-merge-group
+    if: ${{ github.event_name == 'merge_group' && failure() }}
+    timeout-minutes: 1
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel this merge-group run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
+  cancel-failed-listen-pusher-stack-gauntlet-merge-group:
+    name: "Cancel merge-group run (Listen Pusher Stack Gauntlet failure)"
+    runs-on: ubuntu-latest
+    needs: listen-pusher-stack-gauntlet-merge-group
+    if: ${{ github.event_name == 'merge_group' && failure() }}
+    timeout-minutes: 1
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel this merge-group run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
+  cancel-failed-sync-cloud-tasks-stack-gauntlet-merge-group:
+    name: "Cancel merge-group run (Sync Cloud Tasks Stack Gauntlet failure)"
+    runs-on: ubuntu-latest
+    needs: sync-cloud-tasks-stack-gauntlet-merge-group
+    if: ${{ github.event_name == 'merge_group' && failure() }}
+    timeout-minutes: 1
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel this merge-group run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
   merge-gate:
     name: Backend Hermetic Merge Gate
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    # Draft pull requests defer this gate until ready_for_review.
-    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() }}
+    # Still reject failed/cancelled merge-group work after the run is cancelled.
+    # Draft PRs defer this gate; superseded PR runs leave it neutral.
+    if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}
     needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet, hermetic-e2e-merge-group, listen-pusher-stack-gauntlet-merge-group, sync-cloud-tasks-stack-gauntlet-merge-group]
     steps:
       - name: Fail closed on selected hermetic checks

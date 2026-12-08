@@ -1,0 +1,121 @@
+"""Exercise the production retry-cap scope without contacting Grafana."""
+
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+
+@pytest.fixture
+def retry_cap(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / 'scripts'))
+    import provision_retry_cap_alert
+
+    return provision_retry_cap_alert
+
+
+class FakeGrafana:
+    def __init__(self, live):
+        self.live = copy.deepcopy(live)
+        self.writes = []
+        self.after_put = lambda: None
+
+    def rules(self):
+        return copy.deepcopy(self.live)
+
+    def request(self, path, body=None, method='GET', *, editable=False):
+        if path == '/api/org' and method == 'GET':
+            return {'id': 1}
+        assert method == 'PUT'
+        self.writes.append(path)
+        self.live[body['uid']] = copy.deepcopy(body) | {'provenance': '' if editable else 'api'}
+        self.after_put()
+
+
+@pytest.fixture
+def setup(retry_cap, tmp_path):
+    desired = retry_cap.reviewed_rule(retry_cap.load_rules(retry_cap.RULES))
+    previous = copy.deepcopy(desired)
+    previous['provenance'] = 'api'
+    query = next(entry for entry in previous['data'] if entry['refId'] == 'A')
+    query['datasourceUid'] = query['model']['datasource']['uid'] = 'prometheus'
+    query['model']['expr'] = 'sum(increase(omi_capture_retry_cap_total{outcome="would_quarantine"}[7d]))'
+    api = FakeGrafana({retry_cap.UID: previous, 'unrelated': {'uid': 'unrelated', 'title': 'Live rule'}})
+    identity = retry_cap.snapshot_identity('a' * 40, '123')
+    return api, desired, previous, tmp_path / 'backup.json', identity
+
+
+def test_offline_dry_run_reports_only_the_pinned_uid(retry_cap, monkeypatch, capsys):
+    monkeypatch.delenv('MONITOR_GRAFANA_TOKEN', raising=False)
+    monkeypatch.setattr('sys.argv', ['provision_retry_cap_alert.py', 'dry-run'])
+    assert retry_cap.main() == 0
+    assert capsys.readouterr().out.splitlines() == ['Selected alert UID: omi-capture-retry-cap-shadow-7d']
+
+
+def test_reviewed_definition_refuses_a_later_edit(retry_cap, setup):
+    _, desired, _, _, _ = setup
+    with pytest.raises(ValueError, match=retry_cap.SOURCE_COMMIT):
+        retry_cap.reviewed_rule({retry_cap.UID: desired | {'for': '2h'}})
+
+
+@pytest.mark.parametrize('provenance', ['', 'api'])
+def test_apply_then_restore_and_skip_already_restored_rule(retry_cap, setup, provenance, capsys):
+    api, desired, previous, path, identity = setup
+    api.live[retry_cap.UID]['provenance'] = previous['provenance'] = provenance
+    original_live = api.rules()
+    retry_cap.prepare(api, desired, path, identity)
+    snapshot = retry_cap.load_snapshot(path, identity)
+    assert not api.writes
+    assert snapshot['previous'] == previous
+    assert snapshot['non_targets'] == retry_cap.fingerprints(original_live)
+
+    retry_cap.change_rule(api, snapshot, restore=False)
+    assert retry_cap._rule_matches(api.live[retry_cap.UID], desired, provenance)
+    retry_cap.change_rule(api, snapshot, restore=True)
+    assert retry_cap._rule_matches(api.live[retry_cap.UID], previous, provenance)
+    retry_cap.change_rule(api, snapshot, restore=True)
+    assert api.writes == [f'{retry_cap.API}/{retry_cap.UID}'] * 2
+    assert retry_cap.fingerprints(api.rules()) == snapshot['non_targets']
+    assert capsys.readouterr().out.count('Changed non-target rules: 0') == 3
+
+
+@pytest.mark.parametrize('field,value', [('source_run_id', '124'), ('source_sha', 'b' * 40), ('scope', 'another')])
+def test_restore_rejects_an_artifact_from_a_different_apply(retry_cap, setup, field, value):
+    api, desired, _, path, identity = setup
+    retry_cap.prepare(api, desired, path, identity)
+    original = json.loads(path.read_text())
+    path.write_text(json.dumps(original | {field: value}))
+    with pytest.raises(ValueError, match='does not match the selected apply run'):
+        retry_cap.load_snapshot(path, identity)
+
+
+def test_apply_fails_on_non_target_drift_before_the_put(retry_cap, setup):
+    api, desired, _, path, identity = setup
+    retry_cap.prepare(api, desired, path, identity)
+    api.live['unrelated']['updated'] = 'changed'
+    with pytest.raises(ValueError, match='non-target rules changed against live baseline: 1'):
+        retry_cap.change_rule(api, retry_cap.load_snapshot(path, identity), restore=False)
+    assert not api.writes
+
+
+@pytest.mark.parametrize(
+    'changed_uid,error', [('unrelated', 'non-target rules changed'), ('target', 'readback differs')]
+)
+def test_apply_fails_on_readback_drift(retry_cap, setup, changed_uid, error):
+    api, desired, _, path, identity = setup
+    retry_cap.prepare(api, desired, path, identity)
+    uid = retry_cap.UID if changed_uid == 'target' else changed_uid
+    api.after_put = lambda: api.live[uid].update(title='changed during PUT')
+    with pytest.raises(ValueError, match=error):
+        retry_cap.change_rule(api, retry_cap.load_snapshot(path, identity), restore=False)
+    assert api.writes == [f'{retry_cap.API}/{retry_cap.UID}']
+
+
+def test_restore_refuses_to_overwrite_a_new_target_edit(retry_cap, setup):
+    api, desired, _, path, identity = setup
+    retry_cap.prepare(api, desired, path, identity)
+    api.live[retry_cap.UID]['title'] = 'operator edit'
+    with pytest.raises(ValueError, match='live rule differs'):
+        retry_cap.change_rule(api, retry_cap.load_snapshot(path, identity), restore=True)
+    assert not api.writes

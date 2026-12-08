@@ -399,6 +399,16 @@ checks:
     triggers: ["scripts/worktree_env_doctor.py", ".github/scripts/test_worktree_env_doctor.py", "scripts/pre-push", "backend/scripts/needs-typecheck.sh", ".gitignore", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "One episodes-branch push took four attempts, each failing minutes into preflight on a missing local prerequisite (app package_config.json, backend/.venv, a SwiftPM .build recording absent binary artifacts); the doctor must stay the first phase and keep its triggers in step with the hook"
+  - id: required-check-triggers
+    command: ["python3", ".github/scripts/check_required_check_triggers.py"]
+    triggers: [".github/workflows/**", ".github/scripts/check_required_check_triggers.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#27478 / SCA-6392: catch path filters that suppress required checks before reaching the always-run backend gate"
+  - id: required-check-trigger-tests
+    command: ["python3", ".github/scripts/test_check_required_check_triggers.py"]
+    triggers: [".github/workflows/**", ".github/scripts/check_required_check_triggers.py", ".github/scripts/test_check_required_check_triggers.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#27478 / SCA-6392: exercise the required-check path-filter guard before push, including against candidate workflow definitions"
   - id: workflow-template-guards
     command: ["python3", ".github/scripts/test_check_workflow_template_guards.py"]
     triggers: [".github/workflows/**", ".github/scripts/check_workflow_template_guards.py", ".github/scripts/test_check_workflow_template_guards.py", ".github/checks-manifest.yaml"]
@@ -2122,7 +2132,7 @@ exempt:
   - path: ".github/scripts/check_ui_evidence_bloat.py"
     reason: "PR Hygiene enforces this guard only in CI so local draft pushes remain available; ui-evidence-tests covers the Git diff and limits"
   - path: "backend/scripts/check_cloud_run_env_drift.py"
-    reason: "named only in backend-emulator-proofs.yml's path filter (a proof imports it, #26303); no workflow invokes it as a check"
+    reason: "named only in the emulator proofs' path preset inside .github/actions/ci-tier/backend_unit_scope.py (a proof imports it, #26303); no workflow invokes it as a check"
   - path: ".github/scripts/check-desktop-beta-freshness.py"
     reason: "hourly doctor job hits the public beta appcast; behavioral coverage is desktop-beta-freshness-tests"
   - path: ".github/scripts/check-desktop-prod-promotion-policy.py"

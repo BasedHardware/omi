@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+from models.recorded_span import RecordedClock
 from utils.conversations.duration import conversation_duration_seconds
 from utils.conversations.render import redact_conversation_for_list
 from utils.conversations.structured_defaults import project_structured_defaults
@@ -75,6 +76,9 @@ def conversation_participants(conversation: Dict[str, Any], *, include_display: 
     }
 
 
+MCP_RECORDED_CLOCKS = tuple(clock.value for clock in RecordedClock if clock is not RecordedClock.legacy)
+
+
 def conversation_card(
     conversation: Dict[str, Any], *, include_display: bool = True, include_participants: bool = True
 ) -> Dict[str, Any]:
@@ -85,6 +89,8 @@ def conversation_card(
     # require it. Only a missing field is filled: an out-of-enum category stays for the caller's
     # own per-record guard to decide, which is what the MCP list/detail routes already do.
     structured = project_structured_defaults({"structured": structured}, fold_invalid_category=False)["structured"]
+    clock = conversation.get("clock")
+    stamped = clock in MCP_RECORDED_CLOCKS
     return {
         **(
             conversation_participants(conversation, include_display=include_display)
@@ -95,6 +101,9 @@ def conversation_card(
         "created_at": conversation.get("created_at"),
         "started_at": conversation.get("started_at"),
         "finished_at": conversation.get("finished_at"),
+        "arrival_at": conversation.get("arrival_at") if stamped else None,
+        "updated_at": conversation.get("updated_at"),
+        **({"clock": clock} if stamped else {}),
         "language": conversation.get("language"),
         "discarded": bool(conversation.get("discarded", False)),
         **conversation_state_fields(conversation),

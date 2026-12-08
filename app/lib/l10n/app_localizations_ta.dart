@@ -9132,6 +9132,17 @@ class AppLocalizationsTa extends AppLocalizations {
   String get syncStatusWaiting => 'ஒத்திசைவுக்காக காத்திருக்கிறது';
 
   @override
+  String get syncStatusAutoUploadOff => 'தானியங்கி பதிவேற்றம் முடக்கப்பட்டுள்ளது';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'நீங்கள் உங்கள் சொந்த படியெடுப்பு வழங்குநரைப் பயன்படுத்துவதால் தானியங்கி பதிவேற்றம் முடக்கப்பட்டுள்ளது. “ஒத்திசை” இந்தப் பதிவுகளை Omi-க்கு அனுப்புகிறது.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      '“தானியங்கி ஒத்திசைவு” முடக்கப்பட்டுள்ளதால் தானியங்கி பதிவேற்றம் முடக்கப்பட்டுள்ளது. “ஒத்திசை” இந்தப் பதிவுகளை Omi-க்கு அனுப்புகிறது.';
+
+  @override
   String get syncStatusRetrying => 'செயலாக்க முடியவில்லை — மீண்டும் முயற்சிக்கிறது';
 
   @override

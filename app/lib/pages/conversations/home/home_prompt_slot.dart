@@ -1,6 +1,6 @@
 // Home shows one prompt. After payment and recordings at risk on this phone come voice setup,
 // the device guide, the new-owner offer, free minutes, a locked row in Today and Review. Connect
-// an Agent and the quiet-payer row fill an empty slot.
+// an Agent and the quiet-payer row fill an empty slot, after the switch-to-yearly row on its days.
 
 import 'dart:async';
 
@@ -15,6 +15,7 @@ import 'package:omi/pages/conversations/home/home_setup_reminder.dart';
 import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
+import 'package:omi/pages/settings/widgets/yearly_switch.dart';
 import 'package:omi/pages/voice_profile/voice_profile_page.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
@@ -66,7 +67,8 @@ HomePrompt? homePrompt({
 }
 
 /// One slot in Today holding at most one prompt, chosen by [homePrompt]. The others wait
-/// their turn instead of stacking. With none of them, the slot holds [HomeAgentCard] (Connect an
+/// their turn instead of stacking. With none of them, the slot holds [YearlySwitchHomeRow] on the few
+/// days it shows (see `YearlySwitchHomeCadence`), otherwise [HomeAgentCard] (Connect an
 /// Agent, until the person connects or dismisses it) and, when that does not show, [QuietPayerRow], which shows
 /// only for a paying monthly reader whose Omi is offline and has recorded nothing for 5 days (it
 /// reads the plan asynchronously, so it cannot be one of the pure answers; voice profile needs a
@@ -271,7 +273,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
         ),
       HomePrompt.lockedRow => const SizedBox.shrink(),
       HomePrompt.review => const ReviewEntryCard(),
-      null => const HomeAgentCard(fallback: QuietPayerRow()),
+      null => const YearlySwitchHomeRow(fallback: HomeAgentCard(fallback: QuietPayerRow())),
     };
   }
 }

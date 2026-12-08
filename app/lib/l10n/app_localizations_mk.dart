@@ -9104,6 +9104,17 @@ class AppLocalizationsMk extends AppLocalizations {
   String get syncStatusWaiting => 'Чека синхронизација';
 
   @override
+  String get syncStatusAutoUploadOff => 'Автоматското прикачување е исклучено';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Автоматското прикачување е исклучено бидејќи користите сопствен провајдер за транскрипција. „Синхронизирај“ ги испраќа овие снимки до Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Автоматското прикачување е исклучено бидејќи „Автоматска синхронизација“ е исклучена. „Синхронизирај“ ги испраќа овие снимки до Omi.';
+
+  @override
   String get syncStatusRetrying => 'Обработката не успеа — нов обид';
 
   @override

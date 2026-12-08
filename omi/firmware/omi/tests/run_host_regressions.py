@@ -37,7 +37,7 @@ def main():
         inputs += [app / "src/lib/core" / name for name in storage_sources if name != "utils.h"]
         inputs.append(app / "src/rtc.h")
     inputs += [app / "src" / name for name in ("diagnostics.c", "diagnostics.h", "diagnostics_packet.c")]
-    inputs += [tests / "diagnostics_packet_test.c"]
+    inputs += [app / "omi.conf", tests / "diagnostics_packet_test.c"]
 
     def digests():
         return {str(path.relative_to(app)): hashlib.sha256(path.read_bytes()).hexdigest() for path in inputs}
@@ -112,20 +112,25 @@ def main():
             )
             run(name, [str(output / name)])
         transport = (app / "src/lib/core/transport.c").read_text()
-        # Compile actual callback/request bodies, including the exact lifecycle resets.
-        declaration = "static atomic_t conn_param_requests[CONFIG_BT_MAX_CONN];"
-        request_start = transport.index("#define CONN_PARAM_MAX_REQUESTS")
-        request_end = transport.index("static void update_phy(struct bt_conn *conn)\n{", request_start)
-        callback_start = transport.index("static void _le_param_updated(")
-        callback_end = transport.index("static void _le_phy_updated(", callback_start)
-        block = declaration + "\n" + transport[request_start:request_end] + transport[callback_start:callback_end]
-        for event in ("connected", "disconnected"):
-            begin = transport.index("static void _transport_" + event + "(")
-            end = transport.index("\n}\n", begin)
-            reset = "atomic_set(&conn_param_requests[bt_conn_index(conn)], 0);"
-            if transport[begin:end].count(reset) != 1:
-                raise RuntimeError("Missing request-budget lifecycle reset: " + event)
-            block += "static void " + event + "_reset(struct bt_conn *conn) { " + reset + " }\n"
+        start = transport.index("#define CONN_PARAM_MAX_RETRIES")
+        end = transport.index("// Connection Callbacks", start)
+        block = transport[start:end]
+        for function, statement in (
+            ("_transport_connected", "conn_params_start();"),
+            ("_transport_disconnected", "conn_params_stop();"),
+            ("transport_off", "conn_params_stop();"),
+            ("_le_param_updated", "conn_params_changed(conn);"),
+        ):
+            begin = transport.index(function + "(")
+            finish = transport.index("\n}\n", begin)
+            if transport[begin:finish].count(statement) != 1:
+                raise RuntimeError("Missing connection profile lifecycle hook: " + function)
+        preferred = [
+            "#define " + line.replace("=", " ", 1)
+            for line in (app / "omi.conf").read_text().splitlines()
+            if line.startswith("CONFIG_BT_PERIPHERAL_PREF_")
+        ]
+        block = "\n".join(preferred) + "\n" + block
         (output / "conn_params_block.inc").write_text(block)
         shutil.copyfile(fixtures / "conn_params_regression.c", output / "conn_params_regression.c")
         run(

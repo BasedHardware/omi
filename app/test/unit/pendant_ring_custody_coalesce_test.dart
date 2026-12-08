@@ -2,9 +2,11 @@
 // post-ACK drop used to re-encode and fsync the whole checkpoint. Non-terminal
 // progress now coalesces; every ADVANCE, invalidation and session boundary
 // still writes durably first.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/services/devices/connectors/device_connection.dart';
@@ -97,14 +99,37 @@ void main() {
   });
 
   test('deferred progress reaches disk within the bounded interval', () async {
-    final c = make(interval: const Duration(milliseconds: 20));
+    const interval = Duration(milliseconds: 20);
+    const tick = Duration(milliseconds: 1);
+    final c = make(interval: interval);
     await c.beginConnection('omi-1', 1, _ringInfo());
     await c.flush();
     final before = store.saves;
-    for (var i = 0; i < 10; i++) {
-      await credit(c, i);
+
+    final time = FakeAsync();
+    // Control timers during credits while letting receipt I/O and its futures run normally.
+    await runZoned(() async {
+      await credit(c, 0);
+      time.elapse(tick);
+      for (var i = 1; i < 10; i++) {
+        await credit(c, i);
+      }
+    }, zoneSpecification: ZoneSpecification(createTimer: (_, __, zone, duration, callback) {
+      return time.run((_) => Timer(duration, () => zone.run(callback)));
+    }));
+
+    time.elapse(interval - time.elapsed - tick);
+    await store.flush();
+    expect(store.saves, before);
+    expect(c.hasDeferredCheckpoint, isTrue);
+    expect(onDisk()['ring_ranges'], isEmpty);
+    if (ringDrainRecoveryEnabled) {
+      final receipts = await store.updateDownloadedRanges('omi-1', _ringId);
+      expect(receipts, hasLength(10));
     }
-    await Future<void>.delayed(const Duration(milliseconds: 150));
+
+    time.elapse(tick);
+    expect(c.hasDeferredCheckpoint, isFalse);
     await store.flush();
     expect(store.saves, before + 1);
     expect((onDisk()['ring_ranges'] as List).length, 10);

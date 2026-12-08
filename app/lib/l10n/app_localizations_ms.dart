@@ -9080,6 +9080,17 @@ class AppLocalizationsMs extends AppLocalizations {
   String get syncStatusWaiting => 'Menunggu untuk segerak';
 
   @override
+  String get syncStatusAutoUploadOff => 'Muat naik automatik dimatikan';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Muat naik automatik dimatikan kerana anda menggunakan penyedia transkripsi sendiri. “Segerak” menghantar rakaman ini ke Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Muat naik automatik dimatikan kerana “Penyegerakan automatik” dimatikan. “Segerak” menghantar rakaman ini ke Omi.';
+
+  @override
   String get syncStatusRetrying => 'Gagal diproses — mencuba semula';
 
   @override

@@ -111,6 +111,7 @@ import 'package:omi/utils/image/image_utils.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/services/battery_widget_service.dart';
 import 'package:omi/utils/debug_log_manager.dart';
+import 'package:omi/utils/device.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/app_globals.dart';
 
@@ -2186,7 +2187,11 @@ class CaptureController extends ChangeNotifier
     final previous = _wedgeSession;
     if (previous != null) _completeWedgeSession(previous.socket, intentional: true);
     final handle = _isHardwareCaptureSocket(socket)
-        ? _wedgeMonitor.onCaptureSessionConnected(deviceId: _recordingDevice!.id, source: socket.source ?? '')
+        ? _wedgeMonitor.onCaptureSessionConnected(
+            deviceId: _recordingDevice!.id,
+            source: socket.source ?? '',
+            audioPausesInSilence: DeviceUtils.pausesAudioInSilence(_recordingDevice!),
+          )
         : -1;
     _wedgeSession = (socket: socket, handle: handle);
     if (_mobileBatchOwnsSocketAudio && handle >= 0) _wedgeMonitor.setTranscriptExpected(handle, false);

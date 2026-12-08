@@ -9013,6 +9013,17 @@ class AppLocalizationsTh extends AppLocalizations {
   String get syncStatusWaiting => 'รอการซิงค์';
 
   @override
+  String get syncStatusAutoUploadOff => 'การอัปโหลดอัตโนมัติปิดอยู่';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'การอัปโหลดอัตโนมัติปิดอยู่เพราะคุณใช้ผู้ให้บริการถอดเสียงของคุณเอง “ซิงค์” จะส่งการบันทึกเหล่านี้ไปยัง Omi';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'การอัปโหลดอัตโนมัติปิดอยู่เพราะ “ซิงค์อัตโนมัติ” ปิดอยู่ “ซิงค์” จะส่งการบันทึกเหล่านี้ไปยัง Omi';
+
+  @override
   String get syncStatusRetrying => 'ประมวลผลไม่สำเร็จ — กำลังลองใหม่';
 
   @override

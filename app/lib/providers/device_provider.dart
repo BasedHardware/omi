@@ -1294,7 +1294,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     updateConnectingStatus(true);
     try {
       await AccessorySetup.instance.authorizeSaved(SharedPreferencesUtil().btDevice);
-      await ServiceManager.instance().device.reconnectSavedDevice(trigger);
+      await ServiceManager.instance().device.reconnectSavedDevice(trigger, userInitiated: true);
     } finally {
       updateConnectingStatus(false);
     }

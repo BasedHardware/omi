@@ -9102,6 +9102,17 @@ class AppLocalizationsRo extends AppLocalizations {
   String get syncStatusWaiting => 'Așteaptă sincronizarea';
 
   @override
+  String get syncStatusAutoUploadOff => 'Încărcare automată oprită';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Încărcarea automată este oprită deoarece folosești propriul furnizor de transcriere. „Sincronizează” trimite aceste înregistrări către Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Încărcarea automată este oprită deoarece „Sincronizare automată” este oprită. „Sincronizează” trimite aceste înregistrări către Omi.';
+
+  @override
   String get syncStatusRetrying => 'Procesarea a eșuat — se reîncearcă';
 
   @override

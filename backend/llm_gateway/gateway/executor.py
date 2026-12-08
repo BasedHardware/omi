@@ -525,8 +525,7 @@ PROVIDER_429_BACKOFF_CAP_SECONDS = 60.0
 # memory-l1 18.8s): 60-15=45s and 60-10=50s. A Flex 429 returns fast and costs
 # almost none of that. Kill switch: LLM_GATEWAY_FLEX_FIRST_LANES=off.
 #
-# omi:auto:conversation-v3-summary is deliberately not on the list: Flex answered only about 5%
-# of its summaries in prod, so v3 summaries go straight to Standard.
+# V3 summaries can use Flex only with authenticated background intent.
 FLEX_FIRST_LANES_ENV_VAR = 'LLM_GATEWAY_FLEX_FIRST_LANES'
 FLEX_FIRST_TIMEOUT_MS_ENV_VAR = 'LLM_GATEWAY_FLEX_FIRST_TIMEOUT_MS'
 DEFAULT_FLEX_FIRST_LANES = frozenset({'omi:auto:conv-structure', 'omi:auto:memory-l1'})
@@ -567,6 +566,7 @@ def _flex_first_applies(
         provider_ref.provider == 'openai'
         and route.lane_id in flex_first_lanes()
         and route.lane_id not in DREAM_LANES
+        and route.lane_id not in V3_SUMMARY_LANES
         and credential_context.mode != CredentialMode.BYOK
         and max_provider_attempts is None
         and 'service_tier' not in resolved_route.validated_request.forwarded_params
@@ -576,12 +576,14 @@ def _flex_first_applies(
     )
 
 
-BACKGROUND_FLEX_LANES = DEFAULT_FLEX_FIRST_LANES | {'omi:auto:conversation-v3-outline'}
+V3_SUMMARY_LANE = 'omi:auto:conversation-v3-summary'
+V3_SUMMARY_LANES = frozenset({V3_SUMMARY_LANE, 'omi:auto:conversation-v3-summary-open'})
+BACKGROUND_FLEX_LANES = DEFAULT_FLEX_FIRST_LANES | {'omi:auto:conversation-v3-outline', V3_SUMMARY_LANE}
 BACKGROUND_FLEX_MAX_BUDGET_MS = 110_000
 BACKGROUND_FLEX_STANDARD_RESERVE_MS = {
     'omi:auto:conv-structure': 40_000,
     'omi:auto:memory-l1': 24_000,
-    'omi:auto:conversation-v3-summary': 42_000,
+    V3_SUMMARY_LANE: 42_000,
 }
 BACKGROUND_FLEX_MIN_ATTEMPT_MS = 12_000
 BACKGROUND_FLEX_MAX_ATTEMPTS = 2
@@ -594,7 +596,7 @@ def _enabled(name: str) -> bool:
 
 
 def _background_flex_applies(resolved, route, credentials, max_attempts):
-    if route.lane_id == 'omi:auto:conversation-v3-outline':
+    if route.lane_id in {'omi:auto:conversation-v3-outline', V3_SUMMARY_LANE}:
         if os.getenv(OUTLINE_FLEX_SWITCH, '').strip().lower() not in {'on', 'true', '1', 'yes'}:
             return False
     elif route.lane_id not in flex_first_lanes():

@@ -27,6 +27,7 @@ from database.batch_account_authority_schema import (
     recording_policy_denies,
 )
 from database.batch_privacy_attempt import SCHEMA_FIELD, TOKEN_FIELD, TOKEN_SCHEMA, current_attempt, token_version
+from database.batch_go_privacy import push_owner_privacy
 from database import privacy_check_metrics as metrics
 from database import batch_privacy_cert as cert_module
 from database import batch_privacy_owner_cache as cert_storage
@@ -1137,17 +1138,21 @@ def begin_privacy_purge(client: Any, uid: str, *, blocked: bool) -> tuple[int, d
     """Return the new generation and the committed revision of its authority document."""
     from google.cloud import firestore
 
-    reference = client.collection(PRIVACY_COLLECTION).document(privacy_owner_key(uid))
+    key = privacy_owner_key(uid)
+    reference = client.collection(PRIVACY_COLLECTION).document(key)
 
     @firestore.transactional
     def advance(transaction):
         previous = reference.get(transaction=transaction).to_dict() or {}
         patch = privacy_purge_patch(previous, blocked=blocked)
-        transaction.set(reference, patch, merge=True)
+        transaction.set(
+            reference, {**patch, 'go_revision': firestore.SERVER_TIMESTAMP, 'go_owner_key': key}, merge=True
+        )
         return patch['generation']
 
     transaction = client.transaction()
     generation = advance(transaction)
+    push_owner_privacy(client, uid)
     return generation, transaction.write_results[0].update_time
 
 
@@ -1161,7 +1166,11 @@ def finish_privacy_purge(client: Any, uid: str, generation: int, *, opened_at_ve
         # The write precondition certifies the exact authority that opened the
         # purge. If any writer moved it, verify the generation transactionally.
         try:
-            reference.update({'purging': False}, option=client.write_option(last_update_time=opened_at_version))
+            reference.update(
+                {'purging': False, 'go_revision': firestore.SERVER_TIMESTAMP},
+                option=client.write_option(last_update_time=opened_at_version),
+            )
+            push_owner_privacy(client, uid)
             return
         except (FailedPrecondition, NotFound):
             pass
@@ -1170,9 +1179,10 @@ def finish_privacy_purge(client: Any, uid: str, generation: int, *, opened_at_ve
     def finish(transaction):
         previous = reference.get(transaction=transaction).to_dict() or {}
         if previous.get('generation') == generation:
-            transaction.update(reference, {'purging': False})
+            transaction.update(reference, {'purging': False, 'go_revision': firestore.SERVER_TIMESTAMP})
 
     finish(client.transaction())
+    push_owner_privacy(client, uid)
 
 
 def erased_predecessors(

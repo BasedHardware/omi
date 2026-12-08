@@ -280,6 +280,9 @@ def log_mcp_request(
     path: Any,
     duration_ms: float,
     tool_name: Any = None,
+    auth_ms: float = 0,
+    admission_ms: float = 0,
+    dispatch_ms: float = 0,
 ) -> None:
     """Write the per-POST ``mcp_request`` envelope as one exact JSON object.
 
@@ -298,6 +301,9 @@ def log_mcp_request(
         "auth_type": _normalize_transport(auth_type),
         "http_status": _bounded_int(http_status, maximum=599),
         "path": path if path in {"canonical", "legacy_sse"} else "other",
+        "auth_ms": _bounded_int(auth_ms, maximum=600_000),
+        "admission_ms": _bounded_int(admission_ms, maximum=600_000),
+        "dispatch_ms": _bounded_int(dispatch_ms, maximum=600_000),
         "duration_ms": _bounded_int(duration_ms, maximum=60_000),
         "tool": mcp_tool_enum(tool_name),
     }

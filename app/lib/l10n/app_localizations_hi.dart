@@ -9042,6 +9042,17 @@ class AppLocalizationsHi extends AppLocalizations {
   String get syncStatusWaiting => 'सिंक होने की प्रतीक्षा';
 
   @override
+  String get syncStatusAutoUploadOff => 'स्वचालित अपलोड बंद है';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'स्वचालित अपलोड बंद है क्योंकि आप अपना स्वयं का ट्रांसक्रिप्शन प्रदाता उपयोग करते हैं। “सिंक” इन रिकॉर्डिंग को Omi पर भेजता है।';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'स्वचालित अपलोड बंद है क्योंकि “स्वतः सिंक” बंद है। “सिंक” इन रिकॉर्डिंग को Omi पर भेजता है।';
+
+  @override
   String get syncStatusRetrying => 'प्रोसेस नहीं हो सका — फिर कोशिश हो रही है';
 
   @override

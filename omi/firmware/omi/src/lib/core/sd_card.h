@@ -23,6 +23,7 @@ typedef struct {
 
 int app_sd_init(void);
 int app_sd_off(void);
+void app_sd_power_off_electrical(void);
 
 /**
  * @brief Stop all SD mount attempts for the rest of this boot.

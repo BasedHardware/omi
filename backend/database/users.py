@@ -58,6 +58,7 @@ from database.account_deletion_transitions import (
 from database.firestore_cache import CachePolicy, get_or_fetch, invalidate
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.batch_privacy_masked_writes import masked_writes_enabled
+from database.batch_go_privacy import legacy_projection_enabled, push_owner_privacy, write_user_with_projection
 from google.api_core.exceptions import NotFound
 from database.firestore_tier_context import invalidate_subscription, observe_subscription
 from database.person_aliases import (
@@ -76,7 +77,7 @@ from database.redis_db import (
     try_acquire_user_platform_write_lock,
 )
 from utils.other.request_deadline import request_deadline_remaining_seconds
-from utils.other.list_budget import budgeted_document_get
+from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_get_all
 from models.users import (
     LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
     LOCATION_CONTEXT_PURPOSE,
@@ -295,6 +296,9 @@ def get_user_store_recording_permission(uid: str):
 
 
 def set_user_store_recording_permission(uid: str, value: bool):
+    if legacy_projection_enabled():
+        write_user_with_projection(get_data_plane_firestore_client(), uid, {'store_recording_permission': value})
+        return
     user_ref = db.collection('users').document(uid)
     user_ref.update({'store_recording_permission': value})
 
@@ -481,7 +485,10 @@ def mark_user_deletion_wipe_running(uid: str, job_id: str | None = None, claim: 
         return None
     if claim is None:
         raise RuntimeError('Go queue erase requires a durable task claim')
-    return mark_wipe_running(client.transaction(), ref, job_id, claim, uuid.uuid4().hex)
+    started = mark_wipe_running(client.transaction(), ref, job_id, claim, uuid.uuid4().hex)
+    if started:
+        push_owner_privacy(client, uid)
+    return started
 
 
 @transactional
@@ -582,7 +589,9 @@ def mark_user_deletion_wipe_intent(uid: str) -> DeletionWipeIntent:
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
     transaction = client.transaction()
-    return _mark_user_deletion_wipe_intent_txn(transaction, doc_ref, wipe_job_id)
+    result = _mark_user_deletion_wipe_intent_txn(transaction, doc_ref, wipe_job_id)
+    push_owner_privacy(client, uid)
+    return result
 
 
 @transactional
@@ -615,7 +624,10 @@ def mark_user_deletion_wipe_started(uid: str, wipe_job_id: str) -> bool:
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
     transaction = client.transaction()
-    return _mark_user_deletion_wipe_started_txn(transaction, doc_ref, wipe_job_id)
+    started = _mark_user_deletion_wipe_started_txn(transaction, doc_ref, wipe_job_id)
+    if started:
+        push_owner_privacy(client, uid)
+    return started
 
 
 @cache_writer('deletion_marker_cache')
@@ -830,9 +842,12 @@ def mark_user_deletion_billing_failed(uid: str, subscription_id: str | None, err
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
     transaction = client.transaction()
-    return _mark_user_deletion_billing_failed_txn(
+    changed = _mark_user_deletion_billing_failed_txn(
         transaction, doc_ref, uid, subscription_id, error, operation_id=operation_id
     )
+    if changed:
+        push_owner_privacy(client, uid)
+    return changed
 
 
 @cache_writer('deletion_marker_cache')
@@ -1109,7 +1124,12 @@ def claim_deletion_wipe(
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
     transaction = client.transaction()
-    return _claim_deletion_wipe_txn(transaction, doc_ref, stale_after, running_stale_after, operation_id=operation_id)
+    claimed = _claim_deletion_wipe_txn(
+        transaction, doc_ref, stale_after, running_stale_after, operation_id=operation_id
+    )
+    if claimed:
+        push_owner_privacy(client, uid)
+    return claimed
 
 
 @transactional
@@ -1173,9 +1193,12 @@ def claim_deletion_wipe_for_task(
     client = account_deletion_firestore_client()
     doc_ref = account_deletion_document(uid, firestore_client=client)
     transaction = client.transaction()
-    return _claim_deletion_wipe_task_txn(
+    result = _claim_deletion_wipe_task_txn(
         transaction, doc_ref, running_stale_after, operation_id=operation_id, expected_job_id=expected_job_id
     )
+    if result == 'claimed':
+        push_owner_privacy(client, uid)
+    return result
 
 
 def create_person(uid: str, data: dict):
@@ -1224,13 +1247,14 @@ def get_person_by_name(uid: str, name: str):
     return project_person_learning(uid, person, firestore_client=db)
 
 
-def get_people_by_ids(uid: str, person_ids: list[str]):
+def get_people_by_ids(uid: str, person_ids: list[str], *, budget: Optional[ListReadBudget] = None):
     """Fetch people docs by ID using db.get_all().
 
     Note: db.get_all() returns results in arbitrary order (Firestore behavior).
     Callers must not assume the result order matches person_ids order.
     Dismissed people are returned on purpose: callers resolve IDs already stored on past
     segments, and dismissal hides a profile from lists without rewriting that history.
+    Budgeted callers use the stored names without reconciling the voice-learning ledger.
     """
     if not person_ids:
         return []
@@ -1239,12 +1263,16 @@ def get_people_by_ids(uid: str, person_ids: list[str]):
     # legacy docs that may not have a stored 'id' field.
     doc_refs = [people_ref.document(pid) for pid in person_ids]
     all_people, cache = [], {}
-    for doc in db.get_all(doc_refs):
+    for doc in budgeted_get_all(db, doc_refs, budget):
         if doc.exists:
             data = doc.to_dict()
             data.setdefault('id', doc.id)
             if parse_snapshot_or_none(Person, doc, document_id_field='id') is not None:
-                all_people.append(project_person_learning(uid, data, firestore_client=db, projection_cache=cache))
+                all_people.append(
+                    data
+                    if budget is not None
+                    else project_person_learning(uid, data, firestore_client=db, projection_cache=cache)
+                )
     return all_people
 
 
@@ -2177,7 +2205,10 @@ def _set_protection_and_purge(uid: str, patch: dict, operation_id: str | None) -
     from database.batch_pipeline_purge import purge_batch_owner
 
     if not account_authority_writer_enabled():
-        db.collection('users').document(uid).set(patch, merge=True)
+        if legacy_projection_enabled():
+            write_user_with_projection(get_data_plane_firestore_client(), uid, patch, merge=True)
+        else:
+            db.collection('users').document(uid).set(patch, merge=True)
         purge_batch_owner(uid, reason='data_protection')
         return
 
@@ -2194,6 +2225,7 @@ def _set_protection_and_purge(uid: str, patch: dict, operation_id: str | None) -
         )
 
     intent = run_transactional(client, begin, transient=True)
+    push_owner_privacy(client, uid)
     purge_batch_owner(
         uid, firestore_client=client, reason='data_protection', protection_generation=intent.purge_generation
     )
@@ -2220,7 +2252,10 @@ def finalize_migration(uid: str, target_level: str, *, operation_id: str | None 
     """Set the protection level and remove the migration marker in one commit."""
     patch = {'data_protection_level': target_level, 'migration_status': firestore.DELETE_FIELD}
     if not account_authority_writer_enabled():
-        db.collection('users').document(uid).update(patch)
+        if legacy_projection_enabled():
+            write_user_with_projection(get_data_plane_firestore_client(), uid, patch)
+        else:
+            db.collection('users').document(uid).update(patch)
         return
 
     from database._client import run_transactional
@@ -2247,6 +2282,7 @@ def finalize_migration(uid: str, target_level: str, *, operation_id: str | None 
         mutate_account_authority(transaction, user, stable_id, patch, client=client, validate=validate)
 
     run_transactional(client, finalize, transient=True)
+    push_owner_privacy(client, uid)
 
 
 # **************************************

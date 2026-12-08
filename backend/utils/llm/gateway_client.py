@@ -17,6 +17,7 @@ from jsonschema import validate as validate_json_schema
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, PrivateAttr, ValidationError
 
+from config.llm_spend import background_outline_flex_enabled
 from utils.llm import background_flex, margin_attribution
 from utils.http_client import get_llm_gateway_client, get_llm_gateway_semaphore
 from utils.llm.gateway_observability import record_direct_exception_surface, record_gateway_request_result
@@ -127,7 +128,10 @@ class GatewayContextChatOpenAI(ChatOpenAI):
         if self._omi_gateway_feature is not None and self._omi_gateway_feature in background_flex.SCOPED_FEATURES:
             budget = background_flex.budget_ms(self._omi_gateway_feature)
             if budget > 0:
-                headers[background_flex.BUDGET_HEADER] = str(budget)
+                header = background_flex.BUDGET_HEADER
+                if self._omi_gateway_feature == 'conversation_v3_summary' and background_outline_flex_enabled():
+                    header = background_flex.SUMMARY_BUDGET_HEADER
+                headers[header] = str(budget)
         if headers:
             payload['extra_headers'] = headers
 
