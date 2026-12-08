@@ -33,6 +33,7 @@ class NotificationKind(str, Enum):
     TRIAL_ENDING = 'trial_ending'
     BILLING_CONFLICT = 'billing_conflict'
     SILENT_DEVICE = 'silent_device'
+    SUMMARY_READY = 'summary_ready'
     NEW_OWNER_OFFER = 'new_owner_offer'
 
 
