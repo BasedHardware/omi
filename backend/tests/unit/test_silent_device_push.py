@@ -1,4 +1,4 @@
-"""The 48 h silent-device push: who gets it, when, how often, and where its tap lands."""
+"""The 24 h silent-device push: who gets it, when, how often, and where its tap lands."""
 
 from __future__ import annotations
 
@@ -93,7 +93,7 @@ class World:
         monkeypatch.setattr(push, 'dispatch_notification', dispatch)
         monkeypatch.setenv(push.MODE_ENV, 'on')
 
-    def add_silent_owner(self, uid: str, silent_for: timedelta = timedelta(hours=60)) -> None:
+    def add_silent_owner(self, uid: str, silent_for: timedelta = timedelta(hours=30)) -> None:
         self.users[uid] = _user()
         self.newest[uid] = self.now - silent_for
         self.paired.add(uid)
@@ -162,10 +162,11 @@ def test_on_sends_one_push_that_opens_the_device_page(world: World):
 
 
 def test_copy_counts_the_days_and_has_no_long_dashes(world: World):
-    world.newest[UID] = NOW - timedelta(days=3, hours=3)
+    world.newest[UID] = NOW - timedelta(hours=30)
     world.run()
-    assert world.sent[0].title == "Omi hasn't heard anything for 3 days"
-    for text in (world.sent[0].title, push.PUSH_BODY):
+    assert world.sent[0].title == "Omi hasn't heard anything for a day"
+    assert push.push_title(timedelta(days=2, hours=3)) == "Omi hasn't heard anything for 2 days"
+    for text in (world.sent[0].title, push.push_title(timedelta(days=2)), push.PUSH_BODY):
         assert '—' not in text and '–' not in text
 
 
@@ -250,21 +251,21 @@ def test_no_push_token_spends_no_claim(world: World):
     assert world.sent == [] and world.claims == {}
 
 
-# ------------------------------------------------------------------ the 48 hour boundary
+# ------------------------------------------------------------------ the 24 hour boundary
 
 
 @pytest.mark.parametrize(
     'silent_for, reason',
     [
-        (timedelta(hours=48) - timedelta(seconds=1), 'recorded_recently'),
-        (timedelta(hours=48), None),
-        (timedelta(hours=96) - timedelta(seconds=1), None),
-        (timedelta(hours=96), 'silent_too_long'),
+        (timedelta(hours=24) - timedelta(seconds=1), 'recorded_recently'),
+        (timedelta(hours=24), None),
+        (timedelta(hours=72) - timedelta(seconds=1), None),
+        (timedelta(hours=72), 'silent_too_long'),
         (timedelta(days=7), 'silent_too_long'),
         (timedelta(days=120), 'silent_too_long'),
     ],
 )
-def test_silence_window_is_48_to_96_hours(world: World, silent_for: timedelta, reason: Optional[str]):
+def test_silence_window_is_24_to_72_hours(world: World, silent_for: timedelta, reason: Optional[str]):
     assert push.silence_refusal(NOW - silent_for, NOW) == reason
     world.newest[UID] = NOW - silent_for
     outcomes = world.run()
@@ -287,7 +288,7 @@ def test_one_push_per_silent_spell_however_long_it_lasts(world: World):
             sent_at.append(tick)
         tick += timedelta(minutes=15)
     assert sent_at == [NOW.replace(minute=0)]
-    # The claim ran out on day 7, and the spell was past its 96-hour window long before.
+    # The claim ran out on day 7, and the spell was past its 72-hour window long before.
     assert world.claims[UID] < tick
     assert push.silence_refusal(spell_started, world.claims[UID]) == 'silent_too_long'
     assert push.SILENT_UNTIL <= push.SILENT_AFTER + push.MIN_GAP
@@ -298,21 +299,21 @@ def test_a_second_spell_inside_7_days_gets_nothing_and_a_later_one_gets_one(worl
     world.run(first)
     assert len(world.sent) == 1
 
-    # Records again a day later, then goes quiet: a new spell that is 48 h old on day 3.
+    # Records again a day later, then goes quiet: a new spell that is 24 h old on day 2.
     world.newest[UID] = first + timedelta(days=1)
-    for day in (3, 4):
+    for day in (2, 3):
         assert world.run(first + timedelta(days=day))['already_sent'] == 1
-    # Day 5 on: that spell is past its window, and the claim running out on day 7 changes nothing.
-    for day in range(5, 10):
+    # Day 4 on: that spell is past its window, and the claim running out on day 7 changes nothing.
+    for day in range(4, 10):
         assert world.run(first + timedelta(days=day))['silent_too_long'] == 1
     assert len(world.sent) == 1
 
-    # Records again on day 9, goes quiet: the third spell is 48 h old on day 11, the claim is gone.
-    world.newest[UID] = first + timedelta(days=9)
+    # Records again on day 9, goes quiet: the third spell is 24 h old on day 10, the claim is gone.
+    world.newest[UID] = first + timedelta(days=9, minutes=1)
     assert world.run(first + timedelta(days=10))['recorded_recently'] == 1
     assert world.run(first + timedelta(days=11))[push.SENT] == 1
     assert len(world.sent) == 2
-    assert world.sent[1].title == "Omi hasn't heard anything for 2 days"
+    assert world.sent[1].title == "Omi hasn't heard anything for a day"
 
 
 # ------------------------------------------------------------------ the backlog and the daily cap
@@ -332,6 +333,7 @@ def test_the_first_day_on_leaves_the_backlog_of_long_silent_owners_alone(world: 
 
 def test_no_more_than_the_daily_cap_goes_out_in_one_utc_day(world: World, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 10)
+    world.newest[UID] = NOW - timedelta(hours=30)
     for index in range(2, 26):
         world.add_silent_owner(f'uid-{index}')
     first_day = NOW.replace(minute=0)
@@ -385,7 +387,8 @@ def test_an_unreadable_daily_count_sends_nothing(world: World, monkeypatch: pyte
 
 
 def test_the_default_cap_is_a_few_times_the_measured_daily_flow():
-    # reach.json, 2026-12-02: 94 pushable owners cross 48 hours a day.
+    # reach.json, 2026-12-02: 94 pushable owners crossed 48 hours a day. The flow at 24 hours is
+    # not measured yet; until it is, the cap also bounds a normal day (see `daily_cap` in the pass log).
     assert push.MAX_SENDS_PER_DAY == 300
 
 

@@ -1,4 +1,4 @@
-"""One push to a paying Omi owner whose Omi has recorded nothing for 48 hours.
+"""One push to a paying Omi owner whose Omi has recorded nothing for 24 hours.
 
 Runs inside the notifications job (every 15 minutes). ``SILENT_DEVICE_PUSH_MODE`` is ``off``
 unless set: ``dry_run`` logs who would get the push and writes nothing, ``on`` sends it.
@@ -12,7 +12,7 @@ server form of the same trigger:
   ones included, is left alone;
 - an Omi pendant recorded at least one conversation on the account (the server has no pairing
   record, so that is its proof of a paired Omi);
-- the newest conversation of any source is 48 to 96 hours old: the silence crossed 48 hours
+- the newest conversation of any source is 24 to 72 hours old: the silence crossed 24 hours
   within the last two days. An Omi that went quiet before that is never pushed, so the first
   day the switch is on reaches two days of newly silent owners, not everyone who ever stopped.
 
@@ -51,19 +51,21 @@ logger = logging.getLogger(__name__)
 MODE_ENV = 'SILENT_DEVICE_PUSH_MODE'
 MODE_OFF, MODE_DRY_RUN, MODE_ON = 'off', 'dry_run', 'on'
 
-SILENT_AFTER = timedelta(hours=48)
+SILENT_AFTER = timedelta(hours=24)
 # A spell older than this is left alone: the push is for an Omi that just went quiet, not a
 # reminder to a payer who stopped months ago. Two days wide, so an account missed at one 10:00
 # (a failed run, the daily cap) is still inside its window at the next.
-SILENT_UNTIL = timedelta(hours=96)
+SILENT_UNTIL = timedelta(hours=72)
 MIN_GAP = timedelta(days=7)
 # Once the 7-day claim expires the spell it was spent on must be out of its window, or one
 # spell could earn two pushes.
 assert SILENT_UNTIL <= SILENT_AFTER + MIN_GAP
 
-# Hard ceiling on pushes per UTC day, across all accounts. About three times the measured daily
-# flow of newly silent owners, so it only binds when something is wrong (a capture outage makes
-# every owner look silent) and then holds the damage to this many.
+# Hard ceiling on pushes per UTC day, across all accounts. About three times the daily flow of
+# newly silent owners measured at 48 hours (94 a day, 2026-12-02); the flow at 24 hours is not
+# measured yet, so until the pass log shows it the cap may also bound a normal day. An account
+# it leaves out is still in its window at its next 10:00. In a capture outage, when every owner
+# looks silent, it holds the damage to this many.
 MAX_SENDS_PER_DAY = 300
 # Ceiling on the paid-plan read of one pass, about three times today's paid accounts.
 MAX_PAID_ACCOUNTS_PER_PASS = 20000
@@ -108,6 +110,8 @@ def mode() -> str:
 
 
 def push_title(silent_for: timedelta) -> str:
+    if silent_for < timedelta(days=2):
+        return "Omi hasn't heard anything for a day"
     return f"Omi hasn't heard anything for {silent_for.days} days"
 
 
@@ -143,7 +147,7 @@ def account_refusal(user: Mapping[str, Any], now: datetime) -> Optional[str]:
 
 
 def silence_refusal(newest_conversation_at: Optional[datetime], now: datetime) -> Optional[str]:
-    """Why this account's silence earns no push; None when it is 48 to 96 hours long."""
+    """Why this account's silence earns no push; None when it is 24 to 72 hours long."""
     if newest_conversation_at is None:
         return 'no_conversation'
     silent_for = now - newest_conversation_at
