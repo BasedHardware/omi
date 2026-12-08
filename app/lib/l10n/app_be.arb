@@ -12630,5 +12630,7 @@
     "activityLogTidiedPeople": "{count, plural, =1{Упарадкавана 1 асоба} other{Упарадкавана {count} асоб}}",
     "yourDaysRecapTonight": "падсумаванне сёння ў {time}",
     "yourDaysNextMonth": "Наступны месяц",
-    "yourDaysAskAboutWeek": "Спытаць пра гэты тыдзень"
+    "yourDaysAskAboutWeek": "Спытаць пра гэты тыдзень",
+    "homeListeningHintTitle": "Ваша размова з'явіцца тут",
+    "homeListeningHintMessage": "Размаўляйце як звычайна. Кароткі змест з'явіцца праз некалькі хвілін пасля таго, як вы скончыце."
 }

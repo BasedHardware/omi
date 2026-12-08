@@ -5124,5 +5124,7 @@
     "yourDaysRecapTonight": "今夜{time}にまとめ",
     "yourDaysNextMonth": "次の月",
     "yourDaysAskAboutWeek": "この週について質問",
-    "activityLogHistoryEmpty": "表示するものはありません"
+    "activityLogHistoryEmpty": "表示するものはありません",
+    "homeListeningHintTitle": "会話はここに表示されます",
+    "homeListeningHintMessage": "いつも通り話してください。話し終えて数分後に要約が表示されます。"
 }

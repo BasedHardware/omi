@@ -16998,4 +16998,10 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'قلت إن الريحان يذبل. أذكّرك بسقيه؟';
+
+  @override
+  String get homeListeningHintTitle => 'ستظهر محادثتك هنا';
+
+  @override
+  String get homeListeningHintMessage => 'تحدّث كالمعتاد. يظهر الملخص بعد بضع دقائق من انتهائك.';
 }

@@ -17099,4 +17099,10 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Zmínili jste, že bazalka vadne. Připomenout zalévání?';
+
+  @override
+  String get homeListeningHintTitle => 'Váš rozhovor se zobrazí tady';
+
+  @override
+  String get homeListeningHintMessage => 'Mluvte jako obvykle. Shrnutí se objeví pár minut poté, co skončíte.';
 }

@@ -5124,5 +5124,7 @@
     "yourDaysRecapTonight": "підсумок сьогодні о {time}",
     "yourDaysNextMonth": "Наступний місяць",
     "yourDaysAskAboutWeek": "Запитати про цей тиждень",
-    "activityLogHistoryEmpty": "Немає даних"
+    "activityLogHistoryEmpty": "Немає даних",
+    "homeListeningHintTitle": "Ваша розмова з'явиться тут",
+    "homeListeningHintMessage": "Говоріть як зазвичай. Підсумок з'явиться за кілька хвилин після завершення."
 }

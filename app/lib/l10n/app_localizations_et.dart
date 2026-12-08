@@ -17097,4 +17097,10 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Ütlesite, et basiilik närbub. Kas tuletan kastmist meelde?';
+
+  @override
+  String get homeListeningHintTitle => 'Sinu vestlus ilmub siia';
+
+  @override
+  String get homeListeningHintMessage => 'Räägi nagu tavaliselt. Kokkuvõte ilmub paar minutit pärast lõpetamist.';
 }

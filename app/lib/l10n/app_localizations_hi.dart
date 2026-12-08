@@ -17084,4 +17084,10 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'आपने कहा था कि बेसिल मुरझा रहा है। पानी देने की याद दिलाऊँ?';
+
+  @override
+  String get homeListeningHintTitle => 'आपकी बातचीत यहाँ दिखेगी';
+
+  @override
+  String get homeListeningHintMessage => 'हमेशा की तरह बात करें। आपके खत्म करने के कुछ मिनट बाद सारांश दिखेगा।';
 }

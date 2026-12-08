@@ -5124,5 +5124,7 @@
     "yourDaysRecapTonight": "sammanfattning ikväll kl. {time}",
     "yourDaysNextMonth": "Nästa månad",
     "yourDaysAskAboutWeek": "Fråga om den här veckan",
-    "activityLogHistoryEmpty": "Inget att visa"
+    "activityLogHistoryEmpty": "Inget att visa",
+    "homeListeningHintTitle": "Ditt samtal visas här",
+    "homeListeningHintMessage": "Prata som vanligt. En sammanfattning visas några minuter efter att du är klar."
 }

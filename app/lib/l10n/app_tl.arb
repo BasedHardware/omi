@@ -12630,5 +12630,7 @@
     "activityLogTidiedPeople": "{count, plural, =1{Inayos ang 1 tao} other{Inayos ang {count} tao}}",
     "yourDaysRecapTonight": "buod ngayong gabi sa {time}",
     "yourDaysNextMonth": "Susunod na buwan",
-    "yourDaysAskAboutWeek": "Magtanong Tungkol sa Linggong Ito"
+    "yourDaysAskAboutWeek": "Magtanong Tungkol sa Linggong Ito",
+    "homeListeningHintTitle": "Lalabas dito ang iyong usapan",
+    "homeListeningHintMessage": "Mag-usap gaya ng dati. Lalabas ang buod ilang minuto pagkatapos mong matapos."
 }

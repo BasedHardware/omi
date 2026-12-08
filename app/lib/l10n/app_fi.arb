@@ -5124,5 +5124,7 @@
     "yourDaysRecapTonight": "yhteenveto tänään klo {time}",
     "yourDaysNextMonth": "Seuraava kuukausi",
     "yourDaysAskAboutWeek": "Kysy tästä viikosta",
-    "activityLogHistoryEmpty": "Ei näytettävää"
+    "activityLogHistoryEmpty": "Ei näytettävää",
+    "homeListeningHintTitle": "Keskustelusi näkyy tässä",
+    "homeListeningHintMessage": "Puhu kuten tavallisesti. Yhteenveto näkyy muutama minuutti sen jälkeen, kun lopetat."
 }

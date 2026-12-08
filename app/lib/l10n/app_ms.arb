@@ -5124,5 +5124,7 @@
     "yourDaysRecapTonight": "rumusan malam ini pada {time}",
     "yourDaysNextMonth": "Bulan seterusnya",
     "yourDaysAskAboutWeek": "Tanya Tentang Minggu Ini",
-    "activityLogHistoryEmpty": "Tiada apa-apa untuk ditunjukkan"
+    "activityLogHistoryEmpty": "Tiada apa-apa untuk ditunjukkan",
+    "homeListeningHintTitle": "Perbualan anda dipaparkan di sini",
+    "homeListeningHintMessage": "Bercakap seperti biasa. Ringkasan dipaparkan beberapa minit selepas anda selesai."
 }

@@ -16846,4 +16846,10 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'バジルがしおれていると言っていましたね。水やりをお知らせしますか？';
+
+  @override
+  String get homeListeningHintTitle => '会話はここに表示されます';
+
+  @override
+  String get homeListeningHintMessage => 'いつも通り話してください。話し終えて数分後に要約が表示されます。';
 }

@@ -17113,4 +17113,11 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Sanoit, että basilika nuutuu. Muistutanko kastelusta?';
+
+  @override
+  String get homeListeningHintTitle => 'Keskustelusi näkyy tässä';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Puhu kuten tavallisesti. Yhteenveto näkyy muutama minuutti sen jälkeen, kun lopetat.';
 }

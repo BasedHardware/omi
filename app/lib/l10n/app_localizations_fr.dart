@@ -17262,4 +17262,10 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Vous disiez que le basilic se fanait. Un rappel pour l’arroser ?';
+
+  @override
+  String get homeListeningHintTitle => 'Votre conversation apparaîtra ici';
+
+  @override
+  String get homeListeningHintMessage => 'Parlez normalement. Un résumé apparaît quelques minutes après la fin.';
 }

@@ -17144,4 +17144,11 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Anda kata selasih dah layu. Nak saya ingatkan untuk siram?';
+
+  @override
+  String get homeListeningHintTitle => 'Perbualan anda dipaparkan di sini';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Bercakap seperti biasa. Ringkasan dipaparkan beberapa minit selepas anda selesai.';
 }

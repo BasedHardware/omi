@@ -17077,4 +17077,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'You said the basil was wilting. Want a watering reminder?';
+
+  @override
+  String get homeListeningHintTitle => 'Your conversation shows up here';
+
+  @override
+  String get homeListeningHintMessage => 'Talk as usual. A summary appears a few minutes after you finish.';
 }

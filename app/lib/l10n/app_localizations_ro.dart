@@ -17178,4 +17178,10 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Ai zis că busuiocul se ofilește. Îți amintesc să-l uzi?';
+
+  @override
+  String get homeListeningHintTitle => 'Conversația ta va apărea aici';
+
+  @override
+  String get homeListeningHintMessage => 'Vorbește ca de obicei. Un rezumat apare la câteva minute după ce termini.';
 }

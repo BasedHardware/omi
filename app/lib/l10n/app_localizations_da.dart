@@ -17099,4 +17099,10 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Du sagde, at basilikummen visner. Skal jeg minde dig om at vande den?';
+
+  @override
+  String get homeListeningHintTitle => 'Din samtale vises her';
+
+  @override
+  String get homeListeningHintMessage => 'Tal som du plejer. Et resumé vises et par minutter efter, du er færdig.';
 }

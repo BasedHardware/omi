@@ -12630,5 +12630,7 @@
     "activityLogTidiedPeople": "{count, plural, =1{1 நபரைச் சீரமைத்தது} other{{count} நபர்களைச் சீரமைத்தது}}",
     "yourDaysRecapTonight": "இன்றிரவு {time} க்கு சுருக்கம்",
     "yourDaysNextMonth": "அடுத்த மாதம்",
-    "yourDaysAskAboutWeek": "இந்த வாரம் பற்றிக் கேட்கவும்"
+    "yourDaysAskAboutWeek": "இந்த வாரம் பற்றிக் கேட்கவும்",
+    "homeListeningHintTitle": "உங்கள் உரையாடல் இங்கே தோன்றும்",
+    "homeListeningHintMessage": "வழக்கம் போல் பேசுங்கள். நீங்கள் முடித்த சில நிமிடங்களில் சுருக்கம் தோன்றும்."
 }

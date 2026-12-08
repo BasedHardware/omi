@@ -5124,5 +5124,7 @@
     "yourDaysRecapTonight": "สรุปคืนนี้เวลา {time}",
     "yourDaysNextMonth": "เดือนถัดไป",
     "yourDaysAskAboutWeek": "ถามเกี่ยวกับสัปดาห์นี้",
-    "activityLogHistoryEmpty": "ไม่มีอะไรให้แสดง"
+    "activityLogHistoryEmpty": "ไม่มีอะไรให้แสดง",
+    "homeListeningHintTitle": "บทสนทนาของคุณจะแสดงที่นี่",
+    "homeListeningHintMessage": "พูดคุยตามปกติ สรุปจะแสดงขึ้นไม่กี่นาทีหลังจากคุณพูดจบ"
 }

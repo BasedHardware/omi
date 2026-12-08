@@ -17242,4 +17242,11 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Sie sagten, das Basilikum welkt. Soll ich Sie ans Gießen erinnern?';
+
+  @override
+  String get homeListeningHintTitle => 'Dein Gespräch erscheint hier';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Sprich ganz normal. Eine Zusammenfassung erscheint ein paar Minuten, nachdem du fertig bist.';
 }

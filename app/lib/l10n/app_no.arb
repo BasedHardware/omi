@@ -5124,5 +5124,7 @@
     "yourDaysRecapTonight": "oppsummering i kveld kl. {time}",
     "yourDaysNextMonth": "Neste måned",
     "yourDaysAskAboutWeek": "Spør om denne uken",
-    "activityLogHistoryEmpty": "Ingenting å vise"
+    "activityLogHistoryEmpty": "Ingenting å vise",
+    "homeListeningHintTitle": "Samtalen din vises her",
+    "homeListeningHintMessage": "Snakk som vanlig. Et sammendrag vises noen minutter etter at du er ferdig."
 }

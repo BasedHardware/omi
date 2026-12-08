@@ -5124,5 +5124,7 @@
     "yourDaysRecapTonight": "今晚{time}总结",
     "yourDaysNextMonth": "下个月",
     "yourDaysAskAboutWeek": "询问本周情况",
-    "activityLogHistoryEmpty": "暂无内容"
+    "activityLogHistoryEmpty": "暂无内容",
+    "homeListeningHintTitle": "你的对话会显示在这里",
+    "homeListeningHintMessage": "照常交谈即可。你结束后几分钟会出现摘要。"
 }

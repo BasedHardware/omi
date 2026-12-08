@@ -17126,4 +17126,11 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Sakėte, kad bazilikas vysta. Priminti palaistyti?';
+
+  @override
+  String get homeListeningHintTitle => 'Jūsų pokalbis bus rodomas čia';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Kalbėkite kaip įprastai. Santrauka pasirodys praėjus kelioms minutėms po pabaigos.';
 }

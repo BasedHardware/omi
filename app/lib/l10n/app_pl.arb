@@ -5159,5 +5159,7 @@
     "yourDaysRecapTonight": "podsumowanie dziś wieczorem o {time}",
     "yourDaysNextMonth": "Następny miesiąc",
     "yourDaysAskAboutWeek": "Zapytaj o ten tydzień",
-    "activityLogHistoryEmpty": "Nic do wyświetlenia"
+    "activityLogHistoryEmpty": "Nic do wyświetlenia",
+    "homeListeningHintTitle": "Twoja rozmowa pojawi się tutaj",
+    "homeListeningHintMessage": "Mów jak zwykle. Podsumowanie pojawi się kilka minut po zakończeniu."
 }

@@ -12630,5 +12630,7 @@
     "activityLogTidiedPeople": "{count, plural, =1{1 ವ್ಯಕ್ತಿಯನ್ನು ವ್ಯವಸ್ಥಿತಗೊಳಿಸಲಾಗಿದೆ} other{{count} ವ್ಯಕ್ತಿಗಳನ್ನು ವ್ಯವಸ್ಥಿತಗೊಳಿಸಲಾಗಿದೆ}}",
     "yourDaysRecapTonight": "ಇಂದು ರಾತ್ರಿ {time}ಗೆ ಸಾರಾಂಶ",
     "yourDaysNextMonth": "ಮುಂದಿನ ತಿಂಗಳು",
-    "yourDaysAskAboutWeek": "ಈ ವಾರದ ಬಗ್ಗೆ ಕೇಳಿ"
+    "yourDaysAskAboutWeek": "ಈ ವಾರದ ಬಗ್ಗೆ ಕೇಳಿ",
+    "homeListeningHintTitle": "ನಿಮ್ಮ ಸಂಭಾಷಣೆ ಇಲ್ಲಿ ಕಾಣಿಸುತ್ತದೆ",
+    "homeListeningHintMessage": "ಎಂದಿನಂತೆ ಮಾತನಾಡಿ. ನೀವು ಮುಗಿಸಿದ ಕೆಲವು ನಿಮಿಷಗಳ ನಂತರ ಸಾರಾಂಶ ಕಾಣಿಸುತ್ತದೆ."
 }

@@ -17153,4 +17153,11 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Je zei dat de basilicum slap hangt. Zal ik je herinneren water te geven?';
+
+  @override
+  String get homeListeningHintTitle => 'Je gesprek verschijnt hier';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Praat zoals altijd. Een samenvatting verschijnt een paar minuten nadat je klaar bent.';
 }

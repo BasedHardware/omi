@@ -12630,5 +12630,7 @@
     "activityLogTidiedPeople": "{count, plural, =1{1 شخص کو مرتب کیا} other{{count} افراد کو مرتب کیا}}",
     "yourDaysRecapTonight": "خلاصہ آج رات {time} بجے",
     "yourDaysNextMonth": "اگلا مہینہ",
-    "yourDaysAskAboutWeek": "اس ہفتے کے بارے میں پوچھیں"
+    "yourDaysAskAboutWeek": "اس ہفتے کے بارے میں پوچھیں",
+    "homeListeningHintTitle": "آپ کی گفتگو یہاں دکھائی دے گی",
+    "homeListeningHintMessage": "معمول کے مطابق بات کریں۔ آپ کے ختم کرنے کے چند منٹ بعد خلاصہ دکھائی دے گا۔"
 }

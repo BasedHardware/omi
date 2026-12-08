@@ -17195,4 +17195,10 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Vas dir que l’alfàbrega es marceix. Et recordo que la reguis?';
+
+  @override
+  String get homeListeningHintTitle => 'La teva conversa apareixerà aquí';
+
+  @override
+  String get homeListeningHintMessage => 'Parla com sempre. Un resum apareix uns minuts després que acabis.';
 }

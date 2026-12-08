@@ -17123,4 +17123,10 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Anda bilang kemangi mulai layu. Ingatkan untuk menyiramnya?';
+
+  @override
+  String get homeListeningHintTitle => 'Percakapan Anda muncul di sini';
+
+  @override
+  String get homeListeningHintMessage => 'Bicara seperti biasa. Ringkasan muncul beberapa menit setelah Anda selesai.';
 }

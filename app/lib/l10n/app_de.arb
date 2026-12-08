@@ -5124,5 +5124,7 @@
     "yourDaysRecapTonight": "Zusammenfassung heute Abend um {time}",
     "yourDaysNextMonth": "Nächster Monat",
     "yourDaysAskAboutWeek": "Zu dieser Woche fragen",
-    "activityLogHistoryEmpty": "Nichts anzuzeigen"
+    "activityLogHistoryEmpty": "Nichts anzuzeigen",
+    "homeListeningHintTitle": "Dein Gespräch erscheint hier",
+    "homeListeningHintMessage": "Sprich ganz normal. Eine Zusammenfassung erscheint ein paar Minuten, nachdem du fertig bist."
 }

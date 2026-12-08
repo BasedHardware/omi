@@ -17229,4 +17229,10 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Είπατε ότι ο βασιλικός μαραίνεται. Να σας θυμίσω να τον ποτίσετε;';
+
+  @override
+  String get homeListeningHintTitle => 'Η συνομιλία σας θα εμφανιστεί εδώ';
+
+  @override
+  String get homeListeningHintMessage => 'Μιλήστε όπως συνήθως. Μια σύνοψη εμφανίζεται λίγα λεπτά αφού τελειώσετε.';
 }

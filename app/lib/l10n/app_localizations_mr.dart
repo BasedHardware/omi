@@ -17105,4 +17105,10 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'बेसिल कोमेजतंय, असं म्हणालात. पाणी घालायची आठवण देऊ?';
+
+  @override
+  String get homeListeningHintTitle => 'तुमचे संभाषण इथे दिसेल';
+
+  @override
+  String get homeListeningHintMessage => 'नेहमीप्रमाणे बोला. तुम्ही संपवल्यानंतर काही मिनिटांनी सारांश दिसेल.';
 }

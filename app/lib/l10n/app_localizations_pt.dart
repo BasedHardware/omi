@@ -17144,4 +17144,10 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Você disse que o manjericão está murchando. Quer um lembrete para regar?';
+
+  @override
+  String get homeListeningHintTitle => 'Sua conversa aparece aqui';
+
+  @override
+  String get homeListeningHintMessage => 'Fale normalmente. Um resumo aparece alguns minutos depois que você terminar.';
 }

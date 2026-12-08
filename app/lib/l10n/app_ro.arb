@@ -5124,5 +5124,7 @@
     "yourDaysRecapTonight": "rezumat diseară la {time}",
     "yourDaysNextMonth": "Luna următoare",
     "yourDaysAskAboutWeek": "Întreabă despre această săptămână",
-    "activityLogHistoryEmpty": "Nimic de afișat"
+    "activityLogHistoryEmpty": "Nimic de afișat",
+    "homeListeningHintTitle": "Conversația ta va apărea aici",
+    "homeListeningHintMessage": "Vorbește ca de obicei. Un rezumat apare la câteva minute după ce termini."
 }
