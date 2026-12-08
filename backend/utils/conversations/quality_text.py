@@ -6,7 +6,6 @@ from typing import Any, Iterable
 
 OWNER_PRESENT = 'owner_present'
 OWNER_UNIDENTIFIED = 'owner_unidentified'
-NEAR_DUPLICATE = 0.75
 MEMORY_MIN_TOKENS = 3
 _WORD = re.compile(r'[^\W_]+')
 _GENERIC_TITLES = frozenset(
@@ -45,17 +44,28 @@ def tokens(text: Any) -> list[str]:
     return _WORD.findall(unicodedata.normalize('NFKC', str(text or '')).casefold())
 
 
-def similarity(left: set, right: set) -> float:
-    return len(left & right) / len(left | right) if left and right else 0.0
+def normalized_text(text: Any) -> str:
+    """Casefolded, punctuation-stripped token string for exact-wording duplicate detection."""
+    return ' '.join(tokens(text))
+
+
+def authorized_owner_segments(segments: Iterable[Any]) -> list[Any]:
+    """Segments positively authorized as the account owner by ``owner_attribution``.
+
+    Raw or carried ``is_user`` flags without positive provenance never authorize owner perspective.
+    """
+    from utils.conversations.owner_attribution import speaker_role_map, speaker_role_projection
+
+    rows = list(segments)
+    if not rows:
+        return []
+    roles = speaker_role_projection(rows) or speaker_role_map(rows)
+    return [row for row in rows if roles.for_segment(row).role == 'primary_user']
 
 
 def owner_state(segments: Iterable[Any]) -> str:
-    """``owner_present`` when any segment is positively the owner's (is_user true), else ``owner_unidentified``."""
-    return OWNER_PRESENT if any(_field(segment, 'is_user') is True for segment in segments) else OWNER_UNIDENTIFIED
-
-
-def _field(item: Any, name: str) -> Any:
-    return item.get(name) if isinstance(item, dict) else getattr(item, name, None)
+    """``owner_present`` only when ``owner_attribution`` positively authorizes at least one owner segment."""
+    return OWNER_PRESENT if authorized_owner_segments(segments) else OWNER_UNIDENTIFIED
 
 
 def placeholder_title(title: Any) -> bool:

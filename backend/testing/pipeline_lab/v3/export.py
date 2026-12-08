@@ -93,7 +93,7 @@ def normalize_v3_conversation(
         evaluable=evaluable or {'boundaries': True, 'reason': 'v3_builder'},
     )
     value = row.get('structured') or {}
-    for key in ('sections', 'participants'):
+    for key in ('gist', 'sections', 'participants'):
         if value.get(key):
             out['structured'][key] = plain(value[key])
     out['baseline_ids'] = list(baseline_ids) if baseline_ids else None

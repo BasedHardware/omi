@@ -24,11 +24,21 @@ def default_switches(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-def seg(text, *, start=0.0, speaker='SPEAKER_00', is_user=False):
-    return {'text': text, 'start': start, 'end': start + 1, 'speaker': speaker, 'is_user': is_user}
+def seg(text, *, start=0.0, speaker='SPEAKER_00', speaker_id=None, is_user=False, provenance=True):
+    sid = int(speaker.split('_')[-1]) if speaker_id is None and speaker.startswith('SPEAKER_') else (speaker_id or 0)
+    row = {'text': text, 'start': start, 'end': start + 1, 'speaker': speaker, 'speaker_id': sid, 'is_user': is_user}
+    if is_user and provenance:
+        row.update(
+            {
+                'speaker_identity_status': 'user',
+                'speaker_match_source': 'conversation_voice',
+                'speaker_label_source': 'final',
+            }
+        )
+    return row
 
 
-def line(text, seconds, *, speaker='SPEAKER_01', is_user=False):
+def line(text, seconds, *, speaker='SPEAKER_01', is_user=False, provenance=True):
     at = START + timedelta(seconds=seconds)
     return {
         'start': at,
@@ -36,7 +46,7 @@ def line(text, seconds, *, speaker='SPEAKER_01', is_user=False):
         'text': text,
         'speaker': 'ME' if is_user else speaker,
         'conversation_id': 'synthetic-recording',
-        'segment': seg(text, start=seconds, speaker=speaker, is_user=is_user),
+        'segment': seg(text, start=seconds, speaker=speaker, is_user=is_user, provenance=provenance),
     }
 
 
@@ -44,8 +54,19 @@ def group(*lines):
     return {'lines': list(lines), 'end': lines[-1]['end']}
 
 
-def test_owner_state_reads_is_user_only():
-    assert quality_text.owner_state([seg('a'), seg('b', is_user=True)]) == quality_text.OWNER_PRESENT
+def test_owner_state_requires_positive_owner_provenance():
+    assert (
+        quality_text.owner_state([seg('a', speaker='SPEAKER_01'), seg('b', speaker='SPEAKER_00', is_user=True)])
+        == quality_text.OWNER_PRESENT
+    )
+    # Contradictory cluster (same speaker_id has both owner and non-owner) fails closed.
+    assert quality_text.owner_state([seg('a'), seg('b', is_user=True)]) == quality_text.OWNER_UNIDENTIFIED
+    # Raw/legacy or carried is_user=True without positive provenance never authorizes owner perspective.
+    assert quality_text.owner_state([seg('a', is_user=True, provenance=False)]) == quality_text.OWNER_UNIDENTIFIED
+    carried = dict(seg('b', is_user=True), speaker_label_source='carried')
+    assert quality_text.owner_state([carried]) == quality_text.OWNER_UNIDENTIFIED
+    manual = dict(seg('c', is_user=True, provenance=False), speaker_label_source='manual')
+    assert quality_text.owner_state([manual]) == quality_text.OWNER_PRESENT
     assert quality_text.owner_state([seg('a'), SimpleNamespace(is_user=None)]) == quality_text.OWNER_UNIDENTIFIED
     assert quality_text.owner_state([]) == quality_text.OWNER_UNIDENTIFIED
 
@@ -106,13 +127,15 @@ def test_default_owner_rules_ride_the_volatile_outline_message(monkeypatch):
 
 def test_mixed_speaker_cluster_binds_only_positive_segment_ids():
     segments = [
-        dict(seg('one', is_user=True), id='turn-one'),
-        dict(seg('two'), id='turn-two'),
-        dict(seg('three', is_user=True), id='turn-three'),
+        dict(seg('one', is_user=True, speaker='SPEAKER_00'), id='turn-one'),
+        dict(seg('two', speaker='SPEAKER_01'), id='turn-two'),
+        dict(seg('three', is_user=True, speaker='SPEAKER_00'), id='turn-three'),
+        dict(seg('carried', is_user=True, speaker='SPEAKER_02', provenance=False), id='turn-carried'),
     ]
     rule = quality_levers.notes_inputs({'transcript_segments': segments})['quality_rules']
     assert 'turn-one, turn-three' in rule
     assert 'turn-two' not in rule
+    assert 'turn-carried' not in rule
 
 
 def test_title_synthesis_replaces_only_stale_generated_titles():
@@ -196,6 +219,13 @@ def test_default_memory_gate_filters_before_reading_and_compares_recent_other_so
         calls.append((uid, kwargs))
         return [
             {'content': 'likes green tea', 'conversation_id': 'another'},
+            {
+                'content': 'The User has a dentist appointment on Tuesday at 3',
+                'conversation_id': 'another',
+                'subject_entity_id': 'owner',
+                'predicate': 'appointment',
+                'arguments': {'day': 'Tuesday', 'time': '3'},
+            },
             {'content': 'prefers fresh vegetables', 'source_id': 'current'},
             {'content': 'plays bass guitar', 'conversation_id': 'older', 'user_review': False},
             {'content': 'writes orchestral music', 'source_id': 'photo', 'source_type': 'photo'},
@@ -205,17 +235,37 @@ def test_default_memory_gate_filters_before_reading_and_compares_recent_other_so
     gate = quality_levers.MemoryGate('synthetic', 'current', client)
     for attribution in [
         {'subject_attribution': 'third_party'},
-        {'attribution': 'third_party'},
         {'capture_context': {'attribution': 'third_party'}},
     ]:
         assert gate.drop({'content': 'a new proposition', **attribution}, 'unknown')
     assert gate.drop({'content': 'a new proposition'}, 'third_party')
     assert not gate.drop({'content': 'green tea'}, 'user')
     assert not calls
-    assert gate.drop({'content': 'likes hot green tea'}, 'user')  # 3/4
-    assert not gate.drop({'content': 'likes hot green herbal tea'}, 'user')  # 3/5
+    # Exact normalized duplicate (case/punctuation only) is dropped.
+    assert gate.drop({'content': 'Likes Green Tea!'}, 'user')
+    # Value change (Tuesday -> Thursday) must NEVER be dropped as duplicate.
+    assert not gate.drop(
+        {
+            'content': 'The User has a dentist appointment on Thursday at 3',
+            'subject_entity_id': 'owner',
+            'predicate': 'appointment',
+            'arguments': {'day': 'Thursday', 'time': '3'},
+        },
+        'user',
+    )
+    # Identical structured predicate + arguments is dropped even if rephrased.
+    assert gate.drop(
+        {
+            'content': 'Dentist visit scheduled Tuesday afternoon',
+            'subject_entity_id': 'owner',
+            'predicate': 'appointment',
+            'arguments': {'time': '3', 'day': 'Tuesday'},
+        },
+        'user',
+    )
+    # Different words in same conversation are kept; exact repeat in same run is dropped.
     assert not gate.drop({'content': 'prefers fresh vegetables'}, 'user')
-    assert gate.drop({'content': 'prefers fresh vegetables daily'}, 'user')
+    assert gate.drop({'content': 'Prefers fresh vegetables.'}, 'user')
     assert not gate.drop({'content': 'plays bass guitar'}, 'user')
     assert not gate.drop({'content': 'writes orchestral music'}, 'user')
     assert calls == [('synthetic', dict(limit=200, firestore_client=client))]
@@ -233,13 +283,13 @@ def test_memory_gate_preserves_owner_spoken_and_the_user_even_when_classified_th
         'third_party',
     )
     assert not gate.drop(
-        {'content': 'prefers morning runs outdoors', 'attribution': 'user_written'},
+        {'content': 'prefers morning runs outdoors', 'capture_context': {'attribution': 'user_written'}},
         'third_party',
     )
     assert not gate.drop({'content': 'The User decided to track unused keys'}, 'third_party')
-    # Still dedupes owner-sourced memories against recent history.
+    # Still dedupes exact normalized duplicates even when owner-sourced.
     assert gate.drop(
-        {'content': 'planned spring event in april soon', 'capture_context': {'attribution': 'user_spoken'}},
+        {'content': 'Planned spring event in April.', 'capture_context': {'attribution': 'user_spoken'}},
         'third_party',
     )
     # Non-owner-sourced third_party memories are still dropped.
