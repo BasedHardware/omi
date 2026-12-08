@@ -3163,6 +3163,7 @@ async def _search_exact_conversation_reference(
     end_timestamp: Optional[int],
     *,
     read_budget: ListReadBudget | None = None,
+    candidates_only: bool = False,
 ) -> Dict[str, Any]:
     read_options = {"read_budget": read_budget} if read_budget is not None else {}
     exact_page, exact_per_page = clamp_conversation_search_pagination(search_request.page, search_request.per_page)
@@ -3174,7 +3175,7 @@ async def _search_exact_conversation_reference(
         include_discarded=bool(search_request.include_discarded),
         **read_options,
     )
-    if read_budget is None:
+    if not candidates_only:
         await run_blocking(db_executor, _heal_locked_conversations_if_eligible, uid, conversations)
         conversations = [conversation for conversation in conversations if not conversation.get('is_locked')]
     conversations = [
@@ -3185,7 +3186,7 @@ async def _search_exact_conversation_reference(
     ]
     if exact_page != 1:
         conversations = []
-    if read_budget is None:
+    if not candidates_only:
         conversations = [transcribing_hold.project(row) for row in conversations]
         redact_conversations_for_list(conversations)
     return {
@@ -3328,6 +3329,7 @@ async def _search_conversation_page(
             start_timestamp,
             end_timestamp,
             read_budget=read_budget,
+            candidates_only=candidates_only,
         )
 
     if not candidates_only and search_request.speaker_id and not (search_request.query or '').strip():

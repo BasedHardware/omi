@@ -54,7 +54,7 @@ def test_typesense_timeout_is_lazily_bounded(monkeypatch, value, expected):
         monkeypatch.setenv('TYPESENSE_CONNECTION_TIMEOUT_SECONDS', value)
     monkeypatch.setattr(search, '_typesense_client', None)
     constructor = MagicMock()
-    monkeypatch.setattr(search.typesense, 'Client', constructor)
+    monkeypatch.setattr(search.typesense, 'Client', constructor, raising=False)
     search._get_typesense_client()
     assert constructor.call_args.args[0]['connection_timeout_seconds'] == expected
 
@@ -68,7 +68,7 @@ def test_write_client_keeps_typesense_retry_defaults(monkeypatch):
     monkeypatch.setenv('TYPESENSE_API_KEY', 'test-key')
     monkeypatch.setattr(search, '_typesense_client', None)
     constructor = MagicMock()
-    monkeypatch.setattr(search.typesense, 'Client', constructor)
+    monkeypatch.setattr(search.typesense, 'Client', constructor, raising=False)
 
     search._get_typesense_client()
 
