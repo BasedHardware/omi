@@ -410,8 +410,8 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
     """Tolerance (``TOLERANCE``): a class median may exceed baseline's by one serving pass plus three seconds.
 
     The paced arm, compressed, is the exception: a cohort row there may be written by a paced read
-    itself, so its commit-to-write span measures the pace, not the rules. That span is judged against
-    the pace instead, at the end of this test."""
+    itself, so every span that ends at the write measures the pace, not the rules. Those spans are
+    judged against the pace instead, at the end of this test."""
     arms = got(runs, 'arms')
     # Compressed, rule batch_scan_pace slows both scans 15x, so a row a read finds waits for it, and which
     # rows the wakes carried is not fixed: a class median of four rows there cannot say what a wake costs
@@ -419,6 +419,11 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
     # every row of it carried by the pace; the passing attempt of the same commit measured 0.5 s). The
     # production timings keep the comparison: the wake must carry the cohort before the 300 s pace.
     paced = arm == 'new' and TIMING is not PRODUCTION
+    # Both of these end at the write, so they carry the span the pace sets: a row's ready and commit
+    # instants are the pump's business (no scan paces the ready discovery or the ordered commit), and the
+    # write after them is the pace's. ``ready>committed``, which no scan touches, stays compared — except
+    # the slow class's, whose scripted retry sets it (see below).
+    paced_spans = ('committed to written', 'result ready to written')
     problems = []
     for kind in CLASSES:
         before = report.cell(arms['baseline']['rows']['units'], kind, True)
@@ -444,7 +449,7 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
                 ('result ready to written', 'ready_at', 'written_at'),
             ]
         for label, start, end in stages:
-            if paced and label == 'committed to written':
+            if paced and label in paced_spans:
                 continue  # judged against the pace, not the unpaced baseline: see below
             was, now = report.median(before, start, end), report.median(after, start, end)
             if now > was + TOLERANCE:
