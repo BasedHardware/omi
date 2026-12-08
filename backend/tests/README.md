@@ -82,9 +82,11 @@ Use markers for tests that need live services, credentials, long waits, native s
 component coverage.
 
 `BACKEND_PYTEST_TIMING_SUMMARY=1` is enabled by default and prints the slowest unit tests and files.
-`test.sh` runs selected files in isolated pytest processes by default and parallelizes them with
-`BACKEND_PYTEST_WORKERS`. This keeps legacy module-stubbing tests from polluting each other while still avoiding
-the old serial file-by-file run. Set `BACKEND_PYTEST_FILE_ISOLATION=0` to try one pytest session with xdist.
+`test.sh` partitions selected files using `scripts/check_module_stub_pollution.py --print-isolate-set`:
+files with import-time or direct `sys.modules` mutations (or outside `tests/`) run in isolated pytest
+processes, while the clean complement runs in bounded chunks (`BACKEND_PYTEST_BATCH_CHUNK`, default `20`)
+through the same `BACKEND_PYTEST_WORKERS` pool. Set `BACKEND_PYTEST_PARALLEL_SESSION=0` to fall back to
+one pytest process per file, or `BACKEND_PYTEST_FILE_ISOLATION=0` to try one pytest session with xdist.
 
 `BACKEND_PYTEST_WORKERS` accepts a positive integer or `auto` (the default). In CI, `auto` is every core. Anywhere
 else it is half the cores, at least 2 and at most 8, because a developer machine is shared: ten agent lanes on one
@@ -109,16 +111,16 @@ trivial file through `test.sh` with warm bytecode, and about 1.0 s with cold byt
 sample's files average about 3 CPU-seconds each, so most of a file's cost is importing the production modules it
 tests, which is what the import-purity work in `docs/test_isolation.md` removes.
 
-`BACKEND_PYTEST_PARALLEL_SESSION=1` is an unfinished experiment kept behind a knob: it isolates only the files in
-`tests/.module_stub_legacy_allowlist` and runs the rest in one xdist session with `--dist=loadfile`. The per-file
-import and collection cost it targets is real (~2200s of summed CPU across ~930 processes), but the predicate is
-not sound yet. `scripts/check_module_stub_pollution.py` only sees *direct* module-scope `sys.modules` writes, while
-the common pattern here is a module-scope call to a same-file helper that writes `sys.modules`, or an import of the
-deprecated `tests/unit/memory_import_isolation`. Measured on the full selection: collecting the 875 non-allowlisted
-files in one process segfaults (upb re-registers an evicted `google.cloud.firestore_v1` descriptor), 11 of 35
-25-file chunks fail collection on their own, and 815 files in one process is OOM-killed — and because every xdist
-worker collects the whole selection, memory scales with worker count. Finishing `docs/test_isolation.md`'s
-migration is the prerequisite for turning this on.
+`BACKEND_PYTEST_PARALLEL_SESSION` defaults to `1` and partitions the selection via
+`scripts/check_module_stub_pollution.py --print-isolate-set`: files that mutate `sys.modules` / `sys.meta_path` /
+no-ADC env vars at import time (including transitive same-file or imported local helpers), direct function-scope
+`sys.modules` writers, clean-slate `sys.modules` probes, top-level `import main` files, and non-`tests/` files keep
+per-file isolation. The clean complement runs in bounded chunks of `BACKEND_PYTEST_BATCH_CHUNK` (default `20`, no
+xdist `-n`) through the same worker pool so memory stays bounded while amortizing Python/pytest startup across
+chunks. `tests/unit/conftest.py` snapshots and restores function-scope `sys.modules` / `sys.meta_path` / root
+logging mutations per test and guards `google.cloud.firestore_v1` / `google._upb._message` identity across
+collections. Chunks carry their own timeout budget (`BACKEND_UNIT_CHUNK_BUDGET_SECONDS`, default `3x`
+`BACKEND_UNIT_FILE_BUDGET_SECONDS`). Set `BACKEND_PYTEST_PARALLEL_SESSION=0` to revert to one process per file.
 The runner also defaults the common BLAS/OpenMP thread-pool variables to `1`: process-level parallelism is
 already available, while nested native pools oversubscribe the machine and make CPU attribution depend on which
 test first initializes a numerical library. Explicit environment overrides remain available for native-kernel

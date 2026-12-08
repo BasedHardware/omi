@@ -480,30 +480,38 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
     echo "test.sh: $worker_count file(s) at a time (BACKEND_PYTEST_WORKERS=${BACKEND_PYTEST_WORKERS:-auto}; local auto is half the cores, 2 to $local_auto_worker_cap)." >&2
   fi
 
-  # OPT-IN partition: run the files that are not known module-stub offenders in one
-  # parallel pytest session instead of one process each.
+  # Partition: isolate import-time sys.modules mutators (one pytest process each)
+  # and run the clean complement in bounded chunks through the existing worker pool.
   #
-  # OFF BY DEFAULT, and the reason is measured, not cautious. The theory was that
-  # per-file isolation is only owed to the files that mutate ``sys.modules`` at module
-  # scope, that tests/.module_stub_legacy_allowlist enumerates them, and that the other
-  # ~875 files could therefore share a session. The allowlist does not enumerate them:
-  # scripts/check_module_stub_pollution.py only sees *direct* module-scope writes, and
-  # the common pattern in this tree is a module-scope call to a same-file helper that
-  # writes sys.modules (or an import of the deprecated tests/unit/memory_import_isolation).
-  # Measured on this selection (930 files, 55 allowlisted):
-  #   - collecting the 875 non-allowlisted files in one process SIGSEGVs. The upb
-  #     protobuf backend aborts when an evicted google.cloud.firestore_v1 type module is
-  #     re-executed and re-registers a file descriptor.
-  #   - splitting them into 35 chunks of 25 and collecting each chunk separately still
-  #     fails in 11 of 35 chunks (42 collection errors plus one segfault), so the
-  #     contamination is dense rather than a handful of nameable offenders.
-  #   - collecting 815 of them in one process is OOM-killed, and each xdist worker
-  #     collects the whole selection, so memory scales with worker count too.
-  # Making this the default would trade a slow suite for a broken one. It ships behind
-  # the knob so the machinery and its contracts exist for whoever finishes the
-  # import-purity work in backend/docs/test_isolation.md; flip the default then.
-  parallel_session="${BACKEND_PYTEST_PARALLEL_SESSION:-0}"
-  allowlist_path="${BACKEND_MODULE_STUB_ALLOWLIST:-tests/.module_stub_legacy_allowlist}"
+  # Historical measurement (kept for context): an earlier experiment gated on
+  # tests/.module_stub_legacy_allowlist and ran all ~875 non-allowlisted files in
+  # one xdist session. That failed because scripts/check_module_stub_pollution.py
+  # previously saw only *direct* module-scope writes, missing module-scope calls to
+  # same-file/local helpers that write sys.modules (and patch.dict):
+  #   - collecting the 875 non-allowlisted files in one process SIGSEGV'd. The upb
+  #     protobuf backend aborts when an evicted google.cloud.firestore_v1 type module
+  #     is re-executed and re-registers a file descriptor.
+  #   - splitting them into 35 chunks of 25 still failed in 11 of 35 chunks (42
+  #     collection errors plus one segfault) because the unallowlisted helper files
+  #     remained inside those chunks.
+  #   - collecting 815 files in one process was OOM-killed, and each xdist worker
+  #     collected the whole selection, so memory scaled with worker count.
+  #
+  # scripts/check_module_stub_pollution.py --print-isolate-set now reports the
+  # complete import-time isolate set (direct writes, patch.dict, same-file and
+  # imported local helpers), tests/unit/conftest.py restores function-scope
+  # sys.modules mutations and guards upb protobuf identity across collections, and
+  # the clean complement runs in bounded chunks (default 20, no -n) through the
+  # same worker pool so memory stays bounded. Set BACKEND_PYTEST_PARALLEL_SESSION=0
+  # to fall back to one process per file.
+  parallel_session="${BACKEND_PYTEST_PARALLEL_SESSION:-1}"
+  batch_chunk_size="${BACKEND_PYTEST_BATCH_CHUNK:-20}"
+  if ! [[ "$batch_chunk_size" =~ ^[0-9]+$ ]] || [[ "$batch_chunk_size" -lt 1 ]]; then
+    batch_chunk_size=20
+  fi
+  checker_script="${BACKEND_MODULE_STUB_CHECKER:-scripts/check_module_stub_pollution.py}"
+
+  status_dir="$(mktemp -d)"
 
   isolated_tests=()
   batched_tests=()
@@ -511,29 +519,57 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
     isolated_tests=("${selected_tests[@]}")
   else
     isolate_everything=0
-    # Allowlist entries are repo-relative (backend/tests/...); the selector emits
-    # backend-relative paths (tests/...). Normalize both sides to backend-relative
-    # before comparing, or the partition silently sends every offender to the batch.
-    allowlist_entries=$'\n'
-    if [[ -f "$allowlist_path" ]]; then
-      while IFS= read -r allowlist_line || [[ -n "$allowlist_line" ]]; do
-        entry="${allowlist_line%%#*}"
-        entry="${entry#"${entry%%[![:space:]]*}"}"
-        entry="${entry%"${entry##*[![:space:]]}"}"
-        [[ -n "$entry" ]] || continue
-        entry="${entry#./}"
-        entry="${entry#backend/}"
-        allowlist_entries+="$entry"$'\n'
-      done < "$allowlist_path"
+    isolate_entries=$'\n'
+    checker_input="$status_dir/checker-files.txt"
+    : > "$checker_input"
+    for test_path in "${selected_tests[@]}"; do
+      normalized="${test_path%%::*}"
+      if [[ "$normalized" == /* ]] && rel_norm="$(backend_relative_path "$normalized" 2>/dev/null)"; then
+        normalized="$rel_norm"
+      fi
+      printf '%s\n' "$normalized" >> "$checker_input"
+    done
+
+    if [[ -f "$checker_script" ]]; then
+      checker_output=""
+      checker_rc=0
+      set +e
+      checker_output="$("$PYTHON_BIN" "$checker_script" --print-isolate-set --files "$checker_input")"
+      checker_rc=$?
+      set -e
+      if [[ "$checker_rc" -ne 0 ]]; then
+        echo "Module-stub checker failed (exit $checker_rc) at $checker_script; isolating every file." >&2
+        isolate_everything=1
+      else
+        while IFS= read -r isolate_line || [[ -n "$isolate_line" ]]; do
+          entry="${isolate_line%%#*}"
+          entry="${entry#"${entry%%[![:space:]]*}"}"
+          entry="${entry%"${entry##*[![:space:]]}"}"
+          [[ -n "$entry" ]] || continue
+          if [[ "$entry" == /* ]] && rel_entry="$(backend_relative_path "$entry" 2>/dev/null)"; then
+            entry="$rel_entry"
+          fi
+          entry="${entry#./}"
+          entry="${entry#backend/}"
+          isolate_entries+="$entry"$'\n'
+        done <<< "$checker_output"
+      fi
     else
-      echo "Module-stub legacy allowlist not found at $allowlist_path; isolating every file." >&2
+      echo "Module-stub checker not found at $checker_script; isolating every file." >&2
       isolate_everything=1
     fi
 
     for test_path in "${selected_tests[@]}"; do
-      normalized="${test_path#./}"
+      normalized="${test_path%%::*}"
+      if [[ "$normalized" == /* ]] && rel_norm="$(backend_relative_path "$normalized" 2>/dev/null)"; then
+        normalized="$rel_norm"
+      fi
+      normalized="${normalized#./}"
       normalized="${normalized#backend/}"
-      if [[ "$isolate_everything" == "1" || "$allowlist_entries" == *$'\n'"$normalized"$'\n'* ]]; then
+      # Files outside backend/tests/ (e.g. testing/e2e/* with its own conftest, or
+      # external absolute paths) are not policed by the unit-test stub checker and
+      # always run in per-file isolation.
+      if [[ "$isolate_everything" == "1" || "$normalized" != tests/* || "$isolate_entries" == *$'\n'"$normalized"$'\n'* ]]; then
         isolated_tests+=("$test_path")
       else
         batched_tests+=("$test_path")
@@ -547,8 +583,10 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
   isolated_count="${#isolated_tests[@]}"
   batched_count="${#batched_tests[@]}"
   set -u
+  chunk_count=0
   if [[ "$batched_count" -gt 0 ]]; then
-    echo "Partition: $batched_count file(s) in one parallel pytest session, $isolated_count file(s) in per-file isolation."
+    chunk_count=$(( (batched_count + batch_chunk_size - 1) / batch_chunk_size ))
+    echo "Partition: $batched_count file(s) in $chunk_count chunk(s) of up to $batch_chunk_size, $isolated_count file(s) in per-file isolation."
   fi
 
   active_pids=()
@@ -557,7 +595,7 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
   trap 'set +u; [ "${#active_test_paths[@]}" -gt 0 ] && echo "backend unit: cancelled with files in flight: ${active_test_paths[*]}" >&2 || true' TERM
   failed_test_paths=()
   failed=0
-  status_dir="$(mktemp -d)"
+  batch_unattributed=0
   test_index=0
 
   # Count in the parent shell: command substitution here forked twice per
@@ -584,9 +622,9 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
     local still_test_paths=()
     local running_pids
 
-    # Each file-isolated child writes its status atomically before it exits.
-    # Waiting for the oldest PID leaves a worker idle when a newer short test
-    # finishes first; use that completion signal so the next file starts as
+    # Each worker child writes its status atomically before it exits.
+    # Waiting for the oldest PID leaves a worker idle when a newer short job
+    # finishes first; use that completion signal so the next job starts as
     # soon as *any* worker is available. This is portable to macOS's Bash 3,
     # which lacks `wait -n`.
     set +u
@@ -611,7 +649,15 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
         # for a file that will never arrive.
         wait "$pid" 2>/dev/null || true
         echo "::error title=Backend unit file failed::$test_path worker exited before writing status"
-        failed_test_paths+=("$test_path")
+        if [[ "$status_file" == */chunk-*.status && -f "${status_file%.status}.files" ]]; then
+          batch_unattributed=1
+          while IFS= read -r chunk_member; do
+            [[ -n "$chunk_member" ]] || continue
+            failed_test_paths+=("$chunk_member")
+          done < "${status_file%.status}.files"
+        else
+          failed_test_paths+=("$test_path")
+        fi
         failed=1
       fi
     done
@@ -622,18 +668,41 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
     set -u
   }
 
+  wait_for_worker_slot() {
+    while [[ "$active_count" -ge "$worker_count" ]]; do
+      reap_finished_children
+      if [[ "$active_count" -lt "$worker_count" ]]; then
+        break
+      fi
+      wait_for_worker_completion
+    done
+  }
+
   # GNU timeout is available on CI; keep macOS/Bash 3 hosts without it on
   # the existing execution path. Include Python so the array is never empty
-  # (empty array expansion under set -u fails on Bash 3).
+  # (empty array expansion under set -u fails on Bash 3). Chunks execute up to
+  # batch_chunk_size files in one process, so they carry their own budget
+  # (default 3x file_budget, matching CI's 900s shard step ceiling).
   file_budget="${BACKEND_UNIT_FILE_BUDGET_SECONDS:-300}"
+  if [[ -n "${BACKEND_UNIT_CHUNK_BUDGET_SECONDS:-}" ]]; then
+    chunk_budget="$BACKEND_UNIT_CHUNK_BUDGET_SECONDS"
+  elif [[ "$file_budget" =~ ^[0-9]+$ ]]; then
+    chunk_budget=$((file_budget * 3))
+  else
+    chunk_budget="$file_budget"
+  fi
   runner=("$PYTHON_BIN")
+  chunk_runner=("$PYTHON_BIN")
   if command -v timeout >/dev/null 2>&1; then
     runner=(timeout --signal=TERM --kill-after=30s "${file_budget}s" "$PYTHON_BIN")
+    chunk_runner=(timeout --signal=TERM --kill-after=30s "${chunk_budget}s" "$PYTHON_BIN")
   fi
+
+  httpserver_fixture_pattern='(^|[^[:alnum:]_])httpserver'
 
   if [[ "$isolated_count" -gt 0 ]]; then
     for test_path in "${isolated_tests[@]}"; do
-      status_file="$status_dir/$test_index.status"
+      status_file="$status_dir/isolated-$test_index.status"
       test_index=$((test_index + 1))
       (
         echo "::group::$test_path"
@@ -643,7 +712,6 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
         file_pytest_args=("${pytest_args[@]}" -p no:xdist.looponfail)
         if [[ -f "${test_path%%::*}" ]]; then
           test_source="$(<"${test_path%%::*}")"
-          httpserver_fixture_pattern='(^|[^[:alnum:]_])httpserver'
           if [[ ! "$test_source" =~ $httpserver_fixture_pattern ]]; then
             file_pytest_args+=(-p no:pytest_httpserver)
           fi
@@ -679,26 +747,81 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
       active_status_files+=("$status_file")
       active_test_paths+=("$test_path")
       active_count=$((active_count + 1))
-
-      while [[ "$active_count" -ge "$worker_count" ]]; do
-        reap_finished_children
-        if [[ "$active_count" -lt "$worker_count" ]]; then
-          break
-        fi
-        wait_for_worker_completion
-      done
+      wait_for_worker_slot
     done
-
-    while [[ "$active_count" -gt 0 ]]; do
-      reap_finished_children
-      if [[ "$active_count" -gt 0 ]]; then
-        wait_for_worker_completion
-      fi
-    done
-
   fi
 
-  for status_file in "$status_dir"/*.status; do
+  if [[ "$batched_count" -gt 0 ]]; then
+    chunk_num=0
+    chunk_offset=0
+    while [[ "$chunk_offset" -lt "$batched_count" ]]; do
+      chunk_num=$((chunk_num + 1))
+      chunk_files=("${batched_tests[@]:$chunk_offset:$batch_chunk_size}")
+      chunk_offset=$((chunk_offset + batch_chunk_size))
+      chunk_len="${#chunk_files[@]}"
+      status_file="$status_dir/chunk-$chunk_num.status"
+      chunk_log="$status_dir/chunk-$chunk_num.log"
+      chunk_file_list="$status_dir/chunk-$chunk_num.files"
+      printf '%s\n' "${chunk_files[@]}" > "$chunk_file_list"
+      (
+        echo "::group::Backend unit chunk $chunk_num/$chunk_count ($chunk_len file(s))"
+        chunk_pytest_args=("${pytest_args[@]}" -p no:xdist.looponfail)
+        chunk_needs_httpserver=0
+        for chunk_path in "${chunk_files[@]}"; do
+          if [[ -f "${chunk_path%%::*}" ]]; then
+            test_source="$(<"${chunk_path%%::*}")"
+            if [[ "$test_source" =~ $httpserver_fixture_pattern ]]; then
+              chunk_needs_httpserver=1
+              unset test_source
+              break
+            fi
+            unset test_source
+          fi
+        done
+        if [[ "$chunk_needs_httpserver" -eq 0 ]]; then
+          chunk_pytest_args+=(-p no:pytest_httpserver)
+        fi
+        chunk_started=$SECONDS
+        set +e
+        "${chunk_runner[@]}" -m pytest "${chunk_pytest_args[@]}" "${chunk_files[@]}" 2>&1 | tee "$chunk_log"
+        status="${PIPESTATUS[0]}"
+        set -e
+        echo "BACKEND-UNIT-CHUNK-WALL $((SECONDS - chunk_started))s chunk-$chunk_num ($chunk_len files)"
+        if [[ "$status" -eq 124 ]]; then
+          echo "::error title=Backend unit chunk timed out::chunk $chunk_num ($chunk_len file(s)) exceeded ${chunk_budget}s (TERM, then KILL) and was terminated"
+        fi
+        # Exit 5 means "collected nothing", which legitimately means every test was
+        # deselected by the marker. Guard against crashed/aborted runs exiting 5.
+        if [[ "$status" -eq 5 && -n "$marker_expr" ]]; then
+          if grep -qE 'crashed workers|Fatal Python error|INTERNALERROR|error(s)? during collection' "$chunk_log"; then
+            echo "Chunk $chunk_num collected no tests because it crashed; not treating as skipped."
+          else
+            echo "No tests matched marker expression for chunk $chunk_num; treating as skipped."
+            status=0
+          fi
+        fi
+        echo "::endgroup::"
+        status_temp="$status_file.pending"
+        printf '%s\t%s\n' "$status" "$chunk_num" > "$status_temp"
+        mv "$status_temp" "$status_file"
+        exit 0
+      ) &
+      active_pids+=("$!")
+      active_status_files+=("$status_file")
+      active_test_paths+=("${chunk_files[*]}")
+      active_count=$((active_count + 1))
+      wait_for_worker_slot
+    done
+  fi
+
+  while [[ "$active_count" -gt 0 ]]; do
+    reap_finished_children
+    if [[ "$active_count" -gt 0 ]]; then
+      wait_for_worker_completion
+    fi
+  done
+
+  for status_file in "$status_dir"/isolated-*.status; do
     [[ -e "$status_file" ]] || continue
     IFS=$'\t' read -r status test_path < "$status_file"
     if [[ "$status" -ne 0 ]]; then
@@ -708,62 +831,49 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
     fi
   done
 
-  batch_unattributed=0
-  if [[ "$batched_count" -gt 0 ]]; then
-    batch_args=("${pytest_args[@]}")
-    if "$PYTHON_BIN" -c "import xdist" >/dev/null 2>&1; then
-      batch_args+=(-n "$worker_count" --dist=loadfile)
-    else
-      echo "pytest-xdist is not installed; running the parallel partition serially."
-    fi
-
-    batch_log="$status_dir/parallel-batch.log"
-    echo "::group::Backend unit parallel session ($batched_count file(s))"
-    set +e
-    "$PYTHON_BIN" -m pytest "${batch_args[@]}" "${batched_tests[@]}" 2>&1 | tee "$batch_log"
-    batch_status="${PIPESTATUS[0]}"
-    set -e
-    # Exit 5 means "collected nothing", which for a single file legitimately means "every
-    # test in it was deselected by the marker". For the parallel session it also fires
-    # when the session died: an xdist run whose workers all crash reports "no tests ran"
-    # and exits 5. Mapping that to success turned a suite-wide segfault into a green run
-    # during this change's own validation. Only honour it when nothing crashed.
-    if [[ "$batch_status" -eq 5 && -n "$marker_expr" ]]; then
-      if grep -qE 'crashed workers|Fatal Python error|INTERNALERROR|error(s)? during collection' "$batch_log"; then
-        echo "Parallel session collected no tests because it crashed; not treating as skipped."
-      else
-        echo "No tests matched marker expression for the parallel partition; treating as skipped."
-        batch_status=0
-      fi
-    fi
-    echo "::endgroup::"
-
-    if [[ "$batch_status" -ne 0 ]]; then
+  for status_file in "$status_dir"/chunk-*.status; do
+    [[ -e "$status_file" ]] || continue
+    IFS=$'\t' read -r status chunk_num < "$status_file"
+    if [[ "$status" -ne 0 ]]; then
       failed=1
-      # The parallel session is one process, so there is no per-file exit status to
-      # read. pytest's short summary (FAILED/ERROR lines, on by default) names the node
-      # id of every failure and every collection error. Session-level gates that fail
-      # without failing a test -- the fast-unit duration guard -- announce their files
-      # with the BACKEND-UNIT-FAILED-FILE marker from tests/conftest.py instead. Both
-      # feed the same per-file report and rerun list.
-      batch_failed_files="$(
-        grep -E '^(FAILED|ERROR|BACKEND-UNIT-FAILED-FILE) ' "$batch_log" 2>/dev/null |
-          awk '{print $2}' | sed 's/::.*$//' | sort -u || true
+      chunk_log="$status_dir/chunk-$chunk_num.log"
+      chunk_file_list="$status_dir/chunk-$chunk_num.files"
+      # A chunk runs multiple files in one process, so recover per-file failures from
+      # pytest's short summary (FAILED/ERROR) and session-level duration-guard markers
+      # (BACKEND-UNIT-FAILED-FILE from tests/conftest.py).
+      chunk_failed_files="$(
+        grep -E '^(FAILED|ERROR|BACKEND-UNIT-FAILED-FILE) ' "$chunk_log" 2>/dev/null |
+          awk '{print $2}' | sed 's/::.*$//' | grep -E '\.py$' | sort -u || true
       )"
-      if [[ -n "$batch_failed_files" ]]; then
-        while IFS= read -r batch_failed_path; do
-          [[ -n "$batch_failed_path" ]] || continue
-          echo "::error title=Backend unit file failed::$batch_failed_path failed in the parallel session"
-          echo "Backend unit test file failed: $batch_failed_path (status $batch_status)"
-          failed_test_paths+=("$batch_failed_path")
-        done <<< "$batch_failed_files"
+      if [[ "$status" -eq 124 ]]; then
+        batch_unattributed=1
+        echo "Backend unit chunk $chunk_num timed out after ${chunk_budget}s (status 124)."
+        if [[ -f "$chunk_file_list" ]]; then
+          while IFS= read -r chunk_member; do
+            [[ -n "$chunk_member" ]] || continue
+            failed_test_paths+=("$chunk_member")
+          done < "$chunk_file_list"
+        fi
+      elif [[ -n "$chunk_failed_files" ]]; then
+        while IFS= read -r chunk_failed_path; do
+          [[ -n "$chunk_failed_path" ]] || continue
+          echo "::error title=Backend unit file failed::$chunk_failed_path failed in chunk $chunk_num"
+          echo "Backend unit test file failed: $chunk_failed_path (status $status)"
+          failed_test_paths+=("$chunk_failed_path")
+        done <<< "$chunk_failed_files"
       else
         batch_unattributed=1
-        echo "::error title=Backend unit parallel session failed::exited with status $batch_status"
-        echo "Backend unit parallel session failed (status $batch_status) without naming a file."
+        echo "::error title=Backend unit chunk failed::chunk $chunk_num exited with status $status"
+        echo "Backend unit chunk $chunk_num failed (status $status) without naming a file."
+        if [[ -f "$chunk_file_list" ]]; then
+          while IFS= read -r chunk_member; do
+            [[ -n "$chunk_member" ]] || continue
+            failed_test_paths+=("$chunk_member")
+          done < "$chunk_file_list"
+        fi
       fi
     fi
-  fi
+  done
 
   if [[ "$failed" -ne 0 ]]; then
     rerun_list="/tmp/omi-backend-unit-failures.txt"
@@ -779,9 +889,9 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
     printf '  BACKEND_UNIT_TEST_FILE_LIST=%q bash test.sh\n' "$rerun_list"
     echo "Do not use bare pytest for fast-unit timing failures; it omits test.sh's guard settings."
     if [[ "$batch_unattributed" -ne 0 ]]; then
-      echo "The parallel session failed without naming a file (crash, worker death, or a"
-      echo "session-level guard). Re-run the selection one file per process by clearing"
-      echo "  BACKEND_PYTEST_PARALLEL_SESSION"
+      echo "A chunked session failed without naming a file (crash, worker death, or a"
+      echo "session-level guard). Re-run the selection one file per process by setting"
+      echo "  BACKEND_PYTEST_PARALLEL_SESSION=0"
     fi
   fi
 

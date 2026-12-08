@@ -3,6 +3,7 @@
 import atexit
 from contextlib import contextmanager
 import importlib.util
+import logging
 import os
 import shutil
 import tempfile
@@ -28,6 +29,14 @@ import types
 from unittest.mock import MagicMock
 
 import pytest
+
+from testing.import_isolation import restore_sys_modules_snapshot
+from testing.protobuf_collection_guard import (  # noqa: F401
+    pytest_pycollect_makemodule,
+    snapshot_guarded_protobuf_modules,
+)
+
+snapshot_guarded_protobuf_modules(origin="tests/unit/conftest.py")
 
 # Capture the pure resolver boundary before legacy suites replace package objects.
 import config.rollout_cohorts as _rollout_cohorts
@@ -247,6 +256,25 @@ def _install_cachetools_stub():
 _install_prometheus_client_stub()
 _install_redis_stub()
 _install_cachetools_stub()
+
+
+@pytest.fixture(autouse=True)
+def _restore_sys_modules_per_test():
+    """Undo function-scope ``sys.modules``, ``sys.meta_path``, and root logging mutations."""
+    root_logger = logging.getLogger()
+    saved_disable = root_logger.manager.disable
+    saved_level = root_logger.level
+    saved_handlers = list(root_logger.handlers)
+    with restore_sys_modules_snapshot():
+        try:
+            yield
+        finally:
+            if root_logger.manager.disable != saved_disable:
+                logging.disable(saved_disable)
+            if root_logger.level != saved_level:
+                root_logger.setLevel(saved_level)
+            if root_logger.handlers != saved_handlers:
+                root_logger.handlers[:] = saved_handlers
 
 
 @pytest.fixture(autouse=True)

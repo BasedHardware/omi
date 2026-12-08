@@ -376,15 +376,28 @@ def test_file_isolation_reaps_worker_that_dies_before_status(tmp_path):
     assert "worker exited before writing status" in result.stdout
 
 
-def _recording_python(tmp_path: Path) -> Path:
+def _recording_python(tmp_path: Path, *, real_checker: bool = False) -> Path:
     """Fake interpreter that records one line per ``-m pytest`` invocation."""
     fake_python = tmp_path / "recording-python"
+    checker_branch = (
+        f'if [[ "${{1:-}}" == *check_module_stub_pollution.py || "${{1:-}}" == "${{FAKE_CHECKER:-}}" ]]; then\n'
+        f'  exec "{sys.executable}" "$@"\n'
+        f"fi\n"
+        if real_checker
+        else 'if [[ "${1:-}" == *check_module_stub_pollution.py || "${1:-}" == "${FAKE_CHECKER:-}" ]]; then\n'
+        '  if [[ -n "${FAKE_CHECKER_EXIT:-}" && "${FAKE_CHECKER_EXIT}" != "0" ]]; then\n'
+        '    exit "${FAKE_CHECKER_EXIT}"\n'
+        "  fi\n"
+        '  if [[ -n "${FAKE_ISOLATE_SET:-}" ]]; then\n'
+        '    cat "$FAKE_ISOLATE_SET"\n'
+        "  fi\n"
+        "  exit 0\n"
+        "fi\n"
+    )
     _write_executable(
         fake_python,
-        "#!/usr/bin/env bash\n" "set -euo pipefail\n"
-        # test.sh probes for xdist with `python -c 'import xdist'`; claim it is present
-        # so the parallel partition really asks for -n/--dist.
-        'if [[ "${1:-}" == "-c" ]]; then exit 0; fi\n'
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n" + checker_branch + 'if [[ "${1:-}" == "-c" ]]; then exit 0; fi\n'
         'if [[ "${1:-}" == "-m" && "${2:-}" == "pytest" ]]; then\n'
         "  shift 2\n"
         '  printf \'%s\\n\' "$*" >> "$INVOCATION_LOG"\n'
@@ -394,40 +407,39 @@ def _recording_python(tmp_path: Path) -> Path:
     return fake_python
 
 
-def test_partition_isolates_only_module_stub_offenders_and_batches_the_rest(tmp_path):
-    """The per-file process cost is only owed by files that leak module stubs.
-
-    Isolation exists to contain module-scope ``sys.modules`` mutation, and that
-    population is enumerated in ``tests/.module_stub_legacy_allowlist``. Every other
-    file must share one parallel pytest session, or the suite pays a fresh
-    import+collection ~900 times for nothing.
-    """
-    allowlist = tmp_path / "allowlist"
-    allowlist.write_text(
-        "# comment\nbackend/tests/unit/test_legacy_stub.py\n\n",
+def test_partition_isolates_checker_offenders_and_chunks_the_rest_by_default(tmp_path):
+    """Import-time mutators get per-file isolation; clean files run in bounded chunks without xdist."""
+    isolate_set = tmp_path / "isolate-set.txt"
+    isolate_set.write_text(
+        "tests/unit/test_legacy_stub.py\n",
         encoding="utf-8",
         newline="\n",
     )
     selected_tests = tmp_path / "selected-tests.txt"
     selected_tests.write_text(
-        "tests/unit/test_clean_a.py\ntests/unit/test_legacy_stub.py\ntests/unit/test_clean_b.py\n",
+        "tests/unit/test_clean_a.py\n"
+        "tests/unit/test_legacy_stub.py\n"
+        "tests/unit/test_clean_b.py\n"
+        "tests/unit/test_clean_c.py\n",
         encoding="utf-8",
         newline="\n",
     )
     invocation_log = tmp_path / "invocations.txt"
 
+    env = os.environ | {
+        "PYTHON": bash_path(_recording_python(tmp_path), cwd=BACKEND_DIR),
+        "BACKEND_UNIT_TEST_FILE_LIST": bash_path(selected_tests, cwd=BACKEND_DIR),
+        "BACKEND_PYTEST_WORKERS": "2",
+        "BACKEND_PYTEST_BATCH_CHUNK": "2",
+        "FAKE_ISOLATE_SET": bash_path(isolate_set, cwd=BACKEND_DIR),
+        "INVOCATION_LOG": bash_path(invocation_log, cwd=BACKEND_DIR),
+    }
+    env.pop("BACKEND_PYTEST_PARALLEL_SESSION", None)
+
     result = subprocess.run(
         bash_command(TEST_RUNNER, cwd=BACKEND_DIR),
         cwd=BACKEND_DIR,
-        env=os.environ
-        | {
-            "PYTHON": bash_path(_recording_python(tmp_path), cwd=BACKEND_DIR),
-            "BACKEND_UNIT_TEST_FILE_LIST": bash_path(selected_tests, cwd=BACKEND_DIR),
-            "BACKEND_MODULE_STUB_ALLOWLIST": bash_path(allowlist, cwd=BACKEND_DIR),
-            "BACKEND_PYTEST_WORKERS": "2",
-            "BACKEND_PYTEST_PARALLEL_SESSION": "1",
-            "INVOCATION_LOG": bash_path(invocation_log, cwd=BACKEND_DIR),
-        },
+        env=env,
         text=True,
         capture_output=True,
         check=False,
@@ -436,28 +448,23 @@ def test_partition_isolates_only_module_stub_offenders_and_batches_the_rest(tmp_
 
     assert result.returncode == 0, result.stderr
     invocations = invocation_log.read_text(encoding="utf-8").splitlines()
-    assert len(invocations) == 2, invocations
+    # 1 isolated process + 2 chunks (sizes 2 and 1) = 3 pytest invocations total.
+    assert len(invocations) == 3, invocations
 
     isolated = [line for line in invocations if "tests/unit/test_legacy_stub.py" in line]
-    batched = [line for line in invocations if "tests/unit/test_clean_a.py" in line]
-    assert len(isolated) == 1 and len(batched) == 1
-    # The allowlisted file gets a process to itself; the clean files share one session.
+    chunk1 = [line for line in invocations if "tests/unit/test_clean_a.py" in line]
+    chunk2 = [line for line in invocations if "tests/unit/test_clean_c.py" in line]
+    assert len(isolated) == 1 and len(chunk1) == 1 and len(chunk2) == 1
     assert "test_clean_a.py" not in isolated[0] and "test_clean_b.py" not in isolated[0]
-    assert "tests/unit/test_clean_b.py" in batched[0]
-    assert "test_legacy_stub.py" not in batched[0]
-    assert "-n 2" in batched[0]
-    assert "--dist=loadfile" in batched[0]
-    assert "-n" not in isolated[0].split()
-    assert "Partition: 2 file(s) in one parallel pytest session, 1 file(s) in per-file isolation." in result.stdout
+    assert "tests/unit/test_clean_b.py" in chunk1[0]
+    assert "test_legacy_stub.py" not in chunk1[0]
+    assert "test_clean_c.py" not in chunk1[0]
+    assert all("--dist=loadfile" not in line and "-n" not in line.split() for line in invocations)
+    assert "Partition: 3 file(s) in 2 chunk(s) of up to 2, 1 file(s) in per-file isolation." in result.stdout
 
 
-def test_every_file_gets_its_own_process_unless_the_parallel_session_is_requested(tmp_path):
-    """The safe default. Sharing a pytest session is opt-in, and must stay that way.
-
-    Collecting this tree's non-allowlisted files together does not work yet: 11 of 35
-    25-file chunks fail collection outright and the full set segfaults the upb protobuf
-    backend or gets OOM-killed. See the partition comment in test.sh.
-    """
+def test_every_file_gets_its_own_process_when_parallel_session_is_disabled(tmp_path):
+    """BACKEND_PYTEST_PARALLEL_SESSION=0 disables chunking and isolates every file."""
     selected_tests = tmp_path / "selected-tests.txt"
     selected_tests.write_text(
         "tests/unit/test_clean_a.py\ntests/unit/test_clean_b.py\n",
@@ -490,11 +497,47 @@ def test_every_file_gets_its_own_process_unless_the_parallel_session_is_requeste
     assert "Partition:" not in result.stdout
 
 
+def test_missing_or_failing_checker_fails_closed_to_per_file_isolation(tmp_path):
+    """If the module-stub checker is missing or exits non-zero, isolate every file (never fall open)."""
+    selected_tests = tmp_path / "selected-tests.txt"
+    selected_tests.write_text(
+        "tests/unit/test_clean_a.py\ntests/unit/test_clean_b.py\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    for label, extra_env in (
+        ("missing", {"BACKEND_MODULE_STUB_CHECKER": str(tmp_path / "no-such-checker.py")}),
+        ("nonzero", {"FAKE_CHECKER_EXIT": "2"}),
+    ):
+        invocation_log = tmp_path / f"invocations-{label}.txt"
+        result = subprocess.run(
+            bash_command(TEST_RUNNER, cwd=BACKEND_DIR),
+            cwd=BACKEND_DIR,
+            env=os.environ
+            | {
+                "PYTHON": bash_path(_recording_python(tmp_path), cwd=BACKEND_DIR),
+                "BACKEND_UNIT_TEST_FILE_LIST": bash_path(selected_tests, cwd=BACKEND_DIR),
+                "BACKEND_PYTEST_WORKERS": "1",
+                "BACKEND_PYTEST_PARALLEL_SESSION": "1",
+                "INVOCATION_LOG": bash_path(invocation_log, cwd=BACKEND_DIR),
+            }
+            | extra_env,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        assert result.returncode == 0, (label, result.stderr)
+        invocations = invocation_log.read_text(encoding="utf-8").splitlines()
+        assert len(invocations) == 2, (label, invocations)
+        assert "isolating every file" in result.stderr, (label, result.stderr)
+
+
 def test_parallel_partition_failure_names_the_failing_files_and_fails_the_suite(tmp_path):
-    """One process for many files still has to report per file.
+    """One chunk process for many files still has to report per file.
 
     The rerun guidance is only useful if it names the file that failed, so the
-    parallel session's failures are read back out of pytest's short summary.
+    chunk's failures are read back out of pytest's short summary.
     """
     selected_tests = tmp_path / "selected-tests.txt"
     selected_tests.write_text(
@@ -507,10 +550,13 @@ def test_parallel_partition_failure_names_the_failing_files_and_fails_the_suite(
     _write_executable(
         fake_python,
         "#!/usr/bin/env bash\n"
+        'if [[ "${1:-}" == *check_module_stub_pollution.py ]]; then exit 0; fi\n'
         'if [[ "${1:-}" == "-c" ]]; then exit 0; fi\n'
         'if [[ "${1:-}" == "-m" && "${2:-}" == "pytest" ]]; then\n'
         "  echo 'FAILED tests/unit/test_clean_b.py::test_thing - AssertionError: boom'\n"
         "  echo 'ERROR tests/unit/test_clean_a.py - ImportError: no such module'\n"
+        # Application ERROR log lines must not be misattributed as failed test files.
+        "  echo 'ERROR utils.conversations.merge_conversations:merge_conversations.py:1127 boom'\n"
         # Session-level gates (the fast-unit duration guard) fail no test, so they
         # announce their files with this marker instead. See tests/conftest.py.
         "  echo 'BACKEND-UNIT-FAILED-FILE tests/unit/test_clean_c.py'\n" "  exit 1\n" "fi\n" "exit 0\n",
@@ -539,6 +585,7 @@ def test_parallel_partition_failure_names_the_failing_files_and_fails_the_suite(
     assert "echo tests/unit/test_clean_a.py >> /tmp/omi-backend-unit-failures.txt" in result.stdout
     assert "echo tests/unit/test_clean_b.py >> /tmp/omi-backend-unit-failures.txt" in result.stdout
     assert "echo tests/unit/test_clean_c.py >> /tmp/omi-backend-unit-failures.txt" in result.stdout
+    assert "Backend unit test file failed: utils.conversations.merge_conversations" not in result.stdout
 
 
 def test_parallel_partition_failure_without_a_named_file_points_back_at_per_file_isolation(tmp_path):
@@ -550,6 +597,7 @@ def test_parallel_partition_failure_without_a_named_file_points_back_at_per_file
     _write_executable(
         fake_python,
         "#!/usr/bin/env bash\n"
+        'if [[ "${1:-}" == *check_module_stub_pollution.py ]]; then exit 0; fi\n'
         'if [[ "${1:-}" == "-c" ]]; then exit 0; fi\n'
         'if [[ "${1:-}" == "-m" && "${2:-}" == "pytest" ]]; then exit 134; fi\n'
         "exit 0\n",
@@ -572,28 +620,19 @@ def test_parallel_partition_failure_without_a_named_file_points_back_at_per_file
     )
 
     assert result.returncode == 1, result.stdout
-    assert "Backend unit parallel session failed (status 134) without naming a file." in result.stdout
-    assert "BACKEND_PYTEST_PARALLEL_SESSION" in result.stdout
+    assert "Backend unit chunk 1 failed (status 134) without naming a file." in result.stdout
+    assert "BACKEND_PYTEST_PARALLEL_SESSION=0" in result.stdout
+    assert "echo tests/unit/test_clean_a.py >> /tmp/omi-backend-unit-failures.txt" in result.stdout
 
 
-def test_shipped_allowlist_entries_are_partitioned_into_per_file_isolation(tmp_path):
-    """Binds the runner's partition to the artifact the static checker maintains.
-
-    A normalization slip (repo-relative ``backend/tests/...`` vs the selector's
-    backend-relative ``tests/...``) would silently send every known offender into the
-    shared session, which is the exact cross-file leak isolation exists to prevent.
-    """
-    shipped = BACKEND_DIR / "tests" / ".module_stub_legacy_allowlist"
-    entries = [
-        line.strip().removeprefix("backend/")
-        for line in shipped.read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.strip().startswith("#")
-    ]
-    assert entries, "the shipped module-stub allowlist is empty; this test proves nothing"
-
+def test_shipped_checker_isolates_direct_and_helper_offenders(tmp_path):
+    """Binds the runner's partition to the live static checker (direct + helper offenders)."""
     selected_tests = tmp_path / "selected-tests.txt"
     selected_tests.write_text(
-        "tests/unit/test_clean_a.py\n" + f"{entries[0]}\n",
+        "tests/unit/test_goals_sort_missing_created_at.py\n"
+        "tests/unit/test_tools_router.py\n"
+        "tests/unit/test_wrapped_timestamp_and_status.py\n"
+        "tests/unit/test_goals_id_fallback.py\n",
         encoding="utf-8",
         newline="\n",
     )
@@ -604,9 +643,9 @@ def test_shipped_allowlist_entries_are_partitioned_into_per_file_isolation(tmp_p
         cwd=BACKEND_DIR,
         env=os.environ
         | {
-            "PYTHON": bash_path(_recording_python(tmp_path), cwd=BACKEND_DIR),
+            "PYTHON": bash_path(_recording_python(tmp_path, real_checker=True), cwd=BACKEND_DIR),
             "BACKEND_UNIT_TEST_FILE_LIST": bash_path(selected_tests, cwd=BACKEND_DIR),
-            "BACKEND_PYTEST_WORKERS": "1",
+            "BACKEND_PYTEST_WORKERS": "2",
             "BACKEND_PYTEST_PARALLEL_SESSION": "1",
             "INVOCATION_LOG": bash_path(invocation_log, cwd=BACKEND_DIR),
         },
@@ -618,10 +657,104 @@ def test_shipped_allowlist_entries_are_partitioned_into_per_file_isolation(tmp_p
 
     assert result.returncode == 0, result.stderr
     invocations = invocation_log.read_text(encoding="utf-8").splitlines()
-    isolated = [line for line in invocations if entries[0] in line]
-    assert len(isolated) == 1
-    assert "--dist=loadfile" not in isolated[0]
-    assert "tests/unit/test_clean_a.py" not in isolated[0]
+    # 2 isolated offenders + 1 chunk of 2 clean files = 3 invocations.
+    assert len(invocations) == 3, invocations
+    for offender in ("tests/unit/test_tools_router.py", "tests/unit/test_wrapped_timestamp_and_status.py"):
+        matches = [line for line in invocations if offender in line]
+        assert len(matches) == 1, (offender, invocations)
+        assert "test_goals_sort_missing_created_at.py" not in matches[0]
+        assert "test_goals_id_fallback.py" not in matches[0]
+    batched = [line for line in invocations if "test_goals_sort_missing_created_at.py" in line]
+    assert len(batched) == 1
+    assert "tests/unit/test_goals_id_fallback.py" in batched[0]
+    assert "Partition: 2 file(s) in 1 chunk(s) of up to 20, 2 file(s) in per-file isolation." in result.stdout
+
+
+def test_absolute_offender_and_non_unit_paths_are_isolated(tmp_path):
+    """Absolute paths in BACKEND_UNIT_TEST_FILE_LIST and non-tests/ paths must not fail open into chunks."""
+    abs_offender = (BACKEND_DIR / "tests/unit/test_tools_router.py").resolve()
+    abs_clean = (BACKEND_DIR / "tests/unit/test_goals_sort_missing_created_at.py").resolve()
+    selected_tests = tmp_path / "selected-tests.txt"
+    selected_tests.write_text(
+        f"{abs_offender}\n"
+        f"{abs_clean}\n"
+        "testing/e2e/test_canonical_memory_pipeline.py\n"
+        "tests/unit/test_goals_id_fallback.py\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    invocation_log = tmp_path / "invocations.txt"
+
+    result = subprocess.run(
+        bash_command(TEST_RUNNER, cwd=BACKEND_DIR),
+        cwd=BACKEND_DIR,
+        env=os.environ
+        | {
+            "PYTHON": bash_path(_recording_python(tmp_path, real_checker=True), cwd=BACKEND_DIR),
+            "BACKEND_UNIT_TEST_FILE_LIST": bash_path(selected_tests, cwd=BACKEND_DIR),
+            "BACKEND_PYTEST_WORKERS": "2",
+            "BACKEND_PYTEST_PARALLEL_SESSION": "1",
+            "INVOCATION_LOG": bash_path(invocation_log, cwd=BACKEND_DIR),
+        },
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert result.returncode == 0, result.stderr
+    invocations = invocation_log.read_text(encoding="utf-8").splitlines()
+    # 1 isolated absolute offender + 1 isolated testing/e2e file + 1 chunk of 2 clean files = 3 invocations.
+    assert len(invocations) == 3, invocations
+    for isolated in (str(abs_offender), "testing/e2e/test_canonical_memory_pipeline.py"):
+        matches = [line for line in invocations if isolated in line]
+        assert len(matches) == 1, (isolated, invocations)
+        assert "test_goals_id_fallback.py" not in matches[0]
+    batched = [line for line in invocations if "test_goals_id_fallback.py" in line]
+    assert len(batched) == 1
+    assert str(abs_clean) in batched[0]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix timeout chunk budget probe")
+def test_chunk_budget_is_independent_of_file_budget_and_reports_timeout_cleanly(tmp_path):
+    import shutil
+
+    if shutil.which("timeout") is None:
+        pytest.skip("GNU timeout is unavailable")
+    selected = tmp_path / "selected.txt"
+    selected.write_text("tests/unit/test_clean_a.py\ntests/unit/test_clean_b.py\n", encoding="utf-8", newline="\n")
+    fake_python = tmp_path / "fake-python"
+    _write_executable(
+        fake_python,
+        "#!/bin/bash\n"
+        'if [[ "${1:-}" == *check_module_stub_pollution.py ]]; then exit 0; fi\n'
+        'if [[ "${1:-}" == "-c" ]]; then exit 0; fi\n'
+        'if [[ "${1:-}" == "-m" && "${2:-}" == "pytest" ]]; then exec sleep 2; fi\n'
+        "exit 0\n",
+    )
+    subprocess.run([str(fake_python), "-c", "probe"], check=True, capture_output=True, timeout=5)
+    result = subprocess.run(
+        ["/bin/bash", str(TEST_RUNNER)],
+        cwd=BACKEND_DIR,
+        env=os.environ
+        | {
+            "PYTHON": str(fake_python),
+            "BACKEND_UNIT_TEST_FILE_LIST": str(selected),
+            "BACKEND_PYTEST_WORKERS": "1",
+            "BACKEND_PYTEST_PARALLEL_SESSION": "1",
+            "BACKEND_UNIT_FILE_BUDGET_SECONDS": "10",
+            "BACKEND_UNIT_CHUNK_BUDGET_SECONDS": "0.1",
+        },
+        text=True,
+        capture_output=True,
+        timeout=10,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Backend unit chunk timed out::chunk 1 (2 file(s)) exceeded 0.1s" in result.stdout
+    assert "Backend unit chunk 1 timed out after 0.1s (status 124)." in result.stdout
+    assert "BACKEND_PYTEST_PARALLEL_SESSION=0" in result.stdout
+    assert "echo tests/unit/test_clean_a.py >> /tmp/omi-backend-unit-failures.txt" in result.stdout
+    assert "echo tests/unit/test_clean_b.py >> /tmp/omi-backend-unit-failures.txt" in result.stdout
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='Unix timeout and Bash 3 fallback probes')
