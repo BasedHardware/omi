@@ -19,6 +19,7 @@ abstract final class HomeSampleConversationGate {
   /// An "on" answer holds for the app session. An "off" is asked again next time: a read before the
   /// account settles must not hide the sample until the next launch.
   static Future<bool> isEnabled({Future<bool> Function(String key)? readFlag}) {
+    if (debugValue case final value?) return Future.value(value);
     if (readFlag != null) return _read(readFlag);
     final uid = SharedPreferencesUtil().uid;
     if (uid.isEmpty) return Future.value(false);
@@ -42,9 +43,14 @@ abstract final class HomeSampleConversationGate {
     }
   }
 
+  /// Render tests that pump Home through its shell answer the flag here; null reads it.
+  @visibleForTesting
+  static bool? debugValue;
+
   @visibleForTesting
   static void resetSession() {
     _session = null;
     _sessionUid = null;
+    debugValue = null;
   }
 }
