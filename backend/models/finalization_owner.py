@@ -25,11 +25,11 @@ PIN_AUTHORITY_FIELD = 'go_finalization_pin_authority'
 REFUSAL = 'finalization_owned_elsewhere'
 
 
-def eligible_new_source(row: Mapping[str, Any]) -> bool:
+def eligible_new_source(row: Mapping[str, Any], *, status: str | None = None) -> bool:
     return (
         row.get('source') in ('omi', 'phone')
         and row.get('data_protection_level') in ('standard', 'enhanced')
-        and row.get('status') == 'completed'
+        and (row.get('status') if status is None else status) == 'completed'
         and not any(
             row.get(field)
             for field in (

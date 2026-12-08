@@ -689,7 +689,7 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
             and CUSTODY_FIELD not in existing
             and python_owns_finalization(existing)
             and not has_byok_keys()
-            and eligible_new_source({**existing, 'status': write['status']})
+            and eligible_new_source(existing, status=write['status'])
         )
         return dict(
             lane=lane(existing),
