@@ -25,11 +25,11 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
             static func central(
                 exists: Bool = true, alreadyReleased: Bool = false,
                 authorization: CBManagerAuthorization = .allowedAlways,
-                links: Int = 0, savedDevices: Int = 0, scanning: Bool = false
+                connected: Int = 0, inUse: Bool = false
             ) -> OmiAccessoryPickerPolicy.Central {
                 OmiAccessoryPickerPolicy.central(
                     exists: exists, alreadyReleased: alreadyReleased, authorization: authorization,
-                    links: links, savedDevices: savedDevices, scanning: scanning
+                    connected: connected, inUse: inUse
                 )
             }
 
@@ -49,11 +49,11 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
                 precondition(central(authorization: .restricted) == .released)
                 // Never answered: iOS does not refuse the sheet over the central, so it stays.
                 precondition(central(authorization: .notDetermined) == .kept)
-                precondition(central(authorization: .notDetermined, links: 1) == .kept)
-                // A connected or connecting device, a saved device or a scan keeps the central.
-                precondition(central(links: 1) == .busy)
-                precondition(central(savedDevices: 1) == .busy)
-                precondition(central(scanning: true) == .busy)
+                precondition(central(authorization: .notDetermined, connected: 1) == .kept)
+                // A connected device, a user scan, a probe or a queued connect keeps the central. A saved
+                // pendant only waiting to reconnect is not an input: it pauses for the sheet (SCA-6563).
+                precondition(central(connected: 1) == .busy)
+                precondition(central(inUse: true) == .busy)
                 // Not created yet, or already released by this pick.
                 precondition(central(exists: false) == .none)
                 precondition(central(exists: false, alreadyReleased: true) == .released)
@@ -79,6 +79,16 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
                 precondition(OmiAccessoryPickerPolicy.name(.allowedAlways) == "allowed")
                 precondition(OmiAccessoryPickerPolicy.name(.denied) == "denied")
                 precondition(OmiAccessoryPickerPolicy.name(.restricted) == "restricted")
+
+                // Migration (SCA-6563): only a sheet the person saw, or one that never reported back,
+                // counts toward the cap; a refused or failed sheet never does; migrating resets it.
+                typealias Migration = OmiAccessoryMigrationPolicy
+                precondition(Migration.declines(after: 0, presented: false, timedOut: false, remaining: 1) == 0)
+                precondition(Migration.declines(after: 2, presented: false, timedOut: false, remaining: 1) == 2)
+                precondition(Migration.declines(after: 0, presented: true, timedOut: false, remaining: 1) == 1)
+                precondition(Migration.declines(after: 1, presented: false, timedOut: true, remaining: 2) == 2)
+                precondition(Migration.declines(after: 2, presented: true, timedOut: false, remaining: 0) == 0)
+                precondition(Migration.shouldAsk(declines: 2) && !Migration.shouldAsk(declines: 3))
             }
         }
       SWIFT
@@ -99,12 +109,13 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
     manager = File.read(MANAGER_SOURCE)
     release = manager[/func releaseCentralForPicker\(\).*?\n    }\n/m]
     refute_nil release, 'releaseCentralForPicker is missing'
-    %w[peripherals.count savedReconnect.count deferredConnects.count isScanning pendingScan presenceProbe
-       savedScanTargets diagnosticScanTargets CBManager.authorization].each do |input|
+    %w[.connected headlessRetiringLinks deferredConnects isScanning pendingScan presenceProbe
+       CBManager.authorization].each do |input|
       assert_includes release, input, "the release decision no longer reads #{input}"
     end
-    assert_match(/if decision == \.released, let central = centralManager \{\s+central\.delegate = nil\s+centralManager = nil/,
+    assert_match(/if decision == \.released, let central = centralManager \{.*?peripherals\.removeAll\(\)\s+central\.delegate = nil\s+centralManager = nil/m,
                  release)
+    refute_includes release, 'savedReconnect.count +', 'a saved pendant waiting to reconnect must not keep the central (SCA-6563)'
 
     restore = manager[/func restoreCentralAfterPicker\(.*?\n    }\n/m]
     assert_includes restore, 'createCentralManager()'
@@ -125,6 +136,21 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
     after_stale = pick[pick.index('previous(["outcome": "cancelled", "error": "stale"])')..]
     refute_match(/(?<!\{ )\bcompletion\(/, after_stale.sub('operation = .picking(completion)', ''),
                  'a pick answer after the stale branch skips the central restore')
+  end
+
+  # Migration counts declines, not attempts, under a key 1.0.603-1.0.605 never wrote (SCA-6563).
+  def test_migration_decline_wiring
+    plugin = File.read(PLUGIN_SOURCE)
+    assert_includes plugin, 'private static let declinesKey = "omi_ask_migration_declines"'
+    refute_match(/forKey: attemptsKey|"omi_ask_migration_attempts"\s*$/, plugin)
+    show = plugin[/private func showMigration\(.*?\n    }\n/m]
+    refute_includes show, 'setDeclines', 'a migration sheet that has not shown must not count'
+    assert_includes show, 'migrationPresented = false'
+    finish = plugin[/private func finishMigration\(reason: String\) \{.*?\n    }\n/m]
+    assert_includes finish, 'OmiAccessoryMigrationPolicy.declines('
+    assert_includes finish, 'presented: presented'
+    assert_match(/case \.pickerDidPresent:.*?if case \.migrating = operation \{ migrationPresented = true \}/m, plugin)
+    assert_equal 1, plugin.scan('setDeclines(').length - 1, 'declines are written only when a migration ends'
   end
 
   # The session's pick paths, run: production `pick`, `showPicker` and `finishOperation` against the

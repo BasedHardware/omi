@@ -236,21 +236,35 @@ final class ManagerHarness {
     /// permission from before the picker is answered (omi#27486). The central steps aside for the
     /// sheet only when nothing uses it, and is back before the pick result is delivered.
     static func testAccessoryPickerCentral() {
-        // A saved pendant waiting to reconnect keeps the central, its pending connect and its scan.
+        // A saved pendant waiting to reconnect (away, or a pre-picker pendant) no longer keeps the
+        // central (SCA-6563): its scan and pending connect pause for the sheet, and the new central's
+        // first powered-on state reconnects it, so a cancelled sheet resumes the reconnect.
         do {
             let (manager, peripheral, uuid) = fixture()
             manager.bluetoothAuthorization = .allowedAlways
             let central = manager.testCentral
+            central.delegate = manager
             manager.centralManagerDidUpdateState(central)
-            let connects = central.connects
-            precondition(connects > 0, "the saved pendant was not asked to reconnect")
-            precondition(manager.releaseCentralForPicker() == .busy)
-            precondition(manager.centralManager === central && !manager.centralReleasedForPicker)
-            precondition(manager.peripherals[uuid] === peripheral && central.disconnects == 0)
+            precondition(central.connects > 0, "the saved pendant was not asked to reconnect")
+            peripheral.state = .connecting
+            peripheral.delegate = manager
+            manager.savedScanTargets.insert(uuid)
+            central.scanning = true
+            precondition(manager.releaseCentralForPicker() == .released)
+            precondition(manager.centralManager == nil && central.delegate == nil && manager.centralReleasedForPicker)
+            precondition(!central.scanning && manager.savedScanTargets.isEmpty, "the saved scan did not pause")
+            precondition(manager.peripherals.isEmpty && peripheral.delegate == nil, "old peripherals kept")
+            precondition(manager.savedReconnect.contains(uuid), "the saved intent must survive the pick")
             var delivered = 0
             manager.restoreCentralAfterPicker { delivered += 1 }
-            precondition(delivered == 1, "a pick that kept the central must report at once")
-            precondition(manager.centralManager === central && central.connects == connects)
+            guard let restored = manager.centralManager else { preconditionFailure("the central was not recreated") }
+            precondition(restored !== central && delivered == 0)
+            restored.state = .poweredOn
+            manager.centralManagerDidUpdateState(restored)
+            precondition(delivered == 1)
+            // The test radio retrieves nothing, so the saved pendant goes back to its cache-miss scan.
+            precondition(manager.savedScanTargets.contains(uuid) && restored.scanning,
+                         "the saved reconnect did not resume on the new central")
         }
         // A connected pendant keeps it too, saved or not.
         do {

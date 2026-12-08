@@ -379,6 +379,68 @@ void main() {
     expect(device.locator?.bluetoothId, device.id);
   });
 
+  group('a saved pendant from before AccessorySetupKit (SCA-6563)', () {
+    const savedId = 'A1B2C3D4-0000-4000-8000-000000000001';
+    BtDevice saved({String id = savedId, DeviceLocator? locator}) => BtDevice(
+          name: 'Omi',
+          id: id,
+          type: DeviceType.omi,
+          rssi: 0,
+          locator: locator ?? DeviceLocator.bluetooth(deviceId: id),
+        );
+    AccessorySetup session(List<String> held, List<String> calls, {bool supported = true}) => AccessorySetup(
+          isIOS: true,
+          invoke: (method, [args]) async {
+            calls.add(method);
+            return switch (method) {
+              'isSupported' => supported,
+              'status' => {
+                  'accessories': [
+                    for (final id in held) {'bluetoothId': id.toLowerCase(), 'state': 'authorized'},
+                  ],
+                },
+              'pick' => {'outcome': 'picked', 'bluetoothId': savedId, 'serviceUuid': omiServiceUuid},
+              _ => null,
+            };
+          },
+        );
+
+    test('one the session does not hold needs the picker; one it holds does not', () async {
+      final calls = <String>[];
+      expect(await session(const [], calls).needsAuthorization(savedId), isTrue);
+      expect(await session(const [savedId], calls).needsAuthorization(savedId), isFalse, reason: 'case-insensitive');
+      expect(await session(const [savedId], calls, supported: false).needsAuthorization(savedId), isFalse);
+      expect(await session(const [], calls).needsAuthorization(''), isFalse);
+    });
+
+    test('a status the channel cannot answer never opens the picker', () async {
+      final setup = AccessorySetup(
+        isIOS: true,
+        invoke: (method, [args]) async => method == 'isSupported' ? true : throw StateError('channel'),
+      );
+      expect(await setup.needsAuthorization(savedId), isFalse);
+    });
+
+    test('Connect on an unheld saved pendant opens the picker; a held one reconnects directly', () async {
+      final calls = <String>[];
+      final pick = await session(const [], calls).authorizeSaved(saved());
+      expect(pick?.outcome, AccessoryPickOutcome.picked);
+      expect(pick?.bluetoothId, savedId);
+      expect(calls, ['isSupported', 'status', 'pick']);
+
+      calls.clear();
+      expect(await session(const [savedId], calls).authorizeSaved(saved()), isNull);
+      expect(calls, isNot(contains('pick')));
+    });
+
+    test('devices outside the BLE stack are never offered to the picker', () async {
+      final calls = <String>[];
+      final watch = saved(locator: DeviceLocator.watchConnectivity());
+      expect(await session(const [], calls).authorizeSaved(watch), isNull);
+      expect(calls, isEmpty);
+    });
+  });
+
   group('set-up devices for the Connect list', () {
     test('authorizedDevices lists authorized, known device types once each', () async {
       final setup = AccessorySetup(

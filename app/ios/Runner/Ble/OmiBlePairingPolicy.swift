@@ -47,7 +47,7 @@ enum OmiAccessoryPickerPolicy {
         case released
         /// iOS does not refuse the sheet over it: the app-wide permission was never answered.
         case kept
-        /// iOS will refuse the sheet, but a link, a saved device or a scan uses the central.
+        /// iOS will refuse the sheet, but a connected pendant, a scan or a queued connect uses the central.
         case busy
         /// No central exists yet.
         case none
@@ -58,14 +58,17 @@ enum OmiAccessoryPickerPolicy {
         authorization != .notDetermined
     }
 
-    /// Releasing the central drops every link and pending connect it holds, so it goes only when it
-    /// holds none: no connected or connecting device, no saved device to reconnect, no scan.
+    /// Releasing the central drops every link and pending connect it holds, so it stays while a pendant
+    /// is connected (or a link is being retired) or a user scan, presence probe or queued connect uses
+    /// it. A saved pendant that is only waiting to reconnect does not keep it: that reconnect pauses for
+    /// the sheet and resumes on the recreated central. Keeping it there refused the sheet (550) on every
+    /// tap for every install that still had a pre-picker pendant saved (#27486).
     static func central(exists: Bool, alreadyReleased: Bool, authorization: CBManagerAuthorization,
-                        links: Int, savedDevices: Int, scanning: Bool) -> Central {
+                        connected: Int, inUse: Bool) -> Central {
         if alreadyReleased { return .released }
         guard exists else { return .none }
         guard centralBlocksPicker(authorization: authorization) else { return .kept }
-        return links == 0 && savedDevices == 0 && !scanning ? .released : .busy
+        return connected == 0 && !inUse ? .released : .busy
     }
 
     /// Which of the two 550 refusals [error] is; nil for any other error.
@@ -86,5 +89,23 @@ enum OmiAccessoryPickerPolicy {
         case .allowedAlways: return "allowed"
         @unknown default: return "unknown"
         }
+    }
+}
+
+/// How many times AccessorySetupKit migration of pre-picker pendants is offered (pure).
+///
+/// Only a sheet the person saw and closed with a pendant still unmigrated counts as a decline. A sheet
+/// iOS refused (550) or a picker error says nothing about the person, and counting those locked
+/// existing installs out of migration for good (SCA-6563). A sheet that never reported back counts: it
+/// holds the central for `migration_timeout`, so it must not do that on every launch.
+enum OmiAccessoryMigrationPolicy {
+    static let maxDeclines = 3
+
+    static func shouldAsk(declines: Int) -> Bool { declines < maxDeclines }
+
+    /// The decline count after a migration ends.
+    static func declines(after current: Int, presented: Bool, timedOut: Bool, remaining: Int) -> Int {
+        if remaining == 0 { return 0 }
+        return presented || timedOut ? current + 1 : current
     }
 }

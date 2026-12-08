@@ -106,8 +106,10 @@ struct OmiSavedPeripheral: Equatable {
 
 enum OmiAccessoryMigrationStore {
     private static let knownKey = "omi_ask_known_peripherals"
-    private static let attemptsKey = "omi_ask_migration_attempts"
-    static let maxAttempts = 3
+    /// Counts migration sheets the person saw and closed without migrating. 1.0.603 to 1.0.605 counted
+    /// every attempt under `omi_ask_migration_attempts`, sheets iOS refused (550) included, and stopped
+    /// asking after three; a new key gives those installs a fresh count (SCA-6563).
+    private static let declinesKey = "omi_ask_migration_declines"
 
     /// Peripherals AccessorySetupKit already holds for this app (picked or migrated). Persisted so
     /// later launches create the central at once instead of waiting for session activation.
@@ -119,10 +121,10 @@ enum OmiAccessoryMigrationStore {
         try? SafeDefaults.store(.array(ids.sorted().map { .string($0) }), forKey: knownKey, in: UserDefaults.standard)
     }
 
-    static var attempts: Int { UserDefaults.standard.integer(forKey: attemptsKey) }
+    static var declines: Int { UserDefaults.standard.integer(forKey: declinesKey) }
 
-    static func setAttempts(_ value: Int) {
-        try? SafeDefaults.store(.int(value), forKey: attemptsKey, in: UserDefaults.standard)
+    static func setDeclines(_ value: Int) {
+        try? SafeDefaults.store(.int(value), forKey: declinesKey, in: UserDefaults.standard)
     }
 
     /// Saved BLE devices with a catalog descriptor, deduplicated by identifier.
@@ -313,6 +315,8 @@ private final class OmiAccessorySessionCore {
     /// What the current pick did with the central, and the app-wide Bluetooth permission it met.
     private var pickCentral = OmiAccessoryPickerPolicy.Central.none
     private var pickBluetooth = "unknown"
+    /// Whether the current migration's sheet was on screen; only then can the person have declined it.
+    private var migrationPresented = false
 
     private enum Operation {
         case migrating([OmiSavedPeripheral])
@@ -439,6 +443,7 @@ private final class OmiAccessorySessionCore {
         case .pickerDidPresent:
             OmiAccessorySession.trace("picker_presented operation=\(state)")
             if pickRetry == "asked" { pickRetry = "shown" }
+            if case .migrating = operation { migrationPresented = true }
             NSLog("[OmiAccessorySetup] picker presented")
         case .pickerDidDismiss:
             OmiAccessorySession.trace("picker_dismissed operation=\(state)")
@@ -488,8 +493,8 @@ private final class OmiAccessorySessionCore {
             pendingMigration = []
             return
         }
-        guard OmiAccessoryMigrationStore.attempts < OmiAccessoryMigrationStore.maxAttempts else {
-            NSLog("[OmiAccessorySetup] migration declined \(OmiAccessoryMigrationStore.attempts) times; not asking again")
+        guard OmiAccessoryMigrationPolicy.shouldAsk(declines: OmiAccessoryMigrationStore.declines) else {
+            NSLog("[OmiAccessorySetup] migration declined \(OmiAccessoryMigrationStore.declines) times; not asking again")
             owner?.allowCentral(reason: "migration_attempts_exhausted")
             return
         }
@@ -532,10 +537,10 @@ private final class OmiAccessorySessionCore {
             owner?.allowCentral(reason: "no_migration_items")
             return
         }
-        OmiAccessorySession.trace("migration_started count=\(items.count) attempt=\(OmiAccessoryMigrationStore.attempts + 1)")
+        OmiAccessorySession.trace("migration_started count=\(items.count) declines=\(OmiAccessoryMigrationStore.declines)")
         operation = .migrating(devices)
+        migrationPresented = false
         if #available(iOS 26.0, *) { session.pickerDisplaySettings = nil }
-        OmiAccessoryMigrationStore.setAttempts(OmiAccessoryMigrationStore.attempts + 1)
         NSLog("[OmiAccessorySetup] migrating \(items.count) saved device(s)")
         session.showPicker(for: items) { [weak self] error in
             guard let self else { return }
@@ -562,10 +567,18 @@ private final class OmiAccessorySessionCore {
         let authorized = authorizedIds
         let migrated = devices.filter { authorized.contains($0.id) }.map(\.id)
         let remaining = devices.filter { !authorized.contains($0.id) }.map(\.id)
-        if remaining.isEmpty { OmiAccessoryMigrationStore.setAttempts(0) }
+        let presented = migrationPresented
+        migrationPresented = false
+        let declines = OmiAccessoryMigrationPolicy.declines(
+            after: OmiAccessoryMigrationStore.declines, presented: presented,
+            timedOut: reason == "migration_timeout", remaining: remaining.count
+        )
+        OmiAccessoryMigrationStore.setDeclines(declines)
         pendingMigration = []
         NSLog("[OmiAccessorySetup] migration finished (\(reason)): migrated=\(migrated.count) remaining=\(remaining.count)")
-        OmiAccessorySession.trace("migration_finished reason=\(reason) migrated=\(migrated.count) remaining=\(remaining.count)")
+        OmiAccessorySession.trace(
+            "migration_finished reason=\(reason) migrated=\(migrated.count) remaining=\(remaining.count) presented=\(presented) declines=\(declines)"
+        )
         owner?.allowCentral(reason: "migration_\(reason)")
         owner?.emit(["event": "migrationFinished", "reason": reason, "migrated": migrated, "remaining": remaining])
     }

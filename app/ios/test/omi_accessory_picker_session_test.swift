@@ -31,6 +31,14 @@ final class TestQueue {
 
 final class TestCentral {
     weak var delegate: AnyObject?
+    var scanning = true
+    func stopScan() { scanning = false }
+}
+
+final class TestPeripheral {
+    var state: CBPeripheralState
+    weak var delegate: AnyObject?
+    init(_ state: CBPeripheralState) { self.state = state }
 }
 
 /// The manager's state the release decision reads, with the production release and restore.
@@ -38,8 +46,12 @@ final class OmiBleManager {
     static let shared = OmiBleManager()
     var centralManager: TestCentral?
     var created = 0
-    var peripherals: [String: Int] = [:]
+    var peripherals: [String: TestPeripheral] = [:]
     var savedReconnect: Set<String> = []
+    var headlessRetiringLinks: Set<String> = []
+    var dartConnectionTargets: Set<String> = []
+    var savedRetryTasks: [String: DispatchWorkItem] = [:]
+    var endedScans: [String] = []
     var deferredConnects: [String] = []
     var isScanning = false
     var pendingScan: Int?
@@ -50,6 +62,11 @@ final class OmiBleManager {
     var pickerRestoreWaiters: [() -> Void] = []
 
     func appendLifecycleEvent(_ event: String) {}
+    func endSavedScan(_ uuid: String, reason: String) {
+        savedScanTargets.remove(uuid)
+        diagnosticScanTargets.remove(uuid)
+        endedScans.append(uuid)
+    }
 
     func createCentralManager() {
         guard centralManager == nil else { return }
@@ -180,6 +197,11 @@ func freshState() -> (SessionHarness, OmiBleManager) {
     manager.centralReleasedForPicker = false
     manager.pickerRestoreWaiters = []
     manager.peripherals = [:]
+    manager.savedReconnect = []
+    manager.deferredConnects = []
+    manager.dartConnectionTargets = []
+    manager.savedScanTargets = []
+    manager.endedScans = []
     manager.created = 0
     manager.createCentralManager()
     TestBluetooth.authorization = .allowedAlways
@@ -289,7 +311,7 @@ func testRefusedTwiceRestoresTheCentral() {
 /// A central a device uses is not released, and a hand-back then answers at once.
 func testBusyCentralIsLeftAlone() {
     let (core, manager) = freshState()
-    manager.peripherals = ["pendant": 1]
+    manager.peripherals = ["pendant": TestPeripheral(.connected)]
     let setUp = ASAccessory(UUID())
     core.session.accessories = [setUp]
     var results: [[String: Any]] = []
@@ -302,6 +324,31 @@ func testBusyCentralIsLeftAlone() {
     precondition(results.count == 2 && results[1]["central"] as? String == "busy")
 }
 
+/// SCA-6563: an install that still has a pre-picker pendant saved, not connected (away, or forgotten in
+/// this run), gets the sheet. Its reconnect pauses for the pick and resumes on the new central.
+func testSavedPendantWaitingToReconnectReleasesTheCentral() {
+    let (core, manager) = freshState()
+    let old = manager.centralManager!
+    let waiting = TestPeripheral(.connecting)
+    let forgotten = TestPeripheral(.disconnected)
+    manager.savedReconnect = ["saved"]
+    manager.dartConnectionTargets = ["saved"]
+    manager.savedScanTargets = ["saved"]
+    manager.peripherals = ["saved": waiting, "forgotten": forgotten]
+    waiting.delegate = manager
+    var results: [[String: Any]] = []
+    core.pick(preferKnownExcluding: nil) { results.append($0) }
+    precondition(core.session.asks.count == 1, "the sheet was not asked for")
+    precondition(manager.centralManager == nil && manager.centralReleasedForPicker, "the central was kept")
+    precondition(!old.scanning && manager.endedScans == ["saved"], "the saved scan did not pause")
+    precondition(manager.peripherals.isEmpty && waiting.delegate == nil, "the old central's peripherals stayed")
+    precondition(manager.deferredConnects == ["saved"], "the pending Dart connect is not replayed")
+    core.sheetDismissed()
+    precondition(manager.centralManager != nil && manager.centralManager !== old && manager.created == 2)
+    manager.centralReportedState()
+    precondition(results.count == 1 && results[0]["central"] as? String == "released")
+}
+
 @main
 struct OmiAccessoryPickerSessionTest {
     static func main() {
@@ -310,5 +357,6 @@ struct OmiAccessoryPickerSessionTest {
         testSupersededPickSharesTheSheet()
         testRefusedTwiceRestoresTheCentral()
         testBusyCentralIsLeftAlone()
+        testSavedPendantWaitingToReconnectReleasesTheCentral()
     }
 }

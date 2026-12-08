@@ -373,6 +373,35 @@ class AccessorySetup {
     }
   }
 
+  /// Whether the app may not reach [bluetoothId] until the person adds it with Apple's picker: under
+  /// AccessorySetupKit, a pendant saved before the app adopted it and never migrated (the migration
+  /// sheet was declined or refused) is invisible to the app's central, so reconnecting it can only
+  /// ever end "not nearby" (SCA-6563). False off iOS 18+, and when the session cannot be read.
+  Future<bool> needsAuthorization(String bluetoothId) async {
+    if (bluetoothId.isEmpty || !await isActive()) return false;
+    try {
+      final status = await _invoke('status');
+      final accessories = status is Map ? status['accessories'] : null;
+      if (accessories is! List) return false;
+      final id = bluetoothId.toUpperCase();
+      return !accessories.any((a) => a is Map && (a['bluetoothId'] as Object?)?.toString().toUpperCase() == id);
+    } catch (e) {
+      Logger.debug('AccessorySetup.status failed: $e');
+      return false;
+    }
+  }
+
+  /// Opens Apple's picker when [saved] is a Bluetooth device the session does not hold for this app
+  /// ([needsAuthorization]). Returns that pick, or null when none was needed. Picking the same
+  /// pendant authorizes its saved identifier, so the saved-device reconnect can reach it again.
+  Future<AccessoryPick?> authorizeSaved(BtDevice saved) async {
+    if (saved.locator?.kind != TransportKind.bluetooth || !await needsAuthorization(saved.id)) return null;
+    final result = await pick();
+    Logger.debug('AccessorySetup: saved device was not authorized; picker ${result.outcome.name}, '
+        'same device: ${result.bluetoothId == saved.id.toUpperCase()}');
+    return result;
+  }
+
   /// Every device the session holds for this app and has finished authorizing, as connectable
   /// devices (the same mapping a pick uses). An accessory whose descriptor maps to no device type is
   /// left out rather than guessed.
