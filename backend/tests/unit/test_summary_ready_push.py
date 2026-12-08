@@ -1025,7 +1025,7 @@ def test_a_cut_off_signup_read_is_logged(world: World, monkeypatch: pytest.Monke
 
 def test_the_promised_ceilings():
     assert (push.MAX_SENDS_PER_DAY, push.FIRST_CONVERSATIONS, push._FIRST_ROWS, push.MAX_SIGNUPS_PER_PASS) == (
-        3000,
+        1000,
         3,
         100,
         20000,
