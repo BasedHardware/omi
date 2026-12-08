@@ -733,7 +733,7 @@ def trial_lane(recovery_lane, monkeypatch):
 
     monkeypatch.setattr(payment.notification_db, 'get_user_time_zone', time_zone)
     monkeypatch.setattr(
-        payment.billing_recovery, 'local_hour', lambda zone, now=None: recovery_lane.hour if zone else None
+        payment.payment_recovery_push, 'local_hour', lambda zone, now=None: recovery_lane.hour if zone else None
     )
     return recovery_lane
 

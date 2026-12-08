@@ -25,18 +25,9 @@ from utils import monthly_switch
 from utils.observability.fallback import record_fallback
 from utils.subscription import get_plan_type_from_price_id, is_paid_plan
 
-# Copy, tap target and the quiet-hours rule live in a module the notifications job can import
-# without Stripe (utils/other/trial_decline_deferred_push.py); re-exported for this module's callers.
-from utils.payment_recovery_push import (  # noqa: F401
-    PAYMENT_RECOVERY_NOTIFICATION_DATA,
-    PAYMENT_RECOVERY_NOTIFICATION_SOURCE,
-    QUIET_HOURS_END,
-    QUIET_HOURS_START,
-    TRIAL_DECLINE_NOTIFICATION_BODY,
-    TRIAL_DECLINE_NOTIFICATION_TITLE,
-    in_quiet_hours,
-    local_hour,
-)
+# The trial push copy lives with its quiet-hours rule in a module the notifications job can import
+# without Stripe (utils/payment_recovery_push.py).
+from utils.payment_recovery_push import TRIAL_DECLINE_NOTIFICATION_BODY, TRIAL_DECLINE_NOTIFICATION_TITLE
 
 logger = logging.getLogger(__name__)
 

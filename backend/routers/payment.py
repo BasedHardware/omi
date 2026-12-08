@@ -65,6 +65,7 @@ from utils.notification_dispatch import (
     dispatch_notification_async,
 )
 from utils import billing_recovery
+from utils import payment_recovery_push
 from utils import local_currency
 from utils import trial_reminder
 from models.users import PlanType, Subscription, SubscriptionStatus, PlanLimits
@@ -1495,8 +1496,10 @@ async def _schedule_payment_recovery_notification(
     if issue is None or not billing_recovery.push_switched_on(issue, renewal_enabled, trial_mode):
         return
     if issue.kind == billing_recovery.TRIAL_CHARGE_DECLINED:
-        hour = billing_recovery.local_hour(await run_blocking(db_executor, notification_db.get_user_time_zone, uid))
-        quiet = billing_recovery.in_quiet_hours(hour)
+        hour = payment_recovery_push.local_hour(
+            await run_blocking(db_executor, notification_db.get_user_time_zone, uid)
+        )
+        quiet = payment_recovery_push.in_quiet_hours(hour)
         if trial_mode == 'dry_run' or quiet:
             # Claims nothing. No later webhook re-triggers this invoice; a quiet skip is left to the
             # notifications job as a pending marker (uid, invoice id, event time and this mode only).
@@ -1523,9 +1526,9 @@ async def _schedule_payment_recovery_notification(
         user_id=uid,
         title=title,
         body=body,
-        source=billing_recovery.PAYMENT_RECOVERY_NOTIFICATION_SOURCE,
+        source=payment_recovery_push.PAYMENT_RECOVERY_NOTIFICATION_SOURCE,
         kind=NotificationKind.PAYMENT_RECOVERY,
-        data=dict(billing_recovery.PAYMENT_RECOVERY_NOTIFICATION_DATA),
+        data=dict(payment_recovery_push.PAYMENT_RECOVERY_NOTIFICATION_DATA),
     )
     if background_tasks is not None:
         background_tasks.add_task(dispatch_notification, intent)
