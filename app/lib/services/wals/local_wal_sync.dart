@@ -3893,9 +3893,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     _drainGroupCountedAt.removeWhere(
       (_, countedAt) => countedAt < shareWindowStart,
     );
-    final burstDeadline = burstBudget != null && retentionRisk?.refusesAudio != true
-        ? _now().add(burstBudget)
-        : null;
+    final burstDeadline = burstBudget != null && retentionRisk?.refusesAudio != true ? _now().add(burstBudget) : null;
     bool burstExpired() => burstDeadline != null && !_now().isBefore(burstDeadline);
     // Let one batch finish even when preparation used the whole burst window;
     // aborting and retrying a large multipart body every burst can make no progress.
