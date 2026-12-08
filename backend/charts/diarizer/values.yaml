@@ -13,6 +13,8 @@ replicaCount: 1
 # runtime settings and probes from the primary, so every deploy rolls both.
 warmFallback:
   enabled: false
+  # When false, the fallback Deployment remains live but must not match Services.
+  routeThroughService: true
   maxTotalReplicas: 18
   nodeSelector: {}
 

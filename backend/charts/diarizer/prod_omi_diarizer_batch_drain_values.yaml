@@ -1,0 +1,21 @@
+# Existing-release transition: keep the fallback Deployment live while both
+# Services stop routing new requests to it. Remove this overlay only after its
+# queue is empty and Gateway connection draining has completed.
+warmFallback:
+  enabled: true
+  routeThroughService: false
+  maxTotalReplicas: 6
+  nodeSelector:
+    service: diarizer-batch
+    env: prod
+    cloud.google.com/gke-nodepool: diarizer-batch-pool
+    cloud.google.com/gke-provisioning: standard
+
+service:
+  selectorLabels:
+    app.kubernetes.io/instance: prod-omi-diarizer-batch
+    app.kubernetes.io/name: diarizer
+    omi.ai/diarizer-batch-route: prod
+
+gateway:
+  connectionDrainingSeconds: 900

@@ -91,6 +91,63 @@ synthetic PCM contract and reachability from GKE pusher and actual Cloud Run VPC
 Do not create a batch hostname or substitute ClusterIP DNS for Cloud Run callers.
 Keep legacy embedding addresses untouched until its separate caller migration.
 
+### Existing-release warm-fallback retirement
+
+The current batch release routes requests to both the autoscaled Deployment and
+its one-pod warm fallback. Do not apply the steady values directly to that live
+release: deleting a serving fallback can interrupt an in-flight 900-second
+diarization request. Retire it in stages:
+
+1. Before using the PR chart, use the currently deployed chart revision with
+   `--reuse-values` to set `gateway.connectionDrainingSeconds=900`. Wait until
+   the `prod-omi-diarizer-batch-gw` GCPBackendPolicy is accepted and has no
+   reconciliation errors. This programs connection draining while the existing
+   Services and fallback remain unchanged.
+2. With the new image digest, upgrade using `prod_omi_diarizer_values.yaml`,
+   `prod_omi_diarizer_batch_values.yaml`, and
+   `prod_omi_diarizer_batch_drain_values.yaml`. Both the legacy ClusterIP
+   Service and Gateway Service now select only the primary Deployment; the
+   fallback stays running but receives no new requests while the new HPA/image
+   become ready.
+3. Wait for `omi_diarization_v2_queue_depth_max` to reach zero, then allow the
+   900-second Gateway connection-draining window to elapse after the Service
+   selector change. Confirm the fallback has no remaining queue work or active
+   connections before proceeding.
+4. Apply the steady production values below, without the drain overlay.
+   They remove the fallback Deployment while preserving the one-replica HPA
+   floor and primary-only Service selectors.
+
+For step 1, use the current main chart before the PR's chart changes are applied:
+
+```bash
+helm --kube-context gke_based-hardware_us-central1_prod-omi-gke \
+  -n prod-omi-backend upgrade prod-omi-diarizer-batch backend/charts/diarizer \
+  --reuse-values --set gateway.connectionDrainingSeconds=900 \
+  --atomic --wait --timeout 15m
+kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
+  get gcpbackendpolicy prod-omi-diarizer-batch-gw -o yaml
+```
+
+Apply the routed-but-drained transition overlay with the exact image digest:
+
+```bash
+: "${BATCH_IMAGE_DIGEST:?required published sha256 digest}"
+helm --kube-context gke_based-hardware_us-central1_prod-omi-gke \
+  -n prod-omi-backend upgrade prod-omi-diarizer-batch backend/charts/diarizer \
+  -f backend/charts/diarizer/prod_omi_diarizer_values.yaml \
+  -f backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml \
+  -f backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml \
+  --set-string image.tag= --set-string image.digest="$BATCH_IMAGE_DIGEST" \
+  --atomic --wait --timeout 15m
+kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
+  rollout status deployment/prod-omi-diarizer-batch-fallback --timeout=900s
+```
+
+Do not skip the connection-drain readiness check or the queue-empty wait when
+upgrading the existing release. The steady install command below is the final
+step for an existing release, or the direct install path when no fallback has
+ever served traffic.
+
 The chart supports a validated digest, which takes precedence over tag. Pin the
 successful image build's published `sha256:<64 lowercase hex>` digest:
 

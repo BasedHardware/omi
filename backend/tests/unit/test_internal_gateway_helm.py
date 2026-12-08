@@ -122,7 +122,10 @@ def test_batch_has_an_isolated_route_and_preserves_900_second_timeout(environmen
     assert route['spec']['rules'][0]['matches'] == [{'path': {'type': 'PathPrefix', 'value': '/diarizer-batch'}}]
     assert route['spec']['rules'][0]['filters'][0]['urlRewrite']['path']['replacePrefixMatch'] == '/'
     assert route['spec']['rules'][0]['backendRefs'] == [{'name': f'{environment}-omi-diarizer-batch-gw', 'port': 8080}]
-    assert object_for(objects, 'GCPBackendPolicy')['spec']['default'] == {'timeoutSec': 900}
+    expected_backend = {'timeoutSec': 900}
+    if environment == 'prod':
+        expected_backend['connectionDraining'] = {'drainingTimeoutSec': 900}
+    assert object_for(objects, 'GCPBackendPolicy')['spec']['default'] == expected_backend
     pod = object_for(objects, 'Deployment')['spec']['template']['spec']
     assert pod['nodeSelector']['env'] == environment
     if environment == 'prod':
@@ -196,6 +199,7 @@ def test_batch_warm_fallback_rolls_with_primary_image_in_the_same_release(digest
             {
                 'warmFallback': {
                     'enabled': True,
+                    'routeThroughService': False,
                     'maxTotalReplicas': 6,
                     'nodeSelector': {
                         'service': 'diarizer-batch',
@@ -203,7 +207,7 @@ def test_batch_warm_fallback_rolls_with_primary_image_in_the_same_release(digest
                         'cloud.google.com/gke-nodepool': 'diarizer-batch-pool',
                         'cloud.google.com/gke-provisioning': 'standard',
                     },
-                }
+                },
             }
         ),
         encoding='utf-8',
@@ -244,16 +248,51 @@ def test_batch_warm_fallback_rolls_with_primary_image_in_the_same_release(digest
         if kind != 'Service':
             continue
         selector = service['spec']['selector']
-        assert selector == {'app.kubernetes.io/name': 'diarizer', 'omi.ai/diarizer-batch-route': 'prod'}
-        for template in (warm, primary_pod):
-            assert all(template['metadata']['labels'].get(k) == v for k, v in selector.items())
-        embedding = object_for(render('prod', 'diarizer'), 'Deployment')['spec']['template']
-        assert not all(embedding['metadata']['labels'].get(k) == v for k, v in selector.items())
-    # C031 caps the burst ceiling at 5 primary; the folded warm fallback is
-    # additive, so the steady release totals 6. The bootstrap drain stage
+        assert selector == {
+            'app.kubernetes.io/instance': 'prod-omi-diarizer-batch',
+            'app.kubernetes.io/name': 'diarizer',
+            'omi.ai/diarizer-batch-route': 'prod',
+        }
+        assert all(primary_pod['metadata']['labels'].get(k) == v for k, v in selector.items())
+        assert not all(warm['metadata']['labels'].get(k) == v for k, v in selector.items())
+    # C031 caps the burst ceiling at 5 primary; an opt-in warm fallback is
+    # additive, so that configuration totals 6. The bootstrap drain stage
     # still runs 17 + 1 under its own 18 combined guard (see the bootstrap
     # values overlay), refusing an 18-primary roll while the warm exists.
     assert object_for(burst, 'HorizontalPodAutoscaler')['spec']['maxReplicas'] + warm_deploy['spec']['replicas'] == 6
+
+
+def test_batch_drain_overlay_detaches_warm_fallback_before_deletion():
+    directory = CHARTS / 'diarizer'
+    args = ['helm', 'template', 'prod-omi-diarizer-batch', str(directory), '--namespace', 'prod-omi-backend']
+    for filename in (
+        'prod_omi_diarizer_values.yaml',
+        'prod_omi_diarizer_batch_values.yaml',
+        'prod_omi_diarizer_batch_drain_values.yaml',
+    ):
+        args += ['-f', str(directory / filename)]
+    args += ['--set-string', 'image.tag=drain-contract']
+    objects = [obj for obj in yaml.safe_load_all(subprocess.check_output(args, text=True)) if obj]
+    deployments = {obj['metadata']['name']: obj for obj in objects if obj['kind'] == 'Deployment'}
+    assert set(deployments) == {
+        'prod-omi-diarizer-batch',
+        'prod-omi-diarizer-batch-fallback',
+    }
+    primary = deployments['prod-omi-diarizer-batch']['spec']['template']['metadata']['labels']
+    fallback = deployments['prod-omi-diarizer-batch-fallback']['spec']['template']['metadata']['labels']
+    selector = {
+        'app.kubernetes.io/instance': 'prod-omi-diarizer-batch',
+        'app.kubernetes.io/name': 'diarizer',
+        'omi.ai/diarizer-batch-route': 'prod',
+    }
+    services = [obj for obj in objects if obj['kind'] == 'Service']
+    assert len(services) == 2
+    for service in services:
+        assert service['spec']['selector'] == selector
+        assert all(primary.get(key) == value for key, value in selector.items())
+        assert not all(fallback.get(key) == value for key, value in selector.items())
+    policy = next(obj for obj in objects if obj['kind'] == 'GCPBackendPolicy')
+    assert policy['spec']['default']['connectionDraining']['drainingTimeoutSec'] == 900
 
 
 def test_batch_bootstrap_keeps_old_service_selectors_until_warm_floor_is_ready():

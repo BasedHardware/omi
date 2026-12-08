@@ -13,6 +13,7 @@ gateway:
   name: prod-omi-internal-gateway
   pathPrefix: /diarizer-batch
   timeoutSeconds: 900
+  connectionDrainingSeconds: 900
 # Replace the inherited embedding affinity entirely. Both label and taint
 # isolate batch capacity from existing embedding and other GPU workloads.
 affinity:
@@ -51,12 +52,12 @@ strategy:
     maxSurge: 1
 warmFallback:
   enabled: false
-# Both Deployments serve through the existing ClusterIP and Gateway Service.
-# The warm Deployment uses a suffixed instance label, so controllers cannot overlap.
+# Only the primary Deployment is selected by the existing ClusterIP and Gateway Service.
 podLabels:
   omi.ai/diarizer-batch-route: prod
 service:
   selectorLabels:
+    app.kubernetes.io/instance: prod-omi-diarizer-batch
     app.kubernetes.io/name: diarizer
     omi.ai/diarizer-batch-route: prod
 tolerations:
