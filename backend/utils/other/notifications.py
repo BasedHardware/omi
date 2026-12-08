@@ -529,8 +529,12 @@ async def start_cron_job() -> None:
         # job-lock fail-open (Redis maxmemory). Summaries still fail-open.
         if acquired:
             await send_daily_notification()
+        # The recap picks its recipients by this instant. It is read before the silent-device
+        # pass, so however long that pass waits it cannot move the recap into the next cohort.
+        recap_at = datetime.now(pytz.utc)
+        if acquired:
             await _run_silent_device_push()
-        summary_outcome = await send_daily_summary_notification()
+        summary_outcome = await send_daily_summary_notification(recap_at)
         if not summary_outcome.ok:
             logger.error('Daily summary cron run failed: %s', summary_outcome.error_text)
     finally:
@@ -539,7 +543,7 @@ async def start_cron_job() -> None:
 
 
 async def _run_silent_device_push() -> None:
-    """The 48 h silent-device push pass; off by env, and neither its failure nor a hang costs the recap."""
+    """The silent-device push pass; off by env, and neither its failure nor a hang costs the recap."""
     if silent_device_push_mode() == SILENT_DEVICE_MODE_OFF:
         return  # off schedules no task, so it cannot delay the recap
     try:
@@ -548,15 +552,15 @@ async def _run_silent_device_push() -> None:
         logger.error('silent_device_push pass failed error_type=%s', type(error).__name__)
 
 
-async def send_daily_summary_notification() -> DailySummaryCronOutcome:
-    """Run the due cohorts, then drain their open-loops passes once."""
+async def send_daily_summary_notification(now: Optional[datetime] = None) -> DailySummaryCronOutcome:
+    """Run the cohorts due at ``now`` (this instant when not given), then drain their open-loops passes once."""
     try:
-        return await _send_daily_summary_cohorts()
+        return await _send_daily_summary_cohorts(now)
     finally:
         await _drain_open_loops_passes()
 
 
-async def _send_daily_summary_cohorts() -> DailySummaryCronOutcome:
+async def _send_daily_summary_cohorts(now: Optional[datetime] = None) -> DailySummaryCronOutcome:
     """Resume the original due cohort before selecting the current local hours.
 
     A cursor without its UTC selection instant only reorders *today's* query;
@@ -564,7 +568,7 @@ async def _send_daily_summary_cohorts() -> DailySummaryCronOutcome:
     Preserve the instant through selection and generation (including the noon
     date split), then run the current cohort if the saved one completes.
     """
-    now = datetime.now(pytz.utc)
+    now = now if now is not None else datetime.now(pytz.utc)
     cursor = await run_blocking(db_executor, summary_budget.read_job_cursor, summary_budget.job_cursor_key())
     resumed_at = summary_budget.cursor_cohort_utc(cursor)
     cursor_age_seconds = (now - resumed_at).total_seconds() if resumed_at is not None else 0.0

@@ -27,7 +27,7 @@ from .firestore_index_registry import DAILY_SUMMARY_RECIPIENTS_QUERY
 from .firestore_transaction_retry import run_with_transaction_contention_retry
 import logging
 from datetime import datetime
-from typing import Any, Dict, List, Mapping, Optional, Tuple, Union, cast
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple, Union, cast
 from utils.other.daily_summary_budget import DeferredTokens
 from utils.other.list_budget import ListReadBudget, budgeted_document_get
 
@@ -524,13 +524,23 @@ def get_users_for_daily_summary_indexed(
         )
 
 
-# The 48 h silent-device push (utils/other/silent_device_push.py). All three reads are served by
-# automatic single-field indexes, and none of them writes.
+# The silent-device push (utils/other/silent_device_push.py). Its reads are served by automatic
+# single-field indexes, and none of them writes.
 _SILENT_DEVICE_USER_FIELDS = ['subscription', 'time_zone', 'notifications_enabled', 'fcm_token']
 
-# Conversation sources an Omi pendant writes ('friend' is its earlier name). The server keeps no
-# pairing record, so a conversation from one of these is its proof that the account paired an Omi.
+# Conversation sources an Omi pendant writes ('friend' is its earlier name).
 OMI_DEVICE_SOURCES = ('omi', 'friend')
+# The phone app names its platform on every capture it relays. A client that names no source is
+# tagged ``omi`` by default, so the source alone proves no pendant; the phone app saying so does.
+PHONE_APP_PLATFORMS = ('ios', 'android')
+
+
+class NewestConversation(NamedTuple):
+    """What the silent-device push reads off an account's newest conversation."""
+
+    created_at: datetime
+    source: Optional[str]
+    client_platform: Optional[str]
 
 
 def get_paid_plan_users(limit: int, *, firestore_client: Any = None) -> List[Tuple[str, Dict[str, Any]]]:
@@ -549,8 +559,15 @@ def get_paid_plan_users(limit: int, *, firestore_client: Any = None) -> List[Tup
     return [(str(doc.id), _typed_doc(doc)) for doc in query.stream()]
 
 
-def get_newest_conversation_at(uid: str, *, firestore_client: Any = None) -> Optional[datetime]:
-    """When the account's newest conversation of any source was created; None when it has none."""
+def get_silent_device_user(uid: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
+    """One account's fields as ``get_paid_plan_users`` reads them, fresh; None when it is gone."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    doc = client.collection('users').document(uid).get(field_paths=_SILENT_DEVICE_USER_FIELDS)
+    return _typed_doc(doc) if doc.exists else None
+
+
+def get_newest_conversation(uid: str, *, firestore_client: Any = None) -> Optional[NewestConversation]:
+    """The account's newest conversation of any source; None when it has none with a creation time."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     query = (
         client.collection('users')
@@ -558,22 +575,35 @@ def get_newest_conversation_at(uid: str, *, firestore_client: Any = None) -> Opt
         .collection('conversations')
         .order_by('created_at', direction=firestore.Query.DESCENDING)
         .limit(1)
-        .select(['created_at'])
+        .select(['created_at', 'source', 'client_platform'])
     )
     for doc in query.stream():
-        created_at = _typed_doc(doc).get('created_at')
-        return created_at if isinstance(created_at, datetime) else None
+        fields = _typed_doc(doc)
+        created_at = fields.get('created_at')
+        if not isinstance(created_at, datetime):
+            return None
+        source, platform = fields.get('source'), fields.get('client_platform')
+        return NewestConversation(
+            created_at=created_at,
+            source=source if isinstance(source, str) else None,
+            client_platform=platform if isinstance(platform, str) else None,
+        )
     return None
 
 
 def has_omi_device_conversation(uid: str, *, firestore_client: Any = None) -> bool:
-    """Whether an Omi pendant ever recorded a conversation on this account."""
+    """Whether the phone app ever relayed an Omi pendant's recording on this account.
+
+    The server keeps no pairing record, so this is its proof of a paired Omi. Two equality
+    filters and no order: served by the automatic single-field indexes.
+    """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     query = (
         client.collection('users')
         .document(uid)
         .collection('conversations')
         .where(filter=FieldFilter('source', 'in', list(OMI_DEVICE_SOURCES)))
+        .where(filter=FieldFilter('client_platform', 'in', list(PHONE_APP_PLATFORMS)))
         .limit(1)
         .select(['source'])
     )

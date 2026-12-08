@@ -12,11 +12,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Iterator, List, Tuple
 
 import pytest
+import pytz
 
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 
@@ -176,8 +178,9 @@ def _install_send_spies(notifications: ModuleType) -> list[str]:
     async def fake_daily() -> None:
         calls.append('daily')
 
-    async def fake_summary() -> Any:
+    async def fake_summary(now: Any = None) -> Any:
         calls.append('summary')
+        notifications.recap_selected_at = now
         return notifications.DailySummaryCronOutcome(ok=True)
 
     notifications.send_daily_notification = fake_daily
@@ -277,6 +280,25 @@ def test_silent_device_pass_that_hangs_is_given_up_on_and_the_recap_still_runs(c
 
         assert calls == ['daily', 'silent_device', 'summary']
         assert 'silent_device_push pass failed error_type=TimeoutError' in caplog.text
+
+
+def test_the_recap_picks_its_recipients_by_the_time_before_the_silent_device_pass() -> None:
+    """However long the pass takes, the recap's cohort instant was read before it started."""
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+        pass_started: list[datetime] = []
+
+        async def slow_pass() -> None:
+            pass_started.append(datetime.now(pytz.utc))
+            await asyncio.sleep(0.05)
+
+        notifications.run_silent_device_push = slow_pass
+        notifications.silent_device_push_mode = lambda: 'on'
+
+        asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary']
+        assert notifications.recap_selected_at <= pass_started[0]
 
 
 @pytest.mark.parametrize('value', [None, '', 'off', 'OFF', 'onn', 'true'])
