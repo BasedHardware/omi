@@ -17157,4 +17157,26 @@ class AppLocalizationsHr extends AppLocalizations {
   @override
   String get homeListeningHintMessage =>
       'Razgovarajte kao i obično. Sažetak se pojavi nekoliko minuta nakon što završite.';
+
+  @override
+  String get homeSampleConversationTitle => 'Vaš prvi dan s Omijem';
+
+  @override
+  String get homeSampleConversationLabel => 'Primjer';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Ovaj primjer pokazuje što Omi napravi od razgovora. Nosite Omi danas i snimite razgovor. Nakon što ga Omi obradi, sažetak i zadaci pojavljuju se na početnom zaslonu.';
+
+  @override
+  String get homeSampleConversationTask => 'Nosite Omi danas i snimite razgovor.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Je li to tvoj novi Omi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Da. Nosim ga danas da snimim razgovor.';
+
+  @override
+  String get homeSampleConversationLine3 => 'I onda dobiješ sažetak i zadatke?';
 }

@@ -5126,5 +5126,12 @@
     "yourDaysAskAboutWeek": "Zu dieser Woche fragen",
     "activityLogHistoryEmpty": "Nichts anzuzeigen",
     "homeListeningHintTitle": "Dein Gespräch erscheint hier",
-    "homeListeningHintMessage": "Sprich ganz normal. Eine Zusammenfassung erscheint ein paar Minuten, nachdem du fertig bist."
+    "homeListeningHintMessage": "Sprich ganz normal. Eine Zusammenfassung erscheint ein paar Minuten, nachdem du fertig bist.",
+    "homeSampleConversationTitle": "Dein erster Tag mit Omi",
+    "homeSampleConversationLabel": "Beispiel",
+    "homeSampleConversationSummary": "Dieses Beispiel zeigt, was Omi aus einem Gespräch macht. Trag dein Omi heute und nimm ein Gespräch auf. Sobald Omi es verarbeitet hat, erscheinen die Zusammenfassung und alle Aufgaben auf der Startseite.",
+    "homeSampleConversationTask": "Trag dein Omi heute und nimm ein Gespräch auf.",
+    "homeSampleConversationLine1": "Ist das dein neues Omi?",
+    "homeSampleConversationLine2": "Ja. Ich trage es heute, um ein Gespräch aufzunehmen.",
+    "homeSampleConversationLine3": "Und danach bekommst du eine Zusammenfassung und Aufgaben?"
 }

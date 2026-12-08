@@ -17248,4 +17248,26 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'வழக்கம் போல் பேசுங்கள். நீங்கள் முடித்த சில நிமிடங்களில் சுருக்கம் தோன்றும்.';
+
+  @override
+  String get homeSampleConversationTitle => 'Omi உடன் உங்கள் முதல் நாள்';
+
+  @override
+  String get homeSampleConversationLabel => 'மாதிரி';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'ஒரு உரையாடலிலிருந்து Omi என்ன உருவாக்குகிறது என்பதை இந்த மாதிரி காட்டுகிறது. இன்று உங்கள் Omi அணிந்து ஒரு உரையாடலைப் பதிவு செய்யுங்கள். Omi அதைச் செயலாக்கிய பிறகு, சுருக்கமும் பணிகளும் முகப்பில் தோன்றும்.';
+
+  @override
+  String get homeSampleConversationTask => 'இன்று உங்கள் Omi அணிந்து ஒரு உரையாடலைப் பதிவு செய்யுங்கள்.';
+
+  @override
+  String get homeSampleConversationLine1 => 'அது உன் புதிய Omi யா?';
+
+  @override
+  String get homeSampleConversationLine2 => 'ஆம். ஒரு உரையாடலைப் பதிவு செய்ய இன்று அணிந்திருக்கிறேன்.';
+
+  @override
+  String get homeSampleConversationLine3 => 'அதன் பிறகு உனக்கு சுருக்கமும் பணிகளும் கிடைக்குமா?';
 }

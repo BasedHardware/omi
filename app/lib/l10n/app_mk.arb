@@ -12632,5 +12632,12 @@
     "yourDaysNextMonth": "Следен месец",
     "yourDaysAskAboutWeek": "Прашај за оваа недела",
     "homeListeningHintTitle": "Вашиот разговор ќе се појави тука",
-    "homeListeningHintMessage": "Зборувајте како и обично. Резимето се појавува неколку минути откако ќе завршите."
+    "homeListeningHintMessage": "Зборувајте како и обично. Резимето се појавува неколку минути откако ќе завршите.",
+    "homeSampleConversationTitle": "Вашиот прв ден со Omi",
+    "homeSampleConversationLabel": "Пример",
+    "homeSampleConversationSummary": "Овој пример покажува што прави Omi од еден разговор. Носете го Omi денес и снимете разговор. Откако Omi ќе го обработи, резимето и задачите се појавуваат на почетниот екран.",
+    "homeSampleConversationTask": "Носете го Omi денес и снимете разговор.",
+    "homeSampleConversationLine1": "Дали е тоа твојот нов Omi?",
+    "homeSampleConversationLine2": "Да. Го носам денес за да снимам разговор.",
+    "homeSampleConversationLine3": "И потоа добиваш резиме и задачи?"
 }

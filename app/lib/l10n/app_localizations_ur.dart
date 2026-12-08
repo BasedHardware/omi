@@ -17123,4 +17123,26 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'معمول کے مطابق بات کریں۔ آپ کے ختم کرنے کے چند منٹ بعد خلاصہ دکھائی دے گا۔';
+
+  @override
+  String get homeSampleConversationTitle => 'Omi کے ساتھ آپ کا پہلا دن';
+
+  @override
+  String get homeSampleConversationLabel => 'نمونہ';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'یہ نمونہ دکھاتا ہے کہ Omi ایک گفتگو سے کیا بناتا ہے۔ آج اپنا Omi پہنیں اور ایک گفتگو ریکارڈ کریں۔ Omi کے اسے پروسیس کرنے کے بعد، خلاصہ اور کوئی بھی کام ہوم پر نظر آئیں گے۔';
+
+  @override
+  String get homeSampleConversationTask => 'آج اپنا Omi پہنیں اور ایک گفتگو ریکارڈ کریں۔';
+
+  @override
+  String get homeSampleConversationLine1 => 'کیا یہ تمہارا نیا Omi ہے؟';
+
+  @override
+  String get homeSampleConversationLine2 => 'ہاں۔ ایک گفتگو ریکارڈ کرنے کے لیے آج اسے پہنا ہوا ہے۔';
+
+  @override
+  String get homeSampleConversationLine3 => 'اور اس کے بعد تمہیں خلاصہ اور کام ملتے ہیں؟';
 }

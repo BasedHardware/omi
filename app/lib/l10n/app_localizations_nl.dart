@@ -17160,4 +17160,26 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get homeListeningHintMessage =>
       'Praat zoals altijd. Een samenvatting verschijnt een paar minuten nadat je klaar bent.';
+
+  @override
+  String get homeSampleConversationTitle => 'Je eerste dag met Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Voorbeeld';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Dit voorbeeld laat zien wat Omi van een gesprek maakt. Draag je Omi vandaag en neem een gesprek op. Nadat Omi het heeft verwerkt, verschijnen de samenvatting en eventuele taken op Home.';
+
+  @override
+  String get homeSampleConversationTask => 'Draag je Omi vandaag en neem een gesprek op.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Is dat je nieuwe Omi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Ja. Ik draag hem vandaag om een gesprek op te nemen.';
+
+  @override
+  String get homeSampleConversationLine3 => 'En daarna krijg je een samenvatting en taken?';
 }

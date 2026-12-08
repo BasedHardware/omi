@@ -17170,4 +17170,26 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get homeListeningHintMessage =>
       'Beszélj úgy, mint máskor. Pár perccel azután, hogy befejezed, megjelenik egy összefoglaló.';
+
+  @override
+  String get homeSampleConversationTitle => 'Az első napod az Omival';
+
+  @override
+  String get homeSampleConversationLabel => 'Minta';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Ez a minta megmutatja, mit készít az Omi egy beszélgetésből. Viseld ma az Omit, és rögzíts egy beszélgetést. Miután az Omi feldolgozta, az összefoglaló és a feladatok megjelennek a Kezdőlapon.';
+
+  @override
+  String get homeSampleConversationTask => 'Viseld ma az Omit, és rögzíts egy beszélgetést.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Ez az új Omid?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Igen. Ma viselem, hogy rögzítsek egy beszélgetést.';
+
+  @override
+  String get homeSampleConversationLine3 => 'És utána kapsz egy összefoglalót és a feladatokat?';
 }

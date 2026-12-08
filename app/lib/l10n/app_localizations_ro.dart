@@ -17184,4 +17184,26 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'Vorbește ca de obicei. Un rezumat apare la câteva minute după ce termini.';
+
+  @override
+  String get homeSampleConversationTitle => 'Prima ta zi cu Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Exemplu';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Acest exemplu arată ce face Omi dintr-o conversație. Poartă Omi astăzi și înregistrează o conversație. După ce Omi o procesează, rezumatul și eventualele sarcini apar în Acasă.';
+
+  @override
+  String get homeSampleConversationTask => 'Poartă Omi astăzi și înregistrează o conversație.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Ăsta e noul tău Omi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Da. Îl port azi ca să înregistrez o conversație.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Și după aceea primești un rezumat și sarcini?';
 }

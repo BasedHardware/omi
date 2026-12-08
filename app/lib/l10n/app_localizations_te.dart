@@ -17171,4 +17171,26 @@ class AppLocalizationsTe extends AppLocalizations {
   @override
   String get homeListeningHintMessage =>
       'ఎప్పటిలాగే మాట్లాడండి. మీరు ముగించిన కొన్ని నిమిషాల తర్వాత సారాంశం కనిపిస్తుంది.';
+
+  @override
+  String get homeSampleConversationTitle => 'Omi తో మీ మొదటి రోజు';
+
+  @override
+  String get homeSampleConversationLabel => 'నమూనా';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'ఒక సంభాషణ నుండి Omi ఏమి తయారు చేస్తుందో ఈ నమూనా చూపిస్తుంది. ఈరోజు మీ Omi ధరించి ఒక సంభాషణను రికార్డ్ చేయండి. Omi దాన్ని ప్రాసెస్ చేసిన తర్వాత, సారాంశం మరియు ఏవైనా పనులు హోమ్‌లో కనిపిస్తాయి.';
+
+  @override
+  String get homeSampleConversationTask => 'ఈరోజు మీ Omi ధరించి ఒక సంభాషణను రికార్డ్ చేయండి.';
+
+  @override
+  String get homeSampleConversationLine1 => 'అది నీ కొత్త Omi నా?';
+
+  @override
+  String get homeSampleConversationLine2 => 'అవును. ఒక సంభాషణను రికార్డ్ చేయడానికి ఈరోజు దీన్ని ధరించాను.';
+
+  @override
+  String get homeSampleConversationLine3 => 'ఆ తర్వాత నీకు సారాంశం, పనులు వస్తాయా?';
 }

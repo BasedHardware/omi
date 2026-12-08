@@ -5126,5 +5126,12 @@
     "yourDaysAskAboutWeek": "Jautāt par šo nedēļu",
     "activityLogHistoryEmpty": "Nav ko rādīt",
     "homeListeningHintTitle": "Jūsu saruna parādīsies šeit",
-    "homeListeningHintMessage": "Runājiet kā parasti. Kopsavilkums parādās dažas minūtes pēc tam, kad beidzat."
+    "homeListeningHintMessage": "Runājiet kā parasti. Kopsavilkums parādās dažas minūtes pēc tam, kad beidzat.",
+    "homeSampleConversationTitle": "Jūsu pirmā diena ar Omi",
+    "homeSampleConversationLabel": "Paraugs",
+    "homeSampleConversationSummary": "Šis paraugs parāda, ko Omi izveido no sarunas. Valkājiet Omi šodien un ierakstiet sarunu. Kad Omi to būs apstrādājis, kopsavilkums un uzdevumi parādīsies sākumlapā.",
+    "homeSampleConversationTask": "Valkājiet Omi šodien un ierakstiet sarunu.",
+    "homeSampleConversationLine1": "Vai tas ir tavs jaunais Omi?",
+    "homeSampleConversationLine2": "Jā. Šodien to valkāju, lai ierakstītu sarunu.",
+    "homeSampleConversationLine3": "Un pēc tam tu saņem kopsavilkumu un uzdevumus?"
 }

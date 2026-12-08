@@ -29948,6 +29948,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Talk as usual. A summary appears a few minutes after you finish.'**
   String get homeListeningHintMessage;
+
+  /// Title of the sample conversation Home shows a new account before it has any conversation. The app draws it; it is not a real recording.
+  ///
+  /// In en, this message translates to:
+  /// **'Your first day with Omi'**
+  String get homeSampleConversationTitle;
+
+  /// Small label on Home's sample conversation row and page, so it is never mistaken for the owner's own recording. One short word.
+  ///
+  /// In en, this message translates to:
+  /// **'Sample'**
+  String get homeSampleConversationLabel;
+
+  /// Summary of the sample conversation: says it is a sample and what happens next for a new owner. Do not promise a time.
+  ///
+  /// In en, this message translates to:
+  /// **'This sample shows what Omi makes from a conversation. Wear your Omi today and record a conversation. After Omi processes it, the summary and any tasks appear on Home.'**
+  String get homeSampleConversationSummary;
+
+  /// The one example task in the sample conversation. An instruction to the new owner.
+  ///
+  /// In en, this message translates to:
+  /// **'Wear your Omi today and record a conversation.'**
+  String get homeSampleConversationTask;
+
+  /// First line of the sample conversation's 3-line transcript, said by another person to the owner, about their new Omi device.
+  ///
+  /// In en, this message translates to:
+  /// **'Is that your new Omi?'**
+  String get homeSampleConversationLine1;
+
+  /// Second line of the sample transcript, said by the owner.
+  ///
+  /// In en, this message translates to:
+  /// **'Yes. I\'m wearing it today to record a conversation.'**
+  String get homeSampleConversationLine2;
+
+  /// Third line of the sample transcript, said by the other person.
+  ///
+  /// In en, this message translates to:
+  /// **'So afterwards you get a summary and any tasks?'**
+  String get homeSampleConversationLine3;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
