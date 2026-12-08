@@ -812,6 +812,10 @@ def _patch(cls: Any, name: str, factory: Callable[[Any], Any]) -> None:
 
 
 def _wrap_lookup_get(original: Any) -> Any:
+    from database.firestore_read_scope import budget_firestore_rpc
+
+    original = budget_firestore_rpc(original)
+
     def get(self: Any, *args: Any, **kwargs: Any) -> Any:
         caller = call_site()
         snapshot = original(self, *args, **kwargs)
@@ -832,6 +836,10 @@ def _wrap_async_lookup_get(original: Any) -> Any:
 
 
 def _wrap_get_all(original: Any) -> Any:
+    from database.firestore_read_scope import budget_firestore_rpc
+
+    original = budget_firestore_rpc(original, stream=True, batch=True)
+
     def get_all(self: Any, references: Any, *args: Any, **kwargs: Any) -> Any:
         caller = call_site()
         for snapshot in original(self, references, *args, **kwargs):
@@ -975,6 +983,10 @@ def observe_query_stream(query: Any, inner: Any, *, caller: str) -> Any:
 
 
 def _wrap_query_stream(original: Any) -> Any:
+    from database.firestore_read_scope import budget_firestore_rpc
+
+    original = budget_firestore_rpc(original, stream=True)
+
     def stream(self: Any, *args: Any, **kwargs: Any) -> Any:
         caller = call_site()
         return observe_query_stream(self, original(self, *args, **kwargs), caller=caller)
@@ -1005,6 +1017,10 @@ def _wrap_async_query_stream(original: Any) -> Any:
 
 
 def _wrap_aggregation_stream(original: Any) -> Any:
+    from database.firestore_read_scope import budget_firestore_rpc
+
+    original = budget_firestore_rpc(original, stream=True)
+
     def stream(self: Any, *args: Any, **kwargs: Any) -> Any:
         caller = call_site()
         path = _parent_path(self)

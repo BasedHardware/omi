@@ -195,6 +195,36 @@ containing `onboard`, `paywall`, `subscri`, `purchase`, `checkout`, `trial`,
 `plan`, `pricing`, `upgrade`, `signup`, `sign up`, `sign in`, `login` or
 `experiment` pass by a rule in the keep-list function's source, not its inputs.
 
+### iOS AccessorySetupKit upgrade and Connect
+
+- `Accessory Setup Migration` is a process-launch summary for installs with saved BLE
+  peripherals. Read `reason` with `picker_started` and the bounded persisted attempt
+  count. `remaining_count` counts unresolved migration candidates. An absent
+  `authorized_count` means activation did not yield an active session. `error`, when
+  present, is an AccessorySetupKit numeric code.
+- `Connect Accessory Saved Device` records `saved_device_authorized` once per Connect
+  panel visit with a saved BLE device and an active ASK snapshot. The comparison
+  includes every authorized accessory, even when its descriptor cannot produce a row.
+- `Connect Accessory Listed Device` records one terminal outcome per row attempt.
+  `timeout` is the pairing flow's deadline, `failed` includes failures returned by
+  the connection layer, and `stopped` covers leaving the flow or stopping its attempt.
+  Pairing a new device is measured separately by `Connect Accessory Picker`.
+
+SCA-6563 keeps `Connect Accessory Picker` in full. A read-only HogQL
+aggregate on PostHog project 302298, run at 04:26 UTC on Dec 8, 2026,
+counted 99 retained events in the complete UTC days Dec 1 through Dec 7.
+Weighting by `100 / omi_sample_pct` gave 4,950 events, rounded up to
+708 per day for the contract.
+
+The [HogQL outcomes query](../../../contracts/analytics/consumers/ios-accessory-setup-outcomes.sql)
+groups the four events by app namespace, build, and their outcome fields.
+The three new events inherit the 2% default. Measure seven complete days
+after release before proposing full coverage. Keeping the migration diagnostic
+above 2% also requires an unexpired waiver signed by David Zhang. #27681
+retains that event-level requirement under the $700 monthly ceiling.
+The cost model omits events with no measured volume, so its current
+estimate does not price the three new streams.
+
 ### Reading sampled events
 
 Every kept event from a sampled stage carries the numeric `omi_sample_pct`

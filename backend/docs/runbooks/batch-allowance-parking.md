@@ -2,12 +2,15 @@
 
 Current `held / allowance_exhausted` GPU jobs enter `allowance_held` with
 `merge_pending=false`. Every recording, immutable identity, attempt history,
-policy snapshot and obligation remains. Parking deletes nothing, but the staged
-input still sits in the 60-day staging bucket. A hold that is still unreleased at
-day 59 enters the `input_expiring` backstop described in
-[held-staging-inputs.md](held-staging-inputs.md#allowance-holds-day-59-is-a-backstop);
-under David's 2026-12-01 ruling the idle backlog lane releases it long before then. A
-previous sticky hold without a current decision never qualifies. Provider-STT,
+policy snapshot and obligation remains when the job enters the hold. Unclaimed
+free-tier staged audio still parked after rollover has 60-day server retention,
+measured from staging. At day 59 the backstop moves the held job to
+`dead/input_expiring` ahead of the day-60 GCS staging lifecycle deletion.
+David Zhang authorized that 60-day server retention on 2026-12-08
+(`event:ev-b0911b15627430e5ea3f`, SCA-6157 comment
+`01a2571b-6843-7416-bbdf-ac6c5b921941`). Mobile UI copy is SCA-7497.
+See [held-staging-inputs.md](held-staging-inputs.md#allowance-holds-day-59-is-a-backstop).
+A previous sticky hold without a current decision never qualifies. Provider-STT,
 fair-use, budget-only denials, allowed/decisionless retries and worker failures
 keep their existing recovery.
 
@@ -281,6 +284,45 @@ reads on SCA-2173 and retain count-only output. These reserves cover the new
 parking/release state transactions; the existing funded-allowance usage-ledger
 read once per changed generation and subsequent normal admission/projection
 work remain separate measured workloads, not zero-cost operations.
+
+## Month rollover does not release held audio (SCA-6157)
+
+David, 2026-12-01: over-allowance audio stays parked until the owner chooses
+to process it. `BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED` (on unless `off`,
+backend controller) makes a generation change whose period-free `authority`
+digest is unchanged, i.e. only the UTC usage month rolled over, an
+acknowledgement without a release pass. Plan, grant, paid-coverage and
+support-credit changes alter `authority` and still release. The generation
+digest itself is unchanged, so deploying this causes no re-offer wave. An
+owner acknowledged before this shipped may lack stored `authority` and can
+still release on its first changed generation if it has funded allowance.
+
+Allow about 55 minutes for one leader to recheck 2,202 continuously held owners
+at 20 owners per 30 seconds, with extra time for retries and existing drains.
+Before 2027-01-01T00:00Z, Release must confirm the full sweep after the updated
+controller is serving. Use a read-only scan of active `allowance_holds` owner
+records and report the total scanned and the count with missing or empty
+`authority`. Require zero missing before marking rollover protection ready.
+If any remain, investigate the controller and recheck before rollover.
+
+Rollback sets the switch `off` on backend-integration. The next rollover then
+re-offers as before.
+
+David Zhang authorized 60-day server retention on 2026-12-08 for unclaimed
+free-tier `allowance_held` audio still parked after rollover
+(`event:ev-b0911b15627430e5ea3f`, SCA-6157 comment
+`01a2571b-6843-7416-bbdf-ac6c5b921941`). A plain usage-month rollover does not
+release the hold. An authority change (plan, grant, paid coverage, or support
+credit) still does. At day 59 the job enters `dead/input_expiring`. At day 60
+the GCS staging lifecycle deletes the staged object. The phone retains its
+local copy through #26970. Once #27016 is serving and enabled, idle workers
+drain closed-month held audio when spare capacity exists. Mobile UI copy that
+states this retention is SCA-7497, tracked separately so this backend change
+is not held for UI approval. The staged-input age warning at 51 days and the
+day-59 terminal backstop shipped in #26512. The production retention contract
+names this cohort as the `allowance_held` hold: 53 days plus the 7-day margin
+equals the day-60 delete. Watch `omi_batch_allowance_held_units` between
+rollovers.
 
 ## Legacy (pre-December) stock (SCA-6157, December 2026)
 

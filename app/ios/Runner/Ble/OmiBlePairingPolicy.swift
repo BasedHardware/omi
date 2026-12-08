@@ -31,3 +31,81 @@ enum OmiBlePairingPolicy {
         return false
     }
 }
+
+/// When Apple's accessory picker can open next to a `CBCentralManager`, and why iOS refused a sheet
+/// (pure; testable without a radio or AccessorySetupKit).
+///
+/// `showPicker` answers ASError 550 for two unrelated reasons (AccessorySetupKit, iOS 27.2, #27486):
+/// - "CBManagers active with global permissions": the app-wide Bluetooth permission from before the
+///   picker is answered (allowed or denied) and any `CBManager` object is alive in the process. iOS
+///   resets that permission once the picker pairs a device, so one pick without a central ends it.
+/// - "Application is not in foreground.": the app is not active when the request runs.
+enum OmiAccessoryPickerPolicy {
+    /// What happened to the central for a pick.
+    enum Central: String {
+        /// Released for the sheet; it is recreated when the pick ends.
+        case released
+        /// iOS does not refuse the sheet over it: the app-wide permission was never answered.
+        case kept
+        /// iOS will refuse the sheet, but a connected pendant, a scan or a queued connect uses the central.
+        case busy
+        /// No central exists yet.
+        case none
+    }
+
+    /// iOS refuses the sheet over a live central only while the app-wide permission is answered.
+    static func centralBlocksPicker(authorization: CBManagerAuthorization) -> Bool {
+        authorization != .notDetermined
+    }
+
+    /// Releasing the central drops every link and pending connect it holds, so it stays while a pendant
+    /// is connected (or a link is being retired) or a user scan, presence probe or queued connect uses
+    /// it. A saved pendant that is only waiting to reconnect does not keep it: that reconnect pauses for
+    /// the sheet and resumes on the recreated central. Keeping it there refused the sheet (550) on every
+    /// tap for every install that still had a pre-picker pendant saved (#27486).
+    static func central(exists: Bool, alreadyReleased: Bool, authorization: CBManagerAuthorization,
+                        connected: Int, inUse: Bool) -> Central {
+        if alreadyReleased { return .released }
+        guard exists else { return .none }
+        guard centralBlocksPicker(authorization: authorization) else { return .kept }
+        return connected == 0 && !inUse ? .released : .busy
+    }
+
+    /// Which of the two 550 refusals [error] is; nil for any other error.
+    static func refusal(_ error: NSError) -> String? {
+        guard error.domain == "ASErrorDomain", error.code == 550 else { return nil }
+        let text = [NSDebugDescriptionErrorKey, NSLocalizedFailureReasonErrorKey]
+            .compactMap { error.userInfo[$0] as? String }.joined(separator: " ")
+        if text.contains("CBManagers active") { return "central_alive" }
+        if text.contains("not in foreground") { return "not_active" }
+        return "other"
+    }
+
+    static func name(_ authorization: CBManagerAuthorization) -> String {
+        switch authorization {
+        case .notDetermined: return "not_determined"
+        case .restricted: return "restricted"
+        case .denied: return "denied"
+        case .allowedAlways: return "allowed"
+        @unknown default: return "unknown"
+        }
+    }
+}
+
+/// How many times AccessorySetupKit migration of pre-picker pendants is offered (pure).
+///
+/// Only a sheet the person saw and closed with a pendant still unmigrated counts as a decline. A sheet
+/// iOS refused (550) or a picker error says nothing about the person, and counting those locked
+/// existing installs out of migration for good (SCA-6563). A sheet that never reported back counts: it
+/// holds the central for `migration_timeout`, so it must not do that on every launch.
+enum OmiAccessoryMigrationPolicy {
+    static let maxDeclines = 3
+
+    static func shouldAsk(declines: Int) -> Bool { declines < maxDeclines }
+
+    /// The decline count after a migration ends.
+    static func declines(after current: Int, presented: Bool, timedOut: Bool, remaining: Int) -> Int {
+        if remaining == 0 { return 0 }
+        return presented || timedOut ? current + 1 : current
+    }
+}

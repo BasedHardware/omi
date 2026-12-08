@@ -330,16 +330,16 @@ def test_price_interval_lookup_handles_price_without_recurring(monkeypatch, subs
     assert not sub.price_ids_match_plan_and_interval(configured_alias_price_id, "price_unlimited_annual")
 
 
-def test_reconcile_basic_subscription_without_stored_stripe_id(monkeypatch, subscription_module):
+async def test_reconcile_basic_subscription_without_stored_stripe_id(monkeypatch, subscription_module):
     sub = subscription_module
     stored = SimpleNamespace(plan=PlanType.basic, stripe_subscription_id=None, current_period_end=None)
     recovered = MagicMock()
     recovered.model_dump.return_value = {"stripe_subscription_id": "sub_recovered"}
-    users_db = SimpleNamespace(update_user_subscription=MagicMock())
+    users_db = SimpleNamespace(update_user_subscription=MagicMock(), get_stripe_customer_id=lambda uid: "cus_fixture")
     monkeypatch.setattr(sub, "users_db", users_db)
-    monkeypatch.setattr(sub, "find_active_paid_subscription_for_user", lambda uid: recovered)
+    monkeypatch.setattr(sub, "_find_active_paid_subscription_for_customer", lambda uid, customer_id: recovered)
 
-    assert sub.reconcile_basic_plan_with_stripe("u1", stored) is recovered
+    assert await sub.reconcile_basic_plan_with_stripe("u1", stored) is recovered
     users_db.update_user_subscription.assert_called_once_with("u1", {"stripe_subscription_id": "sub_recovered"})
 
 

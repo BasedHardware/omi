@@ -235,6 +235,9 @@ def evaluate(
         key, cap = check.budget
         ok, detail, _ = budgets.evaluate_budget(key, cap, facts.get('ops'))
         return CheckResult(check, ok, detail)
+    if check.quality is not None:
+        have = (facts.get('quality') or {}).get(check.quality[0])
+        return CheckResult(check, have == check.quality[1], f'{check.quality[0]}={have}')
     if check.recording is not None:
         have = _recording_facts(check, facts)
         wrong = {key: want for key, want in check.fields.items() if have.get(key) != want}
