@@ -14,6 +14,7 @@ from scripts import verify_pusher_image_revision_label as guard
 
 REPO = Path(__file__).resolve().parents[3]
 WORKFLOW = REPO / '.github/workflows/gcp_backend_pusher_auto_deploy.yml'
+MANUAL = REPO / '.github/workflows/gcp_backend_pusher.yml'
 SHA = 'b07ef11b9ba921cceabb75855c1afe0c7c947ffc'
 OTHER_SHA = '9ec43c5c2d1a1a1b3d0f8f7e6d5c4b3a2918f7e6'
 DIGEST = 'sha256:' + '1' * 64
@@ -118,3 +119,20 @@ def test_receipts_cannot_be_recorded_before_the_pushed_digest_is_verified():
     step = text[text.rindex('- name:', build, verify) : record]
     assert '--digest "$PUSHER_IMAGE_DIGEST"' in step
     assert '--expected-sha "$GITHUB_SHA"' in step
+
+
+def test_manual_development_lane_stamps_and_verifies_the_same_image():
+    """The manual workflow also publishes the fat Pusher image for development.
+
+    A source-identity invariant that holds on only one of the two publishing
+    lanes is not an invariant: an operator dispatch would put an unlabelled
+    digest behind the same receipt.
+    """
+    text = MANUAL.read_text(encoding='utf-8')
+    build = text.index('docker build \\\n              --label "org.opencontainers.image.revision=${CHECKED_OUT_SHA}"')
+    resolve = text.index('PUSHER_IMAGE_DIGEST="$(gcloud container images describe', build)
+    verify = text.index('verify_pusher_image_revision_label.py', resolve)
+    assert build < resolve < verify
+    call = text[verify : verify + 300]
+    assert '--digest "$PUSHER_IMAGE_DIGEST"' in call
+    assert '--expected-sha "$CHECKED_OUT_SHA"' in call

@@ -516,7 +516,9 @@ jobs:
               --dockerfile backend/Dockerfile \
               --image gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG}
           else
-            docker build -t gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG} -f backend/pusher/Dockerfile .
+            docker build \
+              --label "org.opencontainers.image.revision=${CHECKED_OUT_SHA}" \
+              -t gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG} -f backend/pusher/Dockerfile .
             python3 backend/scripts/runtime_image_contracts.py smoke \
               --dockerfile backend/pusher/Dockerfile \
               --image gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG}
@@ -538,6 +540,10 @@ jobs:
             echo "PUSHER_IMAGE_DIGEST=$PUSHER_IMAGE_DIGEST"
             echo "PUSHER_IMAGE_REFERENCE=${PUSHER_IMAGE_REPOSITORY}@${PUSHER_IMAGE_DIGEST}"
           } >> "$GITHUB_ENV"
+          python3 backend/scripts/verify_pusher_image_revision_label.py \
+            --repository "$PUSHER_IMAGE_REPOSITORY" \
+            --digest "$PUSHER_IMAGE_DIGEST" \
+            --expected-sha "$CHECKED_OUT_SHA"
 
       - name: Get GKE credentials
         uses: google-github-actions/get-gke-credentials@v3

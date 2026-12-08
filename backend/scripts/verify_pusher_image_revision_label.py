@@ -25,7 +25,6 @@ import json
 import re
 import subprocess
 import sys
-from pathlib import Path
 from typing import Any, Callable
 
 REVISION_LABEL = "org.opencontainers.image.revision"
