@@ -330,7 +330,7 @@ def main() -> None:
             sh([str(HERE / "pull_mercury.py"), "--end", end, "--raw", str(raw)], log, "mercury")
         if "stripe" not in skip:
             sh(
-                [str(HERE / "pull_stripe.py"), "--raw", str(raw), "--end", end],
+                [str(HERE / "pull_stripe.py"), "--raw", str(raw), "--end", end, "--trial-start", start],
                 log,
                 "stripe",
                 required=False,
@@ -372,6 +372,10 @@ def main() -> None:
     stripe_fees = raw / "stripe_fee_daily.json"
     if stripe_fees.exists() and json.loads(stripe_fees.read_text()).get("status") == "skipped":
         sys.stderr.write("WARNING: Stripe fee line unavailable; see pull.log\n")
+
+    stripe_trials = raw / "trial_conversion_daily.json"
+    if stripe_trials.exists() and json.loads(stripe_trials.read_text()).get("status") == "skipped":
+        sys.stderr.write("WARNING: Stripe trial conversion unavailable; see pull.log\n")
 
     log_vendor_balance_skip(raw, skip)
 

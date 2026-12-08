@@ -487,7 +487,12 @@ def test_backup_manifest_uses_exact_artifact_or_pending(monkeypatch):
     _, row, _ = _v3_fixture(monkeypatch)
     monkeypatch.setattr(backup, 'get_conversation', lambda *a: row)
     monkeypatch.setattr(
-        backup, 'plugin_transport', lambda *a: SimpleNamespace(decode=lambda *a: {'sub': 'u', 'conversation_id': 'c'})
+        backup,
+        'plugin_transport',
+        lambda *a: SimpleNamespace(
+            capabilities=frozenset({'backup_audio'}),
+            decode=lambda *a: {'sub': 'u', 'conversation_id': 'c'},
+        ),
     )
     monkeypatch.setattr(backup, 'enforce_account_deletion_http_access', lambda *a: None)
     monkeypatch.setattr(backup, 'get_available_app_by_id', lambda *a: True)
@@ -554,7 +559,12 @@ def test_cached_backup_artifact_keeps_legacy_audio_files_protocol(monkeypatch):
     )
     monkeypatch.setattr(backup, 'get_conversation', lambda *a: row)
     monkeypatch.setattr(
-        backup, 'plugin_transport', lambda *a: SimpleNamespace(decode=lambda *a: {'sub': 'u', 'conversation_id': 'c'})
+        backup,
+        'plugin_transport',
+        lambda *a: SimpleNamespace(
+            capabilities=frozenset({'backup_audio'}),
+            decode=lambda *a: {'sub': 'u', 'conversation_id': 'c'},
+        ),
     )
     monkeypatch.setattr(backup, 'enforce_account_deletion_http_access', lambda *a: None)
     monkeypatch.setattr(backup, 'get_available_app_by_id', lambda *a: True)

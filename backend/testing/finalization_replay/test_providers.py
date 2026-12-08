@@ -189,3 +189,37 @@ def test_wire_usage_uses_content_and_counts_idempotent_completion_once():
         },
         {'feature': 'openai-embeddings', 'input': 2, 'output': 0, 'embedding': True},
     ]
+
+
+def test_v2_operation_replays_only_for_its_bound_owner_and_request():
+    calls = []
+    key = 'operation-key'
+    original = {'prompt': 'synthetic'}
+    headers = {
+        'Authorization': 'Bearer replay-only',
+        'X-Omi-User-Uid': 'fixture-owner',
+        'X-Omi-Request-Id': key,
+        'Idempotency-Key': key,
+    }
+    with provider_server() as server:
+        server.state = SimpleNamespace(uid='fixture-owner', case={})
+
+        def dispatch(_path, body, _headers):
+            calls.append(body)
+            return {'content': body['prompt']}
+
+        server.dispatch = dispatch
+        endpoint = f'http://127.0.0.1:{server.server_port}/v1/chat/completions/operations-v2'
+        with urlopen(Request(endpoint, json.dumps(original).encode(), headers), timeout=2) as response:
+            assert response.headers['X-Omi-Idempotency-Key'] == key
+        with urlopen(Request(f'{endpoint}/{key}', headers=headers), timeout=2) as response:
+            assert json.load(response) == {'content': 'synthetic'}
+        bad_headers = headers | {'X-Omi-User-Uid': 'different-owner'}
+        with pytest.raises(HTTPError) as error:
+            urlopen(Request(f'{endpoint}/{key}', headers=bad_headers), timeout=2)
+        assert error.value.code == 403
+        changed = {'prompt': 'different'}
+        with pytest.raises(HTTPError) as error:
+            urlopen(Request(endpoint, json.dumps(changed).encode(), headers), timeout=2)
+        assert error.value.code == 409
+    assert calls == [original]

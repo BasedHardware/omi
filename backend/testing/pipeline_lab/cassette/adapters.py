@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import wave
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +19,34 @@ from typing import Callable, Protocol, Sequence
 
 from testing.pipeline_lab.cassette.format import BYTES_PER_SECOND, SAMPLE_RATE, Word
 
-_PRICES = Path(__file__).resolve().parents[3] / 'scripts' / 'finops' / 'modulate_prices.json'
+# Public platform.modulate.ai list prices (used when FINOPS_CONFIG_DIR is unset).
+_DEFAULT_MODULATE_PRICES = {
+    'batch_stt': {'micro_usd_per_hour': 30000},
+    'lid': {'micro_usd_per_hour': 10000},
+}
+
+
+def _validated_prices(doc) -> dict:
+    if not isinstance(doc, dict):
+        raise ValueError('modulate_prices.json must be a JSON object')
+    for key in ('batch_stt', 'lid'):
+        micro = (doc.get(key) or {}).get('micro_usd_per_hour') if isinstance(doc.get(key), dict) else None
+        if isinstance(micro, bool) or not isinstance(micro, int) or micro <= 0:
+            raise ValueError(f'modulate_prices.json {key}.micro_usd_per_hour must be a positive integer')
+    return doc
+
+
+def _load_modulate_prices(prices_path: Path | None = None) -> dict:
+    if prices_path is not None:
+        return _validated_prices(json.loads(prices_path.read_text(encoding='utf-8')))
+    cfg_dir = os.environ.get('FINOPS_CONFIG_DIR', '').strip()
+    if cfg_dir:
+        candidate = Path(cfg_dir) / 'modulate_prices.json'
+        if not candidate.is_file():
+            raise FileNotFoundError('FINOPS_CONFIG_DIR is set but has no modulate_prices.json')
+        return _validated_prices(json.loads(candidate.read_text(encoding='utf-8')))
+    # No private config (local lab runs): public list prices.
+    return _DEFAULT_MODULATE_PRICES
 
 
 @dataclass(frozen=True)
@@ -107,9 +135,9 @@ class StubAdapter:
         return STTResponse(list(self.script(request)), self.detected_language, self.provider, self.model)
 
 
-def modulate_card_usd(audio_seconds: float, *, with_lid: bool, prices_path: Path = _PRICES) -> float:
-    """List-price estimate from the repo's finops card (micro-USD per audio hour)."""
-    prices = json.loads(prices_path.read_text())
+def modulate_card_usd(audio_seconds: float, *, with_lid: bool, prices_path: Path | None = None) -> float:
+    """List-price estimate (micro-USD per audio hour)."""
+    prices = _load_modulate_prices(prices_path)
     micro = prices['batch_stt']['micro_usd_per_hour'] + (prices['lid']['micro_usd_per_hour'] if with_lid else 0)
     return micro / 1_000_000 * audio_seconds / 3600
 

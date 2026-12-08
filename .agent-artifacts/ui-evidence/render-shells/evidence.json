@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-agent-card-dark.png",
+      "platform": "mobile-ios",
+      "description": "connect_agent_render_test H1 via pumpHomeShell (dark): current Home/Tasks header and feed, pendant battery pill, calendar/search/settings controls, Connect an Agent card, sample conversations, Ask Omi bar",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-home-gear-callout-light.png",
+      "platform": "mobile-ios",
+      "description": "connect_agent_render_test H2 via pumpHomeShell (light): Settings gear callout pointing at the real header gear over the current Home feed",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-onboarding-ai-tools-dark.png",
+      "platform": "mobile-ios",
+      "description": "connect_agent_render_test O1 via pumpOnboardingShell (dark): AiToolsStep rendered over the real full-bleed onboarding background",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-onboarding-ai-tools-light.png",
+      "platform": "mobile-ios",
+      "description": "connect_agent_render_test O1L via pumpOnboardingShell (light): AiToolsStep rendered over the real full-bleed onboarding background",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-recap-sheet-over-home.png",
+      "platform": "mobile-ios",
+      "description": "connect_agent_render_test R1 via pumpSheetOnShell (light): Daily recap notification sheet opened over the populated HomeRenderShell",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

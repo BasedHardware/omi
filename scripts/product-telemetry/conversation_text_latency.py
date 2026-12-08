@@ -94,6 +94,7 @@ class Conversation:
     finished_at: float
     recordings: tuple[str, ...]
     text_landed_at: float | None = None  # the row's own "speech last landed" stamp
+    document_created_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -512,6 +513,11 @@ class Firestore:
                     return json.load(response)
             except urllib.error.HTTPError as error:
                 last_error = f"{error.code} {error.read().decode(errors='replace')[:300]}"
+                expire = getattr(self._token, "expire", None)
+                if error.code == 401 and attempt == 0 and expire:
+                    # gcloud hands out its cached token, which can run out before our own cache does.
+                    expire()
+                    continue
                 if error.code not in (429, 500, 503):
                     break
             except (urllib.error.URLError, TimeoutError) as error:
@@ -813,6 +819,11 @@ def token_source(configuration: str | None) -> Callable[[], str]:
             cached["at"] = time.time()
         return str(cached["value"])
 
+    def expire() -> None:
+        if not fixed:
+            cached["value"] = ""
+
+    token.expire = expire  # type: ignore[attr-defined]
     return token
 
 

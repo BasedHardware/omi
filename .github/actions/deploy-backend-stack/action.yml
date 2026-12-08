@@ -1021,6 +1021,9 @@ runs:
           --config-env
           --expected-env-state="$RUNNER_TEMP/backend-runtime-env-state.json"
         )
+        # No request-based CPU here: the API service runs in-process background
+        # work after a request returns (transcript imports, maintenance loops),
+        # which CPU throttling starves between requests.
         if [[ -n "$GMP_CANDIDATE_TAG" ]]; then
           args+=(--tag="$GMP_CANDIDATE_TAG")
         fi
@@ -1152,6 +1155,20 @@ runs:
         fi
         echo "max_scale=$MAX_SCALE" >> "$GITHUB_OUTPUT"
 
+    - name: Read worker count from the admitted Sync revision
+      id: selected-sync-workers
+      if: ${{ inputs.cloud_run_service == 'backend-sync' && inputs.runtime_env == 'prod' && inputs.selected_split_binding == '' }}
+      shell: bash
+      env:
+        REVISION: ${{ inputs.rollback_revision }}
+        PROJECT: ${{ inputs.project_id }}
+        REGION: ${{ inputs.region }}
+        MAX_SCALE: ${{ steps.live-max-scale.outputs.max_scale }}
+      run: |
+        set -euo pipefail
+        gcloud run revisions describe "$REVISION" --project="$PROJECT" --region="$REGION" --format=json |
+          python3 -I "$DEPLOY_CONTROL_SCRIPTS/selected_sync_workers.py" "$REVISION" --deployment-max "$MAX_SCALE" >> "$GITHUB_OUTPUT"
+
     - name: Deploy ${{ inputs.service }}-sync to Cloud Run
       if: ${{ (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend-sync') && (inputs.integration_only != 'true' && (success())) }}
       id: deploy-backend-sync
@@ -1170,10 +1187,11 @@ runs:
           ${{ steps.runtime-env.outputs.backend_sync_flags }}
           ${{ steps.runtime-env.outputs.backend_sync_identity_flags }}
           --cpu=2
-          --max-instances=${{ steps.live-max-scale.outputs.max_scale }}
+          --max-instances=${{ steps.selected-sync-workers.outputs.revision_max || steps.live-max-scale.outputs.max_scale }}
           --memory=${{ inputs.runtime_env == 'prod' && steps.ops-memory.outputs.backend_sync || inputs.backend_sync_memory }}
         env_vars: |-
           ${{ steps.runtime-env.outputs.backend_sync_env_vars }}
+          ${{ steps.selected-sync-workers.outputs.assignment }}
           OMI_BACKEND_RELEASE_SHA=${{ inputs.admitted_sha }}
           ${{ steps.sync-routing.outputs.sync_backfill_env_vars }}
         secrets: ${{ steps.runtime-env.outputs.backend_sync_secrets }}
@@ -1395,7 +1413,7 @@ runs:
           --concurrency=${{ inputs.runtime_env == 'prod' && '80' || '40' }}
           --min-instances=${{ inputs.runtime_env == 'prod' && '3' || '0' }}
           --max-instances=${{ steps.live-integration-max-scale.outputs.max_scale }}
-          --no-cpu-throttling
+          ${{ inputs.runtime_env == 'prod' && '--no-cpu-throttling' || '--cpu-throttling' }}
         env_vars: |-
           ${{ steps.runtime-env.outputs.backend_integration_env_vars }}
           OMI_BACKEND_RELEASE_SHA=${{ inputs.admitted_sha }}
@@ -1448,6 +1466,7 @@ runs:
             --config-env
             --expected-env-state="$RUNNER_TEMP/backend-runtime-env-state.json"
           )
+          if [[ "${{ inputs.runtime_env }}" != prod ]]; then args+=(--cpu-throttling); fi
           if [[ -n "$GMP_CANDIDATE_TAG" ]]; then args+=(--tag="$GMP_CANDIDATE_TAG"); fi
           python3 "$DEPLOY_CONTROL_SCRIPTS/attach_cloud_run_gmp_sidecar.py" "${args[@]}"
         done
@@ -1497,6 +1516,12 @@ runs:
                 | [.spec.containers[].env[]? | select(.name == "OMI_BACKEND_RELEASE_SHA") | .value]
                 | unique | if length == 1 then .[0] else error("source stamp missing or ambiguous") end')"
           [[ "$actual" == "$expected" ]] || { echo "Candidate source stamp mismatch: $service" >&2; exit 1; }
+          if [[ "$service" == backend-sync && -n "${{ steps.selected-sync-workers.outputs.count }}" ]]; then
+            observed="$(gcloud run revisions describe "$revision" --region='${{ inputs.region }}' \
+              --project='${{ inputs.project_id }}' --format=json |
+              python3 -I "$DEPLOY_CONTROL_SCRIPTS/selected_sync_workers.py" "$revision" --expected-max '${{ steps.selected-sync-workers.outputs.revision_max }}')"
+            [[ "$observed" == '${{ steps.selected-sync-workers.outputs.count }}' ]] || { echo "Sync worker count mismatch" >&2; exit 1; }
+          fi
         done
 
     - name: Capture exact no-traffic candidate URLs

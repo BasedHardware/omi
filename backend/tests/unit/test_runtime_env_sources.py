@@ -83,8 +83,11 @@ def test_go_queue_erase_setting_is_shared_by_deletion_runtimes(tmp_path, prod_en
     runtime_env = ROOT / 'backend/deploy/runtime_env'
     for name in ('dev', 'prod', 'staging'):
         overlay = yaml.load((runtime_env / f'{name}.overlay.yaml').read_text(), Loader=SAFE_LOADER)
-        if name == 'prod' and prod_enabled is not None:
-            overlay['overlay']['go_queue_erase_required'] = prod_enabled
+        if name == 'prod':
+            if prod_enabled is None:
+                overlay['overlay'].pop('go_queue_erase_required', None)
+            else:
+                overlay['overlay']['go_queue_erase_required'] = prod_enabled
         (tmp_path / f'{name}.overlay.yaml').write_text(yaml.safe_dump(overlay, sort_keys=False))
 
     environments = COMPOSER['compose_manifest'](runtime_env_dir=tmp_path)['environments']

@@ -308,7 +308,7 @@ def test_account_and_conversation_purge_erase_sticky_language_decisions(monkeypa
 
     monkeypatch.setattr(purge.queries, 'owner_documents', owner_documents)
     monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', lambda *a, **k: [])
-    monkeypatch.setattr(purge, 'advance_privacy_generation', lambda *a, **k: 1)
+    monkeypatch.setattr(purge, 'begin_privacy_purge', lambda *a, **k: (1, None))
     monkeypatch.setattr(purge, 'finish_privacy_purge', lambda *a, **k: None)
     monkeypatch.setattr(purge, '_purge_owner_fairness', lambda *a, **k: None)
     monkeypatch.setattr(purge, 'purge_jobstore_owner', lambda *a, **k: 0)

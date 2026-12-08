@@ -173,6 +173,7 @@ func retireQuiet(tx *docstore.Tx, path docstore.Ref, job document, now time.Time
 	}
 	delete(job, "reconcile_after_at")
 	job["status"], job["updated_at"] = quietDone, now
+	job["expires_at"] = now.Add(terminalRetention)
 	if reason != "" {
 		job["last_failure_code"] = reason
 	}

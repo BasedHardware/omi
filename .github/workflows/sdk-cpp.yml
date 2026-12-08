@@ -19,6 +19,11 @@ on:
       - "sdks/device/cpp/**"
       - ".github/workflows/sdk-cpp.yml"
 
+# Checks only read the repository; declare that instead of inheriting the
+# repository default token scope.
+permissions:
+  contents: read
+
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
   # retries instead of hanging 7-10 min until the TCP reset (#22890).

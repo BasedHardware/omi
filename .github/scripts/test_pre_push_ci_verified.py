@@ -39,7 +39,7 @@ REGISTRY_SOURCE = 'LOCK_CONTRACTS = {"gcp_app.yml": LockContract("deploy-app")}\
 def run(name: str, conclusion: str | None, *, status: str = "completed", event: str = "push", path: str = "") -> dict:
     return {
         "name": name,
-        "path": path or f".github/workflows/{name.lower().replace(' ', '_')}.yml",
+        "path": path or f".github/workflows/{name.lower().replace(' ', '-')}.yml",
         "event": event,
         "status": status,
         "conclusion": conclusion,
@@ -78,7 +78,7 @@ def verdict(gh_api, shas=(SHA,), remote=REMOTE):
 
 class VerdictTests(unittest.TestCase):
     def test_green_exact_sha_is_verified(self):
-        ok, lines = verdict(fake_github([run("Backend Checks", "success"), run("Desktop Checks", "skipped")]))
+        ok, lines = verdict(fake_github([run("Backend Unit Tests", "success"), run("Desktop Checks", "skipped")]))
         self.assertTrue(ok, lines)
         self.assertIn("1 successful CI run(s)", lines[0])
 
@@ -90,19 +90,19 @@ class VerdictTests(unittest.TestCase):
     def test_red_run_is_not_verified(self):
         for conclusion in ("failure", "cancelled", "timed_out", "action_required", "startup_failure", "neutral", None):
             with self.subTest(conclusion=conclusion):
-                ok, _ = verdict(fake_github([run("Backend Checks", "success"), run("Repo Checks", conclusion)]))
+                ok, _ = verdict(fake_github([run("Backend Unit Tests", "success"), run("Repo Checks", conclusion)]))
                 self.assertFalse(ok)
 
     def test_pull_request_runs_block_but_never_certify(self):
         # A pull_request run tests the PR merge ref, not this commit's tree.
-        self.assertFalse(verdict(fake_github([run("Backend Checks", "success", event="pull_request")]))[0])
+        self.assertFalse(verdict(fake_github([run("Backend Unit Tests", "success", event="pull_request")]))[0])
         red_pr = run("Repo Checks", "failure", event="pull_request")
-        self.assertFalse(verdict(fake_github([run("Backend Checks", "success"), red_pr]))[0])
+        self.assertFalse(verdict(fake_github([run("Backend Unit Tests", "success"), red_pr]))[0])
         green_pr = run("Repo Checks", "success", event="pull_request")
-        self.assertTrue(verdict(fake_github([run("Backend Checks", "success"), green_pr]))[0])
+        self.assertTrue(verdict(fake_github([run("Backend Unit Tests", "success"), green_pr]))[0])
 
     def test_merge_group_success_certifies(self):
-        self.assertTrue(verdict(fake_github([run("Backend Checks", "success", event="merge_group")]))[0])
+        self.assertTrue(verdict(fake_github([run("Backend Unit Tests", "success", event="merge_group")]))[0])
 
     def test_codeql_dynamic_runs_block_but_never_certify(self):
         codeql = ".github/workflows/dynamic/github-code-scanning/codeql"
@@ -110,19 +110,19 @@ class VerdictTests(unittest.TestCase):
         for status, conclusion in (("completed", "failure"), ("queued", None)):
             with self.subTest(status=status):
                 red = run("Push on main", conclusion, status=status, event="dynamic", path=codeql)
-                self.assertFalse(verdict(fake_github([run("Backend Checks", "success"), red]))[0])
+                self.assertFalse(verdict(fake_github([run("Backend Unit Tests", "success"), red]))[0])
 
     def test_pull_request_target_is_ignored(self):
         base_checkout = run("PR Declined Comment", "success", event="pull_request_target")
         self.assertFalse(verdict(fake_github([base_checkout]))[0])
 
     def test_commit_payload_must_be_the_requested_sha(self):
-        ok, lines = verdict(fake_github([run("Backend Checks", "success")], commit_sha="e" * 40))
+        ok, lines = verdict(fake_github([run("Backend Unit Tests", "success")], commit_sha="e" * 40))
         self.assertFalse(ok)
         self.assertIn("did not return this exact commit", lines[-1])
 
     def test_in_progress_ci_is_not_verified(self):
-        ok, lines = verdict(fake_github([run("Backend Checks", "success"), run("Repo Checks", None, status="in_progress")]))
+        ok, lines = verdict(fake_github([run("Backend Unit Tests", "success"), run("Repo Checks", None, status="in_progress")]))
         self.assertFalse(ok)
         self.assertIn("not terminal", lines[-1])
 
@@ -130,7 +130,7 @@ class VerdictTests(unittest.TestCase):
         for status, conclusion in (("pending", None), ("completed", "cancelled"), ("completed", "failure")):
             with self.subTest(status=status, conclusion=conclusion):
                 deploy = run("Deploy App", conclusion, status=status, path=".github/workflows/gcp_app.yml")
-                self.assertTrue(verdict(fake_github([run("Backend Checks", "success"), deploy]))[0])
+                self.assertTrue(verdict(fake_github([run("Backend Unit Tests", "success"), deploy]))[0])
         green_deploy_only = run("Deploy App", "success", path=".github/workflows/gcp_app.yml")
         self.assertFalse(verdict(fake_github([green_deploy_only]))[0])
 
@@ -138,7 +138,7 @@ class VerdictTests(unittest.TestCase):
         parked = run("Deploy App", None, status="pending", path=".github/workflows/gcp_app.yml")
         for registry in (None, "LOCK_CONTRACTS = (", "OTHER = {}\n"):
             with self.subTest(registry=registry):
-                gh_api = fake_github([run("Backend Checks", "success"), parked], registry=registry)
+                gh_api = fake_github([run("Backend Unit Tests", "success"), parked], registry=registry)
                 self.assertFalse(verdict(gh_api)[0])
 
     def test_deploy_registry_comes_only_from_github_main(self):
@@ -150,15 +150,15 @@ class VerdictTests(unittest.TestCase):
         scheduled = run("Nightly", "success", event="schedule")
         self.assertFalse(verdict(fake_github([scheduled]))[0])
         pending_followup = run("Auto Deploy", None, status="pending", event="workflow_run")
-        self.assertTrue(verdict(fake_github([run("Backend Checks", "success"), pending_followup]))[0])
+        self.assertTrue(verdict(fake_github([run("Backend Unit Tests", "success"), pending_followup]))[0])
 
     def test_tree_mismatch_is_not_verified(self):
-        ok, lines = verdict(fake_github([run("Backend Checks", "success")], tree="c" * 40))
+        ok, lines = verdict(fake_github([run("Backend Unit Tests", "success")], tree="c" * 40))
         self.assertFalse(ok)
         self.assertIn("differs from local tree", lines[-1])
 
     def test_commit_status_must_be_success_when_any_exist(self):
-        green = [run("Backend Checks", "success")]
+        green = [run("Backend Unit Tests", "success")]
         for state in ("failure", "error", "pending"):
             with self.subTest(state=state):
                 self.assertFalse(verdict(fake_github(green, state=state))[0])
@@ -172,7 +172,7 @@ class VerdictTests(unittest.TestCase):
         def gh_api(endpoint: str):
             if other in endpoint and "actions/runs" in endpoint:
                 return [{"workflow_runs": []}]
-            return fake_github([run("Backend Checks", "success")])(endpoint)
+            return fake_github([run("Backend Unit Tests", "success")])(endpoint)
 
         ok, lines = verdict(gh_api, shas=(SHA, other))
         self.assertFalse(ok)
@@ -194,7 +194,7 @@ class VerdictTests(unittest.TestCase):
         self.assertFalse(verdict(lambda _endpoint: None)[0])
 
     def test_non_github_remote_and_short_sha_are_not_verified(self):
-        green = fake_github([run("Backend Checks", "success")])
+        green = fake_github([run("Backend Unit Tests", "success")])
         self.assertFalse(verdict(green, remote="/tmp/local-remote.git")[0])
         self.assertFalse(verdict(green, shas=("abc123",))[0])
         self.assertFalse(verdict(green, shas=())[0])
@@ -227,9 +227,9 @@ if endpoint.endswith("/status"):
     print(json.dumps({{"state": "success"}}))
 elif "actions/runs" in endpoint:
     runs = {{
-        "green": [{{"name": "Backend Checks", "path": ".github/workflows/backend-checks.yml", "event": "push",
+        "green": [{{"name": "Backend Unit Tests", "path": ".github/workflows/backend-unit-tests.yml", "event": "push",
                     "status": "completed", "conclusion": "success", "head_sha": sha}}],
-        "red": [{{"name": "Backend Checks", "path": ".github/workflows/backend-checks.yml", "event": "push",
+        "red": [{{"name": "Backend Unit Tests", "path": ".github/workflows/backend-unit-tests.yml", "event": "push",
                   "status": "completed", "conclusion": "failure", "head_sha": sha}}],
         "unknown": [],
     }}[mode]

@@ -26,6 +26,7 @@ import logging
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from typing import Any, Callable, Iterable, Iterator
 from uuid import uuid4
 
@@ -162,7 +163,7 @@ def _scheduled_at(row: dict) -> datetime | None:
 
 
 def _in_transaction(client: Any, body: Callable[[Any], Any]) -> Any:
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def run(transaction):
         return body(transaction)
 
@@ -383,17 +384,28 @@ def finish_run(
             )
             return False
         release = {'run_token': None, 'lease_generation': None, 'lease_until': None, 'last_outcome': outcome}
+        queue = 'conversation_batch_purge' if collection == COLLECTION else 'conversation_erasure'
         if outcome == 'completed':
             if erased_audio_source_ids is not None and (row.get('audio_source_ids') or []) != erased_audio_source_ids:
                 # A late hold recorded more merge donors after this run claimed the job.
                 transaction.update(ref, {**release, 'due_at': current, 'last_outcome': 'rearmed'})
                 return False
+            if not row.get('post_window'):
+                stage_queue_rows(
+                    transaction,
+                    queue,
+                    'done',
+                    accepted_at=getattr(snapshot, 'create_time', None),
+                    disposition='deleted',
+                )
             transaction.delete(ref)
             return True
         if outcome == 'checkpointed':
             # Progress was made: hand off at once and restart the lost-task backoff.
             transaction.update(ref, {**release, **_schedule(row, current), 'attempts': 0})
             return False
+        if not row.get('post_window'):
+            stage_queue_rows(transaction, queue, 'noop')
         if outcome in {'busy', 'artifact_pending'}:
             wait = BUSY_RETRY_SECONDS if outcome == 'busy' else ARTIFACT_RETRY_SECONDS
             transaction.update(ref, {**release, **_schedule(row, current + timedelta(seconds=wait)), 'attempts': 0})
@@ -549,6 +561,7 @@ def run_job(
     budget_seconds: float = RUN_BUDGET_SECONDS,
 ) -> str:
     """Execute (or resume) one dispatched generation. Raises on a retryable failure."""
+    from database.batch_go_privacy import push_conversation_deletion
     from database.batch_pipeline_conversation_purge import ArtifactUploadPending, PurgeCheckpointed, purge_conversation
 
     # The run's budget and its absolute RPC deadline start at entry: admission is debited too.
@@ -593,6 +606,8 @@ def run_job(
                 purge_conversation(uid, conversation_id, progress, clock=clock)
             if _owes_segments(client, job):
                 raise RuntimeError('batch purge finished with segment erasure still recorded')
+            if not push_conversation_deletion(uid, conversation_id):
+                raise RuntimeError('Go session purge notice unavailable')
         except RunSuperseded:
             finish('checkpointed')  # re-arms rewind and redrive; another owner remains untouched
             return 'superseded'

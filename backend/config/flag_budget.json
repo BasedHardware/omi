@@ -250,6 +250,11 @@
     "BATCH_PIPELINE_MERGE_HEAD_WAIT_SECONDS": {
       "seeded": "2026-10-25"
     },
+    "BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-09",
+      "registry": "config/feature-flags.yaml"
+    },
     "BATCH_PIPELINE_MERGE_STALE_HEAD_PROMOTE_ENABLED": {
       "owner": "q12-post-seal",
       "review_by": "2026-12-18",
@@ -593,6 +598,11 @@
     "BATCH_SKIP_UNCHANGED_CONTROL_WRITE_ENABLED": {
       "owner": "pinecone2 / batch rollout lead",
       "review_by": "2026-12-05"
+    },
+    "BATCH_IOS_LIVE_RECEIPT_OVERLAP_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15",
+      "reason": "Default-off admission switch for SCA-6860 with a reader-first rollout."
     },
     "BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED": {
       "owner": "Goal: Pipeline",
@@ -1018,6 +1028,11 @@
       "review_by": "2026-12-14",
       "registry": "config/feature-flags.yaml"
     },
+    "RECORD_INTAKE_EXTENDED_FRESH_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-09",
+      "registry": "config/feature-flags.yaml"
+    },
     "RECORD_NOTES_EAGER_ENABLED": {
       "owner": "q12-post-seal",
       "review_by": "2026-12-14",
@@ -1190,6 +1205,16 @@
     "SYNC_BACKFILL_USER_DAILY_HOURS": {
       "seeded": "2026-10-25"
     },
+    "WORKER_SYNC_FINALIZATION_CONTROL_AUDIENCE": {
+      "owner": "platform (SCA-3551)",
+      "review_by": "2026-12-14",
+      "reason": "OIDC audience for the authenticated Go sync admission endpoint. Review alongside Slice B serving configuration."
+    },
+    "WORKER_SYNC_FINALIZATION_CONTROL_ORIGIN": {
+      "owner": "platform (SCA-3551)",
+      "review_by": "2026-12-14",
+      "reason": "Service origin for the authenticated Go sync admission endpoint. Review alongside Slice B serving configuration."
+    },
     "SYNC_BACKFILL_WORKER_API_URL": {
       "owner": "infracost / syncsplit",
       "review_by": "2026-12-06",
@@ -1285,6 +1310,10 @@
     "SYNC_RECORD_COVERAGE_WAIT_TTL_SECONDS": {
       "owner": "Goal: Margin (SCA-3376)",
       "review_by": "2026-12-11"
+    },
+    "SYNC_DECODE_FAILURE_TERMINAL_REFUSAL": {
+      "owner": "Goal: Pipeline (SCA-6694)",
+      "review_by": "2027-01-04"
     },
     "SYNC_RECORD_DECODE_FAILURE_MEMO": {
       "owner": "omi-pipeline / SCA-2229",

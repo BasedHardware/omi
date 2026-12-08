@@ -143,6 +143,9 @@ class WalSyncs implements IWalSync {
     return usesIndependentRingDrain ? 'on' : 'holdout';
   }
 
+  /// The capture device attached to the drains right now, or null while none is connected.
+  String? get attachedDeviceId => _device?.id;
+
   String? get fleetRingDeviceId => isRingBufferFirmware(_resolvedFirmware) ? _device?.id : null;
 
   void configureRingDrain(
@@ -537,8 +540,11 @@ class WalSyncs implements IWalSync {
       _phoneSync.deleteAllCorruptedWals(onProgress: onProgress);
 
   /// Bounded phone-only drain used while iOS/Android grants background time.
-  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({IWalSyncProgressListener? progress}) =>
-      _phoneSync.syncLiveCaptureOnly(progress: progress);
+  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({
+    IWalSyncProgressListener? progress,
+    Duration? maxCaptureAge,
+  }) =>
+      _phoneSync.syncLiveCaptureOnly(progress: progress, maxCaptureAge: maxCaptureAge);
 
   @override
   void start() {

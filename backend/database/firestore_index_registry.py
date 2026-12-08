@@ -10,6 +10,7 @@ from database.mcp_read_queries import (
     MCP_DAILY_RECORDINGS_QUERY,
     MCP_MEMORY_FILTER_QUERIES,
     MCP_CONVERSATION_CARD_QUERY_SPECS,
+    MCP_CONVERSATION_INGEST_QUERY,
 )
 from database.review_queries import REVIEW_QUERY_SPECS
 from database.home_feed_queries import HOME_FEED_QUERY_SPECS
@@ -41,6 +42,19 @@ def _contains(field_path: str) -> FirestoreIndexField:
 # These explicit requirements preserve the current deployed index set while
 # callers migrate one compound serving query at a time into QUERY_SPECS.
 INDEX_ONLY_REQUIREMENTS = (
+    # Go SessionWriter.findSessionLive uses ScanChildren, which adds document ID ASC.
+    FirestoreIndexRequirement(
+        'go_batch_session_live_overlap',
+        'conversations',
+        'COLLECTION',
+        (_asc('recording'), _desc('started_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'go_batch_session_live_overlap_for_device',
+        'conversations',
+        'COLLECTION',
+        (_asc('recording'), _asc('client_device_id'), _desc('started_at'), _asc('__name__')),
+    ),
     FirestoreIndexRequirement(
         'native_finish_transcript_coverage',
         'conversation_finalization_jobs',
@@ -2174,6 +2188,7 @@ QUERY_SPECS = (
     CONVERSATIONS_ACTIVE_ORDERED_QUERY,
     CONVERSATIONS_COUNT_CREATED_RANGE_QUERY,
     *MCP_CONVERSATION_CARD_QUERY_SPECS.values(),
+    MCP_CONVERSATION_INGEST_QUERY,
     SYNC_RECORDING_LINEAGE_QUERY,
     FINALIZATION_OLDEST_NONTERMINAL_QUERY,
     FINALIZATION_DEAD_LETTER_STOCK_QUERY,
@@ -2296,6 +2311,7 @@ INDEX_REQUIREMENTS = (
 # Exempting a field only removes single-field indexes — composite indexes declared above are
 # unaffected, so a field named in a composite index can still appear here.
 FIELD_INDEXING_EXEMPTIONS: tuple[tuple[str, str], ...] = (
+    ('llm_gateway_attempts', 'keyed_notes_result'),
     ('sync_backfill_pending', 'payload'),
     ('sync_backfill_sequencer', 'active_payload'),
     ('screen_activity', 'ocrText'),
@@ -2328,6 +2344,8 @@ FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_RE
         'conversations_summary_due_group_ascending', 'conversations', 'summary_due_at', ('ASCENDING',)
     ),
     FieldIndexRequirement('pipeline_ledger_admitted_group_ascending', 'pipeline_ledger', 'admitted_at', ('ASCENDING',)),
+    # SCA-6950: the automatic summary retry sweep reads armed rows by their writer-maintained due clock.
+    FieldIndexRequirement('summary_auto_retry_due_group_ascending', 'summary_auto_retry', 'due_at', ('ASCENDING',)),
     # Census stock: stage equality over the collection group needs its own
     # group-scoped single-field index; automatic indexes are collection-scoped.
     FieldIndexRequirement('pipeline_ledger_stage_group_ascending', 'pipeline_ledger', 'stage', ('ASCENDING',)),

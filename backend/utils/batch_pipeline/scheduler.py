@@ -9,6 +9,8 @@ from threading import Lock
 import uuid
 from time import monotonic, time as wall_time
 
+from database.batch_engine_pin import require_python_admission
+from utils.observability.queue_flow import record_queue_rows
 from database.batch_pipeline_store import Store, Transaction, pull_operation
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_recovery_fence import RecoveryFence
@@ -448,6 +450,7 @@ class Scheduler:
         policy = policy or resolve_batch_policy(item.owner_id)
         key = owner_key(item.owner_id)
         owner = tx.get('owners', key)
+        require_python_admission(owner)
         watermark = owner.get('watermark')
         job = {
             # Unstamped work keeps the legacy document shape; readers default to None.
@@ -1094,6 +1097,7 @@ class Scheduler:
             if state == 'quarantined':
                 record_correctness('failed', seconds=seconds)
             else:
+                record_queue_rows('batch_jobs', 'noop')
                 try:
                     logger.info('event=batch_retry reason=worker_failed outcome=deferred attempt=%d', attempt)
                 except Exception:
@@ -1328,7 +1332,8 @@ class Scheduler:
             and job.get('state') == 'dead'
             and job.get('dead_letter_reason') in {'held_expired', 'input_expiring'}
         )
-        state_ok = job.get('state') == 'quarantined' or held_dead
+        parked = allow_dead and job.get('state') == 'quarantine_parked' and job.get('recovery_state') == 'parked'
+        state_ok = job.get('state') == 'quarantined' or held_dead or parked
         lease_until = job.get('lease_until', 0)
         if (
             not state_ok
@@ -1336,7 +1341,7 @@ class Scheduler:
             # Provider-STT units do not belong to the GPU DRR ring. Their
             # vendor-attempt custody needs its own sanctioned re-drive path.
             or (job.get('stt_route') or {}).get('stt_route') == 'provider'
-            or job.get('recovery_state') not in {'held', 'failed_held'}
+            or (not parked and job.get('recovery_state') not in {'held', 'failed_held'})
             or job.get('result')
             # Expiry retains the legacy dead re-drive contract. Also accept
             # earlier held-expired rows written with merge_pending=False.
@@ -1372,6 +1377,14 @@ class Scheduler:
         control = read_control(tx, scheduler_control_key(job['owner_key']))
         owner = tx.get('owners', job['owner_key'])
         owner['revision'] = owner.get('revision', 0) + 1
+        if job.get('state') == 'quarantine_parked':
+            from utils.batch_pipeline.input_retention import staged_enqueue, TERMINAL_SECONDS
+
+            staged = staged_enqueue(job)
+            if staged is None or now - staged >= TERMINAL_SECONDS:
+                return None
+            job.pop('quarantine_parked_at', None)
+            job.pop('recovery_state', None)
         job.update(state='ready', available_at=now, merge_pending=True, token='', lease_until=0.0, held_requeued_at=now)
         spent = account_held_redrive(job, now) if account else False
         _append(tx, control, job)

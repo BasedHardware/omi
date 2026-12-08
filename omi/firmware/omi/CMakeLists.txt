@@ -17,6 +17,7 @@ file(GLOB app_sources
     src/boot_telemetry_logic.c
     src/safe_mode.c
     src/safe_mode_devices.c
+    src/dock_wake.c
     src/mic.c
     src/battery.c
     src/led.c

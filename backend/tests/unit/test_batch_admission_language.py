@@ -20,7 +20,7 @@ from database.batch_pipeline_intake import admit
 from tests.unit.test_batch_language_eligibility import admitted, upload
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils import funded_processing, stt_cap_dispatch
-from utils.batch_pipeline import intake
+from utils.batch_pipeline import intake, intake_support
 from utils.batch_pipeline.audio import audio_unit
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.repair_lineage import LANGUAGE_KEYS, LINEAGE_KEYS, recorded_lineage
@@ -485,9 +485,9 @@ async def test_inheritance_off_batch_owner_of_a_multilingual_profile_routes_as_m
     if switch is not None:
         monkeypatch.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', switch)
     routes = []
-    original = intake.select_route
+    original = intake_support.select_route
     monkeypatch.setattr(
-        intake, 'select_route', lambda language, **kw: routes.append(language) or original(language, **kw)
+        intake_support, 'select_route', lambda language, **kw: routes.append(language) or original(language, **kw)
     )
     speaking(monkeypatch)
     response, staged, probe = await upload(
@@ -833,9 +833,9 @@ def declared_route(monkeypatch):
 
     monkeypatch.setattr(reliability_experiments, '_resolver', resolver)
     monkeypatch.setattr(reliability_experiments, '_warmer', warmer)
-    original = intake.select_route
+    original = intake_support.select_route
     monkeypatch.setattr(
-        intake, 'select_route', lambda language, **kw: state.routes.append(language) or original(language, **kw)
+        intake_support, 'select_route', lambda language, **kw: state.routes.append(language) or original(language, **kw)
     )
     return state
 
@@ -1022,9 +1022,10 @@ async def test_legacy_sync_on_still_keeps_a_declared_unsupported_profile_upload_
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('on, route', [(False, 'multi'), (True, 'ja')])
-async def test_legacy_sync_on_batch_owner_gets_the_rule_from_before_the_profile(monkeypatch, declared_route, on, route):
-    # A batch_sync_v1 owner skips admission. With legacy on there is no vendor route, so the upload stays on
-    # Parakeet either way; on, its units carry the declared 'ja' (as before PR 26431) instead of a probe verdict.
+async def test_legacy_sync_on_batch_owner_routes_only_a_trusted_declaration_to_provider(
+    monkeypatch, declared_route, on, route
+):
+    # A batch_sync_v1 owner keeps custody. The experiment still decides whether to trust the declaration.
     declared_route.on = on
     speaking(monkeypatch)
     response, job, probe = await committed_upload(
@@ -1037,7 +1038,8 @@ async def test_legacy_sync_on_batch_owner_gets_the_rule_from_before_the_profile(
         **({'real_language': True} if on else {'decision': decision('ja', False)}),
     )
     assert response.status_code == 202 and declared_route.routes == [route]
-    assert job['policy']['stt_route'] == 'parakeet' and job['requires_compute_admission'] is True
+    assert job['policy']['stt_route'] == ('provider' if on else 'parakeet')
+    assert job['requires_compute_admission'] is (not on)
     assert probe.call_args.args[0] == route
 
 

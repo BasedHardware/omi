@@ -213,10 +213,10 @@ def _probe(pcm16: bytes) -> tuple[bytes, float]:
 
 
 def lid_probe_usd(seconds: float) -> float:
-    """List price of one vendor LID probe, from the repo's finops card (``modulate_prices.json``)."""
-    from testing.pipeline_lab.cassette.adapters import _PRICES
+    """List price of one vendor LID probe."""
+    from testing.pipeline_lab.cassette.adapters import _load_modulate_prices
 
-    micro = json.loads(Path(_PRICES).read_text(encoding='utf-8'))['lid']['micro_usd_per_hour']
+    micro = _load_modulate_prices()['lid']['micro_usd_per_hour']
     return micro / 1_000_000 * float(seconds) / 3600
 
 
@@ -240,9 +240,12 @@ class LidCache:
         self.calls = 0
 
     def decision(self, pcm16: bytes):
+        return self.decision_for_probe(*_probe(pcm16))
+
+    def decision_for_probe(self, body: bytes, seconds: float):
+        """The answer for one probe WAV exactly as ``batch_language.probe_wav`` cut it (the vendor's request body)."""
         from utils.stt.batch_language import LanguageDecision
 
-        body, seconds = _probe(pcm16)
         digest = hashlib.sha256(body).hexdigest()
         path = self.directory / f'{digest}.json'
         committed = self.fixtures / f'{digest}.json' if self.fixtures is not None else None

@@ -1,0 +1,60 @@
+{
+  "display": "ActionsLineGraph",
+  "chartSettings": {
+    "xAxis": {
+      "column": "signup_day"
+    },
+    "yAxis": [
+      {
+        "column": "pct_opened_setup",
+        "settings": {
+          "display": {
+            "label": "Opened the Add MCP Server screen",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "pct_connected",
+        "settings": {
+          "display": {
+            "label": "Connected a client",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "pct_retrieved",
+        "settings": {
+          "display": {
+            "label": "Retrieved through MCP",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "xAxisLabel": "Sign-up day (New York)",
+    "showAnnotations": true,
+    "showNullsAsZero": false,
+    "leftYAxisSettings": {
+      "label": "% of new accounts",
+      "startAtZero": true
+    }
+  }
+}

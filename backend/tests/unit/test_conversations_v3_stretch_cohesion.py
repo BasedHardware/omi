@@ -130,6 +130,10 @@ def test_short_media_and_recognized_background_keep_their_visibility_policy(monk
     existing = {row['id']: row for row in rows}
     replay = planner.preserve_finished_windows(windows, existing, {'r': recorded})
     rebuilt = planner.build('synthetic', replay[-1], {'r': recorded}, existing[replay[-1]['existing_id']])
+    # CONVERSATIONS_V3_SURGICAL_COHESION (default on): a shrunk card is judged on its own words.
+    assert rebuilt['id'] == rows[-1]['id'] and rebuilt['home_hidden_reason'] == 'below_word_minimum'
+    monkeypatch.setenv('CONVERSATIONS_V3_SURGICAL_COHESION', 'off')
+    rebuilt = planner.build('synthetic', replay[-1], {'r': recorded}, existing[replay[-1]['existing_id']])
     assert rebuilt['id'] == rows[-1]['id'] and not rebuilt['home_hidden']
 
     disabled = planner.preserve_finished_windows(planner.windows(groups, entries), existing, {'r': recorded})

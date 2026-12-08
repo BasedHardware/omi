@@ -105,6 +105,38 @@ func TestPairedErasureComparesConversationFields(t *testing.T) {
 	}
 }
 
+func TestPaidNotesErasureUsesOnlyProvedBoundPreWipeSnapshots(t *testing.T) {
+	const fixture = "erase-paid-notes-removes-owner-and-jobs"
+	for _, proof := range []string{"bound", "foreign owner", "queue residue", "unknown fixture"} {
+		t.Run(proof, func(t *testing.T) {
+			py, goRun, _ := pairedErasureRuns(t)
+			for _, run := range []*observation{py, goRun} {
+				run.ConversationID, run.OwnerID = fixture, "replay-"+fixture
+				if proof == "unknown fixture" {
+					run.ConversationID, run.OwnerID = "other-erase", "replay-other-erase"
+				}
+			}
+			if proof == "foreign owner" {
+				goRun.OwnerID = "replay-other"
+			}
+			if proof == "queue residue" {
+				mustMap(goRun.Effects["erasure"])["jobs_for_uid"] = json.Number("1")
+			}
+			var diffs []difference
+			pyBefore, goBefore := finalizationBeforeErasure(&diffs, py, goRun)
+			if proof == "bound" {
+				if len(diffs) != 0 || pyBefore.Document == nil || goBefore.Document == nil {
+					t.Fatalf("paired paid-notes snapshots rejected: %+v", diffs)
+				}
+				return
+			}
+			if pyBefore != py || goBefore != goRun || !hasKindPath(diffs, "invalid_binding", "/effects/erasure") {
+				t.Fatalf("unproved erasure used the pre-wipe snapshots: %+v", diffs)
+			}
+		})
+	}
+}
+
 func TestPairedErasureComparesAuthenticatedSpeakerPayloads(t *testing.T) {
 	py, goRun, _ := pairedErasureRuns(t)
 	doc := "users/" + goRun.OwnerID + "/conversations/" + goRun.ConversationID + "/speaker_evidence/current"
@@ -236,9 +268,12 @@ func TestPairedErasureStillRejectsBadFinalizationWitnesses(t *testing.T) {
 			py.BeforeErasure.BatchPrivacy.Fields["generation"] = json.Number("8")
 			mustMap(py.BeforeErasure.Derived[path])["generation"] = json.Number("8")
 		}, func(path string) string { return "/python/derived_documents/" + escapePointer(path) + "/generation" }, "invalid_binding"},
-		{"extra reads before erase", func(py, _ *observation, _ string) {
-			py.BeforeErasure.Cost.Firestore.BatchPrivacyDocumentReads++
-		}, func(string) string { return "/python/firestore_operations/batch_pipeline_privacy_document" }, "invalid_operations"},
+		{"extra reads before erase", func(_, goRun *observation, _ string) {
+			goRun.BeforeErasure.Cost.Firestore.BatchPrivacyDocumentReads++
+		}, func(string) string { return "/go/firestore_operations/batch_pipeline_privacy_document" }, "invalid_operations"},
+		{"extra reads after erase", func(_, goRun *observation, _ string) {
+			goRun.Cost.Firestore.BatchPrivacyDocumentReads++
+		}, func(string) string { return "/go/firestore_operations/batch_pipeline_privacy_document_after_erasure" }, "invalid_operations"},
 		{"Go jobs still present", func(_, goRun *observation, _ string) {
 			mustMap(goRun.Effects["erasure"])["jobs_for_uid"] = json.Number("1")
 		}, func(string) string { return "/effects/erasure" }, "invalid_binding"},

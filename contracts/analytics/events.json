@@ -55,7 +55,8 @@
             "budget_exhausted",
             "scan_unavailable",
             "index_unavailable",
-            "publish_failed"
+            "publish_failed",
+            "directory_sync_failed"
           ]
         },
         "recovered": {
@@ -3978,7 +3979,8 @@
             "on_phone_banner",
             "held_recording",
             "held_recording_detail",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "held_audio"
           ]
         },
         "currentPlan": {
@@ -4085,7 +4087,8 @@
             "on_phone_banner",
             "held_recording",
             "held_recording_detail",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "held_audio"
           ]
         }
       },
@@ -4160,7 +4163,10 @@
             "on_device_at_cap",
             "macos_chat",
             "mobile_mcp_cap",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "settings",
+            "mobile_chat",
+            "on_device_overflow"
           ]
         },
         "provider": {
@@ -4501,7 +4507,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4523,7 +4530,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4545,7 +4553,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4567,7 +4576,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4589,7 +4599,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         },
         "reason": {
@@ -4621,7 +4632,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4899,7 +4911,8 @@
             "on_phone_banner",
             "held_recording",
             "held_recording_detail",
-            "free_minutes_warning"
+            "free_minutes_warning",
+            "held_audio"
           ]
         }
       },
@@ -5501,6 +5514,37 @@
       "correlation": null
     },
     {
+      "id": "walReceiptRecovery",
+      "wire_name": "WAL Receipt Recovery",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "outcome": {
+          "type": "enum",
+          "wire_name": "outcome",
+          "values": [
+            "exact_retry",
+            "overlap_only",
+            "lookup",
+            "hit",
+            "miss",
+            "error",
+            "fallback"
+          ]
+        },
+        "bytesAvoided": {
+          "type": "int",
+          "wire_name": "bytes_avoided"
+        }
+      },
+      "consumers": [
+        "wal-receipt-recovery"
+      ],
+      "correlation": null
+    },
+    {
       "id": "walUploadRefused",
       "wire_name": "WAL Upload Refused",
       "status": "active",
@@ -5750,7 +5794,8 @@
         }
       },
       "consumers": [
-        "pendant-ring-read-disconnects"
+        "pendant-ring-read-disconnects",
+        "device-link-build-health"
       ],
       "correlation": null
     },
@@ -6019,6 +6064,48 @@
       },
       "consumers": [
         "orphan-audio-reclaim"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "orphanAudioReceiptless",
+      "wire_name": "Orphan Audio Receiptless Custody",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "phase": {
+          "type": "enum",
+          "wire_name": "phase",
+          "values": [
+            "recovery",
+            "reclaim"
+          ]
+        },
+        "receiptlessManagedCount": {
+          "type": "int",
+          "wire_name": "receiptless_managed_count"
+        },
+        "receiptlessManagedBytes": {
+          "type": "int",
+          "wire_name": "receiptless_managed_bytes"
+        },
+        "managedReceiptMissingSkipCount": {
+          "type": "int",
+          "wire_name": "managed_receipt_missing_skip_count"
+        },
+        "receiptScanTruncated": {
+          "type": "bool",
+          "wire_name": "receipt_scan_truncated"
+        },
+        "censusComplete": {
+          "type": "bool",
+          "wire_name": "census_complete"
+        }
+      },
+      "consumers": [
+        "orphan-audio-receiptless"
       ],
       "correlation": null
     },
@@ -7061,6 +7148,211 @@
       "properties": {},
       "consumers": [
         "pendant-stop-question"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "captureStallEpisode",
+      "wire_name": "Capture Stall Episode",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "transition": {
+          "type": "enum",
+          "wire_name": "transition",
+          "values": [
+            "entered",
+            "cleared"
+          ]
+        },
+        "condition": {
+          "type": "enum",
+          "wire_name": "condition",
+          "values": [
+            "phone_queue",
+            "device_audio"
+          ]
+        },
+        "pendingSecondsBucket": {
+          "type": "enum",
+          "wire_name": "pending_seconds_bucket",
+          "values": [
+            "to_15_min",
+            "to_30_min",
+            "to_60_min",
+            "to_120_min",
+            "to_240_min",
+            "to_480_min",
+            "over_480_min"
+          ]
+        },
+        "stalledHours": {
+          "type": "int",
+          "wire_name": "stalled_hours"
+        },
+        "networkUp": {
+          "type": "bool",
+          "wire_name": "network_up"
+        },
+        "deviceConnected": {
+          "type": "bool",
+          "wire_name": "device_connected"
+        }
+      },
+      "consumers": [
+        "capture-stall-prevalence"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "agentConnectOptionTapped",
+      "wire_name": "Agent Connect Option Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "surface": {
+          "type": "enum",
+          "wire_name": "surface",
+          "values": [
+            "settings",
+            "home_card",
+            "onboarding"
+          ]
+        },
+        "option": {
+          "type": "enum",
+          "wire_name": "option",
+          "values": [
+            "chatgpt",
+            "claude",
+            "dot",
+            "duet",
+            "muse",
+            "grok_bot",
+            "instinct",
+            "hermes",
+            "openclaw",
+            "custom",
+            "add_agent"
+          ]
+        }
+      },
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "agentKeyCreated",
+      "wire_name": "Agent Key Created",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "agent": {
+          "type": "enum",
+          "wire_name": "agent",
+          "values": [
+            "grok_bot",
+            "instinct",
+            "hermes",
+            "openclaw",
+            "custom"
+          ]
+        },
+        "method": {
+          "type": "enum",
+          "wire_name": "method",
+          "values": [
+            "prompt",
+            "key"
+          ]
+        }
+      },
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onboardingAiToolsAnswered",
+      "wire_name": "Onboarding AI Tools Answered",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "chatgpt": {
+          "type": "bool",
+          "wire_name": "chatgpt"
+        },
+        "claude": {
+          "type": "bool",
+          "wire_name": "claude"
+        },
+        "codingAgents": {
+          "type": "bool",
+          "wire_name": "coding_agents"
+        },
+        "personalAgents": {
+          "type": "bool",
+          "wire_name": "personal_agents"
+        },
+        "other": {
+          "type": "bool",
+          "wire_name": "other"
+        },
+        "none": {
+          "type": "bool",
+          "wire_name": "none"
+        }
+      },
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeAgentCardShown",
+      "wire_name": "Home Agent Card Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeAgentCardTapped",
+      "wire_name": "Home Agent Card Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "agent-connect"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "homeAgentCardDismissed",
+      "wire_name": "Home Agent Card Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "agent-connect"
       ],
       "correlation": null
     }
