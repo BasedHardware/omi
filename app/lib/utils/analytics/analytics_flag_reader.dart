@@ -1,5 +1,20 @@
 part of 'analytics_manager.dart';
 
+/// A finished Omi flag reload: the settled identity it was for, whether it succeeded, and when.
+typedef FlagReload = ({String identity, bool ok, DateTime at});
+
+/// The last finished reload ([AnalyticsManager.flagReloads]), and the one running with its identity.
+/// Concurrent reloads for one identity share a request, so a gate can follow another's answer.
+final ValueNotifier<FlagReload?> _flagReloads = ValueNotifier(null);
+Future<bool>? _reloadInFlight;
+String? _reloadInFlightFor;
+
+void _resetFlagReloads() {
+  _flagReloads.value = null;
+  _reloadInFlight = null;
+  _reloadInFlightFor = null;
+}
+
 extension AnalyticsFlagReader on AnalyticsManager {
   /// Synchronous reads use the same settled-identity fence as async flag reads.
   bool refactorClientsEnabled(String key) {
@@ -24,25 +39,27 @@ extension AnalyticsFlagReader on AnalyticsManager {
     }
   }
 
-  /// Reloads the account's flags, joining a reload already running, and publishes the outcome on
-  /// [AnalyticsManager.flagReloads] while the identity it was for is still the settled one.
+  /// Reloads the account's flags, joining a reload already running for the same identity, and
+  /// publishes the outcome on [AnalyticsManager.flagReloads] while that identity is still settled.
   Future<bool> _sharedReload(AnalyticsFeatureFlagAdapter adapter) {
-    final running = AnalyticsManager._reloadInFlight;
-    if (running != null) return running;
     final identity = AnalyticsManager._settledDistinctId;
+    final running = _reloadInFlight;
+    // Only a reload for the identity settled now: one started for the previous account is not joined.
+    if (running != null && _reloadInFlightFor == identity) return running;
     late final Future<bool> reload;
     reload = () async {
       var ok = false;
       try {
         ok = await adapter.reloadFeatureFlags();
       } catch (_) {}
-      if (identical(AnalyticsManager._reloadInFlight, reload)) AnalyticsManager._reloadInFlight = null;
+      if (identical(_reloadInFlight, reload)) _reloadInFlight = _reloadInFlightFor = null;
       if (identity != null && identical(identity, AnalyticsManager._settledDistinctId)) {
-        AnalyticsManager._flagReloads.value = (identity: identity, ok: ok, at: DateTime.now());
+        _flagReloads.value = (identity: identity, ok: ok, at: DateTime.now());
       }
       return ok;
     }();
-    AnalyticsManager._reloadInFlight = reload;
+    _reloadInFlight = reload;
+    _reloadInFlightFor = identity;
     return reload;
   }
 
