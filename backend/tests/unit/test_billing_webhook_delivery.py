@@ -11,7 +11,7 @@ from config.plan_catalog import RECOGNIZED_STRIPE_PRICE_PLAN_TYPES
 from database import redis_db, stripe_event_ledger
 from models.users import PlanType, Subscription
 from routers import payment
-from utils import product_telemetry, stripe_webhook_ledger
+from utils import notification_dispatch, product_telemetry, stripe_webhook_ledger
 from utils.observability import billing_webhook, subscription_events
 
 
@@ -338,6 +338,7 @@ def _recovery_event(status='past_due', previous_status='active', previous_invoic
 @pytest.fixture
 def recovery_lane(monkeypatch):
     monkeypatch.delenv('PAYMENT_RECOVERY_NOTIFICATION_ENABLED', raising=False)
+    monkeypatch.delenv('TRIAL_DECLINE_PUSH_MODE', raising=False)
     state = SimpleNamespace(
         calls=[],
         notifications=[],
@@ -684,5 +685,155 @@ def test_duplicate_transition_delivery_is_suppressed_by_existing_ledger(recovery
         assert recovery_lane.claims == {('user-fixture', 'in-recovery')}
         assert recovery_lane.calls.count(('claim', 'user-fixture', 'in-recovery')) == 1
         assert recovery_lane.calls.count(('write', 'user-fixture')) == 1
+
+    asyncio.run(run())
+
+
+def _trial_decline_event(event_id='evt-trial-decline'):
+    event = _recovery_event(previous_status='trialing')
+    event['id'] = event_id
+    subscription = event['data']['object']
+    subscription['trial_end'] = subscription['current_period_start']
+    return event
+
+
+@pytest.fixture
+def trial_lane(recovery_lane):
+    recovery_lane.invoice['next_payment_attempt'] = 1758900000
+    return recovery_lane
+
+
+TRIAL_PUSH = {
+    'uid': 'user-fixture',
+    'title': 'Your card was declined',
+    'body': 'Your Omi plan did not start. Update your card to turn it on.',
+    'data': {'type': 'payment_issue', 'navigate_to': '/conversations'},
+}
+
+
+@pytest.mark.parametrize('mode', [None, 'off', 'yes', 'ON!', ''])
+def test_trial_decline_push_is_off_by_default_and_for_unreadable_values(trial_lane, monkeypatch, mode):
+    if mode is not None:
+        monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', mode)
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(_trial_decline_event(), tasks)
+        await tasks()
+        # The renewal switch (default on) still reads the invoice; nothing is claimed or sent.
+        assert trial_lane.calls == [('write', 'user-fixture'), ('invoice', 'in-recovery')]
+        assert trial_lane.notifications == []
+
+    asyncio.run(run())
+
+
+def test_trial_decline_push_off_reads_nothing_when_the_renewal_push_is_off(trial_lane, monkeypatch):
+    monkeypatch.setenv('PAYMENT_RECOVERY_NOTIFICATION_ENABLED', 'off')
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(_trial_decline_event(), tasks)
+        await tasks()
+        assert trial_lane.calls == [('write', 'user-fixture')]
+        assert trial_lane.notifications == []
+
+    asyncio.run(run())
+
+
+def test_trial_decline_dry_run_claims_and_sends_nothing(trial_lane, monkeypatch, caplog):
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'dry_run')
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(_trial_decline_event(), tasks)
+        await tasks()
+        assert trial_lane.calls == [('write', 'user-fixture'), ('invoice', 'in-recovery')]
+        assert trial_lane.claims == set()
+        assert trial_lane.notifications == []
+
+    with caplog.at_level('INFO', logger=payment.logger.name):
+        asyncio.run(run())
+    assert 'trial decline push dry_run would_send uid=user-fixture' in caplog.text
+
+
+@pytest.mark.parametrize('renewal_switch', [None, 'off'])
+def test_trial_decline_push_on_sends_once_per_invoice_with_its_own_copy(trial_lane, monkeypatch, renewal_switch):
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'on')
+    if renewal_switch:
+        monkeypatch.setenv('PAYMENT_RECOVERY_NOTIFICATION_ENABLED', renewal_switch)
+
+    async def run():
+        for event_id in ('evt-trial-decline', 'evt-trial-decline-retry'):
+            tasks = BackgroundTasks()
+            await payment._handle_stripe_event(_trial_decline_event(event_id), tasks)
+            await tasks()
+        assert trial_lane.notifications == [TRIAL_PUSH]
+        assert trial_lane.claims == {('user-fixture', 'in-recovery')}
+
+    asyncio.run(run())
+
+
+def test_trial_decline_push_uses_the_renewal_kind_source_and_dispatcher(trial_lane, monkeypatch):
+    """Same NotificationKind, source and dispatcher as the renewal push, so the same delivery rules apply."""
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'on')
+    intents = []
+    monkeypatch.setattr(payment, 'dispatch_notification', intents.append)
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(_trial_decline_event(), tasks)
+        await tasks()
+
+    asyncio.run(run())
+    assert [(i.kind, i.source, i.policy) for i in intents] == [
+        (
+            notification_dispatch.NotificationKind.PAYMENT_RECOVERY,
+            'stripe_subscription_recovery',
+            notification_dispatch.NotificationPolicy.DIRECT,
+        )
+    ]
+
+
+def test_trial_decline_push_respects_the_account_deletion_block(monkeypatch):
+    """The dispatcher's only per-user suppression applies to this push exactly as to the renewal push."""
+    sent = []
+    dispatcher = notification_dispatch.NotificationDispatcher(
+        deletion_blocks=lambda uid: True, sync_delivery=lambda *args: sent.append(args) or 1
+    )
+    intent = notification_dispatch.NotificationIntent(
+        user_id='user-fixture',
+        title=TRIAL_PUSH['title'],
+        body=TRIAL_PUSH['body'],
+        source='stripe_subscription_recovery',
+        kind=notification_dispatch.NotificationKind.PAYMENT_RECOVERY,
+        data=TRIAL_PUSH['data'],
+    )
+
+    assert dispatcher.dispatch(intent).status == notification_dispatch.NotificationDispatchStatus.SUPPRESSED
+    assert sent == []
+
+
+def test_trial_decline_push_on_sends_nothing_once_stripe_stopped_retrying(trial_lane, monkeypatch):
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'on')
+    trial_lane.invoice['next_payment_attempt'] = None
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(_trial_decline_event(), tasks)
+        await tasks()
+        assert trial_lane.claims == set()
+        assert trial_lane.notifications == []
+
+    asyncio.run(run())
+
+
+def test_renewal_push_is_unchanged_when_the_trial_push_is_on(recovery_lane, monkeypatch):
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'on')
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(_recovery_event(), tasks)
+        await tasks()
+        assert [n['title'] for n in recovery_lane.notifications] == ['Payment declined']
 
     asyncio.run(run())

@@ -4598,6 +4598,7 @@
     "referralClaimShort": "Hämta",
     "paymentDeclinedTitle": "Ditt kort nekades",
     "paymentDeclinedMonthlyMessage": "Uppdatera kortet, eller få tillbaka {plan} för {price} i månaden",
+    "trialChargeDeclinedMessage": "Din Omi-plan startade inte. Uppdatera ditt kort för att slå på den.",
     "paymentDeclinedMessage": "Uppdatera kortet för att få tillbaka {plan}",
     "hasLinkedTasksLabel": "Har länkade uppgifter",
     "hasTasksFilter": "Med uppgifter",

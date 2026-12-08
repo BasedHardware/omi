@@ -15254,6 +15254,10 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage =>
+      'ನಿಮ್ಮ Omi ಪ್ಲಾನ್ ಪ್ರಾರಂಭವಾಗಲಿಲ್ಲ. ಅದನ್ನು ಆನ್ ಮಾಡಲು ನಿಮ್ಮ ಕಾರ್ಡ್ ಅನ್ನು ಅಪ್‌ಡೇಟ್ ಮಾಡಿ.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan ಮರಳಿ ಪಡೆಯಲು ಕಾರ್ಡ್ ನವೀಕರಿಸಿ';
   }

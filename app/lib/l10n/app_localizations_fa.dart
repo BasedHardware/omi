@@ -15203,6 +15203,9 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'طرح Omi شما شروع نشد. برای فعال کردن آن، کارت خود را به‌روز کنید.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'برای بازگرداندن $plan کارت را به‌روزرسانی کنید';
   }

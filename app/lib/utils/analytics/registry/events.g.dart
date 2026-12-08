@@ -3800,27 +3800,30 @@ final class WalUploadRefused extends RegisteredEvent {
 }
 
 final class SubscriptionPaymentIssueShown extends RegisteredEvent {
-  const SubscriptionPaymentIssueShown();
+  const SubscriptionPaymentIssueShown({this.trialChargeDeclined});
+  final int? trialChargeDeclined;
   @override
   String get wireName => "Subscription Payment Issue Shown";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (trialChargeDeclined != null) "trial_charge_declined": trialChargeDeclined!};
 }
 
 final class SubscriptionPaymentIssueUpdateTapped extends RegisteredEvent {
-  const SubscriptionPaymentIssueUpdateTapped();
+  const SubscriptionPaymentIssueUpdateTapped({this.trialChargeDeclined});
+  final int? trialChargeDeclined;
   @override
   String get wireName => "Subscription Payment Issue Update Tapped";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (trialChargeDeclined != null) "trial_charge_declined": trialChargeDeclined!};
 }
 
 final class SubscriptionPaymentIssuePortalOpened extends RegisteredEvent {
-  const SubscriptionPaymentIssuePortalOpened();
+  const SubscriptionPaymentIssuePortalOpened({this.trialChargeDeclined});
+  final int? trialChargeDeclined;
   @override
   String get wireName => "Subscription Payment Issue Portal Opened";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (trialChargeDeclined != null) "trial_charge_declined": trialChargeDeclined!};
 }
 
 final class SubscriptionPaymentIssueMonthlyShown extends RegisteredEvent {

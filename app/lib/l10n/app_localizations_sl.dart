@@ -15230,6 +15230,9 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Vaš paket Omi se ni začel. Posodobite kartico, da ga vklopite.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Posodobite kartico, da znova dobite $plan';
   }

@@ -4598,6 +4598,7 @@
     "referralClaimShort": "Atsiimti",
     "paymentDeclinedTitle": "Jūsų kortelė atmesta",
     "paymentDeclinedMonthlyMessage": "Atnaujinkite kortelę arba vėl naudokite {plan} už {price} per mėnesį",
+    "trialChargeDeclinedMessage": "Jūsų Omi planas neprasidėjo. Atnaujinkite kortelę, kad jį įjungtumėte.",
     "paymentDeclinedMessage": "Atnaujinkite kortelę, kad vėl naudotumėte {plan}",
     "hasLinkedTasksLabel": "Yra susietų užduočių",
     "hasTasksFilter": "Su užduotimis",

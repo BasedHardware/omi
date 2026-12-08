@@ -12104,6 +12104,7 @@
     "referralClaimShort": "பெறுக",
     "paymentDeclinedTitle": "உங்கள் கார்டு நிராகரிக்கப்பட்டது",
     "paymentDeclinedMonthlyMessage": "கார்டைப் புதுப்பிக்கவும், அல்லது {plan} ஐ மாதம் {price}க்கு மீண்டும் பெறவும்",
+    "trialChargeDeclinedMessage": "உங்கள் Omi திட்டம் தொடங்கவில்லை. அதை இயக்க உங்கள் கார்டைப் புதுப்பிக்கவும்.",
     "paymentDeclinedMessage": "{plan} மீண்டும் பெற கார்டைப் புதுப்பிக்கவும்",
     "hasLinkedTasksLabel": "இணைக்கப்பட்ட பணிகள் உள்ளன",
     "hasTasksFilter": "பணிகள் உள்ளவை",

@@ -15267,6 +15267,9 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Planul tău Omi nu a început. Actualizează cardul pentru a-l activa.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Actualizați cardul pentru a recupera $plan';
   }

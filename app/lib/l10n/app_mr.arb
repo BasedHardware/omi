@@ -12104,6 +12104,7 @@
     "referralClaimShort": "मिळवा",
     "paymentDeclinedTitle": "तुमचे कार्ड नाकारले गेले",
     "paymentDeclinedMonthlyMessage": "कार्ड अपडेट करा, किंवा {plan} महिन्याला {price} मध्ये परत मिळवा",
+    "trialChargeDeclinedMessage": "तुमचा Omi प्लॅन सुरू झाला नाही. तो सुरू करण्यासाठी तुमचे कार्ड अपडेट करा.",
     "paymentDeclinedMessage": "{plan} परत मिळवण्यासाठी कार्ड अपडेट करा",
     "hasLinkedTasksLabel": "जोडलेली कार्ये आहेत",
     "hasTasksFilter": "कार्ये असलेले",

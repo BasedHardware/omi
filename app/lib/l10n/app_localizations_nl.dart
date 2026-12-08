@@ -15246,6 +15246,9 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Je Omi-abonnement is niet gestart. Werk je kaart bij om het aan te zetten.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Werk je kaart bij om $plan terug te krijgen';
   }

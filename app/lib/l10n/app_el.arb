@@ -4598,6 +4598,7 @@
     "referralClaimShort": "Λήψη",
     "paymentDeclinedTitle": "Η κάρτα σας απορρίφθηκε",
     "paymentDeclinedMonthlyMessage": "Ενημερώστε την κάρτα ή αποκτήστε ξανά το {plan} με {price} τον μήνα",
+    "trialChargeDeclinedMessage": "Το πρόγραμμα Omi δεν ξεκίνησε. Ενημερώστε την κάρτα σας για να το ενεργοποιήσετε.",
     "paymentDeclinedMessage": "Ενημερώστε την κάρτα για να αποκτήσετε ξανά το {plan}",
     "hasLinkedTasksLabel": "Έχει συνδεδεμένες εργασίες",
     "hasTasksFilter": "Με εργασίες",

@@ -15239,6 +15239,9 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Vaš Omi plan nije započeo. Ažurirajte karticu da ga uključite.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Ažurirajte karticu kako biste vratili $plan';
   }

@@ -4598,6 +4598,7 @@
     "referralClaimShort": "Získať",
     "paymentDeclinedTitle": "Vaša karta bola zamietnutá",
     "paymentDeclinedMonthlyMessage": "Aktualizujte kartu alebo obnovte {plan} za {price} mesačne",
+    "trialChargeDeclinedMessage": "Váš plán Omi sa nezačal. Aktualizujte kartu a zapnite ho.",
     "paymentDeclinedMessage": "Aktualizujte kartu a obnovte {plan}",
     "hasLinkedTasksLabel": "Má prepojené úlohy",
     "hasTasksFilter": "S úlohami",

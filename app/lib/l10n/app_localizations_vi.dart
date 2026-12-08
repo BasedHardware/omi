@@ -15205,6 +15205,9 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Gói Omi của bạn chưa bắt đầu. Hãy cập nhật thẻ để bật gói.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Cập nhật thẻ để dùng lại $plan';
   }

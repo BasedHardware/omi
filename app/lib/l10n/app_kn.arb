@@ -12104,6 +12104,7 @@
     "referralClaimShort": "ಪಡೆಯಿರಿ",
     "paymentDeclinedTitle": "ನಿಮ್ಮ ಕಾರ್ಡ್ ನಿರಾಕರಿಸಲಾಗಿದೆ",
     "paymentDeclinedMonthlyMessage": "ಕಾರ್ಡ್ ನವೀಕರಿಸಿ, ಅಥವಾ {plan} ಅನ್ನು ತಿಂಗಳಿಗೆ {price} ಗೆ ಮರಳಿ ಪಡೆಯಿರಿ",
+    "trialChargeDeclinedMessage": "ನಿಮ್ಮ Omi ಪ್ಲಾನ್ ಪ್ರಾರಂಭವಾಗಲಿಲ್ಲ. ಅದನ್ನು ಆನ್ ಮಾಡಲು ನಿಮ್ಮ ಕಾರ್ಡ್ ಅನ್ನು ಅಪ್‌ಡೇಟ್ ಮಾಡಿ.",
     "paymentDeclinedMessage": "{plan} ಮರಳಿ ಪಡೆಯಲು ಕಾರ್ಡ್ ನವೀಕರಿಸಿ",
     "hasLinkedTasksLabel": "ಲಿಂಕ್ ಮಾಡಿದ ಕಾರ್ಯಗಳಿವೆ",
     "hasTasksFilter": "ಕಾರ್ಯಗಳಿವೆ",

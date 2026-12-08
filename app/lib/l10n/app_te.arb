@@ -12104,6 +12104,7 @@
     "referralClaimShort": "పొందండి",
     "paymentDeclinedTitle": "మీ కార్డ్ తిరస్కరించబడింది",
     "paymentDeclinedMonthlyMessage": "కార్డును అప్‌డేట్ చేయండి, లేదా {plan}ను నెలకు {price}తో తిరిగి పొందండి",
+    "trialChargeDeclinedMessage": "మీ Omi ప్లాన్ ప్రారంభం కాలేదు. దాన్ని ఆన్ చేయడానికి మీ కార్డ్‌ను అప్‌డేట్ చేయండి.",
     "paymentDeclinedMessage": "{plan} తిరిగి పొందడానికి కార్డును అప్‌డేట్ చేయండి",
     "hasLinkedTasksLabel": "లింక్ చేసిన పనులు ఉన్నాయి",
     "hasTasksFilter": "పనులు ఉన్నాయి",

@@ -4633,6 +4633,7 @@
     "referralClaimShort": "Odbierz",
     "paymentDeclinedTitle": "Twoja karta została odrzucona",
     "paymentDeclinedMonthlyMessage": "Zaktualizuj kartę lub odzyskaj {plan} za {price} miesięcznie",
+    "trialChargeDeclinedMessage": "Twój plan Omi się nie rozpoczął. Zaktualizuj kartę, aby go włączyć.",
     "paymentDeclinedMessage": "Zaktualizuj kartę, aby odzyskać {plan}",
     "hasLinkedTasksLabel": "Zawiera powiązane zadania",
     "hasTasksFilter": "Z zadaniami",

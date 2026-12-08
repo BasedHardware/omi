@@ -12104,6 +12104,7 @@
     "referralClaimShort": "নিন",
     "paymentDeclinedTitle": "আপনার কার্ড প্রত্যাখ্যাত হয়েছে",
     "paymentDeclinedMonthlyMessage": "কার্ডটি আপডেট করুন, অথবা {plan} আবার পান মাসে {price}-এ",
+    "trialChargeDeclinedMessage": "আপনার Omi প্ল্যান শুরু হয়নি। চালু করতে আপনার কার্ড আপডেট করুন।",
     "paymentDeclinedMessage": "আবার {plan} পেতে কার্ডটি আপডেট করুন",
     "hasLinkedTasksLabel": "সংযুক্ত কাজ আছে",
     "hasTasksFilter": "কাজ আছে",

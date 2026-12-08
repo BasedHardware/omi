@@ -4598,6 +4598,7 @@
     "referralClaimShort": "Reclama",
     "paymentDeclinedTitle": "La teva targeta ha estat rebutjada",
     "paymentDeclinedMonthlyMessage": "Actualitza-la o recupera {plan} per {price} al mes",
+    "trialChargeDeclinedMessage": "El teu pla d'Omi no ha començat. Actualitza la targeta per activar-lo.",
     "paymentDeclinedMessage": "Actualitza-la per recuperar {plan}",
     "hasLinkedTasksLabel": "Té tasques vinculades",
     "hasTasksFilter": "Amb tasques",

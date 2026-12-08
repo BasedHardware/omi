@@ -4598,6 +4598,7 @@
     "referralClaimShort": "รับ",
     "paymentDeclinedTitle": "บัตรของคุณถูกปฏิเสธ",
     "paymentDeclinedMonthlyMessage": "อัปเดตบัตร หรือกลับมาใช้ {plan} ในราคา {price} ต่อเดือน",
+    "trialChargeDeclinedMessage": "แพ็กเกจ Omi ของคุณยังไม่เริ่ม อัปเดตบัตรเพื่อเปิดใช้งาน",
     "paymentDeclinedMessage": "อัปเดตบัตรเพื่อกลับมาใช้ {plan}",
     "hasLinkedTasksLabel": "มีงานที่เชื่อมโยง",
     "hasTasksFilter": "มีงาน",

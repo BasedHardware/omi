@@ -12104,6 +12104,7 @@
     "referralClaimShort": "Preuzmi",
     "paymentDeclinedTitle": "Vaša kartica je odbijena",
     "paymentDeclinedMonthlyMessage": "Ažurirajte karticu ili vratite {plan} za {price} mjesečno",
+    "trialChargeDeclinedMessage": "Vaš Omi plan nije započeo. Ažurirajte karticu da ga uključite.",
     "paymentDeclinedMessage": "Ažurirajte karticu kako biste vratili {plan}",
     "hasLinkedTasksLabel": "Ima povezane zadatke",
     "hasTasksFilter": "Sa zadacima",

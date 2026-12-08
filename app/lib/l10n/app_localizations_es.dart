@@ -15249,6 +15249,9 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Tu plan de Omi no empezó. Actualiza tu tarjeta para activarlo.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Actualízala para recuperar $plan';
   }

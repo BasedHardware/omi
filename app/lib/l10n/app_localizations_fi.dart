@@ -15209,6 +15209,9 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Omi-tilauksesi ei alkanut. Päivitä korttisi ottaaksesi sen käyttöön.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Päivitä kortti saadaksesi $plan takaisin';
   }

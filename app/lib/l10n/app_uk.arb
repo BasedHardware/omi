@@ -4598,6 +4598,7 @@
     "referralClaimShort": "Отримати",
     "paymentDeclinedTitle": "Вашу картку відхилено",
     "paymentDeclinedMonthlyMessage": "Оновіть картку або поверніть {plan} за {price} на місяць",
+    "trialChargeDeclinedMessage": "Ваш план Omi не розпочався. Оновіть картку, щоб увімкнути його.",
     "paymentDeclinedMessage": "Оновіть картку, щоб повернути {plan}",
     "hasLinkedTasksLabel": "Є пов’язані завдання",
     "hasTasksFilter": "Із завданнями",

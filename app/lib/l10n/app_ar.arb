@@ -4598,6 +4598,7 @@
     "referralClaimShort": "استلام",
     "paymentDeclinedTitle": "تم رفض بطاقتك",
     "paymentDeclinedMonthlyMessage": "حدّثها، أو استعد {plan} مقابل {price} شهريًا",
+    "trialChargeDeclinedMessage": "لم تبدأ خطة Omi الخاصة بك. حدّث بطاقتك لتفعيلها.",
     "paymentDeclinedMessage": "حدّث بطاقتك لاستعادة {plan}",
     "hasLinkedTasksLabel": "توجد مهام مرتبطة",
     "hasTasksFilter": "بها مهام",

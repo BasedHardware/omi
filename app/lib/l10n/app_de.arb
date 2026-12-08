@@ -4598,6 +4598,7 @@
     "referralClaimShort": "Einlösen",
     "paymentDeclinedTitle": "Ihre Karte wurde abgelehnt",
     "paymentDeclinedMonthlyMessage": "Karte aktualisieren oder {plan} für {price} pro Monat zurückbekommen",
+    "trialChargeDeclinedMessage": "Dein Omi-Abo wurde nicht gestartet. Aktualisiere deine Karte, um es einzuschalten.",
     "paymentDeclinedMessage": "Karte aktualisieren, um {plan} zurückzubekommen",
     "hasLinkedTasksLabel": "Hat verknüpfte Aufgaben",
     "hasTasksFilter": "Mit Aufgaben",

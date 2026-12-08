@@ -15267,6 +15267,10 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage =>
+      'మీ Omi ప్లాన్ ప్రారంభం కాలేదు. దాన్ని ఆన్ చేయడానికి మీ కార్డ్‌ను అప్‌డేట్ చేయండి.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan తిరిగి పొందడానికి కార్డును అప్‌డేట్ చేయండి';
   }

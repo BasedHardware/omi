@@ -4694,6 +4694,7 @@
     "referralClaimShort": "Beváltás",
     "paymentDeclinedTitle": "A kártyáját elutasították",
     "paymentDeclinedMonthlyMessage": "Frissítse a kártyát, vagy kapja vissza a(z) {plan} csomagot havi {price} áron",
+    "trialChargeDeclinedMessage": "Az Omi-csomagod nem indult el. Frissítsd a kártyádat a bekapcsoláshoz.",
     "paymentDeclinedMessage": "Frissítse a kártyát a(z) {plan} visszaállításához",
     "hasLinkedTasksLabel": "Kapcsolódó feladatokat tartalmaz",
     "hasTasksFilter": "Feladatokkal",

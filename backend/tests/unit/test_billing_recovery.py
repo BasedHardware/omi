@@ -1,8 +1,9 @@
-"""A declined renewal the user can still pay is reported; nothing else is.
+"""A declined charge the user can still pay is reported; nothing else is.
 
 The webhook projects past_due to Basic on purpose, so the Home row depends on
 this read: only past_due/unpaid with an open, attempted invoice, never for a
-user who chose to cancel, never for a trial whose first charge failed.
+user who chose to cancel. A trial whose first charge failed is its own kind,
+shown only while the subscription is past_due and Stripe still retries.
 """
 
 from datetime import datetime, timezone
@@ -99,23 +100,90 @@ def test_chosen_cancellations_and_foreign_subscriptions_are_not_payment_issues(o
     assert billing_recovery.payment_issue_from_stripe('uid-1', _stripe_sub(**overrides), _invoice()) is None
 
 
-def test_trial_whose_first_charge_failed_simply_ended():
-    trial_ended = _stripe_sub(trial_end=NOW - DAY, current_period_start=NOW - DAY)
-
-    assert billing_recovery.payment_issue_from_stripe('uid-1', trial_ended, _invoice()) is None
+def _trial_ended(**overrides):
+    return _stripe_sub(**{'trial_end': NOW - DAY, 'current_period_start': NOW - DAY, **overrides})
 
 
-def test_failed_renewal_after_a_converted_trial_is_a_payment_issue():
+def _retrying_invoice(**overrides):
+    return _invoice(**{'next_payment_attempt': NOW + 3 * DAY, **overrides})
+
+
+def test_trial_whose_first_charge_was_declined_is_its_own_kind():
+    issue = billing_recovery.payment_issue_from_stripe('uid-1', _trial_ended(), _retrying_invoice())
+
+    assert issue == PaymentIssue(status='past_due', plan=PlanType.unlimited_v2, kind='trial_charge_declined')
+
+
+def test_renewal_kind_is_unchanged():
+    issue = billing_recovery.payment_issue_from_stripe('uid-1', _stripe_sub(), _retrying_invoice())
+
+    assert issue == PaymentIssue(status='past_due', plan=PlanType.unlimited_v2)
+    assert issue.kind == 'renewal_declined'
+
+
+def test_trial_decline_stops_once_stripe_stops_retrying():
+    # Left past_due after the last retry, or marked unpaid: no row.
+    assert billing_recovery.payment_issue_from_stripe('uid-1', _trial_ended(), _invoice()) is None
+    assert (
+        billing_recovery.payment_issue_from_stripe('uid-1', _trial_ended(), _invoice(next_payment_attempt=None)) is None
+    )
+    assert (
+        billing_recovery.payment_issue_from_stripe('uid-1', _trial_ended(status='unpaid'), _retrying_invoice()) is None
+    )
+
+
+@pytest.mark.parametrize(
+    'overrides',
+    [
+        {'cancel_at_period_end': True},
+        {'cancel_at': NOW + DAY},
+        {'status': 'canceled'},
+        {'status': 'incomplete_expired'},
+        {'status': 'active'},
+        {'collection_method': 'send_invoice'},
+        {'metadata': {'uid': 'someone-else'}},
+        # A prepaid no-card plan always ends on its own cancel_at.
+        {'metadata': {'uid': 'uid-1', 'prepaid_code_redemption': '1'}, 'cancel_at': NOW + 300 * DAY},
+    ],
+)
+def test_trial_decline_never_shows_after_cancel_give_up_or_payment(overrides):
+    assert billing_recovery.payment_issue_from_stripe('uid-1', _trial_ended(**overrides), _retrying_invoice()) is None
+
+
+@pytest.mark.parametrize(
+    'invoice',
+    [
+        {'status': 'paid', 'amount_remaining': 0},
+        {'status': 'void'},
+        {'status': 'uncollectible'},
+        # A 100% coupon leaves nothing to charge.
+        {'amount_remaining': 0},
+        {'billing_reason': 'subscription_create'},
+    ],
+)
+def test_trial_decline_needs_an_open_invoice_with_money_due(invoice):
+    assert billing_recovery.payment_issue_from_stripe('uid-1', _trial_ended(), _retrying_invoice(**invoice)) is None
+
+
+def test_failed_renewal_after_a_converted_trial_is_a_renewal():
     renewed = _stripe_sub(trial_end=NOW - 40 * DAY, current_period_start=NOW - DAY)
 
-    assert billing_recovery.payment_issue_from_stripe('uid-1', renewed, _invoice()) is not None
+    issue = billing_recovery.payment_issue_from_stripe('uid-1', renewed, _invoice())
+    assert issue is not None and issue.kind == 'renewal_declined'
+
+
+def test_subscription_without_a_trial_is_a_renewal():
+    issue = billing_recovery.payment_issue_from_stripe('uid-1', _stripe_sub(trial_end=None), _retrying_invoice())
+
+    assert issue is not None and issue.kind == 'renewal_declined'
 
 
 def test_trial_check_reads_the_item_period_when_the_subscription_has_none():
-    sub = _stripe_sub(trial_end=NOW - DAY, current_period_start=None)
+    sub = _trial_ended(current_period_start=None)
     sub['items']['data'][0]['current_period_start'] = NOW - DAY
 
-    assert billing_recovery.payment_issue_from_stripe('uid-1', sub, _invoice()) is None
+    issue = billing_recovery.payment_issue_from_stripe('uid-1', sub, _retrying_invoice())
+    assert issue is not None and issue.kind == 'trial_charge_declined'
 
 
 @pytest.mark.parametrize(
@@ -134,13 +202,18 @@ def test_without_an_open_attempted_invoice_there_is_nothing_to_pay(invoice):
     assert billing_recovery.payment_issue_from_stripe('uid-1', _stripe_sub(), invoice) is None
 
 
-def _recovery_eligible(subscription=None, previous=None, invoice=None, uid='uid-1'):
-    return billing_recovery.payment_recovery_notification_eligible(
+def _recovery_issue(subscription=None, previous=None, invoice=None, uid='uid-1'):
+    return billing_recovery.payment_recovery_notification_issue(
         uid,
         subscription or _stripe_sub(),
         {'status': 'active'} if previous is None else previous,
         _invoice() if invoice is None else invoice,
     )
+
+
+def _recovery_eligible(**kwargs):
+    issue = _recovery_issue(**kwargs)
+    return issue is not None and issue.kind == 'renewal_declined'
 
 
 @pytest.mark.parametrize('status', ['past_due', 'unpaid'])
@@ -182,10 +255,15 @@ def test_canceled_emailed_and_marketplace_subscriptions_do_not_notify(overrides)
     assert _recovery_eligible(subscription=_stripe_sub(**overrides)) is False
 
 
-def test_first_trial_charge_and_missing_uid_do_not_notify():
-    first_trial = _stripe_sub(trial_end=NOW - DAY, current_period_start=NOW - DAY)
-    assert _recovery_eligible(subscription=first_trial) is False
-    assert _recovery_eligible(uid='') is False
+def test_first_trial_charge_is_its_own_notification_kind_and_missing_uid_does_not_notify():
+    assert _recovery_eligible(subscription=_trial_ended(), invoice=_retrying_invoice()) is False
+    issue = _recovery_issue(subscription=_trial_ended(), previous={'status': 'trialing'}, invoice=_retrying_invoice())
+    assert issue is not None and issue.kind == 'trial_charge_declined'
+    assert (
+        _recovery_issue(subscription=_trial_ended(), previous={'status': 'past_due'}, invoice=_retrying_invoice())
+        is None
+    )
+    assert _recovery_issue(uid='') is None
 
 
 class _Obj:
@@ -223,6 +301,19 @@ def test_lookup_reuses_the_subscription_and_reads_only_its_latest_invoice(monkey
 
     assert issue == PaymentIssue(status='past_due', plan=PlanType.unlimited_v2)
     assert calls == [('invoice', 'in_1')]
+
+
+def test_trial_decline_lookup_reads_only_the_invoice_and_offers_no_monthly_switch(monkeypatch):
+    calls = _stripe(monkeypatch, _trial_ended(), _retrying_invoice())
+    offers = []
+    monkeypatch.setattr(billing_recovery.monthly_switch, 'offer', lambda *args: offers.append(args))
+
+    issue = billing_recovery.payment_issue_for('uid-1', _stored(), _trial_ended())
+
+    assert issue == PaymentIssue(status='past_due', plan=PlanType.unlimited_v2, kind='trial_charge_declined')
+    assert issue.monthly_switch is None
+    assert calls == [('invoice', 'in_1')]
+    assert offers == []
 
 
 def test_active_subscription_never_reads_an_invoice(monkeypatch):
@@ -324,4 +415,15 @@ def test_response_omits_payment_issue_when_there_is_none():
 def test_response_carries_status_and_plan_wire_ids():
     data = _response(payment_issue=PaymentIssue(status='past_due', plan=PlanType.unlimited_v2)).model_dump(mode='json')
 
+    # A renewal body is exactly what released clients already decode.
     assert data['payment_issue'] == {'status': 'past_due', 'plan': 'unlimited_v2'}
+
+
+def test_trial_decline_wire_keeps_every_field_a_released_client_requires():
+    """Released decoders (1.0.605) require status and plan as strings and ignore unknown keys."""
+    data = _response(
+        payment_issue=PaymentIssue(status='past_due', plan=PlanType.unlimited_v2, kind='trial_charge_declined')
+    ).model_dump(mode='json')
+
+    assert data['payment_issue'] == {'status': 'past_due', 'plan': 'unlimited_v2', 'kind': 'trial_charge_declined'}
+    assert 'monthly_switch' not in data['payment_issue']

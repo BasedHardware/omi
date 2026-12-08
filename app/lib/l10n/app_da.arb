@@ -4640,6 +4640,7 @@
     "referralClaimShort": "Indløs",
     "paymentDeclinedTitle": "Dit kort blev afvist",
     "paymentDeclinedMonthlyMessage": "Opdater kortet, eller få {plan} tilbage for {price} om måneden",
+    "trialChargeDeclinedMessage": "Din Omi-plan startede ikke. Opdater dit kort for at slå den til.",
     "paymentDeclinedMessage": "Opdater kortet for at få {plan} tilbage",
     "hasLinkedTasksLabel": "Har tilknyttede opgaver",
     "hasTasksFilter": "Med opgaver",

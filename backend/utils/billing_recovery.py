@@ -1,15 +1,18 @@
-"""Tell the client that a declined renewal can still be paid (read-only Stripe).
+"""Tell the client that a declined charge can still be paid (read-only Stripe).
 
 The webhook deliberately projects a past_due subscription to Basic
 (utils/subscription_state_machine.py), so the stored plan alone cannot say why a
 payer is on Free. This module reads Stripe for that one case and reports a
 PaymentIssue only when the stored subscription is past_due or unpaid, the user
-did not choose to cancel, it is not a trial's first charge, and its latest
-renewal invoice is open with money due. It never writes, never charges and never returns
-a payment URL: the client opens a Stripe-hosted page through
-POST /v1/payments/customer-portal. A declined yearly renewal also carries the plan's
-monthly price as ``monthly_switch`` (utils/monthly_switch.py), applied by
-POST /v1/payments/payment-issue/monthly-switch.
+did not choose to cancel, and its latest cycle invoice is open with money due.
+Two kinds: ``renewal_declined`` (a paid period's renewal failed) and
+``trial_charge_declined`` (the first charge after a free trial failed; shown only
+while the subscription is past_due and Stripe still schedules a retry). It never
+writes, never charges and never returns a payment URL: the client opens a
+Stripe-hosted page through POST /v1/payments/customer-portal. A declined yearly
+renewal also carries the plan's monthly price as ``monthly_switch``
+(utils/monthly_switch.py), applied by POST /v1/payments/payment-issue/monthly-switch;
+a declined first trial charge never does.
 """
 
 import logging
@@ -25,8 +28,12 @@ from utils.subscription import get_plan_type_from_price_id, is_paid_plan
 logger = logging.getLogger(__name__)
 
 RECOVERABLE_STATUSES = frozenset({'past_due', 'unpaid'})
+RENEWAL_DECLINED = 'renewal_declined'
+TRIAL_CHARGE_DECLINED = 'trial_charge_declined'
 PAYMENT_RECOVERY_NOTIFICATION_TITLE = 'Payment declined'
 PAYMENT_RECOVERY_NOTIFICATION_BODY = 'Update your payment method to restore your subscription benefits.'
+TRIAL_DECLINE_NOTIFICATION_TITLE = 'Your card was declined'
+TRIAL_DECLINE_NOTIFICATION_BODY = 'Your Omi plan did not start. Update your card to turn it on.'
 
 
 def payment_recovery_transition(
@@ -41,18 +48,18 @@ def payment_recovery_transition(
     )
 
 
-def payment_recovery_notification_eligible(
+def payment_recovery_notification_issue(
     uid: str,
     subscription: Mapping[str, Any],
     previous_attributes: Optional[Mapping[str, Any]],
     invoice: Optional[Mapping[str, Any]],
-) -> bool:
-    """Fail closed unless a first lapse has a payable first-party renewal."""
+) -> Optional[PaymentIssue]:
+    """The first lapse's payable first-party issue (either kind), or None. Fails closed."""
     if not uid or not payment_recovery_transition(subscription, previous_attributes):
-        return False
+        return None
     if (subscription.get('metadata') or {}).get('app_id'):
-        return False
-    return payment_issue_from_stripe(uid, subscription, invoice) is not None
+        return None
+    return payment_issue_from_stripe(uid, subscription, invoice)
 
 
 def payment_issue_from_stripe(
@@ -80,24 +87,28 @@ def payment_issue_from_stripe(
         return None
     if not is_paid_plan(plan):
         return None
-    # A trial whose first charge failed simply ended: that reader never paid for the plan.
-    trial_end = subscription.get('trial_end')
-    period_start = subscription.get('current_period_start') or items[0].get('current_period_start')
-    if trial_end and period_start and period_start <= trial_end:
-        return None
     if not invoice or invoice.get('status') != 'open' or not invoice.get('attempted'):
         return None
     if invoice.get('billing_reason') != 'subscription_cycle':
         return None
     if (invoice.get('amount_remaining') or 0) <= 0:
         return None
+    # The first period after a free trial starts at trial_end: its declined invoice is the
+    # trial's first charge, not a renewal. It is shown only while Stripe still retries it, so a
+    # subscription left past_due or unpaid after the last retry never shows it.
+    trial_end = subscription.get('trial_end')
+    period_start = subscription.get('current_period_start') or items[0].get('current_period_start')
+    if trial_end and period_start and period_start <= trial_end:
+        if status != 'past_due' or not invoice.get('next_payment_attempt'):
+            return None
+        return PaymentIssue(status=status, plan=plan, kind=TRIAL_CHARGE_DECLINED)
     return PaymentIssue(status=status, plan=plan)
 
 
 def payment_issue_for(
     uid: str, stored: Optional[Subscription], stripe_subscription: Optional[Mapping[str, Any]]
 ) -> Optional[PaymentIssue]:
-    """The user's payable failed renewal, or None.
+    """The user's payable failed renewal or declined first trial charge, or None.
 
     Reuses reconciliation's subscription snapshot and only reads its invoice for
     a stored Basic plan. A failed reconciliation lookup never triggers a retry here.
@@ -131,6 +142,6 @@ def payment_issue_for(
         )
         return None
     issue = payment_issue_from_stripe(uid, stripe_subscription, invoice)
-    if issue is not None:
+    if issue is not None and issue.kind == RENEWAL_DECLINED:
         issue.monthly_switch = monthly_switch.offer(stripe_subscription, invoice)
     return issue

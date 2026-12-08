@@ -4598,6 +4598,7 @@
     "referralClaimShort": "受け取る",
     "paymentDeclinedTitle": "カードが拒否されました",
     "paymentDeclinedMonthlyMessage": "カードを更新するか、{plan}を月額{price}で再開できます",
+    "trialChargeDeclinedMessage": "Omiのプランは開始されませんでした。カードを更新すると有効になります。",
     "paymentDeclinedMessage": "{plan}を再開するにはカードを更新してください",
     "hasLinkedTasksLabel": "関連するタスクあり",
     "hasTasksFilter": "タスクあり",

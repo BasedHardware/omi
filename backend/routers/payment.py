@@ -51,7 +51,7 @@ from utils.billing_currency import (
     subscription_currency,
 )
 from utils.storefront_copy import format_money
-from utils.billing_flags import payment_recovery_notification_enabled, webhook_ledger_enabled
+from utils.billing_flags import payment_recovery_notification_enabled, trial_decline_push_mode, webhook_ledger_enabled
 from utils.stripe_webhook_ledger import dispatch_with_ledger, RetryableBillingSkip
 from config.stt_cap_dispatch import any_execution_admission_enabled as funded_processing_enabled
 from utils.fair_use import clear_fair_use_on_upgrade
@@ -1460,9 +1460,16 @@ async def _schedule_payment_recovery_notification(
     persisted_subscription: Subscription,
     billing_owner_confirmed: bool,
 ) -> None:
-    """Claim and schedule only after persistence; pre-claim failures remain webhook-retryable."""
+    """Claim and schedule only after persistence; pre-claim failures remain webhook-retryable.
+
+    One push per owner and invoice: a declined renewal (PAYMENT_RECOVERY_NOTIFICATION_ENABLED) or a
+    declined first charge after a trial (TRIAL_DECLINE_PUSH_MODE off|dry_run|on). Both use the same
+    kind, so the same opt-out and quiet hours apply, and the same tap target.
+    """
+    renewal_enabled = payment_recovery_notification_enabled()
+    trial_mode = trial_decline_push_mode()
     if (
-        not payment_recovery_notification_enabled()
+        (not renewal_enabled and trial_mode == 'off')
         or not billing_owner_confirmed
         or persisted_subscription.stripe_subscription_id != subscription_obj.get('id')
         or not billing_recovery.payment_recovery_transition(subscription_obj, previous_attributes)
@@ -1478,16 +1485,31 @@ async def _schedule_payment_recovery_notification(
         invoice_id = latest_invoice if isinstance(latest_invoice, str) else None
     if not isinstance(invoice_id, str) or not invoice_id.strip():
         raise ValueError('Payment recovery notification requires a current invoice id')
-    if not billing_recovery.payment_recovery_notification_eligible(uid, subscription_obj, previous_attributes, invoice):
+    issue = billing_recovery.payment_recovery_notification_issue(uid, subscription_obj, previous_attributes, invoice)
+    if issue is None:
         return
+    if issue.kind == billing_recovery.TRIAL_CHARGE_DECLINED:
+        if trial_mode == 'off':
+            return
+        if trial_mode == 'dry_run':
+            # Claims nothing and sends nothing: turning the switch on later still sends for a live invoice.
+            logger.info('trial decline push dry_run would_send uid=%s', uid)
+            return
+        title = billing_recovery.TRIAL_DECLINE_NOTIFICATION_TITLE
+        body = billing_recovery.TRIAL_DECLINE_NOTIFICATION_BODY
+    else:
+        if not renewal_enabled:
+            return
+        title = billing_recovery.PAYMENT_RECOVERY_NOTIFICATION_TITLE
+        body = billing_recovery.PAYMENT_RECOVERY_NOTIFICATION_BODY
     claimed = await run_blocking(db_executor, claim_payment_recovery_notification, uid, invoice_id.strip())
     if not claimed:
         return
 
     intent = NotificationIntent(
         user_id=uid,
-        title=billing_recovery.PAYMENT_RECOVERY_NOTIFICATION_TITLE,
-        body=billing_recovery.PAYMENT_RECOVERY_NOTIFICATION_BODY,
+        title=title,
+        body=body,
         source='stripe_subscription_recovery',
         kind=NotificationKind.PAYMENT_RECOVERY,
         data={'type': 'payment_issue', 'navigate_to': '/conversations'},

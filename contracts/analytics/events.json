@@ -5582,7 +5582,13 @@
       "replaced_by": null,
       "phase": "point",
       "intent": null,
-      "properties": {},
+      "properties": {
+        "trialChargeDeclined": {
+          "type": "int",
+          "wire_name": "trial_charge_declined",
+          "optional": true
+        }
+      },
       "consumers": [
         "subscription-payment-recovery"
       ],
@@ -5595,7 +5601,13 @@
       "replaced_by": null,
       "phase": "point",
       "intent": null,
-      "properties": {},
+      "properties": {
+        "trialChargeDeclined": {
+          "type": "int",
+          "wire_name": "trial_charge_declined",
+          "optional": true
+        }
+      },
       "consumers": [
         "subscription-payment-recovery"
       ],
@@ -5608,7 +5620,13 @@
       "replaced_by": null,
       "phase": "point",
       "intent": null,
-      "properties": {},
+      "properties": {
+        "trialChargeDeclined": {
+          "type": "int",
+          "wire_name": "trial_charge_declined",
+          "optional": true
+        }
+      },
       "consumers": [
         "subscription-payment-recovery"
       ],
