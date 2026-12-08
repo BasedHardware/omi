@@ -88,6 +88,7 @@ class HomeSampleConversationRow extends StatelessWidget {
       title: l10n.homeSampleConversationTitle,
       // Let longer translations wrap fully at the largest iOS text size.
       titleMaxLines: null,
+      alignContentToTop: true,
       subtitleWidget: const Align(alignment: AlignmentDirectional.centerStart, child: SampleLabel()),
       semanticsLabel: '${l10n.homeSampleConversationTitle}, ${l10n.homeSampleConversationLabel}',
       onTap: () {

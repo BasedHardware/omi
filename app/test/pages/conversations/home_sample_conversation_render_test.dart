@@ -168,7 +168,7 @@ void main() {
     expect(tileRect.contains(emojiRect.topLeft) && tileRect.contains(emojiRect.bottomRight - const Offset(0.01, 0.01)),
         isTrue,
         reason: 'emoji $emojiRect inside tile $tileRect');
-    await captureRenderFrame(tester, '011-mobile-ios-home-sample-largest-text');
+    await captureRenderFrame(tester, '002-mobile-ios-home-sample-english-largest-text');
   });
 
   testWidgets('largest text: the full Tagalog sample title', (tester) async {
@@ -180,7 +180,28 @@ void main() {
 
     final title = find.descendant(of: row, matching: find.text('Ang unang araw mo kasama ang Omi'));
     expect(tester.renderObject<RenderParagraph>(title).didExceedMaxLines, isFalse);
-    await captureRenderFrame(tester, '001-mobile-ios-home-sample-tagalog-largest-text');
+    final tile = find.descendant(of: row, matching: find.byType(HomeRowTile));
+    expect(tester.getTopLeft(tile).dy, tester.getTopLeft(title).dy);
+    await captureRenderFrame(tester, '003-mobile-ios-home-sample-tagalog-largest-text');
+  });
+
+  testWidgets('largest text: the default row centres its tile against a multiline title', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 3.2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const title = 'First line\nSecond line';
+    await pumpRenderApp(
+      tester,
+      const HomeRowShell(
+        title: title,
+        titleMaxLines: 2,
+        tile: HomeRowTile(child: Icon(Icons.info_outline)),
+      ),
+    );
+
+    final tile = find.byType(HomeRowTile);
+    final titleFinder = find.text(title);
+    expect(tester.getRect(titleFinder).height, greaterThan(HomeRowShell.contentExtent));
+    expect(tester.getCenter(tile).dy, closeTo(tester.getCenter(titleFinder).dy, 0.01));
   });
 
   testWidgets('default text: the sample row title stays one line', (tester) async {
