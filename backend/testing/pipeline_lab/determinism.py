@@ -86,7 +86,12 @@ ARTIFACTS: tuple[Artifact, ...] = (
     Artifact('baseline.json'),
     # Prompt and answer per call. ``at`` is the proxy's real receive time; ``id`` is random; spend is
     # bookkeeping (a cache hit on the second run costs nothing and records what the first one paid).
-    Artifact('llm_calls.jsonl', drop=frozenset({'at', 'id', 'usd', 'recorded_usd'}), unordered=True, trace=True),
+    Artifact(
+        'llm_calls.jsonl',
+        drop=frozenset({'at', 'id', 'usd', 'recorded_usd', 'upstream_ms', 'ttft_ms'}),
+        unordered=True,
+        trace=True,
+    ),
     # Orchestrator decisions are stamped with real time (``utc_iso``); the decision itself is semantic.
     Artifact('decisions.jsonl', drop=frozenset({'at'}), unordered=True, trace=True),
 )

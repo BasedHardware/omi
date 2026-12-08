@@ -94,6 +94,8 @@ PINNED: dict[str, dict[str, str]] = {
         'notes-12': '59b0ae12d0921fffe2bd9582a382519a96acc4baab7f860b2f3988354a1adcc1',
         # notes-13 includes the main L1 prompt addition and the lane's serving prompt sources.
         'notes-13': '11abd3db2138577df401c16faf8dc5a3555e08c46905c9290793358974ca9e74',
+        # notes-14 adds optional volatile quality_rules in utils/llm/conversation_processing.py.
+        'notes-14': 'b450459e4ca2059ee0bd6be3f7c34d4f8e28afd7769d65f893c0f22e30dbfe37',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

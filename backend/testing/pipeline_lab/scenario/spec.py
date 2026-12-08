@@ -240,10 +240,10 @@ _QUEUE_NAME = re.compile(r'^[a-z][a-z0-9-]{0,62}$')
 RESPONSE_FIELDS = ('outcome', 'titled', 'has_notes', 'discarded', 'recordings', 'recordings_include')
 RESPONSE_OUTCOMES = ('in_progress', 'no_pointer', 'not_found')
 PAGING_CHECKS = ('visible_once',)
-TARGETS = ('conversation_of', 'no_hidden_with', 'recording', 'finish_response', 'home_paging', 'queue')
+TARGETS = ('conversation_of', 'no_hidden_with', 'recording', 'finish_response', 'home_paging', 'queue', 'quality')
 BUDGET_KEYS = ('reads', 'writes', 'deletes', 'noop_writes')
 VENDOR_KEYS = ('stt', 'llm')
-SEED_KINDS = ('visible', 'below_word_minimum', 'media', 'recording', 'discarded')
+SEED_KINDS = ('visible', 'below_word_minimum', 'media', 'recording', 'discarded', 'desktop_hollow')
 MAX_SEED_ROWS = 2000
 _LABEL = re.compile(r'^[A-Za-z][A-Za-z0-9_-]{0,31}$')
 
@@ -356,11 +356,14 @@ class Check:
     finish_response: Optional[int] = None
     home_paging: Optional[str] = None
     queue: Optional[str] = None  # a Cloud Tasks queue name: its loopback counts
+    quality: Optional[tuple[str, int]] = None
     budget: Optional[tuple[str, int]] = None  # (key, cap): a ``budget`` block entry
 
     def describe(self) -> str:
         when = (f'[{self.label}] ' if self.label else '') + (f'@+{self.at:g}s ' if self.at is not None else '')
         parts = ', '.join(f'{k}={json.dumps(v)}' for k, v in self.fields.items())
+        if self.quality is not None:
+            return f'{when}{self.quality[0]} == {self.quality[1]}'
         if self.budget is not None:
             return f'{when}{self.budget[0]} <= {self.budget[1]}'
         if self.no_hidden_with:
@@ -717,6 +720,7 @@ def _check(raw: Any, where: str, labels: set[str], has_finish: bool, taps: int =
         'finish_response': RESPONSE_FIELDS,
         'home_paging': (),
         'queue': QUEUE_FIELDS,
+        'quality': (),
     }[target_key]
     present = [k for k in (*CHECK_FIELDS, *RECORDING_FIELDS, *RESPONSE_FIELDS, *QUEUE_FIELDS) if k in raw]
     stray = sorted(set(present) - set(allowed))
@@ -768,6 +772,15 @@ def _check(raw: Any, where: str, labels: set[str], has_finish: bool, taps: int =
         if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= max(taps, 0):
             raise ScenarioError(f'{where}.finish_response: a tap number from 1 to {taps} (finish.at, then again_at)')
         kwargs['finish_response'] = value
+    elif target_key == 'quality':
+        from testing.pipeline_lab.quality_metrics import summarize
+
+        if at is not None or not isinstance(value, Mapping) or len(value) != 1:
+            raise ScenarioError(f'{where}.quality: one metric and its exact integer value, with no at')
+        key, want = next(iter(value.items()))
+        if key not in summarize([]):
+            raise ScenarioError(f'{where}.quality: unknown card quality metric')
+        kwargs['quality'] = (key, _count(want, f'{where}.quality'))
     elif target_key == 'queue':
         kwargs['queue'] = _queue_name(value, f'{where}.queue')
     else:
