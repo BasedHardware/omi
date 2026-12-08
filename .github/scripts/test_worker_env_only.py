@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import test_worker_image_only as fixtures
+import worker_env_fixture_inverse as inverse
 import worker_env_only as worker
 
 
@@ -120,6 +121,97 @@ class RehearsalTest(unittest.TestCase):
         self.assertFalse(self.cluster.patch_calls)
 
 
+class FixtureInverseTest(unittest.TestCase):
+    def setUp(self):
+        self.cluster = Cluster()
+        namespace_uid = "11111111-1111-1111-1111-111111111111"
+        self.cluster.objects = {
+            inverse.NAMESPACE_TARGET: {
+                "metadata": {"name": inverse.NAMESPACE, "uid": namespace_uid},
+                "status": {"phase": "Active"},
+            },
+            inverse.QUOTA_TARGET: {
+                "metadata": {"name": inverse.QUOTA_TARGET.split("/")[1], "namespace": inverse.NAMESPACE,
+                             "uid": "quota-uid"},
+                "spec": {"hard": inverse.QUOTA},
+                "status": {"hard": inverse.QUOTA, "used": inverse.QUOTA},
+            },
+        }
+        self.baseline = {"namespace_uid": namespace_uid, "policy_receipt": "https://example.test/approved",
+                         "workloads": {}}
+        for index, (target, (_, kind, container_name, _)) in enumerate(inverse.TARGETS.items(), 2):
+            name = target.split("/")[1]
+            obj = fixtures.deployment(name) if kind == "Deployment" else fixtures.cronjob(name)
+            obj["metadata"].update(namespace=inverse.NAMESPACE, uid=f"{namespace_uid[:-1]}{index}")
+            obj["spec"].update({"replicas": 0} if kind == "Deployment" else {"suspend": True})
+            pod = worker.pod_spec(obj)
+            pod["automountServiceAccountToken"] = False
+            pod["containers"][0].update(name=container_name, env=copy.deepcopy(inverse.SEEDED_ENV))
+            self.cluster.objects[target] = obj
+            self.baseline["workloads"][target] = {"uid": obj["metadata"]["uid"],
+                                                  "seeded_spec_sha256": worker.digest(obj["spec"])}
+        runner = patch.object(inverse.subprocess, "run", side_effect=self.run_kubectl)
+        self.kubectl_mock = runner.start()
+        self.addCleanup(runner.stop)
+
+    def run_kubectl(self, command, **kwargs):
+        self.assertEqual(command[:len(inverse.KUBECTL)], inverse.KUBECTL)
+        args = command[len(inverse.KUBECTL):]
+        if args[0] == "patch" and args[1] in self.cluster.denied:
+            return subprocess.CompletedProcess(command, 1, "", "Error from server (Forbidden): private input")
+        return subprocess.CompletedProcess(command, 0, json.dumps(self.cluster.execute(args)), "")
+
+    def rehearsal(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            result = inverse.rehearse(self.baseline)
+        self.assertNotIn("private input", output.getvalue())
+        return result, json.loads(output.getvalue())
+
+    def test_both_inverses_are_dry_runs_and_seeds_are_rechecked(self):
+        original = copy.deepcopy(self.cluster.objects)
+        code, receipt = self.rehearsal()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.cluster.patch_calls, list(inverse.TARGETS))
+        self.assertEqual(self.cluster.objects, original)
+        self.assertTrue(receipt["isolation_rechecked"])
+        for target, result in receipt["workloads"].items():
+            worker.pod_spec(original[target])["containers"][0]["env"] = inverse.RESTORED_ENV
+            self.assertEqual(result["restored_spec_sha256"], worker.digest(original[target]["spec"]))
+            self.assertTrue(result["seeded_spec_rechecked"])
+
+    def test_drift_in_either_seed_prevents_both_patches(self):
+        cronjob = list(inverse.TARGETS)[1]
+        self.cluster.objects[cronjob]["spec"]["suspend"] = False
+        with self.assertRaisesRegex(ValueError, "differs from approved"):
+            self.rehearsal()
+        self.assertFalse(self.cluster.patch_calls)
+
+    def test_denial_and_unrelated_admission_change_fail_closed(self):
+        deployment, cronjob = inverse.TARGETS
+        self.cluster.denied = {cronjob}
+        self.cluster.mutate = {deployment}
+        code, receipt = self.rehearsal()
+        self.assertEqual(code, 1)
+        self.assertIn(f"patch {cronjob}: forbidden", receipt["workloads"][cronjob]["reason"])
+        self.assertIn("outside the inverse patch", receipt["workloads"][deployment]["reason"])
+
+    def test_rejects_missing_quota_and_nonfixture_calls(self):
+        self.cluster.objects[inverse.QUOTA_TARGET]["status"] = {"hard": {}}
+        with self.assertRaisesRegex(ValueError, "quotas are not active"):
+            self.rehearsal()
+        self.kubectl_mock.reset_mock()
+        for verb, target, path in (
+            ("get", "secrets/name", None),
+            ("patch", next(iter(worker.TARGETS)), "patch.json"),
+            ("patch", next(iter(inverse.TARGETS)), None),
+            ("delete", next(iter(inverse.TARGETS)), None),
+        ):
+            with self.assertRaisesRegex(ValueError, "only named fixture reads"):
+                inverse.request(verb, target, path)
+        self.kubectl_mock.assert_not_called()
+
+
 class WorkflowGuardTest(unittest.TestCase):
     def test_process_boundary_rejects_live_and_off_scope_operations(self):
         target = next(iter(worker.TARGETS))
@@ -159,7 +251,11 @@ class WorkflowGuardTest(unittest.TestCase):
     def test_receipt_step_closes_summary_and_preserves_failure_status(self):
         fixtures.WorkflowTests.setUpClass()
         steps = fixtures.WorkflowTests.workflow["jobs"]["worker-env-rehearsal"]["steps"]
-        script = next(step["run"] for step in steps if step.get("name") == "Rehearse forward and round-trip env patches")
+        for step in steps[-2:]:
+            with self.subTest(step=step["name"]):
+                self.check_receipt(step["run"])
+
+    def check_receipt(self, script):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             runner = root / "python3"
