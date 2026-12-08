@@ -2042,7 +2042,7 @@
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 2,
-      "if": "inputs.mode != 'worker-env-only'",
+      "if": "inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
@@ -2060,7 +2060,7 @@
       "display_name": "worker-env-rehearsal",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 1,
-      "if": "inputs.mode == 'worker-env-only'",
+      "if": "inputs.mode == 'worker-env-only' || inputs.mode == 'worker-env-fixture-inverse'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
@@ -6403,11 +6403,12 @@
             },
             "mode": {
               "default": "standard",
-              "description": "Production batch worker: publish an image, run a depth CAS, or rehearse the canonical env",
+              "description": "Production batch worker: publish an image, run a depth CAS, or rehearse the canonical env or fixture inverse",
               "options": [
                 "standard",
                 "worker-depth-only",
                 "worker-env-only",
+                "worker-env-fixture-inverse",
                 "publish-only"
               ],
               "type": "choice"
@@ -6445,7 +6446,7 @@
               "type": "boolean"
             },
             "worker_env_baseline": {
-              "description": "Worker env mode only: JSON from worker_env_only.py inventory",
+              "description": "Worker env modes only: production inventory or approved fixture inverse baseline JSON",
               "type": "string"
             },
             "worker_live_baseline": {
