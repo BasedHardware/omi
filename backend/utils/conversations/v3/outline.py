@@ -397,10 +397,10 @@ def stretches(
     receipt_pairs = receipt_copy.paired_sources(members) if dedupe_sync_repeats else {}
     unconfirmed = set()
     if receipt_pairs:
-        # A receipt the matcher corroborates is trimmed word by word (receipt_copy.shown) and leaves the duplicate
-        # rule. An uncorroborated one is dropped only as an exact repeat: a near repeat may hold BLE-gap words.
-        matched = receipt_copy.matched_ids(_timed_lines(members), {row['id']: row for row in members})
-        unconfirmed = receipt_pairs.keys() - matched
+        # Corroborated copies trim word by word (receipt_copy.shown); only uncorroborated receipts bypass fuzzy dedupe.
+        rows = {row['id']: row for row in members}
+        matched = receipt_copy.matched_ids(_timed_lines(members), rows)
+        unconfirmed = {rid for rid in receipt_pairs if receipt_copy.receipt(rows[rid])} - matched
         receipt_pairs = {rid: live for rid, live in receipt_pairs.items() if rid in matched}
     for row in sorted(
         members, key=lambda r: (utc(r.get('started_at')) or utc(r.get('recorded_start')) or now, r['id'])

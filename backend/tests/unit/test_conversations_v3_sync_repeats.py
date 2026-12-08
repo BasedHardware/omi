@@ -775,3 +775,26 @@ def test_late_same_device_wal_with_null_bridge_and_receipt_with_null_bridge():
         ]
         visible = receipt_copy.shown(lines, {'live': live_row, 'copy': wal_row})
         assert visible[-1]['text'] == expected
+
+
+@pytest.mark.parametrize('bridge', [True, False])
+def test_uncorroborated_device_wal_copy_keeps_fuzzy_duplicate_rule(bridge):
+    """Panel F1 on #27771: a same-device WAL copy with one mid-line substitution (no 8-word anchor)
+    must stay subject to outline's >=0.92 whole-line duplicate drop instead of entering unconfirmed."""
+    live_text = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike'
+    copy_text = 'alpha bravo charlie delta echo foxtrot golf hotelX india juliet kilo lima mike'
+    shared = dict(source='omi', client_device_id='ios_de60a999', clock='device')
+    live_row = live((0, 6, live_text), sync_live_target=True, record_lane_owner='batch_live_v1', **shared)
+    wal_row = dict(
+        copy(
+            (0.2, 6.2, copy_text),
+            scope='final:batch:wal',
+            sync_live_target=False,
+            record_lane_owner=None,
+            sync_bridge_pending={'target_id': 'live'} if bridge else None,
+            **shared,
+        ),
+        id='wal',
+    )
+    card = planner.build('synthetic', window_of(live_row, wal_row), {'live': live_row, 'wal': wal_row})
+    assert [s['text'] for s in card['transcript_segments']] == [live_text]
