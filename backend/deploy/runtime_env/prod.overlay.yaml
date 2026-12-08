@@ -2693,6 +2693,10 @@ overlay:
           # One push to a paying owner whose Omi recorded nothing for 24 hours, at most 300 a UTC day.
           # On since 2026-12-08 (Nik). Rollback: 'off' stops the pass before any read.
           SILENT_DEVICE_PUSH_MODE: {value: 'on', category: rollout}
+          # "Your summary is ready" for a new owner's first three conversations. dry_run logs
+          # would_send and distinct_pairs and sends nothing; read duration_s and deferred_budget
+          # from the first ticks before 'on'. Rollback: 'off' stops the pass before any read.
+          SUMMARY_READY_PUSH_MODE: {value: 'dry_run', category: rollout}
       x-connector-sync-job:
         flags:
           --service-account: backend-runtime@based-hardware.iam.gserviceaccount.com
