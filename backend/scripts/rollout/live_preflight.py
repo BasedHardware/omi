@@ -48,7 +48,94 @@ RAMP_NAMES = frozenset(
         'batch-vendor-routing',
         'new-owner-cell1',
         'go-finalization',
+        'go-finalization-bucket-percent',
     }
+)
+
+
+# The roster is a coarse import-family mapping: any reader under config/ or utils/
+# pulls in every backend-image and worker runtime. A key may name runtimes that
+# provably never evaluate it and whose serving builds handle everything it writes.
+# Each exclusion needs reviewed call-path evidence and is bound to the reviewed set
+# of reading files: a reader added or removed voids it, restoring the full roster
+# until it is re-reviewed. Runtimes not listed stay in the roster; an exclusion
+# naming a runtime the roster no longer has fails closed. Delete an entry once the
+# key is default-on or every excluded runtime is current.
+ROSTER_EXCLUSIONS: dict[str, dict[str, Any]] = {
+    # Readers: record_language.speech_windows_only (admission drain) and
+    # QuarantineRecovery, both run only by the batch serving loop
+    # (utils/batch_pipeline/serving.py), enabled only on backend-integration.
+    # The floor writes outcome no_recoverable_speech, which every excluded build
+    # already handles; its floor fields are read only by
+    # database/batch_pipeline_quarantine_recovery.py on that loop (SCA-6889).
+    'speech_first_lid': {
+        'readers': frozenset(
+            {
+                'backend/config/batch_language_recovery.py',
+                'backend/config/reliability_experiments.py',
+                'backend/utils/batch_pipeline/quarantine_recovery.py',
+                'backend/utils/batch_pipeline/record_language.py',
+                'backend/utils/batch_pipeline/recovery_disposition.py',
+            }
+        ),
+        'runtimes': {
+            'llm-gateway': (
+                'uvicorn llm_gateway.main:app mounts gateway routers only; '
+                'serving and recovery are outside its import closure'
+            ),
+            'pusher': (
+                'pusher.main mounts routers.pusher only; a floor close projects '
+                'transcript_segments [], so final_pass_batch never loads it'
+            ),
+            'record-seal-worker': (
+                'record_seal_worker -> record_seal_repair_job repair_one seals before admission; '
+                'never admits or recovers'
+            ),
+            'messaging-maintenance': (
+                'python -m utils.messaging.maintenance; serving and recovery are outside its import closure'
+            ),
+        },
+    },
+}
+
+
+def runtime_readers(reading_sites: list[str]) -> frozenset[str]:
+    """The reading files runtime_roster maps (runtime .py, not tests or rollout tooling)."""
+    return frozenset(
+        site
+        for site in reading_sites
+        if site.endswith('.py') and not site.removeprefix('backend/').startswith(('tests/', 'scripts/rollout/'))
+    )
+
+
+def narrow_roster(key: str, roster: list[dict], reading_sites: list[str]) -> list[dict]:
+    """Drop the key's reviewed non-evaluating runtimes.
+
+    A changed reader set voids the exclusion (full roster); a stale runtime name fails closed.
+    """
+    exclusion = ROSTER_EXCLUSIONS.get(key)
+    if not exclusion:
+        return roster
+    excluded = exclusion['runtimes']
+    if runtime_readers(reading_sites) != exclusion['readers']:
+        print(f'RAMP_PREFLIGHT NOTE roster_exclusion_void key={key} reason=readers_changed')
+        return roster
+    stale = sorted(set(excluded) - {runtime['name'] for runtime in roster})
+    if stale:
+        raise Unread('roster_exclusion', 'stale:' + ','.join(stale))
+    for name in sorted(excluded):
+        print(f'RAMP_PREFLIGHT NOTE roster_excluded key={key} runtime={name}')
+    return [runtime for runtime in roster if runtime['name'] not in excluded]
+
+
+# The introducing-commit search must find the reader change, not the gate's own
+# files: a key name in the gate, its tests, its docs or the pipeline-lab harness would make a later gate
+# commit the "reader" and refuse every runtime that does not serve it yet.
+GATE_SEARCH_EXCLUDES = (
+    ':(exclude)backend/scripts/rollout',
+    ':(exclude)backend/tests',
+    ':(exclude)backend/docs',
+    ':(exclude)backend/testing/pipeline_lab',
 )
 
 
@@ -632,7 +719,7 @@ class Prover:
         sites = self.git('grep', '-l', '-w', '-F', needle, self.ref, '--', 'backend/', empty_ok=True)
         paths = [line.split(':', 1)[1] for line in sites.splitlines()]
         inventory = self.source('backend/runtime_images.json')
-        roster = runtime_roster(paths, inventory)
+        roster = narrow_roster(key, runtime_roster(paths, inventory), paths)
         if not roster:
             return False, 'key_unread', {'key': key}
         commits = []
@@ -645,6 +732,7 @@ class Prover:
                 self.ref,
                 '--',
                 'backend/database/rollout_cohorts.py' if ramp else 'backend/',
+                *(() if ramp else GATE_SEARCH_EXCLUDES),
             ),
             ('log', '-1', '--format=%H', '-S"key":"' + key + '"', self.ref, '--', 'config/feature-flags.yaml'),
         ):

@@ -22,6 +22,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, St
 UID = 'cert-test-owner'
 OWNER = privacy.privacy_owner_key(UID)
 TOKEN = ('batch_pipeline_privacy', OWNER)
+DELETION_MARKER = ('account_deletions', UID)
 USER = ('users', UID)
 SOURCE = ('users', UID, 'conversations', 'source')
 OTHER = ('users', UID, 'conversations', 'other')
@@ -174,7 +175,7 @@ def test_off_never_touches_redis_or_the_epoch(w, monkeypatch):
 
 
 # --- minting and serving ----------------------------------------------------------------------
-def test_live_walk_mints_and_the_next_check_reads_only_the_token(w):
+def test_live_walk_mints_and_the_next_check_reads_only_token_and_deletion_marker(w):
     assert w.check() == 7
     entry = w.certificate()
     assert entry.issued_at == T0.timestamp() and entry.generation == 7 and entry.epoch == 'e' * 32
@@ -182,7 +183,7 @@ def test_live_walk_mints_and_the_next_check_reads_only_the_token(w):
     w.reads.clear()
     hits = count(cert.HITS, 'store_post_intake', 'on')
     assert w.check() == 7
-    assert w.reads == [TOKEN]
+    assert w.reads == [TOKEN, DELETION_MARKER]
     assert count(cert.HITS, 'store_post_intake', 'on') == hits + 1
 
 
@@ -198,7 +199,7 @@ def test_redirect_hops_are_covered(w):
     assert w.check() == 7
     w.reads.clear()
     assert w.check(ids=('other',)) == 7
-    assert w.reads == [TOKEN]
+    assert w.reads == [TOKEN, DELETION_MARKER]
 
 
 def test_shadow_never_serves_and_counts_agreement(w, monkeypatch):
@@ -276,7 +277,7 @@ def test_scope_widening_walks_and_mints_the_union(w):
     assert count(cert.FALLBACKS, 'store_post_intake', 'scope') == scopes + 1
     w.reads.clear()
     assert w.check(ids=('other',)) == 7
-    assert w.reads == [TOKEN]
+    assert w.reads == [TOKEN, DELETION_MARKER]
 
 
 # --- server-time expiry -----------------------------------------------------------------------
@@ -299,7 +300,7 @@ def test_expiry_is_static_per_site_and_uses_server_time(w, site, age, hit):
     w.now[0] = T0 + timedelta(seconds=age)
     w.reads.clear()
     w.check(site=site)
-    assert (w.reads == [TOKEN]) is hit
+    assert (w.reads == [TOKEN, DELETION_MARKER]) is hit
 
 
 def test_intake_never_accepts_an_entry_older_than_300s_even_one_minted_later(w):
@@ -345,7 +346,7 @@ def test_retry_that_crosses_expiry_walks_in_that_attempt(w):
     w.now[0] = T0 + timedelta(seconds=620)
     w.reads.clear()
     w.check(tx=first)
-    assert w.reads == [TOKEN] and cert.transaction_id(first) in cert._accepted
+    assert w.reads == [TOKEN, DELETION_MARKER] and cert.transaction_id(first) in cert._accepted
     retry = w.transaction()  # a retry is a new transaction id and a new token read
     w.now[0] = T0 + timedelta(seconds=640)
     w.reads.clear()
@@ -473,7 +474,7 @@ def test_epoch_is_cached_60s_and_a_new_value_invalidates(w, monkeypatch):
     w.db.rows[EPOCH] = {'value': 'f' * 32, 'seq': 2, 'frozen': False}
     w.reads.clear()
     w.check()
-    assert w.reads == [TOKEN], 'served within the 60 s convergence window'
+    assert w.reads == [TOKEN, DELETION_MARKER], 'served within the 60 s convergence window'
     clock[0] += cert.EPOCH_CACHE_SECONDS
     w.reads.clear()
     w.check()

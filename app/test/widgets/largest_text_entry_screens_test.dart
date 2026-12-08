@@ -151,7 +151,7 @@ void main() {
     expect(taps, [HomeProvider.tasksTab]);
   });
 
-  testWidgets('activity: the Needs attention header keeps the full width above Retry all', (tester) async {
+  testWidgets('activity log: Retry all keeps its whole label above the rows', (tester) async {
     _usePhone(tester);
     final store = PendingWorkStore(
       loadPending: () async => const ApiSuccess(PendingWorkSnapshot(enabled: true, items: [], attentionUnseenCount: 0)),
@@ -175,10 +175,11 @@ void main() {
     )));
     await tester.pump();
     expect(tester.takeException(), isNull);
-    final header = tester.getRect(find.text('NEEDS ATTENTION'));
+    // The section has no header of its own in the Activity log: Retry all sits above the rows, whole.
     final retryAll = tester.getRect(find.byKey(const Key('activity_retry_all')));
-    expect(header.width, closeTo(_phone.width - 32 - 4, 1), reason: 'the header is squeezed beside Retry all');
-    expect(retryAll.top, greaterThanOrEqualTo(header.bottom));
+    final firstRow = tester.getRect(find.byKey(const ValueKey('activity_attention_x')));
+    expect(retryAll.right, lessThanOrEqualTo(_phone.width - 16 + 0.5));
+    expect(retryAll.bottom, lessThanOrEqualTo(firstRow.top + 0.5));
   });
 
   testWidgets('plan & usage: the plan badge keeps its name on one line', (tester) async {

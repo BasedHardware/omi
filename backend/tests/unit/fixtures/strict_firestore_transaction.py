@@ -78,6 +78,7 @@ class StrictFirestoreSnapshot:
     def __init__(self, data: dict[str, Any] | None):
         self._data = deepcopy(data)
         self.exists = data is not None
+        self.read_time = None
         self.reference: Any = None
 
     @property
@@ -188,6 +189,8 @@ class StrictFirestoreDocument:
                     'finalization_revision',
                 ],
                 ['external_data', 'created_at', 'deleted', 'sync_merged_from', 'status'],
+                ['external_data', 'created_at', 'deleted', 'sync_merged_from', 'status', 'sync_batch_session_id'],
+                ['sync_batch_session_id'],
                 [
                     'discarded',
                     'deleted',
@@ -518,13 +521,16 @@ class StrictFirestoreTransaction:
         self.sets.append((ref.path, payload))
         if merge:
             if (ref.path[0] in ('app_review_config', 'legal_holds') and len(ref.path) == 2) or (
-                len(ref.path) == 4 and ref.path[0] == 'users' and ref.path[2] == 'memory_historical_overrides'
+                len(ref.path) == 4
+                and ref.path[0] == 'users'
+                and ref.path[2] in ('memory_historical_overrides', 'summary_auto_retry')
             ):
                 # App-review persists a complete top-level config snapshot with
                 # merge=True, preserving fields owned by other writers. A legal
                 # hold merges flat top-level fields the same way (place keeps
                 # release fields, release keeps placement fields). Historical
-                # memory overrides preserve fields owned by other writers.
+                # memory overrides preserve fields owned by other writers. The automatic
+                # summary retry arm merges flat fields and keeps the sweep's attempt marker.
                 prior = deepcopy(self._database.rows.get(ref.path) or {})
                 prior.update(payload)
                 self._database.rows[ref.path] = prior

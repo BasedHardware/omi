@@ -566,6 +566,7 @@ export interface AppSubscriptionDetails {
 }
 
 export interface AppSubscriptionResponse {
+  has_cancellable_subscription?: boolean | null;
   subscription?: AppSubscriptionDetails | null;
 }
 
@@ -856,6 +857,10 @@ export interface Body_import_transcript_files_v1_import_transcripts_post {
 
 export interface Body_migrate_app_owner_v1_apps_migrate_owner_post {
   source_token?: string | null;
+}
+
+export interface Body_sync_local_files_v2_v2_capture_receipts_upload_post {
+  files: Array<string>;
 }
 
 export interface Body_sync_local_files_v2_v2_sync_local_files_post {
@@ -3084,8 +3089,10 @@ export interface FreeMinutesWarning {
 
 export interface FullConversation {
   apps_results?: Array<AppResult>;
+  arrival_at?: string | null;
   calendar_event_id?: string | null;
   call_platform?: string | null;
+  clock?: string | null;
   finished_at: string | null;
   id: string;
   is_call?: boolean | null;
@@ -3099,6 +3106,7 @@ export interface FullConversation {
   structured: SimpleStructured;
   transcript_segments?: Array<SimpleTranscriptSegment>;
   truncated?: boolean;
+  updated_at?: string | null;
 }
 
 export interface GenerateAppIconRequest {
@@ -4258,6 +4266,7 @@ export interface PaymentCheckoutSessionResponse {
 }
 
 export interface PaymentIssue {
+  kind?: "renewal_declined" | "trial_charge_declined";
   monthly_switch?: PaymentIssueMonthlySwitch | null;
   plan: PlanType;
   status: "past_due" | "unpaid";
@@ -4450,6 +4459,8 @@ export interface PlanIdentitySubscription {
   provider?: "play" | null;
   status?: SubscriptionStatus;
   stripe_subscription_id?: string | null;
+  trial_end?: number | null;
+  trial_start?: number | null;
 }
 
 export interface PlanIdentityUserSubscriptionResponse {
@@ -4791,6 +4802,15 @@ export interface RebuildResponse {
   edges_count: number;
   nodes_count: number;
   status: string;
+}
+
+export interface ReceiptQuery {
+  conversation: string;
+  count: number;
+  epoch: number;
+  first: number;
+  hour: number;
+  root: string;
 }
 
 export interface Recommendation {
@@ -5474,6 +5494,11 @@ export interface SharedAssistantSettings {
   screen_analysis_enabled?: boolean | null;
 }
 
+export interface SharedCaptureReceiptResponse {
+  ranges: Array<Array<unknown>>;
+  version?: 1;
+}
+
 export interface SharedChatMessage {
   created_at?: string | null;
   id: string;
@@ -5591,8 +5616,10 @@ export interface SimpleChatMessage {
 
 export interface SimpleConversation {
   apps_results?: Array<AppResult>;
+  arrival_at?: string | null;
   calendar_event_id?: string | null;
   call_platform?: string | null;
+  clock?: string | null;
   finished_at: string | null;
   id: string;
   is_call?: boolean | null;
@@ -5604,6 +5631,7 @@ export interface SimpleConversation {
   source?: string | null;
   started_at: string | null;
   structured: SimpleStructured;
+  updated_at?: string | null;
 }
 
 export interface SimplePerson {
@@ -5956,6 +5984,8 @@ export interface Subscription {
   provider?: "play" | null;
   status?: SubscriptionStatus;
   stripe_subscription_id?: string | null;
+  trial_end?: number | null;
+  trial_start?: number | null;
 }
 
 export interface SubscriptionPlan {
@@ -7092,6 +7122,7 @@ export interface OmiApiSchemas {
   "Body_import_limitless_data_v1_import_limitless_post": Body_import_limitless_data_v1_import_limitless_post;
   "Body_import_transcript_files_v1_import_transcripts_post": Body_import_transcript_files_v1_import_transcripts_post;
   "Body_migrate_app_owner_v1_apps_migrate_owner_post": Body_migrate_app_owner_v1_apps_migrate_owner_post;
+  "Body_sync_local_files_v2_v2_capture_receipts_upload_post": Body_sync_local_files_v2_v2_capture_receipts_upload_post;
   "Body_sync_local_files_v2_v2_sync_local_files_post": Body_sync_local_files_v2_v2_sync_local_files_post;
   "Body_update_app_v1_apps__app_id__patch": Body_update_app_v1_apps__app_id__patch;
   "Body_upload_app_thumbnail_endpoint_v1_app_thumbnails_post": Body_upload_app_thumbnail_endpoint_v1_app_thumbnails_post;
@@ -7592,6 +7623,7 @@ export interface OmiApiSchemas {
   "ReadRolloutCapabilities": ReadRolloutCapabilities;
   "ReadableCalendar": ReadableCalendar;
   "RebuildResponse": RebuildResponse;
+  "ReceiptQuery": ReceiptQuery;
   "Recommendation": Recommendation;
   "RecommendationSubjectKind": RecommendationSubjectKind;
   "RecordAudioPartial": RecordAudioPartial;
@@ -7690,6 +7722,7 @@ export interface OmiApiSchemas {
   "SharedActionItemsResponse": SharedActionItemsResponse;
   "SharedAppResult": SharedAppResult;
   "SharedAssistantSettings": SharedAssistantSettings;
+  "SharedCaptureReceiptResponse": SharedCaptureReceiptResponse;
   "SharedChatMessage": SharedChatMessage;
   "SharedChatMessagesResponse": SharedChatMessagesResponse;
   "SharedConversationResponse": SharedConversationResponse;
@@ -13020,6 +13053,27 @@ export interface OmiApiPaths {
         "200": AdmitResult;
         "401": void;
         "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v2/capture-receipts": {
+    post: {
+      operationId: "probe_v2_capture_receipts_post";
+      responses: {
+        "200": SharedCaptureReceiptResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v2/capture-receipts/upload": {
+    post: {
+      operationId: "sync_local_files_v2_v2_capture_receipts_upload_post";
+      responses: {
+        "202": SyncJobStartResponse;
+        "401": void;
+        "409": SyncContentInProgressResponse;
+        "422": SyncRecoveryWindowExceededResponse | SyncRequestValidationErrorResponse;
       };
     };
   };
@@ -23689,6 +23743,57 @@ export async function get_capture_coverage_v2_capture_coverage_get(query: { capt
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function probe_v2_capture_receipts_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ReceiptQuery, init?: OmiApiClientInit): Promise<SharedCaptureReceiptResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v2/capture-receipts`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function sync_local_files_v2_v2_capture_receipts_upload_post(query: { conversation_id: string, recording_session_id?: string | null, audio_start_seconds?: number | null, audio_end_seconds?: number | null, repair_job_id?: string | null, end_id?: string | null }, header: { X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string, X_Request_ID?: string | null, X_Cloud_Trace_Context?: string | null, X_Omi_Sync_Capture_Manifest?: string | null, X_Omi_Firmware_Version?: string | null, X_Omi_Device_Model?: string | null, X_Omi_Conversation_Geolocation?: string | null, X_Omi_Shared_Receipt: string, authorization?: string }, body: FormData, init?: OmiApiClientInit): Promise<void> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v2/capture-receipts/upload`;
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+      ...(header.X_Request_ID !== undefined ? { "X-Request-ID": String(header.X_Request_ID) } : {}),
+      ...(header.X_Cloud_Trace_Context !== undefined ? { "X-Cloud-Trace-Context": String(header.X_Cloud_Trace_Context) } : {}),
+      ...(header.X_Omi_Sync_Capture_Manifest !== undefined ? { "X-Omi-Sync-Capture-Manifest": String(header.X_Omi_Sync_Capture_Manifest) } : {}),
+      ...(header.X_Omi_Firmware_Version !== undefined ? { "X-Omi-Firmware-Version": String(header.X_Omi_Firmware_Version) } : {}),
+      ...(header.X_Omi_Device_Model !== undefined ? { "X-Omi-Device-Model": String(header.X_Omi_Device_Model) } : {}),
+      ...(header.X_Omi_Conversation_Geolocation !== undefined ? { "X-Omi-Conversation-Geolocation": String(header.X_Omi_Conversation_Geolocation) } : {}),
+      "X-Omi-Shared-Receipt": String(header.X_Omi_Shared_Receipt),
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+    },
+    body: body,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return;
+}
+
 export async function get_chat_sessions_v2_chat_sessions_get(query: { app_id?: string | null, limit?: number, offset?: number, starred?: boolean | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Array<ChatSessionResponse>> {
   const _base = init?.baseURL ?? "";
   const _path = `/v2/chat-sessions`;
@@ -24885,4 +24990,4 @@ export async function get_speech_profile_v4_speech_profile_get(header: { authori
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-// Total: 565 client methods generated.
+// Total: 567 client methods generated.

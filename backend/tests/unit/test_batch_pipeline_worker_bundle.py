@@ -700,10 +700,14 @@ def test_closed_metric_events_and_completed_seconds_include_silence_once():
         metrics.record(event)
     with pytest.raises(ValueError):
         metrics.record('synthetic-dynamic-event')
+    allowed = {
+        worker_metrics.DISPATCH_ADMISSION_WAIT: {'stage', 'le'},
+        worker_metrics.DISPATCH_RECHECK: {'within_ttl'},
+    }
     for collector in worker_metrics.COLLECTORS:
         for metric in collector.collect():
             for sample in metric.samples:
-                assert set(sample.labels) <= {'outcome', 'le'}
+                assert set(sample.labels) <= allowed.get(collector, {'outcome', 'le'}), collector
 
 
 @pytest.mark.asyncio

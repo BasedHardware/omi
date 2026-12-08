@@ -209,11 +209,17 @@ def test_release_vector_expects_only_the_pump_revision():
 # --- manifest composition -------------------------------------------------------------------
 
 
+ERASE_RECOVERY_DSN = 'GO_QUEUE_ERASE_RECOVERY_DATABASE_URL'
+
+
 def test_prod_pump_is_integration_plus_the_dark_overrides():
     services = _prod_services()
     integration, pump = services['backend-integration'], services[PROJECTION_PUMP]
     assert list(services)[: len(FOUR)] == list(FOUR)
-    assert pump['secrets'] == integration['secrets']
+    assert ERASE_RECOVERY_DSN in integration['secrets']
+    assert pump['secrets'] == {
+        name: binding for name, binding in integration['secrets'].items() if name != ERASE_RECOVERY_DSN
+    }
     assert pump['flags'] == integration['flags']
     integration_only_logging = {
         'BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED',
@@ -222,12 +228,16 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
     }
     # SCA-3508 (c'): the pump has no certificate site, so it drops the certificate binding.
     no_certificate_site = {'BPP_CERT_MODE'}
+    migration_epoch_key = 'FIRESTORE_MIGRATION_EPOCH'
     assert pump['forbidden_env'] == [
         *integration['forbidden_env'],
+        ERASE_RECOVERY_DSN,
         *sorted(integration_only_logging),
         *sorted(no_certificate_site),
+        migration_epoch_key,
     ]
     assert not no_certificate_site & set(pump['env'])
+    assert migration_epoch_key not in pump['env']
     assert pump['service_account'] == integration['service_account']
     train_pins = {'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'BATCH_PROJECTION_OUTBOX'}
     live_title_key = 'CONVERSATIONS_V3_LIVE_TITLE'
@@ -263,6 +273,7 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
             live_title_key,
             fast_finish_key,
             first_week_key,
+            migration_epoch_key,
         }
         | train_pins
         | set(long_finish_pins)
@@ -402,7 +413,9 @@ def test_rendered_pump_env_is_dark_and_keeps_only_the_required_secrets(prod_stat
     }
     secret_names = {entry['name'] for entry in pump['env'] if 'value' not in entry}
     integration = state['services']['backend-integration']
-    assert secret_names == {entry['name'] for entry in integration['env'] if 'value' not in entry}
+    integration_secret_names = {entry['name'] for entry in integration['env'] if 'value' not in entry}
+    assert ERASE_RECOVERY_DSN in integration_secret_names
+    assert secret_names == integration_secret_names - {ERASE_RECOVERY_DSN}
     # main.py startup's streaming STT validation requires SONIOX_API_KEY on every
     # Cloud Run role whose default streaming models include soniox.
     assert 'SONIOX_API_KEY' in secret_names

@@ -108,6 +108,39 @@ def test_gateway_langchain_client_uses_internal_gateway_base_url_and_auth(monkey
         providers._llm_cache.update(original_cache)
 
 
+@pytest.mark.parametrize('configured', [False, True])
+def test_sync_reference_startup_builds_only_the_managed_relevance_client(monkeypatch, configured):
+    from fastapi import APIRouter, FastAPI
+    from fastapi.testclient import TestClient
+    from routers.sync_finalization_reference import router
+
+    monkeypatch.setenv('WORKER_SYNC_FINALIZATION_REFERENCE_AUDIENCE', 'https://sync-reference.example')
+    monkeypatch.setenv('WORKER_SYNC_FINALIZATION_REFERENCE_CALLER', 'worker@example.com' if configured else '')
+    monkeypatch.setenv('OMI_LLM_GATEWAY_URL', 'http://127.0.0.1:9')
+    monkeypatch.setattr(providers, '_llm_cache', {})
+    monkeypatch.setattr(clients, 'get_byok_key', lambda _provider: None)
+
+    def unexpected_send(*_args, **_kwargs):
+        pytest.fail('startup must not send a provider request')
+
+    monkeypatch.setattr(httpx.Client, 'send', unexpected_send)
+    monkeypatch.setattr(httpx.AsyncClient, 'send', unexpected_send)
+    parent = APIRouter()
+    parent.include_router(router)
+    app = FastAPI()
+    app.include_router(parent)
+    with TestClient(app):
+        if not configured:
+            assert not providers._llm_cache
+            return
+        (warmed,) = providers._llm_cache.values()
+        assert warmed.model_name == 'omi:auto:conv-discard'
+        assert str(warmed.openai_api_base) == 'http://127.0.0.1:9/v1'
+        selected = clients.get_llm('conv_discard')
+        assert selected.root_client is warmed.root_client
+        assert len(providers._llm_cache) == 1
+
+
 def test_gateway_langchain_client_injects_request_scoped_usage_attribution() -> None:
     model = GatewayContextChatOpenAI(
         model='omi:auto:chat-structured',
@@ -682,13 +715,22 @@ def test_llm_gateway_headers_never_forward_client_supplied_junk_platform() -> No
         assert LLM_GATEWAY_APP_PLATFORM_HEADER not in llm_gateway_headers(feature='chat_agent', platform=junk)
 
 
-def test_gateway_client_sends_budget_only_for_live_eligible_scope():
+@pytest.mark.parametrize(
+    'feature_name, flex, header',
+    [
+        ('conv_structure', 'on', background_flex.BUDGET_HEADER),
+        ('conversation_v3_summary', 'off', background_flex.BUDGET_HEADER),
+        ('conversation_v3_summary', 'on', background_flex.SUMMARY_BUDGET_HEADER),
+    ],
+)
+def test_gateway_client_sends_budget_only_for_live_eligible_scope(monkeypatch, feature_name, flex, header):
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', flex)
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'on')
     model = GatewayContextChatOpenAI(
-        api_key='test', model='omi:auto:conv-structure', omi_gateway_feature='conv_structure'
+        api_key='test', model=f"omi:auto:{feature_name.replace('_', '-')}", omi_gateway_feature=feature_name
     )
     now = datetime.now(timezone.utc)
-    feature = frozenset({'conv_structure'})
-    header = background_flex.BUDGET_HEADER
+    feature = frozenset({feature_name})
 
     def headers():
         return model._get_request_payload([HumanMessage(content='Synthetic prompt')]).get('extra_headers', {})

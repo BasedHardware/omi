@@ -134,6 +134,7 @@ extension AppState {
     let detector = MeetingDetector(
       mode: mode,
       calendarEventIDs: { await SystemCalendarMeetingContextService.shared.activeEventIDs() },
+      calendarMeetings: { await SystemCalendarMeetingContextService.shared.activeMeetings() },
       onInitialStateObserved: { [weak self] in
         Task { @MainActor in
           guard let self, let detector = self.meetingDetector else { return }

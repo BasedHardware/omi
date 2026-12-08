@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
@@ -16,13 +17,13 @@ import (
 func TestInterruptedHandbackRequiresCommittedV2Receipt(t *testing.T) {
 	store, bench, req := setup(t)
 	store.SyncOnly = true
-	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any) error {
-		return tx.Update(ref, fields)
+	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
+		return tx.UpdateAtVersion(ref, fields, version)
 	}
 	req.Trigger, req.DispatchAvailable = rules.SyncUpdate, true
 	put(t, bench, conversationPath, document{
 		"status": "completed", "data_protection_level": "standard", "sync_content_revision": int64(4),
-		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
 	kind := finalization.Declaration()
 	kind.Formats = append(kind.Formats, finalization.FoldedSyncFormat)
@@ -116,13 +117,13 @@ func TestInterruptedHandbackRequiresCommittedV2Receipt(t *testing.T) {
 func TestCompletedHandbackSealsEpochAndKeepsReceipts(t *testing.T) {
 	store, bench, req := setup(t)
 	store.SyncOnly = true
-	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any) error {
-		return tx.Update(ref, fields)
+	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any, version time.Time) error {
+		return tx.UpdateAtVersion(ref, fields, version)
 	}
 	req.Trigger, req.DispatchAvailable = rules.SyncUpdate, true
 	put(t, bench, conversationPath, document{
 		"status": "completed", "data_protection_level": "standard", "sync_content_revision": int64(4),
-		"finalization_engine": "pending", "finalization_owner_epoch": int64(1),
+		pinAuthorityField: initialPinAuthority(), "finalization_engine": "pending", "finalization_owner_epoch": int64(1),
 	})
 	kind := finalization.Declaration()
 	kind.Formats = append(kind.Formats, finalization.FoldedSyncFormat)

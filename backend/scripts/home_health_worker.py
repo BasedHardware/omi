@@ -11,6 +11,7 @@ import time
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from database.operator_firestore import operator_firestore_database
 from config import home, transcription_pending
 from config.summary_guarantee import deadline_seconds
 from database import rpc_deadline
@@ -258,7 +259,9 @@ def main():
         if os.environ.get('GCP_AGENT_TIER') != tier or not os.environ.get('GOOGLE_APPLICATION_CREDENTIALS'):
             parser.error(f'this production mode requires the {tier} agent environment')
     try:
-        report, failed = run(firestore.Client(project=args.project), args, now=now)
+        report, failed = run(
+            firestore.Client(project=args.project, database=operator_firestore_database(args.project)), args, now=now
+        )
     except Exception:
         print(json.dumps({'schema_version': 1, 'error': 'worker_failed'}))
         return 1

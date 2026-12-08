@@ -266,7 +266,19 @@ def _expected_env(values: dict) -> list[dict]:
         {
             "name": "ROLLOUT_POD_TEMPLATE_HASH",
             "valueFrom": {"fieldRef": {"fieldPath": "metadata.labels['pod-template-hash']"}},
-        }
+        },
+        {
+            "name": "LISTEN_ROLLOUT_SLOT",
+            "value": values.get("podLabels", {}).get("listen_rollout_slot", "a"),
+        },
+        {
+            "name": "LISTEN_ROLLOUT_TRACK",
+            "valueFrom": {"fieldRef": {"fieldPath": "metadata.labels['track']"}},
+        },
+        {
+            "name": "LISTEN_ROLLOUT_NAMESPACE",
+            "valueFrom": {"fieldRef": {"fieldPath": "metadata.namespace"}},
+        },
     ]
     for entry in values["env"]:
         if entry["name"] == "GOOGLE_CLOUD_PROJECT":

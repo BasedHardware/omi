@@ -140,7 +140,8 @@ func scheduleSummary(tx *docstore.Tx, ref finalization.Ref, row document, now, d
 	if found && field[string](old, "uid") != "" && (field[string](old, "uid") != ref.Owner || field[string](old, "conversation_id") != ref.ID) {
 		return rules.SummarySkip, finalization.ErrInvalid
 	}
-	pending := earliest(seconds(row, "summary_first_pending_at"), seconds(old, "first_pending_at"), due)
+	accepted := seconds(old, "first_pending_at")
+	pending := earliest(seconds(row, "summary_first_pending_at"), accepted, due)
 	action := rules.SummaryRepair(now, due, pending, field[time.Time](row, "created_at"), seconds(old, "lease_until"), maxAge, true, false,
 		field[bool](old, "summary_seen"), field[bool](old, "age_gate_parked") || field[string](old, "deferred_reason") == "age_gate_72h")
 	if action != rules.SummaryWake && action != rules.SummaryPark {
@@ -149,13 +150,18 @@ func scheduleSummary(tx *docstore.Tx, ref finalization.Ref, row document, now, d
 	if old == nil {
 		old = make(document)
 	}
-	if err := updateSummary(old, row, ref, id, action, now, pending, due); err != nil {
+	// A held outbox already accepted this work. Older conversation debt can
+	// still bound repair eligibility, but it cannot restamp the held obligation.
+	if !field[bool](old, "sync_hold") || field[string](old, "uid") == "" || accepted.IsZero() {
+		old["first_pending_at"] = unix(pending)
+	}
+	if err := updateSummary(old, row, ref, id, action, now, due); err != nil {
 		return rules.SummarySkip, err
 	}
 	return action, tx.Set(path, old)
 }
 
-func updateSummary(outbox, row document, ref finalization.Ref, id string, action rules.SummaryAction, now, pending, due time.Time) error {
+func updateSummary(outbox, row document, ref finalization.Ref, id string, action rules.SummaryAction, now, due time.Time) error {
 	revision := field[int64](row, "sync_content_revision")
 	version, generation := field[int64](outbox, "version"), field[int64](outbox, "wake_generation")
 	if version == math.MaxInt64 || generation == math.MaxInt64 || revision < 0 {
@@ -171,7 +177,7 @@ func updateSummary(outbox, row document, ref finalization.Ref, id string, action
 		outbox["wake_check_after"] = int64(0)
 	}
 	outbox["document_id"], outbox["uid"], outbox["conversation_id"] = id, ref.Owner, ref.ID
-	outbox["first_pending_at"], outbox["latest_pending_at"] = unix(pending), unix(now)
+	outbox["latest_pending_at"] = unix(now)
 	outbox["summary_deadline_at"] = unix(earliest(seconds(outbox, "summary_deadline_at"), due))
 	outbox["due_at"], outbox["task_due_at"] = unix(earliest(seconds(outbox, "due_at"), due)), unix(now)
 	outbox["version"], outbox["wake_generation"], outbox["summary_expected_revision"] = version+1, generation+1, revision

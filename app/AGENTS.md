@@ -20,6 +20,9 @@ GREEN gate (13:15 UTC) → train: iOS phased 100% after 12h; Android 1%→10%→
 ### Generated Files (never edit)
 envied, json_serializable, pigeon (`lib/pigeon_interfaces.dart` → `lib/gen/` + iOS/Android stubs), and flutter_gen: `flutter pub run build_runner build`. ARB → `flutter gen-l10n` (`lib/l10n/app_localizations*.dart`). Never edit `*.g.dart` / `*.gen.dart`.
 
+For direct prod builds, run `bash scripts/verify_prod_env.sh` from `app/` after code generation and before native build steps, as Codemagic does.
+If the generated URL is null, set `API_BASE_URL` in `.env`, run `dart run build_runner clean`, then regenerate. Envied can reuse cached output after `.env` changes.
+
 ### Setup Sequence
 ```bash
 bash setup.sh ios    # or: bash setup.sh android
@@ -106,6 +109,7 @@ Heavy: `bash app/tool/perf_device_run.sh` ([never-uninstall guide](tool/perf/REA
 - Everything under `test/` must be hermetic — no network, live backends, or real devices — because `bash test.sh` (the CI suite) runs all of it.
 - Chat transcript layout: pumping only `AIMessage` in a `SingleChildScrollView` misses scroll-extent bugs; chat list changes must keep `test/widgets/chat_scroll_layout_test.dart` green (ListView drag + citation/markdown sizes) — it is the Mobile App Checks contract for this class.
 - Tests needing a live service/device/real API go under `integration_test/` (plain `test.sh` skips them); the hermetic seeded journeys there run in CI via `mobile-verify fast --all` with loopback fixtures only. Local-backend tests set `OMI_APP_TEST_API_BASE_URL=http://127.0.0.1:<port>/`.
+- Render evidence: use `test/helpers/render_shells.dart` (`setUpAll(loadFonts)`, `pumpHomeShell`, `pumpOnboardingShell`, `pumpSheetOnShell`, `captureRenderFrame`, `--dart-define=OMI_RENDER_OUTPUT=<dir>`) instead of bare `Scaffold`s or hand-written font loaders; before/after galleries use `scripts/visual_audit.sh` (`e2e/SKILL.md`).
 - Coverage: root `AGENTS.md` → Testing.
 
 ## Localization (l10n)
@@ -131,7 +135,7 @@ Gated features show read-only on TestFlight by default; never money, entitlement
 
 ### API Base URLs
 - Dev: configured in `.dev.env` → `Env.apiBaseUrl`
-- Prod: configured in `.prod.env` → `Env.apiBaseUrl`
+- Prod: configured in `.env` → `Env.apiBaseUrl`
 
 ## App Flows & E2E
 

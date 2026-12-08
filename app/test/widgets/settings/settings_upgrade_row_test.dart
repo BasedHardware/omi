@@ -42,6 +42,9 @@ class _TestEnvFields implements EnvFields {
 
 class _Device extends ChangeNotifier implements DeviceProvider {
   @override
+  bool get havingNewFirmware => false;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

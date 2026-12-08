@@ -13,6 +13,8 @@ test:
 	$(BUILD_DIR)/test_safe_mode
 	$(CC) $(CPPFLAGS) $(CFLAGS) test_watchdog.c -o $(BUILD_DIR)/test_watchdog
 	$(BUILD_DIR)/test_watchdog
+	$(CC) $(CPPFLAGS) $(CFLAGS) test_dock_wake.c -o $(BUILD_DIR)/test_dock_wake
+	$(BUILD_DIR)/test_dock_wake
 	$(CC) $(CFLAGS) test_battery_guard.c -o $(BUILD_DIR)/test_battery_guard
 	$(BUILD_DIR)/test_battery_guard
 	$(CC) $(CFLAGS) test_boot_identity.c ../omi/src/boot_identity.c -o $(BUILD_DIR)/test_boot_identity

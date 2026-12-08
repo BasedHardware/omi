@@ -65,7 +65,7 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
     final l = context.l10n;
     final amounts = SyncPipelineAmounts.fromPending(sync.derivedWals.pendingWork);
     final state = sync.syncState;
-    final uploadedFiles = sync.uploadedWals.length;
+    final uploadedFiles = uploadsAwaitingResults(sync.uploadedWals);
     String dur(int seconds) => OmiDuration.compact(seconds, l);
 
     final firmware = WalSyncs.resolveDiscoveryFirmware(

@@ -16,7 +16,7 @@ Environment:
 """
 
 import firebase_admin
-from firebase_admin import credentials, firestore
+from firebase_admin import credentials
 import sys
 import os
 import argparse
@@ -25,6 +25,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dotenv import load_dotenv
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
+from database.operator_firestore import migration_firestore_client
 
 # Load backend/.env before importing modules that read env at import time
 # (vector_db.py and utils.llm.clients build Pinecone/OpenAI clients eagerly)
@@ -46,7 +48,7 @@ except Exception as e:
     logger.error(e)
     sys.exit(1)
 
-db = firestore.client()
+db = migration_firestore_client(firebase_admin.get_app())
 
 
 def get_all_user_ids():

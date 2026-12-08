@@ -1,0 +1,190 @@
+"""Exercise the Python writer boundaries with no network or service credentials."""
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from google.api_core.datetime_helpers import DatetimeWithNanoseconds
+from google.cloud import firestore
+
+from database import _client, account_deletion_grace, batch_go_privacy, batch_pipeline_privacy, users
+from database import batch_pipeline_purge, speaker_auto_enroll
+from utils.batch_pipeline import session_objects
+
+
+@pytest.fixture
+def destination(monkeypatch):
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://fixture.invalid')
+    monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'fixture-audience')
+    monkeypatch.delenv('BATCH_GO_PRIVACY_PUSH_ENABLED', raising=False)
+
+
+def test_push_enabled_by_default_and_kill_switch_skips_io(destination, monkeypatch):
+    client = MagicMock()
+    snapshot = client.collection.return_value.document.return_value.get
+    snapshot.return_value.to_dict.return_value = {
+        'go_revision': DatetimeWithNanoseconds.from_rfc3339('2026-12-04T13:00:00.123456Z'),
+        'generation': 9,
+        'memo_token': 'opaque-token',
+        'go_user_refused': True,
+    }
+    send = MagicMock()
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+    batch_go_privacy.push_owner_privacy(client, 'fixture')
+    send.assert_called_once_with(
+        ('https://fixture.invalid/internal/batch/privacy', 'fixture-audience'),
+        {
+            'uid': 'fixture',
+            'revision': '2026-12-04T13:00:00.123456Z',
+            'generation': 9,
+            'memo_token': 'opaque-token',
+            'state': 'refused',
+            'deleting': False,
+            'purge_staging': True,
+        },
+    )
+    assert snapshot.call_count == 1
+    monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'false')
+    batch_go_privacy.push_owner_privacy(client, 'fixture')
+    assert snapshot.call_count == send.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ('family', 'patch', 'purge_staging'),
+    [
+        ('users', {'data_protection_level': 'e2ee'}, True),
+        ('users', {'private_cloud_sync_enabled': False}, True),
+        ('account_deletions', {'wipe_status': 'pending_deletion'}, False),
+    ],
+)
+def test_only_user_policy_refusal_requests_staged_purge(destination, monkeypatch, family, patch, purge_staging):
+    client = MagicMock()
+    projection = batch_go_privacy.authority_fields(family, {}, patch, True)
+    projection['go_revision'] = DatetimeWithNanoseconds.from_rfc3339('2026-12-05T02:00:00Z')
+    client.collection.return_value.document.return_value.get.return_value.to_dict.return_value = projection
+    send = MagicMock()
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+
+    batch_go_privacy.push_owner_privacy(client, 'fixture')
+
+    send.assert_called_once()
+    body = send.call_args.args[1]
+    assert body['state'] == 'refused'
+    assert body['deleting'] is False
+    assert body.get('purge_staging', False) is purge_staging
+
+
+@pytest.mark.parametrize('change', ['level', 'migration-start', 'migration-finalize', 'cloud-sync'])
+def test_protection_and_cloud_sync_push_after_commit(destination, monkeypatch, change):
+    client = MagicMock()
+    committed = False
+    monkeypatch.setattr(users, 'get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setattr(users, 'account_authority_writer_enabled', lambda: True)
+    monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', MagicMock())
+
+    def commit(*args, **kwargs):
+        nonlocal committed
+        committed = True
+        return False if change == 'cloud-sync' else SimpleNamespace(purge_generation=9)
+
+    def push(db, uid):
+        assert committed and db is client and uid == 'fixture'
+
+    send = MagicMock(side_effect=push)
+    monkeypatch.setattr(_client, 'run_transactional', commit)
+    monkeypatch.setattr(users, 'push_owner_privacy', send)
+    monkeypatch.setattr(speaker_auto_enroll, 'push_owner_privacy', send)
+    if change == 'level':
+        users.set_data_protection_level('fixture', 'e2ee')
+    elif change == 'migration-start':
+        users.set_migration_status('fixture', 'e2ee')
+    elif change == 'migration-finalize':
+        users.finalize_migration('fixture', 'e2ee')
+    else:
+        users.set_user_private_cloud_sync_enabled('fixture', False)
+    send.assert_called_once()
+
+
+def test_generation_pushes_after_the_transaction_returns(monkeypatch):
+    client = MagicMock()
+    reference = client.collection.return_value.document.return_value
+    reference.get.return_value.to_dict.return_value = {'generation': 1}
+    events = []
+
+    def after_commit(body):
+        def execute(transaction):
+            result = body(transaction)
+            events.append('commit')
+            return result
+
+        return execute
+
+    monkeypatch.setattr(firestore, 'transactional', after_commit)
+    monkeypatch.setattr(batch_pipeline_privacy, 'push_owner_privacy', lambda *args: events.append('push'))
+    assert batch_pipeline_privacy.advance_privacy_generation(client, 'fixture', blocked=False) == 2
+    batch_pipeline_privacy.finish_privacy_purge(client, 'fixture', 1)
+    assert events == ['commit', 'push', 'commit', 'push']
+
+
+def test_deletion_push_failure_cannot_fail_committed_intent(destination, monkeypatch, caplog):
+    client = MagicMock()
+    monkeypatch.setattr(users, 'account_deletion_firestore_client', lambda: client)
+    intent = {'wipe_job_id': 'fixture-job', 'dispatch_claimed': True}
+    commit = MagicMock(return_value=intent)
+    monkeypatch.setattr(users, '_mark_user_deletion_wipe_intent_txn', commit)
+    client.collection.return_value.document.return_value.get.return_value.to_dict.return_value = {
+        'go_revision': DatetimeWithNanoseconds.from_rfc3339('2026-12-04T13:00:00Z'),
+        'go_deleting': True,
+    }
+
+    def broken_send(target, body):
+        commit.assert_called_once()
+        assert body['deleting'] is True and body['state'] == 'refused'
+        raise TimeoutError('synthetic notice failure')
+
+    send = MagicMock(side_effect=broken_send)
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+    assert users.mark_user_deletion_wipe_intent('fixture') == intent
+    send.assert_called_once()
+    assert 'Go batch privacy push failed (TimeoutError)' in caplog.text
+
+
+def test_grace_and_restore_push_after_commit(monkeypatch):
+    from datetime import datetime, timezone
+
+    client = MagicMock()
+    events = []
+    monkeypatch.setattr(account_deletion_grace, 'account_deletion_firestore_client', lambda: client)
+    monkeypatch.setattr(account_deletion_grace, 'push_owner_privacy', lambda *args: events.append('push'))
+
+    def grace(*args):
+        events.append('grace')
+        return {'dispatch_claimed': True}
+
+    def restore(*args, **kwargs):
+        events.append('restore')
+        return 'restored'
+
+    monkeypatch.setattr(account_deletion_grace, '_mark_user_deletion_grace_intent_txn', grace)
+    monkeypatch.setattr(account_deletion_grace, '_restore_user_deletion_txn', restore)
+    account_deletion_grace.mark_user_deletion_grace_intent('fixture', datetime.now(timezone.utc))
+    account_deletion_grace.restore_user_deletion('fixture')
+    assert events == ['grace', 'push', 'restore', 'push']
+    assert batch_go_privacy.deletion_fields(True, {'wipe_status': 'pending_deletion'}) == {
+        'go_deletion_refused': True,
+        'go_deleting': False,
+    }
+
+
+def test_gpu_session_artifacts_use_the_lifecycle_prefix():
+    import hashlib
+
+    bucket = 'synthetic'
+    namespace = 'batch_pipeline_dev'
+    uid = 'fixture'
+    owner = hashlib.sha256(uid.encode()).hexdigest()
+    key = 'a' * 64
+    artifacts = SimpleNamespace(bucket_name=bucket, namespace=namespace)
+    uri = f'gs://{bucket}/batch-pipeline/{namespace}/session-staging/owners/{owner}/{key}/audio#42'
+    item = SimpleNamespace(owner_id=uid, segment_id=key, engine_epoch=1, audio_uri=uri)
+    assert session_objects.is_session_item(artifacts, item)

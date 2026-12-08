@@ -1,0 +1,49 @@
+# Session log contract
+
+Contract commit `c7e1d1bbd0de6f860a3411e7d89d52e79fe7f279`.
+
+Capture seconds are binary64. The receipt is `bp_go_<chunk key>`. Audio and
+chunk identity are scoped to the authenticated owner. A silent chunk carries
+no session or compute route. Results use the batch worker speech payload.
+
+## Runtime binding
+
+Workerd installs session-log routes when the authenticated sync edge and
+workerd share `GO_BATCH_SESSION_EDGE_KEY`. The edge uses the existing
+`GO_BATCH_WORKERD_URL` and `GO_BATCH_WORKERD_AUDIENCE` workload route and
+issues a short-lived owner assertion for the UID authenticated by the phone
+endpoint. A pin is written only after an authenticated request to the session
+readiness route succeeds. The sync edge looks up a pin once for a UID listed
+in GO_BATCH_SESSION_UID_ALLOWLIST. Other uploads have zero extra pin reads.
+The example deployment leaves the list empty. The first cohort may add at
+most one owner-document read per upload attempt, so its incremental daily
+read ceiling equals the maximum daily attempts for the cohort, including
+retries. Establish that ceiling before enabling the cohort. The separate
+500-read daily allowance covers operator handoffs only.
+
+Keep Go-owned UIDs listed while transport is paused. Existing pins still
+fence Python admission, and retries receive the retryable sync response until
+Go is reachable again. Complete custody handback before removing a UID.
+The existing batch GPU plane uses `GO_BATCH_COMPUTE_AUDIENCE` and
+`GO_BATCH_COMPUTE_SUBJECT`.
+
+The edge splits decoded audio into requests capped at 156 MiB. Each request
+can include the full set of chunk keys as `chunk_keys` to append to the same
+upload handle. Workerd verifies that the request's chunks belong to that set.
+The handle uses the sorted, unique keys and the edge returns it after every
+request has a receipt. Replaying a part reuses the committed chunks.
+
+Use the GPU worker's artifact bucket and namespace for
+`GO_BATCH_SESSION_BUCKET` and `GO_BATCH_SESSION_NAMESPACE`. The bucket's
+session prefix lifecycle is the cleanup backstop. Vendor routes use the
+configured managed Modulate or Soniox credential. Summary wakes reuse the
+sync enrichment handler and its full Cloud Tasks queue name, handler and
+invoker at `GO_BATCH_SESSION_SUMMARY_QUEUE`, `GO_BATCH_SESSION_SUMMARY_HANDLER`
+and `GO_BATCH_SESSION_SUMMARY_INVOKER`.
+
+Sessions bind by a two-minute capture gap. A chunk bridging existing sessions
+joins the nearer interval, with the session ID resolving ties. Previously
+acknowledged chunks retain their session. The first publication with the
+Platform session transaction uses the placeholder version as a precondition.
+A version conflict or an ambiguous commit reads the current conversation so
+a retry preserves intervening edits.

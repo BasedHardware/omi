@@ -46,11 +46,14 @@ jobs:
       # dependency but the runner's system python3 is bare, matching the
       # established per-workflow pip pattern.
       - name: Install google-auth for the reconcile script
-        run: python3 -m pip install -q google-auth
+        # google-cloud-storage: finops_config (billing-table resolution) imports it at module scope.
+        run: python3 -m pip install -q google-auth==2.32.0 google-cloud-storage==2.18.0
 
       - name: Reconcile closed UTC day
         env:
           REQUESTED_DAY: ${{ inputs.day }}
+          # The billing-export table is environment configuration, not source.
+          FINOPS_GCP_BILLING_TABLE: ${{ vars.GCP_BILLING_TABLE }}
         run: |
           set -euo pipefail
           day="$REQUESTED_DAY"
@@ -60,5 +63,9 @@ jobs:
             # under-counts the bill and can flip the residual sign (measured on
             # Oct 6: 32% of usage landed in the next day's partition).
             day="$(date -u -d '2 days ago' +%F)"
+          fi
+          if [[ -z "${FINOPS_GCP_BILLING_TABLE//[[:space:]]/}" ]]; then
+            echo "::error::GCP_BILLING_TABLE is not set on the cron environment" >&2
+            exit 2
           fi
           python3 backend/scripts/firestore_read_reconcile.py --day "$day"

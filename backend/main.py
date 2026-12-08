@@ -44,6 +44,7 @@ install_firebase_auth_mutation_guard()
 
 from utils.observability.sync_upload import SyncUploadMetricsMiddleware
 from utils.observability.external_lists import ExternalListMetricsMiddleware
+from utils.observability import listen_rollout
 
 # app_roles imports every router (the route table) in the original order.
 from app_roles import AppRole, mount_routers, role_from_env
@@ -59,6 +60,7 @@ from utils.observability import log_langsmith_status
 from utils.subscription import validate_stripe_price_ids
 from services.monthly_usage_shadow import install_month_shadow
 from utils.http_client import close_all_clients
+from utils.device_signal_metrics import register_device_signal_metrics
 from utils.metrics import start_metrics_sidecar_server, stop_metrics_sidecar_server
 from utils.observability.sync_phases import shutdown_sync_metrics
 from utils.sync.cap_hold_lifecycle import flush_active
@@ -184,6 +186,7 @@ paths_timeout = {
     "/v2/sync-jobs/run": os.environ.get('HTTP_SYNC_JOBS_RUN_TIMEOUT', 1500),
     "/v2/dream-agent/sweep": 150,  # Enabled Dream routes use the 1710s cap in TimeoutMiddleware.
     "/v2/candidate-integrations/sweep": 90,  # Sweep stops at 50s; Scheduler allows 120s.
+    "/v2/summary-auto-retry/sweep": 600,  # Two waves of 165 s reprocess budgets; Scheduler allows 600s.
     "/v2/dream-agent/canary": 90,
     "/v1/dream/runs": 90,
     "/v2/sync-backfill-sequencer/sweep": 150,  # Below Scheduler's 180s deadline.
@@ -212,6 +215,8 @@ from database.firestore_tier_context import FirestoreTierMiddleware
 app.add_middleware(FirestoreTierMiddleware)
 app.add_middleware(SyncUploadMetricsMiddleware)
 app.add_middleware(ExternalListMetricsMiddleware)
+if listen_rollout.ENABLED:
+    app.add_middleware(listen_rollout.ListenRolloutMiddleware)
 
 # Compress buffered JSON responses for clients that send Accept-Encoding: gzip
 # (browsers, web admin, OkHttp); streaming endpoints are exempt so token/audio
@@ -278,6 +283,7 @@ async def startup_event():
         start_mutations()
         app.state.pinecone_restore_signal = install_shutdown_drain(drain_mutations)
         app.state.messaging_runtime = await start_adapters(messaging.register_adapter)
+    register_device_signal_metrics()
     install_month_shadow()
     if directory:
         # Keep the optional worker runtime out of the default app's import closure.
@@ -286,6 +292,8 @@ async def startup_event():
         app.state.sync_worker_metrics = await start_worker_metrics(directory)
     else:
         start_metrics_sidecar_server()
+    if listen_rollout.ENABLED:
+        start_background_task(listen_rollout.refresh_forever(), name='listen_rollout_accounting')
     start_background_task(refresh_stt_cap_cohort_forever(), name='stt_cap_cohort_refresh')
     if full:
         start_background_task(live_stt_health.refresh_forever(), name='live_stt_fleet_health')
@@ -414,9 +422,15 @@ async def _periodic_deletion_wipe_reconcile(interval_seconds: int | None = None)
 
 
 def _reconcile_batch_erasure():
+    from database.go_conversation_purge import reconcile
+
     result = reconcile_conversation_batch_purges()
     if is_conversation_batch_purge_dispatch_configured():
         reconcile_batch_privacy_late_sweeps()
+    try:
+        reconcile()
+    except Exception as error:
+        logger.warning("Go conversation purge reconciliation failed (%s)", type(error).__name__)
     return result
 
 

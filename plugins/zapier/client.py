@@ -1,4 +1,5 @@
 import os
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -185,6 +186,34 @@ class OmiClient:
         self.zapier_app_sk = zapier_app_sk or ""
         self.timeout = timeout
 
+    def issue_zapier_connection(self, setup_token: str) -> str:
+        origin = urlsplit(self.base_url)
+        if (
+            origin.scheme != 'https'
+            or not origin.hostname
+            or origin.username is not None
+            or origin.password is not None
+            or origin.path
+            or origin.query
+            or origin.fragment
+            or not self.zapier_app_id
+        ):
+            raise ValueError('Zapier exchange requires a configured HTTPS backend origin and app ID')
+        app_id = quote(self.zapier_app_id, safe='')
+        response = requests.post(
+            f'{self.base_url}/v1/apps/{app_id}/zapier-connection',
+            headers={'Authorization': f'Bearer {setup_token}'},
+            timeout=self.timeout,
+            allow_redirects=False,
+        )
+        if response.status_code != 200:
+            raise ValueError('Zapier credential issuance failed')
+        payload = response.json()
+        token = payload.get('token') if isinstance(payload, dict) else None
+        if not isinstance(token, str) or not token:
+            raise ValueError('Zapier credential is missing')
+        return token
+
     def create_conversation(self, conversation: ExternalIntegrationCreateConversation, uid: str):
         resp: requests.Response | None = None
         err = None
@@ -325,7 +354,7 @@ zap_client = ZapierClient()
 
 omi_client = OmiClient(
     base_url=os.getenv("OMI_BASE_API_URL"),
-    zapier_app_id=os.getenv("OMI_ZAPIER_APP_ID"),
+    zapier_app_id=os.getenv("OMI_ZAPIER_APP_ID") or os.getenv("OMI_PLUGIN_APP_ID"),
     zapier_app_sk=os.getenv("OMI_ZAPIER_APP_SECRET"),
 )
 

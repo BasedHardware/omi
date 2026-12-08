@@ -146,7 +146,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
     channel.setMethodCallHandler((call) async {
       if (call.method == 'backgroundRun') {
         try {
-          await run();
+          await run(forceOverflowScan: true);
         } finally {
           await channel.invokeMethod<void>('backgroundComplete', {'success': lastError == null});
         }
@@ -176,7 +176,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
     }
   }
 
-  Future<void> run({bool transcribeNow = false}) async {
+  Future<void> run({bool transcribeNow = false, bool forceOverflowScan = false}) async {
     if (!controller.runnerEnabled) return;
     final backoff = _backoffUntil;
     if (backoff != null && now().isBefore(backoff)) return;
@@ -200,7 +200,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
         controller.completedRecordingNames.clear();
         _publishedGeneration = generation;
       }
-      await intakeOnDeviceOverflow(sync);
+      await intakeOnDeviceOverflow(sync, force: transcribeNow || forceOverflowScan, now: now);
       final all = await sync.getAllWals();
       for (final wal in all.where((w) => w.onDeviceConversation != null)) {
         if (generation != sync.sessionGeneration || _cancelled) return;

@@ -30,6 +30,18 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
                 mutated = image_only.replace("ref: ${{ github.workflow_sha }}", f"ref: {ref}", 1)
                 self.assertFalse(CHECKER.pusher_image_only_checkout_is_bound(legacy + separator + mutated))
 
+    def test_pusher_verify_only_cannot_use_mutable_controls_or_run_with_deploy(self):
+        text = (ROOT / CHECKER.PUSHER_WORKFLOW).read_text()
+        legacy, separator, verify = text.partition("\n  pusher-verify-only:\n")
+        self.assertTrue(CHECKER.pusher_verify_checkout_is_bound(text))
+        for ref in ("main", "${{ inputs.branch }}"):
+            with self.subTest(ref=ref):
+                mutated = verify.replace("ref: ${{ github.workflow_sha }}", f"ref: {ref}", 1)
+                self.assertFalse(CHECKER.pusher_verify_checkout_is_bound(legacy + separator + mutated))
+        self.assertFalse(
+            CHECKER.pusher_verify_checkout_is_bound(text.replace("inputs.pusher_verify_helm_revision == '' && ", "", 1))
+        )
+
     def test_listen_exporter_job_checks_out_exact_admitted_source(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

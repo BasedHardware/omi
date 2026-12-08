@@ -1,0 +1,144 @@
+{
+  "name": "delayed_batch_live_transcripts_one_card",
+  "description": "One device seals three batch-live recordings in a single capture origin. Each transcript arrives late, in a separate builder pass behind newer speech. The finished card keeps its identity across both additions.",
+  "env": {
+    "CONVERSATIONS_V3_SETTLE_OLDER_OWNERS": ""
+  },
+  "origins": [
+    {
+      "id": "Device",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "Newer",
+      "origin": "Device",
+      "audio": [
+        2220,
+        2520
+      ],
+      "transcript_at": 2535,
+      "speech": [
+        {
+          "fill": [
+            2221,
+            2519
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "First",
+      "origin": "Device",
+      "audio": [
+        0,
+        100
+      ],
+      "speech": [
+        {
+          "fill": [
+            1,
+            99
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ],
+      "transcript_at": 2695,
+      "session": "First"
+    },
+    {
+      "id": "Second",
+      "origin": "Device",
+      "audio": [
+        165,
+        265
+      ],
+      "speech": [
+        {
+          "fill": [
+            166,
+            264
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ],
+      "transcript_at": 2765,
+      "session": "Second"
+    },
+    {
+      "id": "Third",
+      "origin": "Device",
+      "audio": [
+        326,
+        426
+      ],
+      "speech": [
+        {
+          "fill": [
+            327,
+            425
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ],
+      "transcript_at": 2840,
+      "session": "Third"
+    }
+  ],
+  "expect": [
+    {
+      "conversation_of": "First",
+      "at": 2740,
+      "holders": 1,
+      "on_home": true
+    },
+    {
+      "conversation_of": "First",
+      "at": 2790,
+      "recordings": [
+        "First",
+        "Second"
+      ],
+      "holders": 1
+    },
+    {
+      "conversation_of": "Third",
+      "recordings": [
+        "First",
+        "Second",
+        "Third"
+      ],
+      "holders": 1,
+      "on_home": true
+    },
+    {
+      "conversation_of": "Newer",
+      "recordings": [
+        "Newer"
+      ],
+      "holders": 1
+    }
+  ]
+}

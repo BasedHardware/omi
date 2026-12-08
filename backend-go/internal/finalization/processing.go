@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -92,17 +91,8 @@ func (s *Service) structure(ctx context.Context, run *queue.Run, claim Claim, sn
 		return err
 	}
 	if minimum != nil {
-		if run.Job().Step == StepNotes {
-			// An unconfirmed paid submission must survive the new short-clip decision.
-			if !pending.committed {
-				return queue.Classify(ErrCompletionAbsent, queue.Yield(CauseStore, time.Minute))
-			}
-			if snapshot.SyncRevision > pending.operation.SyncRevision {
-				return s.deferNotes(ctx, run, claim, pending.operation.SyncRevision, ErrSourceChanged)
-			}
-			if err := clearNotesOperation(ctx, run); err != nil {
-				return err
-			}
+		if err := s.clearNotesForMinimum(ctx, run, claim, snapshot.SyncRevision, pending); err != nil {
+			return err
 		}
 		return s.persistMinimum(ctx, run, claim, snapshot, minimum, claimed)
 	}

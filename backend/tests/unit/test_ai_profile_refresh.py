@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from importlib.util import module_from_spec, spec_from_file_location
+from types import SimpleNamespace
 
 import fakeredis
 import pytest
@@ -15,6 +17,7 @@ UID = 'uid-ai-profile-refresh'
 NOW = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
 REAL_PROFILE_WRITE = refresh.users_db.write_ai_user_profile_if_unchanged
 REAL_COLLECT_SOURCES = refresh.collect_sources
+REAL_PROFILE_SYNTHESIZE = refresh.profile_llm.synthesize_ai_user_profile
 
 
 class FakeStore:
@@ -171,12 +174,52 @@ def test_failures_never_write_or_raise(wired, monkeypatch):
     monkeypatch.setattr(refresh.profile_llm, 'synthesize_ai_user_profile', lambda *a, **k: None)
     assert refresh.refresh_if_stale(UID) == 'ai_profile_synthesis_failed'
 
+    def insufficient_credits(*_args, **_kwargs):
+        raise refresh.profile_llm.ProfileSynthesisInsufficientCredits('spent')
+
+    monkeypatch.setattr(refresh.profile_llm, 'synthesize_ai_user_profile', insufficient_credits)
+    assert refresh.refresh_if_stale(UID) == 'ai_profile_synthesis_insufficient_credits'
+    assert store.writes == []
+
     monkeypatch.setattr(refresh, 'collect_sources', lambda uid, now=None: (refresh.profile_llm.ProfileSources(), ()))
     assert refresh.refresh_if_stale(UID) == 'ai_profile_insufficient_data'
 
     monkeypatch.setattr(refresh, 'collect_sources', lambda uid, now=None: 1 / 0)
     assert refresh.refresh_if_stale(UID) == 'error'
     assert store.writes == []
+
+
+def test_stage2_credit_refusal_does_not_replace_a_user_edited_profile(wired, monkeypatch):
+    store, _, _ = wired
+    original_profile = {'profile_text': '- user-edited fact', 'source': 'user_edit'}
+    store.profile = original_profile.copy()
+
+    class GatewayQuotaError(Exception):
+        status_code = 502
+
+    class FakeLLM:
+        def __init__(self):
+            self.calls = 0
+
+        def bind(self, **kwargs):
+            return self
+
+        def invoke(self, messages):
+            self.calls += 1
+            if self.calls == 1:
+                return SimpleNamespace(content='- fresh source fact')
+            raise GatewayQuotaError('provider request failed: provider_402_omi_paid')
+
+    llm = FakeLLM()
+    monkeypatch.setattr(refresh.profile_llm, 'synthesize_ai_user_profile', REAL_PROFILE_SYNTHESIZE)
+    monkeypatch.setattr(refresh.profile_llm, 'get_llm', lambda feature: llm)
+    monkeypatch.setattr(refresh.profile_llm, 'track_usage', lambda *args, **kwargs: nullcontext())
+
+    outcome = refresh.refresh_if_stale(UID)
+    assert llm.calls == 2
+    assert outcome == 'ai_profile_synthesis_insufficient_credits'
+    assert store.writes == []
+    assert store.profile == original_profile
 
 
 def test_refresh_now_ignores_cadence_and_cooldown_and_releases_lock(wired):

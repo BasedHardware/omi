@@ -98,21 +98,26 @@ func TestCohortRefusesInvalidDuplicateAndOversizedFiles(t *testing.T) {
 func TestShadowFirestoreScopeMustMatchTheStage(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		project, database, namespace string
-		want                         bool
+		project, database, namespace, emulator string
+		want                                   bool
 	}{
-		{"based-hardware", "omi-uc1", "batch_pipeline_prod", true},
-		{"based-hardware", "(default)", "batch_pipeline_prod", true},
-		{"based-hardware", "unknown", "batch_pipeline_prod", false},
-		{"based-hardware", "", "batch_pipeline_dev", false},
-		{"based-hardware-dev", "omi-uc1", "batch_pipeline_dev", false},
-		{"based-hardware-dev", "", "batch_pipeline_prod", false},
-		{"emulator-123", "", "batch_pipeline_dev", true},
-		{"emulator-123", "", "batch_pipeline_dev_backup", false},
-		{"invalid_project", "", "batch_pipeline_dev", false},
+		{"based-hardware", "omi-uc1", "batch_pipeline_prod", "", true},
+		{"based-hardware", " (default) ", "batch_pipeline_prod", "", false},
+		{"based-hardware", "", "batch_pipeline_prod", "", false},
+		{"based-hardware", "unknown", "batch_pipeline_prod", "", false},
+		{"based-hardware", "omi-uc1", "batch_pipeline_dev", "", false},
+		{"based-hardware-dev", "omi-uc1", "batch_pipeline_dev", "", false},
+		{"based-hardware-dev", "", "batch_pipeline_prod", "", false},
+		{"emulator-123", "", "batch_pipeline_dev", "127.0.0.1:8081", true},
+		{"based-hardware", "", "batch_pipeline_prod", "127.0.0.1:8081", false},
+		{"emulator-123", "", "batch_pipeline_dev_backup", "", false},
+		{"invalid_project", "", "batch_pipeline_dev", "", false},
 	} {
 		env := serveEnv(t)
 		env["FIRESTORE_PROJECT"], env["FIRESTORE_DATABASE_ID"], env["BATCH_SHADOW_NAMESPACE"] = tc.project, tc.database, tc.namespace
+		if tc.emulator != "" {
+			env["FIRESTORE_EMULATOR_HOST"] = tc.emulator
+		}
 		if _, err := readConfig(mapLookup(env), nil, true); (err == nil) != tc.want {
 			t.Errorf("project %q, database %q, namespace %q: %v", tc.project, tc.database, tc.namespace, err)
 		}

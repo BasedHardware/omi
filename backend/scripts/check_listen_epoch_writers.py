@@ -242,6 +242,11 @@ INVENTORY: dict[str, Writer] = {
         BUMP,
         'Hard-deletes the row with no status check (conversations.py:3689)',
     ),
+    'backend/database/go_conversation_purge.py::delete_document': _writer(
+        BUMP,
+        'Commits the hard delete alongside the Go purge notice under the caller’s user-delete epoch.',
+        'backend/database/conversations.py::delete_conversation',
+    ),
     'backend/database/conversations.py::delete_pipeline_ledger_row': _writer(
         NOT_LIVE,
         'Deletes users/{uid}/pipeline_ledger/{cid}, not the conversation (conversations.py:3667)',
@@ -689,6 +694,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/utils/sync/owner_cancel_legacy.py::_fence': _writer(
         NOT_LIVE,
         "Owner cancel of a held legacy sync upload: writes cap holds, the hold summary and the sync_content_ledger doc whose 'status' it sets (owner_cancel_legacy.py:120-146). No conversation row is written.",
+    ),
+    'backend/utils/sync/processing_hold.py::settlement_patch': _writer(
+        NOT_LIVE,
+        'Builds the hold and custody patch in memory. The held source and its wake are written by the caller.',
     ),
     'backend/utils/sync/pipeline.py::_reprocess_conversation_after_update': _writer(
         NOT_LIVE,

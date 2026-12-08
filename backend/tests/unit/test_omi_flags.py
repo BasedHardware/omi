@@ -23,6 +23,35 @@ from utils.omi_flag_metrics import OMI_FLAG_DUAL_READ_TOTAL
 from utils.other.endpoints import get_current_user_uid
 
 
+@pytest.mark.parametrize('database', [None, ' ', ' (default) '])
+def test_production_flag_store_requires_a_named_database(monkeypatch, database):
+    monkeypatch.setenv('OMI_FLAGS_FIRESTORE_PROJECT', 'based-hardware')
+    monkeypatch.delenv('OMI_FLAGS_FIRESTORE_DATABASE', raising=False)
+    if database is not None:
+        monkeypatch.setenv('OMI_FLAGS_FIRESTORE_DATABASE', database)
+    client = Mock()
+    monkeypatch.setattr(omi_flags_store.firestore, 'Client', client)
+
+    assert omi_flags_store.store_target() == ('based-hardware', '(default)')
+    with pytest.raises(RuntimeError, match='OMI_FLAGS_FIRESTORE_DATABASE'):
+        omi_flags_store.flags_client()
+    client.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'project, database, expected',
+    [('based-hardware', 'omi-flags', 'omi-flags'), ('flags-dev', '', '(default)')],
+)
+def test_flag_store_connects_to_its_configured_target(monkeypatch, project, database, expected):
+    monkeypatch.setenv('OMI_FLAGS_FIRESTORE_PROJECT', project)
+    monkeypatch.setenv('OMI_FLAGS_FIRESTORE_DATABASE', database)
+    client = Mock()
+    monkeypatch.setattr(omi_flags_store, '_client_for', client)
+
+    assert omi_flags_store.flags_client() is client.return_value
+    client.assert_called_once_with(project, expected)
+
+
 def rule(key='k', **doc):
     return omi_flags.FlagRule.from_doc(key, {'active': True, 'rollout_percentage': 100, **doc})
 
@@ -333,6 +362,40 @@ def test_legacy_client_flags_use_percentage_without_platform_header(store):
     assert response.status_code == 200
     # uid "u" buckets below 50% for legacy-a and above 50% for legacy-b.
     assert {flag['key']: flag['enabled'] for flag in response.json()['flags']} == {'legacy-a': True, 'legacy-b': False}
+
+
+@pytest.mark.parametrize(
+    ('master', 'old_rule', 'uid', 'expected'),
+    [
+        ({'active': True, 'allow_uids': ['in']}, None, 'in', True),
+        ({'active': True, 'rollout_percentage': 100, 'deny_uids': ['out']}, True, 'out', False),
+        ({'active': False}, True, 'in', False),
+        (None, True, 'in', False),
+        ({'active': True, 'rollout_percentage': 50}, False, 'a', None),
+        ({'active': True, 'rollout_percentage': 50}, True, 'b', None),
+    ],
+)
+def test_released_mobile_receipt_keys_follow_the_master(store, master, old_rule, uid, expected):
+    key, alias = 'receipt_long_poll', 'receipt_finished_note'
+    store.docs = {}
+    if master is not None:
+        store.docs[key] = {**master, 'surfaces': ['mobile', 'backend']}
+    if old_rule is not None:
+        store.docs[alias] = {'active': old_rule, 'rollout_percentage': 100, 'surfaces': ['mobile']}
+    app = FastAPI()
+    app.include_router(flags_router.router)
+    app.dependency_overrides[get_current_user_uid] = lambda: uid
+    response = TestClient(app).get('/v1/flags', params={'surface': 'mobile'})
+    assert response.status_code == 200
+    flags = {flag['key']: flag['enabled'] for flag in response.json()['flags']}
+    if expected is None:
+        expected = omi_flags.rollout_hash(key, uid) < 0.5
+    # The released mobile reader defaults an absent boolean to false.
+    assert flags.get(alias, False) is flags.get(key, False) is expected
+    if master is not None:
+        assert key in flags and alias in flags
+    assert alias not in omi_flags.resolve_surface(uid, 'macos')[1]
+    assert omi_flags.resolve(alias, uid) == omi_flags.resolve(key, uid)
 
 
 def test_legacy_client_flag_response_is_byte_identical_across_platforms(store):

@@ -1080,6 +1080,9 @@ def test_default_sweep_dispatches_sixteen_resumes_cursor_and_wraps_after_short_p
     monkeypatch.setattr(module, 'recovery_candidates', query)
     recovery.dispatch = Mock(return_value='queued')
     assert recovery.sweep() == {'queued': 16}
+    restarted = module.QuarantineRecovery(recovery.store, recovery.artifacts)
+    restarted.dispatch = recovery.dispatch
+    recovery = restarted
     assert recovery.sweep() == {'queued': 16}
     assert recovery.sweep() == {'queued': 1}
     assert recovery.dispatch.call_count == 33
@@ -2284,3 +2287,42 @@ def test_legacy_recovery_pass_counts_its_waiver_once(setup, monkeypatch):
     stt.assert_called_once()
     funding.assert_not_called()
     assert _legacy_decisions() == before + 1
+
+
+@pytest.mark.parametrize('redriven', [False, True])
+def test_prepare_rearms_only_a_settled_intent_from_an_earlier_redrive(setup, redriven):
+    client, _, binding, _, stt, recovery = setup
+    job = row(client)
+    job['recovery'] = {'epoch': 1, 'token': 'a' * 32, 'privacy_generation': 0, 'settled_at': 60}
+    job['quarantined_at'] = 90
+    if redriven:
+        job['held_requeued_at'] = 80
+    prepared = recovery.protocol.prepare('bad', binding.owner_id, 100)
+    if redriven:
+        assert prepared['recovery_state'] == 'prepared'
+        assert prepared['recovery']['epoch'] == 2
+        assert prepared['recovery']['token'] != 'a' * 32
+    else:
+        assert prepared is None
+    stt.assert_not_called()
+
+
+def test_park_removes_quarantine_without_spending_and_operator_can_requeue(setup, monkeypatch):
+    from database import batch_pipeline_store
+
+    # StrictFirestore exercises the transaction while the ordered frontier query
+    # supplies the same scalar that scheduler admission uses in production.
+    monkeypatch.setattr(batch_pipeline_store, 'service_frontier', lambda *_: 0.0)
+    client, _, binding, _, stt, recovery = setup
+    uri = 'gs://based-hardware-batch-pipeline-staging/synthetic.enc#1'
+    row(client).update(audio_uri=uri, enqueued_at=10, quarantined_at=20)
+    assert not recovery.protocol.park_quarantined('bad', 100, before=20)
+    assert recovery.protocol.park_quarantined('bad', 100, before=21)
+    assert row(client)['state'] == 'quarantine_parked'
+    assert row(client)['recovery_state'] == 'parked'
+    assert row(client)['audio_uri'] == uri
+    assert recovery.protocol.prepare('bad', binding.owner_id, 100) is None
+    assert recovery.protocol.requeue_quarantined('bad', 101)
+    assert row(client)['state'] == 'ready'
+    assert row(client)['audio_uri'] == uri
+    stt.assert_not_called()

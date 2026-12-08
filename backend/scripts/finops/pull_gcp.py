@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """Pull the GCP billing export for a usage-day window, classified into cost components.
 
-Reads `based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B287_9348DC_02D256`
-under the read-only bot. Three artefacts, all in the run's raw/ dir:
+Reads the active GCP billing export table configured via ``FINOPS_GCP_BILLING_TABLE``
+or ``FINOPS_CONFIG_DIR/gcp_billing.json`` under the read-only bot. Five artefacts,
+all in the run's raw/ dir:
 
   gcp_components_daily.json   day x component x platform_structural, gross/credits/net
   gcp_day_resource_top.json   top-3000 (day, service, sku, resource) rows, with labels
   gcp_day_service_sku.json    day x project x service x sku (used for the dev-project split)
   gcp_recon.json              window totals straight off the export, for reconciliation
+  gcp_day_margin_class.json   day x variable/fixed margin class (spend allocation input)
 
 Rules that are load-bearing and easy to get wrong:
   * the table is partitioned on _PARTITIONTIME; filter it AND usage_start_time or the scan
     is unbounded. _PARTITIONTIME is set two days wide of the usage window because a usage
     day keeps landing in later partitions until it settles (D-2).
   * net = cost + credits. Never report gross.
-  * `..._01B896_918303_539138` is the PREDECESSOR billing account table. Never sum it in.
+  * never sum any predecessor billing account export table into finops totals.
   * Firestore bills under service.description='App Engine'; it is matched by SKU only.
   * every query runs with --maximum_bytes_billed so a classifier mistake cannot bill a scan.
 """
@@ -31,6 +33,8 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import finops_config  # noqa: E402
+
 AUTH_MODE = os.environ.get("FINOPS_AUTH", "local")  # 'local' (laptop cron) | 'cloudrun'
 if AUTH_MODE == "cloudrun":
     import cloudrun  # noqa: E402
@@ -41,16 +45,19 @@ if AUTH_MODE == "cloudrun":
 else:
     from gcpauth import READONLY_ENV, assert_readonly_identity, PROJECT  # noqa: E402
 
-TABLE = "based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B287_9348DC_02D256"
 MAX_BYTES = 2147483648  # 2 GiB ceiling per query
 # A long backfill window scans proportionally more partitions; the guard scales with the
 # window (still a hard ceiling, about $0.02 per extra GiB) instead of failing the backfill.
 MAX_BYTES_PER_DAY = 64 * 1024 * 1024
 
 
-# The margin usage classifier (SCA-5490). A row is variable only when it is a usage SKU of a
-# demand-driven service: Firestore read/write/delete ops, GCS Class A/B ops, the three
-# request-serving Cloud Run services, and CPU/RAM of the audio GKE node pools.
+# The margin usage classifier (SCA-5490 / SCA-6832). A row is variable only when it is a
+# usage SKU of a demand-driven service: Firestore read/write/delete ops, GCS Class A/B ops,
+# the five request-serving Cloud Run services (backend, backend-integration, backend-sync,
+# desktop-backend, backend-projection-pump), and CPU/RAM of the audio GKE node pools.
+# The private KB margin basis (2026-11-28.1) names the same five services in its GCP usage
+# SKU rule and split.line_classes; the ledger method version is unchanged because the
+# method is the same and only the service list was corrected (David 2026-12-05).
 MARGIN_CLASS_SQL = """
 SELECT DATE(usage_start_time) AS usage_day,
        IF(project.id = 'based-hardware', 'prod', 'dev') AS project_class,
@@ -65,7 +72,7 @@ SELECT DATE(usage_start_time) AS usage_day,
             WHEN service.description = 'Cloud Storage'
               THEN REGEXP_CONTAINS(sku.description, r'Class A Operations|Class B Operations')
             WHEN service.description = 'Cloud Run'
-              THEN IFNULL(resource.name, '') IN ('backend', 'backend-integration', 'backend-sync')
+              THEN IFNULL(resource.name, '') IN ('backend', 'backend-integration', 'backend-sync', 'desktop-backend', 'backend-projection-pump')
             WHEN service.description IN ('Compute Engine', 'Kubernetes Engine')
               THEN REGEXP_CONTAINS(IFNULL((SELECT l.value FROM UNNEST(labels) l
                                            WHERE l.key = 'goog-k8s-node-pool-name' LIMIT 1), ''),
@@ -199,7 +206,8 @@ def main() -> None:
         "  AND usage_start_time >= TIMESTAMP('%s') AND usage_start_time < TIMESTAMP('%s')"
         % (p_lo, p_hi, a.start, end_excl)
     )
-    case_sql = classifier(HERE / "one_time_events.json")
+    table = finops_config.checked_billing_export_table()
+    case_sql = classifier(finops_config.resolve("one_time_events.json"))
     net = "cost + IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c),0)"
 
     stats = {}
@@ -211,7 +219,7 @@ WITH base AS (
          usage.amount AS usage_amount,
          cost AS gross,
          IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c),0) AS credits
-  FROM `{TABLE}`
+  FROM `{table}`
   {where}
 )
 SELECT usage_day, component,
@@ -242,7 +250,7 @@ SELECT DATE(usage_start_time) AS usage_day, project.id AS project_id,
        ROUND(SUM(cost),6) AS gross,
        ROUND(SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c),0)),6) AS credits,
        ROUND(SUM({net}),6) AS net
-FROM `{TABLE}`
+FROM `{table}`
 {where}
 GROUP BY 1,2,3,4,5,6 ORDER BY gross DESC LIMIT 3000
 """,
@@ -259,7 +267,7 @@ SELECT DATE(usage_start_time) AS usage_day, project.id AS project_id,
        ROUND(SUM(cost),6) AS gross,
        ROUND(SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c),0)),6) AS credits,
        ROUND(SUM({net}),6) AS net
-FROM `{TABLE}`
+FROM `{table}`
 {where}
 GROUP BY 1,2,3,4 ORDER BY usage_day, net DESC
 """,
@@ -271,7 +279,7 @@ GROUP BY 1,2,3,4 ORDER BY usage_day, net DESC
     # carry both fixed and variable cost. Same rule as the margin producer's GCP_VAR_SQL;
     # GPU SKUs stay fixed (the busy share is not in billing).
     stats["margin_class"] = bq(
-        MARGIN_CLASS_SQL.format(table=TABLE, where=where, net=net),
+        MARGIN_CLASS_SQL.format(table=table, where=where, net=net),
         raw / "gcp_day_margin_class.json",
         "margin_class",
     )
@@ -283,7 +291,7 @@ SELECT DATE(usage_start_time) AS usage_day,
        ROUND(SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c),0)),6) AS credits,
        ROUND(SUM({net}),6) AS net, COUNT(*) AS rows_n,
        MAX(usage_end_time) AS max_usage_end_time
-FROM `{TABLE}`
+FROM `{table}`
 {where}
 GROUP BY 1 ORDER BY 1
 """,
@@ -295,7 +303,7 @@ GROUP BY 1 ORDER BY 1
         json.dumps(
             {
                 "window": [a.start, a.end],
-                "table": TABLE,
+                "table": table,
                 "queries": stats,
                 "bytes_billed_total": sum(v.get("bytes_billed") or 0 for v in stats.values()),
             },
