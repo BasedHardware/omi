@@ -15884,10 +15884,10 @@ class AppLocalizationsRu extends AppLocalizations {
   String get pairingConnected => 'Подключено';
 
   @override
-  String get pairingClosedCheckLight => 'Убедитесь, что устройство включено.';
+  String get pairingClosedCheckLight => 'Индикатор не горит? Нажмите кнопку один раз, чтобы включить устройство.';
 
   @override
-  String get pairingClosedCheckCharge => 'Проверьте, достаточно ли заряжено устройство.';
+  String get pairingClosedCheckCharge => 'Света всё ещё нет? Зарядите его несколько минут.';
 
   @override
   String get pairingClosedCheckNear => 'Поднесите устройство к телефону и попробуйте снова.';

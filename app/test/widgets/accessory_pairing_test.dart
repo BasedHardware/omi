@@ -32,8 +32,8 @@ AccessoryPick _picked(String id) => AccessoryPick(
 final _l10n = AppLocalizationsEn();
 
 const _closedChecklistLines = [
-  'Make sure your device is on.',
-  'Check that your device has enough charge.',
+  'No light? Press the button once to turn it on.',
+  'Still no light? Charge it for a few minutes.',
   'Hold your device next to your phone, then try again.',
 ];
 

@@ -15870,10 +15870,10 @@ class AppLocalizationsHr extends AppLocalizations {
   String get pairingConnected => 'Povezano';
 
   @override
-  String get pairingClosedCheckLight => 'Provjerite je li vaš uređaj uključen.';
+  String get pairingClosedCheckLight => 'Nema svjetla? Pritisnite gumb jednom da ga uključite.';
 
   @override
-  String get pairingClosedCheckCharge => 'Provjerite je li uređaj dovoljno napunjen.';
+  String get pairingClosedCheckCharge => 'I dalje nema svjetla? Punite ga nekoliko minuta.';
 
   @override
   String get pairingClosedCheckNear => 'Približite uređaj telefonu pa pokušajte ponovno.';

@@ -15857,10 +15857,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get pairingConnected => 'Prijungta';
 
   @override
-  String get pairingClosedCheckLight => 'Įsitikinkite, kad įrenginys įjungtas.';
+  String get pairingClosedCheckLight => 'Nešviečia? Vieną kartą paspauskite mygtuką, kad įjungtumėte.';
 
   @override
-  String get pairingClosedCheckCharge => 'Patikrinkite, ar įrenginys pakankamai įkrautas.';
+  String get pairingClosedCheckCharge => 'Vis dar nešviečia? Pakraukite kelias minutes.';
 
   @override
   String get pairingClosedCheckNear => 'Priglauskite įrenginį prie telefono ir bandykite dar kartą.';

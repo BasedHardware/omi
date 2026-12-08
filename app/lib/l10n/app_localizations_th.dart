@@ -15761,10 +15761,10 @@ class AppLocalizationsTh extends AppLocalizations {
   String get pairingConnected => 'เชื่อมต่อแล้ว';
 
   @override
-  String get pairingClosedCheckLight => 'ตรวจสอบว่าเปิดอุปกรณ์แล้ว';
+  String get pairingClosedCheckLight => 'ไม่มีไฟใช่ไหม กดปุ่มหนึ่งครั้งเพื่อเปิดเครื่อง';
 
   @override
-  String get pairingClosedCheckCharge => 'ตรวจสอบว่าอุปกรณ์มีแบตเตอรี่เพียงพอ';
+  String get pairingClosedCheckCharge => 'ยังไม่มีไฟใช่ไหม ชาร์จไว้สักสองสามนาที';
 
   @override
   String get pairingClosedCheckNear => 'วางอุปกรณ์ไว้ข้างโทรศัพท์ แล้วลองอีกครั้ง';

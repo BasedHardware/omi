@@ -15849,10 +15849,10 @@ class AppLocalizationsUr extends AppLocalizations {
   String get pairingConnected => 'کنیکٹ ہو گیا';
 
   @override
-  String get pairingClosedCheckLight => 'یقینی بنائیں کہ آپ کا آلہ آن ہے۔';
+  String get pairingClosedCheckLight => 'روشنی نہیں؟ آن کرنے کے لیے بٹن ایک بار دبائیں۔';
 
   @override
-  String get pairingClosedCheckCharge => 'دیکھیں کہ آپ کے آلے میں کافی چارج ہے۔';
+  String get pairingClosedCheckCharge => 'اب بھی روشنی نہیں؟ اسے چند منٹ چارج کریں۔';
 
   @override
   String get pairingClosedCheckNear => 'اپنے آلے کو فون کے پاس رکھیں، پھر دوبارہ کوشش کریں۔';

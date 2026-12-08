@@ -15943,10 +15943,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String get pairingConnected => 'Συνδέθηκε';
 
   @override
-  String get pairingClosedCheckLight => 'Βεβαιώσου ότι η συσκευή σου είναι ενεργοποιημένη.';
+  String get pairingClosedCheckLight => 'Δεν ανάβει; Πατήστε το κουμπί μία φορά για να το ενεργοποιήσετε.';
 
   @override
-  String get pairingClosedCheckCharge => 'Έλεγξε αν η συσκευή σου έχει αρκετή φόρτιση.';
+  String get pairingClosedCheckCharge => 'Ακόμα δεν ανάβει; Φορτίστε το για λίγα λεπτά.';
 
   @override
   String get pairingClosedCheckNear => 'Κράτησε τη συσκευή σου δίπλα στο τηλέφωνό σου και δοκίμασε ξανά.';

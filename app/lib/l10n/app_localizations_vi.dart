@@ -15837,10 +15837,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get pairingConnected => 'Đã kết nối';
 
   @override
-  String get pairingClosedCheckLight => 'Đảm bảo thiết bị của bạn đã bật.';
+  String get pairingClosedCheckLight => 'Không có đèn? Nhấn nút một lần để bật.';
 
   @override
-  String get pairingClosedCheckCharge => 'Kiểm tra xem thiết bị của bạn có đủ pin không.';
+  String get pairingClosedCheckCharge => 'Vẫn không có đèn? Sạc trong vài phút.';
 
   @override
   String get pairingClosedCheckNear => 'Đặt thiết bị cạnh điện thoại, rồi thử lại.';

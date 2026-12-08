@@ -15845,10 +15845,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get pairingConnected => 'Ansluten';
 
   @override
-  String get pairingClosedCheckLight => 'Se till att enheten är påslagen.';
+  String get pairingClosedCheckLight => 'Inget ljus? Tryck en gång på knappen för att slå på den.';
 
   @override
-  String get pairingClosedCheckCharge => 'Kontrollera att enheten har tillräckligt med batteri.';
+  String get pairingClosedCheckCharge => 'Fortfarande inget ljus? Ladda den i några minuter.';
 
   @override
   String get pairingClosedCheckNear => 'Håll enheten bredvid telefonen och försök igen.';

@@ -15886,10 +15886,10 @@ class AppLocalizationsBg extends AppLocalizations {
   String get pairingConnected => 'Свързано';
 
   @override
-  String get pairingClosedCheckLight => 'Уверете се, че устройството ви е включено.';
+  String get pairingClosedCheckLight => 'Няма светлина? Натиснете бутона веднъж, за да го включите.';
 
   @override
-  String get pairingClosedCheckCharge => 'Проверете дали устройството ви има достатъчно заряд.';
+  String get pairingClosedCheckCharge => 'Все още няма светлина? Заредете го за няколко минути.';
 
   @override
   String get pairingClosedCheckNear => 'Доближете устройството до телефона си и опитайте отново.';

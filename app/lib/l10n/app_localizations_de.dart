@@ -15956,10 +15956,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get pairingConnected => 'Verbunden';
 
   @override
-  String get pairingClosedCheckLight => 'Stelle sicher, dass dein Gerät eingeschaltet ist.';
+  String get pairingClosedCheckLight => 'Kein Licht? Drücke die Taste einmal, um es einzuschalten.';
 
   @override
-  String get pairingClosedCheckCharge => 'Prüfe, ob dein Gerät ausreichend geladen ist.';
+  String get pairingClosedCheckCharge => 'Immer noch kein Licht? Lade es ein paar Minuten auf.';
 
   @override
   String get pairingClosedCheckNear => 'Halte dein Gerät neben dein Smartphone und versuche es erneut.';

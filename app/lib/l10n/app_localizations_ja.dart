@@ -15601,10 +15601,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingConnected => '接続済み';
 
   @override
-  String get pairingClosedCheckLight => 'デバイスの電源が入っていることを確認してください。';
+  String get pairingClosedCheckLight => 'ランプが点いていませんか？ボタンを1回押して電源を入れてください。';
 
   @override
-  String get pairingClosedCheckCharge => 'デバイスが十分に充電されていることを確認してください。';
+  String get pairingClosedCheckCharge => 'まだ点灯しませんか？数分間充電してください。';
 
   @override
   String get pairingClosedCheckNear => 'デバイスをスマートフォンの近くに置いて、もう一度お試しください。';

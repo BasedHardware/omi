@@ -15969,10 +15969,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String get pairingConnected => 'Connecté';
 
   @override
-  String get pairingClosedCheckLight => 'Vérifiez que votre appareil est allumé.';
+  String get pairingClosedCheckLight => 'Aucun voyant ? Appuyez une fois sur le bouton pour l\'allumer.';
 
   @override
-  String get pairingClosedCheckCharge => 'Vérifiez que votre appareil est suffisamment chargé.';
+  String get pairingClosedCheckCharge => 'Toujours pas de voyant ? Rechargez-le quelques minutes.';
 
   @override
   String get pairingClosedCheckNear => 'Tenez votre appareil près de votre téléphone, puis réessayez.';

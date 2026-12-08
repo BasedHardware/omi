@@ -15827,10 +15827,10 @@ class AppLocalizationsDa extends AppLocalizations {
   String get pairingConnected => 'Forbundet';
 
   @override
-  String get pairingClosedCheckLight => 'Sørg for, at din enhed er tændt.';
+  String get pairingClosedCheckLight => 'Intet lys? Tryk én gang på knappen for at tænde den.';
 
   @override
-  String get pairingClosedCheckCharge => 'Tjek, at din enhed er tilstrækkeligt opladet.';
+  String get pairingClosedCheckCharge => 'Stadig intet lys? Oplad den i et par minutter.';
 
   @override
   String get pairingClosedCheckNear => 'Hold enheden tæt på telefonen, og prøv igen.';

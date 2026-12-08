@@ -15879,10 +15879,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get pairingConnected => 'Verbonden';
 
   @override
-  String get pairingClosedCheckLight => 'Zorg dat je apparaat aanstaat.';
+  String get pairingClosedCheckLight => 'Geen lampje? Druk één keer op de knop om hem aan te zetten.';
 
   @override
-  String get pairingClosedCheckCharge => 'Controleer of je apparaat voldoende is opgeladen.';
+  String get pairingClosedCheckCharge => 'Nog steeds geen lampje? Laad hem een paar minuten op.';
 
   @override
   String get pairingClosedCheckNear => 'Houd je apparaat naast je telefoon en probeer het opnieuw.';

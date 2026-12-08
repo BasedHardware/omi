@@ -15964,10 +15964,10 @@ class AppLocalizationsTl extends AppLocalizations {
   String get pairingConnected => 'Nakakonekta';
 
   @override
-  String get pairingClosedCheckLight => 'Tiyaking naka-on ang iyong device.';
+  String get pairingClosedCheckLight => 'Walang ilaw? Pindutin nang isang beses ang button para buksan ito.';
 
   @override
-  String get pairingClosedCheckCharge => 'Tingnan kung sapat ang charge ng iyong device.';
+  String get pairingClosedCheckCharge => 'Wala pa ring ilaw? I-charge ito nang ilang minuto.';
 
   @override
   String get pairingClosedCheckNear => 'Ilapit ang iyong device sa telepono, pagkatapos ay subukan muli.';

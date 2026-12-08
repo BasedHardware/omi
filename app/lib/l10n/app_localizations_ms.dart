@@ -15873,10 +15873,10 @@ class AppLocalizationsMs extends AppLocalizations {
   String get pairingConnected => 'Disambungkan';
 
   @override
-  String get pairingClosedCheckLight => 'Pastikan peranti anda dihidupkan.';
+  String get pairingClosedCheckLight => 'Tiada lampu? Tekan butang sekali untuk menghidupkannya.';
 
   @override
-  String get pairingClosedCheckCharge => 'Pastikan cas bateri peranti anda mencukupi.';
+  String get pairingClosedCheckCharge => 'Masih tiada lampu? Cas selama beberapa minit.';
 
   @override
   String get pairingClosedCheckNear => 'Dekatkan peranti anda dengan telefon, kemudian cuba lagi.';

@@ -15848,10 +15848,10 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pairingConnected => 'Bağlandı';
 
   @override
-  String get pairingClosedCheckLight => 'Cihazınızın açık olduğundan emin olun.';
+  String get pairingClosedCheckLight => 'Işık yok mu? Açmak için düğmeye bir kez basın.';
 
   @override
-  String get pairingClosedCheckCharge => 'Cihazınızın şarjının yeterli olduğunu kontrol edin.';
+  String get pairingClosedCheckCharge => 'Hâlâ ışık yok mu? Birkaç dakika şarj edin.';
 
   @override
   String get pairingClosedCheckNear => 'Cihazınızı telefonunuzun yanında tutup tekrar deneyin.';

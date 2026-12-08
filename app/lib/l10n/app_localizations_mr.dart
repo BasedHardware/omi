@@ -15841,10 +15841,10 @@ class AppLocalizationsMr extends AppLocalizations {
   String get pairingConnected => 'कनेक्ट झाले';
 
   @override
-  String get pairingClosedCheckLight => 'तुमचे डिव्हाइस चालू असल्याची खात्री करा.';
+  String get pairingClosedCheckLight => 'दिवा नाही? चालू करण्यासाठी बटण एकदा दाबा.';
 
   @override
-  String get pairingClosedCheckCharge => 'तुमच्या डिव्हाइसमध्ये पुरेसे चार्ज आहे का ते तपासा.';
+  String get pairingClosedCheckCharge => 'अजूनही दिवा नाही? काही मिनिटे चार्ज करा.';
 
   @override
   String get pairingClosedCheckNear => 'तुमचे डिव्हाइस फोनजवळ धरा आणि पुन्हा प्रयत्न करा.';

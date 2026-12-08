@@ -15866,10 +15866,10 @@ class AppLocalizationsUk extends AppLocalizations {
   String get pairingConnected => 'Підключено';
 
   @override
-  String get pairingClosedCheckLight => 'Переконайтеся, що пристрій увімкнено.';
+  String get pairingClosedCheckLight => 'Індикатор не світиться? Натисніть кнопку один раз, щоб увімкнути пристрій.';
 
   @override
-  String get pairingClosedCheckCharge => 'Перевірте, чи пристрій достатньо заряджений.';
+  String get pairingClosedCheckCharge => 'Світла досі немає? Заряджайте його кілька хвилин.';
 
   @override
   String get pairingClosedCheckNear => 'Піднесіть пристрій до телефона й спробуйте ще раз.';

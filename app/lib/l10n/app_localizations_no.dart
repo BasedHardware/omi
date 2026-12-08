@@ -15838,10 +15838,10 @@ class AppLocalizationsNo extends AppLocalizations {
   String get pairingConnected => 'Tilkoblet';
 
   @override
-  String get pairingClosedCheckLight => 'Kontroller at enheten din er slått på.';
+  String get pairingClosedCheckLight => 'Ikke noe lys? Trykk én gang på knappen for å slå den på.';
 
   @override
-  String get pairingClosedCheckCharge => 'Sjekk at enheten er tilstrekkelig ladet.';
+  String get pairingClosedCheckCharge => 'Fortsatt ikke noe lys? Lad den i noen minutter.';
 
   @override
   String get pairingClosedCheckNear => 'Hold enheten ved siden av telefonen, og prøv igjen.';

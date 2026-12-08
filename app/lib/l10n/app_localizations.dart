@@ -27897,16 +27897,16 @@ abstract class AppLocalizations {
   /// **'Connected'**
   String get pairingConnected;
 
-  /// First checklist line after the pairing window closes. Asks the user to check whether their device is on.
+  /// Checklist line 1 under 'The pairing window was closed.' Only for a pendant showing no light (off): one short press turns it on. Never tell people to hold the button: a 3-second hold powers Omi off.
   ///
   /// In en, this message translates to:
-  /// **'Make sure your device is on.'**
+  /// **'No light? Press the button once to turn it on.'**
   String get pairingClosedCheckLight;
 
-  /// Second checklist line after the pairing window closes. Asks the user to check the charge on their device.
+  /// Checklist line 2 under 'The pairing window was closed.' No light means off or an empty battery.
   ///
   /// In en, this message translates to:
-  /// **'Check that your device has enough charge.'**
+  /// **'Still no light? Charge it for a few minutes.'**
   String get pairingClosedCheckCharge;
 
   /// Third checklist line after the pairing window closes. Asks the user to move their device near the phone before retrying.

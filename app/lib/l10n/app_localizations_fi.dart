@@ -15841,10 +15841,10 @@ class AppLocalizationsFi extends AppLocalizations {
   String get pairingConnected => 'Yhdistetty';
 
   @override
-  String get pairingClosedCheckLight => 'Varmista, että laitteesi on päällä.';
+  String get pairingClosedCheckLight => 'Ei valoa? Paina painiketta kerran, niin se käynnistyy.';
 
   @override
-  String get pairingClosedCheckCharge => 'Tarkista, että laitteessa on riittävästi virtaa.';
+  String get pairingClosedCheckCharge => 'Ei vieläkään valoa? Lataa sitä muutaman minuutin.';
 
   @override
   String get pairingClosedCheckNear => 'Pidä laitetta puhelimesi vieressä ja yritä uudelleen.';

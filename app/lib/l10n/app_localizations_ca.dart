@@ -15913,10 +15913,10 @@ class AppLocalizationsCa extends AppLocalizations {
   String get pairingConnected => 'Connectat';
 
   @override
-  String get pairingClosedCheckLight => 'Assegura’t que el dispositiu estigui encès.';
+  String get pairingClosedCheckLight => 'No hi ha llum? Prem el botó un cop per encendre\'l.';
 
   @override
-  String get pairingClosedCheckCharge => 'Comprova que el dispositiu tingui prou càrrega.';
+  String get pairingClosedCheckCharge => 'Encara no hi ha llum? Carrega\'l uns minuts.';
 
   @override
   String get pairingClosedCheckNear => 'Acosta el dispositiu al telèfon i torna-ho a provar.';

@@ -15890,10 +15890,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get pairingConnected => 'Csatlakoztatva';
 
   @override
-  String get pairingClosedCheckLight => 'Győződj meg róla, hogy az eszköz be van kapcsolva.';
+  String get pairingClosedCheckLight => 'Nincs fény? Nyomd meg egyszer a gombot a bekapcsoláshoz.';
 
   @override
-  String get pairingClosedCheckCharge => 'Ellenőrizd, hogy az eszköz kellően fel van töltve.';
+  String get pairingClosedCheckCharge => 'Még mindig nincs fény? Töltsd néhány percig.';
 
   @override
   String get pairingClosedCheckNear => 'Tartsd az eszközt a telefonod mellé, majd próbáld újra.';

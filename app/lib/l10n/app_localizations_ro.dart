@@ -15900,10 +15900,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get pairingConnected => 'Conectat';
 
   @override
-  String get pairingClosedCheckLight => 'Asigură-te că dispozitivul este pornit.';
+  String get pairingClosedCheckLight => 'Nicio lumină? Apasă butonul o dată ca să-l pornești.';
 
   @override
-  String get pairingClosedCheckCharge => 'Verifică dacă dispozitivul are suficientă baterie.';
+  String get pairingClosedCheckCharge => 'Tot nu e lumină? Încarcă-l câteva minute.';
 
   @override
   String get pairingClosedCheckNear => 'Ține dispozitivul lângă telefon, apoi încearcă din nou.';

@@ -15871,10 +15871,10 @@ class AppLocalizationsBe extends AppLocalizations {
   String get pairingConnected => 'Падключана';
 
   @override
-  String get pairingClosedCheckLight => 'Пераканайцеся, што ваша прылада ўключана.';
+  String get pairingClosedCheckLight => 'Няма святла? Націсніце кнопку адзін раз, каб уключыць яго.';
 
   @override
-  String get pairingClosedCheckCharge => 'Пераканайцеся, што прылада дастаткова зараджаная.';
+  String get pairingClosedCheckCharge => 'Святла ўсё яшчэ няма? Зарадзіце яго некалькі хвілін.';
 
   @override
   String get pairingClosedCheckNear => 'Паднясіце прыладу да тэлефона і паспрабуйце яшчэ раз.';

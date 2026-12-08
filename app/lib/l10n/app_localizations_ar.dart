@@ -15746,10 +15746,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get pairingConnected => 'متصل';
 
   @override
-  String get pairingClosedCheckLight => 'تأكد من أن جهازك قيد التشغيل.';
+  String get pairingClosedCheckLight => 'لا يوجد ضوء؟ اضغط على الزر مرة واحدة لتشغيله.';
 
   @override
-  String get pairingClosedCheckCharge => 'تأكد من أن شحن جهازك كافٍ.';
+  String get pairingClosedCheckCharge => 'ما زال لا يوجد ضوء؟ اشحنه لبضع دقائق.';
 
   @override
   String get pairingClosedCheckNear => 'ضع جهازك بجوار هاتفك، ثم حاول مرة أخرى.';
