@@ -1035,6 +1035,18 @@ def test_the_reads_ask_for_paid_plans_the_account_again_and_its_newest_conversat
         [_Doc('a', {'subscription': {'plan': 'plus'}})],
         [_Doc('c1', {'created_at': created, 'finished_at': ended, 'source': 'omi', 'client_platform': 'ios'})],
         [_Doc('c2', {'created_at': created, 'source': 'omi', 'recording_pieces': pieces})],
+        # Words from a phone capture that left no audio piece: named by the card's own list.
+        [
+            _Doc(
+                'c2b',
+                {
+                    'created_at': created,
+                    'source': 'omi',
+                    'recording_pieces': [{'recording_id': 'rec-pendant'}],
+                    'v3_recording_ids': ['rec-phone', 'rec-pendant'],
+                },
+            )
+        ],
         [_Doc('c3', {'source': 'omi'})],
         [],
     )
@@ -1042,6 +1054,9 @@ def test_the_reads_ask_for_paid_plans_the_account_again_and_its_newest_conversat
     assert db.get_newest_conversation('a', firestore_client=client) == NewestConversation(ended, 'omi', 'ios', ())
     assert db.get_newest_conversation('a', firestore_client=client) == NewestConversation(
         created, 'omi', None, ('rec-0', 'rec-9')
+    )
+    assert db.get_newest_conversation('a', firestore_client=client) == NewestConversation(
+        created, 'omi', None, ('rec-phone', 'rec-pendant')
     )
     assert db.get_newest_conversation('a', firestore_client=client) is None
     assert db.get_newest_conversation('a', firestore_client=client) is None
@@ -1057,7 +1072,15 @@ def test_the_reads_ask_for_paid_plans_the_account_again_and_its_newest_conversat
     assert [op[0] for op in newest[1]] == ['order_by', 'limit', 'select']
     assert newest[1][0][1] == ('created_at',) and newest[1][0][2] == {'direction': 'DESCENDING'}
     assert newest[1][2][1] == (
-        ['created_at', 'finished_at', 'recorded_end', 'source', 'client_platform', 'recording_pieces'],
+        [
+            'created_at',
+            'finished_at',
+            'recorded_end',
+            'source',
+            'client_platform',
+            'recording_pieces',
+            'v3_recording_ids',
+        ],
     )
 
 

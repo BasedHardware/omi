@@ -534,7 +534,7 @@ OMI_DEVICE_SOURCES = ('omi', 'friend')
 # tagged ``omi`` by default, so the source alone proves no pendant; the phone app saying so does.
 PHONE_APP_PLATFORMS = ('ios', 'android')
 # A card cut from more recordings than this is not proven at all: one read per recording, per account.
-MAX_PROVEN_RECORDINGS = 4
+MAX_PROVEN_RECORDINGS = 8
 
 
 class NewestConversation(NamedTuple):
@@ -578,7 +578,17 @@ def get_newest_conversation(uid: str, *, firestore_client: Any = None) -> Option
         .collection('conversations')
         .order_by('created_at', direction=firestore.Query.DESCENDING)
         .limit(1)
-        .select(['created_at', 'finished_at', 'recorded_end', 'source', 'client_platform', 'recording_pieces'])
+        .select(
+            [
+                'created_at',
+                'finished_at',
+                'recorded_end',
+                'source',
+                'client_platform',
+                'recording_pieces',
+                'v3_recording_ids',
+            ]
+        )
     )
     for doc in query.stream():
         fields = _typed_doc(doc)
@@ -587,8 +597,12 @@ def get_newest_conversation(uid: str, *, firestore_client: Any = None) -> Option
             return None
         ends = [fields.get(name) for name in ('finished_at', 'recorded_end')]
         source, platform, pieces = fields.get('source'), fields.get('client_platform'), fields.get('recording_pieces')
-        # Every recording the card was cut from, not the last in the list: the list is not in time order.
-        named = [
+        # Every recording the card was cut from: the ones that gave it words (``v3_recording_ids``;
+        # a capture can give words and no audio piece) and the ones that gave it audio. Not the last
+        # in a list: neither list is in time order.
+        worded = fields.get('v3_recording_ids')
+        named = list(worded) if isinstance(worded, list) else []
+        named += [
             piece.get('recording_id')
             for piece in (pieces if isinstance(pieces, list) else ())
             if isinstance(piece, dict)
