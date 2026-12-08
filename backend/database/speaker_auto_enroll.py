@@ -247,7 +247,7 @@ def update_privacy(uid: str, updates: dict, *, firestore_client: Any = None, ope
                 )
                 if not result.applied:
                     return not policy.retained(owner) and recurring_voices.INDEX in owner
-            elif changes_cloud_sync and legacy_projection_enabled():
+            elif changes_cloud_sync and legacy_projection_enabled(uid):
                 project_legacy_authority(transaction, client, user, owner, patch, None if owner else False)
             if recurring is not None and owner:
                 recurring_voices.write_profiles(transaction, user, owner, recurring)

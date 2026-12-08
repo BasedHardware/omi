@@ -420,3 +420,35 @@ def test_upload_pin_read_is_cohort_only_and_disabled_transport_does_not_clear_go
     point_read.assert_not_called()
     assert asyncio.run(go_session.admission_pin(OWNER)) == EnginePin('go', 4)
     point_read.assert_called_once_with(OWNER, None)
+
+
+def test_step0_cap_charges_retries_before_the_pin_read_and_fails_closed(monkeypatch):
+    from database import redis_db
+    from redis.exceptions import ConnectionError
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', OWNER)
+    point_read = MagicMock(return_value=EnginePin('go', 4))
+    monkeypatch.setattr(go_session, 'owner_pin', point_read)
+    monkeypatch.setattr(go_session.time, 'time', lambda: go_session.DAY_SECONDS)
+    attempts = MagicMock(side_effect=[(True, 1, 86400), (False, 0, None), ConnectionError()])
+    monkeypatch.setattr(redis_db, 'reserve_rate_limit_slot', attempts)
+
+    assert asyncio.run(go_session.admission_pin('ordinary-python')) == EnginePin()
+    attempts.assert_not_called()
+
+    assert asyncio.run(go_session.admission_pin(OWNER)) == EnginePin('go', 4)
+    with pytest.raises(go_session.GoAdmissionUnavailable, match='daily attempt limit'):
+        asyncio.run(go_session.admission_pin(OWNER))
+    with pytest.raises(go_session.GoAdmissionUnavailable, match='counter unavailable'):
+        asyncio.run(go_session.admission_pin(OWNER))
+    point_read.assert_called_once_with(OWNER, None)
+    assert attempts.call_count == 3
+    key, policy, limit, window = attempts.call_args.args
+    assert key.startswith('1:') and OWNER not in key
+    assert (policy, limit, window) == ('batch-session-step0', 500, 86400)
+
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', f'{OWNER},other')
+    assert asyncio.run(go_session.admission_pin('other')) == EnginePin()
+    assert asyncio.run(go_session.admission_pin(OWNER)) == EnginePin()
+    assert attempts.call_count == 3

@@ -188,3 +188,17 @@ def test_gpu_session_artifacts_use_the_lifecycle_prefix():
     uri = f'gs://{bucket}/batch-pipeline/{namespace}/session-staging/owners/{owner}/{key}/audio#42'
     item = SimpleNamespace(owner_id=uid, segment_id=key, engine_epoch=1, audio_uri=uri)
     assert session_objects.is_session_item(artifacts, item)
+
+
+def test_prod_step0_privacy_projection_and_push_are_cohort_only(destination, monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', 'cohort-owner')
+    client = MagicMock()
+    send = MagicMock()
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+
+    assert batch_go_privacy.legacy_projection_enabled('cohort-owner')
+    assert not batch_go_privacy.legacy_projection_enabled('ordinary-python')
+    batch_go_privacy.push_owner_privacy(client, 'ordinary-python')
+    client.collection.assert_not_called()
+    send.assert_not_called()

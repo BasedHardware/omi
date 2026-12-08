@@ -296,7 +296,7 @@ def get_user_store_recording_permission(uid: str):
 
 
 def set_user_store_recording_permission(uid: str, value: bool):
-    if legacy_projection_enabled():
+    if legacy_projection_enabled(uid):
         write_user_with_projection(get_data_plane_firestore_client(), uid, {'store_recording_permission': value})
         return
     user_ref = db.collection('users').document(uid)
@@ -2205,7 +2205,7 @@ def _set_protection_and_purge(uid: str, patch: dict, operation_id: str | None) -
     from database.batch_pipeline_purge import purge_batch_owner
 
     if not account_authority_writer_enabled():
-        if legacy_projection_enabled():
+        if legacy_projection_enabled(uid):
             write_user_with_projection(get_data_plane_firestore_client(), uid, patch, merge=True)
         else:
             db.collection('users').document(uid).set(patch, merge=True)
@@ -2252,7 +2252,7 @@ def finalize_migration(uid: str, target_level: str, *, operation_id: str | None 
     """Set the protection level and remove the migration marker in one commit."""
     patch = {'data_protection_level': target_level, 'migration_status': firestore.DELETE_FIELD}
     if not account_authority_writer_enabled():
-        if legacy_projection_enabled():
+        if legacy_projection_enabled(uid):
             write_user_with_projection(get_data_plane_firestore_client(), uid, patch)
         else:
             db.collection('users').document(uid).update(patch)

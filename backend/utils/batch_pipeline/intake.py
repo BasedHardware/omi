@@ -884,7 +884,10 @@ async def accept_upload(
                 return completed
         pin = routing_pin
         if pin is None:
-            pin = await go_session.admission_pin(uid, store)
+            try:
+                pin = await go_session.admission_pin(uid, store)
+            except go_session.GoAdmissionUnavailable:
+                return sync_unavailable_response()
         if pin.admits_go and (byok_enabled or not session_log_configured()):
             return sync_unavailable_response()
         phase = 'ownership_fence'

@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from google.cloud import firestore_v1 as firestore
 
-from config.go_batch import workerd_endpoint, workerd_url
+from config.go_batch import production_session_cohort, session_cohort_contains, workerd_endpoint, workerd_url
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.batch_account_authority_schema import (
     PRIVACY_COLLECTION,
@@ -59,9 +59,9 @@ def authority_fields(family: str, previous: dict, patch: dict | None, merge: boo
     return {**fields, 'go_revision': firestore.SERVER_TIMESTAMP}
 
 
-def legacy_projection_enabled() -> bool:
+def legacy_projection_enabled(uid: str) -> bool:
     """Keep the refresh source current even when HTTP delivery is disabled."""
-    return bool(workerd_url())
+    return bool(workerd_url()) and (not production_session_cohort() or session_cohort_contains(uid))
 
 
 def project_legacy_authority(transaction, client, reference, before, patch, merge) -> None:
@@ -124,6 +124,8 @@ def _send(target: tuple[str, str], body: dict) -> None:
 
 def push_owner_privacy(client, uid: str) -> None:
     """Use the current committed revision, even when a later writer won the race."""
+    if not legacy_projection_enabled(uid):
+        return
     try:
         target = _target()
         if target is None:

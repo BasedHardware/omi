@@ -1389,7 +1389,10 @@ async def sync_local_files_v2(
                 content={'code': 'sync_repair_bundle_changed', 'detail': 'Retain the original complete local upload'},
             )
 
-        routing_pin = await go_session.admission_pin(uid)
+        try:
+            routing_pin = await go_session.admission_pin(uid)
+        except go_session.GoAdmissionUnavailable:
+            return sync_unavailable_response()
         session_pin = routing_pin if routing_pin.admits_go else None
         if session_pin is not None and (byok_enabled or not session_log_configured()):
             return sync_unavailable_response()
