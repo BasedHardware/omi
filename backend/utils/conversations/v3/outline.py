@@ -10,7 +10,12 @@ from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 
-from config.conversations_v3 import sitdown_at_default_enabled, surgical_cohesion_enabled
+from config.conversations_v3 import (
+    owner_perspective_guard_enabled,
+    sitdown_at_default_enabled,
+    surgical_cohesion_enabled,
+)
+from utils.conversations import quality_text
 from utils.conversations.v3 import policy, receipt_copy, sync_repeats
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
 from utils.speakers.display import outline_speaker_labels
@@ -1082,6 +1087,9 @@ def messages(group, tz, *, cohesion=False, silence_gap=SILENCE, cache_prefix=Fal
     else:
         labels = [line['speaker'] for line in lines]
         correction = ''
+    if owner_perspective_guard_enabled():
+        state = quality_text.owner_state(line.get('segment') or {} for line in lines)
+        correction += '\n' + quality_text.outline_owner_rule(state)
     rendered = [
         f"[L{i} {line['start'].astimezone(tz):%H:%M}] {label}: {line['text']}"
         for i, (line, label) in enumerate(zip(lines, labels), 1)

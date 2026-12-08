@@ -18,7 +18,10 @@ construction): those must not re-buy anything.
 
 from __future__ import annotations
 
-NOTES_PROMPT_VERSION = 'notes-13'
+NOTES_PROMPT_VERSION = 'notes-14'
+# notes-14 adds optional volatile quality_rules to get_conversation_notes() (CONVERSATIONS_V3_OWNER_PERSPECTIVE_GUARD).
+# Guarded calls pass quality_rules in arguments (producing a distinct input fingerprint), while unguarded calls
+# keep identical inputs and output, so existing notes-13 checkpoints stay reusable when quality_rules is absent.
 # notes-13 only adds the guarded L1 memory prompt to utils/prompts.py; no notes prompt reads it, so notes
 # output is unchanged and notes-12 checkpoints stay reusable.
 # notes-12 freezes the prompt clock for pinned finalization jobs. Existing
@@ -43,6 +46,7 @@ NOTES_PROMPT_VERSION = 'notes-13'
 # Unchanged notes-4 checkpoints are filtered locally, not invalidated by the
 # quality prompt. Retain the earlier unscaled notes-3 alias.
 NOTES_REUSABLE_PREVIOUS_VERSIONS = (
+    'notes-13',
     'notes-12',
     'notes-11',
     'notes-10',

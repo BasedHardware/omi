@@ -273,6 +273,8 @@ env:
   # one-key step with a scoped go, guard and readback.
   - name: BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED
     value: "false"
+  - name: BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED
+    value: "off"
   - name: BATCH_PIPELINE_SERVING_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_WORKER_ENABLED

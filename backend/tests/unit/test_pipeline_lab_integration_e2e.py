@@ -91,6 +91,8 @@ def test_add_day_run_baseline_and_inspector(lab, capsys):
         DAY,
         '--ref',
         'HEAD',
+        '--run-id',
+        'synthetic-base',
         '--in-place',
         '--engine',
         'fake',
@@ -109,6 +111,15 @@ def test_add_day_run_baseline_and_inspector(lab, capsys):
     assert all(run['stages'][s]['status'] == 'complete' for s in ('discard', 'notes', 'tasks', 'chat_index'))
     assert run['spend_usd'] > 0
     run_dir = root / 'runs' / run['run_id']
+    assert run['run_id'] == 'synthetic-base'
+    quality = json.loads((run_dir / 'quality.json').read_text())
+    assert quality['zero_owner_shown_cards'] >= 0
+    assert all(type(value) in (int, float) for value in quality.values())
+    assert run_cli(capsys, 'quality-report', str(run_dir)) == (0, [quality])
+    for forbidden_id in ('synthetic-base', '../outside', ''):
+        code, error = run_cli(capsys, 'run', '--day', DAY, '--ref', 'HEAD', '--run-id', forbidden_id, '--in-place')
+        assert code == 2 and error['kind'] == 'StoreRefused'
+    assert run_dir.is_dir() and not (root / 'outside').exists()
     calls = [json.loads(line) for line in (run_dir / 'llm_calls.jsonl').read_text().splitlines()]
     notes_calls = [c for c in calls if c['stage'] == 'notes']
     assert len(notes_calls) == 3 and all(c['conversation_id'] for c in notes_calls)
@@ -165,6 +176,7 @@ def test_add_day_run_baseline_and_inspector(lab, capsys):
         assert status == 200 and {r['run_id'] for r in runs['runs']} >= {run['run_id'], again['run_id']}
         status, overview = get(port, f'/api/runs/{run["run_id"]}')
         assert status == 200 and overview['run']['engine'] == 'fake'
+        assert overview['run']['quality'] == quality
         rows = overview['conversations']
         assert len(rows) == 3 and all(r['status'] in ('same', 'changed', 'discard flipped') for r in rows)
         cid = rows[0]['id']
