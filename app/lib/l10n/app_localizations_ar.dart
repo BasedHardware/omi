@@ -15738,6 +15738,15 @@ class AppLocalizationsAr extends AppLocalizations {
   String get pairingConnected => 'متصل';
 
   @override
+  String get pairingClosedCheckLight => 'لا يوجد ضوء؟ اضغط على الزر مرة واحدة لتشغيله.';
+
+  @override
+  String get pairingClosedCheckCharge => 'ما زال لا يوجد ضوء؟ اشحنه لبضع دقائق.';
+
+  @override
+  String get pairingClosedCheckNear => 'ضع Omi بجوار هاتفك، ثم حاول مرة أخرى.';
+
+  @override
   String get pairingPickerClosed => 'تم إغلاق نافذة الاقتران.';
 
   @override

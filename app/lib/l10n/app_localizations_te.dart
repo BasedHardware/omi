@@ -15892,6 +15892,15 @@ class AppLocalizationsTe extends AppLocalizations {
   String get pairingConnected => 'కనెక్ట్ అయింది';
 
   @override
+  String get pairingClosedCheckLight => 'లైట్ లేదా? ఆన్ చేయడానికి బటన్‌ను ఒకసారి నొక్కండి.';
+
+  @override
+  String get pairingClosedCheckCharge => 'ఇంకా లైట్ లేదా? కొన్ని నిమిషాలు ఛార్జ్ చేయండి.';
+
+  @override
+  String get pairingClosedCheckNear => 'Omiని ఫోన్ పక్కన ఉంచి మళ్లీ ప్రయత్నించండి.';
+
+  @override
   String get pairingPickerClosed => 'పెయిరింగ్ విండో మూసివేయబడింది.';
 
   @override

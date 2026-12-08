@@ -15876,6 +15876,15 @@ class AppLocalizationsRu extends AppLocalizations {
   String get pairingConnected => 'Подключено';
 
   @override
+  String get pairingClosedCheckLight => 'Индикатор не горит? Нажмите кнопку один раз, чтобы включить устройство.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Света всё ещё нет? Зарядите его несколько минут.';
+
+  @override
+  String get pairingClosedCheckNear => 'Держите Omi рядом с телефоном и попробуйте снова.';
+
+  @override
   String get pairingPickerClosed => 'Окно сопряжения закрыто.';
 
   @override

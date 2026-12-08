@@ -15905,6 +15905,15 @@ class AppLocalizationsCa extends AppLocalizations {
   String get pairingConnected => 'Connectat';
 
   @override
+  String get pairingClosedCheckLight => 'No hi ha llum? Prem el botó un cop per encendre\'l.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Encara no hi ha llum? Carrega\'l uns minuts.';
+
+  @override
+  String get pairingClosedCheckNear => 'Posa l\'Omi al costat del telèfon i torna-ho a provar.';
+
+  @override
   String get pairingPickerClosed => 'S\'ha tancat la finestra d\'aparellament.';
 
   @override

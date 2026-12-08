@@ -85,7 +85,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
     skipKnown: _savedDeviceIds(),
     current: _currentDeviceId(),
     onPick: (pick) =>
-        PlatformManager.instance.analytics.track('Connect Accessory Picker', properties: pick.analyticsProperties),
+        PlatformManager.instance.analytics.track('Connect Accessory Picker', properties: accessoryPickAnalytics(pick)),
   )..addListener(_onFlow);
   StreamSubscription<AccessoryEvent>? _events;
   bool _left = false;

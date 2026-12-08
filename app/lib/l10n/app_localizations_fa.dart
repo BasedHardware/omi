@@ -15824,6 +15824,15 @@ class AppLocalizationsFa extends AppLocalizations {
   String get pairingConnected => 'متصل شد';
 
   @override
+  String get pairingClosedCheckLight => 'چراغی روشن نیست؟ یک بار دکمه را فشار دهید تا روشن شود.';
+
+  @override
+  String get pairingClosedCheckCharge => 'هنوز چراغ روشن نیست؟ چند دقیقه شارژش کنید.';
+
+  @override
+  String get pairingClosedCheckNear => 'Omi را کنار گوشی نگه دارید و دوباره امتحان کنید.';
+
+  @override
   String get pairingPickerClosed => 'پنجره جفت‌سازی بسته شد.';
 
   @override

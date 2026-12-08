@@ -15892,6 +15892,15 @@ class AppLocalizationsMk extends AppLocalizations {
   String get pairingConnected => 'Поврзано';
 
   @override
+  String get pairingClosedCheckLight => 'Нема светло? Притиснете го копчето еднаш за да го вклучите.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Сè уште нема светло? Полнете го неколку минути.';
+
+  @override
+  String get pairingClosedCheckNear => 'Држете го Omi до телефонот, па обидете се повторно.';
+
+  @override
   String get pairingPickerClosed => 'Прозорецот за спарување беше затворен.';
 
   @override

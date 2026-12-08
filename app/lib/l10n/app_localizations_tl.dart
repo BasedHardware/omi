@@ -15956,6 +15956,15 @@ class AppLocalizationsTl extends AppLocalizations {
   String get pairingConnected => 'Nakakonekta';
 
   @override
+  String get pairingClosedCheckLight => 'Walang ilaw? Pindutin nang isang beses ang button para buksan ito.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Wala pa ring ilaw? I-charge ito nang ilang minuto.';
+
+  @override
+  String get pairingClosedCheckNear => 'Ilapit ang Omi sa iyong phone, saka subukan ulit.';
+
+  @override
   String get pairingPickerClosed => 'Isinara ang window ng pagpapares.';
 
   @override
