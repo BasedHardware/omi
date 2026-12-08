@@ -45,7 +45,7 @@ def test_embeddings_proxy_embed_documents_uses_gateway_lane(monkeypatch):
         vectors = clients.embeddings.embed_documents(['alpha', 'beta'])
 
     assert vectors == [[0.1, 0.2], [0.3]]
-    gateway_call.assert_called_once_with('alpha beta'.split() and ['alpha', 'beta'], byok_api_key=None)
+    gateway_call.assert_called_once_with(['alpha', 'beta'], byok_api_key=None, retry_connect=True)
 
 
 def test_embeddings_proxy_embed_query_uses_gateway_lane(monkeypatch):
@@ -56,7 +56,7 @@ def test_embeddings_proxy_embed_query_uses_gateway_lane(monkeypatch):
         vector = clients.embeddings.embed_query('query')
 
     assert vector == [0.5, 0.6]
-    gateway_call.assert_called_once_with(['query'], byok_api_key=None)
+    gateway_call.assert_called_once_with(['query'], byok_api_key=None, retry_connect=False)
 
 
 @pytest.mark.asyncio
@@ -78,7 +78,7 @@ def test_embeddings_proxy_forwards_byok_key_and_falls_back_on_key_failure(monkey
     _gateway_mode(monkeypatch)
     calls: list[dict] = []
 
-    def gateway_call(texts, *, byok_api_key=None):
+    def gateway_call(texts, *, byok_api_key=None, retry_connect=True):
         calls.append({'texts': texts, 'byok': byok_api_key})
         if len(calls) == 1:
             raise httpx.HTTPStatusError('Client error 401', request=MagicMock(), response=MagicMock(status_code=401))
@@ -375,3 +375,66 @@ def test_gemini_embed_query_still_raises_when_the_gateway_owns_the_route(monkeyp
     ), patch.object(clients.httpx, 'post', MagicMock(side_effect=AssertionError('direct path must not be used'))):
         with pytest.raises(httpx.HTTPStatusError):
             clients.gemini_embed_query('q')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('async_call', [False, True])
+@pytest.mark.parametrize(
+    'scenario', ['recover', 'client_error', 'server_error', 'expired', 'exhausted', 'read_timeout', 'query']
+)
+async def test_gateway_embeddings_connect_retries(monkeypatch, async_call, scenario):
+    _gateway_mode(monkeypatch)
+    monkeypatch.setattr(clients, 'get_byok_key', lambda _provider: None)
+    monkeypatch.setattr(gateway_client, '_OPENAI_EMBEDDING_CONNECT_BACKOFF_SECONDS', 0)
+    first_error = httpx.ConnectTimeout('first dial')
+    now = 0.0
+    monkeypatch.setattr(gateway_client, 'monotonic', lambda: now)
+    requests = []
+
+    def handler(request):
+        nonlocal now
+        requests.append(request)
+        if scenario in ('client_error', 'server_error'):
+            return httpx.Response(400 if scenario == 'client_error' else 503)
+        if scenario == 'read_timeout':
+            raise httpx.ReadTimeout('response stalled')
+        if len(requests) == 1:
+            now += gateway_client.EMBEDDINGS_TIMEOUT_SECONDS if scenario == 'expired' else 1
+            raise first_error
+        if scenario == 'exhausted':
+            raise httpx.ConnectError('subsequent dial')
+        return httpx.Response(200, json={'data': [{'embedding': [0.5]}]})
+
+    transport = httpx.MockTransport(handler)
+    original_client = httpx.Client
+    monkeypatch.setattr(httpx, 'Client', lambda **kwargs: original_client(transport=transport, **kwargs))
+
+    async def invoke():
+        if async_call:
+            if scenario == 'query':
+                return await clients.embeddings.aembed_query('query')
+            return await gateway_client.ainvoke_openai_embeddings_gateway(['document'])
+        if scenario == 'query':
+            return clients.embeddings.embed_query('query')
+        return gateway_client.invoke_openai_embeddings_gateway(['document'])
+
+    error_type = {
+        'client_error': httpx.HTTPStatusError,
+        'server_error': httpx.HTTPStatusError,
+        'read_timeout': httpx.ReadTimeout,
+        'expired': httpx.ConnectTimeout,
+        'exhausted': httpx.ConnectTimeout,
+        'query': httpx.ConnectTimeout,
+    }.get(scenario)
+
+    async with httpx.AsyncClient(transport=transport) as async_client:
+        monkeypatch.setattr(gateway_client, 'get_llm_gateway_client', lambda: async_client)
+        if error_type is None:
+            assert await invoke() == [[0.5]]
+        else:
+            with pytest.raises(error_type) as raised:
+                await invoke()
+            if error_type is httpx.ConnectTimeout:
+                assert raised.value is first_error
+
+    assert len(requests) == {'recover': 2, 'exhausted': 3}.get(scenario, 1)
