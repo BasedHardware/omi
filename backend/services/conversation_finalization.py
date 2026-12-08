@@ -744,7 +744,15 @@ def _emit_dead_letter_observability(
     transaction committed, so the line and the counter fire once per job.
     """
     normalized = _normalize_dead_letter_cause(cause)
-    OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(cause=normalized).inc()
+    source_job = job or {}
+    population = (
+        'ordinary_sync'
+        if source_job.get('processing_trigger') == 'sync_update' and source_job.get('requires_byok') is False
+        else 'other'
+    )
+    OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(
+        cause=normalized, engine='python', population=population
+    ).inc()
     log = logger.warning if (job or {}).get('requires_byok') else logger.error
     log(
         'listen finalization dead_letter terminal=%s job_hash=%s cause=%s budget_requeues=%s '

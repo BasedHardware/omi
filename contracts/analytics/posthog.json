@@ -178,6 +178,7 @@
     "Changelog Shown",
     "Chat Message Sent",
     "Chat Message Shared",
+    "Connect Accessory Picker",
     "Connect Device Page Opened",
     "Connect Friend Clicked",
     "Connection Guide Opened",
@@ -541,6 +542,13 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
+   ]
+  },
+  "Accessory Setup Migration": {
+   "identified": true,
+   "purpose": "debug",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
    ]
   },
   "Account Created": {
@@ -1039,6 +1047,28 @@
   "Chat Voice Input Used": {
    "est_events_per_day": 2821,
    "identified": true
+  },
+  "Connect Accessory Listed Device": {
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
+   ]
+  },
+  "Connect Accessory Picker": {
+   "est_events_per_day": 708,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
+   ]
+  },
+  "Connect Accessory Saved Device": {
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
+   ]
   },
   "Connect Device Page Opened": {
    "est_events_per_day": 766,

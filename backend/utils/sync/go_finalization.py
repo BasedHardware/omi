@@ -22,10 +22,11 @@ from models.finalization_owner import (
     EPOCH_FIELD,
     PIN_AUTHORITY_FIELD,
     completed_go_handback,
+    eligible_new_source,
     python_owns_finalization,
 )
 from utils.byok import has_byok_keys
-from utils.rollout.go_finalization_admission import go_finalization_decision, record_admission
+from utils.rollout.go_finalization_admission import Engine, Reason, go_finalization_decision, record_admission
 from utils.sync import processing_hold
 from utils.sync.worker_client import identity_token
 
@@ -56,8 +57,15 @@ def _control_endpoint() -> tuple[str, str] | None:
     return None
 
 
+def new_source_decision(uid: str) -> tuple[Engine, Reason] | None:
+    if _control_endpoint() is None or has_byok_keys():
+        return None
+    return go_finalization_decision(uid)
+
+
 def select_new_source(uid: str) -> bool:
-    return _control_endpoint() is not None and not has_byok_keys() and go_finalization_decision(uid)[0] == 'go'
+    decision = new_source_decision(uid)
+    return decision is not None and decision[0] == 'go'
 
 
 def new_source_byok_check(uid: str) -> Callable[[], bool]:
@@ -115,34 +123,6 @@ def pin_authority(
         'protection': user.get('data_protection_level', 'enhanced'),
         'expires_at': read_started_at + timedelta(minutes=5),
     }
-
-
-def eligible_new_source(row: dict) -> bool:
-    return (
-        row.get('source') in ('omi', 'phone')
-        and row.get('data_protection_level') in ('standard', 'enhanced')
-        and row.get('status') == 'completed'
-        and not any(
-            row.get(field)
-            for field in (
-                'recording',
-                'v3_derived',
-                'sync_live_target',
-                'sync_bridge_pending',
-                'sync_merged_into',
-                'capture_group',
-                'deleted',
-                'discarded',
-                'deferred',
-                'is_locked',
-                'is_call',
-                'calendar_event',
-                'calendar_event_id',
-                'photos',
-            )
-        )
-        and row.get('record_lane_owner') not in ('batch_live_v1', 'batch_sync_v1')
-    )
 
 
 def eligible_held_source(row: dict) -> bool:
