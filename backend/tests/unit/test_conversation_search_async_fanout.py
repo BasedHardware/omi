@@ -124,6 +124,56 @@ def test_semantic_branch_skipped_for_later_pages_and_empty_query(monkeypatch, pa
     transcript.assert_not_awaited()
 
 
+def test_speaker_browse_returns_truncated_page_after_read_deadline(monkeypatch):
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + 0.02)
+    response = SimpleNamespace(headers={})
+
+    monkeypatch.setattr(conv, 'list_read_budget_for_request', lambda *_args, **_kwargs: budget)
+
+    async def browse_page(_search_request, _uid, _start, _end, _request, response, *, budget):
+        await asyncio.sleep(0.05)
+        budget.mark_exhausted('deadline')
+        conv.finish_list_budget(response, budget)
+        return {'items': [], 'total_pages': 1, 'current_page': 1, 'per_page': 10}
+
+    monkeypatch.setattr(conv, '_browse_speaker_conversations', browse_page)
+
+    result = asyncio.run(
+        conv.search_conversations_endpoint(SearchRequest(query='', speaker_id='user'), uid='u1', response=response)
+    )
+
+    assert result['items'] == []
+    assert response.headers[conv.OMI_LIST_TRUNCATED_HEADER] == conv.OMI_LIST_TRUNCATED_VALUE
+
+
+def test_speaker_lookup_uses_shared_search_read_budget(monkeypatch):
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + 5)
+    captured = {}
+
+    def get_person(_uid, _person_id, **kwargs):
+        captured.update(kwargs)
+        return {'id': 'person-1'}
+
+    async def run_blocking(_executor, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(conv, 'run_blocking', run_blocking)
+    monkeypatch.setattr(conv.users_db, 'get_person', get_person)
+    monkeypatch.setattr(
+        conv,
+        '_browse_speaker_conversations',
+        AsyncMock(return_value={'items': [], 'total_pages': 1, 'current_page': 1, 'per_page': 10}),
+    )
+
+    asyncio.run(
+        conv._search_conversation_page(
+            SearchRequest(query='', speaker_id='person-1'), 'u1', None, None, request_budget=budget
+        )
+    )
+
+    assert captured['budget'] is budget
+
+
 @pytest.mark.parametrize('is_locked', [False, True])
 def test_exact_public_search_applies_lock_gate_and_projection_with_budget(monkeypatch, is_locked):
     conversation_id = 'e8c05000-52f0-4a95-951c-ccd715523429'

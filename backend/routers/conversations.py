@@ -185,6 +185,7 @@ from services.conversation_frame_evidence import delete_conversation_and_frame_e
 from utils.other.list_budget import (
     ListReadBudget,
     ListReadBudgetExhausted,
+    LIST_READ_SERIALIZATION_HEADROOM_SECONDS,
     OMI_LIST_TRUNCATED_HEADER,
     OMI_LIST_TRUNCATED_VALUE,
     REQUEST_STARTED_MONOTONIC_STATE_KEY,
@@ -3255,8 +3256,9 @@ async def search_conversations_endpoint(
 ):
     request_state = getattr(request, 'state', None)
     started = getattr(request_state, REQUEST_STARTED_MONOTONIC_STATE_KEY, time.monotonic())
+    speaker_browse = bool(search_request.speaker_id and not (search_request.query or '').strip())
     max_documents = None
-    if search_request.speaker_id and not (search_request.query or '').strip():
+    if speaker_browse:
         max_documents = min(
             conversation_scan_db.CONVERSATION_SCAN_MAX_DOCUMENTS,
             resolve_list_read_max_documents(owner_uid=uid),
@@ -3267,8 +3269,11 @@ async def search_conversations_endpoint(
         seconds=CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
         max_documents=max_documents,
     )
+    timeout_seconds = budget.remaining_seconds
+    if speaker_browse:
+        timeout_seconds += LIST_READ_SERIALIZATION_HEADROOM_SECONDS
     try:
-        async with asyncio.timeout(budget.remaining_seconds):
+        async with asyncio.timeout(timeout_seconds):
             return await _search_conversation_page(search_request, uid, request, response, request_budget=budget)
     except (TimeoutError, ListReadBudgetExhausted) as exc:
         error = tag_raise_site(
@@ -3319,7 +3324,9 @@ async def _search_conversation_page(
     candidates_only = candidate_budget is not None
     read_budget = candidate_budget or request_budget
     if search_request.speaker_id and search_request.speaker_id != 'user':
-        person = await run_blocking(db_executor, users_db.get_person, uid, search_request.speaker_id)
+        person = await run_blocking(
+            db_executor, users_db.get_person, uid, search_request.speaker_id, budget=read_budget
+        )
         if person is None:
             raise HTTPException(status_code=404, detail="Speaker not found")
 
