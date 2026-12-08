@@ -570,7 +570,7 @@ checks:
     reason: "agents cannot tell a stale pointer from a live one; CLAUDE.md and the desktop/app guides had shipped dead paths"
   - id: agent-doc-claims
     command: ["python3", ".github/scripts/check_agent_doc_claims.py"]
-    triggers: [".cursor/cloud-agent-environment.md", "backend/test.sh", "backend/docs/test_isolation.md", ".github/scripts/check_agent_doc_claims.py", ".github/checks-manifest.yaml"]
+    triggers: [".cursor/cloud-agent-environment.md", "backend/test.sh", "backend/docs/test_isolation.md", "backend/AGENTS.md", "backend/utils/http_client.py", "backend/utils/sync/files.py", "backend/.python-version", ".github/scripts/go_port_tasks.py", "desktop/macos/AGENTS.md", "desktop/macos/Desktop/Package.swift", ".github/scripts/check_agent_doc_claims.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "a valid pointer proves nothing about the claim around it; .cursor/cloud-agent-environment.md described test.sh halting at the first failure long after it became an aggregating worker pool, and an agent read that and proposed replacing the per-file isolation the suite depends on"
   - id: diff-hygiene
