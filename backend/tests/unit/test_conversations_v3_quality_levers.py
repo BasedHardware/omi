@@ -88,7 +88,10 @@ def test_kill_switches_restore_legacy_paths(monkeypatch, value):
 
 
 def test_default_owner_rules_ride_the_volatile_outline_message(monkeypatch):
-    for is_user, expected in [(False, 'Never write "you"'), (True, 'only ME lines are the wearer')]:
+    for is_user, expected in [
+        (False, 'Never write "you"'),
+        (True, 'ME lines are the wearer'),
+    ]:
         stretch = group(line('one two three', 0, is_user=is_user))
         for cache_prefix in (False, True):
             monkeypatch.delenv(v3_config.OWNER_PERSPECTIVE_GUARD_ENV, raising=False)
@@ -96,6 +99,7 @@ def test_default_owner_rules_ride_the_volatile_outline_message(monkeypatch):
             monkeypatch.setenv(v3_config.OWNER_PERSPECTIVE_GUARD_ENV, '0')
             legacy = outline.messages(stretch, timezone.utc, cache_prefix=cache_prefix)
             assert expected in messages[-2][1]
+            assert '"the owner"' in messages[-2][1]
             assert messages[-2][1].startswith(legacy[-2][1] + '\n')
             assert messages[:-2] == legacy[:-2] and messages[-1] == legacy[-1]
 
@@ -215,3 +219,28 @@ def test_default_memory_gate_filters_before_reading_and_compares_recent_other_so
     assert not gate.drop({'content': 'plays bass guitar'}, 'user')
     assert not gate.drop({'content': 'writes orchestral music'}, 'user')
     assert calls == [('synthetic', dict(limit=200, firestore_client=client))]
+
+
+def test_memory_gate_preserves_owner_spoken_and_the_user_even_when_classified_third_party(monkeypatch):
+    monkeypatch.setattr(
+        quality_levers.memories_db,
+        'get_non_filtered_memories',
+        lambda uid, **kwargs: [{'content': 'planned spring event in april', 'conversation_id': 'other'}],
+    )
+    gate = quality_levers.MemoryGate('synthetic', 'current', None)
+    assert not gate.drop(
+        {'content': 'wedding venue booked for april', 'capture_context': {'attribution': 'user_spoken'}},
+        'third_party',
+    )
+    assert not gate.drop(
+        {'content': 'prefers morning runs outdoors', 'attribution': 'user_written'},
+        'third_party',
+    )
+    assert not gate.drop({'content': 'The User decided to track unused keys'}, 'third_party')
+    # Still dedupes owner-sourced memories against recent history.
+    assert gate.drop(
+        {'content': 'planned spring event in april soon', 'capture_context': {'attribution': 'user_spoken'}},
+        'third_party',
+    )
+    # Non-owner-sourced third_party memories are still dropped.
+    assert gate.drop({'content': 'coworker booked hotel for conference'}, 'third_party')

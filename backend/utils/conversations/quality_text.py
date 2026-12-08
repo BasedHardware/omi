@@ -63,28 +63,39 @@ def placeholder_title(title: Any) -> bool:
     return ' '.join(tokens(text)) in _GENERIC_TITLES or bool(_PLACEHOLDER_TITLE.search(text))
 
 
+_USER_PREFIX = re.compile(r'^\s*the\s+user\b', re.IGNORECASE)
+
+
+def refers_to_the_user(content: Any) -> bool:
+    """True when an extracted memory explicitly opens with the generic 'The User' subject."""
+    return bool(_USER_PREFIX.match(str(content or '')))
+
+
 def outline_owner_rule(state: str) -> str:
     if state == OWNER_PRESENT:
         return (
-            'Speaker grounding: only ME lines are the wearer. Bind "you", "your" and the wearer\'s name strictly to '
+            'Speaker grounding: ME lines are the wearer — use "you" or "your" naturally for ME lines, never the '
+            'literal phrases "the owner" or "The User". Bind "you", "your" and the wearer\'s name strictly to '
             'ME lines; never attribute another speaker\'s claims, plans or roles to "you", even when that speaker '
             'dominates the stretch.'
         )
     return (
         'Speaker grounding: no line in this stretch is recognised as the wearer (there is no ME line). Never write '
-        '"you", "your", "yourself" or the wearer\'s name in any title or line. Use neutral third-person or '
-        'topic-led phrasing ("A speaker explains...", "Discussion of...") instead of guessing who the wearer is.'
+        '"you", "your", "yourself", "the owner", "The User" or the wearer\'s name in any title or line. Use neutral '
+        'third-person or topic-led phrasing ("A speaker explains...", "Discussion of...") instead of guessing who '
+        'the wearer is.'
     )
 
 
 def notes_owner_rule(state: str) -> str:
     if state == OWNER_PRESENT:
         return (
-            'SPEAKER GROUNDING: bind "you", "your" and the owner\'s name only to the speech marked as the '
-            'account owner. Never attribute claims, plans or roles from other speaker clusters to the owner.'
+            'SPEAKER GROUNDING: use "you", "your" or the bound name naturally for speech marked as the account owner, '
+            'never the literal phrases "the owner", "the account owner" or "The User". Never attribute claims, plans '
+            'or roles from other speaker clusters to the wearer.'
         )
     return (
         'SPEAKER GROUNDING: no transcript segment is attributed to the account owner. In the title, overview, '
-        'gist and sections never write second person ("you", "your") or the account owner\'s name. '
-        'Use neutral third-person or topic-led phrasing.'
+        'gist and sections never write second person ("you", "your"), "the owner", "The User" or the account '
+        'owner\'s name. Use neutral third-person or topic-led phrasing.'
     )

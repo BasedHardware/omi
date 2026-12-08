@@ -42,6 +42,9 @@ def synthesized_title(conversation: Any, current: str, proposed: Any) -> str:
     return candidate if candidate and not quality_text.placeholder_title(candidate) else current
 
 
+OWNER_SOURCE_ATTRIBUTIONS = frozenset(('user_spoken', 'user_written'))
+
+
 class MemoryGate:
     """Read recent personal memories once, only for candidates eligible for text comparison."""
 
@@ -55,11 +58,17 @@ class MemoryGate:
     def drop(self, memory: Any, persisted_subject: Any) -> bool:
         if not self.enabled:
             return False
-        if 'third_party' in (
-            persisted_subject,
-            field(memory, 'subject_attribution'),
+        source_attributions = (
             field(memory, 'attribution'),
             field(field(memory, 'capture_context'), 'attribution'),
+        )
+        owner_sourced = any(attr in OWNER_SOURCE_ATTRIBUTIONS for attr in source_attributions) or (
+            quality_text.refers_to_the_user(field(memory, 'content'))
+        )
+        if not owner_sourced and 'third_party' in (
+            persisted_subject,
+            field(memory, 'subject_attribution'),
+            *source_attributions,
         ):
             return True
         words = set(quality_text.tokens(field(memory, 'content')))
