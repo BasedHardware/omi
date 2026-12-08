@@ -1,13 +1,11 @@
 """Reproduce stable batch segment IDs on the unit word clock, before storage rebasing."""
 
-import logging
 from uuid import NAMESPACE_URL, uuid5
 
 from config.batch_conversation_speakers import vendor_speaker_authority
 from config.policy import ProjectionPolicy
-from utils.batch_pipeline.projection_parts import bounded_projection_words, align_projection_words, stamp_speaker
 from utils.batch_pipeline.contracts import projection_speech_spans
-from utils.stt.transcript_admission import filter_admission
+from utils.batch_pipeline.projection_parts import bounded_projection_words, align_projection_words, stamp_speaker
 from utils.stt.pre_recorded import postprocess_words
 
 
@@ -66,19 +64,8 @@ def projection_segments(item, binding, payload, *, batch_segment_id=None, policy
     return segments
 
 
-def admitted_projection_segments(item, segments, payload):
-    """Filter display text after the caller has retained the original capture clock."""
-    strict_spans = ()
+def projection_strict_spans(item, payload):
+    """Return strict-VAD speech spans on the unit word clock when recovered audio carries them."""
     if payload.get('recovery_version') == 1 and not payload.get('speech_spans_source') and payload.get('speech_spans'):
-        strict_spans = projection_speech_spans(payload, item.duration_seconds)
-    segments, admission_receipts = filter_admission(
-        item.owner_id, segments, origin='sync', projected=True, strict_spans=strict_spans
-    )
-    for reason in sorted({receipt.rule for receipt in admission_receipts}):
-        logging.getLogger(__name__).info(
-            'event=batch_media_admission reason=%s count=%d serving=%s',
-            reason,
-            sum(receipt.rule == reason for receipt in admission_receipts),
-            str(any(receipt.dropped for receipt in admission_receipts)).lower(),
-        )
-    return segments
+        return projection_speech_spans(payload, item.duration_seconds)
+    return ()

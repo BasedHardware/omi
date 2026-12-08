@@ -1175,9 +1175,9 @@ async def accept_upload(
         # A sampled upload is decided whole before anything is staged: every unit's strict-VAD
         # speech must be Parakeet-safe vendor audio LID, and every further 30 s of it a Parakeet
         # language to the self gate, so no admitted unit meets the worker's language barrier or
-        # sends later speech in another language to Parakeet. Strict-silent units keep today's own
-        # per-unit LID (an unknown answer preserves the barrier for speech the worker VAD finds);
-        # no unit inherits another's language.
+        # sends later speech in another language to Parakeet. Strict-silent units skip per-unit LID
+        # probes and record unavailable (preserving the barrier for any speech the worker VAD
+        # finds); no unit inherits another's language.
         queue, decisions = [], {}
         if sampled:
 

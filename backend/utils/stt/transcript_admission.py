@@ -143,19 +143,21 @@ def filter_admission(
         guarded = guards and rule in REPEAT_RULES
         if projected:
             text = ' '.join(unicodedata.normalize('NFKC', str(value(segment, 'text') or '')).split())
+            credit = rule == 'subtitle_credit' or bool(_RECOVERY_CREDIT.fullmatch(text))
             if rule == 'subtitle_credit':
                 rule = None  # A projected credit always needs independent acoustic evidence.
-            if _RECOVERY_CREDIT.fullmatch(text):
+            if credit:
                 start, end = value(segment, 'start'), value(segment, 'end')
-                corroborated = (
+                # True only when the segment lies completely outside every strict-VAD speech span.
+                outside_strict_speech = (
                     guards
                     and strict_spans
                     and not value(segment, 'is_user')
                     and end > start
                     and all(end <= span['start'] or start >= span['end'] for span in strict_spans)
                 )
-                rule = 'recovery_subtitle_credit' if corroborated else None
-                guarded = bool(corroborated and not media_noise)
+                rule = 'recovery_subtitle_credit' if outside_strict_speech else None
+                guarded = bool(outside_strict_speech and not media_noise)
 
         if rule is None or not (media_noise or guarded):
             admitted.append(segment)

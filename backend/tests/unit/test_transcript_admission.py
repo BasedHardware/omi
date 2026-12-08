@@ -172,6 +172,7 @@ def test_repetition_does_not_cross_distinct_speech_or_time_reset(monkeypatch):
         'Thanks for watching.',
         'ご視聴ありがとうございました',
         'Subtitles by Team',
+        'Captions by Amara',
         'Norsk teksting av Ola',
     ],
 )
