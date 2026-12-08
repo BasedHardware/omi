@@ -272,6 +272,13 @@ def test_census_counts_the_cap_hold_redrive_pending_states():
     assert drain_census.CAP_HOLD_PENDING_STATES == PENDING_STATES
 
 
+def test_staging_census_ignores_the_shell_database(monkeypatch):
+    from scripts.legacy_dark import drain_census
+
+    monkeypatch.setenv('FIRESTORE_DATABASE_ID', '(default)')
+    assert drain_census.firestore_target('staging') == ('based-hardware-dev', 'staging')
+
+
 def test_queue_spec_round_trips_to_gcloud_flags():
     from scripts.legacy_dark import legacy_queues
 

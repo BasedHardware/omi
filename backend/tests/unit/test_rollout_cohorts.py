@@ -233,7 +233,7 @@ def test_operator_dry_run_or_single_merge_write_without_uid(
     assert operator().main(args, client_factory=factory) == 0
     assert 'synthetic-private-owner' not in capsys.readouterr().out
     if apply:
-        factory.assert_called_once_with(project='based-hardware')
+        factory.assert_called_once_with(project='based-hardware', database='omi-uc1')
         factory.return_value.collection.return_value.document.return_value.set.assert_called_once_with(
             {'cohorts': {environment: {'batch-pipeline': operation == '--add'}}}, merge=True, timeout=3.0, retry=None
         )

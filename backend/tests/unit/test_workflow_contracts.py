@@ -1886,6 +1886,7 @@ _SYNTHETIC_GATE = """      - uses: actions/checkout@v7
         with:
           source_sha: ${{ github.sha }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+          database: ${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
           workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 """
@@ -2951,6 +2952,7 @@ def _composite_control_root(tmp_path: Path) -> Path:
         '__init__.py',
         'firestore_index_registry.py',
         'firestore_query_types.py',
+        'firestore_target.py',
         'home_feed_queries.py',
         'mcp_read_queries.py',
         'review_queries.py',
@@ -2994,6 +2996,8 @@ def _run_composite(
     head_sha=None,
     verify_credential_project='false',
     run_validate_step=False,
+    project='dev-project',
+    database='(default)',
 ):
     workspace = tmp_path / 'ws'
     control = _composite_control_root(tmp_path)
@@ -3027,8 +3031,8 @@ def _run_composite(
 
     substitutions = {
         'inputs.source_sha': source_sha,
-        'inputs.project_id': 'dev-project',
-        'inputs.database': '(default)',
+        'inputs.project_id': project,
+        'inputs.database': database,
         'inputs.verify_credential_project': verify_credential_project,
         'inputs.artifact_suffix': '',
         'runner.temp': str(runner_temp),
@@ -3111,6 +3115,10 @@ def test_firestore_readiness_composite_executes_hermetically(tmp_path):
     check, _ = _run_composite(tmp_path / 'mismatch', live_indexes=ready_live, head_sha='0' * 40)
     assert check.returncode == 1
     assert 'Firestore source mismatch' in check.stdout
+
+    check, _ = _run_composite(tmp_path / 'stale-prod', live_indexes=[], project='based-hardware')
+    assert check.returncode == 1
+    assert 'Invalid production Firestore database' in check.stdout
 
 
 def test_notifications_job_deploy_restores_singleton_before_action_and_reattaches():
