@@ -6,6 +6,8 @@ import json
 import pathlib
 import re
 import shutil
+import sqlite3
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
@@ -72,6 +74,26 @@ def test_pull_gcp_margin_class_sql_includes_variable_cloud_run_services():
         "IFNULL(resource.name, '') IN ('backend', 'backend-integration', 'backend-sync', "
         "'desktop-backend', 'backend-projection-pump')"
     ) in pull_gcp.MARGIN_CLASS_SQL
+
+
+@pytest.mark.parametrize(
+    ('sku', 'component'),
+    [
+        ('Cloud Firestore Read Ops', 'firestore_reads'),
+        ('Cloud Firestore Read Ops (named databases)', 'firestore_reads'),
+        ('Cloud Firestore Read Ops (named databases) Iowa', 'firestore_reads'),
+        ('Cloud Firestore Entity Writes (named databases) Iowa', 'firestore_other'),
+        ('Cloud Firestore Storage (named databases) Iowa', 'firestore_other'),
+    ],
+)
+def test_gcp_component_classifier_firestore_skus(tmp_path, sku, component):
+    classifier = load('pull_gcp').classifier(tmp_path / 'one_time_events.json')
+    # Run the Firestore branches locally. The rest of the CASE uses BigQuery-only syntax.
+    firestore_case = classifier.split(' firestore\n', 1)[1].split('--', 1)[0]
+    firestore_case = firestore_case.replace('sku.description', 'sku').replace('service.description', 'service')
+    with closing(sqlite3.connect(':memory:')) as db:
+        result = db.execute(f"SELECT CASE {firestore_case} END FROM (SELECT ? AS sku, 'App Engine' AS service)", (sku,))
+        assert result.fetchone() == (component,)
 
 
 def test_memo_lines_are_exactly_the_ruled_ones(modules):
