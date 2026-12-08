@@ -105,6 +105,8 @@ _MANAGED_MODEL_PROFILE: Dict[str, Tuple[str, str]] = {
     'open_loop_card': (LUNA_MODEL, 'openai'),
     # Open-loop daily pass: one structured status/ranking call per user per day.
     'open_loop_daily': (LUNA_MODEL, 'openai'),
+    # The distinct fallback provider is configured on the managed gateway only.
+    'open_loop_daily_fallback': (LUNA_MODEL, 'openai'),
     # Operator minimal sync redrive: one title + short overview per new row.
     'sync_redrive_title': (LUNA_MODEL, 'openai'),
     # Live episodes: one small call per moment over a few-hundred-token state.
