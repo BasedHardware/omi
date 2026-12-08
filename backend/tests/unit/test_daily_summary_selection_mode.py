@@ -102,6 +102,14 @@ def _loaded_notifications() -> Iterator[Tuple[ModuleType, ModuleType, ModuleType
             send_notification_result=lambda *_a, **_k: 1,
         ),
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
+        # Off unless a test turns it on; its own tests are tests/unit/test_trial_decline_deferred_push.py.
+        'utils.other.trial_decline_deferred_push': _module(
+            'utils.other.trial_decline_deferred_push',
+            MODE_OFF='off',
+            PASS_TIMEOUT_SECONDS=40.0,
+            mode=lambda: 'off',
+            run_trial_decline_deferred_push=no_async_work,
+        ),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
@@ -371,6 +379,100 @@ def test_silent_device_pass_is_skipped_without_the_run_lock() -> None:
         asyncio.run(notifications.start_cron_job())
 
         assert calls == ['summary']
+
+
+def test_trial_decline_pass_runs_after_the_silent_device_pass_in_the_same_task() -> None:
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def silent_pass() -> None:
+            await asyncio.sleep(0)
+            calls.append('silent_device')
+
+        async def trial_pass() -> None:
+            calls.append('trial_decline')
+
+        notifications.run_silent_device_push = silent_pass
+        notifications.silent_device_push_mode = lambda: 'on'
+        notifications.run_trial_decline_deferred_push = trial_pass
+        notifications.trial_decline_push_mode = lambda: 'dry_run'
+        asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary', 'silent_device', 'trial_decline']
+
+
+@pytest.mark.parametrize('trial_mode', ['off', 'on'])
+def test_the_recap_starts_at_the_same_point_with_the_trial_decline_pass_on_or_off(trial_mode) -> None:
+    """The recap starts before either pass can run, whatever the trial switch says."""
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls: list[str] = []
+
+        async def fake_daily() -> None:
+            calls.append('daily')
+
+        async def recap() -> Any:
+            calls.append('recap_started')
+            await asyncio.sleep(0)
+            return notifications.DailySummaryCronOutcome(ok=True)
+
+        async def silent_pass() -> None:
+            calls.append('silent_device')
+
+        async def trial_pass() -> None:
+            calls.append('trial_decline')
+
+        notifications.send_daily_notification = fake_daily
+        notifications.send_daily_summary_notification = recap
+        notifications.run_silent_device_push = silent_pass
+        notifications.silent_device_push_mode = lambda: 'on'
+        notifications.run_trial_decline_deferred_push = trial_pass
+        notifications.trial_decline_push_mode = lambda: trial_mode
+        asyncio.run(notifications.start_cron_job())
+
+        expected = ['daily', 'recap_started', 'silent_device']
+        assert calls == (expected + ['trial_decline'] if trial_mode == 'on' else expected)
+
+
+def test_trial_decline_pass_is_skipped_without_the_run_lock() -> None:
+    with _loaded_notifications() as (notifications, _db, redis_db):
+
+        def acquire(_token: str, ttl: int = 55 * 60) -> bool:
+            raise RuntimeError('redis down')
+
+        redis_db.try_acquire_notifications_job_run_lock = acquire
+        calls = _install_send_spies(notifications)
+
+        async def spy_pass() -> None:
+            calls.append('trial_decline')
+
+        notifications.run_trial_decline_deferred_push = spy_pass
+        notifications.trial_decline_push_mode = lambda: 'on'
+        asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['summary']
+
+
+def test_a_failing_silent_pass_still_runs_the_trial_decline_pass_and_its_failure_keeps_the_recap(caplog) -> None:
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def failing_silent() -> None:
+            raise RuntimeError('firestore down')
+
+        async def failing_trial() -> None:
+            calls.append('trial_decline')
+            raise RuntimeError('redis down')
+
+        notifications.run_silent_device_push = failing_silent
+        notifications.silent_device_push_mode = lambda: 'on'
+        notifications.run_trial_decline_deferred_push = failing_trial
+        notifications.trial_decline_push_mode = lambda: 'on'
+        with caplog.at_level(logging.ERROR):
+            asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary', 'trial_decline']
+        assert 'silent_device_push pass failed error_type=RuntimeError' in caplog.text
+        assert 'trial_decline_deferred_push pass failed error_type=RuntimeError' in caplog.text
 
 
 def test_send_daily_wear_disabled_does_not_bulk_send() -> None:

@@ -37,6 +37,7 @@ from database import (
 from database.locked_content import has_recoverable_locked_content
 from database.redis_db import claim_payment_recovery_notification, set_credits_invalidation_signal
 from database.redis_db import claim_trial_ending_notification
+from database import trial_decline_deferred_push as trial_decline_store
 from config.plan_catalog import _paid_period_still_open, plan_uses_overage
 from utils.subscription_state_machine import (
     project_subscription,
@@ -1460,13 +1461,16 @@ async def _schedule_payment_recovery_notification(
     previous_attributes: Mapping | None,
     persisted_subscription: Subscription,
     billing_owner_confirmed: bool,
+    event_created: Optional[int] = None,
 ) -> None:
     """Claim and schedule only after persistence; pre-claim failures remain webhook-retryable.
 
     One push per owner and invoice: a declined renewal (PAYMENT_RECOVERY_NOTIFICATION_ENABLED) or a
     declined first charge after a trial (TRIAL_DECLINE_PUSH_MODE off|dry_run|on). Both use the same
     kind, dispatcher and tap target. Neither reads the app's notification setting. Only the trial push
-    checks quiet hours (22:00 to 08:00 in the stored time zone; unknown zone counts as quiet).
+    checks quiet hours (22:00 to 08:00 in the stored time zone; unknown zone counts as quiet). A quiet
+    skip leaves a pending marker that the notifications job sends at 10:00 local
+    (utils/other/trial_decline_deferred_push.py), under the same per-invoice claim.
     """
     renewal_enabled = payment_recovery_notification_enabled()
     trial_mode = trial_decline_push_mode()
@@ -1494,7 +1498,11 @@ async def _schedule_payment_recovery_notification(
         hour = billing_recovery.local_hour(await run_blocking(db_executor, notification_db.get_user_time_zone, uid))
         quiet = billing_recovery.in_quiet_hours(hour)
         if trial_mode == 'dry_run' or quiet:
-            # Claims nothing. No later webhook re-triggers this invoice, so a skipped push is lost, not delayed.
+            # Claims nothing. No later webhook re-triggers this invoice; a quiet skip is left to the
+            # notifications job as a pending marker (uid, invoice id, event time only).
+            if quiet:
+                created = event_created if isinstance(event_created, int) else int(time.time())
+                await run_blocking(db_executor, trial_decline_store.add_pending, uid, invoice_id.strip(), created)
             logger.info(
                 'trial decline push skipped mode=%s quiet=%s uid=%s invoice=%s local_hour=%s',
                 trial_mode,
@@ -1513,15 +1521,36 @@ async def _schedule_payment_recovery_notification(
         user_id=uid,
         title=title,
         body=body,
-        source='stripe_subscription_recovery',
+        source=billing_recovery.PAYMENT_RECOVERY_NOTIFICATION_SOURCE,
         kind=NotificationKind.PAYMENT_RECOVERY,
-        data={'type': 'payment_issue', 'navigate_to': '/conversations'},
+        data=dict(billing_recovery.PAYMENT_RECOVERY_NOTIFICATION_DATA),
     )
     if background_tasks is not None:
         background_tasks.add_task(dispatch_notification, intent)
     else:
         # Direct Python callers have no FastAPI response task container.
         await dispatch_notification_async(intent)
+
+
+async def _record_trial_decline_owner_state(uid: str, subscription_obj: Mapping, event_created: object) -> None:
+    """Keep the owner's newest Stripe status and invoice for the deferred trial decline push.
+
+    The stored subscription cannot tell past_due from cancelled and keeps no invoice id, so the job
+    that sends a deferred push checks this instead of Stripe. Off reads and writes nothing.
+    """
+    if trial_decline_push_mode() == 'off' or not isinstance(event_created, int):
+        return
+    latest_invoice = subscription_obj.get('latest_invoice')
+    if isinstance(latest_invoice, Mapping):
+        latest_invoice = latest_invoice.get('id')
+    await run_blocking(
+        db_executor,
+        trial_decline_store.record_owner_state,
+        uid,
+        event_created,
+        str(subscription_obj.get('status') or ''),
+        latest_invoice.strip() if isinstance(latest_invoice, str) else '',
+    )
 
 
 async def _schedule_trial_ending_notification(
@@ -2109,6 +2138,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             uid,
                             event_subscription_id,
                         )
+                    await _record_trial_decline_owner_state(uid, subscription_obj, event.get('created'))
                     await _schedule_payment_recovery_notification(
                         background_tasks,
                         uid,
@@ -2116,6 +2146,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         event.get('data', {}).get('previous_attributes'),
                         new_subscription,
                         billing_owner_confirmed,
+                        event.get('created'),
                     )
                     # Emit after the durable write; replacement adoption is
                     # reconciliation, not an incoming-event start or churn.

@@ -348,6 +348,8 @@ def recovery_lane(monkeypatch):
         claim_error=None,
         claims=set(),
         claim_lock=Lock(),
+        markers=[],
+        owner_states=[],
         invoice={
             'status': 'open',
             'attempted': True,
@@ -401,6 +403,10 @@ def recovery_lane(monkeypatch):
     monkeypatch.setattr(payment, 'funded_processing_enabled', lambda uid: False)
     monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', retrieve_invoice)
     monkeypatch.setattr(payment, 'claim_payment_recovery_notification', claim)
+    monkeypatch.setattr(payment.trial_decline_store, 'add_pending', lambda *args: state.markers.append(args))
+    monkeypatch.setattr(
+        payment.trial_decline_store, 'record_owner_state', lambda *args: state.owner_states.append(args)
+    )
     monkeypatch.setattr(payment, 'dispatch_notification', notify)
     monkeypatch.setattr(billing_webhook, 'schedule_billing_webhook_events', no_telemetry)
     return state
@@ -911,3 +917,94 @@ def test_renewal_push_is_unchanged_when_the_trial_push_is_on(recovery_lane, monk
         assert [n['title'] for n in recovery_lane.notifications] == ['Payment declined']
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('mode', ['on', 'dry_run'])
+@pytest.mark.parametrize('hour', [22, 3, 7])
+def test_a_quiet_skip_leaves_one_pending_marker_with_uid_invoice_and_event_time_only(
+    trial_lane, monkeypatch, mode, hour
+):
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', mode)
+    trial_lane.hour = hour
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(_trial_decline_event(), tasks)
+        await tasks()
+
+    asyncio.run(run())
+    assert trial_lane.markers == [('user-fixture', 'in-recovery', 1758700800)]
+    assert trial_lane.claims == set() and trial_lane.notifications == []
+
+
+@pytest.mark.parametrize('mode', ['on', 'dry_run'])
+@pytest.mark.parametrize('hour', [8, 14, 21])
+def test_a_daytime_trial_decline_leaves_no_marker(trial_lane, monkeypatch, mode, hour):
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', mode)
+    trial_lane.hour = hour
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(_trial_decline_event(), tasks)
+        await tasks()
+
+    asyncio.run(run())
+    assert trial_lane.markers == []
+    assert trial_lane.notifications == ([TRIAL_PUSH] if mode == 'on' else [])
+
+
+@pytest.mark.parametrize('mode', [None, 'off', 'yes'])
+def test_trial_decline_switch_off_writes_no_marker_and_no_owner_state(trial_lane, monkeypatch, mode):
+    if mode is not None:
+        monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', mode)
+    trial_lane.hour = 23
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(_trial_decline_event(), tasks)
+        await payment._handle_stripe_event(_recovery_event(status='unpaid', previous_status='past_due'), tasks)
+        await tasks()
+
+    asyncio.run(run())
+    assert trial_lane.markers == [] and trial_lane.owner_states == []
+
+
+def test_a_night_renewal_decline_leaves_no_marker(trial_lane, monkeypatch):
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'on')
+    trial_lane.hour = 23
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(_recovery_event(), tasks)
+        await tasks()
+
+    asyncio.run(run())
+    assert trial_lane.markers == []
+    assert [n['title'] for n in trial_lane.notifications] == ['Payment declined']
+
+
+@pytest.mark.parametrize('mode', ['on', 'dry_run'])
+def test_every_subscription_event_records_the_owners_newest_status_and_invoice(trial_lane, monkeypatch, mode):
+    """The job checks this, not Stripe: each later event replaces the state, a new invoice included."""
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', mode)
+    trial_lane.hour = 23
+    unpaid = _recovery_event(status='unpaid', previous_status='past_due')
+    unpaid['created'] += 60
+    expanded = _recovery_event(status='past_due', previous_status='unpaid')
+    expanded['created'] += 120
+    expanded['data']['object']['latest_invoice'] = {'id': 'in-next'}
+
+    async def run():
+        for event in (_trial_decline_event(), unpaid, expanded):
+            tasks = BackgroundTasks()
+            await payment._handle_stripe_event(event, tasks)
+            await tasks()
+
+    asyncio.run(run())
+    assert trial_lane.owner_states == [
+        ('user-fixture', 1758700800, 'past_due', 'in-recovery'),
+        ('user-fixture', 1758700860, 'unpaid', 'in-recovery'),
+        ('user-fixture', 1758700920, 'past_due', 'in-next'),
+    ]
+    # The owner state is recorded before the marker, so the job never finds a marker without it.
+    assert trial_lane.markers == [('user-fixture', 'in-recovery', 1758700800)]

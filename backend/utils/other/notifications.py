@@ -37,6 +37,10 @@ from utils.other.silent_device_push import MODE_OFF as SILENT_DEVICE_MODE_OFF
 from utils.other.silent_device_push import PASS_TIMEOUT_SECONDS as SILENT_DEVICE_PASS_TIMEOUT_SECONDS
 from utils.other.silent_device_push import mode as silent_device_push_mode
 from utils.other.silent_device_push import run_silent_device_push
+from utils.other.trial_decline_deferred_push import MODE_OFF as TRIAL_DECLINE_MODE_OFF
+from utils.other.trial_decline_deferred_push import PASS_TIMEOUT_SECONDS as TRIAL_DECLINE_PASS_TIMEOUT_SECONDS
+from utils.other.trial_decline_deferred_push import mode as trial_decline_push_mode
+from utils.other.trial_decline_deferred_push import run_trial_decline_deferred_push
 from utils.webhooks import day_summary_webhook
 import database.daily_summaries as daily_summaries_db
 from utils.other import recap_window
@@ -530,7 +534,7 @@ async def start_cron_job() -> None:
         if acquired:
             await send_daily_notification()
         # Beside the recap, never ahead of it: the recap starts on time whatever the pass does.
-        silent_pass = asyncio.ensure_future(_run_silent_device_push(acquired))
+        silent_pass = asyncio.ensure_future(_run_push_passes(acquired))
         try:
             summary_outcome = await send_daily_summary_notification()
         finally:
@@ -542,14 +546,23 @@ async def start_cron_job() -> None:
             await run_blocking(db_executor, redis_db.release_notifications_job_run_lock, token)
 
 
-async def _run_silent_device_push(run_locked: bool) -> None:
-    """The silent-device push pass; off by env, and neither its failure nor a hang costs the recap."""
-    if not run_locked or silent_device_push_mode() == SILENT_DEVICE_MODE_OFF:
-        return  # no pass without the job's run lock, and off reads nothing
-    try:
-        await asyncio.wait_for(run_silent_device_push(), timeout=SILENT_DEVICE_PASS_TIMEOUT_SECONDS)
-    except Exception as error:
-        logger.error('silent_device_push pass failed error_type=%s', type(error).__name__)
+async def _run_push_passes(run_locked: bool) -> None:
+    """The silent-device pass, then the deferred trial decline pass, one after the other.
+
+    Each is off by env, and neither a failure nor a hang costs the recap or the other pass.
+    """
+    if not run_locked:
+        return  # no pass without the job's run lock
+    if silent_device_push_mode() != SILENT_DEVICE_MODE_OFF:
+        try:
+            await asyncio.wait_for(run_silent_device_push(), timeout=SILENT_DEVICE_PASS_TIMEOUT_SECONDS)
+        except Exception as error:
+            logger.error('silent_device_push pass failed error_type=%s', type(error).__name__)
+    if trial_decline_push_mode() != TRIAL_DECLINE_MODE_OFF:
+        try:
+            await asyncio.wait_for(run_trial_decline_deferred_push(), timeout=TRIAL_DECLINE_PASS_TIMEOUT_SECONDS)
+        except Exception as error:
+            logger.error('trial_decline_deferred_push pass failed error_type=%s', type(error).__name__)
 
 
 async def send_daily_summary_notification() -> DailySummaryCronOutcome:

@@ -36,6 +36,9 @@ PAYMENT_RECOVERY_NOTIFICATION_TITLE = 'Payment declined'
 PAYMENT_RECOVERY_NOTIFICATION_BODY = 'Update your payment method to restore your subscription benefits.'
 TRIAL_DECLINE_NOTIFICATION_TITLE = 'Your card was declined'
 TRIAL_DECLINE_NOTIFICATION_BODY = 'Your Omi plan did not start. Update your card to turn it on.'
+# Shared by the webhook push and the deferred one (utils/other/trial_decline_deferred_push.py).
+PAYMENT_RECOVERY_NOTIFICATION_SOURCE = 'stripe_subscription_recovery'
+PAYMENT_RECOVERY_NOTIFICATION_DATA = {'type': 'payment_issue', 'navigate_to': '/conversations'}
 # The trial-decline push is never sent from 22:00 to 08:00 in the owner's stored time zone.
 QUIET_HOURS_START, QUIET_HOURS_END = 22, 8
 
