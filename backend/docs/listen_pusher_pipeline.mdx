@@ -3390,11 +3390,8 @@ The Reminders sync is last-writer-wins on Omi `updated_at` vs the reminder's
 `lastModifiedDate`, and the replaced row has no edit timestamp, so a kept link
 would let the extraction overwrite a title or due date the user edited in
 Reminders; the duplicate keeps that edited copy. With prior rows, delivery is
-queued only after the task vectors are written. An unexpected planner error
-falls back to the kill-switch plan (`outcome=planner_error`).
-`ACTION_ITEM_IDENTITY_PRESERVE_ENABLED` (unset = on, any unrecognized value =
-off) restores recreate-under-fresh-ids; `event=action_item_identity` logs the
-per-replace counts and the processing `trigger`. The measurement-only anchor shadow
+queued only after the task vectors are written. Always on (graduated); planner errors fall back to fresh ids.
+`event=action_item_identity` logs the per-replace counts and the processing `trigger`. The measurement-only anchor shadow
 and its extra prior-task provenance read were removed per DEC-PRD-005 on
 2026-10-20; exact task identity, reminders and deliveries are unchanged.
 

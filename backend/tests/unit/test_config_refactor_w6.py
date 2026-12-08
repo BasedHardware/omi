@@ -69,7 +69,6 @@ def test_only_admitted_identity_migrates_in_shadow():
 
 
 DEFAULT_ON_READERS = [
-    ('action_item_identity', 'action_item_identity_preserve_enabled', 'ACTION_ITEM_IDENTITY_PRESERVE_ENABLED'),
     ('action_item_identity', 'action_item_refresh_preserve_enabled', 'ACTION_ITEM_REFRESH_PRESERVE_ENABLED'),
     ('audio_timeline', 'live_speaker_capture_clock_enabled', 'LIVE_SPEAKER_CAPTURE_CLOCK'),
     ('batch_pipeline', 'fresh_gpu_priority_enabled', 'BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED'),
