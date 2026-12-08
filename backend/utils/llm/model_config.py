@@ -270,6 +270,15 @@ _FOREGROUND_TIMEOUT_FEATURES = frozenset(
         # invoke_failed:APITimeoutError" 9-21×/day, no retry. The extractor reads
         # the whole transcript in one structured call, like its siblings above.
         'memory_l1',
+        # Sixth instance of the class, 2026-12-08 (SCA-7415): POST
+        # /v1/dev/user/conversations text-source creates push the whole 7-11 KB
+        # submission through get_llm('external_structure')
+        # (external_integrations.get_message_structure / summarize_experience_text)
+        # while the client waits. On the background 15s first-byte deadline the
+        # provider timeout surfaced as a retryable 503
+        # (conversation_processing_retryable) — 5 of 8 creates failed in the 24h
+        # to 2026-12-08T10:31Z.
+        'external_structure',
     }
 )
 
