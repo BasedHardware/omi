@@ -1342,6 +1342,9 @@ class TestAsyncCoordinatorBehavioral:
         prior_sync_lanes = sys.modules.get('utils.sync.lanes')
         from utils.sync import lanes as actual_sync_lanes
 
+        prior_go_finalization = sys.modules.get('utils.sync.go_finalization')
+        from utils.sync import go_finalization as actual_go_finalization
+
         heavy_deps = [
             'redis',
             'database',
@@ -1526,6 +1529,9 @@ class TestAsyncCoordinatorBehavioral:
         # Keep SyncLane real: V2 responses serialize lane as a str-enum value, and a
         # MagicMock lane fails response validation. lanes.py is stdlib-only.
         sys.modules['utils.sync.lanes'] = actual_sync_lanes
+        # The callback lazily imports Go ownership checks while utils is stubbed.
+        saved_modules['utils.sync.go_finalization'] = prior_go_finalization
+        sys.modules['utils.sync.go_finalization'] = actual_go_finalization
         from testing.import_isolation import load_module_fresh, register_pure_relevance_modules
 
         register_pure_relevance_modules(saved_modules)

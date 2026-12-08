@@ -7,6 +7,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
+from unittest.mock import Mock
 
 import anthropic
 import httpx
@@ -143,6 +144,43 @@ def test_ingest_sync_conversation_records_created_versus_merged(monkeypatch):
     )
     assert merged_result == ({'id': 'merged-row'}, False, [])
     assert recorded == [{'created': False, 'projected_size_bucket': None}]
+
+
+def test_python_admission_counts_only_a_committed_ordinary_sync_creation(monkeypatch):
+    row = {'id': 'new', 'status': 'completed', 'source': 'omi', 'data_protection_level': 'standard'}
+    monkeypatch.setattr(lifecycle_service.go_finalization, 'new_source_decision', lambda uid: ('python', 'not_member'))
+    assign = Mock(side_effect=[(row, True, []), (row, False, []), ({**row, 'v3_derived': True}, True, [])])
+    monkeypatch.setattr(conversations_db, 'assign_sync_conversation', assign)
+    record = Mock()
+    monkeypatch.setattr(lifecycle_service, 'record_admission', record)
+
+    for _ in range(3):
+        lifecycle_service.ingest_sync_conversation('uid', {'status': 'completed'})
+
+    record.assert_called_once_with('python', 'not_member')
+
+
+@pytest.mark.parametrize(
+    ('ownership', 'expected_admission'),
+    [
+        ({}, ('python', 'pin_declined')),
+        ({'finalization_engine': 'pending'}, ('go', 'admitted')),
+        ({'sync_processing_hold': {'held': True, 'go_admission_candidate': True}}, None),
+    ],
+)
+def test_go_offer_accounts_for_the_committed_admission(monkeypatch, ownership, expected_admission):
+    row = {'id': 'new', 'status': 'completed', 'source': 'omi', 'data_protection_level': 'standard', **ownership}
+    monkeypatch.setattr(lifecycle_service.go_finalization, 'new_source_decision', lambda uid: ('go', 'admitted'))
+    monkeypatch.setattr(conversations_db, 'assign_sync_conversation', lambda *_args, **_kwargs: (row, True, []))
+    record = Mock()
+    monkeypatch.setattr(lifecycle_service, 'record_admission', record)
+
+    lifecycle_service.ingest_sync_conversation('uid', {'status': 'completed'})
+
+    if expected_admission is None:
+        record.assert_not_called()
+    else:
+        record.assert_called_once_with(*expected_admission)
 
 
 def test_lifecycle_service_allows_only_declared_transitions(lifecycle_store):
