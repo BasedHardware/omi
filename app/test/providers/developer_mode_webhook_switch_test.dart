@@ -81,6 +81,29 @@ void main() {
     ]);
   });
 
+  test('a webhook switched off after its URL was edited stays off on Save', () async {
+    // The URL write needs a signed-in user, so it is recorded in place of the request.
+    final provider = DeveloperModeProvider(saveWebhookUrl: ({required String type, required String url}) async {
+      requests.add('save $type');
+      return true;
+    });
+    addTearDown(provider.dispose);
+    provider.transcriptsToggled = true;
+
+    provider.webhookOnTranscriptReceived.text = 'https://example.com/transcript';
+    await provider.onTranscriptsToggled(false);
+    // Save re-applies the backend URL field, so point it at the test server too.
+    provider.customBackendUrl.text = 'http://127.0.0.1:${server.port}/';
+    expect(await provider.saveSettings(), isTrue);
+
+    // Saving a URL turns the webhook on at the server, so it is turned off again.
+    expect(requests, [
+      'POST /v1/users/developer/webhook/realtime_transcript/disable',
+      'save realtime_transcript',
+      'POST /v1/users/developer/webhook/realtime_transcript/disable',
+    ]);
+  });
+
   test('a second tap while that webhook is still switching is ignored', () async {
     final release = Completer<void>();
     answer = release.future;

@@ -48,8 +48,8 @@ class DeveloperModeProvider extends BaseProvider {
     'day_summary': ['daySummary'],
   };
 
-  /// Webhook types whose URL could not be read. Their fields show the cached URL instead.
-  final Set<String> _unreadWebhooks = {};
+  /// Webhook types switched off while this page is open.
+  final Set<String> _switchedOffWebhooks = {};
 
   /// Reads a webhook URL, null when the read failed. Injectable for tests.
   final Future<String?> Function({required String type}) _fetchWebhookUrl;
@@ -129,7 +129,10 @@ class DeveloperModeProvider extends BaseProvider {
     notifyListeners();
     try {
       final saved = enabled ? await enableWebhook(type: type) : await disableWebhook(type: type);
-      if (saved) return;
+      if (saved) {
+        enabled ? _switchedOffWebhooks.remove(type) : _switchedOffWebhooks.add(type);
+        return;
+      }
     } finally {
       _switchingWebhooks.remove(type);
     }
@@ -208,20 +211,16 @@ class DeveloperModeProvider extends BaseProvider {
   }
 
   /// Hands the [type] webhook's URL to [apply]. A failed read is not an empty URL: the fields keep
-  /// their cached text, the cache is left alone, and the webhook is marked unread for Save.
+  /// their cached text and the cache is left alone.
   Future<void> _loadWebhookUrl(String type, void Function(String url) apply) async {
     final url = await _fetchWebhookUrl(type: type);
-    if (url == null) {
-      _unreadWebhooks.add(type);
-      return;
-    }
-    apply(url);
+    if (url != null) apply(url);
   }
 
-  /// Whether Save writes the [type] webhook. One whose URL could not be read is written only once one
-  /// of its fields is edited: its cached text may be stale or empty, and an empty URL turns it off.
+  /// Whether Save writes the [type] webhook: only once one of its fields is edited. The server turns a
+  /// webhook on whenever it receives a URL and off when it receives an empty one, so sending an untouched
+  /// field would undo its switch (or act on stale cached text), and a dead old URL would fail every Save.
   bool _savesWebhook(String type) {
-    if (!_unreadWebhooks.contains(type)) return true;
     final current = _webhookText();
     return _webhookFields[type]!.any((field) => current[field] != (_savedWebhookText[field] ?? ''));
   }
@@ -290,8 +289,13 @@ class DeveloperModeProvider extends BaseProvider {
     //   notifyListeners();
     //   return;
     // }
-    Future<bool> saveWebhook(String type, String url) =>
-        webhooksToSave.contains(type) ? _saveWebhookUrl(type: type, url: url) : Future.value(true);
+    Future<bool> saveWebhook(String type, String url) async {
+      if (!webhooksToSave.contains(type)) return true;
+      if (!await _saveWebhookUrl(type: type, url: url)) return false;
+      // Saving the URL turned it on; one switched off after the edit goes off again.
+      return !_switchedOffWebhooks.contains(type) || await disableWebhook(type: type);
+    }
+
     var w1 = saveWebhook('audio_bytes', '${webhookAudioBytes.text.trim()},${webhookAudioBytesDelay.text.trim()}');
     var w2 = saveWebhook('realtime_transcript', webhookOnTranscriptReceived.text.trim());
     var w3 = saveWebhook('memory_created', webhookOnConversationCreated.text.trim());

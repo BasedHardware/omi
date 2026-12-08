@@ -72,8 +72,27 @@ void main() {
     expect(await provider.saveSettings(), isTrue);
 
     // Sending its blank field would clear the conversation webhook on the server and turn it off.
-    expect(sent.keys, unorderedEquals(['audio_bytes', 'realtime_transcript', 'day_summary']));
-    expect(sent['realtime_transcript'], 'https://example.com/transcript');
+    expect(sent, {'realtime_transcript': 'https://example.com/transcript'});
+  });
+
+  test('Save sends only the edited webhook, so a switched-off one is not turned back on', () async {
+    final sent = <String, String>{};
+    final provider = _NoStatusReadProvider(
+      // Every webhook has a stored URL; the server turns a webhook on whenever it receives one.
+      fetchWebhookUrl: ({required String type}) async =>
+          type == 'audio_bytes' ? 'https://example.com/$type,5' : 'https://example.com/$type',
+      saveWebhookUrl: ({required String type, required String url}) async {
+        sent[type] = url;
+        return true;
+      },
+    );
+    addTearDown(provider.dispose);
+    await provider.initialize();
+
+    provider.webhookOnTranscriptReceived.text = 'https://example.com/new';
+    expect(await provider.saveSettings(), isTrue);
+
+    expect(sent, {'realtime_transcript': 'https://example.com/new'});
   });
 
   test('a webhook whose URL could not be read is saved once you edit it', () async {
