@@ -8,6 +8,7 @@ import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/pages/settings/settings_groups.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
+import 'package:omi/pages/settings/widgets/yearly_switch.dart';
 import 'package:omi/pages/settings/settings_search_index.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/app_update/app_update_notice.dart';
@@ -50,9 +51,15 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
   String _searchQuery = '';
   final _searchController = TextEditingController();
   final _searchFocusNode = FocusNode();
+  late final _yearlySwitch = YearlySwitchSettingsOffer(
+    onChanged: () {
+      if (mounted) setState(() {});
+    },
+  );
 
   @override
   void dispose() {
+    _yearlySwitch.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
     super.dispose();
@@ -131,6 +138,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
     final usage = context.watch<UsageProvider>();
     final planValue = _planValue(usage);
     final showUpgrade = _showUpgradeRow(usage);
+    final yearlySwitchRow = _yearlySwitch.row(context, usage);
     final prefs = SharedPreferencesUtil();
     final name = prefs.givenName;
     final email = prefs.email;
@@ -162,6 +170,8 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
                 title: l10n.upgrade,
                 subtitle: l10n.settingsUpgradeTrialSubtitle(7),
               ),
+            // A monthly payer's way to yearly sits where a free reader's Upgrade does.
+            if (yearlySwitchRow != null) yearlySwitchRow,
             _row(
               SettingsDestination.planAndUsage,
               key: 'settings_row_planAndUsage',

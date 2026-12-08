@@ -1112,7 +1112,7 @@ class SharedPreferencesUtil {
 
   set discardedOnlyExplained(bool value) => saveBool('discardedOnlyExplained', value);
 
-  /// When Home last showed the switch-to-yearly row (ms since epoch); it shows at most every 30 days.
+  /// When Home last began showing the switch-to-yearly row (ms since epoch); see `YearlySwitchHomeCadence`.
   int get yearlySwitchHomeShownAt => getInt('yearlySwitchHomeShownAt');
 
   set yearlySwitchHomeShownAt(int value) => saveInt('yearlySwitchHomeShownAt', value);
