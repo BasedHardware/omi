@@ -726,3 +726,52 @@ def test_bridge_requires_target_partition_and_corroboration(monkeypatch, case):
     ]
     visible = receipt_copy.shown(lines, {'live': target, 'copy': wal})
     assert visible[-1]['text'] == ('downstairs' if case in ('bound', 'no_device') else spoken)
+
+
+def test_late_same_device_wal_with_null_bridge_and_receipt_with_null_bridge():
+    """Firestore documents carry explicit sync_bridge_pending=None; both estimated receipts and late
+    same-device non-live WAL copies (after bridge expiry) must still corroborate against live."""
+    from utils.conversations.v3 import receipt_copy
+
+    phrase = 'eight distinct words help identify exactly one shared passage'
+    shared = dict(source='omi', client_device_id='ios_de60a999', clock='device')
+    live_row = rec(
+        'live',
+        seg(0, 4, phrase, 'final:batch:a'),
+        sync_live_target=True,
+        record_lane_owner='batch_live_v1',
+        sync_bridge_pending=None,
+        **shared,
+    )
+    late_wal = copy(
+        (12.3, 16.3, phrase + ' downstairs'),
+        scope='final:batch:b',
+        sync_live_target=False,
+        record_lane_owner=None,
+        sync_bridge_pending=None,
+        **shared,
+    )
+    est_receipt = copy(
+        (24.0, 28.0, phrase + ' upstairs'),
+        scope='final:batch:c',
+        clock='imported',
+        capture_time_trust='untrusted',
+        v3_receipt_file='a' * 64,
+        sync_bridge_pending=None,
+        source='omi',
+        client_device_id='ios_de60a999',
+    )
+    for wal_row, expected in ((late_wal, 'downstairs'), (est_receipt, 'upstairs')):
+        lines = [
+            dict(
+                conversation_id=row['id'],
+                start=T0 + timedelta(seconds=s['start']),
+                end=T0 + timedelta(seconds=s['end']),
+                text=s['text'],
+                segment=s,
+            )
+            for row in (live_row, wal_row)
+            for s in row['transcript_segments']
+        ]
+        visible = receipt_copy.shown(lines, {'live': live_row, 'copy': wal_row})
+        assert visible[-1]['text'] == expected

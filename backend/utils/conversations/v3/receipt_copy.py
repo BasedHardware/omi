@@ -52,11 +52,26 @@ def paired_sources(members):
                 live[key].add(row['id'])
     pairs = {}
     for row in members:
-        if 'sync_bridge_pending' not in row:
+        state = row.get('sync_bridge_pending')
+        if state is None:
             if receipt(row) and (key := _partition(row)) in live:
                 pairs[row['id']] = live[key]
+            elif (
+                row.get('sync_live_target') is False
+                and row.get('record_lane_owner') is None
+                and row.get('clock') == 'device'
+                and row.get('capture_time_trust') != 'untrusted'
+                and not row.get('imported')
+                and (key := _partition(row)) in live
+            ):
+                candidates = {
+                    live_id
+                    for live_id in live[key]
+                    if live_id != row['id'] and row.get('sync_clock_run') == by_id[live_id].get('sync_clock_run')
+                }
+                if candidates:
+                    pairs[row['id']] = candidates
             continue
-        state = row['sync_bridge_pending']
         target = state.get('target_id') if isinstance(state, dict) else None
         other = by_id.get(target) if isinstance(target, str) and target else None
         # Only the explicit binding allows the unknown-device partition. A
@@ -169,7 +184,8 @@ def matched_ids(lines, recordings):
 
 def shown(lines, recordings):
     if not sync_repeats.enabled() or not any(
-        receipt(row) or 'sync_bridge_pending' in row for row in recordings.values()
+        receipt(row) or row.get('sync_bridge_pending') is not None or row.get('sync_live_target') is False
+        for row in recordings.values()
     ):
         return lines
     edits = {}
