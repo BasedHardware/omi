@@ -29388,13 +29388,13 @@
           "from": 900,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_capture_retry_cap_total{outcome=\"would_quarantine\"}[7d]))",
+          "expr": "sum(increase(omi_capture_retry_cap_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-batch-pipeline-worker(-.*)?|omi-cloud-run-application-metrics\",outcome=\"would_quarantine\"}[7d]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -32329,7 +32329,7 @@
     "title": "Batch transcripts - one language delivered well below its own baseline",
     "condition": "C",
     "data": [
-            {
+      {
         "refId": "A",
         "queryType": "",
         "relativeTimeRange": {
