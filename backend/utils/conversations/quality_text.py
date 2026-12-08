@@ -1,0 +1,90 @@
+"""Speaker grounding, generated title recognition and memory text comparison."""
+
+import re
+import unicodedata
+from typing import Any, Iterable
+
+OWNER_PRESENT = 'owner_present'
+OWNER_UNIDENTIFIED = 'owner_unidentified'
+NEAR_DUPLICATE = 0.75
+MEMORY_MIN_TOKENS = 3
+_WORD = re.compile(r'[^\W_]+')
+_GENERIC_TITLES = frozenset(
+    (
+        '',
+        'untitled',
+        'untitled conversation',
+        'conversation',
+        'new conversation',
+        'conversation in progress',
+        'processing',
+        'processing conversation',
+        'recording',
+        'new recording',
+        'audio recording',
+        'notes',
+        'no title',
+        'unknown',
+        'discussion notes',
+    )
+)
+_LANGUAGES = (
+    'norwegian|indonesian|danish|japanese|korean|chinese|mandarin|cantonese|spanish|french|german|italian|'
+    'portuguese|russian|dutch|swedish|finnish|polish|turkish|arabic|hindi|thai|vietnamese|malay|tagalog|'
+    'foreign|non-english|multilingual|mixed-language'
+)
+_PLACEHOLDER_TITLE = re.compile(
+    r'^\s*(?:recording\s*[·\-]|(?:unclear|fragmentary|unintelligible|garbled|inaudible|indistinct)\b|'
+    rf'(?:{_LANGUAGES})\b.*\b(?:credits?|sign[\s-]?offs?|fragments?|phrases?|speech|audio|chatter|snippets?|'
+    r'words?|greetings?|background|broadcast|lyrics|song|dialogue|exchange|remarks?|talk)\b)',
+    re.IGNORECASE,
+)
+
+
+def tokens(text: Any) -> list[str]:
+    return _WORD.findall(unicodedata.normalize('NFKC', str(text or '')).casefold())
+
+
+def similarity(left: set, right: set) -> float:
+    return len(left & right) / len(left | right) if left and right else 0.0
+
+
+def owner_state(segments: Iterable[Any]) -> str:
+    """``owner_present`` when any segment is positively the owner's (is_user true), else ``owner_unidentified``."""
+    return OWNER_PRESENT if any(_field(segment, 'is_user') is True for segment in segments) else OWNER_UNIDENTIFIED
+
+
+def _field(item: Any, name: str) -> Any:
+    return item.get(name) if isinstance(item, dict) else getattr(item, name, None)
+
+
+def placeholder_title(title: Any) -> bool:
+    text = str(title or '')
+    return ' '.join(tokens(text)) in _GENERIC_TITLES or bool(_PLACEHOLDER_TITLE.search(text))
+
+
+def outline_owner_rule(state: str) -> str:
+    if state == OWNER_PRESENT:
+        return (
+            'Speaker grounding: only ME lines are the wearer. Bind "you", "your" and the wearer\'s name strictly to '
+            'ME lines; never attribute another speaker\'s claims, plans or roles to "you", even when that speaker '
+            'dominates the stretch.'
+        )
+    return (
+        'Speaker grounding: no line in this stretch is recognised as the wearer (there is no ME line). Never write '
+        '"you", "your", "yourself" or the wearer\'s name in any title or line. Use neutral third-person or '
+        'topic-led phrasing ("A speaker explains...", "Discussion of...") instead of guessing who the wearer is.'
+    )
+
+
+def notes_owner_rule(state: str) -> str:
+    if state == OWNER_PRESENT:
+        return (
+            'SPEAKER GROUNDING: bind "you", "your" and the owner\'s name only to the speech marked as the '
+            'account owner. Never attribute claims, plans or roles from other speaker clusters to the owner.'
+        )
+    return (
+        'SPEAKER GROUNDING: no transcript segment is attributed to the account owner. In the title, overview, '
+        'gist and sections never write second person ("you", "your") or the account owner\'s name. '
+        'Use neutral third-person or topic-led phrasing.'
+    )

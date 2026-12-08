@@ -99,7 +99,7 @@ from utils.conversations.relevance import content_minimum
 from utils.conversations.relevance_salience import finish_home_salience
 from utils.conversations.relevance_content import exclude_from_derived, noise_hidden_from_home
 from utils.conversations.relevance_media_metrics import observe_owner_memory_admission
-from utils.conversations import admission as life_graph_admission, l1_admission
+from utils.conversations import admission as life_graph_admission, l1_admission, quality_levers
 from utils.llm.finalization_notes_operation import notes_input_revision
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
@@ -810,6 +810,7 @@ def _get_structured_steps(
                 screen_frame_count=screen_frame_count,
                 open_loop_out=open_loop_out,
                 **notes_agent_inputs(main_conv, desktop_capture),
+                **quality_levers.notes_inputs(main_conv),
             )
             require_request_budget()
             with notes_input_revision(getattr(main_conv, 'sync_content_revision', None)):
@@ -851,6 +852,7 @@ def _get_conversation_obj(
     relevance_discarded: Optional[bool] = None,
     user_kept: bool = False,
 ) -> Conversation:
+    proposed_title = structured.title if relevance_discarded is False else ''
     if relevance_discarded is False:
         cleaned = clean_structured(structured.model_dump())
         if not valid_title(structured.title):
@@ -883,6 +885,7 @@ def _get_conversation_obj(
     if v3_policy.flag(conversation, 'title_locked'):
         structured.title = conversation.structured.title
         structured.emoji = conversation.structured.emoji
+    structured.title = quality_levers.synthesized_title(conversation, structured.title, proposed_title)
     if relevance_discarded is False and not structured.title.strip():
         # Give kept partial outputs a deterministic title; explicit discards keep theirs empty.
         structured.title = deterministic_minimum_title(
@@ -1770,6 +1773,7 @@ def _extract_memories_canonical(
     from utils.conversations import llm_input_dedupe
 
     l1_digest = None
+    memory_gate = quality_levers.MemoryGate(uid, conversation.id, db_client)
     source = source_for_conversation(conversation)
     memory_service = MemoryService(db_client=db_client)
     before_model_call = _memory_model_dispatch_guard(uid, db_client, effect_source)
@@ -1820,6 +1824,7 @@ def _extract_memories_canonical(
                         'content_date': content_date,
                         'known_spellings': known_spellings,
                         'profile': external_kwargs,
+                        **({'memory_hygiene': True} if memory_gate.enabled else {}),
                     },
                     db_client=db_client,
                 )
@@ -1886,6 +1891,7 @@ def _extract_memories_canonical(
                     'language': language,
                     'content_date': content_date,
                     'rejected_examples': rejected_examples,
+                    **({'memory_hygiene': True} if memory_gate.enabled else {}),
                 },
                 db_client=db_client,
             )
@@ -2042,8 +2048,9 @@ def _extract_memories_canonical(
     ) in capture_candidates:
         norm = ' '.join((memory.content or '').lower().split())
         candidate_subject_entity_id = memory.subject_entity_id if has_candidate_subject else subject_entity_id
+        candidate_attribution = memory.subject_attribution if has_candidate_subject else subject_attribution
         proposition_key = (norm, candidate_subject_entity_id or "")
-        if not norm or proposition_key in seen_norm:
+        if not norm or proposition_key in seen_norm or memory_gate.drop(memory, candidate_attribution):
             continue
         seen_norm.add(proposition_key)
         if len(parsed_memories) >= MAX_WORKING_OBSERVATION_ITEMS:
@@ -2062,7 +2069,7 @@ def _extract_memories_canonical(
             extractor_version="v1",
             source_captured_at=source_captured_at,
             subject_entity_id=candidate_subject_entity_id,
-            subject_attribution=memory.subject_attribution if has_candidate_subject else subject_attribution,
+            subject_attribution=candidate_attribution,
             client_device_id=getattr(conversation, "client_device_id", None),
         )
         memory_db_obj.is_locked = is_locked
