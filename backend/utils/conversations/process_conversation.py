@@ -2050,7 +2050,11 @@ def _extract_memories_canonical(
         candidate_subject_entity_id = memory.subject_entity_id if has_candidate_subject else subject_entity_id
         candidate_attribution = memory.subject_attribution if has_candidate_subject else subject_attribution
         proposition_key = (norm, candidate_subject_entity_id or "")
-        if not norm or proposition_key in seen_norm or memory_gate.drop(memory, candidate_attribution):
+        if (
+            not norm
+            or proposition_key in seen_norm
+            or memory_gate.drop(memory, candidate_attribution, candidate_subject_entity_id)
+        ):
             continue
         seen_norm.add(proposition_key)
         if len(parsed_memories) >= MAX_WORKING_OBSERVATION_ITEMS:

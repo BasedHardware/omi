@@ -89,8 +89,9 @@ def test_kill_switches_restore_legacy_paths(monkeypatch, value):
     def unexpected_read(*args, **kwargs):
         pytest.fail('disabled memory hygiene performed a read')
 
+    monkeypatch.setattr(quality_levers, 'iter_recent_canonical_memories', unexpected_read)
     monkeypatch.setattr(quality_levers.memories_db, 'get_non_filtered_memories', unexpected_read)
-    gate = quality_levers.MemoryGate('synthetic', 'current', None)
+    gate = quality_levers.MemoryGate('synthetic', 'current', object())
     for content, subject in [('one two three', 'third_party'), ('one two three', 'user')]:
         assert not gate.drop({'content': content}, subject)
     conversation = {'v3_derived': True, 'transcript_segments': [seg('sample')]}
@@ -212,25 +213,82 @@ def test_notes_grounding_uses_volatile_packet(monkeypatch, packet_mode, is_user,
 
 
 def test_default_memory_gate_filters_before_reading_and_compares_recent_other_sources(monkeypatch):
-    calls = []
+    from models.product_memory import MemoryItemStatus, SourceState
+
+    legacy_calls = []
+    canonical_calls = []
     client = object()
 
+    def recent_canonical(uid, *, db_client, limit):
+        canonical_calls.append((uid, db_client, limit))
+        return iter(
+            [
+                SimpleNamespace(
+                    content='The User has a dentist appointment',
+                    subject_entity_id='owner',
+                    predicate='appointment',
+                    arguments={'day': 'Tuesday', 'time': '3'},
+                    status=MemoryItemStatus.active,
+                    source_state=SourceState.active,
+                    superseded_by=None,
+                    canonical_memory_id=None,
+                    visibility='private',
+                    promotion={},
+                    evidence=[SimpleNamespace(source_type='conversation', source_id='canonical-prev')],
+                ),
+                SimpleNamespace(
+                    content='keeps a spare charger at work',
+                    subject_entity_id='owner',
+                    predicate=None,
+                    arguments={},
+                    status=MemoryItemStatus.active,
+                    source_state=SourceState.active,
+                    superseded_by=None,
+                    canonical_memory_id=None,
+                    visibility='private',
+                    promotion={},
+                    evidence=[SimpleNamespace(source_type='conversation', source_id='canonical-prev')],
+                ),
+                # Same conversation, rejected, or non-conversation rows are excluded from pool.
+                SimpleNamespace(
+                    content='same conversation canonical row',
+                    subject_entity_id='owner',
+                    predicate=None,
+                    arguments={},
+                    status=MemoryItemStatus.active,
+                    source_state=SourceState.active,
+                    superseded_by=None,
+                    canonical_memory_id=None,
+                    visibility='private',
+                    promotion={},
+                    evidence=[SimpleNamespace(source_type='conversation', source_id='current')],
+                ),
+                SimpleNamespace(
+                    content='dismissed canonical memory row',
+                    subject_entity_id='owner',
+                    predicate=None,
+                    arguments={},
+                    status=MemoryItemStatus.active,
+                    source_state=SourceState.active,
+                    superseded_by=None,
+                    canonical_memory_id=None,
+                    visibility='private',
+                    promotion={'user_review': False},
+                    evidence=[SimpleNamespace(source_type='conversation', source_id='canonical-prev')],
+                ),
+            ]
+        )
+
     def recent(uid, **kwargs):
-        calls.append((uid, kwargs))
+        legacy_calls.append((uid, kwargs))
         return [
             {'content': 'likes green tea', 'conversation_id': 'another'},
-            {
-                'content': 'The User has a dentist appointment on Tuesday at 3',
-                'conversation_id': 'another',
-                'subject_entity_id': 'owner',
-                'predicate': 'appointment',
-                'arguments': {'day': 'Tuesday', 'time': '3'},
-            },
             {'content': 'prefers fresh vegetables', 'source_id': 'current'},
             {'content': 'plays bass guitar', 'conversation_id': 'older', 'user_review': False},
             {'content': 'writes orchestral music', 'source_id': 'photo', 'source_type': 'photo'},
         ]
 
+    monkeypatch.setattr(quality_levers, 'iter_recent_canonical_memories', recent_canonical)
     monkeypatch.setattr(quality_levers.memories_db, 'get_non_filtered_memories', recent)
     gate = quality_levers.MemoryGate('synthetic', 'current', client)
     for attribution in [
@@ -240,19 +298,22 @@ def test_default_memory_gate_filters_before_reading_and_compares_recent_other_so
         assert gate.drop({'content': 'a new proposition', **attribution}, 'unknown')
     assert gate.drop({'content': 'a new proposition'}, 'third_party')
     assert not gate.drop({'content': 'green tea'}, 'user')
-    assert not calls
-    # Exact normalized duplicate (case/punctuation only) is dropped.
+    assert not legacy_calls and not canonical_calls
+    # Exact normalized duplicate (case/punctuation only) is dropped from legacy and canonical pools.
     assert gate.drop({'content': 'Likes Green Tea!'}, 'user')
-    # Value change (Tuesday -> Thursday) must NEVER be dropped as duplicate.
+    assert gate.drop({'content': 'Keeps a spare charger at work.', 'subject_entity_id': 'owner'}, 'user')
+    # Same wording with changed structured arguments must NEVER be dropped (even with identical text).
     assert not gate.drop(
         {
-            'content': 'The User has a dentist appointment on Thursday at 3',
+            'content': 'The User has a dentist appointment',
             'subject_entity_id': 'owner',
             'predicate': 'appointment',
             'arguments': {'day': 'Thursday', 'time': '3'},
         },
         'user',
     )
+    # Same wording with different subject_entity_id must NOT be dropped.
+    assert not gate.drop({'content': 'keeps a spare charger at work', 'subject_entity_id': 'other'}, 'user')
     # Identical structured predicate + arguments is dropped even if rephrased.
     assert gate.drop(
         {
@@ -263,12 +324,15 @@ def test_default_memory_gate_filters_before_reading_and_compares_recent_other_so
         },
         'user',
     )
-    # Different words in same conversation are kept; exact repeat in same run is dropped.
+    # Same-conversation and rejected/non-conversation rows are not in the pool.
+    assert not gate.drop({'content': 'same conversation canonical row', 'subject_entity_id': 'owner'}, 'user')
+    assert not gate.drop({'content': 'dismissed canonical memory row', 'subject_entity_id': 'owner'}, 'user')
     assert not gate.drop({'content': 'prefers fresh vegetables'}, 'user')
     assert gate.drop({'content': 'Prefers fresh vegetables.'}, 'user')
     assert not gate.drop({'content': 'plays bass guitar'}, 'user')
     assert not gate.drop({'content': 'writes orchestral music'}, 'user')
-    assert calls == [('synthetic', dict(limit=200, firestore_client=client))]
+    assert canonical_calls == [('synthetic', client, 200)]
+    assert legacy_calls == [('synthetic', dict(limit=200, firestore_client=client))]
 
 
 def test_memory_gate_preserves_owner_spoken_and_the_user_even_when_classified_third_party(monkeypatch):

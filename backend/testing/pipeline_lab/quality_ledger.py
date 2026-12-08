@@ -93,11 +93,13 @@ def evaluate(run_dir: Path, rows: list[dict[str, Any]], ledger: list[dict[str, A
         unknown_device = False
         for card, sources in cards:
             # A reversed finish can still be matched by its start and flagged as anomalous.
-            if (
+            # A missing start can still be matched by its finish so timestamp_error flags it.
+            in_window = (
                 card.start is not None
                 and card.start < end
                 and (card.start >= start or (card.end is not None and card.end > start))
-            ):
+            ) or (card.start is None and card.end is not None and start < card.end <= end)
+            if in_window:
                 unknown_device |= bool(requested and not (sources - {''}))
                 if not requested or requested & sources:
                     candidates.append(card)
@@ -111,7 +113,14 @@ def evaluate(run_dir: Path, rows: list[dict[str, Any]], ledger: list[dict[str, A
         elif kind == 'title_error':
             flags = sum(card.shown and card.generic for card in candidates)
         else:
-            flags = sum(card.duration is None or card.start < day_start or card.end > day_end for card in candidates)
+            flags = sum(
+                card.duration is None
+                or card.start is None
+                or card.end is None
+                or card.start < day_start
+                or card.end > day_end
+                for card in candidates
+            )
         passed = int(flags == 0)
         out[f'ledger_{kind}_windows'] += 1
         out[f'ledger_{kind}_passed'] += passed

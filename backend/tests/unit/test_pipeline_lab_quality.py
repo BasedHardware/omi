@@ -457,3 +457,23 @@ def test_day_memories_come_from_the_memory_delta_numbers_only(tmp_path, capsys):
     captured = capsys.readouterr()
     assert json.loads(captured.out)[0]['memories_added'] == 3
     assert 'synthetic' not in (captured.out + captured.err).casefold()
+
+
+def test_ledger_timestamp_error_flags_missing_start_cards(tmp_path):
+    from testing.pipeline_lab.quality_ledger import evaluate
+
+    _json(tmp_path / 'quality_inputs.json', {'day': '2026-01-02', 'timezone': 'UTC'})
+    rows = [
+        {
+            'started_at': None,
+            'finished_at': '2026-01-02T10:00:00Z',
+            'source': 'desktop',
+            'structured': {'title': 'Topic'},
+            'segments': [],
+        }
+    ]
+    ledger = [{'day': '2026-01-02', 'kind': 'timestamp_error', 'window': ['09:00', '11:00'], 'devices': ['desktop']}]
+    out = evaluate(tmp_path, rows, ledger)
+    assert out['ledger_timestamp_error_windows'] == 1
+    assert out['ledger_timestamp_error_flags'] == 1
+    assert out['ledger_timestamp_error_passed'] == 0

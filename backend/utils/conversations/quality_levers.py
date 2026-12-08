@@ -6,11 +6,14 @@ from typing import Any
 from config.conversations_v3 import memory_hygiene_enabled, owner_perspective_guard_enabled
 from database import memories as memories_db
 from database.memory_list_index import memory_passes_list_visibility
+from models.product_memory import MemoryItemStatus, SourceState
 from utils.conversations import quality_text
 from utils.conversations.v3.policy import field, flag
+from utils.memory.product_memory_read_service import iter_authoritative_product_memory_items_newest_first
 from utils.summary_quality import valid_title
 
 RECENT_MEMORY_LIMIT = 200
+iter_recent_canonical_memories = iter_authoritative_product_memory_items_newest_first
 
 
 def notes_inputs(conversation: Any) -> dict[str, str]:
@@ -47,15 +50,43 @@ def synthesized_title(conversation: Any, current: str, proposed: Any) -> str:
 OWNER_SOURCE_ATTRIBUTIONS = frozenset(('user_spoken', 'user_written'))
 
 
-def _structured_key(item: Any) -> tuple[str, str, str] | None:
+def _subject_id(item: Any, fallback: Any = None) -> str:
+    raw = field(item, 'subject_entity_id')
+    if raw is None or not str(raw).strip():
+        raw = fallback
+    return str(raw or '').strip()
+
+
+def _structured_key(item: Any, subject_entity_id: Any = None) -> tuple[str, str, str] | None:
     """Value-aware structured identity for a memory with a predicate and arguments."""
     predicate = str(field(item, 'predicate') or '').strip().casefold()
     if not predicate:
         return None
-    subject = str(field(item, 'subject_entity_id') or '').strip()
+    subject = _subject_id(item, subject_entity_id)
     arguments = field(item, 'arguments')
     serialized = json.dumps(arguments if isinstance(arguments, dict) else {}, sort_keys=True, default=str)
     return (subject, predicate, serialized)
+
+
+def _canonical_item_visible(item: Any, conversation_id: str) -> bool:
+    if (
+        field(item, 'status') != MemoryItemStatus.active
+        or field(item, 'source_state') != SourceState.active
+        or str(field(item, 'superseded_by') or '').strip()
+        or str(field(item, 'canonical_memory_id') or '').strip()
+        or field(item, 'visibility') == 'deleted'
+    ):
+        return False
+    promotion = field(item, 'promotion')
+    if isinstance(promotion, dict) and (promotion.get('user_review') is False or promotion.get('is_dismissed') is True):
+        return False
+    evidence = field(item, 'evidence') or ()
+    other_conversations = {
+        str(field(ev, 'source_id'))
+        for ev in evidence
+        if field(ev, 'source_type') == 'conversation' and field(ev, 'source_id')
+    } - {conversation_id}
+    return bool(other_conversations)
 
 
 class MemoryGate:
@@ -66,15 +97,29 @@ class MemoryGate:
         self.conversation_id = conversation_id
         self.db_client = db_client
         self.enabled = memory_hygiene_enabled()
-        self.text_pool: set[str] | None = None
+        self.text_pool: set[tuple[str, str]] | None = None
         self.structured_pool: set[tuple[str, str, str]] | None = None
+
+    def _index_pool_item(self, item: Any) -> None:
+        assert self.text_pool is not None and self.structured_pool is not None
+        skey = _structured_key(item)
+        if skey is not None:
+            self.structured_pool.add(skey)
+            return
+        other = quality_text.normalized_text(field(item, 'content'))
+        if len(other.split()) >= quality_text.MEMORY_MIN_TOKENS:
+            self.text_pool.add((_subject_id(item), other))
 
     def _load_pool(self) -> None:
         if self.text_pool is not None:
             return
         self.text_pool = set()
         self.structured_pool = set()
-        # One created_at-descending page, including older documents without updated_at.
+        if self.db_client is not None:
+            for item in iter_recent_canonical_memories(self.uid, db_client=self.db_client, limit=RECENT_MEMORY_LIMIT):
+                if _canonical_item_visible(item, self.conversation_id):
+                    self._index_pool_item(item)
+        # Include legacy rows during migration compatibility, one created_at-descending page.
         for row in memories_db.get_non_filtered_memories(
             self.uid, limit=RECENT_MEMORY_LIMIT, firestore_client=self.db_client
         ):
@@ -87,14 +132,9 @@ class MemoryGate:
                 or not memory_passes_list_visibility(row, include_invalidated=False)
             ):
                 continue
-            other = quality_text.normalized_text(row.get('content'))
-            if len(other.split()) >= quality_text.MEMORY_MIN_TOKENS:
-                self.text_pool.add(other)
-            skey = _structured_key(row)
-            if skey is not None:
-                self.structured_pool.add(skey)
+            self._index_pool_item(row)
 
-    def drop(self, memory: Any, persisted_subject: Any) -> bool:
+    def drop(self, memory: Any, persisted_subject: Any, subject_entity_id: Any = None) -> bool:
         if not self.enabled:
             return False
         capture_attr = field(field(memory, 'capture_context'), 'attribution')
@@ -107,18 +147,21 @@ class MemoryGate:
             capture_attr,
         ):
             return True
+        skey = _structured_key(memory, subject_entity_id=subject_entity_id)
+        if skey is not None:
+            self._load_pool()
+            assert self.structured_pool is not None
+            if skey in self.structured_pool:
+                return True
+            self.structured_pool.add(skey)
+            return False
         norm = quality_text.normalized_text(field(memory, 'content'))
-        skey = _structured_key(memory)
-        if len(norm.split()) < quality_text.MEMORY_MIN_TOKENS and skey is None:
+        if len(norm.split()) < quality_text.MEMORY_MIN_TOKENS:
             return False
         self._load_pool()
-        assert self.text_pool is not None and self.structured_pool is not None
-        if skey is not None and skey in self.structured_pool:
+        assert self.text_pool is not None
+        tkey = (_subject_id(memory, subject_entity_id), norm)
+        if tkey in self.text_pool:
             return True
-        if len(norm.split()) >= quality_text.MEMORY_MIN_TOKENS and norm in self.text_pool:
-            return True
-        if len(norm.split()) >= quality_text.MEMORY_MIN_TOKENS:
-            self.text_pool.add(norm)
-        if skey is not None:
-            self.structured_pool.add(skey)
+        self.text_pool.add(tkey)
         return False
