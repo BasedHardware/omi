@@ -184,6 +184,7 @@ from utils.conversations.owner_attribution import (
 )
 from utils.conversations.processing_speakers import resolve_speakers_for_processing
 from utils.observability.owner_identity_retry import identity_pass
+from utils.memory import memory_service as _memory_service_module
 from utils.memory.memory_service import MemoryService
 from utils.memory.decision_path_telemetry import (
     classify_model_about,
@@ -1773,7 +1774,12 @@ def _extract_memories_canonical(
     from utils.conversations import llm_input_dedupe
 
     l1_digest = None
-    memory_gate = quality_levers.MemoryGate(uid, conversation.id, db_client)
+    memory_gate = quality_levers.MemoryGate(
+        uid,
+        conversation.id,
+        db_client,
+        canonical_reader=getattr(_memory_service_module, 'iter_authoritative_product_memory_items_newest_first', None),
+    )
     source = source_for_conversation(conversation)
     memory_service = MemoryService(db_client=db_client)
     before_model_call = _memory_model_dispatch_guard(uid, db_client, effect_source)

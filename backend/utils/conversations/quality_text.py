@@ -4,6 +4,8 @@ import re
 import unicodedata
 from typing import Any, Iterable
 
+from utils.conversations.owner_attribution import speaker_role_map, speaker_role_projection
+
 OWNER_PRESENT = 'owner_present'
 OWNER_UNIDENTIFIED = 'owner_unidentified'
 MEMORY_MIN_TOKENS = 3
@@ -54,8 +56,6 @@ def authorized_owner_segments(segments: Iterable[Any]) -> list[Any]:
 
     Raw or carried ``is_user`` flags without positive provenance never authorize owner perspective.
     """
-    from utils.conversations.owner_attribution import speaker_role_map, speaker_role_projection
-
     rows = list(segments)
     if not rows:
         return []

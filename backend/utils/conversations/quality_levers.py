@@ -1,19 +1,16 @@
 """Apply owner grounding to notes and filter personal memory candidates before persistence."""
 
 import json
-from typing import Any
+from typing import Any, Callable, Iterable
 
 from config.conversations_v3 import memory_hygiene_enabled, owner_perspective_guard_enabled
 from database import memories as memories_db
 from database.memory_list_index import memory_passes_list_visibility
-from models.product_memory import MemoryItemStatus, SourceState
 from utils.conversations import quality_text
 from utils.conversations.v3.policy import field, flag
-from utils.memory.product_memory_read_service import iter_authoritative_product_memory_items_newest_first
 from utils.summary_quality import valid_title
 
 RECENT_MEMORY_LIMIT = 200
-iter_recent_canonical_memories = iter_authoritative_product_memory_items_newest_first
 
 
 def notes_inputs(conversation: Any) -> dict[str, str]:
@@ -68,10 +65,14 @@ def _structured_key(item: Any, subject_entity_id: Any = None) -> tuple[str, str,
     return (subject, predicate, serialized)
 
 
+def _enum_str(value: Any) -> str:
+    return str(getattr(value, 'value', value) or '')
+
+
 def _canonical_item_visible(item: Any, conversation_id: str) -> bool:
     if (
-        field(item, 'status') != MemoryItemStatus.active
-        or field(item, 'source_state') != SourceState.active
+        _enum_str(field(item, 'status')) != 'active'
+        or _enum_str(field(item, 'source_state')) != 'active'
         or str(field(item, 'superseded_by') or '').strip()
         or str(field(item, 'canonical_memory_id') or '').strip()
         or field(item, 'visibility') == 'deleted'
@@ -92,10 +93,18 @@ def _canonical_item_visible(item: Any, conversation_id: str) -> bool:
 class MemoryGate:
     """Read recent personal memories once, only for candidates eligible for duplicate comparison."""
 
-    def __init__(self, uid: str, conversation_id: str, db_client: Any):
+    def __init__(
+        self,
+        uid: str,
+        conversation_id: str,
+        db_client: Any,
+        *,
+        canonical_reader: Callable[..., Iterable[Any]] | None = None,
+    ):
         self.uid = uid
         self.conversation_id = conversation_id
         self.db_client = db_client
+        self.canonical_reader = canonical_reader
         self.enabled = memory_hygiene_enabled()
         self.text_pool: set[tuple[str, str]] | None = None
         self.structured_pool: set[tuple[str, str, str]] | None = None
@@ -115,8 +124,8 @@ class MemoryGate:
             return
         self.text_pool = set()
         self.structured_pool = set()
-        if self.db_client is not None:
-            for item in iter_recent_canonical_memories(self.uid, db_client=self.db_client, limit=RECENT_MEMORY_LIMIT):
+        if self.db_client is not None and self.canonical_reader is not None:
+            for item in self.canonical_reader(self.uid, db_client=self.db_client, limit=RECENT_MEMORY_LIMIT):
                 if _canonical_item_visible(item, self.conversation_id):
                     self._index_pool_item(item)
         # Include legacy rows during migration compatibility, one created_at-descending page.

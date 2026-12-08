@@ -89,9 +89,8 @@ def test_kill_switches_restore_legacy_paths(monkeypatch, value):
     def unexpected_read(*args, **kwargs):
         pytest.fail('disabled memory hygiene performed a read')
 
-    monkeypatch.setattr(quality_levers, 'iter_recent_canonical_memories', unexpected_read)
     monkeypatch.setattr(quality_levers.memories_db, 'get_non_filtered_memories', unexpected_read)
-    gate = quality_levers.MemoryGate('synthetic', 'current', object())
+    gate = quality_levers.MemoryGate('synthetic', 'current', object(), canonical_reader=unexpected_read)
     for content, subject in [('one two three', 'third_party'), ('one two three', 'user')]:
         assert not gate.drop({'content': content}, subject)
     conversation = {'v3_derived': True, 'transcript_segments': [seg('sample')]}
@@ -288,9 +287,8 @@ def test_default_memory_gate_filters_before_reading_and_compares_recent_other_so
             {'content': 'writes orchestral music', 'source_id': 'photo', 'source_type': 'photo'},
         ]
 
-    monkeypatch.setattr(quality_levers, 'iter_recent_canonical_memories', recent_canonical)
     monkeypatch.setattr(quality_levers.memories_db, 'get_non_filtered_memories', recent)
-    gate = quality_levers.MemoryGate('synthetic', 'current', client)
+    gate = quality_levers.MemoryGate('synthetic', 'current', client, canonical_reader=recent_canonical)
     for attribution in [
         {'subject_attribution': 'third_party'},
         {'capture_context': {'attribution': 'third_party'}},
