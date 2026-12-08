@@ -8406,6 +8406,14 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Ваш бесплатни пробни период траје до $date. До тада не плаћате ништа.';
+  }
+
+  @override
+  String get keepMyTrial => 'Задржи пробни период';
+
+  @override
   String get ifYouCancel => 'Ако отажиш:';
 
   @override
@@ -17122,9 +17130,6 @@ class AppLocalizationsSr extends AppLocalizations {
   String get onboardingAgentExample47 => 'Поменули сте да босиљак вене. Да вас подсетим да га залијете?';
 
   @override
-  String get homeListeningHintTitle => 'Ваш разговор ће се појавити овде';
-
-  @override
   String get homeListeningHintMessage => 'Причајте као и обично. Резиме се појави неколико минута након што завршите.';
 
   @override
@@ -17135,17 +17140,18 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Овај пример показује шта Omi направи од разговора. Носите Omi данас и снимите разговор. Када га Omi обради, резиме и задаци појављују се на почетном екрану.';
+      'Стоматолошка ординација мора да помери ваше чишћење зуба са четвртка. Понудили су петак у 10 и задржаће термин ако их позовете до среде.';
 
   @override
-  String get homeSampleConversationTask => 'Носите Omi данас и снимите разговор.';
+  String get homeSampleConversationTask => 'Позвати стоматолошку ординацију до среде и потврдити петак у 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Је ли то твој нови Omi?';
+  String get homeSampleConversationLine1 =>
+      'Добар дан, овде стоматолошка ординација. Морамо да померимо ваше чишћење у четвртак.';
 
   @override
-  String get homeSampleConversationLine2 => 'Да. Носим га данас да снимим разговор.';
+  String get homeSampleConversationLine2 => 'Петак би могао да одговара. Проверићу и позвати вас.';
 
   @override
-  String get homeSampleConversationLine3 => 'И онда добијеш резиме и задатке?';
+  String get homeSampleConversationLine3 => 'Може. Петак у 10 је слободан. Позовите до среде и задржаћемо га.';
 }

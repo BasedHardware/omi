@@ -8404,6 +8404,14 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Din gratis provperiod pågår till $date. Du betalar ingenting innan dess.';
+  }
+
+  @override
+  String get keepMyTrial => 'Behåll provperioden';
+
+  @override
   String get ifYouCancel => 'Om du avbryter:';
 
   @override
@@ -17125,9 +17133,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get onboardingAgentExample47 => 'Du sa att basilikan slokar. Vill du ha en påminnelse om att vattna?';
 
   @override
-  String get homeListeningHintTitle => 'Ditt samtal visas här';
-
-  @override
   String get homeListeningHintMessage =>
       'Prata som vanligt. En sammanfattning visas några minuter efter att du är klar.';
 
@@ -17139,17 +17144,18 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Det här exemplet visar vad Omi gör av ett samtal. Bär din Omi i dag och spela in ett samtal. När Omi har bearbetat det visas sammanfattningen och eventuella uppgifter på Hem.';
+      'Tandläkaren behöver flytta din tandrengöring på torsdag. De erbjöd fredag kl. 10 och håller tiden om du ringer tillbaka senast onsdag.';
 
   @override
-  String get homeSampleConversationTask => 'Bär din Omi i dag och spela in ett samtal.';
+  String get homeSampleConversationTask => 'Ring tandläkaren senast onsdag och bekräfta fredag kl. 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Är det din nya Omi?';
+  String get homeSampleConversationLine1 =>
+      'Hej, det är från tandläkarmottagningen. Vi behöver flytta din tandrengöring på torsdag.';
 
   @override
-  String get homeSampleConversationLine2 => 'Ja. Jag bär den i dag för att spela in ett samtal.';
+  String get homeSampleConversationLine2 => 'Fredag skulle kunna funka. Jag kollar och ringer tillbaka.';
 
   @override
-  String get homeSampleConversationLine3 => 'Och sedan får du en sammanfattning och uppgifter?';
+  String get homeSampleConversationLine3 => 'Visst. Fredag kl. 10 är ledig. Ring senast onsdag så håller vi den.';
 }

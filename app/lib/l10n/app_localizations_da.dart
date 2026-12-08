@@ -8388,6 +8388,14 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Din gratis prøveperiode varer til $date. Du betaler ikke noget før da.';
+  }
+
+  @override
+  String get keepMyTrial => 'Behold min prøveperiode';
+
+  @override
   String get ifYouCancel => 'Hvis du annullerer:';
 
   @override
@@ -17110,9 +17118,6 @@ class AppLocalizationsDa extends AppLocalizations {
   String get onboardingAgentExample47 => 'Du sagde, at basilikummen visner. Skal jeg minde dig om at vande den?';
 
   @override
-  String get homeListeningHintTitle => 'Din samtale vises her';
-
-  @override
   String get homeListeningHintMessage => 'Tal som du plejer. Et resumé vises et par minutter efter, du er færdig.';
 
   @override
@@ -17123,17 +17128,18 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Dette eksempel viser, hvad Omi laver ud fra en samtale. Bær din Omi i dag, og optag en samtale. Når Omi har behandlet den, vises resuméet og eventuelle opgaver på Hjem.';
+      'Tandlægen skal flytte din tandrensning torsdag. De tilbød fredag kl. 10 og holder tiden, hvis du ringer tilbage inden onsdag.';
 
   @override
-  String get homeSampleConversationTask => 'Bær din Omi i dag, og optag en samtale.';
+  String get homeSampleConversationTask => 'Ring til tandlægen inden onsdag og bekræft fredag kl. 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Er det din nye Omi?';
+  String get homeSampleConversationLine1 =>
+      'Hej, det er fra tandlægen. Vi bliver nødt til at flytte din tandrensning torsdag.';
 
   @override
-  String get homeSampleConversationLine2 => 'Ja. Jeg har den på i dag for at optage en samtale.';
+  String get homeSampleConversationLine2 => 'Fredag kunne passe. Jeg tjekker og ringer tilbage.';
 
   @override
-  String get homeSampleConversationLine3 => 'Og bagefter får du et resumé og eventuelle opgaver?';
+  String get homeSampleConversationLine3 => 'Fint. Fredag kl. 10 er ledig. Ring inden onsdag, så holder vi den.';
 }

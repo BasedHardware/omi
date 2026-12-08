@@ -2714,6 +2714,8 @@
     "feedbackTitleMissingFeatures": "Apakah ciri yang anda perlukan?",
     "feedbackTitleNotUsing": "Apa yang akan membuat anda menggunakan Omi lebih banyak?",
     "feedbackTitleTooExpensive": "Harga berapa yang sesuai untuk anda?",
+    "cancelTrialNotice": "Percubaan percuma anda berlangsung hingga {date}. Anda tidak membayar apa-apa sebelum itu.",
+    "keepMyTrial": "Kekalkan Percubaan",
     "ifYouCancel": "Jika anda membatalkan:",
     "justAMoment": "Sebentar, sila",
     "tellUsMore": "Beritahu kami lebih lanjut (pilihan)",
@@ -5128,13 +5130,12 @@
     "yourDaysNextMonth": "Bulan seterusnya",
     "yourDaysAskAboutWeek": "Tanya Tentang Minggu Ini",
     "activityLogHistoryEmpty": "Tiada apa-apa untuk ditunjukkan",
-    "homeListeningHintTitle": "Perbualan anda dipaparkan di sini",
     "homeListeningHintMessage": "Bercakap seperti biasa. Ringkasan dipaparkan beberapa minit selepas anda selesai.",
     "homeSampleConversationTitle": "Hari pertama anda dengan Omi",
     "homeSampleConversationLabel": "Contoh",
-    "homeSampleConversationSummary": "Contoh ini menunjukkan apa yang dihasilkan Omi daripada perbualan. Pakai Omi anda hari ini dan rakam satu perbualan. Selepas Omi memprosesnya, ringkasan dan sebarang tugasan muncul di Laman Utama.",
-    "homeSampleConversationTask": "Pakai Omi anda hari ini dan rakam satu perbualan.",
-    "homeSampleConversationLine1": "Itu Omi baharu kamu?",
-    "homeSampleConversationLine2": "Ya. Saya memakainya hari ini untuk merakam perbualan.",
-    "homeSampleConversationLine3": "Lepas itu kamu dapat ringkasan dan tugasan?"
+    "homeSampleConversationSummary": "Klinik pergigian perlu menukar sesi cuci gigi anda pada hari Khamis. Mereka menawarkan Jumaat pukul 10 dan akan menyimpannya jika anda telefon semula sebelum Rabu.",
+    "homeSampleConversationTask": "Telefon klinik pergigian sebelum Rabu untuk sahkan Jumaat pukul 10",
+    "homeSampleConversationLine1": "Helo, ini klinik pergigian. Kami perlu menukar sesi cuci gigi anda pada hari Khamis.",
+    "homeSampleConversationLine2": "Jumaat mungkin boleh. Saya semak dan telefon semula.",
+    "homeSampleConversationLine3": "Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan."
 }

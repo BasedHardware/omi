@@ -2749,6 +2749,8 @@
     "feedbackTitleMissingFeatures": "Каких функций вам не хватает?",
     "feedbackTitleNotUsing": "Что заставило бы вас использовать Omi больше?",
     "feedbackTitleTooExpensive": "Какая цена вас бы устроила?",
+    "cancelTrialNotice": "Ваш бесплатный пробный период длится до {date}. До этого вы ничего не платите.",
+    "keepMyTrial": "Оставить пробный период",
     "ifYouCancel": "Если вы отмените:",
     "justAMoment": "Одну минутку",
     "tellUsMore": "Расскажите подробнее (необязательно)",
@@ -5163,13 +5165,12 @@
     "yourDaysNextMonth": "Следующий месяц",
     "yourDaysAskAboutWeek": "Спросить об этой неделе",
     "activityLogHistoryEmpty": "Нечего показывать",
-    "homeListeningHintTitle": "Ваш разговор появится здесь",
     "homeListeningHintMessage": "Говорите как обычно. Краткое содержание появится через несколько минут после окончания.",
     "homeSampleConversationTitle": "Ваш первый день с Omi",
     "homeSampleConversationLabel": "Пример",
-    "homeSampleConversationSummary": "Этот пример показывает, что Omi делает из разговора. Наденьте Omi сегодня и запишите разговор. Когда Omi его обработает, краткое содержание и задачи появятся на главной.",
-    "homeSampleConversationTask": "Наденьте Omi сегодня и запишите разговор.",
-    "homeSampleConversationLine1": "Это твой новый Omi?",
-    "homeSampleConversationLine2": "Да. Ношу его сегодня, чтобы записать разговор.",
-    "homeSampleConversationLine3": "А потом ты получишь краткое содержание и задачи?"
+    "homeSampleConversationSummary": "Стоматология должна перенести вашу чистку зубов с четверга. Предложили пятницу в 10 и оставят время, если вы перезвоните до среды.",
+    "homeSampleConversationTask": "Позвонить в стоматологию до среды и подтвердить пятницу в 10",
+    "homeSampleConversationLine1": "Здравствуйте, это стоматология. Нам нужно перенести вашу чистку в четверг.",
+    "homeSampleConversationLine2": "Пятница может подойти. Я проверю и перезвоню.",
+    "homeSampleConversationLine3": "Хорошо. В пятницу в 10 свободно. Перезвоните до среды, и мы оставим это время за вами."
 }

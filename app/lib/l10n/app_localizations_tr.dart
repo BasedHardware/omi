@@ -8412,6 +8412,14 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Ücretsiz deneme süren $date tarihine kadar sürüyor. O tarihe kadar hiçbir şey ödemezsin.';
+  }
+
+  @override
+  String get keepMyTrial => 'Denememi koru';
+
+  @override
   String get ifYouCancel => 'İptal ederseniz:';
 
   @override
@@ -17129,9 +17137,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get onboardingAgentExample47 => 'Fesleğenin solduğunu söylediniz. Sulamayı hatırlatayım mı?';
 
   @override
-  String get homeListeningHintTitle => 'Konuşmanız burada görünecek';
-
-  @override
   String get homeListeningHintMessage => 'Her zamanki gibi konuşun. Bitirdikten birkaç dakika sonra bir özet görünür.';
 
   @override
@@ -17142,17 +17147,18 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Bu örnek, Omi\'nin bir konuşmadan ne çıkardığını gösterir. Omi\'nizi bugün takın ve bir konuşma kaydedin. Omi işledikten sonra özet ve varsa görevler Ana Sayfa\'da görünür.';
+      'Diş kliniği perşembe günkü diş temizliğinizi ertelemek zorunda. Cuma saat 10\'u önerdiler ve çarşambaya kadar geri ararsanız saati tutacaklar.';
 
   @override
-  String get homeSampleConversationTask => 'Omi\'nizi bugün takın ve bir konuşma kaydedin.';
+  String get homeSampleConversationTask => 'Cuma saat 10\'u onaylamak için çarşambaya kadar diş kliniğini arayın';
 
   @override
-  String get homeSampleConversationLine1 => 'Bu yeni Omi\'n mi?';
+  String get homeSampleConversationLine1 =>
+      'Merhaba, diş kliniğinden arıyoruz. Perşembe günkü diş temizliğinizi ertelememiz gerekiyor.';
 
   @override
-  String get homeSampleConversationLine2 => 'Evet. Bir konuşma kaydetmek için bugün takıyorum.';
+  String get homeSampleConversationLine2 => 'Cuma olabilir. Bakıp sizi geri ararım.';
 
   @override
-  String get homeSampleConversationLine3 => 'Sonra da bir özet ve görevler mi alıyorsun?';
+  String get homeSampleConversationLine3 => 'Tabii. Cuma saat 10 boş. Çarşambaya kadar ararsanız sizin için tutarız.';
 }

@@ -50,7 +50,6 @@ class OmiEmptyState extends StatelessWidget {
     this.titleLayoutReference,
     this.message,
     this.messageLayoutReference,
-    this.messageColor,
     this.action,
   }) : assert((icon == null) != (glyph == null), 'Give OmiEmptyState exactly one of icon or glyph');
 
@@ -69,9 +68,6 @@ class OmiEmptyState extends StatelessWidget {
   /// the messages wrap differently, including when this state has no message.
   /// Only [message] is displayed or announced.
   final String? messageLayoutReference;
-
-  /// The message's colour; [OmiColors.textSecondary] when null.
-  final Color? messageColor;
   final Widget? action;
 
   @override
@@ -82,7 +78,6 @@ class OmiEmptyState extends StatelessWidget {
       titleLayoutReference: titleLayoutReference,
       message: message,
       messageLayoutReference: messageLayoutReference,
-      messageColor: messageColor,
       action: action,
     );
   }
@@ -127,7 +122,6 @@ class _StateLayout extends StatelessWidget {
       this.titleLayoutReference,
       this.message,
       this.messageLayoutReference,
-      this.messageColor,
       this.action});
 
   final Widget glyph;
@@ -135,12 +129,11 @@ class _StateLayout extends StatelessWidget {
   final String? titleLayoutReference;
   final String? message;
   final String? messageLayoutReference;
-  final Color? messageColor;
   final Widget? action;
 
   @override
   Widget build(BuildContext context) {
-    final messageStyle = OmiType.subhead.copyWith(color: messageColor ?? OmiColors.textSecondary);
+    final messageStyle = OmiType.subhead.copyWith(color: OmiColors.textSecondary);
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxl, vertical: OmiSpacing.xl),

@@ -2714,6 +2714,8 @@
     "feedbackTitleMissingFeatures": "Vilka funktioner saknar du?",
     "feedbackTitleNotUsing": "Vad skulle få dig att använda Omi mer?",
     "feedbackTitleTooExpensive": "Vilket pris skulle passa dig?",
+    "cancelTrialNotice": "Din gratis provperiod pågår till {date}. Du betalar ingenting innan dess.",
+    "keepMyTrial": "Behåll provperioden",
     "ifYouCancel": "Om du avbryter:",
     "justAMoment": "Ett ögonblick, tack",
     "tellUsMore": "Berätta mer (valfritt)",
@@ -5128,13 +5130,12 @@
     "yourDaysNextMonth": "Nästa månad",
     "yourDaysAskAboutWeek": "Fråga om den här veckan",
     "activityLogHistoryEmpty": "Inget att visa",
-    "homeListeningHintTitle": "Ditt samtal visas här",
     "homeListeningHintMessage": "Prata som vanligt. En sammanfattning visas några minuter efter att du är klar.",
     "homeSampleConversationTitle": "Din första dag med Omi",
     "homeSampleConversationLabel": "Exempel",
-    "homeSampleConversationSummary": "Det här exemplet visar vad Omi gör av ett samtal. Bär din Omi i dag och spela in ett samtal. När Omi har bearbetat det visas sammanfattningen och eventuella uppgifter på Hem.",
-    "homeSampleConversationTask": "Bär din Omi i dag och spela in ett samtal.",
-    "homeSampleConversationLine1": "Är det din nya Omi?",
-    "homeSampleConversationLine2": "Ja. Jag bär den i dag för att spela in ett samtal.",
-    "homeSampleConversationLine3": "Och sedan får du en sammanfattning och uppgifter?"
+    "homeSampleConversationSummary": "Tandläkaren behöver flytta din tandrengöring på torsdag. De erbjöd fredag kl. 10 och håller tiden om du ringer tillbaka senast onsdag.",
+    "homeSampleConversationTask": "Ring tandläkaren senast onsdag och bekräfta fredag kl. 10",
+    "homeSampleConversationLine1": "Hej, det är från tandläkarmottagningen. Vi behöver flytta din tandrengöring på torsdag.",
+    "homeSampleConversationLine2": "Fredag skulle kunna funka. Jag kollar och ringer tillbaka.",
+    "homeSampleConversationLine3": "Visst. Fredag kl. 10 är ledig. Ring senast onsdag så håller vi den."
 }

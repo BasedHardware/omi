@@ -8404,6 +8404,14 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Uji coba gratis Anda berlaku hingga $date. Anda tidak membayar apa pun sebelum itu.';
+  }
+
+  @override
+  String get keepMyTrial => 'Pertahankan Uji Coba';
+
+  @override
   String get ifYouCancel => 'Jika Anda membatalkan:';
 
   @override
@@ -17134,9 +17142,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get onboardingAgentExample47 => 'Anda bilang kemangi mulai layu. Ingatkan untuk menyiramnya?';
 
   @override
-  String get homeListeningHintTitle => 'Percakapan Anda muncul di sini';
-
-  @override
   String get homeListeningHintMessage => 'Bicara seperti biasa. Ringkasan muncul beberapa menit setelah Anda selesai.';
 
   @override
@@ -17147,17 +17152,19 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Contoh ini menunjukkan apa yang dibuat Omi dari sebuah percakapan. Pakai Omi Anda hari ini dan rekam sebuah percakapan. Setelah Omi memprosesnya, ringkasan dan tugas apa pun muncul di Beranda.';
+      'Klinik gigi perlu memindahkan jadwal pembersihan gigi Anda hari Kamis. Mereka menawarkan Jumat pukul 10 dan akan menahannya jika Anda menelepon balik sebelum Rabu.';
 
   @override
-  String get homeSampleConversationTask => 'Pakai Omi Anda hari ini dan rekam sebuah percakapan.';
+  String get homeSampleConversationTask => 'Telepon klinik gigi sebelum Rabu untuk konfirmasi Jumat pukul 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Itu Omi barumu?';
+  String get homeSampleConversationLine1 =>
+      'Halo, ini dari klinik gigi. Kami perlu memindahkan jadwal pembersihan gigi Anda hari Kamis.';
 
   @override
-  String get homeSampleConversationLine2 => 'Ya. Aku memakainya hari ini untuk merekam percakapan.';
+  String get homeSampleConversationLine2 => 'Jumat mungkin bisa. Saya cek dulu dan telepon balik.';
 
   @override
-  String get homeSampleConversationLine3 => 'Lalu setelah itu kamu dapat ringkasan dan tugasnya?';
+  String get homeSampleConversationLine3 =>
+      'Baik. Jumat pukul 10 masih kosong. Telepon kami sebelum Rabu dan kami tahan.';
 }

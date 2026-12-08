@@ -8402,6 +8402,14 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Ilmainen kokeilusi on voimassa $date asti. Siihen asti et maksa mitään.';
+  }
+
+  @override
+  String get keepMyTrial => 'Pidä kokeilu';
+
+  @override
   String get ifYouCancel => 'Jos peruutat:';
 
   @override
@@ -17124,9 +17132,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get onboardingAgentExample47 => 'Sanoit, että basilika nuutuu. Muistutanko kastelusta?';
 
   @override
-  String get homeListeningHintTitle => 'Keskustelusi näkyy tässä';
-
-  @override
   String get homeListeningHintMessage =>
       'Puhu kuten tavallisesti. Yhteenveto näkyy muutama minuutti sen jälkeen, kun lopetat.';
 
@@ -17138,17 +17143,20 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Tämä esimerkki näyttää, mitä Omi tekee keskustelusta. Pidä Omia tänään ja tallenna keskustelu. Kun Omi on käsitellyt sen, yhteenveto ja mahdolliset tehtävät näkyvät Kotinäkymässä.';
+      'Hammaslääkäri joutuu siirtämään torstain hammaspuhdistuksesi. He tarjosivat perjantaita kello 10 ja pitävät ajan, jos soitat takaisin keskiviikkoon mennessä.';
 
   @override
-  String get homeSampleConversationTask => 'Pidä Omia tänään ja tallenna keskustelu.';
+  String get homeSampleConversationTask =>
+      'Soita hammaslääkärille keskiviikkoon mennessä ja vahvista perjantai kello 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Onko tuo uusi Omisi?';
+  String get homeSampleConversationLine1 =>
+      'Hei, täällä hammaslääkärin vastaanotto. Meidän pitää siirtää torstain hammaspuhdistuksenne.';
 
   @override
-  String get homeSampleConversationLine2 => 'On. Pidän sitä tänään, jotta voin tallentaa keskustelun.';
+  String get homeSampleConversationLine2 => 'Perjantai voisi sopia. Tarkistan ja soitan takaisin.';
 
   @override
-  String get homeSampleConversationLine3 => 'Ja sen jälkeen saat yhteenvedon ja tehtävät?';
+  String get homeSampleConversationLine3 =>
+      'Selvä. Perjantaina kello 10 on vapaata. Soittakaa keskiviikkoon mennessä, niin pidämme ajan.';
 }

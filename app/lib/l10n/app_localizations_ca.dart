@@ -8447,6 +8447,14 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'La teva prova gratuïta dura fins al $date. Fins aleshores no pagues res.';
+  }
+
+  @override
+  String get keepMyTrial => 'Mantén la prova';
+
+  @override
   String get ifYouCancel => 'Si cancel·les:';
 
   @override
@@ -17206,9 +17214,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get onboardingAgentExample47 => 'Vas dir que l’alfàbrega es marceix. Et recordo que la reguis?';
 
   @override
-  String get homeListeningHintTitle => 'La teva conversa apareixerà aquí';
-
-  @override
   String get homeListeningHintMessage => 'Parla com sempre. Un resum apareix uns minuts després que acabis.';
 
   @override
@@ -17219,17 +17224,20 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Aquest exemple mostra què fa Omi amb una conversa. Porta el teu Omi avui i grava una conversa. Quan Omi l\'hagi processat, el resum i les tasques apareixeran a l\'Inici.';
+      'La clínica dental ha de canviar la teva neteja de dijous. T\'han ofert divendres a les 10 i te\'l guardaran si truques abans de dimecres.';
 
   @override
-  String get homeSampleConversationTask => 'Porta el teu Omi avui i grava una conversa.';
+  String get homeSampleConversationTask =>
+      'Truca a la clínica dental abans de dimecres per confirmar divendres a les 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Aquest és el teu Omi nou?';
+  String get homeSampleConversationLine1 =>
+      'Hola, et truquem de la clínica dental. Hem de canviar la teva neteja de dijous.';
 
   @override
-  String get homeSampleConversationLine2 => 'Sí. Avui el porto per gravar una conversa.';
+  String get homeSampleConversationLine2 => 'Divendres em podria anar bé. Ho miro i us torno a trucar.';
 
   @override
-  String get homeSampleConversationLine3 => 'I després tens un resum i les tasques?';
+  String get homeSampleConversationLine3 =>
+      'D\'acord. Divendres a les 10 està lliure. Truca\'ns abans de dimecres i te\'l guardem.';
 }

@@ -2714,6 +2714,8 @@
     "feedbackTitleMissingFeatures": "어떤 기능이 부족한가요?",
     "feedbackTitleNotUsing": "Omi를 더 사용하게 만들 것은 무엇인가요?",
     "feedbackTitleTooExpensive": "어떤 가격이 적당할까요?",
+    "cancelTrialNotice": "무료 체험은 {date}까지입니다. 그 전에는 요금이 청구되지 않습니다.",
+    "keepMyTrial": "체험 유지",
     "ifYouCancel": "취소하면:",
     "justAMoment": "잠시만요",
     "tellUsMore": "더 알려주세요 (선택사항)",
@@ -5128,13 +5130,12 @@
     "yourDaysNextMonth": "다음 달",
     "yourDaysAskAboutWeek": "이번 주에 대해 물어보기",
     "activityLogHistoryEmpty": "표시할 내용 없음",
-    "homeListeningHintTitle": "대화가 여기에 표시됩니다",
     "homeListeningHintMessage": "평소처럼 대화하세요. 대화를 마치고 몇 분 후에 요약이 표시됩니다.",
     "homeSampleConversationTitle": "Omi와 함께하는 첫날",
     "homeSampleConversationLabel": "샘플",
-    "homeSampleConversationSummary": "이 샘플은 Omi가 대화로 무엇을 만드는지 보여줍니다. 오늘 Omi를 착용하고 대화를 녹음해 보세요. Omi가 처리하면 요약과 할 일이 홈에 표시됩니다.",
-    "homeSampleConversationTask": "오늘 Omi를 착용하고 대화를 녹음하기.",
-    "homeSampleConversationLine1": "그게 새 Omi야?",
-    "homeSampleConversationLine2": "응. 대화를 녹음하려고 오늘 차고 있어.",
-    "homeSampleConversationLine3": "그러고 나면 요약이랑 할 일을 받는 거야?"
+    "homeSampleConversationSummary": "치과에서 목요일 스케일링 예약을 옮겨야 한다고 합니다. 금요일 10시를 제안했고, 수요일까지 다시 전화하면 잡아 두겠다고 했습니다.",
+    "homeSampleConversationTask": "수요일까지 치과에 전화해서 금요일 10시 확정하기",
+    "homeSampleConversationLine1": "안녕하세요, 치과입니다. 목요일 스케일링 예약을 옮겨야 할 것 같아요.",
+    "homeSampleConversationLine2": "금요일은 괜찮을 수도 있어요. 확인하고 다시 전화드릴게요.",
+    "homeSampleConversationLine3": "네. 금요일 10시가 비어 있어요. 수요일까지 전화 주시면 잡아 둘게요."
 }

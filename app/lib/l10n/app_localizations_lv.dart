@@ -8421,6 +8421,14 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Jūsu bezmaksas izmēģinājums ilgst līdz $date. Līdz tam jūs neko nemaksājat.';
+  }
+
+  @override
+  String get keepMyTrial => 'Paturēt izmēģinājumu';
+
+  @override
   String get ifYouCancel => 'Ja atcelsiet:';
 
   @override
@@ -17146,9 +17154,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get onboardingAgentExample47 => 'Teicāt, ka baziliks vīst. Atgādināt aplaistīt?';
 
   @override
-  String get homeListeningHintTitle => 'Jūsu saruna parādīsies šeit';
-
-  @override
   String get homeListeningHintMessage =>
       'Runājiet kā parasti. Kopsavilkums parādās dažas minūtes pēc tam, kad beidzat.';
 
@@ -17160,17 +17165,20 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Šis paraugs parāda, ko Omi izveido no sarunas. Valkājiet Omi šodien un ierakstiet sarunu. Kad Omi to būs apstrādājis, kopsavilkums un uzdevumi parādīsies sākumlapā.';
+      'Zobārstniecībai jāpārceļ jūsu ceturtdienas zobu tīrīšana. Viņi piedāvāja piektdienu plkst. 10 un paturēs laiku, ja atzvanīsiet līdz trešdienai.';
 
   @override
-  String get homeSampleConversationTask => 'Valkājiet Omi šodien un ierakstiet sarunu.';
+  String get homeSampleConversationTask =>
+      'Līdz trešdienai piezvanīt uz zobārstniecību un apstiprināt piektdienu plkst. 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Vai tas ir tavs jaunais Omi?';
+  String get homeSampleConversationLine1 =>
+      'Labdien, zvanām no zobārstniecības. Mums jāpārceļ jūsu ceturtdienas zobu tīrīšana.';
 
   @override
-  String get homeSampleConversationLine2 => 'Jā. Šodien to valkāju, lai ierakstītu sarunu.';
+  String get homeSampleConversationLine2 => 'Piektdiena varētu derēt. Pārbaudīšu un atzvanīšu.';
 
   @override
-  String get homeSampleConversationLine3 => 'Un pēc tam tu saņem kopsavilkumu un uzdevumus?';
+  String get homeSampleConversationLine3 =>
+      'Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.';
 }

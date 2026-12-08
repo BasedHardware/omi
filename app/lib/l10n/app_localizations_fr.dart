@@ -8478,6 +8478,14 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Votre essai gratuit dure jusqu\'au $date. Vous ne payez rien avant cette date.';
+  }
+
+  @override
+  String get keepMyTrial => 'Garder mon essai';
+
+  @override
   String get ifYouCancel => 'Si vous annulez :';
 
   @override
@@ -17273,9 +17281,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String get onboardingAgentExample47 => 'Vous disiez que le basilic se fanait. Un rappel pour l’arroser ?';
 
   @override
-  String get homeListeningHintTitle => 'Votre conversation apparaîtra ici';
-
-  @override
   String get homeListeningHintMessage => 'Parlez normalement. Un résumé apparaît quelques minutes après la fin.';
 
   @override
@@ -17286,17 +17291,19 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Cet exemple montre ce qu\'Omi tire d\'une conversation. Portez votre Omi aujourd\'hui et enregistrez une conversation. Une fois traitée par Omi, le résumé et les éventuelles tâches apparaissent dans Accueil.';
+      'Le cabinet dentaire doit déplacer votre détartrage de jeudi. Ils proposent vendredi à 10 h et le gardent si vous rappelez avant mercredi.';
 
   @override
-  String get homeSampleConversationTask => 'Portez votre Omi aujourd\'hui et enregistrez une conversation.';
+  String get homeSampleConversationTask => 'Appeler le cabinet dentaire avant mercredi pour confirmer vendredi à 10 h';
 
   @override
-  String get homeSampleConversationLine1 => 'C\'est ton nouvel Omi ?';
+  String get homeSampleConversationLine1 =>
+      'Bonjour, c\'est le cabinet dentaire. Nous devons déplacer votre détartrage de jeudi.';
 
   @override
-  String get homeSampleConversationLine2 => 'Oui. Je le porte aujourd\'hui pour enregistrer une conversation.';
+  String get homeSampleConversationLine2 => 'Vendredi pourrait aller. Je vérifie et je vous rappelle.';
 
   @override
-  String get homeSampleConversationLine3 => 'Et ensuite tu reçois un résumé et les tâches ?';
+  String get homeSampleConversationLine3 =>
+      'D\'accord. Vendredi à 10 h est libre. Rappelez-nous avant mercredi et on vous le garde.';
 }

@@ -72,9 +72,9 @@ _FIRST_ROWS = 100
 # Wider than one 15-minute tick, so a failed or skipped tick does not lose a push.
 FRESH_FOR = timedelta(hours=1)
 
-# Hard ceiling on pushes per UTC day. UNVERIFIED guess at a few times the daily flow (new
-# owners times up to three); set it from the dry run's would_send count before turning on.
-MAX_SENDS_PER_DAY = 3000
+# Hard ceiling on pushes per UTC day. The prod dry run on 2026-12-08 logged 3 distinct pairs in
+# 45 minutes of the US night (about 100 a day at that rate); this leaves room for daytime and growth.
+MAX_SENDS_PER_DAY = 1000
 MAX_SIGNUPS_PER_PASS = 20000
 
 QUIET_HOURS_START, QUIET_HOURS_END = 22, 8

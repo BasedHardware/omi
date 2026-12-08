@@ -2705,6 +2705,8 @@
     "feedbackTitleMissingFeatures": "Какви функции ви липсват?",
     "feedbackTitleNotUsing": "Какво би ви накарало да използвате Omi повече?",
     "feedbackTitleTooExpensive": "Каква цена би работила за вас?",
+    "cancelTrialNotice": "Безплатният ви пробен период е до {date}. Дотогава не плащате нищо.",
+    "keepMyTrial": "Запази пробния период",
     "ifYouCancel": "Ако отмените:",
     "justAMoment": "Един момент, моля",
     "tellUsMore": "Разкажете ни повече (по избор)",
@@ -5128,13 +5130,12 @@
     "yourDaysNextMonth": "Следващ месец",
     "yourDaysAskAboutWeek": "Запитайте за тази седмица",
     "activityLogHistoryEmpty": "Няма какво да се покаже",
-    "homeListeningHintTitle": "Разговорът ви ще се появи тук",
     "homeListeningHintMessage": "Говорете както обикновено. Резюмето се появява няколко минути след като приключите.",
     "homeSampleConversationTitle": "Първият ви ден с Omi",
     "homeSampleConversationLabel": "Пример",
-    "homeSampleConversationSummary": "Този пример показва какво прави Omi от един разговор. Носете Omi днес и запишете разговор. След като Omi го обработи, резюмето и задачите се появяват на началния екран.",
-    "homeSampleConversationTask": "Носете Omi днес и запишете разговор.",
-    "homeSampleConversationLine1": "Това ли е новият ти Omi?",
-    "homeSampleConversationLine2": "Да. Нося го днес, за да запиша разговор.",
-    "homeSampleConversationLine3": "И после получаваш резюме и задачи?"
+    "homeSampleConversationSummary": "Зъболекарският кабинет трябва да премести почистването ви от четвъртък. Предложиха петък в 10 и ще го запазят, ако се обадите до сряда.",
+    "homeSampleConversationTask": "Обадете се в зъболекарския кабинет до сряда, за да потвърдите петък в 10",
+    "homeSampleConversationLine1": "Здравейте, от зъболекарския кабинет сме. Трябва да преместим почистването ви в четвъртък.",
+    "homeSampleConversationLine2": "Петък може да ми е удобно. Ще проверя и ще ви се обадя.",
+    "homeSampleConversationLine3": "Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим."
 }

@@ -2714,6 +2714,8 @@
     "feedbackTitleMissingFeatures": "Quali funzionalità ti mancano?",
     "feedbackTitleNotUsing": "Cosa ti farebbe usare Omi di più?",
     "feedbackTitleTooExpensive": "Quale prezzo andrebbe bene per te?",
+    "cancelTrialNotice": "La tua prova gratuita dura fino al {date}. Fino ad allora non paghi nulla.",
+    "keepMyTrial": "Mantieni la prova",
     "ifYouCancel": "Se annulli:",
     "justAMoment": "Un momento, per favore",
     "tellUsMore": "Dicci di più (opzionale)",
@@ -5128,13 +5130,12 @@
     "yourDaysNextMonth": "Mese successivo",
     "yourDaysAskAboutWeek": "Chiedi di questa settimana",
     "activityLogHistoryEmpty": "Niente da mostrare",
-    "homeListeningHintTitle": "La tua conversazione apparirà qui",
     "homeListeningHintMessage": "Parla come sempre. Un riepilogo appare qualche minuto dopo che hai finito.",
     "homeSampleConversationTitle": "Il tuo primo giorno con Omi",
     "homeSampleConversationLabel": "Esempio",
-    "homeSampleConversationSummary": "Questo esempio mostra cosa crea Omi da una conversazione. Indossa il tuo Omi oggi e registra una conversazione. Dopo che Omi l'ha elaborata, il riepilogo e le eventuali attività compaiono nella Home.",
-    "homeSampleConversationTask": "Indossa il tuo Omi oggi e registra una conversazione.",
-    "homeSampleConversationLine1": "È il tuo nuovo Omi?",
-    "homeSampleConversationLine2": "Sì. Lo indosso oggi per registrare una conversazione.",
-    "homeSampleConversationLine3": "E poi ricevi un riepilogo e le attività?"
+    "homeSampleConversationSummary": "Lo studio dentistico deve spostare la tua pulizia di giovedì. Ti hanno proposto venerdì alle 10 e te lo tengono se richiami entro mercoledì.",
+    "homeSampleConversationTask": "Chiamare lo studio dentistico entro mercoledì per confermare venerdì alle 10",
+    "homeSampleConversationLine1": "Buongiorno, chiamiamo dallo studio dentistico. Dobbiamo spostare la sua pulizia di giovedì.",
+    "homeSampleConversationLine2": "Venerdì potrebbe andare. Controllo e vi richiamo.",
+    "homeSampleConversationLine3": "Certo. Venerdì alle 10 è libero. Ci chiami entro mercoledì e glielo teniamo."
 }

@@ -8429,6 +8429,14 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Vaše besplatno probno razdoblje traje do $date. Do tada ne plaćate ništa.';
+  }
+
+  @override
+  String get keepMyTrial => 'Zadrži probno razdoblje';
+
+  @override
   String get ifYouCancel => 'Ako otkazujete:';
 
   @override
@@ -17161,9 +17169,6 @@ class AppLocalizationsHr extends AppLocalizations {
   String get onboardingAgentExample47 => 'Kažeš da bosiljak vene. Da te podsjetim da ga zaliješ?';
 
   @override
-  String get homeListeningHintTitle => 'Vaš razgovor pojavit će se ovdje';
-
-  @override
   String get homeListeningHintMessage =>
       'Razgovarajte kao i obično. Sažetak se pojavi nekoliko minuta nakon što završite.';
 
@@ -17175,17 +17180,18 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Ovaj primjer pokazuje što Omi napravi od razgovora. Nosite Omi danas i snimite razgovor. Nakon što ga Omi obradi, sažetak i zadaci pojavljuju se na početnom zaslonu.';
+      'Stomatološka ordinacija mora pomaknuti vaše čišćenje zubi s četvrtka. Ponudili su petak u 10 i zadržat će termin ako ih nazovete do srijede.';
 
   @override
-  String get homeSampleConversationTask => 'Nosite Omi danas i snimite razgovor.';
+  String get homeSampleConversationTask => 'Nazvati stomatološku ordinaciju do srijede i potvrditi petak u 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Je li to tvoj novi Omi?';
+  String get homeSampleConversationLine1 =>
+      'Dobar dan, ovdje stomatološka ordinacija. Moramo pomaknuti vaše čišćenje u četvrtak.';
 
   @override
-  String get homeSampleConversationLine2 => 'Da. Nosim ga danas da snimim razgovor.';
+  String get homeSampleConversationLine2 => 'Petak bi mogao odgovarati. Provjerit ću i nazvati vas.';
 
   @override
-  String get homeSampleConversationLine3 => 'I onda dobiješ sažetak i zadatke?';
+  String get homeSampleConversationLine3 => 'Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.';
 }

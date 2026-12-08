@@ -2714,6 +2714,8 @@
     "feedbackTitleMissingFeatures": "Aké funkcie vám chýbajú?",
     "feedbackTitleNotUsing": "Čo by vás primälo používať Omi viac?",
     "feedbackTitleTooExpensive": "Aká cena by vám vyhovovala?",
+    "cancelTrialNotice": "Vaša bezplatná skúšobná verzia trvá do {date}. Dovtedy nič neplatíte.",
+    "keepMyTrial": "Ponechať skúšobnú verziu",
     "ifYouCancel": "Ak zrušíte:",
     "justAMoment": "Moment, prosím",
     "tellUsMore": "Povedzte nám viac (voliteľné)",
@@ -5128,13 +5130,12 @@
     "yourDaysNextMonth": "Ďalší mesiac",
     "yourDaysAskAboutWeek": "Spýtať sa na tento týždeň",
     "activityLogHistoryEmpty": "Nič na zobrazenie",
-    "homeListeningHintTitle": "Váš rozhovor sa zobrazí tu",
     "homeListeningHintMessage": "Hovorte ako zvyčajne. Zhrnutie sa zobrazí pár minút potom, ako skončíte.",
     "homeSampleConversationTitle": "Váš prvý deň s Omi",
     "homeSampleConversationLabel": "Ukážka",
-    "homeSampleConversationSummary": "Táto ukážka ukazuje, čo Omi vytvorí z rozhovoru. Noste dnes Omi a nahrajte rozhovor. Keď ho Omi spracuje, zhrnutie a prípadné úlohy sa zobrazia na Domov.",
-    "homeSampleConversationTask": "Noste dnes Omi a nahrajte rozhovor.",
-    "homeSampleConversationLine1": "To je tvoje nové Omi?",
-    "homeSampleConversationLine2": "Áno. Dnes ho nosím, aby som nahral rozhovor.",
-    "homeSampleConversationLine3": "A potom dostaneš zhrnutie a úlohy?"
+    "homeSampleConversationSummary": "Zubná ambulancia musí presunúť vaše čistenie zubov zo štvrtka. Ponúkli piatok o 10 a podržia ho, ak im do stredy zavoláte.",
+    "homeSampleConversationTask": "Zavolať do zubnej ambulancie do stredy a potvrdiť piatok o 10",
+    "homeSampleConversationLine1": "Dobrý deň, tu zubná ambulancia. Musíme presunúť vaše čistenie zubov vo štvrtok.",
+    "homeSampleConversationLine2": "Piatok by mohol ísť. Pozriem sa a zavolám vám späť.",
+    "homeSampleConversationLine3": "Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho."
 }

@@ -2705,6 +2705,8 @@
     "feedbackTitleMissingFeatures": "Quines funcions trobes a faltar?",
     "feedbackTitleNotUsing": "Què et faria utilitzar Omi més?",
     "feedbackTitleTooExpensive": "Quin preu funcionaria per a tu?",
+    "cancelTrialNotice": "La teva prova gratuïta dura fins al {date}. Fins aleshores no pagues res.",
+    "keepMyTrial": "Mantén la prova",
     "ifYouCancel": "Si cancel·les:",
     "justAMoment": "Un moment, si us plau",
     "tellUsMore": "Explica'ns més (opcional)",
@@ -5128,13 +5130,12 @@
     "yourDaysNextMonth": "Mes següent",
     "yourDaysAskAboutWeek": "Pregunta sobre aquesta setmana",
     "activityLogHistoryEmpty": "Res per mostrar",
-    "homeListeningHintTitle": "La teva conversa apareixerà aquí",
     "homeListeningHintMessage": "Parla com sempre. Un resum apareix uns minuts després que acabis.",
     "homeSampleConversationTitle": "El teu primer dia amb Omi",
     "homeSampleConversationLabel": "Exemple",
-    "homeSampleConversationSummary": "Aquest exemple mostra què fa Omi amb una conversa. Porta el teu Omi avui i grava una conversa. Quan Omi l'hagi processat, el resum i les tasques apareixeran a l'Inici.",
-    "homeSampleConversationTask": "Porta el teu Omi avui i grava una conversa.",
-    "homeSampleConversationLine1": "Aquest és el teu Omi nou?",
-    "homeSampleConversationLine2": "Sí. Avui el porto per gravar una conversa.",
-    "homeSampleConversationLine3": "I després tens un resum i les tasques?"
+    "homeSampleConversationSummary": "La clínica dental ha de canviar la teva neteja de dijous. T'han ofert divendres a les 10 i te'l guardaran si truques abans de dimecres.",
+    "homeSampleConversationTask": "Truca a la clínica dental abans de dimecres per confirmar divendres a les 10",
+    "homeSampleConversationLine1": "Hola, et truquem de la clínica dental. Hem de canviar la teva neteja de dijous.",
+    "homeSampleConversationLine2": "Divendres em podria anar bé. Ho miro i us torno a trucar.",
+    "homeSampleConversationLine3": "D'acord. Divendres a les 10 està lliure. Truca'ns abans de dimecres i te'l guardem."
 }

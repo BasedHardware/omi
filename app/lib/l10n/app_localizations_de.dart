@@ -8471,6 +8471,14 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Deine kostenlose Testphase läuft bis zum $date. Bis dahin zahlst du nichts.';
+  }
+
+  @override
+  String get keepMyTrial => 'Testphase behalten';
+
+  @override
   String get ifYouCancel => 'Wenn du kündigst:';
 
   @override
@@ -17253,9 +17261,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String get onboardingAgentExample47 => 'Sie sagten, das Basilikum welkt. Soll ich Sie ans Gießen erinnern?';
 
   @override
-  String get homeListeningHintTitle => 'Dein Gespräch erscheint hier';
-
-  @override
   String get homeListeningHintMessage =>
       'Sprich ganz normal. Eine Zusammenfassung erscheint ein paar Minuten, nachdem du fertig bist.';
 
@@ -17267,17 +17272,19 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Dieses Beispiel zeigt, was Omi aus einem Gespräch macht. Trag dein Omi heute und nimm ein Gespräch auf. Sobald Omi es verarbeitet hat, erscheinen die Zusammenfassung und alle Aufgaben auf der Startseite.';
+      'Die Zahnarztpraxis muss deine Zahnreinigung am Donnerstag verschieben. Sie bieten Freitag um 10 an und halten den Termin, wenn du bis Mittwoch zurückrufst.';
 
   @override
-  String get homeSampleConversationTask => 'Trag dein Omi heute und nimm ein Gespräch auf.';
+  String get homeSampleConversationTask => 'Bis Mittwoch die Zahnarztpraxis anrufen und Freitag um 10 bestätigen';
 
   @override
-  String get homeSampleConversationLine1 => 'Ist das dein neues Omi?';
+  String get homeSampleConversationLine1 =>
+      'Hallo, hier ist die Zahnarztpraxis. Wir müssen Ihre Zahnreinigung am Donnerstag verschieben.';
 
   @override
-  String get homeSampleConversationLine2 => 'Ja. Ich trage es heute, um ein Gespräch aufzunehmen.';
+  String get homeSampleConversationLine2 => 'Freitag könnte passen. Ich schaue nach und rufe zurück.';
 
   @override
-  String get homeSampleConversationLine3 => 'Und danach bekommst du eine Zusammenfassung und Aufgaben?';
+  String get homeSampleConversationLine3 =>
+      'Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir den Termin für Sie frei.';
 }

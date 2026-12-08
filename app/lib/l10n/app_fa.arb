@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "دوره آزمایشی رایگان شما تا {date} ادامه دارد. تا آن زمان هیچ هزینه‌ای نمی‌پردازید.",
+    "keepMyTrial": "حفظ دوره آزمایشی",
     "ifYouCancel": "اگر لغو کنید:",
     "@ifYouCancel": {
         "description": "Header for consequences list"
@@ -12634,13 +12636,12 @@
     "yourDaysRecapTonight": "خلاصه امشب ساعت {time}",
     "yourDaysNextMonth": "ماه بعد",
     "yourDaysAskAboutWeek": "پرسش درباره این هفته",
-    "homeListeningHintTitle": "گفتگوی شما اینجا نمایش داده می‌شود",
     "homeListeningHintMessage": "مثل همیشه صحبت کنید. چند دقیقه پس از پایان، خلاصه نمایش داده می‌شود.",
     "homeSampleConversationTitle": "نخستین روز شما با Omi",
     "homeSampleConversationLabel": "نمونه",
-    "homeSampleConversationSummary": "این نمونه نشان می‌دهد Omi از یک گفتگو چه می‌سازد. امروز Omi را همراه داشته باشید و یک گفتگو ضبط کنید. پس از پردازش آن توسط Omi، خلاصه و هر کاری در صفحه اصلی نمایش داده می‌شود.",
-    "homeSampleConversationTask": "امروز Omi را همراه داشته باشید و یک گفتگو ضبط کنید.",
-    "homeSampleConversationLine1": "این Omi جدیدت است؟",
-    "homeSampleConversationLine2": "بله. امروز همراهم است تا یک گفتگو ضبط کنم.",
-    "homeSampleConversationLine3": "بعدش یک خلاصه و کارها را می‌گیری؟"
+    "homeSampleConversationSummary": "مطب دندانپزشکی باید وقت جرم‌گیری پنجشنبه شما را جابه‌جا کند. جمعه ساعت ۱۰ را پیشنهاد دادند و اگر تا چهارشنبه تماس بگیرید نگهش می‌دارند.",
+    "homeSampleConversationTask": "تا چهارشنبه با مطب دندانپزشکی تماس بگیر و جمعه ساعت ۱۰ را تأیید کن",
+    "homeSampleConversationLine1": "سلام، از مطب دندانپزشکی تماس می‌گیریم. باید وقت جرم‌گیری پنجشنبه شما را جابه‌جا کنیم.",
+    "homeSampleConversationLine2": "شاید جمعه بشود. بررسی می‌کنم و دوباره تماس می‌گیرم.",
+    "homeSampleConversationLine3": "حتماً. جمعه ساعت ۱۰ خالی است. تا چهارشنبه تماس بگیرید تا نگهش داریم."
 }

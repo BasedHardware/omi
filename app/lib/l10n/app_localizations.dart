@@ -15705,6 +15705,18 @@ abstract class AppLocalizations {
   /// **'Your plan will remain active until {date}. After that, you\'ll be moved to the free version with limited features.'**
   String cancelBillingPeriodInfo(String date);
 
+  /// Cancel flow, last step, while the subscription is still in its free trial: when the trial ends and that nothing is charged before then
+  ///
+  /// In en, this message translates to:
+  /// **'Your free trial runs until {date}. You pay nothing before then.'**
+  String cancelTrialNotice(String date);
+
+  /// Cancel flow, last step, primary button while in a free trial: leave the flow and keep the trial
+  ///
+  /// In en, this message translates to:
+  /// **'Keep My Trial'**
+  String get keepMyTrial;
+
   /// Header for consequences list
   ///
   /// In en, this message translates to:
@@ -29955,13 +29967,7 @@ abstract class AppLocalizations {
   /// **'You said the basil was wilting. Want a watering reminder?'**
   String get onboardingAgentExample47;
 
-  /// Home empty state while an Omi is listening and the account has no conversations yet
-  ///
-  /// In en, this message translates to:
-  /// **'Your conversation shows up here'**
-  String get homeListeningHintTitle;
-
-  /// Home empty state message under homeListeningHintTitle: when the result appears
+  /// One line under Home's Listening row while an Omi is listening and the account has no conversations yet: when the result appears
   ///
   /// In en, this message translates to:
   /// **'Talk as usual. A summary appears a few minutes after you finish.'**
@@ -29979,34 +29985,34 @@ abstract class AppLocalizations {
   /// **'Sample'**
   String get homeSampleConversationLabel;
 
-  /// Summary of the sample conversation: says it is a sample and what happens next for a new owner. Do not promise a time.
+  /// Summary of the sample conversation: a short phone call from a dental office about moving an appointment. Shows what a real summary reads like. Generic places only, no names or brands.
   ///
   /// In en, this message translates to:
-  /// **'This sample shows what Omi makes from a conversation. Wear your Omi today and record a conversation. After Omi processes it, the summary and any tasks appear on Home.'**
+  /// **'The dental office needs to move your Thursday cleaning. They offered Friday at 10 and will hold it if you call back by Wednesday.'**
   String get homeSampleConversationSummary;
 
-  /// The one example task in the sample conversation. An instruction to the new owner.
+  /// The one example task from the sample conversation, as Omi would write it from the call.
   ///
   /// In en, this message translates to:
-  /// **'Wear your Omi today and record a conversation.'**
+  /// **'Call the dental office by Wednesday to confirm Friday at 10'**
   String get homeSampleConversationTask;
 
-  /// First line of the sample conversation's 3-line transcript, said by another person to the owner, about their new Omi device.
+  /// First line of the sample conversation's 3-line transcript: the dental office calls the owner.
   ///
   /// In en, this message translates to:
-  /// **'Is that your new Omi?'**
+  /// **'Hi, it\'s the dental office. We need to move your Thursday cleaning.'**
   String get homeSampleConversationLine1;
 
   /// Second line of the sample transcript, said by the owner.
   ///
   /// In en, this message translates to:
-  /// **'Yes. I\'m wearing it today to record a conversation.'**
+  /// **'Friday could work. Let me check and call you back.'**
   String get homeSampleConversationLine2;
 
-  /// Third line of the sample transcript, said by the other person.
+  /// Third line of the sample transcript, said by the dental office.
   ///
   /// In en, this message translates to:
-  /// **'So afterwards you get a summary and any tasks?'**
+  /// **'Sure. Friday at 10 is open. Call us by Wednesday and we\'ll hold it.'**
   String get homeSampleConversationLine3;
 }
 

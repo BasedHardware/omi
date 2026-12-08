@@ -8442,6 +8442,14 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Вашиот бесплатен пробен период трае до $date. Дотогаш не плаќате ништо.';
+  }
+
+  @override
+  String get keepMyTrial => 'Задржи го пробниот период';
+
+  @override
   String get ifYouCancel => 'Доколку го отказеш:';
 
   @override
@@ -17183,9 +17191,6 @@ class AppLocalizationsMk extends AppLocalizations {
   String get onboardingAgentExample47 => 'Рековте дека босилекот венее. Да ве потсетам да го полеете?';
 
   @override
-  String get homeListeningHintTitle => 'Вашиот разговор ќе се појави тука';
-
-  @override
   String get homeListeningHintMessage =>
       'Зборувајте како и обично. Резимето се појавува неколку минути откако ќе завршите.';
 
@@ -17197,17 +17202,19 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Овој пример покажува што прави Omi од еден разговор. Носете го Omi денес и снимете разговор. Откако Omi ќе го обработи, резимето и задачите се појавуваат на почетниот екран.';
+      'Стоматолошката ординација мора да го помести вашето чистење од четврток. Понудија петок во 10 и ќе го чуваат ако се јавите до среда.';
 
   @override
-  String get homeSampleConversationTask => 'Носете го Omi денес и снимете разговор.';
+  String get homeSampleConversationTask =>
+      'Јавете се во стоматолошката ординација до среда за да потврдите петок во 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Дали е тоа твојот нов Omi?';
+  String get homeSampleConversationLine1 =>
+      'Добар ден, од стоматолошката ординација сме. Мора да го поместиме вашето чистење во четврток.';
 
   @override
-  String get homeSampleConversationLine2 => 'Да. Го носам денес за да снимам разговор.';
+  String get homeSampleConversationLine2 => 'Петок би можел да ми одговара. Ќе проверам и ќе ве повикам.';
 
   @override
-  String get homeSampleConversationLine3 => 'И потоа добиваш резиме и задачи?';
+  String get homeSampleConversationLine3 => 'Во ред. Петок во 10 е слободно. Јавете се до среда и ќе го чуваме.';
 }

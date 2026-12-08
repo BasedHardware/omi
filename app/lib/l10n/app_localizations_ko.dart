@@ -8280,6 +8280,14 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return '무료 체험은 $date까지입니다. 그 전에는 요금이 청구되지 않습니다.';
+  }
+
+  @override
+  String get keepMyTrial => '체험 유지';
+
+  @override
   String get ifYouCancel => '취소하면:';
 
   @override
@@ -16866,9 +16874,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get onboardingAgentExample47 => '바질이 시들고 있다고 했어요. 물 줄 때를 알려 드릴까요?';
 
   @override
-  String get homeListeningHintTitle => '대화가 여기에 표시됩니다';
-
-  @override
   String get homeListeningHintMessage => '평소처럼 대화하세요. 대화를 마치고 몇 분 후에 요약이 표시됩니다.';
 
   @override
@@ -16879,17 +16884,17 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      '이 샘플은 Omi가 대화로 무엇을 만드는지 보여줍니다. 오늘 Omi를 착용하고 대화를 녹음해 보세요. Omi가 처리하면 요약과 할 일이 홈에 표시됩니다.';
+      '치과에서 목요일 스케일링 예약을 옮겨야 한다고 합니다. 금요일 10시를 제안했고, 수요일까지 다시 전화하면 잡아 두겠다고 했습니다.';
 
   @override
-  String get homeSampleConversationTask => '오늘 Omi를 착용하고 대화를 녹음하기.';
+  String get homeSampleConversationTask => '수요일까지 치과에 전화해서 금요일 10시 확정하기';
 
   @override
-  String get homeSampleConversationLine1 => '그게 새 Omi야?';
+  String get homeSampleConversationLine1 => '안녕하세요, 치과입니다. 목요일 스케일링 예약을 옮겨야 할 것 같아요.';
 
   @override
-  String get homeSampleConversationLine2 => '응. 대화를 녹음하려고 오늘 차고 있어.';
+  String get homeSampleConversationLine2 => '금요일은 괜찮을 수도 있어요. 확인하고 다시 전화드릴게요.';
 
   @override
-  String get homeSampleConversationLine3 => '그러고 나면 요약이랑 할 일을 받는 거야?';
+  String get homeSampleConversationLine3 => '네. 금요일 10시가 비어 있어요. 수요일까지 전화 주시면 잡아 둘게요.';
 }

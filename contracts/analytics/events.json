@@ -4421,6 +4421,11 @@
         "hasDetails": {
           "type": "bool",
           "wire_name": "has_details"
+        },
+        "trialNotice": {
+          "type": "int",
+          "wire_name": "trial_notice",
+          "optional": true
         }
       },
       "consumers": [
@@ -4454,6 +4459,11 @@
             "none",
             "unknown"
           ]
+        },
+        "trialNotice": {
+          "type": "int",
+          "wire_name": "trial_notice",
+          "optional": true
         }
       },
       "consumers": [
@@ -4487,6 +4497,11 @@
             "none",
             "unknown"
           ]
+        },
+        "trialNotice": {
+          "type": "int",
+          "wire_name": "trial_notice",
+          "optional": true
         }
       },
       "consumers": [

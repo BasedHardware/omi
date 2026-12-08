@@ -8429,6 +8429,14 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Ваш бесплатный пробный период длится до $date. До этого вы ничего не платите.';
+  }
+
+  @override
+  String get keepMyTrial => 'Оставить пробный период';
+
+  @override
   String get ifYouCancel => 'Если вы отмените:';
 
   @override
@@ -17164,9 +17172,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get onboardingAgentExample47 => 'Вы сказали, что базилик вянет. Напомнить о поливе?';
 
   @override
-  String get homeListeningHintTitle => 'Ваш разговор появится здесь';
-
-  @override
   String get homeListeningHintMessage =>
       'Говорите как обычно. Краткое содержание появится через несколько минут после окончания.';
 
@@ -17178,17 +17183,19 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Этот пример показывает, что Omi делает из разговора. Наденьте Omi сегодня и запишите разговор. Когда Omi его обработает, краткое содержание и задачи появятся на главной.';
+      'Стоматология должна перенести вашу чистку зубов с четверга. Предложили пятницу в 10 и оставят время, если вы перезвоните до среды.';
 
   @override
-  String get homeSampleConversationTask => 'Наденьте Omi сегодня и запишите разговор.';
+  String get homeSampleConversationTask => 'Позвонить в стоматологию до среды и подтвердить пятницу в 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Это твой новый Omi?';
+  String get homeSampleConversationLine1 =>
+      'Здравствуйте, это стоматология. Нам нужно перенести вашу чистку в четверг.';
 
   @override
-  String get homeSampleConversationLine2 => 'Да. Ношу его сегодня, чтобы записать разговор.';
+  String get homeSampleConversationLine2 => 'Пятница может подойти. Я проверю и перезвоню.';
 
   @override
-  String get homeSampleConversationLine3 => 'А потом ты получишь краткое содержание и задачи?';
+  String get homeSampleConversationLine3 =>
+      'Хорошо. В пятницу в 10 свободно. Перезвоните до среды, и мы оставим это время за вами.';
 }

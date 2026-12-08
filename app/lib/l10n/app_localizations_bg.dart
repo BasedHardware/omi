@@ -8432,6 +8432,14 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Безплатният ви пробен период е до $date. Дотогава не плащате нищо.';
+  }
+
+  @override
+  String get keepMyTrial => 'Запази пробния период';
+
+  @override
   String get ifYouCancel => 'Ако отмените:';
 
   @override
@@ -17175,9 +17183,6 @@ class AppLocalizationsBg extends AppLocalizations {
   String get onboardingAgentExample47 => 'Казахте, че босилекът вехне. Да ви напомня ли да го полеете?';
 
   @override
-  String get homeListeningHintTitle => 'Разговорът ви ще се появи тук';
-
-  @override
   String get homeListeningHintMessage =>
       'Говорете както обикновено. Резюмето се появява няколко минути след като приключите.';
 
@@ -17189,17 +17194,18 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Този пример показва какво прави Omi от един разговор. Носете Omi днес и запишете разговор. След като Omi го обработи, резюмето и задачите се появяват на началния екран.';
+      'Зъболекарският кабинет трябва да премести почистването ви от четвъртък. Предложиха петък в 10 и ще го запазят, ако се обадите до сряда.';
 
   @override
-  String get homeSampleConversationTask => 'Носете Omi днес и запишете разговор.';
+  String get homeSampleConversationTask => 'Обадете се в зъболекарския кабинет до сряда, за да потвърдите петък в 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Това ли е новият ти Omi?';
+  String get homeSampleConversationLine1 =>
+      'Здравейте, от зъболекарския кабинет сме. Трябва да преместим почистването ви в четвъртък.';
 
   @override
-  String get homeSampleConversationLine2 => 'Да. Нося го днес, за да запиша разговор.';
+  String get homeSampleConversationLine2 => 'Петък може да ми е удобно. Ще проверя и ще ви се обадя.';
 
   @override
-  String get homeSampleConversationLine3 => 'И после получаваш резюме и задачи?';
+  String get homeSampleConversationLine3 => 'Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим.';
 }

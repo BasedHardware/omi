@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "మీ ఉచిత ట్రయల్ {date} వరకు ఉంటుంది. అంతకు ముందు మీరు ఏమీ చెల్లించరు.",
+    "keepMyTrial": "ట్రయల్ కొనసాగించండి",
     "ifYouCancel": "మీరు రద్దు చేసినట్లయితే:",
     "@ifYouCancel": {
         "description": "Header for consequences list"
@@ -12634,13 +12636,12 @@
     "yourDaysRecapTonight": "ఈ రాత్రి {time}కి సారాంశం",
     "yourDaysNextMonth": "తర్వాతి నెల",
     "yourDaysAskAboutWeek": "ఈ వారం గురించి అడగండి",
-    "homeListeningHintTitle": "మీ సంభాషణ ఇక్కడ కనిపిస్తుంది",
     "homeListeningHintMessage": "ఎప్పటిలాగే మాట్లాడండి. మీరు ముగించిన కొన్ని నిమిషాల తర్వాత సారాంశం కనిపిస్తుంది.",
     "homeSampleConversationTitle": "Omi తో మీ మొదటి రోజు",
     "homeSampleConversationLabel": "నమూనా",
-    "homeSampleConversationSummary": "ఒక సంభాషణ నుండి Omi ఏమి తయారు చేస్తుందో ఈ నమూనా చూపిస్తుంది. ఈరోజు మీ Omi ధరించి ఒక సంభాషణను రికార్డ్ చేయండి. Omi దాన్ని ప్రాసెస్ చేసిన తర్వాత, సారాంశం మరియు ఏవైనా పనులు హోమ్‌లో కనిపిస్తాయి.",
-    "homeSampleConversationTask": "ఈరోజు మీ Omi ధరించి ఒక సంభాషణను రికార్డ్ చేయండి.",
-    "homeSampleConversationLine1": "అది నీ కొత్త Omi నా?",
-    "homeSampleConversationLine2": "అవును. ఒక సంభాషణను రికార్డ్ చేయడానికి ఈరోజు దీన్ని ధరించాను.",
-    "homeSampleConversationLine3": "ఆ తర్వాత నీకు సారాంశం, పనులు వస్తాయా?"
+    "homeSampleConversationSummary": "డెంటల్ క్లినిక్ మీ గురువారం పళ్ల శుభ్రత సమయాన్ని మార్చాలి. వారు శుక్రవారం 10 గంటలు ఇచ్చారు, బుధవారం లోపు తిరిగి కాల్ చేస్తే దాన్ని ఉంచుతారు.",
+    "homeSampleConversationTask": "శుక్రవారం 10 గంటలు ఖరారు చేయడానికి బుధవారం లోపు డెంటల్ క్లినిక్‌కు కాల్ చేయండి",
+    "homeSampleConversationLine1": "నమస్తే, డెంటల్ క్లినిక్ నుంచి మాట్లాడుతున్నాం. మీ గురువారం శుభ్రత సమయాన్ని మార్చాల్సి ఉంది.",
+    "homeSampleConversationLine2": "శుక్రవారం కుదరవచ్చు. చూసి మళ్లీ కాల్ చేస్తాను.",
+    "homeSampleConversationLine3": "సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం."
 }
