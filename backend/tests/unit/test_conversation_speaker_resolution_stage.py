@@ -312,14 +312,23 @@ def test_cache_means_a_growing_conversation_embeds_each_segment_once(env, monkey
     assert set(stage.decode_cache(store['c1'])) == {f's{i}' for i in range(len(plan))}
 
 
-def test_owner_voiceprint_marks_the_owner_voice(env, monkeypatch):
+@pytest.mark.parametrize('entitlement_failed', [False, True])
+def test_owner_voiceprint_marks_the_owner_voice(env, monkeypatch, entitlement_failed):
     plan = [0, 1] * 6
     _install_audio(monkeypatch, plan)
     monkeypatch.setattr(stage.users_db, 'get_user_speaker_embedding', lambda uid: list(VOICES[0]))
+    if entitlement_failed:
+
+        def failed_entitlement(_uid):
+            raise RuntimeError('synthetic entitlement failure')
+
+        monkeypatch.setattr(stage, 'named_speaker_prompts_allowed', failed_entitlement)
     conversation = _conversation(plan)
 
     stage.resolve_speakers_for_processing('u1', conversation)
 
+    assert conversation.speaker_resolution.status == 'resolved'
+    assert conversation.speaker_resolution.owner_profile_compared is (None if entitlement_failed else True)
     for segment, voice in zip(conversation.transcript_segments, plan):
         assert segment.is_user is (voice == 0)
         if voice == 0:
@@ -1566,3 +1575,74 @@ def test_only_the_serve_cohort_widens_the_read_budget(monkeypatch, mode, widened
     assert session.verified_segment_ids == {'s0'}
     assert getattr(session, 'max_downloads', None) == (stage.PER_WINDOW_MAX_DOWNLOADS if widened else None)
     assert getattr(session, 'max_pcm_bytes', None) == (stage.PER_WINDOW_MAX_PCM_BYTES if widened else None)
+
+
+def test_owner_comparison_receipt_abstains_on_incompatible_owner_dimension_and_near_miss():
+    from utils.conversations.speaker_resolution_inputs import owner_comparison_receipt
+    from utils.stt.conversation_speakers import resolve_conversation_speakers
+
+    segments = [
+        TranscriptSegment(
+            id='s0',
+            text='Synthetic speech segment',
+            speaker='SPEAKER_00',
+            speaker_id=0,
+            is_user=False,
+            start=0.0,
+            end=6.0,
+        )
+    ]
+    vec64 = np.zeros(64, dtype=np.float32)
+    vec64[0] = 1.0
+    other64 = np.zeros(64, dtype=np.float32)
+    other64[1] = 1.0
+    stale_owner32 = np.zeros(32, dtype=np.float32)
+    stale_owner32[0] = 1.0
+
+    # Batch-authoritative pass: owner embedding has incompatible 32-dim shape while non-owner matches 64-dim.
+    res = resolve_conversation_speakers(
+        segments,
+        {'s0': vec64},
+        manual_speakers={},
+        voiceprints={'user': stale_owner32, 'person-1': other64},
+        embedding_seconds={'s0': 6.0},
+        grouping='batch_authoritative',
+        provider_keys={'s0': ('batch:1', 0)},
+    )
+    assert res is not None
+    segments[0].speaker_identity_status = SpeakerIdentityStatus.no_match
+    assert (
+        owner_comparison_receipt(
+            segments,
+            res.speaker_ids,
+            res.voice_identity_statuses,
+            owner_voiceprint_available=res.owner_voiceprint_available,
+            complete=res.coverage == 1.0,
+            voice_distances=res.voice_distances,
+        )
+        is None
+    )
+    # Near-miss owner distance (0.55 < 0.70) also abstains; distant (0.85 >= 0.70) certifies.
+    voice = res.speaker_ids['s0']
+    assert (
+        owner_comparison_receipt(
+            segments,
+            res.speaker_ids,
+            {voice: SpeakerIdentityStatus.no_match},
+            owner_voiceprint_available=True,
+            complete=True,
+            voice_distances={voice: {'user': 0.55}},
+        )
+        is None
+    )
+    assert (
+        owner_comparison_receipt(
+            segments,
+            res.speaker_ids,
+            {voice: SpeakerIdentityStatus.no_match},
+            owner_voiceprint_available=True,
+            complete=True,
+            voice_distances={voice: {'user': 0.85}},
+        )
+        is True
+    )

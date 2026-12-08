@@ -3756,29 +3756,26 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   /// Uploads pending phone WALs within a bounded burst window during a parked
   /// background uplink so large historical backlogs yield back to radio sleep.
-  /// Stops starting batches at the deadline and bypasses the budget under retention risk.
+  /// Always finishes the in-flight batch and bypasses the budget when
+  /// retention risk can refuse audio. The count cap refuses none, so its
+  /// backlog keeps the budget.
   Future<SyncLocalFilesResponse?> syncParkedBurst({
     IWalSyncProgressListener? progress,
     required Duration burstBudget,
   }) =>
-      _syncAll(
-        progress: progress,
-        liveCaptureOnly: false,
-        burstDeadline: retentionRisk == null ? _now().add(burstBudget) : null,
-      );
+      _syncAll(progress: progress, liveCaptureOnly: false, burstBudget: burstBudget);
 
   Future<SyncLocalFilesResponse?> _syncAll({
     IWalSyncProgressListener? progress,
     required bool liveCaptureOnly,
     Duration? maxCaptureAge,
-    DateTime? burstDeadline,
+    Duration? burstBudget,
   }) async {
     bool withinAge(Wal wal, int nowSeconds) =>
         maxCaptureAge == null || nowSeconds - wal.timerStart <= maxCaptureAge.inSeconds;
     final generation = _sessionGeneration;
     final cancellationEpoch = _syncCancellationEpoch;
     bool passCancelled() => cancellationEpoch != _syncCancellationEpoch;
-    bool burstExpired() => burstDeadline != null && !_now().isBefore(burstDeadline);
     // Start the pass before yielding to queued IO. A cancel during the flush
     // belongs to this pass and must never be cleared when the flush completes.
     _isCancelled = false;
@@ -3868,9 +3865,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
     int batchesCompleted = 0;
     int batchesFailed = 0;
-    // Let one batch finish even when preparation used the whole burst window;
-    // aborting and retrying a large multipart body every burst can make no progress.
-    bool burstBudgetReached() => (batchesCompleted + batchesFailed) > 0 && burstExpired();
     int corruptedCount = 0;
     // Consecutive 5xx refusals without server pacing guidance. Each unmetered
     // retry spends a full multipart body upload against a server that just
@@ -3899,6 +3893,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     _drainGroupCountedAt.removeWhere(
       (_, countedAt) => countedAt < shareWindowStart,
     );
+    final burstDeadline = burstBudget != null && retentionRisk?.refusesAudio != true
+        ? _now().add(burstBudget)
+        : null;
+    bool burstExpired() => burstDeadline != null && !_now().isBefore(burstDeadline);
+    // Let one batch finish even when preparation used the whole burst window;
+    // aborting and retrying a large multipart body every burst can make no progress.
+    bool burstBudgetReached() => (batchesCompleted + batchesFailed) > 0 && burstExpired();
     while (true) {
       if (!_isCurrent(generation) || passCancelled() || burstBudgetReached()) break;
       // Re-snapshot between batches so a newly captured WAL can preempt an

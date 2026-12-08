@@ -143,15 +143,24 @@ class MobileBatchBuffer {
   /// [rescanMinInterval] (or once during an in-flight rescan) via
   /// [_refreshIfRefused] so skipped or throttled rescans never leave the buffer
   /// permanently stuck at budget after external deletions.
-  Future<void> initialize({DateTime? now}) async {
+  ///
+  /// In the [background], a rescan also waits until this buffer has written
+  /// since the last measured usage: external actors only delete, so without a
+  /// write the measured counts are still an upper bound and a rescan could only
+  /// lower them, which the budget-refusal refresh does when it matters (with no
+  /// UI on screen to stall). A locked phone whose batch lane re-initializes on
+  /// every re-authorization no longer enumerates Documents each time (SCA-7309).
+  Future<void> initialize({DateTime? now, bool background = false}) async {
     final timestamp = now ?? _now();
     if (!_scanned) {
       await directory.create(recursive: true);
       _setUsage(_retainedBatchAudioUsage(directory.path));
+      _measuredUsageVersion = _usageVersion;
       _scanned = true;
       _lastRefusalRefreshAt = timestamp;
       return;
     }
+    if (background && _usageVersion == _measuredUsageVersion) return;
     final elapsed = _lastRescanCompletedAt == null ? null : timestamp.difference(_lastRescanCompletedAt!);
     final throttled = elapsed != null && !elapsed.isNegative && elapsed < rescanMinInterval;
     if (!_nearBudgetLimit || throttled) return;
@@ -169,6 +178,8 @@ class MobileBatchBuffer {
   DateTime? _queuedRescanTimestamp;
   // Bumped by every count change other than a worker result.
   int _usageVersion = 0;
+  // [_usageVersion] when the counts were last measured from disk; equal means no write since.
+  int? _measuredUsageVersion;
 
   bool get _nearBudgetLimit => _files * 2 >= _fileLimit || _bytes * 2 >= maxBytes;
 
@@ -222,6 +233,7 @@ class MobileBatchBuffer {
       if (_usageVersion == version) {
         _files = usage.files;
         _bytes = usage.bytes;
+        _measuredUsageVersion = version;
       }
     }
   }
@@ -246,6 +258,7 @@ class MobileBatchBuffer {
     _lastRefusalRefreshAt = timestamp;
     try {
       _setUsage(_retainedBatchAudioUsage(directory.path));
+      _measuredUsageVersion = _usageVersion;
     } on FileSystemException {
       // A file the uploader deleted mid-scan, or no directory: keep the counts. The refusal
       // leaves the audio on the caller's live/WAL path, and a later scan corrects them.

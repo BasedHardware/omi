@@ -104,6 +104,105 @@ void main() {
         reason: 'repeated reauthorization retries below budget must not enumerate Documents');
   });
 
+  test('SCA-7309: background near-budget re-initializations with no write since the last scan never rescan', () async {
+    final retained = File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin')
+      ..writeAsBytesSync(List.filled(10, 1));
+    final buffer = MobileBatchBuffer(
+      directory: directory,
+      maxFiles: 2,
+      maxBytes: 100,
+      rescanMinInterval: const Duration(minutes: 2),
+      now: () => clock,
+      publish: (_) async {},
+    );
+    addTearDown(buffer.close);
+    await buffer.initialize();
+
+    final workersBefore = offUiIsolateWorkerCompletions;
+    for (var i = 0; i < 4; i++) {
+      clock = clock.add(const Duration(minutes: 3));
+      await buffer.initialize(background: true);
+    }
+    expect(
+      offUiIsolateWorkerCompletions,
+      workersBefore,
+      reason: 'external actors only delete: unchanged counts need no Documents enumeration',
+    );
+
+    // A write since the last measurement makes the next unthrottled background re-initialization rescan.
+    expect(buffer.append([1, 2, 3], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue);
+    buffer.seal();
+    await buffer.pending;
+    clock = clock.add(const Duration(minutes: 3));
+    await buffer.initialize(background: true);
+    expect(offUiIsolateWorkerCompletions, workersBefore + 1);
+    clock = clock.add(const Duration(minutes: 3));
+    await buffer.initialize(background: true);
+    expect(offUiIsolateWorkerCompletions, workersBefore + 1, reason: 'the scan measured that write');
+
+    // Foreground keeps the proactive rescan that recovers external deletions off the UI isolate.
+    retained.deleteSync();
+    clock = clock.add(const Duration(minutes: 3));
+    await buffer.initialize();
+    expect(offUiIsolateWorkerCompletions, workersBefore + 2);
+  });
+
+  test('SCA-7309: an external deletion with no background rescan is still recovered at the budget refusal', () async {
+    final retained = File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin')
+      ..writeAsBytesSync(List.filled(10, 1));
+    final buffer = MobileBatchBuffer(
+      directory: directory,
+      maxFiles: 1,
+      maxBytes: 100,
+      rescanMinInterval: const Duration(minutes: 2),
+      now: () => clock,
+      publish: (_) async {},
+    );
+    addTearDown(buffer.close);
+    await buffer.initialize();
+    retained.deleteSync();
+    clock = clock.add(const Duration(minutes: 3));
+    final workersBefore = offUiIsolateWorkerCompletions;
+    await buffer.initialize(background: true);
+    expect(offUiIsolateWorkerCompletions, workersBefore);
+    expect(
+      buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock),
+      isTrue,
+      reason: 'the refusal refresh re-reads the counts once the interval has passed',
+    );
+  });
+
+  test('SCA-7309: a locked lane re-authorizing near budget does not enumerate Documents', () async {
+    ListenClientState.instance.resetForTest(foreground: false);
+    File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin').writeAsBytesSync(List.filled(10, 1));
+    final buffer = MobileBatchBuffer(
+      directory: directory,
+      maxFiles: 1,
+      maxBytes: 100,
+      now: () => clock,
+      publish: (_) async {},
+    );
+    final lane = MobileStandardBatch(
+      buffer: buffer,
+      loadVad: () async => _NoopVad(),
+      freeDiskBytes: () async => 0, // Keeps _ready=false so every authorize() retries _initialize().
+      visibility: ListenClientState.instance,
+      ownerUid: () => 'u',
+      now: () => clock,
+    );
+    addTearDown(lane.close);
+    lane.authorize(true);
+    await lane.pendingInitialization;
+
+    final workersBefore = offUiIsolateWorkerCompletions;
+    for (var i = 0; i < 4; i++) {
+      clock = clock.add(const Duration(minutes: 3));
+      lane.authorize(true);
+      await lane.pendingInitialization;
+    }
+    expect(offUiIsolateWorkerCompletions, workersBefore);
+  });
+
   test('near-budget rescans are throttled by rescanMinInterval and resume once elapsed', () async {
     final retained = File('${directory.path}/audio_omimobilebatch_opus_16000_1_fs320_100.bin')
       ..writeAsBytesSync(List.filled(10, 1));

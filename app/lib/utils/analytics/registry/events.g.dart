@@ -3052,7 +3052,8 @@ final class SubscriptionCancelAbandoned extends RegisteredEvent {
 
 enum SubscriptionYearlySwitchShownSurface {
   home("home"),
-  plans("plans");
+  plans("plans"),
+  settings("settings");
   const SubscriptionYearlySwitchShownSurface(this.wireName);
   final String wireName;
 }
@@ -3068,7 +3069,8 @@ final class SubscriptionYearlySwitchShown extends RegisteredEvent {
 
 enum SubscriptionYearlySwitchOpenedSurface {
   home("home"),
-  plans("plans");
+  plans("plans"),
+  settings("settings");
   const SubscriptionYearlySwitchOpenedSurface(this.wireName);
   final String wireName;
 }
@@ -3084,7 +3086,8 @@ final class SubscriptionYearlySwitchOpened extends RegisteredEvent {
 
 enum SubscriptionYearlySwitchConfirmedSurface {
   home("home"),
-  plans("plans");
+  plans("plans"),
+  settings("settings");
   const SubscriptionYearlySwitchConfirmedSurface(this.wireName);
   final String wireName;
 }
@@ -3100,7 +3103,8 @@ final class SubscriptionYearlySwitchConfirmed extends RegisteredEvent {
 
 enum SubscriptionYearlySwitchSucceededSurface {
   home("home"),
-  plans("plans");
+  plans("plans"),
+  settings("settings");
   const SubscriptionYearlySwitchSucceededSurface(this.wireName);
   final String wireName;
 }
@@ -3116,7 +3120,8 @@ final class SubscriptionYearlySwitchSucceeded extends RegisteredEvent {
 
 enum SubscriptionYearlySwitchFailedSurface {
   home("home"),
-  plans("plans");
+  plans("plans"),
+  settings("settings");
   const SubscriptionYearlySwitchFailedSurface(this.wireName);
   final String wireName;
 }
@@ -3142,7 +3147,8 @@ final class SubscriptionYearlySwitchFailed extends RegisteredEvent {
 
 enum SubscriptionYearlySwitchDismissedSurface {
   home("home"),
-  plans("plans");
+  plans("plans"),
+  settings("settings");
   const SubscriptionYearlySwitchDismissedSurface(this.wireName);
   final String wireName;
 }

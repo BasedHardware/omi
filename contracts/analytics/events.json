@@ -4507,7 +4507,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4529,7 +4530,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4551,7 +4553,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4573,7 +4576,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },
@@ -4595,7 +4599,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         },
         "reason": {
@@ -4627,7 +4632,8 @@
           "wire_name": "surface",
           "values": [
             "home",
-            "plans"
+            "plans",
+            "settings"
           ]
         }
       },

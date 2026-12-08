@@ -40,12 +40,38 @@ def test_push_enabled_by_default_and_kill_switch_skips_io(destination, monkeypat
             'memo_token': 'opaque-token',
             'state': 'refused',
             'deleting': False,
+            'purge_staging': True,
         },
     )
     assert snapshot.call_count == 1
     monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'false')
     batch_go_privacy.push_owner_privacy(client, 'fixture')
     assert snapshot.call_count == send.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ('family', 'patch', 'purge_staging'),
+    [
+        ('users', {'data_protection_level': 'e2ee'}, True),
+        ('users', {'private_cloud_sync_enabled': False}, True),
+        ('account_deletions', {'wipe_status': 'pending_deletion'}, False),
+    ],
+)
+def test_only_user_policy_refusal_requests_staged_purge(destination, monkeypatch, family, patch, purge_staging):
+    client = MagicMock()
+    projection = batch_go_privacy.authority_fields(family, {}, patch, True)
+    projection['go_revision'] = DatetimeWithNanoseconds.from_rfc3339('2026-12-05T02:00:00Z')
+    client.collection.return_value.document.return_value.get.return_value.to_dict.return_value = projection
+    send = MagicMock()
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+
+    batch_go_privacy.push_owner_privacy(client, 'fixture')
+
+    send.assert_called_once()
+    body = send.call_args.args[1]
+    assert body['state'] == 'refused'
+    assert body['deleting'] is False
+    assert body.get('purge_staging', False) is purge_staging
 
 
 @pytest.mark.parametrize('change', ['level', 'migration-start', 'migration-finalize', 'cloud-sync'])

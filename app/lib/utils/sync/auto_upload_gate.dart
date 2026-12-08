@@ -31,11 +31,12 @@ AutoUploadOff? autoUploadOff() {
 /// behind the current batch are on their way then.
 AutoUploadOff? autoUploadOffShown({required bool syncing}) => syncing ? null : autoUploadOff();
 
-/// A recording on the phone that only a manual Sync moves while automatic upload is off: never
-/// attempted, bound for the cloud, not a backup copy of a saved conversation, not held for the user.
+/// A recording on the phone that only a manual Sync moves while automatic upload is off: bound for
+/// the cloud, not a backup copy of a saved conversation, not held for the user. One a Sync already
+/// tried counts too: its retry is an automatic upload, and none starts.
 bool walWaitsForManualSync(Wal wal) =>
     wal.status == WalStatus.miss &&
-    wal.syncDisplayState == WalSyncDisplayState.waiting &&
+    (wal.syncDisplayState == WalSyncDisplayState.waiting || wal.syncDisplayState == WalSyncDisplayState.retrying) &&
     !walIsOnDevice(wal) &&
     !wal.onDeviceOnly &&
     !wal.holdForUser &&

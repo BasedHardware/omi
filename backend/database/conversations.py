@@ -1019,6 +1019,8 @@ def _reapply_current_manual_assignments(uid: str, write_data: dict, existing: di
         for field in ('transcript_segments', 'transcript_segments_compressed', 'data_protection_level'):
             if field in existing:
                 write_data[field] = existing[field]
+        if isinstance(write_data.get('speaker_resolution'), dict):
+            write_data['speaker_resolution']['owner_profile_compared'] = None
         return
     receipt = decode_manual_speaker_assignments(
         uid, existing.get('manual_speaker_assignments'), bool(existing.get('manual_speaker_assignments_compressed'))
@@ -3284,6 +3286,17 @@ def get_home_hybrid_conversations(
     return [*recent_rows, *tail_rows]
 
 
+def prepare_mcp_card_for_read(data, uid):
+    if not data:
+        return None
+    prepared = prepare_conversation_for_read({**data, 'clock': None}, uid)
+    if prepared is not None:
+        # The card mask omits span bounds, so hydration can synthesize an
+        # arrival or replace a stored clock with the legacy fallback.
+        prepared.update(arrival_at=data.get('arrival_at'), clock=data.get('clock'))
+    return prepared
+
+
 def _prepare_mcp_conversation_for_read(data, uid):
     deadline = data.pop('_mcp_multipart_read_deadline', None)
     fence = data.pop('_mcp_multipart_fence', None)
@@ -3303,7 +3316,7 @@ def _prepare_mcp_conversation_for_read(data, uid):
         ):
             data.pop('transcript_segments')
             data['_mcp_transcript_unavailable'] = True
-    prepared = prepare_conversation_for_read(data, uid)
+    prepared = prepare_mcp_card_for_read(data, uid)
     if prepared is None:
         return None
     prepared.pop('transcript_correction_overlay', None)
@@ -3372,7 +3385,15 @@ def _fence_mcp_multipart_read(uid, prepared, deadline, fence):
     return prepared
 
 
-def _mcp_multipart_revision(uid: str, client: Any, doc_id: str, data: Dict[str, Any], raw: Any) -> Optional[str]:
+def _mcp_multipart_revision(
+    uid: str,
+    client: Any,
+    doc_id: str,
+    data: Dict[str, Any],
+    raw: Any,
+    *,
+    budget: Optional[ListReadBudget] = None,
+) -> Optional[str]:
     from google.api_core.exceptions import GoogleAPICallError
 
     from database import review_store
@@ -3387,7 +3408,7 @@ def _mcp_multipart_revision(uid: str, client: Any, doc_id: str, data: Dict[str, 
             overlay = data.get('transcript_correction_overlay')
             if overlay is None:
                 # Bind and render from the same legacy side document snapshot.
-                overlay = load_overlay_document(uid, doc_id, firestore_client=client)
+                overlay = load_overlay_document(uid, doc_id, firestore_client=client, read_budget=budget)
                 data['transcript_correction_overlay'] = overlay
             correction_digest = review_store.fingerprint(overlay)
     except (transcript_multipart.InvalidMultipartTranscript, review_store.ReviewConflict, GoogleAPICallError):
@@ -3409,6 +3430,7 @@ def get_mcp_conversations_by_id(
     firestore_client: Any = None,
     extra_field_paths: Optional[List[str]] = None,
     expected_transcript_revision: Optional[str] = None,
+    budget: Optional[ListReadBudget] = None,
 ) -> List[Dict[str, Any]]:
     """Return MCP card fields and transcript. An empty expected revision is a legacy inline cursor."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -3421,8 +3443,10 @@ def get_mcp_conversations_by_id(
         field_paths.extend(transcribing_hold.READ_FIELDS)
     if extra_field_paths:
         field_paths.extend(extra_field_paths)
-    deadline = transcript_multipart.ReadDeadline.start()
-    docs = client.get_all(doc_refs, field_paths=list(dict.fromkeys(field_paths)))
+    deadline = transcript_multipart.ReadDeadline.start(
+        budget.rpc_timeout() if budget is not None else transcript_multipart.READ_ATTEMPT_SECONDS
+    )
+    docs = budgeted_get_all(client, doc_refs, budget, field_paths=list(dict.fromkeys(field_paths)))
     conversations_by_id: Dict[str, Dict[str, Any]] = {}
     for doc in docs:
         if not doc.exists:
@@ -3438,7 +3462,7 @@ def get_mcp_conversations_by_id(
             if not data.get('is_locked'):
                 legacy = data.get('transcript_correction_overlay') is None
                 if not deadline.expired():
-                    revision = _mcp_multipart_revision(uid, client, doc.id, data, raw)
+                    revision = _mcp_multipart_revision(uid, client, doc.id, data, raw, budget=budget)
                 if revision is None:
                     data['_mcp_transcript_unavailable'] = True
                 elif expected_transcript_revision is None or expected_transcript_revision == revision:
@@ -6380,7 +6404,14 @@ def get_last_completed_conversation(uid: str) -> Optional[dict]:
 
 
 def promote_final_pass_if_current(
-    uid, conversation_id, segments, *, expected_updated_at, clock_offset, firestore_client=None
+    uid,
+    conversation_id,
+    segments,
+    *,
+    expected_updated_at,
+    clock_offset,
+    owner_profile_compared=False,
+    firestore_client=None,
 ):
     """Revision-fenced speaker-only promotion preserving the stored transcript."""
     if expected_updated_at is None or not authoritative_for(uid):
@@ -6433,6 +6464,16 @@ def promote_final_pass_if_current(
         )
         patch['speaker_resolution'] = {
             'status': 'resolved',
+            'owner_profile_compared': (
+                True
+                if owner_profile_compared
+                and all(
+                    s.get('speaker_identity_status') != 'no_match'
+                    or str(s.get('speaker_match_source') or '').startswith('final_centroid:')
+                    for s in patch['transcript_segments']
+                )
+                else None
+            ),
             'participant_speaker_ids': sorted(
                 {
                     s['speaker_id']

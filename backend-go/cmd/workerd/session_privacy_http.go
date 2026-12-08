@@ -11,12 +11,13 @@ const sessionPrivacyPath = "/internal/batch/privacy"
 
 type privacyWire struct {
 	batchWireVersion
-	UID        string    `json:"uid"`
-	Revision   time.Time `json:"revision"`
-	Generation *int64    `json:"generation"`
-	MemoToken  string    `json:"memo_token"`
-	State      string    `json:"state"`
-	Deleting   *bool     `json:"deleting"`
+	UID          string    `json:"uid"`
+	Revision     time.Time `json:"revision"`
+	Generation   *int64    `json:"generation"`
+	MemoToken    string    `json:"memo_token"`
+	State        string    `json:"state"`
+	Deleting     *bool     `json:"deleting"`
+	PurgeStaging bool      `json:"purge_staging"`
 }
 
 type privacyConversationWire struct {
@@ -34,6 +35,7 @@ func registerSessionPrivacy(mux *http.ServeMux, auth batchComputeEndpoint, store
 		notice := sessionprivacy.Notice{
 			UID: body.UID, Revision: body.Revision, Generation: *body.Generation, MemoToken: body.MemoToken,
 			Refused: body.State == "refused", Deleting: *body.Deleting,
+			PurgeStaging: body.PurgeStaging,
 		}
 		if !notice.Valid() {
 			batchComputeError(w, http.StatusBadRequest)

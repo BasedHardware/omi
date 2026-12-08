@@ -26,6 +26,8 @@ def test_pusher_auto_deploy_tracks_its_shared_lifecycle_and_observability_import
         'backend/pusher/**',
         'backend/omi_logging.py',
         'backend/charts/pusher/**',
+        # A monitoring-only change can invalidate source admission.
+        'backend/charts/monitoring/alerts/**',
         # Plan B B3: a qualification may deploy the backend-pusher role image.
         'backend/Dockerfile.roles',
         '.dockerignore',

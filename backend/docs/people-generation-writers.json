@@ -65,7 +65,7 @@
   "backend/database/users.py:count_people": "54cf3b477ae6f337ef65a3940e1a42f3b4c28537ed4ba0061c75b3d831489a31",
   "backend/database/users.py:create_person": "37ea280c3901d9d960bd060b1086a6b0161939fe145ab3b449b0995932e12632",
   "backend/database/users.py:delete_person": "9ed78c1d77f781df282c46b7375629900ce8d3551a65333b2ae6116aa263c30f",
-  "backend/database/users.py:get_people_by_ids": "36d1d34bc10a5890cd3f53badbb56ff94be324751ce449c6283cf17efc582542",
+  "backend/database/users.py:get_people_by_ids": "619e4f8c58581c8f45e0af31f3562b21ce0cf8c1499f57233c947a36e18cbe5c",
   "backend/database/users.py:get_person": "c3052ea51b98c2d3215875b6c4e97bca73f6ba431d00e468d2f9daaa36e17ea9",
   "backend/database/users.py:get_person_speaker_embedding": "03020456cd72cffe2d18375e20f048ac0c983a49ef984be584a047a2de6692da",
   "backend/database/users.py:get_person_speech_samples_count": "4bb949457ff6aad3e469d546d24d2568099a20a4291787698a23fd1a91bdbf89",

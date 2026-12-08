@@ -10,6 +10,7 @@ overlay:
   conversations_v3: 'on'
   llm_gateway:
     env:
+      LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
       # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
       FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
       OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
@@ -329,6 +330,18 @@ overlay:
           secret:
             name: prod-omi-backend-secrets
             key: MCP_OAUTH_CLIENTS_JSON
+        OMI_PLUGIN_SIGNER_JSON:
+          secret:
+            name: prod-omi-backend-secrets
+            key: OMI_PLUGIN_SIGNER_JSON
+        OMI_PLUGIN_VERIFY_KEYS:
+          secret:
+            name: prod-omi-backend-secrets
+            key: OMI_PLUGIN_VERIFY_KEYS
+        OMI_PLUGIN_TRANSPORT_JSON:
+          secret:
+            name: prod-omi-backend-secrets
+            key: OMI_PLUGIN_TRANSPORT_JSON
         CONVERSATION_RELEVANCE_JEV_PERCENT:
           value: '100'
         NOTES_TIER_ESCALATION_ENABLED:
@@ -471,6 +484,18 @@ overlay:
           secret:
             name: prod-omi-backend-secrets
             key: POSTHOG_PROJECT_API_KEY
+        OMI_PLUGIN_SIGNER_JSON:
+          secret:
+            name: prod-omi-backend-secrets
+            key: OMI_PLUGIN_SIGNER_JSON
+        OMI_PLUGIN_VERIFY_KEYS:
+          secret:
+            name: prod-omi-backend-secrets
+            key: OMI_PLUGIN_VERIFY_KEYS
+        OMI_PLUGIN_TRANSPORT_JSON:
+          secret:
+            name: prod-omi-backend-secrets
+            key: OMI_PLUGIN_TRANSPORT_JSON
         PROACTIVITY_REDIS_HOST:
           config_map:
             name: prod-omi-backend-config
@@ -673,12 +698,23 @@ overlay:
           MCP_OAUTH_CLIENTS_JSON:
             secret: MCP_OAUTH_CLIENTS_JSON
             version: latest
+          OMI_PLUGIN_SIGNER_JSON:
+            secret: OMI_PLUGIN_SIGNER_JSON
+            version: latest
+          OMI_PLUGIN_VERIFY_KEYS:
+            secret: OMI_PLUGIN_VERIFY_KEYS
+            version: latest
+          OMI_PLUGIN_TRANSPORT_JSON:
+            secret: OMI_PLUGIN_TRANSPORT_JSON
+            version: latest
           # Google Play Billing account-id HMAC key. Create the secret (32+ random chars) and grant
           # backend-runtime@ secretAccessor before the first deploy of this config.
           PLAY_ACCOUNT_ID_HMAC_KEY:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+          LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
@@ -1185,7 +1221,18 @@ overlay:
           DREAM_AGENT_FEEDBACK_SALT:
             secret: DREAM_AGENT_FEEDBACK_SALT
             version: latest
+          OMI_PLUGIN_SIGNER_JSON:
+            secret: OMI_PLUGIN_SIGNER_JSON
+            version: latest
+          OMI_PLUGIN_VERIFY_KEYS:
+            secret: OMI_PLUGIN_VERIFY_KEYS
+            version: latest
+          OMI_PLUGIN_TRANSPORT_JSON:
+            secret: OMI_PLUGIN_TRANSPORT_JSON
+            version: latest
         env:
+          OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+          LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
@@ -1662,6 +1709,15 @@ overlay:
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
+          OMI_PLUGIN_SIGNER_JSON:
+            secret: OMI_PLUGIN_SIGNER_JSON
+            version: latest
+          OMI_PLUGIN_VERIFY_KEYS:
+            secret: OMI_PLUGIN_VERIFY_KEYS
+            version: latest
+          OMI_PLUGIN_TRANSPORT_JSON:
+            secret: OMI_PLUGIN_TRANSPORT_JSON
+            version: latest
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
         # The legacy fresh Sync rollout was retired without a replacement.
@@ -2132,6 +2188,15 @@ overlay:
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
+          OMI_PLUGIN_SIGNER_JSON:
+            secret: OMI_PLUGIN_SIGNER_JSON
+            version: latest
+          OMI_PLUGIN_VERIFY_KEYS:
+            secret: OMI_PLUGIN_VERIFY_KEYS
+            version: latest
+          OMI_PLUGIN_TRANSPORT_JSON:
+            secret: OMI_PLUGIN_TRANSPORT_JSON
+            version: latest
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
         - SONIOX_ORDERED_FINALIZE
@@ -2151,6 +2216,8 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+          LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}

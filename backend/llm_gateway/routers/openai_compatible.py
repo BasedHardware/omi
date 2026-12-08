@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from utils.llm.idempotency_request import NOTES_V2_ROUTE
 from llm_gateway.gateway import idempotency
-from utils.llm import margin_attribution
+from utils.llm import background_flex, margin_attribution
 from llm_gateway.gateway.accounting import (
     AccountingContext,
     AttemptTrace,
@@ -47,6 +47,7 @@ from llm_gateway.gateway.executor import (
     ProviderRegistry,
     execute_chat_completion,
     BACKGROUND_FLEX_MAX_BUDGET_MS,
+    V3_SUMMARY_LANE,
     _map_provider_failure,  # type: ignore[reportPrivateUsage]  # shared gateway failure mapper
     output_budget_for,
     provider_request_for,
@@ -86,10 +87,12 @@ _THROTTLED_FAILURE_CLASSES = frozenset({FailureClass.BYOK_RATE_LIMIT, FailureCla
 # first line ending.
 
 
-def _background_flex_budget(request: Request, service: str) -> int | None:
+def _background_flex_budget(request: Request, service: str, lane: str) -> int | None:
     if service != 'backend':
         return None
-    raw = request.headers.get('x-omi-background-flex-budget-ms', '')
+    # Older backends could send a summary budget without enabling foreground takeover.
+    header = background_flex.SUMMARY_BUDGET_HEADER if lane == V3_SUMMARY_LANE else background_flex.BUDGET_HEADER
+    raw = request.headers.get(header, '')
     if not (raw.isascii() and raw.isdigit() and 1 <= len(raw) <= 6):
         return None
     budget = int(raw)
@@ -216,7 +219,7 @@ async def _create_chat_completion(
                 attempt_trace=attempt_trace,
                 max_provider_attempts=1 if keyed_request else None,
                 single_dispatch_flex=v2_trace is not None,
-                background_flex_budget_ms=_background_flex_budget(request, caller.name),
+                background_flex_budget_ms=_background_flex_budget(request, caller.name, resolved_route.lane.lane_id),
             )
         account(accounting_context)
         _safe_observe(

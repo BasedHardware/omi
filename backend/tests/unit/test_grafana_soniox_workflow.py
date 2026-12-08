@@ -24,8 +24,10 @@ def test_soniox_scope_is_prod_gated_and_skips_every_dashboard_write():
     assert inputs['alert_scope']['options'] == ['all', 'soniox-alert', 'sca-2116-page-alarms']
     assert inputs['alert_scope']['default'] == 'all'
     assert inputs['alert_operation']['options'] == ['apply', 'restore']
-    assert job['environment'] == "${{ matrix.environment == 'prod' && 'prod' || 'development' }}"
+    assert job['environment'] == 'prod'
+    assert job['if'] == "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
     assert job['concurrency']['group'] == 'grafana-alert-provisioning-${{ matrix.environment }}'
+    assert 'monitor.omiapi.com' not in WORKFLOW.read_text()
 
     assert (
         step_by_name(steps, 'Provision dashboards')['if']
@@ -128,8 +130,8 @@ def test_scoped_dispatch_wiring_is_pinned():
 def test_page_alarms_use_the_protected_job_and_upload_before_any_write():
     workflow = load_workflow()
     job = workflow['jobs']['provision']
-    assert job['if'] == "github.ref == 'refs/heads/main'"
-    assert job['environment'] == "${{ matrix.environment == 'prod' && 'prod' || 'development' }}"
+    assert job['if'] == "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
+    assert job['environment'] == 'prod'
     assert job['concurrency']['group'] == 'grafana-alert-provisioning-${{ matrix.environment }}'
     steps = job['steps']
     capture = step_by_name(steps, 'Capture the SCA-2116 page-alarm preimage')

@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple, cast
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from database.redis_db import bounded_redis
 from utils.executors import critical_executor, db_executor, run_blocking
 from utils.mcp_analytics import (
     authorization_outcome_for_code,
@@ -526,18 +527,24 @@ def handle_mcp_message(
     return create_mcp_error(msg_id, -32601, f"Method not found: {method}")
 
 
+def _charge_admission(uid: str) -> None:
+    with bounded_redis():
+        check_rate_limit_inline(uid, "mcp:sse")
+
+
 def _charge_write_bucket(auth_context: MCPAuthContext, policy_name: str) -> None:
-    if policy_name == "action_items:write":
-        # REST action-item writes use with_rate_limit(get_uid_from_mcp_api_key):
-        # charge the same per-UID bucket so hosted and REST share one counter.
-        check_rate_limit_inline(auth_context.uid, policy_name)
-    elif auth_context.memory_context is not None:
-        # Memory writes use with_rate_limit_context on REST: charge the same
-        # per-app/key bucket (OAuth grants carry grant_id/client_id through
-        # memory_context, so per-grant identity is preserved).
-        check_rate_limit_context(auth_context.memory_context, policy_name)
-    else:
-        check_rate_limit_inline(auth_context.uid, policy_name)
+    with bounded_redis():
+        if policy_name == "action_items:write":
+            # REST action-item writes use with_rate_limit(get_uid_from_mcp_api_key):
+            # charge the same per-UID bucket so hosted and REST share one counter.
+            check_rate_limit_inline(auth_context.uid, policy_name)
+        elif auth_context.memory_context is not None:
+            # Memory writes use with_rate_limit_context on REST: charge the same
+            # per-app/key bucket (OAuth grants carry grant_id/client_id through
+            # memory_context, so per-grant identity is preserved).
+            check_rate_limit_context(auth_context.memory_context, policy_name)
+        else:
+            check_rate_limit_inline(auth_context.uid, policy_name)
 
 
 def _write_bucket_failure(exc: HTTPException) -> Tuple[str, str, str, str]:
@@ -612,8 +619,9 @@ async def dispatch_message(
     message: Dict[str, Any],
     request: McpRequestContext,
 ) -> Optional[Dict[str, Any]]:
-    """Dispatch one message: write-bucket charge on critical_executor, then the
-    sync handler on db_executor."""
+    """Handle control messages inline and send tool calls to the DB executor."""
+    if message.get("method") != "tools/call":
+        return handle_mcp_message(auth_context, message, request)
     policy = _write_rate_policy(auth_context, message, request)
     if policy is not None:
         try:
@@ -835,6 +843,9 @@ def _emit_request_observability(
     client_name: str,
     tool_name: Optional[str],
     duration_ms: float,
+    auth_ms: float,
+    admission_ms: float,
+    dispatch_ms: float,
 ) -> None:
     """The 100% ``mcp_request`` structured log plus the daily ``MCP Active`` marker."""
     log_mcp_request(
@@ -847,6 +858,9 @@ def _emit_request_observability(
         http_status=http_status,
         path=path_kind,
         duration_ms=duration_ms,
+        auth_ms=auth_ms,
+        admission_ms=admission_ms,
+        dispatch_ms=dispatch_ms,
         tool_name=tool_name,
     )
     schedule_mcp_active(
@@ -874,8 +888,13 @@ async def handle_post_request(
     method_enums: List[str] = []
     message_count = 0
     tool_name: Optional[str] = None
+    is_batch = False
+    auth_ms = admission_ms = dispatch_ms = 0.0
     try:
-        auth_context = await run_blocking(db_executor, authenticate_mcp_request, authorization, request)
+        try:
+            auth_context = await run_blocking(db_executor, authenticate_mcp_request, authorization, request)
+        finally:
+            auth_ms = (time.monotonic() - started_at) * 1_000
         if not auth_context:
             raise invalid_mcp_auth_exception(path_kind=path_kind)
         uid = auth_context.uid
@@ -941,8 +960,12 @@ async def handle_post_request(
 
         # Admission-level rate limiting: one mcp:sse charge per JSON-RPC message,
         # including notifications, before any message executes.
-        for _ in messages:
-            await run_blocking(critical_executor, check_rate_limit_inline, uid, "mcp:sse")
+        admission_started = time.monotonic()
+        try:
+            for _ in messages:
+                await run_blocking(critical_executor, _charge_admission, uid)
+        finally:
+            admission_ms = (time.monotonic() - admission_started) * 1_000
 
         tool_calls = [message for message in messages if message.get("method") == "tools/call"]
         tool_name = None
@@ -952,10 +975,14 @@ async def handle_post_request(
             tool_name = name if isinstance(name, str) and name else None
 
         responses: List[Dict[str, Any]] = []
-        for message in messages:
-            response = await dispatch_message(auth_context, message, request_context)
-            if response:
-                responses.append(response)
+        dispatch_started = time.monotonic()
+        try:
+            for message in messages:
+                response = await dispatch_message(auth_context, message, request_context)
+                if response:
+                    responses.append(response)
+        finally:
+            dispatch_ms = (time.monotonic() - dispatch_started) * 1_000
 
         if all_notifications:
             http_status = 202
@@ -970,6 +997,9 @@ async def handle_post_request(
         http_status = exc.status_code
         raise
     finally:
+        duration_ms = (time.monotonic() - started_at) * 1_000
+        method = "batch" if is_batch else next(iter(method_enums), "unknown")
+        tool_metrics.record_request_duration(method, duration_ms)
         _emit_request_observability(
             uid=uid,
             auth_type=auth_type,
@@ -981,7 +1011,10 @@ async def handle_post_request(
             protocol_version=protocol_version,
             client_name=client_name,
             tool_name=tool_name,
-            duration_ms=(time.monotonic() - started_at) * 1_000,
+            duration_ms=duration_ms,
+            auth_ms=auth_ms,
+            admission_ms=admission_ms,
+            dispatch_ms=dispatch_ms,
         )
 
 

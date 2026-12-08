@@ -855,9 +855,12 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     }
     final state = wal.syncDisplayState;
     var (color, _, label) = _rowVisual(state, rejectionReason: wal.uploadRejectionReason);
+    final off = autoUploadOffShown(syncing: context.read<SyncProvider>().syncState.isSyncing);
     if (state == WalSyncDisplayState.waiting) {
-      final off = autoUploadOffShown(syncing: context.read<SyncProvider>().syncState.isSyncing);
       label = walWaitingLabel(block ?? [wal], context.l10n, off);
+    } else if (state == WalSyncDisplayState.retrying && off != null && (block ?? [wal]).any(walWaitsForManualSync)) {
+      // No retry starts by itself while automatic upload is off.
+      (color, label) = (OmiColors.textTertiary, context.l10n.syncStatusAutoUploadOff);
     }
     // On-device WALs surface their transfer state instead of "Waiting to sync".
     final onDevice = wal.storage == WalStorage.sdcard || wal.storage == WalStorage.flashPage;

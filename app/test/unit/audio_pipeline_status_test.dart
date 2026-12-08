@@ -72,12 +72,23 @@ void main() {
       expect(_status(rows, manualSyncOnly: true, transfer: true).state, AudioPipelineState.catchingUp);
     });
 
-    test('only a never-attempted phone recording counts: pendant audio and retries keep their state', () {
+    test('only a phone recording bound for the cloud counts: pendant audio and backup copies keep their state', () {
       expect(_status([_wal(minutes: 30, storage: WalStorage.sdcard)], manualSyncOnly: true).state,
           AudioPipelineState.onDevice);
-      expect(_status([_wal(minutes: 5, retryCount: 1)], manualSyncOnly: true).state, AudioPipelineState.uploading);
       expect(
           _status([_wal(minutes: 5, conversationId: 'conv-1')], manualSyncOnly: true).state, AudioPipelineState.calm);
+    });
+
+    test('a recording a Sync already tried is not uploading: no automatic retry comes for it', () {
+      for (final tries in [1, 2]) {
+        final rows = [_wal(minutes: 5, retryCount: tries)];
+        expect(_status(rows, manualSyncOnly: true).state, AudioPipelineState.autoUploadOff, reason: '$tries tries');
+        expect(_status(rows, manualSyncOnly: true, online: false).state, AudioPipelineState.autoUploadOff);
+        expect(_status(rows).state, AudioPipelineState.uploading, reason: 'automatic upload on: it retries');
+      }
+      expect(_status([_wal(minutes: 5, retryCount: 1)], manualSyncOnly: true, failing: true).state,
+          AudioPipelineState.notUploading,
+          reason: 'a failure still wins');
     });
   });
 
