@@ -11,8 +11,8 @@ name: Backend Emulator Proofs
 # .github/failure-classes/FC-daily-memory-sweep-fence.json listed it as that
 # class's canonical prevention artifact.
 #
-# This lane is not in branch protection, so it reports without blocking. Promote
-# it to a required check once it has a stable green history.
+# This check is required (ruleset 28966904), so it must report on every pull
+# request: an absent check blocks admission as surely as a failing one.
 
 on:
   # Nightly calls run these same jobs against one immutable main snapshot.
@@ -23,148 +23,15 @@ on:
         type: string
         required: false
         default: ''
+  # Every pull request starts this workflow so the required "Backend emulator
+  # proofs" check always reports. The proof scope is the `emulator-proofs` preset
+  # in .github/actions/ci-tier/backend_unit_scope.py, resolved by the scope step:
+  # an eligible change runs the proofs, and a path-ineligible change reports the
+  # same check with every proof step skipped. A `paths` filter
+  # here cannot do that -- a filtered-out pull request leaves the required check
+  # absent, which blocks admission (#27478, SCA-6392).
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - 'backend/utils/memory/**'
-      - 'backend/database/**'
-      - 'backend/models/memory_apply.py'
-      - 'backend/models/daily_sweep_dispatch.py'
-      - 'backend/utils/llm/memories.py'
-      - 'backend/models/product_memory.py'
-      - 'backend/scripts/*_emulator_test.py'
-      - 'backend/tests/integration/test_record_custody_append_emulator.py'
-      - 'backend/tests/unit/test_record_seal_nojob_emulator.py'
-      - 'backend/testing/lifecycle_properties/**'
-      - 'backend/testing/lifecycle_sim/**'
-      - 'backend/scripts/run-emulator-proofs.sh'
-      - 'backend/llm_gateway/**'
-      - 'backend/tests/integration/test_llm_gateway_idempotency_firestore.py'
-      - 'backend/tests/integration/test_summary_task_promotion_emulator.py'
-      - 'backend/tests/integration/test_candidate_accept_expiry_emulator.py'
-      - 'backend/tests/unit/test_enrichment_age_gate_unpark_emulator.py'
-      - 'backend/scripts/unpark_enrichment_age_gate.py'
-      - 'backend/testing/replay_harness/**'
-      - 'backend/testing/hermetic_network.py'
-      - 'backend/testing/store_fixtures.py'
-      - 'backend/tests/integration/test_replay_harness_firestore.py'
-      - 'backend/tests/unit/test_replay_harness*.py'
-      - 'backend/utils/conversations/**'
-      - 'backend/services/conversation_finalization.py'
-      - 'backend/routers/conversation_finalization.py'
-      - 'backend/tests/integration/test_replay_harness_titling_firestore.py'
-      - 'backend/utils/batch_pipeline/**'
-      - 'backend/config/record_*.py'
-      - 'backend/config/batch_pipeline*.py'
-      - 'backend/config/audio_archive.py'
-      - 'backend/config/policy/**'
-      - 'backend/utils/executors.py'
-      - 'backend/testing/pipeline_sim/clock.py'
-      - 'backend/utils/other/storage.py'
-      - 'backend/utils/other/local_storage.py'
-      - 'backend/utils/other/raw_audio*.py'
-      - 'backend/pylock.toml'
-      - 'firebase.json'
-      - 'firestore.rules'
-      - '.github/workflows/backend-emulator-proofs.yml'
-      # #26303: derived from the static import closure of every suite run-emulator-proofs.sh runs
-      # (the closure the pipeline lab's `affected` computes), so a change to a file a proof imports runs the proofs.
-      # Re-derive when a proof is added.
-      - 'backend/config/*.py'
-      - 'backend/deploy/*.py'
-      - 'backend/diarizer/*.py'
-      - 'backend/models/*.py'
-      - 'backend/omi_logging.py'
-      - 'backend/routers/*.py'
-      - 'backend/routers/listen/**'
-      - 'backend/scripts/__init__.py'
-      - 'backend/scripts/audit_conversation_purge_remainders.py'
-      - 'backend/scripts/backend_import_graph.py'
-      - 'backend/scripts/batch_pipeline_poll_state_census.py'
-      - 'backend/scripts/check_cloud_run_env_drift.py'
-      - 'backend/scripts/reconcile_batch_projection_ghost_holds.py'
-      - 'backend/services/*.py'
-      - 'backend/services/users/**'
-      - 'backend/testing/batch_push_chain/**'
-      - 'backend/testing/firestore_read_budget.py'
-      - 'backend/testing/listen_pusher_stack/**'
-      - 'backend/testing/outbox_sim.py'
-      - 'backend/testing/parity_pack_v0/**'
-      - 'backend/testing/pipeline_sim/**'
-      - 'backend/tests/__init__.py'
-      - 'backend/tests/conftest.py'
-      - 'backend/tests/integration/test_batch_allowance_holds.py'
-      - 'backend/tests/integration/test_batch_held_dead_letter_firestore.py'
-      - 'backend/tests/integration/test_batch_pipeline_intake_firestore.py'
-      - 'backend/tests/integration/test_batch_pipeline_live_firestore.py'
-      - 'backend/tests/integration/test_batch_pipeline_projection_firestore.py'
-      - 'backend/tests/integration/test_batch_pipeline_projection_followup_firestore.py'
-      - 'backend/tests/integration/test_batch_pipeline_silence_sizing_firestore.py'
-      - 'backend/tests/integration/test_batch_projection_ghost_holds_firestore.py'
-      - 'backend/tests/integration/test_batch_projection_held_dead_letter_firestore.py'
-      - 'backend/tests/integration/test_batch_push_wakes_whole_chain_firestore.py'
-      - 'backend/tests/integration/test_conversation_batch_purge_emulator.py'
-      - 'backend/tests/integration/test_conversation_purge_coalescing_emulator.py'
-      - 'backend/tests/integration/test_conversation_purge_mixed_version_emulator.py'
-      - 'backend/tests/integration/test_conversations_v3_finish_emulator.py'
-      - 'backend/tests/integration/test_firestore_read_budget_batch_unit.py'
-      - 'backend/tests/integration/test_firestore_read_budget_conversation_page.py'
-      - 'backend/tests/integration/test_firestore_read_budget_idle.py'
-      - 'backend/tests/integration/test_firestore_read_budget_sync.py'
-      - 'backend/tests/integration/test_held_custody_conformance.py'
-      - 'backend/tests/integration/test_held_partial_cursor_emulator.py'
-      - 'backend/tests/integration/test_parity_outbox_durability.py'
-      - 'backend/tests/integration/test_partial_pull_conformance.py'
-      - 'backend/tests/integration/test_pending_deletion_conformance.py'
-      - 'backend/tests/integration/test_pipeline_ledger_firestore.py'
-      - 'backend/tests/integration/test_pull_batch_parity.py'
-      - 'backend/tests/integration/test_recovery_admission_conformance.py'
-      - 'backend/tests/integration/test_recovery_custody_conformance.py'
-      - 'backend/tests/integration/test_replay_harness_privacy_firestore.py'
-      - 'backend/tests/integration/test_screen_sync_frame_queue_emulator.py'
-      - 'backend/tests/integration/test_store_conformance.py'
-      - 'backend/tests/integration/test_summary_debt_repair_firestore.py'
-      - 'backend/tests/integration/test_sync_reprocess_emulator.py'
-      - 'backend/tests/support/__init__.py'
-      - 'backend/tests/support/lifecycle_ast.py'
-      - 'backend/tests/support/lifecycle_state_table.py'
-      - 'backend/tests/support/lifecycle_writer_inventory.py'
-      - 'backend/tests/support/pre_coalescing_worker.py'
-      - 'backend/tests/unit/__init__.py'
-      - 'backend/tests/unit/fixtures/__init__.py'
-      - 'backend/tests/unit/fixtures/batch_shadow_metadata_query.py'
-      - 'backend/tests/unit/fixtures/legacy_projection_release.py'
-      - 'backend/tests/unit/fixtures/strict_firestore_transaction.py'
-      - 'backend/tests/unit/test_batch_pipeline_artifacts.py'
-      - 'backend/tests/unit/test_batch_pipeline_owner_chain_projection.py'
-      - 'backend/tests/unit/test_batch_pipeline_projection_release.py'
-      - 'backend/tests/unit/test_batch_pipeline_scheduler.py'
-      - 'backend/tests/unit/test_candidate_accept_expiry.py'
-      - 'backend/tests/unit/test_record_wal_handoff_emulator.py'
-      - 'backend/utils/*.py'
-      - 'backend/utils/account_cutover/**'
-      - 'backend/utils/agent_capabilities/**'
-      - 'backend/utils/capture/**'
-      - 'backend/utils/enrichment/**'
-      - 'backend/utils/home_feed/**'
-      - 'backend/utils/llm/**'
-      - 'backend/utils/llms/**'
-      - 'backend/utils/mcp_server/**'
-      - 'backend/utils/media/**'
-      - 'backend/utils/messaging/**'
-      - 'backend/utils/observability/**'
-      - 'backend/utils/open_loops/**'
-      - 'backend/utils/other/**'
-      - 'backend/utils/retrieval/**'
-      - 'backend/utils/rollout/**'
-      - 'backend/utils/screen_frames/**'
-      - 'backend/utils/speaker_tag_prompts/**'
-      - 'backend/utils/speakers/**'
-      - 'backend/utils/stt/**'
-      - 'backend/utils/sync/**'
-      - 'backend/utils/task_intelligence/**'
-      - 'backend/utils/translation_core/**'
-      - 'backend/utils/workers/**'
 
   merge_group:
     types: [checks_requested]
@@ -197,12 +64,36 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+          # A pull request needs its merge base, so fetch full history without
+          # blobs there; every other event keeps the one-commit checkout. The
+          # depth must be the string '0': a bare 0 is falsy in expressions.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          filter: ${{ github.event_name == 'pull_request' && 'blob:none' || '' }}
           sparse-checkout: |
             .github
             backend
             contracts
             scripts
 
+      - id: pr-diff
+        if: github.event_name == 'pull_request'
+        name: Read pull-request changed paths
+        timeout-minutes: 5
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -uo pipefail
+          # Resolve the pull request's merge base against a live base ref. A
+          # failed lookup leaves an empty list, and the scope step then runs
+          # the proofs rather than skipping them.
+          changed_files="$RUNNER_TEMP/backend-emulator-pr-files.nul"
+          : > "$changed_files"
+          if git fetch --no-tags --filter=blob:none origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" \
+            && scripts/changed-files --null "origin/$BASE_REF...$HEAD_SHA" > "$RUNNER_TEMP/pr-files.raw"; then
+            mv "$RUNNER_TEMP/pr-files.raw" "$changed_files"
+          fi
+          printf 'changed_files_file=%s\n' "$changed_files" >> "$GITHUB_OUTPUT"
       - id: merge-group-diff
         if: github.event_name == 'merge_group'
         name: Read merge-group changed paths
@@ -224,26 +115,31 @@ jobs:
           changed_files="$RUNNER_TEMP/backend-emulator-merge-group-files.nul"
           scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA" > "$changed_files"
           printf 'changed_files_file=%s\n' "$changed_files" >> "$GITHUB_OUTPUT"
-      - id: merge-group-scope
-        if: github.event_name == 'merge_group'
+      # The required check reports on every pull request. The scope step decides
+      # from the same path list the merge group reads; anything unresolved
+      # applies, and the heavy steps below stay skipped only on a literal false.
+      - id: scope
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         name: Decide whether the emulator proofs apply
         env:
           EVENT_NAME: ${{ github.event_name }}
-          CHANGED_FILES_FILE: ${{ steps.merge-group-diff.outputs.changed_files_file }}
+          CHANGED_FILES_FILE: ${{ steps.pr-diff.outputs.changed_files_file || steps.merge-group-diff.outputs.changed_files_file }}
         run: |
           python3 .github/actions/ci-tier/backend_unit_scope.py \
-            --workflow .github/workflows/backend-emulator-proofs.yml --merge-group-filter pull_request
+            --workflow .github/workflows/backend-emulator-proofs.yml \
+            --paths-preset emulator-proofs \
+            --merge-group-filter pull_request
 
       # Keep this job successful for out-of-scope groups so its check reports
       # even when all setup and proof steps are skipped.
       - name: Set up Python
-        if: steps.merge-group-scope.outputs.applies != 'false'
+        if: steps.scope.outputs.applies != 'false'
         uses: actions/setup-python@v6
         with:
           python-version-file: backend/.python-version
 
       - name: Set up uv
-        if: steps.merge-group-scope.outputs.applies != 'false'
+        if: steps.scope.outputs.applies != 'false'
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
           # v7.4 resolves an exact version offline; 7.5 and later fetch the
@@ -256,14 +152,14 @@ jobs:
       # The Firestore emulator is a Java process. The runner's default JDK is
       # not guaranteed, so pin one rather than inherit whatever the image ships.
       - name: Set up Java
-        if: steps.merge-group-scope.outputs.applies != 'false'
+        if: steps.scope.outputs.applies != 'false'
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Install backend dependencies
-        if: steps.merge-group-scope.outputs.applies != 'false'
+        if: steps.scope.outputs.applies != 'false'
         working-directory: backend
         run: |
           uv venv .venv
@@ -271,19 +167,19 @@ jobs:
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Identify runner audio package cache
-        if: steps.merge-group-scope.outputs.applies != 'false'
+        if: steps.scope.outputs.applies != 'false'
         id: lifecycle-image
         run: echo "imageos=${ImageOS:?}" >> "$GITHUB_OUTPUT"
 
       - name: Restore native audio replay packages
-        if: steps.merge-group-scope.outputs.applies != 'false'
+        if: steps.scope.outputs.applies != 'false'
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/native-audio-apt/*.deb
           key: native-audio-apt-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.lifecycle-image.outputs.imageos }}-ffmpeg-libopus0
 
       - name: Provision from existing package indexes
-        if: steps.merge-group-scope.outputs.applies != 'false'
+        if: steps.scope.outputs.applies != 'false'
         id: lifecycle-warm
         timeout-minutes: 3
         run: |
@@ -312,7 +208,7 @@ jobs:
           fi
 
       - name: Refresh lifecycle package indexes
-        if: steps.merge-group-scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'
+        if: steps.scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'
         timeout-minutes: 2
         # Run 44575827290 stalled downloading FFmpeg dependencies from the
         # runner's regional EC2 mirror. Use the signed Ubuntu HTTPS archives,
@@ -341,34 +237,34 @@ jobs:
           sudo apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
 
       - name: Download lifecycle packages
-        if: steps.merge-group-scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'
+        if: steps.scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'
         timeout-minutes: 4
         run: |
           sudo apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install --download-only -y redis-server ffmpeg libopus0
 
       - name: Install lifecycle local services
-        if: steps.merge-group-scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'
+        if: steps.scope.outputs.applies != 'false' && steps.lifecycle-warm.outputs.installed != 'true'
         timeout-minutes: 2
         run: |
           sudo env DEBIAN_FRONTEND=noninteractive \
             apt-get -c "$RUNNER_TEMP/lifecycle-apt.conf" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install --no-download -y redis-server ffmpeg libopus0
 
       - name: Verify lifecycle dependencies
-        if: steps.merge-group-scope.outputs.applies != 'false'
+        if: steps.scope.outputs.applies != 'false'
         run: |
           redis-server --version
           ffmpeg -version >/dev/null
           python -c 'from ctypes import CDLL; CDLL("libopus.so.0")'
 
       - name: Install firebase-tools
-        if: steps.merge-group-scope.outputs.applies != 'false'
+        if: steps.scope.outputs.applies != 'false'
         run: npm install -g firebase-tools@15
 
       # emulators:exec starts the emulator, exports FIRESTORE_EMULATOR_HOST from
       # firebase.json (127.0.0.1:8085), runs the command, and shuts down -- so a
       # failing proof cannot leave a stray emulator holding the port.
       - name: Run emulator proofs
-        if: steps.merge-group-scope.outputs.applies != 'false'
+        if: steps.scope.outputs.applies != 'false'
         run: |
           firebase emulators:exec \
             --only firestore \
