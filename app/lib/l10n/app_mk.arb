@@ -9959,6 +9959,9 @@
             }
         }
     },
+    "cancelTrialNotice": "Вашиот бесплатен пробен период трае до {date}. Дотогаш не плаќате ништо.",
+    "cancelTrialNoticeWithReminder": "Вашиот бесплатен пробен период трае до {date}. Дотогаш не плаќате ништо. Ќе ви испратиме известување 3 дена пред да заврши.",
+    "keepMyTrial": "Задржи го пробниот период",
     "ifYouCancel": "Доколку го отказеш:",
     "@ifYouCancel": {
         "description": "Header for consequences list"

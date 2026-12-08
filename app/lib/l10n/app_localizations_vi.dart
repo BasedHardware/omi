@@ -8403,6 +8403,19 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Bản dùng thử miễn phí của bạn kéo dài đến $date. Bạn không phải trả gì trước ngày đó.';
+  }
+
+  @override
+  String cancelTrialNoticeWithReminder(String date) {
+    return 'Bản dùng thử miễn phí của bạn kéo dài đến $date. Bạn không phải trả gì trước ngày đó. Chúng tôi gửi thông báo cho bạn 3 ngày trước khi kết thúc.';
+  }
+
+  @override
+  String get keepMyTrial => 'Giữ bản dùng thử';
+
+  @override
   String get ifYouCancel => 'Nếu bạn hủy:';
 
   @override

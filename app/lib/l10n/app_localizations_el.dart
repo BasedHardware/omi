@@ -8461,6 +8461,19 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Η δωρεάν δοκιμή σας διαρκεί έως τις $date. Μέχρι τότε δεν πληρώνετε τίποτα.';
+  }
+
+  @override
+  String cancelTrialNoticeWithReminder(String date) {
+    return 'Η δωρεάν δοκιμή σας διαρκεί έως τις $date. Μέχρι τότε δεν πληρώνετε τίποτα. Σας στέλνουμε ειδοποίηση 3 ημέρες πριν λήξει.';
+  }
+
+  @override
+  String get keepMyTrial => 'Διατήρηση δοκιμής';
+
+  @override
   String get ifYouCancel => 'Αν ακυρώσετε:';
 
   @override

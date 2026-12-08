@@ -8342,6 +8342,19 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'تستمر فترتك التجريبية المجانية حتى $date. لن تدفع شيئًا قبل ذلك.';
+  }
+
+  @override
+  String cancelTrialNoticeWithReminder(String date) {
+    return 'تستمر فترتك التجريبية المجانية حتى $date. لن تدفع شيئًا قبل ذلك. نرسل إليك إشعارًا قبل انتهائها بثلاثة أيام.';
+  }
+
+  @override
+  String get keepMyTrial => 'الاحتفاظ بفترتي التجريبية';
+
+  @override
   String get ifYouCancel => 'إذا ألغيت:';
 
   @override

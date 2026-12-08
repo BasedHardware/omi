@@ -8408,6 +8408,19 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Jūsų nemokamas bandomasis laikotarpis tęsiasi iki $date. Iki tol nieko nemokate.';
+  }
+
+  @override
+  String cancelTrialNoticeWithReminder(String date) {
+    return 'Jūsų nemokamas bandomasis laikotarpis tęsiasi iki $date. Iki tol nieko nemokate. Likus 3 dienoms iki pabaigos, atsiųsime jums pranešimą.';
+  }
+
+  @override
+  String get keepMyTrial => 'Palikti bandomąjį laikotarpį';
+
+  @override
   String get ifYouCancel => 'Jei atšauksite:';
 
   @override

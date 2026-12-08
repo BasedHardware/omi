@@ -9959,6 +9959,9 @@
             }
         }
     },
+    "cancelTrialNotice": "دوره آزمایشی رایگان شما تا {date} ادامه دارد. تا آن زمان هیچ هزینه‌ای نمی‌پردازید.",
+    "cancelTrialNoticeWithReminder": "دوره آزمایشی رایگان شما تا {date} ادامه دارد. تا آن زمان هیچ هزینه‌ای نمی‌پردازید. ۳ روز قبل از پایان آن برایتان اعلان می‌فرستیم.",
+    "keepMyTrial": "حفظ دوره آزمایشی",
     "ifYouCancel": "اگر لغو کنید:",
     "@ifYouCancel": {
         "description": "Header for consequences list"

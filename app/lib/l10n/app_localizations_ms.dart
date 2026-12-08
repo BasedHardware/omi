@@ -8420,6 +8420,19 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Percubaan percuma anda berlangsung hingga $date. Anda tidak membayar apa-apa sebelum itu.';
+  }
+
+  @override
+  String cancelTrialNoticeWithReminder(String date) {
+    return 'Percubaan percuma anda berlangsung hingga $date. Anda tidak membayar apa-apa sebelum itu. Kami menghantar pemberitahuan kepada anda 3 hari sebelum ia tamat.';
+  }
+
+  @override
+  String get keepMyTrial => 'Kekalkan Percubaan';
+
+  @override
   String get ifYouCancel => 'Jika anda membatalkan:';
 
   @override

@@ -9959,6 +9959,9 @@
             }
         }
     },
+    "cancelTrialNotice": "আপনার বিনামূল্যের ট্রায়াল {date} পর্যন্ত চলবে। তার আগে আপনাকে কিছুই দিতে হবে না।",
+    "cancelTrialNoticeWithReminder": "আপনার বিনামূল্যের ট্রায়াল {date} পর্যন্ত চলবে। তার আগে আপনাকে কিছুই দিতে হবে না। শেষ হওয়ার ৩ দিন আগে আমরা আপনাকে একটি নোটিফিকেশন পাঠাব।",
+    "keepMyTrial": "ট্রায়াল রাখুন",
     "ifYouCancel": "যদি আপনি বাতিল করেন:",
     "@ifYouCancel": {
         "description": "Header for consequences list"

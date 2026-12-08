@@ -8408,6 +8408,19 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'আপনার বিনামূল্যের ট্রায়াল $date পর্যন্ত চলবে। তার আগে আপনাকে কিছুই দিতে হবে না।';
+  }
+
+  @override
+  String cancelTrialNoticeWithReminder(String date) {
+    return 'আপনার বিনামূল্যের ট্রায়াল $date পর্যন্ত চলবে। তার আগে আপনাকে কিছুই দিতে হবে না। শেষ হওয়ার ৩ দিন আগে আমরা আপনাকে একটি নোটিফিকেশন পাঠাব।';
+  }
+
+  @override
+  String get keepMyTrial => 'ট্রায়াল রাখুন';
+
+  @override
   String get ifYouCancel => 'যদি আপনি বাতিল করেন:';
 
   @override

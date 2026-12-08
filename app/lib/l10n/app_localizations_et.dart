@@ -8395,6 +8395,19 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Sinu tasuta prooviperiood kestab kuni $date. Enne seda sa midagi ei maksa.';
+  }
+
+  @override
+  String cancelTrialNoticeWithReminder(String date) {
+    return 'Sinu tasuta prooviperiood kestab kuni $date. Enne seda sa midagi ei maksa. Saadame sulle teavituse 3 päeva enne selle lõppu.';
+  }
+
+  @override
+  String get keepMyTrial => 'Jäta prooviperiood alles';
+
+  @override
   String get ifYouCancel => 'Kui tühistate:';
 
   @override

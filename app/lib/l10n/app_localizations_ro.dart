@@ -8441,6 +8441,19 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Perioada ta de probă gratuită durează până pe $date. Până atunci nu plătești nimic.';
+  }
+
+  @override
+  String cancelTrialNoticeWithReminder(String date) {
+    return 'Perioada ta de probă gratuită durează până pe $date. Până atunci nu plătești nimic. Îți trimitem o notificare cu 3 zile înainte de final.';
+  }
+
+  @override
+  String get keepMyTrial => 'Păstrează perioada de probă';
+
+  @override
   String get ifYouCancel => 'Dacă anulezi:';
 
   @override

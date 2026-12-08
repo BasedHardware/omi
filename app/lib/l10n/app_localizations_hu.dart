@@ -8439,6 +8439,19 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Az ingyenes próbaidőszakod $date-ig tart. Addig nem fizetsz semmit.';
+  }
+
+  @override
+  String cancelTrialNoticeWithReminder(String date) {
+    return 'Az ingyenes próbaidőszakod $date-ig tart. Addig nem fizetsz semmit. 3 nappal a vége előtt értesítést küldünk.';
+  }
+
+  @override
+  String get keepMyTrial => 'Próbaidőszak megtartása';
+
+  @override
   String get ifYouCancel => 'Ha lemondod:';
 
   @override

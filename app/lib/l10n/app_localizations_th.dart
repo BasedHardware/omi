@@ -8356,6 +8356,19 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'ช่วงทดลองใช้ฟรีของคุณมีถึง $date คุณไม่ต้องจ่ายอะไรก่อนวันนั้น';
+  }
+
+  @override
+  String cancelTrialNoticeWithReminder(String date) {
+    return 'ช่วงทดลองใช้ฟรีของคุณมีถึง $date คุณไม่ต้องจ่ายอะไรก่อนวันนั้น เราจะส่งการแจ้งเตือนให้คุณ 3 วันก่อนสิ้นสุด';
+  }
+
+  @override
+  String get keepMyTrial => 'เก็บช่วงทดลองไว้';
+
+  @override
   String get ifYouCancel => 'หากคุณยกเลิก:';
 
   @override

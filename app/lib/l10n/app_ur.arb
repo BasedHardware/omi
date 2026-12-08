@@ -9959,6 +9959,9 @@
             }
         }
     },
+    "cancelTrialNotice": "آپ کا مفت ٹرائل {date} تک چلے گا۔ اس سے پہلے آپ کچھ ادا نہیں کرتے۔",
+    "cancelTrialNoticeWithReminder": "آپ کا مفت ٹرائل {date} تک چلے گا۔ اس سے پہلے آپ کچھ ادا نہیں کرتے۔ اس کے ختم ہونے سے 3 دن پہلے ہم آپ کو اطلاع بھیجتے ہیں۔",
+    "keepMyTrial": "میرا ٹرائل رکھیں",
     "ifYouCancel": "اگر آپ منسوخ کریں:",
     "@ifYouCancel": {
         "description": "Header for consequences list"

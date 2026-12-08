@@ -8404,6 +8404,19 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Din gratis provperiod pågår till $date. Du betalar ingenting innan dess.';
+  }
+
+  @override
+  String cancelTrialNoticeWithReminder(String date) {
+    return 'Din gratis provperiod pågår till $date. Du betalar ingenting innan dess. Vi skickar en avisering 3 dagar innan den tar slut.';
+  }
+
+  @override
+  String get keepMyTrial => 'Behåll provperioden';
+
+  @override
   String get ifYouCancel => 'Om du avbryter:';
 
   @override

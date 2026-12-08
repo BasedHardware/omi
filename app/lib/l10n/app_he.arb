@@ -9959,6 +9959,9 @@
             }
         }
     },
+    "cancelTrialNotice": "תקופת הניסיון החינמית שלך נמשכת עד {date}. עד אז לא תשלם כלום.",
+    "cancelTrialNoticeWithReminder": "תקופת הניסיון החינמית שלך נמשכת עד {date}. עד אז לא תשלם כלום. נשלח לך התראה 3 ימים לפני שהיא מסתיימת.",
+    "keepMyTrial": "השאר את הניסיון",
     "ifYouCancel": "אם אתה מבטל:",
     "@ifYouCancel": {
         "description": "Header for consequences list"
