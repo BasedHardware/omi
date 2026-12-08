@@ -2,6 +2,27 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneClassName</key>
+					<string>UIWindowScene</string>
+					<key>UISceneDelegateClassName</key>
+					<string>$(PRODUCT_MODULE_NAME).OmiSceneDelegate</string>
+					<key>UISceneConfigurationName</key>
+					<string>flutter</string>
+					<key>UISceneStoryboardFile</key>
+					<string>Main</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.omi.recording-sync.refresh</string>
@@ -144,9 +165,22 @@
 		<key>DAMEnabled</key>
 		<true/>
 	</dict>
-	<key>NSAccessorySetupBluetoothCompanyIdentifiers</key>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- Dev-only plist. NSAllowsArbitraryLoads rather than NSAllowsLocalNetworking,
+		     because the latter covers only .local, unqualified hostnames and link-local
+		     addresses — never a Tailscale CGNAT address (100.64.0.0/10), which is what
+		     the local dev harness is reached on.
+
+		     These two keys must not be combined: declaring NSAllowsArbitraryLoads
+		     alongside NSAllowsLocalNetworking makes the former a documented no-op on any
+		     OS that understands the newer key, silently leaving CGNAT hosts blocked. -->
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+	<key>NSAccessorySetupKitSupports</key>
 	<array>
-		<string>005D</string>
+		<string>Bluetooth</string>
 	</array>
 	<key>NSAccessorySetupBluetoothServices</key>
 	<array>
@@ -158,15 +192,10 @@
 		<string>4FAFC201-1FB5-459E-8FCC-C5C9C331914B</string>
 		<string>1A3FD0E7-B1F3-AC9E-2E49-B647B2C4F8DA</string>
 	</array>
-	<key>NSAccessorySetupKitSupports</key>
+	<key>NSAccessorySetupBluetoothCompanyIdentifiers</key>
 	<array>
-		<string>Bluetooth</string>
+		<string>005D</string>
 	</array>
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsArbitraryLoads</key>
-		<true/>
-	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Omi uses Bluetooth to connect to your Omi wearable and stream its microphone audio to your phone — for example, to transcribe your meetings into notes and check the device's battery.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
@@ -201,33 +230,8 @@
 	<string>We use speech recognition to convert your speech to text for processing on your device.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
-	<key>NSUserActivityTypes</key>
-	<array>
-		<string>com.omi.siri.viewing</string>
-	</array>
 	<key>PermissionGroupNotification</key>
 	<string>You need to enable notifications to receive your pro-active feedback.</string>
-	<key>UIApplicationSceneManifest</key>
-	<dict>
-		<key>UIApplicationSupportsMultipleScenes</key>
-		<false/>
-		<key>UISceneConfigurations</key>
-		<dict>
-			<key>UIWindowSceneSessionRoleApplication</key>
-			<array>
-				<dict>
-					<key>UISceneClassName</key>
-					<string>UIWindowScene</string>
-					<key>UISceneConfigurationName</key>
-					<string>flutter</string>
-					<key>UISceneDelegateClassName</key>
-					<string>$(PRODUCT_MODULE_NAME).OmiSceneDelegate</string>
-					<key>UISceneStoryboardFile</key>
-					<string>Main</string>
-				</dict>
-			</array>
-		</dict>
-	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIBackgroundModes</key>
@@ -272,7 +276,9 @@
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>com.posthog.posthog.AUTO_INIT</key>
 	<false/>
-	<key>klaviyo_automatic_push_token_forwarding</key>
-	<false/>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>com.omi.siri.viewing</string>
+	</array>
 </dict>
 </plist>
