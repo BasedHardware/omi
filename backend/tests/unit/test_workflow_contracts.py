@@ -539,7 +539,7 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     test time, and sharing processes across files is blocked by dense
     sys.modules contamination (see the BACKEND_PYTEST_PARALLEL_SESSION
     measurement in backend/test.sh). Eligible PRs use weighted LPT to choose
-    the smallest shard count with a 20% cushion under the existing wall budget;
+    the smallest shard count with a 40% cushion under the existing wall budget;
     full-CI paths keep eight. The weighted partitions still cover the selected
     file list exactly, and the literal-named gate preserves the required check.
     """
@@ -563,8 +563,8 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     assert "if: needs.ci-tier.outputs.unit_history_required != 'true'" in workflow
     assert "actions/upload-artifact@v7" in workflow
     assert "actions/download-artifact@v8" in workflow
-    assert "BACKEND_UNIT_SHARD_TARGET_FRACTION: \"0.8\"" in workflow
-    assert 'BACKEND_UNIT_STEP_BUDGET_SECONDS: "900"' in workflow
+    assert "BACKEND_UNIT_SHARD_TARGET_FRACTION: \"0.6\"" in workflow
+    assert 'BACKEND_UNIT_STEP_BUDGET_SECONDS: "1200"' in workflow
     assert "backend unit shard wall: ${elapsed}s" in workflow
     # The gate keeps the exact check name and fails closed on any shard or
     # guardrail result that is not a plain success.
