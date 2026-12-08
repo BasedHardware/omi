@@ -549,7 +549,7 @@ async def start_cron_job() -> None:
 
 async def _run_push_passes(run_locked: bool) -> None:
     """The silent-device pass, the deferred trial decline pass, then the summary-ready pass, one
-    after the other in one task: never more than one pass's database workers.
+    after the other in one task.
 
     Each is off by env, and neither a failure nor a hang costs the recap. A silent-device pass
     that timed out may still hold its 8 workers, so the trial pass skips that tick: the two

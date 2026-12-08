@@ -677,3 +677,37 @@ def test_summary_ready_pass_reads_nothing_while_off(monkeypatch, value) -> None:
         asyncio.run(notifications.start_cron_job())
 
         assert calls == ['daily', 'summary']
+
+
+@pytest.mark.parametrize('silent_hangs', [False, True])
+def test_all_three_passes_run_in_order_and_only_the_trial_pass_skips_after_a_silent_timeout(
+    monkeypatch, silent_hangs
+) -> None:
+    import utils.other.summary_ready_push as summary_ready
+
+    monkeypatch.setenv(summary_ready.MODE_ENV, 'on')
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def silent_pass() -> None:
+            calls.append('silent_device')
+            if silent_hangs:
+                await asyncio.Event().wait()
+
+        async def trial_pass() -> None:
+            calls.append('trial_decline')
+
+        async def summary_pass(now=None) -> None:
+            calls.append('summary_ready')
+
+        notifications.run_silent_device_push = silent_pass
+        notifications.silent_device_push_mode = lambda: 'on'
+        notifications.SILENT_DEVICE_PASS_TIMEOUT_SECONDS = 0.5
+        notifications.run_trial_decline_deferred_push = trial_pass
+        notifications.trial_decline_push_mode = lambda: 'on'
+        monkeypatch.setattr(summary_ready, 'run_summary_ready_push', summary_pass)
+
+        asyncio.run(notifications.start_cron_job())
+
+        passes = ['silent_device'] + ([] if silent_hangs else ['trial_decline']) + ['summary_ready']
+        assert calls == ['daily', 'summary'] + passes
