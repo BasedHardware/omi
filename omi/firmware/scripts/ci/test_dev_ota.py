@@ -100,11 +100,13 @@ class DevOtaTests(unittest.TestCase):
                     conf, 'rev', sign_version='3.0.91', allow_higher_sign_version=True
                 )
 
-    def test_write_extra_conf_does_not_touch_omi_conf(self):
+    def test_write_extra_conf_does_not_touch_omi_conf_or_sit_inside_build_dir(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             conf = self._write_conf(tmpdir, '3.0.26')
             before = conf.read_text(encoding='utf-8')
-            extra = dev_ota.write_extra_conf(Path(tmpdir) / 'build' / 'dev-ota.conf', '3.0.26', '3.0.26+exp1')
+            build_dir = (Path(tmpdir) / 'build').resolve()
+            extra = dev_ota.write_extra_conf(dev_ota.extra_conf_path(build_dir), '3.0.26', '3.0.26+exp1')
+            self.assertFalse(extra.resolve().is_relative_to(build_dir))
             self.assertEqual(conf.read_text(encoding='utf-8'), before)
             self.assertEqual(
                 extra.read_text(encoding='utf-8'),

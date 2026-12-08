@@ -68,6 +68,12 @@ def resolve_versions(conf_path, tag, sign_version=None, allow_higher_sign_versio
     return base_ver, sign_ver, dis_ver
 
 
+def extra_conf_path(build_dir):
+    """Place the generated overlay beside build_dir so `--pristine always` cannot delete it."""
+    build_dir = Path(build_dir).expanduser().resolve()
+    return build_dir.parent / f'{build_dir.name}.dev-ota.conf'
+
+
 def write_extra_conf(path, sign_ver, dis_ver):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -235,7 +241,7 @@ def main(argv=None):
         ncs_dir = find_ncs_dir(args.ncs)
         toolchain_dir = find_toolchain_dir(args.toolchain)
         build_dir = (args.build_dir or (args.out / 'build')).expanduser().resolve()
-        extra_conf = write_extra_conf(build_dir / 'dev-ota.conf', sign_ver, dis_ver)
+        extra_conf = write_extra_conf(extra_conf_path(build_dir), sign_ver, dis_ver)
         cmd = build_west_command(build_dir, extra_conf, jobs=args.jobs, pristine=not args.no_pristine)
         if args.dry_run:
             print(f'base_version={base_ver} sign_version={sign_ver} dis_version={dis_ver}')
