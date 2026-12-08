@@ -256,9 +256,12 @@ extension _CaptureConversationCustody on CaptureController {
           origin = anchor;
           spans = [for (final segment in valid) (anchor + segment.start.floor(), anchor + segment.end.ceil())];
         }
+        final exactSpans =
+            origin == null ? null : [for (final segment in valid) (origin + segment.start, origin + segment.end)];
         return _confirmSessionWalsRetained(sessionStartSeconds, conversation.id,
             close: close,
             transcriptSpans: spans,
+            exactTranscriptSpans: exactSpans,
             conversationStartSeconds: origin,
             failClosedReason: failClosedReason,
             allowTranscriptCoverageFallback: allowTranscriptCoverageFallback,
@@ -280,6 +283,7 @@ extension _CaptureConversationCustody on CaptureController {
     String conversationId, {
     required _ConversationClose close,
     List<(int, int)>? transcriptSpans,
+    List<(double, double)>? exactTranscriptSpans,
     int? conversationStartSeconds,
     String? failClosedReason,
     bool allowTranscriptCoverageFallback = false,
@@ -295,6 +299,7 @@ extension _CaptureConversationCustody on CaptureController {
       try {
         final outcome = await phone.confirmSessionTranscription(sessionStartSeconds, conversationId,
             transcriptSpans: transcriptSpans,
+            exactTranscriptSpans: exactTranscriptSpans,
             conversationStartSeconds: conversationStartSeconds,
             failClosedReason: failClosedReason,
             allowTranscriptCoverageFallback: allowTranscriptCoverageFallback,

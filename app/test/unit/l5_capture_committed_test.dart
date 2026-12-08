@@ -396,6 +396,7 @@ void main() {
       100,
       'conversation',
       transcriptSpans: [(95, 105)],
+      exactTranscriptSpans: [(95.0, 105.0)],
       conversationStartSeconds: 95,
       allowTranscriptCoverageFallback: true,
       allowOnDeviceLiveCoverage: true,
@@ -430,6 +431,7 @@ void main() {
       100,
       'conversation',
       transcriptSpans: [(95, 105)],
+      exactTranscriptSpans: [(95.0, 105.0)],
       conversationStartSeconds: 95,
       allowTranscriptCoverageFallback: false,
       allowOnDeviceLiveCoverage: true,
@@ -442,6 +444,7 @@ void main() {
       100,
       'conversation',
       transcriptSpans: [(95, 105)],
+      exactTranscriptSpans: [(95.0, 105.0)],
       conversationStartSeconds: 95,
       allowTranscriptCoverageFallback: true,
       allowOnDeviceLiveCoverage: false,
@@ -454,6 +457,7 @@ void main() {
       100,
       'conversation',
       transcriptSpans: [(95, 105)],
+      exactTranscriptSpans: [(95.0, 105.0)],
       conversationStartSeconds: 95,
       allowTranscriptCoverageFallback: true,
       allowOnDeviceLiveCoverage: true,
@@ -462,8 +466,8 @@ void main() {
     expect(gated.status, WalStatus.miss);
     expect(gated.syncedAt, 0);
 
-    // F1: Edge gap or interior hole within the 30s cloud pause tolerance must NOT
-    // release a sole-copy live onDeviceOnly WAL.
+    // F1: Edge gap, interior hole, or sub-second rounding gap ([0.1, 0.2] + [1.9, 2.0]
+    // covering a 2s WAL [0, 2] with a 1.7s hole) must NOT release a sole-copy WAL.
     final edgeGapped = wal()
       ..timerStart = 100
       ..seconds = 20
@@ -476,17 +480,31 @@ void main() {
       ..totalFrames = 2000
       ..filePath = 'audio_interior_hole.bin'
       ..onDeviceOnly = true;
+    final roundingGap = wal()
+      ..timerStart = 250
+      ..seconds = 2
+      ..totalFrames = 200
+      ..filePath = 'audio_rounding_gap.bin'
+      ..onDeviceOnly = true;
     final strictlyCovered = wal()
       ..timerStart = 300
       ..seconds = 20
       ..totalFrames = 2000
       ..filePath = 'audio_strict.bin'
       ..onDeviceOnly = true;
-    ledger.testWals = [edgeGapped, interiorHole, strictlyCovered];
+    ledger.testWals = [edgeGapped, interiorHole, roundingGap, strictlyCovered];
     await ledger.confirmSessionTranscription(
       100,
       'conversation',
-      transcriptSpans: [(105, 120), (200, 207), (212, 220), (300, 320)],
+      transcriptSpans: [(105, 120), (200, 207), (212, 220), (250, 251), (251, 252), (300, 320)],
+      exactTranscriptSpans: [
+        (105.0, 120.0),
+        (200.0, 207.0),
+        (212.0, 220.0),
+        (250.1, 250.2),
+        (251.9, 252.0),
+        (300.0, 320.0),
+      ],
       conversationStartSeconds: 100,
       allowTranscriptCoverageFallback: true,
       allowOnDeviceLiveCoverage: true,
@@ -496,6 +514,8 @@ void main() {
     expect(edgeGapped.syncedAt, 0);
     expect(interiorHole.status, WalStatus.miss);
     expect(interiorHole.syncedAt, 0);
+    expect(roundingGap.status, WalStatus.miss);
+    expect(roundingGap.syncedAt, 0);
     expect(strictlyCovered.status, WalStatus.synced);
     expect(strictlyCovered.syncedAt, greaterThan(0));
   });
@@ -512,6 +532,7 @@ void main() {
       100,
       'conversation',
       transcriptSpans: [(95, 105)],
+      exactTranscriptSpans: [(95.0, 105.0)],
       conversationStartSeconds: 95,
       allowTranscriptCoverageFallback: true,
       allowOnDeviceLiveCoverage: true,
@@ -531,6 +552,7 @@ void main() {
         100,
         'conversation',
         transcriptSpans: [(95, 105)],
+        exactTranscriptSpans: [(95.0, 105.0)],
         conversationStartSeconds: 95,
         allowTranscriptCoverageFallback: true,
         allowOnDeviceLiveCoverage: true,
@@ -580,7 +602,16 @@ void main() {
       ..conversationId = 'conv-in-progress'
       ..onDeviceOnly = true;
 
-    ledger.testWals = [uncoveredFirstMinute, coveredSecondMinute, drainedSd, incompleteConvWal];
+    final roundingGapWal = wal()
+      ..timerStart = 1180
+      ..seconds = 2
+      ..totalFrames = 200
+      ..filePath = 'audio_rounding_gap_startup.bin'
+      ..conversationId = 'conv-done'
+      ..onDeviceOnly = true
+      ..capturedOnDeviceOnly = true;
+
+    ledger.testWals = [uncoveredFirstMinute, coveredSecondMinute, roundingGapWal, drainedSd, incompleteConvWal];
 
     final completedConv = ServerConversation(
       id: 'conv-done',
@@ -597,6 +628,26 @@ void main() {
           personId: null,
           start: 60.0,
           end: 120.0,
+          translations: const [],
+        ),
+        TranscriptSegment(
+          id: 'seg-gap-a',
+          text: 'edge a',
+          speaker: 'SPEAKER_00',
+          isUser: true,
+          personId: null,
+          start: 120.1,
+          end: 120.2,
+          translations: const [],
+        ),
+        TranscriptSegment(
+          id: 'seg-gap-b',
+          text: 'edge b',
+          speaker: 'SPEAKER_00',
+          isUser: true,
+          personId: null,
+          start: 121.9,
+          end: 122.0,
           translations: const [],
         ),
       ],
@@ -641,6 +692,8 @@ void main() {
     expect(uncoveredFirstMinute.syncedAt, 0);
     expect(coveredSecondMinute.status, WalStatus.synced);
     expect(coveredSecondMinute.syncedAt, greaterThan(0));
+    expect(roundingGapWal.status, WalStatus.miss);
+    expect(roundingGapWal.syncedAt, 0);
     expect(drainedSd.status, WalStatus.miss);
     expect(incompleteConvWal.status, WalStatus.miss);
   });

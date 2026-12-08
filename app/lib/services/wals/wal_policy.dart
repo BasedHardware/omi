@@ -265,15 +265,10 @@ bool isAutoUploadEligible(Wal wal, {int? nowSeconds}) =>
 const walTranscriptPauseToleranceSeconds = 30;
 
 /// Whether the saved transcript covers [wal]: [transcriptSpans] share its absolute epoch clock,
-/// must reach both edges within [pauseToleranceSeconds], have no longer interior
+/// must reach both edges within [walTranscriptPauseToleranceSeconds], have no longer interior
 /// hole, and include at least one actually overlapping span.
 @visibleForTesting
-bool walCoveredByTranscript(
-  Wal wal,
-  List<(int, int)> transcriptSpans,
-  int conversationStartSeconds, {
-  int pauseToleranceSeconds = walTranscriptPauseToleranceSeconds,
-}) {
+bool walCoveredByTranscript(Wal wal, List<(int, int)> transcriptSpans, int conversationStartSeconds) {
   final framesPerSecond = wal.codec.getFramesPerSecond();
   if (wal.seconds <= 0 ||
       (wal.totalFrames > 0 &&
@@ -289,10 +284,40 @@ bool walCoveredByTranscript(
   var unionStart = spans[first].$1, unionEnd = spans[first].$2;
   for (final span in spans.skip(first + 1)) {
     if (unionEnd >= end || span.$1 >= end) break; // coverage finished, or no later span can touch the WAL
-    if (span.$1 > unionEnd + pauseToleranceSeconds) return false; // an interior hole longer than a pause
+    if (span.$1 > unionEnd + walTranscriptPauseToleranceSeconds) return false; // an interior hole longer than a pause
     unionEnd = max(unionEnd, span.$2);
   }
-  return unionStart <= start + pauseToleranceSeconds && unionEnd >= end - pauseToleranceSeconds;
+  return unionStart <= start + walTranscriptPauseToleranceSeconds &&
+      unionEnd >= end - walTranscriptPauseToleranceSeconds;
+}
+
+/// Strict zero-tolerance coverage check for sole-copy live `onDeviceOnly` WALs (SCA-7508).
+/// Uses unrounded double-precision [exactTranscriptSpans] anchored on the phone clock so
+/// outward integer rounding (`floor`/`ceil`) can never hide sub-second or multi-second gaps.
+@visibleForTesting
+bool walStrictlyCoveredByTranscript(Wal wal, List<(double, double)> exactTranscriptSpans) {
+  final framesPerSecond = wal.codec.getFramesPerSecond();
+  if (wal.seconds <= 0 ||
+      (wal.totalFrames > 0 &&
+          (framesPerSecond <= 0 ||
+              wal.totalFrames % framesPerSecond != 0 ||
+              wal.totalFrames ~/ framesPerSecond != wal.seconds))) {
+    return false;
+  }
+  final start = wal.timerStart.toDouble(), end = (wal.timerStart + wal.seconds).toDouble();
+  final spans = [
+    for (final span in exactTranscriptSpans)
+      if (span.$1.isFinite && span.$2.isFinite && span.$2 > span.$1) span,
+  ]..sort((a, b) => a.$1.compareTo(b.$1));
+  final first = spans.indexWhere((span) => span.$2 > start);
+  if (first < 0 || spans[first].$1 > start) return false;
+  var unionEnd = spans[first].$2;
+  for (final span in spans.skip(first + 1)) {
+    if (unionEnd >= end) break;
+    if (span.$1 > unionEnd) return false;
+    if (span.$2 > unionEnd) unionEnd = span.$2;
+  }
+  return unionEnd >= end;
 }
 
 /// Where a saved transcript starts on the phone's clock, from when its live segments last arrived:

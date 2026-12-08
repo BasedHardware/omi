@@ -181,14 +181,15 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
   /// When [allowOnDeviceLiveCoverage] and [hasValidatedPhoneAnchor] are also true (live
   /// on-device STT sessions where the server saved the live transcript and [conversationStartSeconds]
   /// was anchored on the phone clock via live segment arrivals), strictly covered live
-  /// `onDeviceOnly` chunks (`pauseToleranceSeconds: 0`) also move to `WalStatus.synced` so
-  /// synced-copy retention can reclaim them after the confirmation grace period; uncovered,
-  /// gapped, unanchored, or interrupted `onDeviceOnly` chunks stay `miss` + `onDeviceOnly` and
-  /// are never uploaded to cloud.
+  /// `onDeviceOnly` chunks (evaluated against unrounded [exactTranscriptSpans] with zero gap
+  /// tolerance) also move to `WalStatus.synced` so synced-copy retention can reclaim them after
+  /// the confirmation grace period; uncovered, gapped, unanchored, or interrupted `onDeviceOnly`
+  /// chunks stay `miss` + `onDeviceOnly` and are never uploaded to cloud.
   Future<({int released, int kept})> confirmSessionTranscription(
     int sessionStartSeconds,
     String conversationId, {
     List<(int, int)>? transcriptSpans,
+    List<(double, double)>? exactTranscriptSpans,
     int? conversationStartSeconds,
     String? failClosedReason,
     bool allowTranscriptCoverageFallback = false,
@@ -208,6 +209,9 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
 
       final spans =
           failClosedReason == null && transcriptSpans != null && transcriptSpans.isNotEmpty ? transcriptSpans : null;
+      final exactSpans = failClosedReason == null && exactTranscriptSpans != null && exactTranscriptSpans.isNotEmpty
+          ? exactTranscriptSpans
+          : null;
       final reason = failClosedReason ?? (spans != null ? null : 'no_spans');
       final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
       final owner = _currentWalOwnerUid();
@@ -245,10 +249,10 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
           continue;
         }
         if (canReleaseOnDeviceLive && _isLiveOnDeviceConfirmEligible(wal, owner)) {
-          // Sole-copy live onDeviceOnly WALs require strict zero-tolerance coverage so
-          // un-transcribed pre-socket frames or local-engine stalls are never released.
-          final isCovered =
-              spans != null && walCoveredByTranscript(wal, spans, validatedAnchor, pauseToleranceSeconds: 0);
+          // Sole-copy live onDeviceOnly WALs require strict zero-tolerance coverage on
+          // unrounded double spans so neither pause tolerance nor floor/ceil rounding
+          // can hide gaps or un-transcribed audio.
+          final isCovered = exactSpans != null && walStrictlyCoveredByTranscript(wal, exactSpans);
           if (isCovered) {
             wal.status = WalStatus.synced;
             wal.syncedAt = nowSeconds;
@@ -339,26 +343,25 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
     }
     if (cached.isEmpty) return 0;
 
-    final spansByConversation = <String, ({int origin, List<(int, int)> spans})>{};
+    final spansByConversation = <String, List<(double, double)>>{};
     for (final conv in cached) {
       if (conv.status != ConversationStatus.completed || conv.discarded) continue;
       final origin = anchorFor(conv.id);
       if (origin == null || origin <= 0) continue;
-      final spans = <(int, int)>[
+      final exactSpans = <(double, double)>[
         for (final seg in conv.transcriptSegments)
-          if (seg.start.isFinite && seg.end.isFinite && seg.end > seg.start)
-            (origin + seg.start.floor(), origin + seg.end.ceil()),
+          if (seg.start.isFinite && seg.end.isFinite && seg.end > seg.start) (origin + seg.start, origin + seg.end),
       ];
-      if (spans.isNotEmpty) spansByConversation[conv.id] = (origin: origin, spans: spans);
+      if (exactSpans.isNotEmpty) spansByConversation[conv.id] = exactSpans;
     }
     if (spansByConversation.isEmpty) return 0;
 
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
     final reconciled = <Wal>[];
     for (final wal in candidates) {
-      final entry = spansByConversation[wal.conversationId];
-      if (entry == null) continue;
-      if (walCoveredByTranscript(wal, entry.spans, entry.origin, pauseToleranceSeconds: 0)) {
+      final exactSpans = spansByConversation[wal.conversationId];
+      if (exactSpans == null) continue;
+      if (walStrictlyCoveredByTranscript(wal, exactSpans)) {
         wal.status = WalStatus.synced;
         wal.syncedAt = nowSeconds;
         wal.keptForTranscriptRecovery = false;
