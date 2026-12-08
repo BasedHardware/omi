@@ -17197,9 +17197,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get onboardingAgentExample47 => 'Ai zis că busuiocul se ofilește. Îți amintesc să-l uzi?';
 
   @override
-  String get homeListeningHintTitle => 'Conversația ta va apărea aici';
-
-  @override
   String get homeListeningHintMessage => 'Vorbește ca de obicei. Un rezumat apare la câteva minute după ce termini.';
 
   @override
@@ -17210,17 +17207,18 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Acest exemplu arată ce face Omi dintr-o conversație. Poartă Omi astăzi și înregistrează o conversație. După ce Omi o procesează, rezumatul și eventualele sarcini apar în Acasă.';
+      'Cabinetul stomatologic trebuie să-ți mute detartrajul de joi. Ți-au oferit vineri la 10 și îl păstrează dacă suni înapoi până miercuri.';
 
   @override
-  String get homeSampleConversationTask => 'Poartă Omi astăzi și înregistrează o conversație.';
+  String get homeSampleConversationTask => 'Sună la cabinetul stomatologic până miercuri ca să confirmi vineri la 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Ăsta e noul tău Omi?';
+  String get homeSampleConversationLine1 =>
+      'Bună ziua, vă sunăm de la cabinetul stomatologic. Trebuie să vă mutăm detartrajul de joi.';
 
   @override
-  String get homeSampleConversationLine2 => 'Da. Îl port azi ca să înregistrez o conversație.';
+  String get homeSampleConversationLine2 => 'Vinerea ar putea merge. Verific și vă sun înapoi.';
 
   @override
-  String get homeSampleConversationLine3 => 'Și după aceea primești un rezumat și sarcini?';
+  String get homeSampleConversationLine3 => 'Sigur. Vineri la 10 e liber. Sunați-ne până miercuri și vi-l păstrăm.';
 }

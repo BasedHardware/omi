@@ -5130,13 +5130,12 @@
     "yourDaysNextMonth": "Järgmine kuu",
     "yourDaysAskAboutWeek": "Küsi selle nädala kohta",
     "activityLogHistoryEmpty": "Pole midagi kuvada",
-    "homeListeningHintTitle": "Sinu vestlus ilmub siia",
     "homeListeningHintMessage": "Räägi nagu tavaliselt. Kokkuvõte ilmub paar minutit pärast lõpetamist.",
     "homeSampleConversationTitle": "Sinu esimene päev Omiga",
     "homeSampleConversationLabel": "Näidis",
-    "homeSampleConversationSummary": "See näidis näitab, mida Omi vestlusest teeb. Kanna täna oma Omit ja salvesta vestlus. Kui Omi on selle töödelnud, ilmuvad kokkuvõte ja ülesanded avalehele.",
-    "homeSampleConversationTask": "Kanna täna oma Omit ja salvesta vestlus.",
-    "homeSampleConversationLine1": "Kas see on su uus Omi?",
-    "homeSampleConversationLine2": "Jah. Kannan seda täna, et vestlus salvestada.",
-    "homeSampleConversationLine3": "Ja pärast saad kokkuvõtte ja ülesanded?"
+    "homeSampleConversationSummary": "Hambakliinik peab sinu neljapäevase hambapuhastuse ümber tõstma. Nad pakkusid reedet kell 10 ja hoiavad aega, kui helistad kolmapäevaks tagasi.",
+    "homeSampleConversationTask": "Helista kolmapäevaks hambakliinikusse ja kinnita reede kell 10",
+    "homeSampleConversationLine1": "Tere, siin hambakliinik. Peame teie neljapäevase hambapuhastuse ümber tõstma.",
+    "homeSampleConversationLine2": "Reede võiks sobida. Vaatan järele ja helistan tagasi.",
+    "homeSampleConversationLine3": "Selge. Reedel kell 10 on vaba. Helistage kolmapäevaks ja hoiame selle teile."
 }

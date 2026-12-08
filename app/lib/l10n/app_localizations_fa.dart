@@ -17115,9 +17115,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get onboardingAgentExample47 => 'گفتید ریحان دارد پژمرده می‌شود. یادآوری کنم به آن آب بدهید؟';
 
   @override
-  String get homeListeningHintTitle => 'گفتگوی شما اینجا نمایش داده می‌شود';
-
-  @override
   String get homeListeningHintMessage => 'مثل همیشه صحبت کنید. چند دقیقه پس از پایان، خلاصه نمایش داده می‌شود.';
 
   @override
@@ -17128,17 +17125,18 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'این نمونه نشان می‌دهد Omi از یک گفتگو چه می‌سازد. امروز Omi را همراه داشته باشید و یک گفتگو ضبط کنید. پس از پردازش آن توسط Omi، خلاصه و هر کاری در صفحه اصلی نمایش داده می‌شود.';
+      'مطب دندانپزشکی باید وقت جرم‌گیری پنجشنبه شما را جابه‌جا کند. جمعه ساعت ۱۰ را پیشنهاد دادند و اگر تا چهارشنبه تماس بگیرید نگهش می‌دارند.';
 
   @override
-  String get homeSampleConversationTask => 'امروز Omi را همراه داشته باشید و یک گفتگو ضبط کنید.';
+  String get homeSampleConversationTask => 'تا چهارشنبه با مطب دندانپزشکی تماس بگیر و جمعه ساعت ۱۰ را تأیید کن';
 
   @override
-  String get homeSampleConversationLine1 => 'این Omi جدیدت است؟';
+  String get homeSampleConversationLine1 =>
+      'سلام، از مطب دندانپزشکی تماس می‌گیریم. باید وقت جرم‌گیری پنجشنبه شما را جابه‌جا کنیم.';
 
   @override
-  String get homeSampleConversationLine2 => 'بله. امروز همراهم است تا یک گفتگو ضبط کنم.';
+  String get homeSampleConversationLine2 => 'شاید جمعه بشود. بررسی می‌کنم و دوباره تماس می‌گیرم.';
 
   @override
-  String get homeSampleConversationLine3 => 'بعدش یک خلاصه و کارها را می‌گیری؟';
+  String get homeSampleConversationLine3 => 'حتماً. جمعه ساعت ۱۰ خالی است. تا چهارشنبه تماس بگیرید تا نگهش داریم.';
 }

@@ -17248,9 +17248,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get onboardingAgentExample47 => 'Είπατε ότι ο βασιλικός μαραίνεται. Να σας θυμίσω να τον ποτίσετε;';
 
   @override
-  String get homeListeningHintTitle => 'Η συνομιλία σας θα εμφανιστεί εδώ';
-
-  @override
   String get homeListeningHintMessage => 'Μιλήστε όπως συνήθως. Μια σύνοψη εμφανίζεται λίγα λεπτά αφού τελειώσετε.';
 
   @override
@@ -17261,17 +17258,20 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Αυτό το δείγμα δείχνει τι φτιάχνει το Omi από μια συζήτηση. Φορέστε το Omi σας σήμερα και καταγράψτε μια συζήτηση. Αφού το Omi την επεξεργαστεί, η σύνοψη και τυχόν εργασίες εμφανίζονται στην Αρχική.';
+      'Το οδοντιατρείο πρέπει να μεταφέρει τον καθαρισμό σας από την Πέμπτη. Πρότειναν Παρασκευή στις 10 και θα τον κρατήσουν αν τους πάρετε έως την Τετάρτη.';
 
   @override
-  String get homeSampleConversationTask => 'Φορέστε το Omi σας σήμερα και καταγράψτε μια συζήτηση.';
+  String get homeSampleConversationTask =>
+      'Πάρτε το οδοντιατρείο έως την Τετάρτη για να επιβεβαιώσετε Παρασκευή στις 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Αυτό είναι το καινούργιο σου Omi;';
+  String get homeSampleConversationLine1 =>
+      'Γεια σας, από το οδοντιατρείο. Πρέπει να μεταφέρουμε τον καθαρισμό σας της Πέμπτης.';
 
   @override
-  String get homeSampleConversationLine2 => 'Ναι. Το φοράω σήμερα για να καταγράψω μια συζήτηση.';
+  String get homeSampleConversationLine2 => 'Η Παρασκευή ίσως μου κάνει. Θα το δω και θα σας πάρω.';
 
   @override
-  String get homeSampleConversationLine3 => 'Και μετά παίρνεις σύνοψη και εργασίες;';
+  String get homeSampleConversationLine3 =>
+      'Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε.';
 }

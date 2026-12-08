@@ -17017,9 +17017,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get onboardingAgentExample47 => 'قلت إن الريحان يذبل. أذكّرك بسقيه؟';
 
   @override
-  String get homeListeningHintTitle => 'ستظهر محادثتك هنا';
-
-  @override
   String get homeListeningHintMessage => 'تحدّث كالمعتاد. يظهر الملخص بعد بضع دقائق من انتهائك.';
 
   @override
@@ -17030,17 +17027,17 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'يوضح هذا المثال ما يصنعه Omi من محادثة. ارتدِ Omi اليوم وسجّل محادثة. بعد أن يعالجها Omi، يظهر الملخص وأي مهام في الصفحة الرئيسية.';
+      'تحتاج عيادة الأسنان إلى تغيير موعد تنظيف أسنانك يوم الخميس. عرضوا يوم الجمعة الساعة 10 وسيحجزونه إذا اتصلت بهم قبل الأربعاء.';
 
   @override
-  String get homeSampleConversationTask => 'ارتدِ Omi اليوم وسجّل محادثة.';
+  String get homeSampleConversationTask => 'اتصل بعيادة الأسنان قبل الأربعاء لتأكيد الجمعة الساعة 10';
 
   @override
-  String get homeSampleConversationLine1 => 'هل هذا جهاز Omi الجديد؟';
+  String get homeSampleConversationLine1 => 'مرحبًا، معك عيادة الأسنان. نحتاج إلى تغيير موعد تنظيف أسنانك يوم الخميس.';
 
   @override
-  String get homeSampleConversationLine2 => 'نعم. سأرتديه اليوم لأسجّل محادثة.';
+  String get homeSampleConversationLine2 => 'قد يناسبني يوم الجمعة. سأتحقق وأعاود الاتصال بك.';
 
   @override
-  String get homeSampleConversationLine3 => 'وبعدها تحصل على ملخص وأي مهام؟';
+  String get homeSampleConversationLine3 => 'حسنًا. الجمعة الساعة 10 متاح. اتصل بنا قبل الأربعاء وسنحجزه لك.';
 }

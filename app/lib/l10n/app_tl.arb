@@ -12636,13 +12636,12 @@
     "yourDaysRecapTonight": "buod ngayong gabi sa {time}",
     "yourDaysNextMonth": "Susunod na buwan",
     "yourDaysAskAboutWeek": "Magtanong Tungkol sa Linggong Ito",
-    "homeListeningHintTitle": "Lalabas dito ang iyong usapan",
     "homeListeningHintMessage": "Mag-usap gaya ng dati. Lalabas ang buod ilang minuto pagkatapos mong matapos.",
     "homeSampleConversationTitle": "Ang unang araw mo kasama ang Omi",
     "homeSampleConversationLabel": "Halimbawa",
-    "homeSampleConversationSummary": "Ipinapakita ng halimbawang ito kung ano ang ginagawa ng Omi mula sa isang usapan. Isuot ang iyong Omi ngayon at mag-record ng usapan. Kapag naproseso na ito ng Omi, lalabas sa Home ang buod at anumang gawain.",
-    "homeSampleConversationTask": "Isuot ang iyong Omi ngayon at mag-record ng usapan.",
-    "homeSampleConversationLine1": "Iyan ba ang bago mong Omi?",
-    "homeSampleConversationLine2": "Oo. Suot ko ito ngayon para mag-record ng usapan.",
-    "homeSampleConversationLine3": "Tapos makakakuha ka ng buod at mga gawain?"
+    "homeSampleConversationSummary": "Kailangang ilipat ng dental clinic ang paglilinis ng ngipin mo sa Huwebes. Inalok nila ang Biyernes ng 10 at itatabi nila ito kung tatawag ka ulit bago mag-Miyerkules.",
+    "homeSampleConversationTask": "Tawagan ang dental clinic bago mag-Miyerkules para kumpirmahin ang Biyernes ng 10",
+    "homeSampleConversationLine1": "Hello, taga-dental clinic po ito. Kailangan po naming ilipat ang paglilinis ninyo sa Huwebes.",
+    "homeSampleConversationLine2": "Puwede siguro sa Biyernes. Titingnan ko at tatawag ako ulit.",
+    "homeSampleConversationLine3": "Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin."
 }

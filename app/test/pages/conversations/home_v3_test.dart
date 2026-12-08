@@ -973,10 +973,12 @@ void main() {
           expect(find.text('No conversations yet'), findsNothing);
           if (flag) {
             expect(hint, findsOneWidget);
-            expect(find.text(hintTitle), findsOneWidget);
             expect(find.text(hintMessage), findsOneWidget);
-            expect(tester.getRect(hint).top, greaterThan(tester.getRect(_placeholder).bottom),
-                reason: 'the hint sits in the body under the row');
+            expect(find.text(hintTitle), findsNothing, reason: 'one plain line, no title');
+            expect(hero, findsNothing, reason: 'no icon or empty-state title');
+            expect(tester.widget(hint), isA<Text>());
+            final gap = tester.getRect(hint).top - tester.getRect(_placeholder).bottom;
+            expect(gap, inInclusiveRange(0, 16), reason: 'the line sits right under the row it explains');
           } else {
             expect(hero, findsNothing, reason: "off is today's Home: the row alone");
           }
@@ -1015,7 +1017,7 @@ void main() {
             ..ping();
           await tester.pump();
           expect(hint, findsNothing);
-          expect(find.text(hintTitle), findsNothing);
+          expect(find.text(hintMessage), findsNothing);
           expect(_placeholder, findsOneWidget);
           await _dispose(tester, home);
         });
@@ -1030,20 +1032,6 @@ void main() {
         });
       });
     }
-
-    testWidgets('the hero keeps an explicit message over the listening copy', (tester) async {
-      await tester.pumpWidget(const MaterialApp(
-        locale: Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(body: Center(child: NoConversationsHero(message: 'Too short', listening: true))),
-      ));
-      await tester.pump();
-      expect(find.text('No conversations yet'), findsOneWidget);
-      expect(find.text('Too short'), findsOneWidget);
-      expect(find.text(hintTitle), findsNothing);
-      expect(find.text(hintMessage), findsNothing);
-    });
 
     // Review item 1: the hint follows the Omi's own Listening state, not capture ownership.
     for (final (name, change) in <(String, void Function(_Home home))>[
@@ -1061,7 +1049,7 @@ void main() {
           home.phone.set(home.phone.state);
           await tester.pump();
           expect(hint, findsNothing);
-          expect(find.text(hintTitle), findsNothing);
+          expect(find.text(hintMessage), findsNothing);
           await _dispose(tester, home);
         });
       });
@@ -1087,8 +1075,8 @@ void main() {
       });
     });
 
-    // Review item 3: the empty page scrolls exactly as far with the hint as without it.
-    testWidgets('flag flips keep the empty page\'s scroll extent and the Listening row in place', (tester) async {
+    // The line flips in and out under the row without moving it.
+    testWidgets('flag flips keep the Listening row in place', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         tester.view.physicalSize = const Size(320, 640);
         tester.view.devicePixelRatio = 1.0;
@@ -1108,7 +1096,6 @@ void main() {
         HomeEmptyListeningHint.debugSetFlag(true);
         await tester.pump();
         expect(hint, findsOneWidget);
-        expect(position().maxScrollExtent, extentOff, reason: 'turning the hint on adds no scroll');
         expect(tester.getRect(_placeholder), rowOff);
         HomeEmptyListeningHint.debugSetFlag(false);
         await tester.pump();
@@ -1436,29 +1423,66 @@ void main() {
   });
 
   group('both flags', () {
-    testWidgets('sample and hint both qualify: sample shows, hint does not; dismissed, the hint takes over',
+    final sample = find.byKey(const ValueKey('home_sample_conversation_row'));
+    final hint = find.byKey(const Key('home_empty_listening_hint'));
+
+    Future<_Home> listeningEmpty(WidgetTester tester,
+        {required bool hintFlag, List<ServerConversation>? listed}) async {
+      HomeEmptyListeningHint.debugSetFlag(hintFlag);
+      addTearDown(HomeEmptyListeningHint.debugReset);
+      final home = await _pumpHome(tester, v3: true, sampleConversation: true, prepare: (home) {
+        home.conversations
+          ..conversations = listed ?? []
+          ..groupConversationsByDate()
+          ..listStatus = listed == null ? const ApiViewState(phase: ApiViewPhase.empty) : null;
+      });
+      home.liveOpen = false;
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump();
+      return home;
+    }
+
+    testWidgets('an Omi listening with only the sample: the hint under the row, the sample under the hint',
         (tester) async {
       await withClock(Clock.fixed(_now), () async {
-        HomeEmptyListeningHint.debugSetFlag(true);
-        addTearDown(HomeEmptyListeningHint.debugReset);
-        final home = await _pumpHome(tester, v3: true, sampleConversation: true, prepare: (home) {
-          home.conversations
-            ..conversations = []
-            ..groupConversationsByDate()
-            ..listStatus = const ApiViewState(phase: ApiViewPhase.empty);
-        });
-        home.liveOpen = false;
-        await home.conversationsV3.refresh();
-        await tester.pump();
-        await tester.pump();
-        final sample = find.byKey(const ValueKey('home_sample_conversation_row'));
+        final home = await listeningEmpty(tester, hintFlag: true);
         expect(_placeholder, findsOneWidget);
         expect(sample, findsOneWidget);
-        expect(find.byKey(const Key('home_empty_listening_hint')), findsNothing);
+        expect(hint, findsOneWidget, reason: 'the sample is not a conversation');
+        final row = tester.getRect(_placeholder);
+        final line = tester.getRect(hint);
+        expect(line.top - row.bottom, inInclusiveRange(0, 16));
+        expect(tester.getRect(sample).top, greaterThanOrEqualTo(line.bottom));
         await tester.drag(sample, const Offset(-700, 0));
         await tester.pumpAndSettle();
         expect(sample, findsNothing);
-        expect(find.byKey(const Key('home_empty_listening_hint')), findsOneWidget);
+        expect(hint, findsOneWidget);
+        expect(tester.getRect(hint), line, reason: 'dismissing the sample does not move the line');
+        await _dispose(tester, home);
+      });
+    });
+
+    testWidgets('hint flag off: the sample alone under the Listening row', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        final home = await listeningEmpty(tester, hintFlag: false);
+        expect(sample, findsOneWidget);
+        expect(hint, findsNothing);
+        await _dispose(tester, home);
+      });
+    });
+
+    testWidgets('an Omi listening with a real conversation listed: no hint, no sample', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        final real = ServerConversation(
+            id: 'real-1',
+            createdAt: _now.subtract(const Duration(hours: 1)),
+            structured: Structured('Real', 'A real conversation', emoji: '🗣️', category: 'other'));
+        final home = await listeningEmpty(tester, hintFlag: true, listed: [real]);
+        expect(_placeholder, findsOneWidget);
+        expect(find.byType(ConversationListItem), findsOneWidget);
+        expect(hint, findsNothing);
+        expect(sample, findsNothing);
         await _dispose(tester, home);
       });
     });

@@ -17103,9 +17103,6 @@ class AppLocalizationsHi extends AppLocalizations {
   String get onboardingAgentExample47 => 'आपने कहा था कि बेसिल मुरझा रहा है। पानी देने की याद दिलाऊँ?';
 
   @override
-  String get homeListeningHintTitle => 'आपकी बातचीत यहाँ दिखेगी';
-
-  @override
   String get homeListeningHintMessage => 'हमेशा की तरह बात करें। आपके खत्म करने के कुछ मिनट बाद सारांश दिखेगा।';
 
   @override
@@ -17116,17 +17113,18 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'यह नमूना दिखाता है कि Omi किसी बातचीत से क्या बनाता है। आज अपना Omi पहनें और एक बातचीत रिकॉर्ड करें। Omi के उसे प्रोसेस करने के बाद, सारांश और कोई भी काम होम पर दिखेंगे।';
+      'डेंटल क्लिनिक को आपकी गुरुवार की दांतों की सफाई का समय बदलना है। उन्होंने शुक्रवार 10 बजे का समय दिया है और बुधवार तक कॉल करने पर उसे रखेंगे।';
 
   @override
-  String get homeSampleConversationTask => 'आज अपना Omi पहनें और एक बातचीत रिकॉर्ड करें।';
+  String get homeSampleConversationTask => 'शुक्रवार 10 बजे पक्का करने के लिए बुधवार तक डेंटल क्लिनिक को कॉल करें';
 
   @override
-  String get homeSampleConversationLine1 => 'क्या यह तुम्हारा नया Omi है?';
+  String get homeSampleConversationLine1 =>
+      'नमस्ते, डेंटल क्लिनिक से बोल रहे हैं। हमें आपकी गुरुवार की सफाई का समय बदलना होगा।';
 
   @override
-  String get homeSampleConversationLine2 => 'हाँ। एक बातचीत रिकॉर्ड करने के लिए आज इसे पहन रहा हूँ।';
+  String get homeSampleConversationLine2 => 'शुक्रवार चल सकता है। मैं देखकर आपको वापस कॉल करता हूं।';
 
   @override
-  String get homeSampleConversationLine3 => 'और उसके बाद तुम्हें सारांश और काम मिलते हैं?';
+  String get homeSampleConversationLine3 => 'ठीक है। शुक्रवार 10 बजे खाली है। बुधवार तक कॉल करें, हम इसे रख लेंगे।';
 }

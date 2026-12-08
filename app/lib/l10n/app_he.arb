@@ -12636,13 +12636,12 @@
     "yourDaysRecapTonight": "סיכום הערב בשעה {time}",
     "yourDaysNextMonth": "החודש הבא",
     "yourDaysAskAboutWeek": "שאל על השבוע הזה",
-    "homeListeningHintTitle": "השיחה שלך תופיע כאן",
     "homeListeningHintMessage": "דברו כרגיל. סיכום יופיע כמה דקות אחרי שתסיימו.",
     "homeSampleConversationTitle": "היום הראשון שלך עם Omi",
     "homeSampleConversationLabel": "דוגמה",
-    "homeSampleConversationSummary": "הדוגמה הזו מראה מה Omi מפיק משיחה. ענדו את ה-Omi היום והקליטו שיחה. אחרי ש-Omi יעבד אותה, הסיכום וכל משימה יופיעו בדף הבית.",
-    "homeSampleConversationTask": "ענדו את ה-Omi היום והקליטו שיחה.",
-    "homeSampleConversationLine1": "זה ה-Omi החדש שלך?",
-    "homeSampleConversationLine2": "כן. אני עונד אותו היום כדי להקליט שיחה.",
-    "homeSampleConversationLine3": "ואחר כך מקבלים סיכום ומשימות?"
+    "homeSampleConversationSummary": "מרפאת השיניים צריכה להזיז את הניקוי שלך מיום חמישי. הציעו יום שישי ב-10 וישמרו אותו אם תחזור אליהם עד יום רביעי.",
+    "homeSampleConversationTask": "להתקשר למרפאת השיניים עד יום רביעי ולאשר את שישי ב-10",
+    "homeSampleConversationLine1": "שלום, מדברים ממרפאת השיניים. אנחנו צריכים להזיז את הניקוי שלך ביום חמישי.",
+    "homeSampleConversationLine2": "שישי יכול להתאים. אבדוק ואחזור אליכם.",
+    "homeSampleConversationLine3": "בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו."
 }

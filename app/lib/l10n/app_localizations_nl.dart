@@ -17172,9 +17172,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get onboardingAgentExample47 => 'Je zei dat de basilicum slap hangt. Zal ik je herinneren water te geven?';
 
   @override
-  String get homeListeningHintTitle => 'Je gesprek verschijnt hier';
-
-  @override
   String get homeListeningHintMessage =>
       'Praat zoals altijd. Een samenvatting verschijnt een paar minuten nadat je klaar bent.';
 
@@ -17186,17 +17183,19 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'Dit voorbeeld laat zien wat Omi van een gesprek maakt. Draag je Omi vandaag en neem een gesprek op. Nadat Omi het heeft verwerkt, verschijnen de samenvatting en eventuele taken op Home.';
+      'De tandartspraktijk moet je gebitsreiniging van donderdag verzetten. Ze boden vrijdag om 10 uur aan en houden die vrij als je voor woensdag terugbelt.';
 
   @override
-  String get homeSampleConversationTask => 'Draag je Omi vandaag en neem een gesprek op.';
+  String get homeSampleConversationTask => 'Bel de tandartspraktijk voor woensdag om vrijdag 10 uur te bevestigen';
 
   @override
-  String get homeSampleConversationLine1 => 'Is dat je nieuwe Omi?';
+  String get homeSampleConversationLine1 =>
+      'Hallo, u spreekt met de tandartspraktijk. We moeten uw gebitsreiniging van donderdag verzetten.';
 
   @override
-  String get homeSampleConversationLine2 => 'Ja. Ik draag hem vandaag om een gesprek op te nemen.';
+  String get homeSampleConversationLine2 => 'Vrijdag zou kunnen. Ik kijk het na en bel u terug.';
 
   @override
-  String get homeSampleConversationLine3 => 'En daarna krijg je een samenvatting en taken?';
+  String get homeSampleConversationLine3 =>
+      'Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij.';
 }

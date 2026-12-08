@@ -16865,9 +16865,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get onboardingAgentExample47 => 'バジルがしおれていると言っていましたね。水やりをお知らせしますか？';
 
   @override
-  String get homeListeningHintTitle => '会話はここに表示されます';
-
-  @override
   String get homeListeningHintMessage => 'いつも通り話してください。話し終えて数分後に要約が表示されます。';
 
   @override
@@ -16877,18 +16874,17 @@ class AppLocalizationsJa extends AppLocalizations {
   String get homeSampleConversationLabel => 'サンプル';
 
   @override
-  String get homeSampleConversationSummary =>
-      'このサンプルは、Omiが会話から作るものを示しています。今日Omiを身につけて、会話を録音してください。Omiが処理すると、要約とタスクがホームに表示されます。';
+  String get homeSampleConversationSummary => '歯医者から、木曜日のクリーニングの予約を変更したいと連絡がありました。金曜日の10時が空いていて、水曜日までに折り返せば確保してくれます。';
 
   @override
-  String get homeSampleConversationTask => '今日Omiを身につけて、会話を録音する。';
+  String get homeSampleConversationTask => '水曜日までに歯医者に電話して金曜日10時を確定する';
 
   @override
-  String get homeSampleConversationLine1 => 'それが新しいOmi？';
+  String get homeSampleConversationLine1 => 'こんにちは、歯科医院です。木曜日のクリーニングの予約を変更させていただけますか。';
 
   @override
-  String get homeSampleConversationLine2 => 'うん。会話を録音するために今日つけてるんだ。';
+  String get homeSampleConversationLine2 => '金曜日なら大丈夫かもしれません。確認して折り返します。';
 
   @override
-  String get homeSampleConversationLine3 => 'そのあと要約とタスクが届くの？';
+  String get homeSampleConversationLine3 => 'わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。';
 }

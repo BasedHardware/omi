@@ -12636,13 +12636,12 @@
     "yourDaysRecapTonight": "خلاصہ آج رات {time} بجے",
     "yourDaysNextMonth": "اگلا مہینہ",
     "yourDaysAskAboutWeek": "اس ہفتے کے بارے میں پوچھیں",
-    "homeListeningHintTitle": "آپ کی گفتگو یہاں دکھائی دے گی",
     "homeListeningHintMessage": "معمول کے مطابق بات کریں۔ آپ کے ختم کرنے کے چند منٹ بعد خلاصہ دکھائی دے گا۔",
     "homeSampleConversationTitle": "Omi کے ساتھ آپ کا پہلا دن",
     "homeSampleConversationLabel": "نمونہ",
-    "homeSampleConversationSummary": "یہ نمونہ دکھاتا ہے کہ Omi ایک گفتگو سے کیا بناتا ہے۔ آج اپنا Omi پہنیں اور ایک گفتگو ریکارڈ کریں۔ Omi کے اسے پروسیس کرنے کے بعد، خلاصہ اور کوئی بھی کام ہوم پر نظر آئیں گے۔",
-    "homeSampleConversationTask": "آج اپنا Omi پہنیں اور ایک گفتگو ریکارڈ کریں۔",
-    "homeSampleConversationLine1": "کیا یہ تمہارا نیا Omi ہے؟",
-    "homeSampleConversationLine2": "ہاں۔ ایک گفتگو ریکارڈ کرنے کے لیے آج اسے پہنا ہوا ہے۔",
-    "homeSampleConversationLine3": "اور اس کے بعد تمہیں خلاصہ اور کام ملتے ہیں؟"
+    "homeSampleConversationSummary": "ڈینٹل کلینک کو آپ کی جمعرات کی دانتوں کی صفائی کا وقت بدلنا ہے۔ انہوں نے جمعہ 10 بجے کا وقت دیا ہے اور بدھ تک واپس کال کرنے پر اسے رکھیں گے۔",
+    "homeSampleConversationTask": "جمعہ 10 بجے کی تصدیق کے لیے بدھ تک ڈینٹل کلینک کو کال کریں",
+    "homeSampleConversationLine1": "السلام علیکم، ڈینٹل کلینک سے بات کر رہے ہیں۔ ہمیں آپ کی جمعرات کی صفائی کا وقت بدلنا ہوگا۔",
+    "homeSampleConversationLine2": "جمعہ ہو سکتا ہے۔ میں دیکھ کر آپ کو واپس کال کرتا ہوں۔",
+    "homeSampleConversationLine3": "ٹھیک ہے۔ جمعہ 10 بجے خالی ہے۔ بدھ تک کال کریں تو ہم اسے رکھ لیں گے۔"
 }

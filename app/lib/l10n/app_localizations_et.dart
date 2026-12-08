@@ -17116,9 +17116,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get onboardingAgentExample47 => 'Ütlesite, et basiilik närbub. Kas tuletan kastmist meelde?';
 
   @override
-  String get homeListeningHintTitle => 'Sinu vestlus ilmub siia';
-
-  @override
   String get homeListeningHintMessage => 'Räägi nagu tavaliselt. Kokkuvõte ilmub paar minutit pärast lõpetamist.';
 
   @override
@@ -17129,17 +17126,19 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'See näidis näitab, mida Omi vestlusest teeb. Kanna täna oma Omit ja salvesta vestlus. Kui Omi on selle töödelnud, ilmuvad kokkuvõte ja ülesanded avalehele.';
+      'Hambakliinik peab sinu neljapäevase hambapuhastuse ümber tõstma. Nad pakkusid reedet kell 10 ja hoiavad aega, kui helistad kolmapäevaks tagasi.';
 
   @override
-  String get homeSampleConversationTask => 'Kanna täna oma Omit ja salvesta vestlus.';
+  String get homeSampleConversationTask => 'Helista kolmapäevaks hambakliinikusse ja kinnita reede kell 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Kas see on su uus Omi?';
+  String get homeSampleConversationLine1 =>
+      'Tere, siin hambakliinik. Peame teie neljapäevase hambapuhastuse ümber tõstma.';
 
   @override
-  String get homeSampleConversationLine2 => 'Jah. Kannan seda täna, et vestlus salvestada.';
+  String get homeSampleConversationLine2 => 'Reede võiks sobida. Vaatan järele ja helistan tagasi.';
 
   @override
-  String get homeSampleConversationLine3 => 'Ja pärast saad kokkuvõtte ja ülesanded?';
+  String get homeSampleConversationLine3 =>
+      'Selge. Reedel kell 10 on vaba. Helistage kolmapäevaks ja hoiame selle teile.';
 }

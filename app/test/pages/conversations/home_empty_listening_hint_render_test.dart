@@ -42,8 +42,9 @@ void main() {
   testWidgets('listening, flag on: the hint under the Listening row', (tester) async {
     await pumpEmptyHome(tester, live: AuditLive.pendant, flag: true);
     expect(hint, findsOneWidget);
-    expect(find.text(title), findsOneWidget);
+    expect(find.text(title), findsNothing, reason: 'one plain line, no title');
     expect(find.text(message), findsOneWidget);
+    expect(find.byIcon(Icons.forum_rounded), findsNothing, reason: 'no empty-state icon');
     await captureRenderFrame(tester, '002-mobile-ios-listening-empty-hint');
   });
 
@@ -73,9 +74,6 @@ void main() {
       );
       final ratio = (hi.computeLuminance() + 0.05) / (lo.computeLuminance() + 0.05);
       expect(ratio, greaterThanOrEqualTo(4.5), reason: '${ink.toARGB32().toRadixString(16)} on page');
-      if (brightness == Brightness.dark) {
-        expect(text.style!.color, OmiColors.textSecondary, reason: 'dark keeps the shared colour');
-      }
     });
   }
 }

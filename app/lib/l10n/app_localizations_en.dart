@@ -17096,9 +17096,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get onboardingAgentExample47 => 'You said the basil was wilting. Want a watering reminder?';
 
   @override
-  String get homeListeningHintTitle => 'Your conversation shows up here';
-
-  @override
   String get homeListeningHintMessage => 'Talk as usual. A summary appears a few minutes after you finish.';
 
   @override
@@ -17109,17 +17106,17 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'This sample shows what Omi makes from a conversation. Wear your Omi today and record a conversation. After Omi processes it, the summary and any tasks appear on Home.';
+      'The dental office needs to move your Thursday cleaning. They offered Friday at 10 and will hold it if you call back by Wednesday.';
 
   @override
-  String get homeSampleConversationTask => 'Wear your Omi today and record a conversation.';
+  String get homeSampleConversationTask => 'Call the dental office by Wednesday to confirm Friday at 10';
 
   @override
-  String get homeSampleConversationLine1 => 'Is that your new Omi?';
+  String get homeSampleConversationLine1 => 'Hi, it\'s the dental office. We need to move your Thursday cleaning.';
 
   @override
-  String get homeSampleConversationLine2 => 'Yes. I\'m wearing it today to record a conversation.';
+  String get homeSampleConversationLine2 => 'Friday could work. Let me check and call you back.';
 
   @override
-  String get homeSampleConversationLine3 => 'So afterwards you get a summary and any tasks?';
+  String get homeSampleConversationLine3 => 'Sure. Friday at 10 is open. Call us by Wednesday and we\'ll hold it.';
 }

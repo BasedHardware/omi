@@ -5130,13 +5130,12 @@
     "yourDaysNextMonth": "Neste måned",
     "yourDaysAskAboutWeek": "Spør om denne uken",
     "activityLogHistoryEmpty": "Ingenting å vise",
-    "homeListeningHintTitle": "Samtalen din vises her",
     "homeListeningHintMessage": "Snakk som vanlig. Et sammendrag vises noen minutter etter at du er ferdig.",
     "homeSampleConversationTitle": "Din første dag med Omi",
     "homeSampleConversationLabel": "Eksempel",
-    "homeSampleConversationSummary": "Dette eksempelet viser hva Omi lager av en samtale. Bruk Omi i dag og ta opp en samtale. Når Omi har behandlet den, vises sammendraget og eventuelle oppgaver på Hjem.",
-    "homeSampleConversationTask": "Bruk Omi i dag og ta opp en samtale.",
-    "homeSampleConversationLine1": "Er det din nye Omi?",
-    "homeSampleConversationLine2": "Ja. Jeg har den på i dag for å ta opp en samtale.",
-    "homeSampleConversationLine3": "Og etterpå får du et sammendrag og oppgaver?"
+    "homeSampleConversationSummary": "Tannlegen må flytte tannrensen din på torsdag. De tilbød fredag kl. 10 og holder av tiden hvis du ringer tilbake innen onsdag.",
+    "homeSampleConversationTask": "Ring tannlegen innen onsdag og bekreft fredag kl. 10",
+    "homeSampleConversationLine1": "Hei, det er fra tannlegen. Vi må flytte tannrensen din på torsdag.",
+    "homeSampleConversationLine2": "Fredag kan passe. Jeg sjekker og ringer tilbake.",
+    "homeSampleConversationLine3": "Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av."
 }

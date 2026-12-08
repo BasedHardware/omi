@@ -5226,13 +5226,12 @@
     "yourDaysRecapTonight": "összefoglaló ma este {time}-kor",
     "yourDaysNextMonth": "Következő hónap",
     "yourDaysAskAboutWeek": "Kérdezz erről a hétről",
-    "homeListeningHintTitle": "A beszélgetésed itt jelenik meg",
     "homeListeningHintMessage": "Beszélj úgy, mint máskor. Pár perccel azután, hogy befejezed, megjelenik egy összefoglaló.",
     "homeSampleConversationTitle": "Az első napod az Omival",
     "homeSampleConversationLabel": "Minta",
-    "homeSampleConversationSummary": "Ez a minta megmutatja, mit készít az Omi egy beszélgetésből. Viseld ma az Omit, és rögzíts egy beszélgetést. Miután az Omi feldolgozta, az összefoglaló és a feladatok megjelennek a Kezdőlapon.",
-    "homeSampleConversationTask": "Viseld ma az Omit, és rögzíts egy beszélgetést.",
-    "homeSampleConversationLine1": "Ez az új Omid?",
-    "homeSampleConversationLine2": "Igen. Ma viselem, hogy rögzítsek egy beszélgetést.",
-    "homeSampleConversationLine3": "És utána kapsz egy összefoglalót és a feladatokat?"
+    "homeSampleConversationSummary": "A fogorvosi rendelőnek át kell tennie a csütörtöki fogkőeltávolításodat. Péntek 10 órát ajánlották, és megtartják, ha szerdáig visszahívod őket.",
+    "homeSampleConversationTask": "Szerdáig hívd fel a fogorvosi rendelőt, és erősítsd meg a péntek 10 órát",
+    "homeSampleConversationLine1": "Jó napot, a fogorvosi rendelőből hívom. Át kell tennünk a csütörtöki fogkőeltávolítását.",
+    "homeSampleConversationLine2": "A péntek jó lehet. Megnézem, és visszahívom.",
+    "homeSampleConversationLine3": "Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk."
 }

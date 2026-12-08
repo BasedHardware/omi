@@ -17176,9 +17176,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get onboardingAgentExample47 => 'ತುಳಸಿ ಬಾಡುತ್ತಿದೆ ಎಂದಿದ್ದಿರಿ. ನೀರು ಹಾಕಲು ನೆನಪಿಸಲೇ?';
 
   @override
-  String get homeListeningHintTitle => 'ನಿಮ್ಮ ಸಂಭಾಷಣೆ ಇಲ್ಲಿ ಕಾಣಿಸುತ್ತದೆ';
-
-  @override
   String get homeListeningHintMessage => 'ಎಂದಿನಂತೆ ಮಾತನಾಡಿ. ನೀವು ಮುಗಿಸಿದ ಕೆಲವು ನಿಮಿಷಗಳ ನಂತರ ಸಾರಾಂಶ ಕಾಣಿಸುತ್ತದೆ.';
 
   @override
@@ -17189,17 +17186,19 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'ಸಂಭಾಷಣೆಯಿಂದ Omi ಏನು ತಯಾರಿಸುತ್ತದೆ ಎಂಬುದನ್ನು ಈ ಮಾದರಿ ತೋರಿಸುತ್ತದೆ. ಇಂದು ನಿಮ್ಮ Omi ಧರಿಸಿ ಮತ್ತು ಒಂದು ಸಂಭಾಷಣೆಯನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡಿ. Omi ಅದನ್ನು ಸಂಸ್ಕರಿಸಿದ ನಂತರ, ಸಾರಾಂಶ ಮತ್ತು ಯಾವುದೇ ಕಾರ್ಯಗಳು ಹೋಮ್‌ನಲ್ಲಿ ಕಾಣಿಸುತ್ತವೆ.';
+      'ದಂತ ಚಿಕಿತ್ಸಾಲಯವು ನಿಮ್ಮ ಗುರುವಾರದ ಹಲ್ಲು ಸ್ವಚ್ಛತೆಯ ಸಮಯವನ್ನು ಬದಲಾಯಿಸಬೇಕಿದೆ. ಅವರು ಶುಕ್ರವಾರ 10 ಗಂಟೆಯನ್ನು ನೀಡಿದ್ದಾರೆ, ಬುಧವಾರದೊಳಗೆ ಕರೆ ಮಾಡಿದರೆ ಅದನ್ನು ಉಳಿಸುತ್ತಾರೆ.';
 
   @override
-  String get homeSampleConversationTask => 'ಇಂದು ನಿಮ್ಮ Omi ಧರಿಸಿ ಮತ್ತು ಒಂದು ಸಂಭಾಷಣೆಯನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡಿ.';
+  String get homeSampleConversationTask => 'ಶುಕ್ರವಾರ 10 ಗಂಟೆ ಖಚಿತಪಡಿಸಲು ಬುಧವಾರದೊಳಗೆ ದಂತ ಚಿಕಿತ್ಸಾಲಯಕ್ಕೆ ಕರೆ ಮಾಡಿ';
 
   @override
-  String get homeSampleConversationLine1 => 'ಅದು ನಿನ್ನ ಹೊಸ Omi ಆ?';
+  String get homeSampleConversationLine1 =>
+      'ನಮಸ್ಕಾರ, ದಂತ ಚಿಕಿತ್ಸಾಲಯದಿಂದ ಕರೆ ಮಾಡುತ್ತಿದ್ದೇವೆ. ನಿಮ್ಮ ಗುರುವಾರದ ಸ್ವಚ್ಛತೆಯ ಸಮಯವನ್ನು ಬದಲಾಯಿಸಬೇಕಿದೆ.';
 
   @override
-  String get homeSampleConversationLine2 => 'ಹೌದು. ಒಂದು ಸಂಭಾಷಣೆ ರೆಕಾರ್ಡ್ ಮಾಡಲು ಇಂದು ಇದನ್ನು ಧರಿಸಿದ್ದೇನೆ.';
+  String get homeSampleConversationLine2 => 'ಶುಕ್ರವಾರ ಆಗಬಹುದು. ನೋಡಿ ಮತ್ತೆ ಕರೆ ಮಾಡುತ್ತೇನೆ.';
 
   @override
-  String get homeSampleConversationLine3 => 'ಆಮೇಲೆ ನಿನಗೆ ಸಾರಾಂಶ ಮತ್ತು ಕಾರ್ಯಗಳು ಸಿಗುತ್ತವಾ?';
+  String get homeSampleConversationLine3 =>
+      'ಸರಿ. ಶುಕ್ರವಾರ 10 ಗಂಟೆ ಖಾಲಿ ಇದೆ. ಬುಧವಾರದೊಳಗೆ ಕರೆ ಮಾಡಿ, ನಾವು ಅದನ್ನು ಉಳಿಸುತ್ತೇವೆ.';
 }
