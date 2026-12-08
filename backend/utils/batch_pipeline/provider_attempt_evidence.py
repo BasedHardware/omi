@@ -47,7 +47,13 @@ def linked_conversation_ids(job: Mapping[str, object]) -> set[str]:
     for source in (job.get('conversation_ids'), job.get('source_conversation_ids'), fallback.get('prior_dependencies')):
         if isinstance(source, (list, tuple, set)):
             candidates.extend(source)
-    if binding and 'capture_at' in job:
+    capture_at = job.get('capture_at')
+    if (
+        binding
+        and isinstance(capture_at, (int, float))
+        and not isinstance(capture_at, bool)
+        and math.isfinite(capture_at)
+    ):
         from utils.sync.capture import chunk_identity
 
         owner_id = binding.get('owner_id')
@@ -59,7 +65,7 @@ def linked_conversation_ids(job: Mapping[str, object]) -> set[str]:
                         binding.get('source', 'omi'),
                         binding.get('client_device_id'),
                         binding.get('is_locked', False),
-                        job['capture_at'],
+                        float(capture_at),
                     )
                 )
             except (KeyError, TypeError, ValueError):
