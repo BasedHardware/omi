@@ -133,11 +133,12 @@ PER_WINDOW_MAX_PCM_BYTES = 128 * 1024 * 1024
 
 
 def resolver_reason(reason: str) -> None:
-    speaker_evidence.reason(reason)
-    retry_resolver_reason(
+    public = (
         'disabled' if reason in {'global_disabled', 'skip_automatic_non_claimed', 'final_record_bypass'} else reason
     )
-    owner_diagnostics.resolver_reason(reason)
+    speaker_evidence.reason(reason)
+    retry_resolver_reason(public)
+    owner_diagnostics.resolver_reason(public)
 
 
 def resolution_enabled() -> bool:
