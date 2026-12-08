@@ -29,6 +29,7 @@ from utils.model_text import (
     untrusted_block,
 )
 
+from utils.other.list_budget import ListReadBudget
 from utils.speakers.display import display_participants, developer_speaker_names
 
 logger = logging.getLogger(__name__)
@@ -77,11 +78,17 @@ def format_local_date(dt: datetime, display_tz: tzinfo) -> str:
 # ---------------------------------------------------------------------------
 
 
-def populate_speaker_names(uid: str, conversations: List[Dict[str, Any]], *, preserve_api_values: bool = False) -> None:
+def populate_speaker_names(
+    uid: str,
+    conversations: List[Dict[str, Any]],
+    *,
+    preserve_api_values: bool = False,
+    budget: Optional[ListReadBudget] = None,
+) -> None:
     """Add speaker_name to transcript segments based on person_id mappings.
 
     Mutates conversation dicts in-place. Works with both single conversations
-    (pass as [conv]) and lists.
+    (pass as [conv]) and lists. A list budget bounds person batch reads.
     """
     user_name = get_user_name(uid, use_default=False) or ('User' if preserve_api_values else 'You')
 
@@ -94,7 +101,8 @@ def populate_speaker_names(uid: str, conversations: List[Dict[str, Any]], *, pre
 
     people_map: Dict[str, str] = {}
     if all_person_ids:
-        people_data = users_db.get_people_by_ids(uid, list(all_person_ids))
+        budget_options = {'budget': budget} if budget is not None else {}
+        people_data = users_db.get_people_by_ids(uid, list(all_person_ids), **budget_options)
         people_map = {str(p['id']): str(p['name']) for p in people_data}
 
     for conv in conversations:

@@ -456,12 +456,20 @@ class TestRestListIncludeTranscript:
         calls = []
 
         def fake_page(
-            uid, limit, *, after=None, start_date=None, end_date=None, categories=None, extra_field_paths=None
+            uid,
+            limit,
+            *,
+            after=None,
+            start_date=None,
+            end_date=None,
+            categories=None,
+            extra_field_paths=None,
+            budget=None,
         ):
             calls.append({"after": after, "limit": limit})
             return (rows if after is None else [], resume if after is None else None)
 
-        def fake_fetch(uid, ids, *, include_transcript, include_discarded=False):
+        def fake_fetch(uid, ids, *, include_transcript, include_discarded=False, budget=None):
             assert include_transcript is True and include_discarded is False
             return [docs[i] for i in ids if i in docs]
 
@@ -469,7 +477,7 @@ class TestRestListIncludeTranscript:
             rest.mcp_conversation_handlers.mcp_conversation_pages, "get_mcp_conversation_cards_page", fake_page
         )
         monkeypatch.setattr(rest.mcp_conversation_handlers.conversations_db, "get_mcp_conversations_by_id", fake_fetch)
-        monkeypatch.setattr(rest, "populate_speaker_names", lambda uid, conversations: None)
+        monkeypatch.setattr(rest, "populate_speaker_names", lambda uid, conversations, **kwargs: None)
         return calls
 
     @staticmethod
@@ -540,7 +548,15 @@ class TestRestListCursorContract:
         calls = []
 
         def fake_page(
-            uid, limit, *, after=None, start_date=None, end_date=None, categories=None, extra_field_paths=None
+            uid,
+            limit,
+            *,
+            after=None,
+            start_date=None,
+            end_date=None,
+            categories=None,
+            extra_field_paths=None,
+            budget=None,
         ):
             calls.append(after)
             if after is None:
@@ -1212,3 +1228,173 @@ def test_rest_memory_source_time_survives_response_model(monkeypatch, client):
     assert response.status_code == 200
     assert response.json()[0]['source_at'] == '2026-06-01T00:00:00Z'
     assert response.json()[0]['extracted_at'] is None
+
+
+@pytest.mark.parametrize('offset', [0, 5])
+def test_conversation_list_budget_returns_resumable_prefix(monkeypatch, client, offset):
+    pages = rest.mcp_conversation_handlers.mcp_conversation_pages
+    rows = [_conversation('first', created_at=NOW), _conversation('second', created_at=NOW)]
+    partial = True
+
+    def keyset(uid, limit, *, after, budget, **kwargs):
+        if after:
+            assert after == (NOW, 'first')
+            return rows[1:], None
+        budget.mark_exhausted('deadline')
+        return rows[:1], (NOW, 'first')
+
+    def legacy(uid, limit, raw_offset, *, budget, **kwargs):
+        assert raw_offset == offset and partial
+        budget.mark_exhausted('deadline')
+        return rows[:1]
+
+    monkeypatch.setattr(pages, 'get_mcp_conversation_cards_page', keyset)
+    monkeypatch.setattr(pages, 'get_mcp_conversation_cards', legacy)
+    first = client.get('/v1/mcp/conversations', params={'offset': offset})
+    assert first.status_code == 200
+    assert first.headers['X-Omi-List-Truncated'] == 'true'
+    assert [card['id'] for card in first.json()] == ['first']
+    partial = False
+    second = client.get('/v1/mcp/conversations', params={'cursor': first.headers['X-Next-Cursor']})
+    assert second.status_code == 200
+    assert 'X-Omi-List-Truncated' not in second.headers
+    assert [card['id'] for card in second.json()] == ['second']
+
+
+@pytest.mark.parametrize('offset', [0, 5])
+def test_conversation_list_budget_reuses_position_when_nothing_scanned(monkeypatch, client, offset):
+    pages = rest.mcp_conversation_handlers.mcp_conversation_pages
+
+    def keyset(uid, limit, *, after, budget, **kwargs):
+        assert after is None
+        budget.mark_exhausted('deadline')
+        return [], after
+
+    def legacy(uid, limit, raw_offset, *, budget, **kwargs):
+        assert raw_offset == offset
+        budget.mark_exhausted('deadline')
+        return []
+
+    monkeypatch.setattr(pages, 'get_mcp_conversation_cards_page', keyset)
+    monkeypatch.setattr(pages, 'get_mcp_conversation_cards', legacy)
+    first = client.get('/v1/mcp/conversations', params={'offset': offset})
+    assert first.status_code == 200 and first.json() == []
+    token = first.headers['X-Next-Cursor']
+    retried = client.get('/v1/mcp/conversations', params={'cursor': token})
+    assert retried.status_code == 200 and retried.json() == []
+    assert retried.headers['X-Omi-List-Truncated'] == 'true'
+    assert retried.headers['X-Next-Cursor'] == token
+
+
+def test_transcript_budget_retries_at_last_hydrated_card(monkeypatch, client):
+    pages = rest.mcp_conversation_handlers.mcp_conversation_pages
+    handler = rest.mcp_conversation_handlers
+    rows = [_conversation(cid, created_at=NOW) for cid in ('c3', 'c2', 'c1')]
+
+    def keyset(uid, limit, *, after, budget, **kwargs):
+        if after:
+            assert after == (NOW, 'c3')
+        return (rows[1:] if after else rows), None
+
+    def fetch(uid, ids, *, budget, **kwargs):
+        if ids == ['c2'] and not resumed:
+            budget.mark_exhausted('deadline')
+            raise rest.ListReadBudgetExhausted('deadline')
+        return [TestRestListIncludeTranscript._doc(cid, f'transcript {cid}') for cid in ids]
+
+    monkeypatch.setattr(pages, 'get_mcp_conversation_cards_page', keyset)
+    monkeypatch.setattr(handler.conversations_db, 'get_mcp_conversations_by_id', fetch)
+    monkeypatch.setattr(rest, 'populate_speaker_names', lambda uid, conversations, **kwargs: None)
+    monkeypatch.setattr(rest, '_REST_LIST_TRANSCRIPT_READ_CHUNK', 1)
+    resumed = False
+    first = client.get('/v1/mcp/conversations', params={'include_transcript': True})
+    assert first.status_code == 200 and first.headers['X-Omi-List-Truncated'] == 'true'
+    assert [card['id'] for card in first.json()] == ['c3']
+    resumed = True
+    second = client.get(
+        '/v1/mcp/conversations', params={'include_transcript': True, 'cursor': first.headers['X-Next-Cursor']}
+    )
+    assert second.status_code == 200
+    assert [card['id'] for card in second.json()] == ['c2', 'c1']
+
+
+def test_transcript_card_budget_returns_admitted_cards_with_page_cursor(monkeypatch, client):
+    pages = rest.mcp_conversation_handlers.mcp_conversation_pages
+    handler = rest.mcp_conversation_handlers
+    rows = [
+        _conversation('c3', created_at=NOW),
+        _conversation('c2', created_at=NOW),
+        _conversation('c1', created_at=NOW),
+    ]
+    transcript_reads = []
+
+    def keyset(uid, limit, *, after, budget, **kwargs):
+        if after is None:
+            budget.mark_exhausted('deadline')
+            return rows[:2], (NOW, 'c2')
+        assert after == (NOW, 'c2')
+        return rows[2:], None
+
+    def fetch(uid, ids, *, budget, **kwargs):
+        transcript_reads.append(ids)
+        return [TestRestListIncludeTranscript._doc(cid, f'transcript {cid}') for cid in ids]
+
+    monkeypatch.setattr(pages, 'get_mcp_conversation_cards_page', keyset)
+    monkeypatch.setattr(handler.conversations_db, 'get_mcp_conversations_by_id', fetch)
+    monkeypatch.setattr(rest, 'populate_speaker_names', lambda uid, conversations, **kwargs: None)
+
+    first = client.get('/v1/mcp/conversations', params={'include_transcript': True})
+    assert first.status_code == 200 and first.headers['X-Omi-List-Truncated'] == 'true'
+    assert [card['id'] for card in first.json()] == ['c3', 'c2']
+    assert [card['transcript_error'] for card in first.json()] == ['read_budget_exhausted'] * 2
+    assert transcript_reads == []
+
+    second = client.get(
+        '/v1/mcp/conversations', params={'include_transcript': True, 'cursor': first.headers['X-Next-Cursor']}
+    )
+    assert second.status_code == 200 and 'X-Omi-List-Truncated' not in second.headers
+    assert [card['id'] for card in second.json()] == ['c1']
+    assert second.json()[0]['transcript_segments'][0]['text'] == 'transcript c1'
+
+
+def test_transcript_speaker_lookup_uses_shared_budget_and_resumes(monkeypatch, client):
+    pages = rest.mcp_conversation_handlers.mcp_conversation_pages
+    handler = rest.mcp_conversation_handlers
+    rows = [_conversation(cid, created_at=NOW) for cid in ('c3', 'c2', 'c1')]
+    budgets = []
+    resumed = False
+
+    def keyset(uid, limit, *, after, budget, **kwargs):
+        budgets.append(('page', budget))
+        if after:
+            assert after == (NOW, 'c3')
+        return (rows[1:] if after else rows), None
+
+    def fetch(uid, ids, *, budget, **kwargs):
+        budgets.append(('transcript', budget))
+        return [TestRestListIncludeTranscript._doc(cid, f'transcript {cid}') for cid in ids]
+
+    def name_speakers(uid, conversations, *, budget=None):
+        budgets.append(('speakers', budget))
+        if not resumed and conversations[0]['id'] == 'c2':
+            budget.mark_exhausted('deadline')
+            raise rest.ListReadBudgetExhausted('deadline')
+
+    monkeypatch.setattr(pages, 'get_mcp_conversation_cards_page', keyset)
+    monkeypatch.setattr(handler.conversations_db, 'get_mcp_conversations_by_id', fetch)
+    monkeypatch.setattr(rest, 'populate_speaker_names', name_speakers)
+    monkeypatch.setattr(rest, '_REST_LIST_TRANSCRIPT_READ_CHUNK', 1)
+
+    first = client.get('/v1/mcp/conversations', params={'include_transcript': True})
+    assert first.status_code == 200 and first.headers['X-Omi-List-Truncated'] == 'true'
+    assert [card['id'] for card in first.json()] == ['c3']
+    first_request_budgets = budgets[:3]
+    assert [kind for kind, _ in first_request_budgets] == ['page', 'transcript', 'speakers']
+    assert len({id(budget) for _, budget in first_request_budgets}) == 1
+
+    resumed = True
+    second = client.get(
+        '/v1/mcp/conversations', params={'include_transcript': True, 'cursor': first.headers['X-Next-Cursor']}
+    )
+    assert second.status_code == 200 and 'X-Omi-List-Truncated' not in second.headers
+    assert [card['id'] for card in second.json()] == ['c2', 'c1']

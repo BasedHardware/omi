@@ -13,7 +13,7 @@ import json
 import sys
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -217,7 +217,8 @@ class TestGetConversationsByIds:
         assert cursor is None
 
     def test_single_oversize_detail_returns_actionable_error(self):
-        row = _conversation('large', text='漢' * 50000)
+        row = _conversation('large', text='short transcript')
+        row['structured']['overview'] = 'x' * 120_000
         with patch.object(conversations_handler.conversations_db, 'get_mcp_conversations_by_id', return_value=[row]):
             with pytest.raises(ToolExecutionError, match='include_participants=false'):
                 sse.execute_tool(UID, 'get_conversations_by_ids', {'conversation_ids': ['large'], 'max_chars': 100000})
@@ -1285,7 +1286,7 @@ class TestMemoryKeysetPage:
         service.read.return_value = []
         with self._read_auth(), patch.object(memories_handler, 'MemoryService', return_value=service):
             sse.execute_tool(UID, 'get_memories', {'limit': 5}, _memory_ctx())
-        service.read.assert_called_once_with(UID, limit=100, offset=0)
+        service.read.assert_called_once_with(UID, limit=100, offset=0, budget=ANY)
         service.read_mcp_filtered.assert_not_called()
         service.read_page.assert_not_called()
 
