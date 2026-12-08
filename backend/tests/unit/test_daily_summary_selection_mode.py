@@ -572,3 +572,108 @@ def test_send_daily_wear_caps_one_send_per_uid(caplog) -> None:
         assert sent == [['t1', 't3a', 't3b']]
         assert held == ['u1', 'u3']
         assert 'notification_blast kind=wear users=2 tokens=3' in caplog.text
+
+
+def _summary_ready_module():
+    import utils.other.summary_ready_push as summary_ready
+
+    return summary_ready
+
+
+@pytest.mark.parametrize('mode', ['off', 'on'])
+def test_recap_starts_and_ends_the_same_with_the_summary_ready_pass_on_or_off(monkeypatch, mode) -> None:
+    """The side passes run in one task beside the recap: silent first, then summary-ready, never ahead of it."""
+    summary_ready = _summary_ready_module()
+    monkeypatch.setenv(summary_ready.MODE_ENV, mode)
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls: list[str] = []
+        events: dict[str, asyncio.Event] = {}
+
+        async def fake_daily() -> None:
+            calls.append('daily')
+            events.update(silent_started=asyncio.Event(), recap_done=asyncio.Event())
+
+        async def recap() -> Any:
+            calls.append('recap_started')
+            await asyncio.wait_for(events['silent_started'].wait(), 5)
+            calls.append('recap_done')
+            events['recap_done'].set()
+            return notifications.DailySummaryCronOutcome(ok=True)
+
+        async def silent_pass() -> None:
+            calls.append('silent_started')
+            events['silent_started'].set()
+            await events['recap_done'].wait()
+            calls.append('silent_done')
+
+        async def summary_pass(now: Any = None) -> None:
+            calls.append('summary_ready')
+
+        notifications.send_daily_notification = fake_daily
+        notifications.send_daily_summary_notification = recap
+        notifications.run_silent_device_push = silent_pass
+        notifications.silent_device_push_mode = lambda: 'on'
+        monkeypatch.setattr(summary_ready, 'run_summary_ready_push', summary_pass)
+
+        asyncio.run(notifications.start_cron_job())
+
+        expected = ['daily', 'recap_started', 'silent_started', 'recap_done', 'silent_done']
+        assert calls == expected + (['summary_ready'] if mode == 'on' else [])
+
+
+def test_summary_ready_pass_failure_keeps_the_recap(monkeypatch, caplog) -> None:
+    summary_ready = _summary_ready_module()
+    monkeypatch.setenv(summary_ready.MODE_ENV, 'dry_run')
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        async def failing_pass(now: Any = None) -> None:
+            calls.append('summary_ready')
+            raise RuntimeError('firestore down')
+
+        monkeypatch.setattr(summary_ready, 'run_summary_ready_push', failing_pass)
+        with caplog.at_level(logging.ERROR):
+            asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary', 'summary_ready']
+        assert 'summary_ready_push pass failed error_type=RuntimeError' in caplog.text
+
+
+def test_summary_ready_pass_is_skipped_without_the_run_lock(monkeypatch) -> None:
+    summary_ready = _summary_ready_module()
+    monkeypatch.setenv(summary_ready.MODE_ENV, 'on')
+    with _loaded_notifications() as (notifications, _db, redis_db):
+
+        def acquire(_token: str, ttl: int = 55 * 60) -> bool:
+            raise RuntimeError('redis down')
+
+        redis_db.try_acquire_notifications_job_run_lock = acquire
+        calls = _install_send_spies(notifications)
+
+        async def spy_pass(now: Any = None) -> None:
+            calls.append('summary_ready')
+
+        monkeypatch.setattr(summary_ready, 'run_summary_ready_push', spy_pass)
+        asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['summary']
+
+
+@pytest.mark.parametrize('value', [None, '', 'off', 'onn', 'true'])
+def test_summary_ready_pass_reads_nothing_while_off(monkeypatch, value) -> None:
+    summary_ready = _summary_ready_module()
+    if value is None:
+        monkeypatch.delenv(summary_ready.MODE_ENV, raising=False)
+    else:
+        monkeypatch.setenv(summary_ready.MODE_ENV, value)
+    with _loaded_notifications() as (notifications, _db, _redis):
+        calls = _install_send_spies(notifications)
+
+        def pass_called(now: Any = None):
+            calls.append('summary_ready')
+            return asyncio.sleep(0)
+
+        monkeypatch.setattr(summary_ready, 'run_summary_ready_push', pass_called)
+        asyncio.run(notifications.start_cron_job())
+
+        assert calls == ['daily', 'summary']
