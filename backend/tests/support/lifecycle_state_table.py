@@ -362,7 +362,7 @@ STATES = (
                 'SCA-2195/SCA-6157: an owner authority change (plan, grant, support credit) or the owner releases it; '
                 'a month rollover alone does not. Unclaimed free-tier audio still parked after rollover has '
                 '60-day server retention from staging, with a day-59 dead/input_expiring transition before '
-                'the 60-day bucket lifecycle deletes the staged GCS object. The phone retains its local copy. '
+                'GCS deletes the staged object under the 60-day bucket lifecycle. The phone retains its local copy. '
                 'When enabled, idle release uses closed capture months and day-45 promotion precedes the backstop.'
             ),
             entry_writers=(Writer('database/batch_pipeline_allowance_hold.py', 'park'),),
