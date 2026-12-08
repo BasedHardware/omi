@@ -7465,7 +7465,7 @@ environments:
             NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SILENT_DEVICE_PUSH_MODE: {value: 'on', category: rollout}
-            SUMMARY_READY_PUSH_MODE: {value: 'off', category: rollout}
+            SUMMARY_READY_PUSH_MODE: {value: dry_run, category: rollout}
             TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
