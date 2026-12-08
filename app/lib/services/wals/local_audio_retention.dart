@@ -7,10 +7,13 @@ import 'package:omi/services/wals/wal.dart';
 /// decides which retained recordings may go and in what order; `LocalWalSyncImpl` deletes them.
 ///
 /// Only two kinds of file are ever deletable here: pendant playback copies (never custody; they go
-/// first) and confirmed, retained audio (`synced` with `syncedAt > 0`), never the only copy of a
-/// conversation's audio (an on-device result has no server audio).
+/// first) and confirmed, retained audio (`synced` with `syncedAt > 0`). Local-only on-device
+/// runner results (`onDeviceConversation != null`) are never deletable; confirmed live on-device
+/// STT backups (`onDeviceOnly` with `onDeviceConversation == null`, whose live transcript is
+/// strictly confirmed on the server) always keep at least [confirmationGraceSeconds] even under
+/// cap or low-disk pressure.
 /// Custody (waiting, uploading, failed, refused), on-device pending, Transcribe Later holds,
-/// transport-only `syncedAt == 0` rows and sole copies are never selected (CUSTODY rule 2).
+/// transport-only `syncedAt == 0` rows and local-only runner results are never selected (CUSTODY rule 2).
 class LocalAudioRetention {
   const LocalAudioRetention({
     this.days = defaultDays,
@@ -121,7 +124,10 @@ class LocalAudioRetention {
       }
     }
     var retained = kept.fold<int>(0, (total, wal) => total + sizeOf(wal));
-    final byAge = List.of(kept)..sort(_oldestFirst);
+    final byAge = [
+      for (final wal in kept)
+        if (!wal.onDeviceOnly || wal.syncedAt <= nowSeconds - confirmationGraceSeconds) wal,
+    ]..sort(_oldestFirst);
     var index = 0;
     while (retained > capBytes && index < byAge.length) {
       final wal = byAge[index++];

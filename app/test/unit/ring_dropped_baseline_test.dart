@@ -318,5 +318,70 @@ void main() {
       await conn2.controller.close();
       await conn3.controller.close();
     });
+
+    test('records dropped baseline on a zero-unread snapshot so subsequent new drops emit WARN', () async {
+      final device = BtDevice(
+        name: 'Omi',
+        id: 'dev-zero-unread',
+        type: DeviceType.omi,
+        rssi: -50,
+        firmwareRevision: '3.0.21',
+      );
+      final connZero = _FakeRingConnection(
+        ringInfo: RingInfo(readSeq: 50, writeSeq: 50, capacityPackets: 1115064, droppedPackets: 100, packetSize: 444),
+      );
+      final syncZero = RingStorageSyncImpl(
+        _Listener(),
+        connectionResolver: (_) async => connZero,
+        clock: () => DateTime.fromMillisecondsSinceEpoch(1796716800000, isUtc: true),
+      );
+      syncZero.setLocalSync(_FakeLocalSync());
+      syncZero.setDevice(device);
+      final zeroWal = Wal(
+        codec: BleAudioCodec.opusFS320,
+        timerStart: 1796716700,
+        storage: WalStorage.sdcard,
+        device: device.id,
+        seconds: 10,
+      );
+      syncZero.testWals = [zeroWal];
+      await syncZero.syncWal(wal: zeroWal);
+      await syncZero.stop();
+      await Future<void>.delayed(Duration.zero);
+
+      var logs = await readLogs(waitFor: 'observed lifetime ring overwrites baseline=100');
+      expect(logs, contains('observed lifetime ring overwrites baseline=100'));
+      expect(logs, isNot(contains('"level":"WARN"')));
+
+      // Next sync has unread data and 10 newly overwritten packets (100 -> 110) -> must WARN.
+      await DebugLogManager.clear();
+      final connNext = _FakeRingConnection(
+        ringInfo: RingInfo(readSeq: 50, writeSeq: 51, capacityPackets: 1115064, droppedPackets: 110, packetSize: 444),
+      );
+      final custody = PendantRingCustody(walValidator: (_) async => true);
+      final syncNext = RingStorageSyncImpl(
+        _Listener(),
+        connectionResolver: (_) async => connNext,
+        clock: () => DateTime.fromMillisecondsSinceEpoch(1796716800000, isUtc: true),
+      )..testCustody = custody;
+      syncNext.setLocalSync(_FakeLocalSync());
+      syncNext.setDevice(device);
+      syncNext.testWals = [zeroWal];
+      final fut = syncNext.syncWal(wal: zeroWal);
+      await connNext.readReady.future;
+      connNext.emit(_readBeginPacket(50, 1));
+      connNext.emit([RingProtocol.notifyData, ..._buildRecord(1796716750)]);
+      connNext.emit(_donePacket(51));
+      await fut;
+      await syncNext.stop();
+      await custody.flush();
+      await Future<void>.delayed(Duration.zero);
+
+      logs = await readLogs(waitFor: 'ring overwrote 10 new packets');
+      expect(logs, contains('"level":"WARN"'));
+      expect(logs, contains('ring overwrote 10 new packets before sync (lifetime=110)'));
+      await connZero.controller.close();
+      await connNext.controller.close();
+    });
   });
 }

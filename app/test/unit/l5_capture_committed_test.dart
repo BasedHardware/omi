@@ -396,8 +396,10 @@ void main() {
       100,
       'conversation',
       transcriptSpans: [(95, 105)],
+      conversationStartSeconds: 95,
       allowTranscriptCoverageFallback: true,
       allowOnDeviceLiveCoverage: true,
+      hasValidatedPhoneAnchor: true,
     );
     expect(outcome.kept, 0);
     expect(coveredLive.status, WalStatus.synced);
@@ -414,6 +416,90 @@ void main() {
     expect(foreignOwner.status, WalStatus.miss);
   });
 
+  test('live on-device STT requires all gates, phone anchor, and strict zero-gap coverage', () async {
+    await setRefactorFlags({'custody_durable_audio_release': true});
+    final ledger = await custodyLedger();
+
+    // F5: Missing allowTranscriptCoverageFallback, allowOnDeviceLiveCoverage, or hasValidatedPhoneAnchor
+    // must never release a covered onDeviceOnly WAL.
+    final gated = wal()
+      ..onDeviceOnly = true
+      ..capturedOnDeviceOnly = true;
+    ledger.testWals = [gated];
+    await ledger.confirmSessionTranscription(
+      100,
+      'conversation',
+      transcriptSpans: [(95, 105)],
+      conversationStartSeconds: 95,
+      allowTranscriptCoverageFallback: false,
+      allowOnDeviceLiveCoverage: true,
+      hasValidatedPhoneAnchor: true,
+    );
+    expect(gated.status, WalStatus.miss);
+    expect(gated.syncedAt, 0);
+
+    await ledger.confirmSessionTranscription(
+      100,
+      'conversation',
+      transcriptSpans: [(95, 105)],
+      conversationStartSeconds: 95,
+      allowTranscriptCoverageFallback: true,
+      allowOnDeviceLiveCoverage: false,
+      hasValidatedPhoneAnchor: true,
+    );
+    expect(gated.status, WalStatus.miss);
+    expect(gated.syncedAt, 0);
+
+    await ledger.confirmSessionTranscription(
+      100,
+      'conversation',
+      transcriptSpans: [(95, 105)],
+      conversationStartSeconds: 95,
+      allowTranscriptCoverageFallback: true,
+      allowOnDeviceLiveCoverage: true,
+      hasValidatedPhoneAnchor: false,
+    );
+    expect(gated.status, WalStatus.miss);
+    expect(gated.syncedAt, 0);
+
+    // F1: Edge gap or interior hole within the 30s cloud pause tolerance must NOT
+    // release a sole-copy live onDeviceOnly WAL.
+    final edgeGapped = wal()
+      ..timerStart = 100
+      ..seconds = 20
+      ..totalFrames = 2000
+      ..filePath = 'audio_edge_gap.bin'
+      ..onDeviceOnly = true;
+    final interiorHole = wal()
+      ..timerStart = 200
+      ..seconds = 20
+      ..totalFrames = 2000
+      ..filePath = 'audio_interior_hole.bin'
+      ..onDeviceOnly = true;
+    final strictlyCovered = wal()
+      ..timerStart = 300
+      ..seconds = 20
+      ..totalFrames = 2000
+      ..filePath = 'audio_strict.bin'
+      ..onDeviceOnly = true;
+    ledger.testWals = [edgeGapped, interiorHole, strictlyCovered];
+    await ledger.confirmSessionTranscription(
+      100,
+      'conversation',
+      transcriptSpans: [(105, 120), (200, 207), (212, 220), (300, 320)],
+      conversationStartSeconds: 100,
+      allowTranscriptCoverageFallback: true,
+      allowOnDeviceLiveCoverage: true,
+      hasValidatedPhoneAnchor: true,
+    );
+    expect(edgeGapped.status, WalStatus.miss);
+    expect(edgeGapped.syncedAt, 0);
+    expect(interiorHole.status, WalStatus.miss);
+    expect(interiorHole.syncedAt, 0);
+    expect(strictlyCovered.status, WalStatus.synced);
+    expect(strictlyCovered.syncedAt, greaterThan(0));
+  });
+
   test('live on-device STT respects keepEverythingOnDevice and fails closed on persistence error', () async {
     await setRefactorFlags({'custody_durable_audio_release': true});
     await SharedPreferencesUtil.rawPreferences!.setBool('onDeviceTranscription.keepEverythingOnDevice', true);
@@ -426,8 +512,10 @@ void main() {
       100,
       'conversation',
       transcriptSpans: [(95, 105)],
+      conversationStartSeconds: 95,
       allowTranscriptCoverageFallback: true,
       allowOnDeviceLiveCoverage: true,
+      hasValidatedPhoneAnchor: true,
     );
     expect(localOnly.status, WalStatus.miss);
 
@@ -443,8 +531,10 @@ void main() {
         100,
         'conversation',
         transcriptSpans: [(95, 105)],
+        conversationStartSeconds: 95,
         allowTranscriptCoverageFallback: true,
         allowOnDeviceLiveCoverage: true,
+        hasValidatedPhoneAnchor: true,
       ),
       throwsStateError,
     );
@@ -454,58 +544,67 @@ void main() {
     expect(copy.keptForTranscriptRecovery, isFalse);
   });
 
-  test(
-      'startup reconciliation releases already-leaked live onDeviceOnly WALs covered by cached completed conversations',
-      () async {
+  test('startup reconciliation requires a validated phone-clock anchor and handles clock skew safely', () async {
     final ledger = await custodyLedger();
-    final coveredLeaked = wal()
-      ..timerStart = 100
+    // F2 trigger: server startedAt = S (1000), phone clock is +60s ahead (anchor = 1060).
+    // Segment covers [60.0, 120.0] from conversation start -> phone time [1120, 1180], NOT [1060, 1120].
+    final uncoveredFirstMinute = wal()
+      ..timerStart = 1060
+      ..seconds = 60
+      ..totalFrames = 6000
+      ..filePath = 'audio_first_min.bin'
       ..conversationId = 'conv-done'
       ..onDeviceOnly = true
       ..capturedOnDeviceOnly = true;
-    final uncoveredLeaked = wal()
-      ..timerStart = 900
-      ..filePath = 'audio_phone_900.bin'
+    final coveredSecondMinute = wal()
+      ..timerStart = 1120
+      ..seconds = 60
+      ..totalFrames = 6000
+      ..filePath = 'audio_second_min.bin'
       ..conversationId = 'conv-done'
       ..onDeviceOnly = true
       ..capturedOnDeviceOnly = true;
     final drainedSd = wal()
-      ..timerStart = 100
-      ..filePath = 'audio_sd_100.bin'
+      ..timerStart = 1120
+      ..seconds = 60
+      ..totalFrames = 6000
+      ..filePath = 'audio_sd_1120.bin'
       ..conversationId = 'conv-done'
       ..originalStorage = WalStorage.sdcard
       ..onDeviceOnly = true;
     final incompleteConvWal = wal()
-      ..timerStart = 100
-      ..filePath = 'audio_inc_100.bin'
+      ..timerStart = 1120
+      ..seconds = 60
+      ..totalFrames = 6000
+      ..filePath = 'audio_inc_1120.bin'
       ..conversationId = 'conv-in-progress'
       ..onDeviceOnly = true;
 
-    ledger.testWals = [coveredLeaked, uncoveredLeaked, drainedSd, incompleteConvWal];
+    ledger.testWals = [uncoveredFirstMinute, coveredSecondMinute, drainedSd, incompleteConvWal];
 
     final completedConv = ServerConversation(
       id: 'conv-done',
-      createdAt: DateTime.fromMillisecondsSinceEpoch(95 * 1000, isUtc: true),
-      startedAt: DateTime.fromMillisecondsSinceEpoch(95 * 1000, isUtc: true),
+      createdAt: DateTime.fromMillisecondsSinceEpoch(1000 * 1000, isUtc: true),
+      startedAt: DateTime.fromMillisecondsSinceEpoch(1000 * 1000, isUtc: true),
       structured: Structured('', ''),
       status: ConversationStatus.completed,
       transcriptSegments: [
         TranscriptSegment(
           id: 'seg-1',
-          text: 'hello world',
+          text: 'second minute only',
           speaker: 'SPEAKER_00',
           isUser: true,
           personId: null,
-          start: 0.0,
-          end: 20.0,
+          start: 60.0,
+          end: 120.0,
           translations: const [],
         ),
       ],
     );
     final inProgressConv = ServerConversation(
       id: 'conv-in-progress',
-      createdAt: DateTime.fromMillisecondsSinceEpoch(95 * 1000, isUtc: true),
-      startedAt: DateTime.fromMillisecondsSinceEpoch(95 * 1000, isUtc: true),
+      createdAt: DateTime.fromMillisecondsSinceEpoch(1000 * 1000, isUtc: true),
+      startedAt: DateTime.fromMillisecondsSinceEpoch(1000 * 1000, isUtc: true),
       structured: Structured('', ''),
       status: ConversationStatus.in_progress,
       transcriptSegments: [
@@ -515,20 +614,33 @@ void main() {
           speaker: 'SPEAKER_00',
           isUser: true,
           personId: null,
-          start: 0.0,
-          end: 20.0,
+          start: 60.0,
+          end: 120.0,
           translations: const [],
         ),
       ],
     );
 
+    // Without a persisted phone-clock anchor, startup reconciliation MUST fail closed
+    // (never compare phone WAL times against server startedAt).
+    expect(
+      await ledger.reconcileConfirmedLiveOnDeviceWals(cachedConversations: [completedConv, inProgressConv]),
+      0,
+    );
+    expect(uncoveredFirstMinute.status, WalStatus.miss);
+    expect(coveredSecondMinute.status, WalStatus.miss);
+
+    // With the validated phone-clock anchor (1060), only the strictly covered second minute
+    // is released; the uncovered first minute stays miss despite server startedAt=1000.
     final reconciled = await ledger.reconcileConfirmedLiveOnDeviceWals(
       cachedConversations: [completedConv, inProgressConv],
+      phoneAnchors: {'conv-done': 1060, 'conv-in-progress': 1060},
     );
     expect(reconciled, 1);
-    expect(coveredLeaked.status, WalStatus.synced);
-    expect(coveredLeaked.syncedAt, greaterThan(0));
-    expect(uncoveredLeaked.status, WalStatus.miss);
+    expect(uncoveredFirstMinute.status, WalStatus.miss);
+    expect(uncoveredFirstMinute.syncedAt, 0);
+    expect(coveredSecondMinute.status, WalStatus.synced);
+    expect(coveredSecondMinute.syncedAt, greaterThan(0));
     expect(drainedSd.status, WalStatus.miss);
     expect(incompleteConvWal.status, WalStatus.miss);
   });

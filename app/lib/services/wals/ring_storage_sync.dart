@@ -754,6 +754,8 @@ class RingStorageSyncImpl implements RingStorageSync {
     }
     var ringInfo = initialInfo;
     if (ringInfo.unreadPackets <= 0) {
+      _droppedBaselines.observeAndLog('$deviceId:${ringInfo.ringId}', ringInfo.droppedPackets,
+          ringInfoSummary: ringInfo.toString(), prefs: SharedPreferencesUtil.rawPreferences);
       Logger.debug('RingStorageSync._syncRing: nothing to read');
       return true;
     }

@@ -110,13 +110,45 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       (wal.storage == WalStorage.disk || wal.storage == WalStorage.mem) &&
       (wal.status == WalStatus.miss || wal.status == WalStatus.synced && wal.syncedAt == 0);
 
-  bool _keepEverythingOnDeviceEnabled() {
-    if (OnDeviceTranscriptionController.instance.settings.keepEverythingOnDevice) return true;
+  static const String _liveOnDevicePhoneAnchorPrefsKey = 'liveOnDevicePhoneAnchorV1';
+  static const int _maxLiveOnDevicePhoneAnchors = 64;
+
+  bool _keepEverythingOnDeviceEnabled() =>
+      OnDeviceTranscriptionController.instance.settings.keepEverythingOnDevice ||
+      SharedPreferencesUtil.rawPreferences?.getBool('onDeviceTranscription.keepEverythingOnDevice') == true;
+
+  Map<String, int> _loadLiveOnDevicePhoneAnchors() {
+    final raw = SharedPreferencesUtil.rawPreferences?.getString(_liveOnDevicePhoneAnchorPrefsKey);
+    if (raw == null || raw.isEmpty) return {};
     try {
-      return SharedPreferencesUtil.rawPreferences?.getBool('onDeviceTranscription.keepEverythingOnDevice') == true;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return {};
+      return {
+        for (final entry in decoded.entries)
+          if (entry.key is String && entry.value is int && (entry.value as int) > 0) entry.key: entry.value as int,
+      };
     } catch (_) {
-      return true;
+      return {};
     }
+  }
+
+  void _saveLiveOnDevicePhoneAnchors(Map<String, int> anchors) {
+    final prefs = SharedPreferencesUtil.rawPreferences;
+    if (prefs == null) return;
+    while (anchors.length > _maxLiveOnDevicePhoneAnchors) {
+      anchors.remove(anchors.keys.first);
+    }
+    unawaited(prefs.setString(_liveOnDevicePhoneAnchorPrefsKey, jsonEncode(anchors)).catchError((_) => false));
+  }
+
+  void _recordLiveOnDevicePhoneAnchor(String owner, String conversationId, int anchorSeconds) {
+    if (owner.isEmpty || owner == 'legacy' || conversationId.isEmpty || anchorSeconds <= 0) return;
+    final anchors = _loadLiveOnDevicePhoneAnchors();
+    final key = '$owner:$conversationId';
+    if (anchors[key] == anchorSeconds) return;
+    anchors.remove(key);
+    anchors[key] = anchorSeconds;
+    _saveLiveOnDevicePhoneAnchors(anchors);
   }
 
   /// Live-captured `onDeviceOnly` chunks (from on-device live STT such as
@@ -146,10 +178,13 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
   /// marked `keptForTranscriptRecovery`, and uploads for repair. Without [transcriptSpans], or with
   /// an explicit [failClosedReason], every eligible stamped WAL fails closed into repair.
   ///
-  /// When [allowOnDeviceLiveCoverage] is also true (live `onDeviceWhisper` sessions where the
-  /// server saved the live transcript), covered live `onDeviceOnly` chunks also move to
-  /// `WalStatus.synced` so synced-copy retention can reclaim them; uncovered or interrupted
-  /// `onDeviceOnly` chunks stay `miss` + `onDeviceOnly` and are never uploaded to cloud.
+  /// When [allowOnDeviceLiveCoverage] and [hasValidatedPhoneAnchor] are also true (live
+  /// on-device STT sessions where the server saved the live transcript and [conversationStartSeconds]
+  /// was anchored on the phone clock via live segment arrivals), strictly covered live
+  /// `onDeviceOnly` chunks (`pauseToleranceSeconds: 0`) also move to `WalStatus.synced` so
+  /// synced-copy retention can reclaim them after the confirmation grace period; uncovered,
+  /// gapped, unanchored, or interrupted `onDeviceOnly` chunks stay `miss` + `onDeviceOnly` and
+  /// are never uploaded to cloud.
   Future<({int released, int kept})> confirmSessionTranscription(
     int sessionStartSeconds,
     String conversationId, {
@@ -158,6 +193,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
     String? failClosedReason,
     bool allowTranscriptCoverageFallback = false,
     bool allowOnDeviceLiveCoverage = false,
+    bool hasValidatedPhoneAnchor = false,
   }) {
     final generation = _sessionGeneration;
     return _enqueueBuffer(() async {
@@ -175,8 +211,17 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       final reason = failClosedReason ?? (spans != null ? null : 'no_spans');
       final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
       final owner = _currentWalOwnerUid();
-      final canReleaseOnDeviceLive =
-          allowTranscriptCoverageFallback && allowOnDeviceLiveCoverage && !_keepEverythingOnDeviceEnabled();
+      final validatedAnchor =
+          hasValidatedPhoneAnchor && conversationStartSeconds != null && conversationStartSeconds > 0
+              ? conversationStartSeconds
+              : null;
+      final canReleaseOnDeviceLive = allowTranscriptCoverageFallback &&
+          allowOnDeviceLiveCoverage &&
+          validatedAnchor != null &&
+          !_keepEverythingOnDeviceEnabled();
+      if (canReleaseOnDeviceLive && stamped.any((wal) => _isLiveOnDeviceConfirmEligible(wal, owner))) {
+        _recordLiveOnDevicePhoneAnchor(owner, conversationId, validatedAnchor);
+      }
       final covered = <Wal>[], kept = <Wal>[];
       for (final wal in stamped) {
         if (_captureCommitEligible(wal)) {
@@ -200,8 +245,10 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
           continue;
         }
         if (canReleaseOnDeviceLive && _isLiveOnDeviceConfirmEligible(wal, owner)) {
+          // Sole-copy live onDeviceOnly WALs require strict zero-tolerance coverage so
+          // un-transcribed pre-socket frames or local-engine stalls are never released.
           final isCovered =
-              spans != null && walCoveredByTranscript(wal, spans, conversationStartSeconds ?? sessionStartSeconds);
+              spans != null && walCoveredByTranscript(wal, spans, validatedAnchor, pauseToleranceSeconds: 0);
           if (isCovered) {
             wal.status = WalStatus.synced;
             wal.syncedAt = nowSeconds;
@@ -243,17 +290,26 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
     });
   }
 
-  /// Startup reconciliation for already-accumulated live `onDeviceOnly` WALs
-  /// (SCA-7508) whose stamped conversation is already saved and completed in the
-  /// local conversation cache with covering transcript segments. Zero network
-  /// calls; fails closed if index persistence fails.
+  /// Startup reconciliation for live `onDeviceOnly` WALs (SCA-7508) whose stamped
+  /// conversation is already saved and completed in the local conversation cache
+  /// AND carries a persisted phone-clock conversation anchor derived from live
+  /// segment arrivals. Never compares phone WAL times against server `startedAt`;
+  /// requires strict zero-tolerance coverage and fails closed if persistence fails.
   @visibleForTesting
-  Future<int> reconcileConfirmedLiveOnDeviceWals({List<ServerConversation>? cachedConversations}) =>
-      _reconcileConfirmedLiveOnDeviceWals(_sessionGeneration, cachedConversations: cachedConversations);
+  Future<int> reconcileConfirmedLiveOnDeviceWals({
+    List<ServerConversation>? cachedConversations,
+    Map<String, int>? phoneAnchors,
+  }) =>
+      _reconcileConfirmedLiveOnDeviceWals(
+        _sessionGeneration,
+        cachedConversations: cachedConversations,
+        phoneAnchors: phoneAnchors,
+      );
 
   Future<int> _reconcileConfirmedLiveOnDeviceWals(
     int generation, {
     List<ServerConversation>? cachedConversations,
+    Map<String, int>? phoneAnchors,
   }) async {
     if (!_isCurrent(generation)) return 0;
     if (_keepEverythingOnDeviceEnabled()) return 0;
@@ -264,6 +320,12 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
         if (wal.conversationId != null && _isLiveOnDeviceConfirmEligible(wal, owner)) wal,
     ];
     if (candidates.isEmpty) return 0;
+
+    final persistedAnchors = phoneAnchors == null ? _loadLiveOnDevicePhoneAnchors() : null;
+    int? anchorFor(String conversationId) {
+      if (phoneAnchors != null) return phoneAnchors[conversationId];
+      return persistedAnchors?['$owner:$conversationId'];
+    }
 
     List<ServerConversation> cached;
     if (cachedConversations != null) {
@@ -279,9 +341,9 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
 
     final spansByConversation = <String, ({int origin, List<(int, int)> spans})>{};
     for (final conv in cached) {
-      if (conv.status != ConversationStatus.completed || conv.discarded || conv.startedAt == null) continue;
-      final origin = conv.startedAt!.millisecondsSinceEpoch ~/ 1000;
-      if (origin <= 0) continue;
+      if (conv.status != ConversationStatus.completed || conv.discarded) continue;
+      final origin = anchorFor(conv.id);
+      if (origin == null || origin <= 0) continue;
       final spans = <(int, int)>[
         for (final seg in conv.transcriptSegments)
           if (seg.start.isFinite && seg.end.isFinite && seg.end > seg.start)
@@ -296,7 +358,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
     for (final wal in candidates) {
       final entry = spansByConversation[wal.conversationId];
       if (entry == null) continue;
-      if (walCoveredByTranscript(wal, entry.spans, entry.origin)) {
+      if (walCoveredByTranscript(wal, entry.spans, entry.origin, pauseToleranceSeconds: 0)) {
         wal.status = WalStatus.synced;
         wal.syncedAt = nowSeconds;
         wal.keptForTranscriptRecovery = false;
@@ -315,6 +377,16 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
         }
       }
       return 0;
+    }
+    if (persistedAnchors != null) {
+      var pruned = false;
+      for (final convId in reconciled.map((w) => w.conversationId).whereType<String>().toSet()) {
+        final stillPending = _wals.any((w) => w.conversationId == convId && _isLiveOnDeviceConfirmEligible(w, owner));
+        if (!stillPending && persistedAnchors.remove('$owner:$convId') != null) {
+          pruned = true;
+        }
+      }
+      if (pruned) _saveLiveOnDevicePhoneAnchors(persistedAnchors);
     }
     if (_isCurrent(generation)) {
       _notifyUpdated(generation);

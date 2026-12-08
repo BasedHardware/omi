@@ -265,10 +265,15 @@ bool isAutoUploadEligible(Wal wal, {int? nowSeconds}) =>
 const walTranscriptPauseToleranceSeconds = 30;
 
 /// Whether the saved transcript covers [wal]: [transcriptSpans] share its absolute epoch clock,
-/// must reach both edges within [walTranscriptPauseToleranceSeconds], have no longer interior
+/// must reach both edges within [pauseToleranceSeconds], have no longer interior
 /// hole, and include at least one actually overlapping span.
 @visibleForTesting
-bool walCoveredByTranscript(Wal wal, List<(int, int)> transcriptSpans, int conversationStartSeconds) {
+bool walCoveredByTranscript(
+  Wal wal,
+  List<(int, int)> transcriptSpans,
+  int conversationStartSeconds, {
+  int pauseToleranceSeconds = walTranscriptPauseToleranceSeconds,
+}) {
   final framesPerSecond = wal.codec.getFramesPerSecond();
   if (wal.seconds <= 0 ||
       (wal.totalFrames > 0 &&
@@ -284,11 +289,10 @@ bool walCoveredByTranscript(Wal wal, List<(int, int)> transcriptSpans, int conve
   var unionStart = spans[first].$1, unionEnd = spans[first].$2;
   for (final span in spans.skip(first + 1)) {
     if (unionEnd >= end || span.$1 >= end) break; // coverage finished, or no later span can touch the WAL
-    if (span.$1 > unionEnd + walTranscriptPauseToleranceSeconds) return false; // an interior hole longer than a pause
+    if (span.$1 > unionEnd + pauseToleranceSeconds) return false; // an interior hole longer than a pause
     unionEnd = max(unionEnd, span.$2);
   }
-  return unionStart <= start + walTranscriptPauseToleranceSeconds &&
-      unionEnd >= end - walTranscriptPauseToleranceSeconds;
+  return unionStart <= start + pauseToleranceSeconds && unionEnd >= end - pauseToleranceSeconds;
 }
 
 /// Where a saved transcript starts on the phone's clock, from when its live segments last arrived:
