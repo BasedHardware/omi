@@ -19,16 +19,57 @@ env:
   GIT_HTTP_LOW_SPEED_LIMIT: "1000"
   GIT_HTTP_LOW_SPEED_TIME: "60"
 jobs:
+  priority:
+    name: Select UI approval runner
+    if: >-
+      vars.OMI_PR_PRIORITY_DISABLED != 'true' && github.run_attempt == '1'
+      && github.workflow_ref == 'BasedHardware/omi/.github/workflows/ui-author-approval.yml@refs/heads/main'
+      && github.repository_id == '776121034'
+      && (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)
+          || github.event.issue.pull_request && github.event.comment.user.type != 'Bot'
+             && (github.event.action != 'edited' || contains(github.event.comment.body, '-ui ') || contains(github.event.changes.body.from, '-ui ')))
+      && contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id || github.event.issue.user.id)
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    permissions:
+      pull-requests: read
+    outputs:
+      eligible: ${{ steps.pr.outputs.eligible }}
+    steps:
+      - uses: actions/github-script@v9
+        id: pr
+        with:
+          script: |
+            try {
+              const pr = context.payload.pull_request || (await github.rest.pulls.get({
+                ...context.repo, pull_number: context.payload.issue.number,
+              })).data;
+              core.setOutput('eligible', pr.head.repo?.id === context.payload.repository.id);
+            } catch (error) {
+              core.warning(`Cannot resolve PR source for priority routing: ${error.message}`);
+            }
   resolve:
+    needs: priority
     name: Request UI approval evaluation
-    if: github.event_name == 'merge_group' || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)) || github.event.issue.pull_request
+    # Bot comments never carry an approval, and an edit only matters when it
+    # adds or removes a /approve-ui or /reject-ui command. Skipping the rest
+    # keeps chatty bot comments (review summaries that re-edit themselves)
+    # from queueing an evaluation each (SCA-6325).
+    if: >-
+      !cancelled() && (github.event_name == 'merge_group'
+      || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref))
+      || (github.event.issue.pull_request && github.event.comment.user.type != 'Bot'
+          && (github.event.action != 'edited'
+              || contains(github.event.comment.body, '-ui ')
+              || contains(github.event.changes.body.from, '-ui '))))
     permissions:
       actions: write
       contents: write
       issues: write
       pull-requests: read
       statuses: write
-    runs-on: ubuntu-latest
+    # Re-run all jobs on the standard pool if the priority pool is unavailable.
+    runs-on: ${{ needs.priority.outputs.eligible == 'true' && github.run_attempt == '1' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}
     timeout-minutes: 2
     steps:
       # Both jobs need trusted code and write access to the per-head lock ref.
@@ -46,9 +87,9 @@ jobs:
               await approval.evaluateMergeGroup({github, context});
               core.notice('Every PR in the merge group was checked. See the UI author approval commit status for the result.');
             } else {
-              const requested = await approval.requestEvaluation({github, context});
-              core.notice(requested
-                ? 'Evaluation requested. See the UI author approval commit status for the decision.'
+              const handled = await approval.requestEvaluation({github, context});
+              core.notice(handled
+                ? 'See the UI author approval commit status for the decision or pending evaluation.'
                 : 'No open pull request uses the affected heads.');
             }
   guard:

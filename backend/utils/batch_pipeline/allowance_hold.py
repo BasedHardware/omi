@@ -18,6 +18,7 @@ from config.support_credit import FIELD as SUPPORT_CREDIT_FIELD, enabled as supp
 from database._client import get_data_plane_firestore_client
 from config.policy.kill_switches import kill_switch
 from database.batch_pipeline_allowance_hold import STATE, OWNERS, enabled, restore_retry
+from utils.observability.queue_flow import record_queue_rows
 from utils.batch_pipeline.scheduler import Scheduler
 from utils.referral_campaign import effective_subscription_payload
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -270,6 +271,8 @@ class AllowanceHolds:
                     outcome = None
                 if outcome:
                     after, changed = outcome
+                    if not changed:
+                        record_queue_rows('batch_allowance', 'noop')
                     if changed is None:
                         from utils.batch_pipeline.idle_promote import CHURN
 

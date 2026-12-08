@@ -21,6 +21,7 @@ import time
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD
 from utils.conversations import phase_shadow
 
+from config.record_wal_storage import canonical_regional_bucket
 from config.policy import resolve_batch_policy
 from config.audio_archive import derived_audio_bucket
 from config.record_wal_duplicate import SOURCE_FIELD
@@ -41,7 +42,10 @@ from config.record_drain import (
     record_drain_privacy_defer_seconds,
     record_drain_idle_without_progress_enabled,
     barrier_retry_delay,
+    failure_backs_off,
+    failure_retry_delay,
     record_drain_barrier_backoff_enabled,
+    record_drain_failure_backoff_enabled,
 )
 from database.batch_pipeline_policy import load_job_policy
 from database.batch_ramp import ramp_admission_policy
@@ -301,7 +305,7 @@ def retained_record_units(
     trim_divergent = overlap_trim_enabled()
     unit_frames = (UNIT_SECONDS if partial else unit_seconds) * 16000
     reference_limit = UNIT_REFERENCES if partial else MAX_REFERENCES
-    allowed = {private_cloud_sync_bucket, derived_audio_bucket()}
+    allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
     references, start, end, previous_pcm = [], None, None, b''
     capture_origin = None
     for chunk in chunks:
@@ -490,7 +494,7 @@ async def _manual_finish_admitted(
         _FAST_FINISH_STARTED[conversation_id] = None
         while len(_FAST_FINISH_STARTED) > _FAST_FINISH_STARTED_MAX:
             _FAST_FINISH_STARTED.pop(next(iter(_FAST_FINISH_STARTED)))
-        allowed = {private_cloud_sync_bucket, derived_audio_bucket()}
+        allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         # The manifest and attestation hold the same reference dicts; reading adds metadata to them.
         copied = [(start, duration, [dict(ref) for ref in refs]) for start, duration, refs in units]
 
@@ -887,7 +891,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
     async def admit_and_defer(segment, pending, lease):
         nonlocal partial_count, privacy_blocked, admitted
         partial_count += bool(pending.get('partial_coordinator'))
-        failed = barrier_open = False
+        failed = barrier_open = not_ready = False
         barrier_error = None
         try:
             if provider_outbox_factory is None:
@@ -904,6 +908,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
         except Exception as error:
             failed = True
             barrier_open = isinstance(error, ValueError) and str(error) == BARRIER_NOT_CLOSED
+            not_ready = failure_backs_off(error)
             barrier_error = error
             if pending.get('partial_coordinator'):
                 record_partial_failure(error, run=pending.get('partial_run'))
@@ -946,17 +951,25 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
                     )
                     expired = True
             delay = 60
+            enqueued = latest.get('enqueued_at')
+            age = (
+                max(0.0, now - enqueued)
+                if not isinstance(enqueued, bool) and isinstance(enqueued, (int, float)) and math.isfinite(enqueued)
+                else 0.0
+            )
             if not failed and (latest.get('partial_run') or {}).get('complete'):
                 delay = INVENTORY_POLL_SECONDS
             elif barrier_open and record_drain_barrier_backoff_enabled():
                 # The capture is not finalized yet: back off by how long it has waited.
-                enqueued = latest.get('enqueued_at')
-                age = (
-                    max(0.0, now - enqueued)
-                    if not isinstance(enqueued, bool) and isinstance(enqueued, (int, float)) and math.isfinite(enqueued)
-                    else 0.0
-                )
                 delay = barrier_retry_delay(age)
+            elif not_ready and not barrier_open and record_drain_failure_backoff_enabled():
+                # A not-ready or deterministic refusal re-lists the conversation and
+                # re-downloads each pack's custody manifest on every attempt: at a
+                # flat 60 s that was ~1.1k manifests/s fleet-wide (2026-12-03,
+                # SCA-6215). Young rows keep the fast retry, the delay is capped at
+                # 15 min, transient failures stay at 60 s, and a seal wake still
+                # pulls a row forward.
+                delay = failure_retry_delay(age)
             # Our own lease ends now; a later deferral written during
             # admission (or another replica's newer lease) is kept.
             current = latest.get('available_at', 0)

@@ -105,8 +105,18 @@ final class LimitlessFlashDrainEngine {
 enum OmiBluetoothLaunchDiagnostics { static func record(_ event: String) {} }
 struct TestApplication {
     enum State { case active, background }
+    enum Task { case invalid, held }
     static let shared = TestApplication()
+    static var began = 0
+    static var ended = 0
+    static var expirationHandler: (() -> Void)?
     let applicationState = State.background
+    func beginBackgroundTask(withName: String, expirationHandler: @escaping () -> Void) -> Task {
+        Self.began += 1
+        Self.expirationHandler = expirationHandler
+        return .held
+    }
+    func endBackgroundTask(_ task: Task) { Self.ended += 1 }
 }
 enum OmiBlePairingPolicy { static func isPairingLost(_ error: Error?) -> Bool { false } }
 
@@ -122,6 +132,8 @@ final class ManagerHarness {
     // Stand-in for the manager's connect: the policy under test only queues and replays deferred connects.
     func connectPeripheral(uuid: String) { deferredConnectCalls.append(uuid) }
     var headlessRetiringLinks: Set<String> = []
+    var adoptionHold = OmiHeadlessAdoptionHold()
+    var adoptionHoldTask = TestApplication.Task.invalid
     var reconnectDefaults: UserDefaults { UserDefaults(suiteName: defaultsSuite)! }
     var pendingScan: (timeout: Int, serviceUuids: [String])?
     var reconnectIntent: OmiSavedReconnectIntent
@@ -255,8 +267,52 @@ final class ManagerHarness {
         precondition(central.connects == 2, "Dart ownership did not release the cold launch fence")
     }
 
+    /// iOS suspends a background relaunch within seconds. The pendant's link is
+    /// already retired for SD custody, so only Dart can resume recording: the
+    /// process must stay awake until Dart manages the pendant, or the limit.
+    static func testHeadlessRelaunchHoldsRuntimeUntilDartAdopts() {
+        func relaunch(managedByDart: Bool) -> (ManagerHarness, String) {
+            let (manager, peripheral, uuid) = fixture()
+            if !managedByDart { manager.dartConnectionTargets.removeAll() }
+            peripheral.state = .connected
+            TestApplication.began = 0
+            TestApplication.ended = 0
+            manager.centralManager(manager.testCentral, willRestoreState: [CBCentralManagerRestoredStatePeripheralsKey: [peripheral]])
+            return (manager, uuid)
+        }
+
+        let (manager, uuid) = relaunch(managedByDart: false)
+        precondition(manager.testCentral.disconnects == 1, "a headless relaunch kept a link nobody records from")
+        precondition(TestApplication.began == 1 && TestApplication.ended == 0,
+                     "a headless relaunch can be suspended before Dart takes the pendant")
+        manager.endAdoptionHold(adopted: UUID().uuidString)
+        precondition(TestApplication.ended == 0, "another device released the pendant's hold")
+        manager.endAdoptionHold(adopted: uuid)
+        precondition(TestApplication.ended == 1, "the hold outlived Dart managing the pendant")
+        manager.queue.advance(OmiHeadlessAdoptionHold.limit)
+        precondition(TestApplication.ended == 1, "the limit released a finished hold again")
+
+        let (idle, _) = relaunch(managedByDart: false)
+        idle.queue.advance(OmiHeadlessAdoptionHold.limit - 1)
+        precondition(TestApplication.ended == 0, "the hold ended before its limit")
+        idle.queue.advance(1)
+        precondition(TestApplication.began == 1 && TestApplication.ended == 1, "the hold has no limit when Dart never starts")
+
+        // iOS can call time first; its handler must release the task, once.
+        let (expiring, _) = relaunch(managedByDart: false)
+        TestApplication.expirationHandler?()
+        precondition(TestApplication.ended == 1, "the iOS expiration handler left the task held")
+        expiring.queue.advance(OmiHeadlessAdoptionHold.limit)
+        precondition(TestApplication.ended == 1, "the limit released an expired hold again")
+
+        let (managed, _) = relaunch(managedByDart: true)
+        precondition(managed.testCentral.disconnects == 0 && TestApplication.began == 0,
+                     "a pendant Dart already manages needs no hold")
+    }
+
     static func main() {
         testColdRelaunchCustody()
+        testHeadlessRelaunchHoldsRuntimeUntilDartAdopts()
         let restored = ManagerHarness()
         restored.healthStore.setPolicy(enabled: true, epoch: 1, retire: true)
         restored.healthStore.recordConnected("restored")

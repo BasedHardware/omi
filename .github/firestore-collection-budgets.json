@@ -31,6 +31,16 @@
   },
   "budgets": [
     {
+      "collection": "record_projection_maintenance",
+      "owner": "Goal: Pipeline / SCA-6562",
+      "unit": "one enabled terminal-marker sweep invocation",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 720,
+      "basis": "planning-bound",
+      "source": "backend/utils/record_projection_rebuild.py and backend/charts/batch-pipeline-worker/templates/record-projection-rebuild.yaml: one cursor point read without SDK retries per two-minute invocation, including completed-cohort checks. Enabled passes scan at most 256 markers, with at most two single-attempt point reads for each marker in their respective collections. Up to nine checkpoint writes per pass. Disabled sweeps incur no cursor reads.",
+      "reviewed": "2026-12-03"
+    },
+    {
       "collection": "v3_transcript_retirement_checkpoints",
       "owner": "Goal: Pipeline / SCA-5779",
       "unit": "one enabled v3 transcript retirement sweep invocation",
@@ -115,10 +125,10 @@
       "owner": "Goal: Margin (SCA-3508)",
       "unit": "due post-window artifact sweep slice",
       "reads_per_unit_budget": 250,
-      "reads_per_day_budget": 1471680,
+      "reads_per_day_budget": 10514880,
       "basis": "planning-bound",
-      "source": "Planning allocation at a one-minute cadence: four shared proof and execution slots per minute times 1,440 minutes. Each slot budgets the full 100-document artifact page (576,000/day) plus 150 reads for intent, cursor, scope, authority and retry reads (864,000/day). Two backlog count queries capped at 10,001 index entries each add at most 22 billed reads per minute (31,680/day). Total 1,471,680/day. Optional Postgres owner reconciliation adds up to two primary point reads per mirror key. Validate billed readback before raising cadence.",
-      "reviewed": "2026-11-24"
+      "source": "Planning allocation at a one-minute cadence (SCA-6348 ruling). Execution: 20 steps a minute, each budgeting the full 100-document artifact page plus 150 intent, cursor, scope, authority and retry reads (7,200,000/day); a reason-restricted pass scans up to 500 due rows (720,000/day). Proof: 200 intents a minute at up to 4 reads each (1,152,000/day). Census: five exact counts budgeted at 100 billed reads each, assuming at most 100,000 indexed rows (720,000/day), two oldest-row reads (2,880/day) and an account_deleted scan of at most 500 rows (720,000/day). Total 10,514,880/day. Optional Postgres owner reconciliation adds up to two primary point reads per mirror key. Validate billed readback before raising cadence.",
+      "reviewed": "2026-12-03"
     },
     {
       "collection": "conversation_batch_purge_jobs",
@@ -219,6 +229,16 @@
       "basis": "planning-bound",
       "source": "backend/docs/runbooks/conversations-v3.md: one journal point read per transaction attempt, up to three attempts. No listing or scheduled reads. The daily planning envelope is twenty individually approved commands; the owner and source reads are bounded separately by the runbook.",
       "reviewed": "2026-11-20"
+    },
+    {
+      "collection": "batch_pipeline_privacy_global",
+      "owner": "Goal: Margin (Firestore) / SCA-3508",
+      "unit": "one serving process-minute with BPP_CERT_MODE shadow or on",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 288000,
+      "basis": "planning-bound",
+      "source": "backend/database/batch_privacy_cert.py global_epoch: one nontransactional get of the single epoch document per process and Firestore database, cached 60 s; an unreadable document is retried after 5 s, so at most 12 reads per process-minute during an outage. 288000/day bounds 200 concurrent serving processes. Written only by the operator script backend/scripts/bpp_cert_epoch.py (provision once, freeze, restore), never by serving code. Off mode reads nothing.",
+      "reviewed": "2026-12-03"
     }
   ],
   "dynamic": [
@@ -427,6 +447,18 @@
       "reviewed": "2026-11-14"
     },
     {
+      "site": "backend/database/batch_pipeline_projection_outbox.py",
+      "expression": "f'{namespace}_results'",
+      "collection_pattern": "batch_pipeline_*_results",
+      "owner": "Batch pipeline projection",
+      "unit": "one elected due-page query",
+      "reads_per_unit_budget": 201,
+      "reads_per_day_budget": 6946560,
+      "basis": "planning-bound",
+      "source": "The elected scanner in utils/batch_pipeline/projection_outbox.py reads one page per five-second poll. Each page returns at most 200 documents. Allow one additional index read unit per page. Two namespaces at 17280 full pages per day each give 6946560 read units. A recent page uses an existing poll. Compare measured due-query reads during catch-up and leader changes. Delivery transactions and lease traffic are separate from this query.",
+      "reviewed": "2026-12-03"
+    },
+    {
       "site": "backend/database/outbox_provider_stt.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",
@@ -547,6 +579,30 @@
       "reviewed": "2026-11-16"
     },
     {
+      "site": "backend/utils/batch_pipeline/owner_cancel_erase.py",
+      "expression": "f'{self.namespace}_{table}'",
+      "collection_pattern": "batch_pipeline_*_*",
+      "owner": "support-packet owner cancel (DELETE /v2/sync-local-files/{job_id}) / batch-custody",
+      "unit": "one owner-cancelled batch upload (intake plus its fenced units), including one erasure retry",
+      "reads_per_unit_budget": 200,
+      "reads_per_day_budget": 400000,
+      "basis": "planning-bound",
+      "source": "Existing jobs/results/artifacts tables only, point reads by segment id; no scan. Per unit: job and result reads, one artifact read per referenced object, then the reused purge delete_job transaction (job, result, owner, control, queue, predecessor query, re-fence read), about 15 reads. Fence (Store.run in owner_cancel.py) adds intake, ledger, each unit, its queue and one ready-predecessor query per unit. Uploads hold a few units; 200 reads covers about eight units with one retry. Volume: owner-initiated deletes of uploaded-but-unprocessed rows only, planned at up to 2000/day; the endpoint shares the per-owner sync poll limiter. Remeasure if deletes exceed that or uploads grow beyond eight units.",
+      "reviewed": "2026-11-18"
+    },
+    {
+      "site": "backend/utils/sync/owner_cancel_legacy.py",
+      "expression": "collection_name('sync_content_ledger')",
+      "collection_pattern": "sync_content_ledger*",
+      "owner": "support-packet owner cancel (DELETE /v2/sync-local-files/{job_id}, legacy handle) / sync-custody",
+      "unit": "one owner-cancelled legacy upload (its held ledger row and the cap holds it names), including one erasure retry",
+      "reads_per_unit_budget": 60,
+      "reads_per_day_budget": 60000,
+      "basis": "planning-bound",
+      "source": "Owner-scoped only: one bounded equality query on the owner's own ledger (job_id ==, limit 2, keys only), then one transaction reading the ledger row, each named hold and the held-audio summary, and per hold one re-read before erasure. Legacy uploads name a few holds; 60 reads covers about ten holds with one retry. Volume: owner-initiated deletes of legacy-held uploads only, a shrinking set since legacy sync went dark on 2026-11-04, planned at up to 1000/day; the endpoint shares the per-owner sync poll limiter. Remeasure if deletes exceed that.",
+      "reviewed": "2026-11-18"
+    },
+    {
       "site": "backend/utils/support/transcription_credit.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",
@@ -615,6 +671,11 @@
       "site": "backend/testing/batch_push_chain/collect.py",
       "expression": "f'{NAMESPACE}_results'",
       "reason": "Emulator-only test harness (tests/integration/test_batch_push_wakes_whole_chain_firestore.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never reads a production collection. It reads back the batch job and result rows its own worlds wrote and adds no collection."
+    },
+    {
+      "site": "backend/testing/batch_push_chain/collect.py",
+      "expression": "f'{NAMESPACE}_artifacts'",
+      "reason": "Emulator-only test harness (testing/batch_push_chain/followup_study.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never touches a production collection. It writes the artifact ownership records of its own synthetic duplicate units, which the scripted GPU does not store, and adds no collection."
     },
     {
       "site": "backend/testing/batch_push_chain/worker.py",

@@ -13,6 +13,10 @@ Harness-only additions, none of them in the product's path:
   to 10 s or more, so a shorter pause is set on the loop's own reference to it);
 - ``backoff_base``: the first step of the follow-up scan's per-process row backoff when a test compresses
   time (a constant in the product, 60 s);
+- ``lease_ttl``: the life of the two serving maintenance leases when a test compresses time (60 s in the
+  product, where ``_serving_for_stage`` builds them), and ``time_scale``: the divisor a compressed world
+  applies to the durations of the follow-up scan's read of recent commits and of the follow-up pushes,
+  which are constants in the product (90 s, 900 s, 10 s, 60 s; 30 s, 600 s, 3 s);
 - ``GET /harness/state`` and ``/harness/metrics`` for the driver;
 - faults, each switched by the presence of a file: ``newest_fail`` raises inside the newest-commits read,
   ``stall_followups`` keeps follow-ups this process started from running, ``pause_passes`` holds the next
@@ -27,6 +31,7 @@ Usage: python -m testing.batch_push_chain.instance <config.json>   (or forked by
 """
 
 import asyncio
+from contextvars import ContextVar
 import json
 import logging
 import os
@@ -43,7 +48,13 @@ import uvicorn
 from config import reliability_experiments
 from routers import batch_pipeline as routes
 from testing.batch_push_chain.common import PAYLOAD, connect, metrics_snapshot, write_json
-from utils.batch_pipeline import commit_wake, projection_followup, serving as serving_module
+from utils.batch_pipeline import (
+    commit_wake,
+    followup_push,
+    projection_followup,
+    projection_followup_recent,
+    serving as serving_module,
+)
 from utils.batch_pipeline.leader import QUEUE_METRICS, SERVING_LEGACY_METRICS, SERVING_MAINTENANCE, LeaderLease
 from utils.batch_pipeline.projection import Projector
 from utils.batch_pipeline.projection_followup import ProjectionFollowups
@@ -112,9 +123,35 @@ def _fail_first_close(config: dict, projector) -> dict:
     Once per upload, not per process: the first caller creates a marker in the world's directory
     (shared by its instances; ``stack.world`` clears it at the start of a run), so a second instance,
     or the same one again, runs the real step. Old stock is left alone."""
+    faults = config.get('faults') or {}
+    counts = {'first_failures': {}, 'closed_by': {}}
+    if not _fault(config, 'fail_first_close'):
+        return counts
+
     real = projector.complete_content
-    marks = Path(str((config.get('faults') or {}).get('fail_first_close'))).parent / 'fail_first_close.d'
-    counts = {'failed': 0}
+    marks = Path(faults['fail_first_close']).parent / 'fail_first_close.d'
+    attempt_source = ContextVar('first_close_attempt_source', default='inline')
+    run_attempt = ProjectionFollowups.run_attempt
+    schedule = ProjectionFollowups.schedule
+    discovery_unit = faults.get('discover_first_close')
+
+    async def record_attempt(self, segment, *, track_backoff, source=None):
+        label = source or ('discovered' if track_backoff else 'targeted')
+        token = attempt_source.set(label)
+        try:
+            return await run_attempt(self, segment, track_backoff=track_backoff, source=source)
+        finally:
+            attempt_source.reset(token)
+
+    async def omit_one_hint(self, priority=(), *, tail=(), discover=True, **options):
+        # Losing these in-process hints leaves the real discovery read to find
+        # the persisted receipt. The real retry timer is untouched.
+        priority = tuple(segment for segment in priority if segment != discovery_unit)
+        tail = tuple(segment for segment in tail if segment != discovery_unit)
+        return await schedule(self, priority, tail=tail, discover=discover, **options)
+
+    ProjectionFollowups.run_attempt = record_attempt
+    ProjectionFollowups.schedule = omit_one_hint
 
     def complete_content(segment_id, binding, **options):
         if segment_id.startswith('u-') and _fault(config, 'fail_first_close'):
@@ -124,9 +161,12 @@ def _fail_first_close(config: dict, projector) -> dict:
             except FileExistsError:
                 pass
             else:
-                counts['failed'] += 1
+                counts['first_failures'][segment_id] = {'source': attempt_source.get(), 'at': time.time()}
                 raise ServiceUnavailable('injected: closing step')
-        return real(segment_id, binding, **options)
+        result = real(segment_id, binding, **options)
+        if result is not None and segment_id.startswith('u-'):
+            counts['closed_by'].setdefault(segment_id, attempt_source.get())
+        return result
 
     projector.complete_content = complete_content
     return counts
@@ -134,27 +174,46 @@ def _fail_first_close(config: dict, projector) -> dict:
 
 def build(config: dict):
     env = connect(config['world'])
+    faults = config.get('faults') or {}
     projector = Projector(env.store, lambda item, uri: PAYLOAD)
     metrics = serving_module._metrics()
     metrics.oldest_leader = LeaderLease(env.store, QUEUE_METRICS, ttl_seconds=20)
+    lease_ttl = float(faults.get('lease_ttl') or 60)
     service = Serving(
         env.store,
         metrics=metrics,
         projector=projector,
-        leader=LeaderLease(env.store, SERVING_MAINTENANCE, ttl_seconds=60),
-        legacy_metrics_leader=LeaderLease(env.store, SERVING_LEGACY_METRICS, ttl_seconds=60),
+        leader=LeaderLease(env.store, SERVING_MAINTENANCE, ttl_seconds=lease_ttl),
+        legacy_metrics_leader=LeaderLease(env.store, SERVING_LEGACY_METRICS, ttl_seconds=lease_ttl),
     )
     serving_module.serving_for_stage = lambda stage: service
     routes.serving_for_stage = lambda stage: service
     if config.get('tick'):
         tick = float(config['tick'])
         serving_module.serving_tick_seconds = lambda: tick
-    faults = config.get('faults') or {}
     if faults.get('wake_settle'):
         commit_wake.SETTLE_SECONDS = float(faults['wake_settle'])
     if faults.get('backoff_base'):
         # Compressed time: the follow-up scan's first backoff step (60 s) has no setting, so it is set here.
         projection_followup.BACKOFF_BASE_SECONDS = float(faults['backoff_base'])
+    if faults.get('time_scale'):
+        # Compressed time: the recent-commits read and the follow-up pushes keep their proportions.
+        scale = float(faults['time_scale'])
+        for module, names in (
+            (
+                projection_followup_recent,
+                (
+                    'RECENT_MIN_AGE_SECONDS',
+                    'RECENT_MAX_AGE_SECONDS',
+                    'RECENT_READ_SPACING_SECONDS',
+                    'LEAD_FRESH_SECONDS',
+                    'OFFERED_SLACK_SECONDS',
+                ),
+            ),
+            (followup_push, ('SOURCE_GAP_SECONDS', 'SOURCE_WINDOW_SECONDS', 'CLAIM_BUSY_WALK_DELAY_SECONDS')),
+        ):
+            for name in names:
+                setattr(module, name, getattr(module, name) / scale)
     return env, service, projector
 
 
@@ -175,9 +234,17 @@ def state(service, projector, passes: dict, newest: dict, held: dict, closings: 
         ),
         'followups_owed_by_walks': len(projector.chain_followups),
         'followups_stalled': len(held),
+        'stalled_rows': list(held),
+        # The follow-up scan's read of recent commits: does this process lead, and what it holds.
+        'leads': service.recent_lead.current(),
+        'recent_queued': 0 if followups is None else len(followups.recent_pending),
+        'recent_offered': 0 if followups is None else len(followups.recent.offered),
+        'push_awaited': len(followup_push._awaited),
         # A waiting row has an entry and, while it waits, a timer: count the rows once.
         'closing_retries': 0 if retries is None else len(set(retries.rows) | set(retries.timers)),
-        'closings_failed': closings['failed'],
+        'closings_failed': len(closings['first_failures']),
+        'first_close_failures': dict(closings['first_failures']),
+        'closed_by': dict(closings['closed_by']),
         'drain_requests': len(projector.drain_requests),
         'draining': len(projector.draining),
         'newest_read_failures': newest['failed'],

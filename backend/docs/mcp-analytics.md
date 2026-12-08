@@ -137,6 +137,11 @@ the event is skipped, and the request is unaffected. The bounded process-local c
 same UID/client pair and resets on UTC rollover; Redis remains the cross-instance authority.
 Client names are checked against the existing closed enum before either dedupe layer.
 
+Ingestion keeps every row once the checked-in keep-list in
+`contracts/analytics/posthog.json` is applied. From 2026-10-17 until that apply it
+kept 2% of accounts, so account counts for that period need the `omi_sample_pct`
+weight and per-account funnels read low.
+
 DAU/WAU queries must use **distinct users** (`COUNT(DISTINCT distinct_id)`), never
 raw event counts. A user active in two clients emits two events but counts once globally;
 client breakdowns count distinct users within each client and cannot be summed for a

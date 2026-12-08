@@ -26,6 +26,8 @@ export const SCOPES = [
   "partners:read",
   "partners:write",
   "dev:agent",
+  "ops:read",
+  "ops:write",
   "team:read",
   "team:invite",
   "team:manage",
@@ -48,6 +50,8 @@ export const SCOPE_LABELS: Record<Scope, string> = {
   "partners:read": "Distributors and organizations",
   "partners:write": "Edit distributors and organizations",
   "dev:agent": "Run the dashboard coding agent",
+  "ops:read": "Scheduled jobs on the office machines and their run history",
+  "ops:write": "Switch scheduled jobs on or off",
   "team:read": "See the admin roster, proposals and audit log",
   "team:invite": "Add people with a role no broader than your own",
   "team:manage": "Change roles, remove people, approve agent proposals",
@@ -268,6 +272,7 @@ export const PAGE_SCOPES: { prefix: string; scope: Scope; write?: Scope }[] = [
   },
   { prefix: "/dashboard/fair-use", scope: "users:read", write: "users:write" },
   { prefix: "/dashboard/feedback", scope: "users:read", write: "users:write" },
+  { prefix: "/dashboard/ops", scope: "ops:read", write: "ops:write" },
   { prefix: "/dashboard", scope: "analytics:read" },
 ];
 

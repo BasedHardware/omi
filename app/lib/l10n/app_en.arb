@@ -1,4 +1,6 @@
 {
+    "chunkTimelineSharing": "Share recording reliability reports",
+    "chunkTimelineSharingDescription": "Send recording times, upload status and device health to Omi support to help investigate missing recordings. Reports exclude audio and transcripts.",
     "@@locale": "en",
     "sessionExpiredSignInAgain": "Session expired — sign in again.",
     "@sessionExpiredSignInAgain": {
@@ -284,6 +286,56 @@
     "tapSyncToStart": "Tap Sync to start",
     "@tapSyncToStart": {
         "description": "Hint to start sync"
+    },
+    "pendantStopQuestionTitle": "Why did you stop wearing your pendant?",
+    "pendantStopReasonUncomfortable": "Uncomfortable to wear",
+    "pendantStopReasonHabit": "I forgot or never got into the habit",
+    "pendantStopReasonCharging": "Charging is a hassle",
+    "pendantStopReasonValue": "Not useful enough",
+    "pendantStopReasonDevice": "A device problem",
+    "pendantStopReasonOther": "Other",
+    "pendantStopOptionalNote": "Add a note (optional)",
+    "pendantStopSendNote": "Send note",
+    "pendantStopQuestionThanks": "Thanks for sharing your feedback",
+    "@pendantStopQuestionTitle": {
+        "description": "Title of a one-time survey for someone who stopped wearing their Omi pendant. A pendant is the wearable device.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopReasonUncomfortable": {
+        "description": "Survey answer. The pendant was physically uncomfortable to wear.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopReasonHabit": {
+        "description": "Survey answer. The person forgot to wear the pendant or never made it a habit.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopReasonCharging": {
+        "description": "Survey answer. The person found charging the pendant inconvenient.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopReasonValue": {
+        "description": "Survey answer. The person did not find the pendant useful enough to keep wearing it.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopReasonDevice": {
+        "description": "Survey answer. There was a problem with the pendant device.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopReasonOther": {
+        "description": "Survey answer. The person stopped wearing the pendant for another reason.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopOptionalNote": {
+        "description": "Placeholder in the optional free-text feedback field after the survey answer.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopSendNote": {
+        "description": "Button that sends the optional written survey feedback.",
+        "allowEnglishFallback": true
+    },
+    "@pendantStopQuestionThanks": {
+        "description": "Confirmation text after the person selects an answer to the survey.",
+        "allowEnglishFallback": true
     },
     "pendantNotConnected": "Pendant not connected. Connect to sync.",
     "@pendantNotConnected": {
@@ -10899,9 +10951,13 @@
     "@syncCardThrottlePaused": {
         "description": "Offline Sync cooldown after a temporary request throttle; syncing resumes automatically, recording is unaffected."
     },
-    "syncCardBackendBusy": "Omi servers are busy — your recordings will sync once capacity returns",
+    "syncCardBackendBusy": "Uploads paused for now",
     "@syncCardBackendBusy": {
-        "description": "Status card line when the backend stale-guard has flagged queued jobs (i.e. workers are saturated, not the user being rate-limited). Distinct from the 429 fair-use case."
+        "description": "Offline Sync card title, On the Way and Device Settings status while the server paces this account's uploads (backend busy cooldown). Account-wide and location-neutral: it says nothing about where audio is. Must not read as an outage."
+    },
+    "syncCardPausedOnPhone": "Your audio is saved on this phone.",
+    "@syncCardPausedOnPhone": {
+        "description": "Offline Sync card subtitle under 'Uploads paused for now', shown only when every recording still waiting to upload has its audio file on this phone. Count-free on purpose: it must read correctly for one recording or many. No promise about when or how upload resumes."
     },
     "unableToDetermineFirmwareVersion": "Unable to determine current firmware version",
     "@unableToDetermineFirmwareVersion": {
@@ -16021,6 +16077,10 @@
     "@paywallTrialFeatureModels": {
         "description": "Paywall feature row"
     },
+    "paywallTrialProofLabel": "What people say",
+    "@paywallTrialProofLabel": {
+        "description": "Small label above two published customer quotes on the free-trial paywall. The quotes themselves stay in English."
+    },
     "paywallTrialFeatureAsk": "Unlimited Ask Omi",
     "@paywallTrialFeatureAsk": {
         "description": "Paywall feature row"
@@ -16169,9 +16229,9 @@
     "@syncDetailsAudioFiles": {
         "description": "Sync details row label: number of raw audio files the app holds."
     },
-    "syncDetailsServerJobs": "Server jobs (done / total)",
-    "@syncDetailsServerJobs": {
-        "description": "Sync details row label: server processing jobs, shown as done / total."
+    "syncDetailsUploadedFilesAwaitingResults": "Uploaded files awaiting results",
+    "@syncDetailsUploadedFilesAwaitingResults": {
+        "description": "Copied Sync Details diagnostics label. Counts uploaded audio files in the current phone inventory that still await a server result. Multiple files can share one server job."
     },
     "syncDetailsCopy": "Copy details for support",
     "@syncDetailsCopy": {
@@ -18745,6 +18805,29 @@
         "description": "Deletion was cancelled because recordings left the visible processing scope during confirmation. Review the current list before deleting again."
     },
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+    "freeMinutesUsedTitle": "{used} of {limit, plural, one{{limit} free minute} other{{limit} free minutes}} used",
+    "@freeMinutesUsedTitle": {
+        "description": "Home row title for a free plan past half of this month's cloud transcription minutes: whole minutes used, of the month's whole free minutes. The noun agrees with limit.",
+        "placeholders": {
+            "used": {
+                "type": "int",
+                "format": "decimalPattern"
+            },
+            "limit": {
+                "type": "int",
+                "format": "decimalPattern"
+            }
+        }
+    },
+    "freeMinutesResets": "Resets {date}",
+    "@freeMinutesResets": {
+        "description": "Line under the free minutes Home row: the day this month's free minutes start again, as a short local date (month and day).",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
     "freeCapTitle": "You've used this month's {minutes} minutes",
     "@freeCapTitle": {
         "description": "Title of the sheet shown when a free plan has used all of its monthly cloud transcription minutes",
@@ -18869,7 +18952,7 @@
     },
     "onTheWayServerWork": "Server-reported work",
     "@deleteWhileProcessingMessage": {
-        "description": "Delete confirmation for a recording already uploaded whose server job has not finished. Deleting removes the phone copy; the server keeps processing, but if that job fails the app has no local file to re-upload from."
+        "description": "Delete confirmation for an uploaded recording whose server job has not finished, shown only while the server's owner-cancel switch is off (otherwise deleteFromServerMessage applies). Deleting removes the phone copy; the server keeps processing for now, and if that job fails the app has no local file to re-upload from."
     },
     "finishNothingToProcess": "Nothing to process yet.",
     "@finishNothingToProcess": {
@@ -19204,6 +19287,26 @@
     "@firmwareSyncRecordingsFirstMessage": {
         "description": "Dialog body explaining that recordings must finish syncing from the pendant to the phone before the firmware update can start."
     },
+    "deleteFromServerTitle": "Delete Everywhere?",
+    "@deleteFromServerTitle": {
+        "description": "Confirmation title when deleting an uploaded recording that the server has not transcribed yet; the server copy is erased too"
+    },
+    "deleteFromServerMessage": "This recording is uploaded but not transcribed yet. Deleting it also permanently erases the copy on Omi's servers, so it will never be transcribed. This can't be undone.",
+    "@deleteFromServerMessage": {
+        "description": "Confirmation body: deleting an uploaded, untranscribed recording also permanently erases it from Omi's servers"
+    },
+    "deletedRecordingAlreadyTranscribed": "Already transcribed. Delete its conversation to remove it.",
+    "@deletedRecordingAlreadyTranscribed": {
+        "description": "Shown after deleting a recording the server had already transcribed; the conversation must be deleted separately"
+    },
+    "deletedRecordingWillBeProcessed": "This recording will still be processed. You can delete the conversation once it appears.",
+    "@deletedRecordingWillBeProcessed": {
+        "description": "Notice after deletion when the server cannot cancel an uploaded recording."
+    },
+    "deleteRecordingKeepsConversation": "Deleting here removes the phone copy. Conversations for recordings that have already been transcribed will stay.",
+    "@deleteRecordingKeepsConversation": {
+        "description": "Delete confirmation when the selection contains a transcribed recording."
+    },
     "batteryRestartToRefresh": "Restart Omi to refresh",
     "@batteryRestartToRefresh": {
         "description": "Short caption under the Battery value (shown as a dash) in Omi device settings when the pendant's near-empty battery reading looks stuck after charging. Tells the user that restarting the Omi pendant refreshes the reading. Omi is the product name; keep it untranslated."
@@ -19398,7 +19501,7 @@
     "@permissionPrimingNotificationsBody": {
         "description": "Body of the first-run notifications permission screen: what notifications Omi sends."
     },
-    "permissionPrimingNotificationsCta": "Allow notifications",
+    "permissionPrimingNotificationsCta": "Allow Notifications",
     "@permissionPrimingNotificationsCta": {
         "description": "Button on the first-run notifications screen that opens the system permission prompt."
     },
@@ -20472,5 +20575,128 @@
     "onDeviceModelSwitch": "Switch",
     "@onDeviceModelSwitch": {
         "description": "Confirm button of the switch-model dialog."
+    },
+    "firmwareBatteryNeedsCharger": "Put Omi on its charger to update. Its battery reading may be out of date.",
+    "@firmwareBatteryNeedsCharger": {
+        "description": "Firmware update blocked: the pendant's low battery reading is not believable (stuck or unconfirmed), so the app asks the user to charge it instead of quoting the number."
+    },
+    "pairingDeviceStillConnecting": "Still connecting · keep it next to your phone",
+    "@pairingDeviceStillConnecting": {
+        "description": "Subtitle on a device row in the 'Your devices' list when connecting to that pendant has taken more than 20 seconds. Short; shown under the device name."
+    },
+    "pairingDeviceTapToRetry": "Tap to try again",
+    "@pairingDeviceTapToRetry": {
+        "description": "Second part of a device row's subtitle after 'Couldn't connect', joined with ' · '. Tapping the row retries the connection."
+    },
+    "pairingStopConnecting": "Stop connecting",
+    "@pairingStopConnecting": {
+        "description": "Button shown while a slow connection to a device from the 'Your devices' list is running; stops the attempt and returns to the list."
+    },
+    "pairingNotNearbyCount": "Not nearby ({count})",
+    "@pairingNotNearbyCount": {
+        "description": "Row in the 'Your devices' list that expands to show the set-up devices that are not near the phone. {count} is how many there are.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "recapRecordedTitle": "Recorded",
+    "@recapRecordedTitle": {
+        "description": "Title of a daily recap page that lists how long each summarized conversation was recorded."
+    },
+    "recapRecordedExplainer": "Speech recorded in this recap's conversations.",
+    "@recapRecordedExplainer": {
+        "description": "One short line under the total on the daily recap's Recorded page."
+    },
+    "recapScreenTimeTitle": "Screen time",
+    "@recapScreenTimeTitle": {
+        "description": "Title of a daily recap page showing how long the Mac screen was in use, from Omi for Mac."
+    },
+    "recapScreenTimeExplainer": "From Omi for Mac. Breaks over 5 minutes aren't counted.",
+    "@recapScreenTimeExplainer": {
+        "description": "One short line under the total on the daily recap's Screen time page."
+    },
+    "recapNoMemories": "No new memories in this recap.",
+    "@recapNoMemories": {
+        "description": "Empty state on the daily recap's Memories page."
+    },
+    "recapNoTasks": "No new tasks in this recap.",
+    "@recapNoTasks": {
+        "description": "Empty state on the daily recap's Tasks page."
+    },
+    "newOwnerOfferTitle": "Before you go",
+    "@newOwnerOfferTitle": {
+        "description": "Title of the one-time new-owner offer sheet, shown once after a free reader closes the trial paywall."
+    },
+    "newOwnerOfferSubtitle": "Get your first year of Omi Pro at a one-time new-owner price.",
+    "@newOwnerOfferSubtitle": {
+        "description": "Line under the title of the new-owner offer sheet."
+    },
+    "newOwnerOfferPeriod": "first year",
+    "@newOwnerOfferPeriod": {
+        "description": "Shown after the big offer price, e.g. US$199 first year."
+    },
+    "newOwnerOfferThen": "Then {regular}/year. Cancel anytime.",
+    "@newOwnerOfferThen": {
+        "description": "Under the offer price. regular is the normal yearly price with currency.",
+        "placeholders": {
+            "regular": {
+                "type": "String"
+            }
+        }
+    },
+    "newOwnerOfferEnds": "Offer ends {date}",
+    "@newOwnerOfferEnds": {
+        "description": "When the new-owner price ends. date is a short month and day, e.g. Dec 9.",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "newOwnerOfferCta": "Claim offer",
+    "@newOwnerOfferCta": {
+        "description": "Button on the new-owner offer sheet: opens checkout for the first year at the offer price."
+    },
+    "newOwnerOfferFinePrint": "{price} is charged today. Renews at {regular}/year unless you cancel in Settings > Plan & Usage.",
+    "@newOwnerOfferFinePrint": {
+        "description": "Charge and renewal terms under the new-owner offer button.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "regular": {
+                "type": "String"
+            }
+        }
+    },
+    "newOwnerOfferRowMinutesMeta": "Get Pro's first year for {price} until {date}",
+    "@newOwnerOfferRowMinutesMeta": {
+        "description": "Second line of the Home card when free minutes run out while the new-owner price is open.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "newOwnerOfferLastDayTitle": "Last day for your new-owner price",
+    "@newOwnerOfferLastDayTitle": {
+        "description": "Home card on the last day of the new-owner price."
+    },
+    "newOwnerOfferLastDayMeta": "Pro's first year for {price} ends {date}",
+    "@newOwnerOfferLastDayMeta": {
+        "description": "Second line of the last-day Home card.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            }
+        }
     }
 }

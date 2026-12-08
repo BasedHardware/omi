@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "summary": "Wait out a Maven Central throttle during Android CI plugin resolution instead of failing the build."
+}

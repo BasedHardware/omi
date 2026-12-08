@@ -291,7 +291,11 @@ async def test_manifest_proof_binds_original_bytes_and_rechecks_privacy(monkeypa
             }
         ],
     }
-    monkeypatch.setattr(record_language, 'read_reference', Mock(return_value=pcm))
+    regional = 'canonical-test-bucket'
+    monkeypatch.setenv('BUCKET_AUDIO_CANONICAL_REGIONAL', regional)
+    manifest['references'][0].update(bucket=regional, generation=321)
+    read_reference = Mock(return_value=pcm)
+    monkeypatch.setattr(record_language, 'read_reference', read_reference)
     monkeypatch.setattr(record_language, 'ServingLanguageProbeGuard', lambda *args, **kwargs: Allowed())
     artifacts = Mock()
     artifacts.key_for_owner.return_value = b'x' * 32
@@ -305,6 +309,9 @@ async def test_manifest_proof_binds_original_bytes_and_rechecks_privacy(monkeypa
         assert result['references'] == manifest['references']
         assert artifacts.authorize.call_count == 2
     assert manifest['context'] == {'stt_language': 'multi'}  # No mutation of the original receipt.
+    _, reference, owner, conversation, allowed, _ = read_reference.call_args.args
+    assert (owner, conversation) == (work.owner_id, work.conversation_id)
+    assert regional in allowed and reference['generation'] == 321
 
 
 async def test_vad_gaps_are_classified_instead_of_inheriting_first_speech_language(monkeypatch):

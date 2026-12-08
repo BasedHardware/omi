@@ -53,6 +53,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/devices/battery_display_policy.dart';
 
 /// A provider for every type a registered page reads, so any page pumps without a
 /// ProviderNotFoundException. A scenario seeds state by passing its own provider of the same type.
@@ -176,6 +177,8 @@ class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
   bool get batteryReadingStuck => false;
   @override
+  BatteryHideReason? get batteryHideReason => null;
+  @override
   int get settingsBatteryLevel => batteryLevel;
   @override
   bool get isCharging => charging;
@@ -249,8 +252,6 @@ class InertSyncProvider extends ChangeNotifier with WalDerivedSyncViews implemen
   List<Wal> get displaySortedWals => const [];
   @override
   bool get isRateLimited => false;
-  @override
-  ({int processed, int total}) get offlineServerProcessingCounts => (processed: 0, total: 0);
   @override
   ({int doneSeconds, int totalSeconds, bool tracked}) get offlineServerProcessingSeconds =>
       (doneSeconds: 0, totalSeconds: 0, tracked: false);

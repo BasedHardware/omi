@@ -2,12 +2,12 @@
 
 Current `held / allowance_exhausted` GPU jobs enter `allowance_held` with
 `merge_pending=false`. Every recording, immutable identity, attempt history,
-policy snapshot and obligation remains. Parking deletes nothing, but the staged
-input still sits in the 60-day staging bucket. A hold that is still unreleased at
-day 59 enters the `input_expiring` backstop described in
-[held-staging-inputs.md](held-staging-inputs.md#allowance-holds-day-59-is-a-backstop);
-under David's 2026-12-01 ruling the idle backlog lane releases it long before then. A
-previous sticky hold without a current decision never qualifies. Provider-STT,
+policy snapshot and obligation remains when the job enters the hold. Unclaimed
+free-tier staged audio still parked after rollover has 60-day server retention,
+measured from staging. At day 59 the backstop moves the held job to
+`dead/input_expiring` ahead of the day-60 GCS staging lifecycle deletion.
+See [held-staging-inputs.md](held-staging-inputs.md#allowance-holds-day-59-is-a-backstop).
+A previous sticky hold without a current decision never qualifies. Provider-STT,
 fair-use, budget-only denials, allowed/decisionless retries and worker failures
 keep their existing recovery.
 
@@ -291,27 +291,45 @@ digest is unchanged, i.e. only the UTC usage month rolled over, an
 acknowledgement without a release pass. Plan, grant, paid-coverage and
 support-credit changes alter `authority` and still release. The generation
 digest itself is unchanged, so deploying this causes no re-offer wave. An
-owner acknowledged before this shipped has no stored `authority` and keeps the
-legacy release once; every active owner is rechecked within minutes, so all
-held owners carry it well before 2027-01-01T00:00Z. Rollback: set the switch
-`off` on backend-integration; the next rollover then re-offers as before.
+owner acknowledged before this shipped may lack stored `authority` and can
+still release on its first changed generation if it has funded allowance.
 
-Accumulation and expiry (panel F1/F3): with the switch on, held stock is no
-longer drained monthly; until the manual Process path (SCA-6157 C) ships it
-leaves only through an authority change. David's policy (2026-12-01) is warn,
-then expire: staged audio is deleted by the 60-day bucket lifecycle. This PR
-must not merge before the bounded exit for `allowance_held` staged input
-(#26512: age alert at 51 days and a reasoned dead-letter before deletion) and
-its `retention_contract.json` hold declaration. Watch
-`omi_batch_allowance_held_units`; it is expected to grow between rollovers.
+Allow about 55 minutes for one leader to recheck 2,202 continuously held owners
+at 20 owners per 30 seconds, with extra time for retries and existing drains.
+Before 2027-01-01T00:00Z, Release must confirm the full sweep after the updated
+controller is serving. Use a read-only scan of active `allowance_holds` owner
+records and report the total scanned and the count with missing or empty
+`authority`. Require zero missing before marking rollover protection ready.
+If any remain, investigate the controller and recheck before rollover.
+
+Rollback sets the switch `off` on backend-integration. The next rollover then
+re-offers as before.
+
+David approved 60-day server retention on 2026-12-08 for unclaimed free-tier
+`allowance_held` audio still parked after rollover. The staged-input age
+warning at 51 days and the day-59 terminal backstop were added in #26512. GCS
+deletes the staged object under the day-60 lifecycle rule. The phone retains
+its local copy through #26970. Once #27016 is serving and enabled, idle workers
+can drain closed-month held audio when spare capacity exists. Watch
+`omi_batch_allowance_held_units` between rollovers.
 
 ## Idle processing of closed capture months
 
-Enable the rollover hold from #26951 and install the priority-3 control and staging-age indexes before starting the backend. The backend owns admission, projection, first-open policy and the release leader. Roll workers after the backend. Release requires Pipeline design approval and the Firestore cost owner's authorization for the rollover stock.
+Install the priority-3 control and staging-age indexes before rolling the
+backend. The backend owns admission, projection, first-open policy and the
+release leader. Roll workers after the backend, with the rollover hold, idle
+backlog and idle promotion switches set to `off`. Release coordinates
+activation after Pipeline design approval and the Firestore cost owner's
+authorization for the rollover stock.
 
 After ten minutes of UTC rollover skew protection, the leader can move 25 held units per owner to BACKLOG when fresh plus recent demand is below 64, deep demand is below 32 and BACKLOG depth is below 5,000. A pull with spare capacity can start at most eight idle leases after the ordinary queues have been checked. A flight of BACKLOG leases uses the deep-flight timer.
 
-The usage ledger attributes idle speech to its capture month. The previous closed UTC month is the fallback when both capture and staging clocks are invalid. The retention promotion counter records that case with reason `invalid_clocks`. An invalid staging clock with a valid current-month capture stays held and is counted. The independent retention guard checks every ten minutes.
+The usage ledger preserves a sealed legacy billing month and otherwise
+attributes idle speech to its closed capture month. The previous closed UTC
+month is the fallback when both capture and staging clocks are invalid. The
+retention promotion counter records that case with reason `invalid_clocks`. An
+invalid staging clock with a valid current-month capture stays held and is
+counted. The independent day-45 retention guard checks every ten minutes.
 
 The default LLM mode is `title_emoji_full_on_open`. Change `BATCH_IDLE_BACKLOG_LLM_MODE` to `deterministic`, `title_emoji`, or `full` for newly created projections. Existing projections retain their mode. Set `BATCH_IDLE_BACKLOG_OPEN_EXEMPT=off` to restore the ordinary funding check at first open.
 

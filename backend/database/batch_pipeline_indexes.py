@@ -272,6 +272,16 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
         )
         for stage in ('prod', 'dev')
     ),
+    # The fresh recovery window starts when a worker refuses the unit, even after a long GPU wait.
+    *(
+        FirestoreIndexRequirement(
+            f'{stage}_batch_fresh_worker_refusals',
+            f'batch_pipeline_{stage}_jobs',
+            'COLLECTION',
+            (_asc('state'), _asc('recovery_state'), _asc('quarantined_at'), _asc('__name__')),
+        )
+        for stage in ('prod', 'dev')
+    ),
     # Current replacement-object clock; legacy objects reuse the enqueue index.
     *(
         FirestoreIndexRequirement(
@@ -393,6 +403,17 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
             _asc('compute_decision.outcome'),
             _asc('compute_decision.reason'),
             _asc('compute_decision.at'),
+            _asc('__name__'),
+        ),
+    ),
+    FirestoreIndexRequirement(
+        'prod_batch_census_compute_hold_admission_age',
+        'batch_pipeline_prod_jobs',
+        'COLLECTION',
+        (
+            _asc('compute_decision.outcome'),
+            _asc('compute_decision.reason'),
+            _asc('enqueued_at'),
             _asc('__name__'),
         ),
     ),
