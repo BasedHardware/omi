@@ -18,6 +18,9 @@ from typing import Any, Dict, List, Literal, Optional, Set, Tuple, overload
 
 from fastapi import HTTPException
 import stripe
+
+from utils.billing_reads import stripe_read
+from database.firestore_read_scope import request_read_budget
 from utils import screen_vector_entitlements
 
 import database.users as users_db
@@ -1161,8 +1164,12 @@ def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
     if not customer_id:
         return None
     try:
-        subs = stripe.Subscription.list(customer=customer_id, status='active', limit=10)
+        subs = stripe_read(
+            stripe.Subscription.list, 'subscriptions', 'list', customer=customer_id, status='active', limit=10
+        )
     except Exception as e:
+        if request_read_budget.get() is not None:
+            raise
         logger.error(f"[find_active_paid_subscription_for_user] Stripe lookup failed for uid={uid}: {e}")
         return None
 
@@ -1865,11 +1872,15 @@ def reconcile_basic_plan_with_stripe(
     try:
         if subscription.stripe_subscription_id:
             try:
-                stripe_sub = stripe.Subscription.retrieve(subscription.stripe_subscription_id)
-            except Exception as e:
-                logger.warning(
-                    f"[reconcile_basic_plan_with_stripe] Could not retrieve sub {subscription.stripe_subscription_id}: {e}"
+                stripe_sub = stripe_read(
+                    stripe.Subscription.retrieve, 'subscriptions', 'retrieve', subscription.stripe_subscription_id
                 )
+            except Exception as e:
+                if request_read_budget.get() is not None and not (
+                    isinstance(e, stripe.InvalidRequestError) and e.code == 'resource_missing'
+                ):
+                    raise
+                logger.warning('Stripe subscription reconciliation lookup failed: %s', type(e).__name__)
                 stripe_sub = None
             stripe_sub_dict: Optional[Dict[str, Any]] = (
                 stripe_sub.to_dict() if stripe_sub else None  # type: ignore[reportDeprecated]  # stripe public serialization API
@@ -1913,7 +1924,9 @@ def reconcile_basic_plan_with_stripe(
             return active
 
     except Exception as e:
-        # Don't break user flows on reconciliation issues; just log and continue with existing data.
+        if request_read_budget.get() is not None:
+            raise
+        # Don't break other user flows on reconciliation issues.
         logger.error(f"[reconcile_basic_plan_with_stripe] Error reconciling Stripe subscription for user {uid}: {e}")
 
     return subscription

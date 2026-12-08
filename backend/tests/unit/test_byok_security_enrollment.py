@@ -8,6 +8,8 @@ from typing import Dict
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from tests.support.billing_stripe import read_subscription_endpoint
+
 import pytest
 from fastapi import Request
 
@@ -165,9 +167,7 @@ class TestBYOKSubscriptionEntitlements:
         monkeypatch.setattr(users, 'neo_grandfather_until', lambda _subscription: None)
         monkeypatch.setattr(users, 'wire_plan_for_client', lambda plan, _platform, _version, _identity_version: plan)
 
-        response = users.get_user_subscription_endpoint(
-            request=Request({'type': 'http', 'headers': []}), uid='llm-byok-user'
-        )
+        response = read_subscription_endpoint(request=Request({'type': 'http', 'headers': []}), uid='llm-byok-user')
 
         assert response.subscription.plan == PlanType.basic
         assert response.transcription_seconds_limit == 18000
@@ -182,7 +182,7 @@ class TestBYOKSubscriptionEntitlements:
 
         monkeypatch.setattr(users.users_db, 'get_user_valid_subscription', lambda *a, **k: None)
 
-        response = users.get_user_subscription_endpoint(
+        response = read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}), uid='validated-byok-user'
         )
 
@@ -224,7 +224,7 @@ class TestBYOKSubscriptionEntitlements:
         monkeypatch.setattr(users, 'neo_grandfather_until', lambda _subscription: None)
         monkeypatch.setattr(users, 'wire_plan_for_client', lambda plan, _platform, _version, _identity_version: plan)
 
-        response = users.get_user_subscription_endpoint(
+        response = read_subscription_endpoint(
             request=Request({'type': 'http', 'headers': []}), uid='deepgram-only-user'
         )
 
@@ -251,9 +251,7 @@ class TestBYOKSubscriptionEntitlements:
         # A divergent free-tier overlay must not replace the actual paid budget.
         monkeypatch.setattr(users, 'get_basic_plan_limits', lambda: users.PlanLimits(transcription_seconds=18000))
 
-        response = users.get_user_subscription_endpoint(
-            request=Request({'type': 'http', 'headers': []}), uid='synthetic'
-        )
+        response = read_subscription_endpoint(request=Request({'type': 'http', 'headers': []}), uid='synthetic')
         assert response.subscription.plan == PlanType.unlimited
         assert response.subscription.features == ['byok']
         assert response.subscription.limits.insights_gained is None

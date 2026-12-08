@@ -163,7 +163,7 @@ def get_generic_cache(path: str) -> Any:
     key = base64.b64encode(f'{path}'.encode('utf-8'))
     key = key.decode('utf-8')
 
-    data = r.get(f'cache:{key}')
+    data = request_deadline_redis_client().get(f'cache:{key}')
     return json.loads(data) if data else None
 
 
@@ -473,7 +473,7 @@ def _cache_write_fail_open_reason(exc: BaseException) -> Optional[str]:
 def _cache_set_fail_open(key: str, value: Any, ttl: Optional[int]) -> None:
     """Best-effort cache write. Redis maxmemory and connection-class faults must not 500 product requests."""
     try:
-        r.set(key, value, ex=ttl)
+        request_deadline_redis_client().set(key, value, ex=ttl)
     except Exception as exc:
         reason = _cache_write_fail_open_reason(exc)
         if reason is None:

@@ -268,8 +268,9 @@ def offer_amount(price: Any, currency: str, customer_currency: Any) -> Optional[
 def retrieve_with_options(price_id: str) -> Any:
     """A Stripe Price with its ``currency_options`` (not returned unless expanded)."""
     import stripe
+    from utils.billing_reads import stripe_read
 
-    return stripe.Price.retrieve(price_id, expand=['currency_options'])
+    return stripe_read(stripe.Price.retrieve, 'prices', 'retrieve', price_id, expand=['currency_options'])
 
 
 PRICE_CACHE_SECONDS = 300
@@ -311,7 +312,10 @@ def customer_currency(customer_id: Optional[str]) -> Optional[str]:
         return None
     import stripe
 
-    currency = getattr(stripe.Customer.retrieve(customer_id), 'currency', None)
+    from utils.billing_reads import stripe_read
+
+    customer = stripe_read(stripe.Customer.retrieve, 'customers', 'retrieve', customer_id)
+    currency = getattr(customer, 'currency', None)
     return currency.lower() if isinstance(currency, str) and currency else None
 
 

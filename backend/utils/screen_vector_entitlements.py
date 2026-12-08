@@ -19,6 +19,9 @@ from typing import Any, cast
 
 import stripe
 
+from utils.billing_reads import stripe_read
+from utils.other.list_budget import ListReadBudgetExhausted
+
 from config.plan_catalog import (
     configured_ladder_prices,
     LADDER_V1_STRIPE_PRICES,
@@ -56,7 +59,14 @@ def read_stripe_subscription(subscription_id: str) -> dict[str, Any]:
     key = _stripe_api_key()
     if not key:
         raise ScreenVectorAuthorityUnavailable('Stripe credentials unavailable')
-    return _stripe_client(key).subscriptions.retrieve(subscription_id).to_dict()
+    return stripe_read(
+        _stripe_client(key).subscriptions.retrieve,
+        'subscriptions',
+        'retrieve',
+        subscription_id,
+        api_key=key,
+        max_timeout=5,
+    ).to_dict()
 
 
 def _field(subscription: Any, name: str, default: Any = None) -> Any:
@@ -124,6 +134,8 @@ def _billed_price(uid: str, subscription: Any, *, force_refresh: bool, stripe_sn
                     raise ScreenVectorAuthorityUnavailable('Missing subscription price')
                 if stripe_snapshot is not None:
                     stripe_snapshot.update(billed)
+            except ListReadBudgetExhausted:
+                raise  # A caller's spent budget says nothing about the cached authority.
             except Exception as error:
                 _store_price(key, None)
                 raise ScreenVectorAuthorityUnavailable('Billed identity unavailable') from error

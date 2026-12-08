@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from routers import users as users_router
+from tests.support.billing_stripe import stub_billing_stripe
 from utils import billing_recovery, subscription as subscription_module
 
 NOW = int(datetime.now(timezone.utc).timestamp())
@@ -36,6 +37,8 @@ def _client(
     price_id=OMI_PRO_MONTHLY,
     plan=users_router.PlanType.basic,
 ):
+    stub_billing_stripe(monkeypatch)
+    monkeypatch.setattr(users_router.screen_vector_entitlements, '_stripe_api_key', lambda: None)
     stored = users_router.Subscription(
         plan=plan,
         status=users_router.SubscriptionStatus.active,

@@ -190,6 +190,7 @@ from utils.other import endpoints as auth
 from utils.other import recap_window
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.other.list_budget import finish_list_budget
+from utils.billing_reads import billing_read_budget, run_billing_read, stripe_read
 from utils.other.storage import (
     delete_all_conversation_recordings,
     get_speech_sample_signed_urls,
@@ -1387,7 +1388,7 @@ def _apply_local_currency_offer(
 
 
 @router.get('/v1/users/me/subscription', tags=['v1'], response_model=UserSubscriptionResponse)
-def get_user_subscription_endpoint(
+async def get_user_subscription_endpoint(
     request: Request,
     # Keep reachable even when BYOK fingerprints drift — broken-BYOK users
     # must still see their plan so they can recover.
@@ -1397,6 +1398,34 @@ def get_user_subscription_endpoint(
     x_app_build: Optional[str] = Header(None, alias='X-App-Build'),
 ):
     """Gets the user's subscription plan and usage, plus the one transcription-allowance answer."""
+    budget = billing_read_budget(request, 'user_subscription')
+    response, already_read = await run_billing_read(
+        budget, lambda: _get_user_subscription(request, uid, x_app_platform, x_app_version, x_app_build)
+    )
+    response.cloud_screen_vectors = await run_billing_read(
+        budget,
+        lambda: _subscription_screen_vectors(uid, already_read),
+        on_exhaustion=lambda: None,
+        fallback_mode='unknown',
+    )
+    if response.subscription.plan != PlanType.basic or not response.available_plans:
+        return response
+
+    def localized():
+        result = response.model_copy(deep=True)
+        _apply_local_currency_offer(result, uid, x_app_platform, request.headers.get(local_currency.REGION_HEADER))
+        return result
+
+    return await run_billing_read(budget, localized, on_exhaustion=lambda: response)
+
+
+def _get_user_subscription(
+    request: Request,
+    uid: str,
+    x_app_platform: Optional[str] = None,
+    x_app_version: Optional[str] = None,
+    x_app_build: Optional[str] = None,
+) -> tuple[UserSubscriptionResponse, dict[str, Any]]:
     already_read: dict[str, Any] = {}
     # Both released mobile and desktop clients use this route to unlock after checkout.
     # They send no payment-refresh marker, so every entitlement refresh must be fresh.
@@ -1429,27 +1458,6 @@ def get_user_subscription_endpoint(
         )
         funded = allowance
     response.transcription_allowance = TranscriptionAllowanceSnapshot(**allowance.as_dict())
-    _apply_local_currency_offer(response, uid, x_app_platform, request.headers.get(local_currency.REGION_HEADER))
-    # Resolve from the real subscription, never the synthetic BYOK response plan.
-    try:
-        if 'subscription' not in already_read:
-            already_read['subscription'] = users_db.get_user_valid_subscription(uid, provision=False)
-        if already_read.get('screen_vector_authority_unavailable'):
-            raise screen_vector_entitlements.ScreenVectorAuthorityUnavailable('Billed identity unavailable')
-        response.cloud_screen_vectors = screen_vector_entitlements.resolve_subscription(
-            uid, already_read.get('subscription'), already_fresh=already_read.get('screen_vector_identity_fresh', False)
-        )['capabilities']['cloud_screen_vectors']
-    except Exception:
-        # This additive display field must not break the existing recovery endpoint.
-        # Unknown authority grants neither a capability nor a false Free-plan denial.
-        record_fallback(
-            component='firestore_read',
-            from_mode='subscription_capability',
-            to_mode='unknown',
-            reason='unavailable',
-            outcome='degraded',
-            log=logger,
-        )
     # A closed result with no resolved total is not an unlimited allowance.
     # Keep the already-built finite snapshot instead of emitting the wire's
     # 0 == unlimited sentinel. Known totals (including exhaustion) still win.
@@ -1474,7 +1482,31 @@ def get_user_subscription_endpoint(
             logger.warning('play_billing account map write failed')
     _apply_prepaid_code_switch(response, uid, uses_play=uses_play)
     free_minutes_warning.attach(response, uid, already_read, allowance, x_app_platform)
-    return response
+    return response, already_read
+
+
+def _subscription_screen_vectors(uid: str, already_read: dict[str, Any]) -> Optional[bool]:
+    # Resolve from the real subscription, never the synthetic BYOK response plan.
+    try:
+        if 'subscription' not in already_read:
+            already_read['subscription'] = users_db.get_user_valid_subscription(uid, provision=False)
+        if already_read.get('screen_vector_authority_unavailable'):
+            raise screen_vector_entitlements.ScreenVectorAuthorityUnavailable('Billed identity unavailable')
+        return screen_vector_entitlements.resolve_subscription(
+            uid, already_read.get('subscription'), already_fresh=already_read.get('screen_vector_identity_fresh', False)
+        )['capabilities']['cloud_screen_vectors']
+    except Exception:
+        # This additive display field must not break the existing recovery endpoint.
+        # Unknown authority grants neither a capability nor a false Free-plan denial.
+        record_fallback(
+            component='firestore_read',
+            from_mode='subscription_capability',
+            to_mode='unknown',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+        return None
 
 
 def _apply_prepaid_code_switch(response: UserSubscriptionResponse, uid: str, *, uses_play: bool = False) -> None:
@@ -1696,7 +1728,7 @@ def _user_subscription_response(
             try:
                 price_data = get_generic_cache(f'stripe_price:{monthly_price_id}')
                 if not price_data:
-                    price = stripe_utils.stripe.Price.retrieve(monthly_price_id)
+                    price = stripe_read(stripe_utils.stripe.Price.retrieve, 'prices', 'retrieve', monthly_price_id)
                     price_data = price.to_dict_recursive()
                     set_generic_cache(f'stripe_price:{monthly_price_id}', price_data, ttl=3600 * 24)
 
@@ -1718,7 +1750,7 @@ def _user_subscription_response(
             try:
                 price_data = get_generic_cache(f'stripe_price:{annual_price_id}')
                 if not price_data:
-                    price = stripe_utils.stripe.Price.retrieve(annual_price_id)
+                    price = stripe_read(stripe_utils.stripe.Price.retrieve, 'prices', 'retrieve', annual_price_id)
                     price_data = price.to_dict_recursive()
                     set_generic_cache(f'stripe_price:{annual_price_id}', price_data, ttl=3600 * 24)
 

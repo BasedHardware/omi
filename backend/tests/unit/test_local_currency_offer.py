@@ -24,6 +24,7 @@ from models.storefront import StorefrontUsage
 from models.users import PlanType, Subscription, SubscriptionStatus, UserSubscriptionResponse
 from models.users import PricingOption as UserPricingOption, SubscriptionPlan
 from routers import payment
+from tests.support.billing_stripe import stub_billing_stripe
 from routers import storefront as storefront_route
 from routers import users as users_route
 from utils import local_currency, promotion_redemption, retention_offer, trial_reminder, yearly_switch
@@ -79,6 +80,7 @@ def _retrieve_factory(options=OPTIONS):
 
 @pytest.fixture
 def env(monkeypatch):
+    stub_billing_stripe(monkeypatch)
     monkeypatch.setenv('STRIPE_UNLIMITED_V2_MONTHLY_PRICE_ID', PRO_MONTH)
     monkeypatch.setenv('STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID', PRO_YEAR)
     monkeypatch.delenv('NEW_BUYER_SINGLE_PLAN_ENABLED', raising=False)

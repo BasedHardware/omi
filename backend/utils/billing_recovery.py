@@ -17,6 +17,8 @@ from typing import Any, Mapping, Optional
 
 import stripe
 
+from utils.billing_reads import stripe_read
+
 from models.users import PaymentIssue, PlanType, Subscription
 from utils import monthly_switch
 from utils.observability.fallback import record_fallback
@@ -115,7 +117,7 @@ def payment_issue_for(
     try:
         invoice_id = stripe_subscription.get('latest_invoice')
         invoice = (
-            stripe.Invoice.retrieve(invoice_id).to_dict()  # type: ignore[reportDeprecated]  # stripe public serialization API
+            stripe_read(stripe.Invoice.retrieve, 'invoices', 'retrieve', invoice_id).to_dict()  # type: ignore[reportDeprecated]  # stripe public serialization API
             if isinstance(invoice_id, str) and invoice_id
             else None
         )
