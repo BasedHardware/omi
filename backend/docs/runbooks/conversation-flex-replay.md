@@ -57,8 +57,8 @@ whatever `OMI_OUTLINE_CACHE_PREFIX` says. That key still controls only the
 backend's stable outline prompt and its caller-supplied cache fields. To roll
 back all outline explicit caching, set `OMI_OUTLINE_CACHE_PREFIX=off` in the
 backend and `LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE=off` in the gateway.
-Both V3 summary lanes send explicit mode with no breakpoint to opt out of
-cache writes. Restore their previous implicit mode by reverting the two lane
+Both V3 summary lanes use explicit caching for the system instructions and
+schema. The user transcript follows the cache breakpoint. Restore their previous implicit mode by reverting the two lane
 entries in `cache_policies.yaml` and rolling the gateway.
 
 ## Offline gate
