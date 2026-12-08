@@ -540,6 +540,20 @@ void main() {
     );
     expect(localOnly.status, WalStatus.miss);
 
+    // Corrupt/quarantined non-bool preference value must also fail closed without throwing.
+    await SharedPreferencesUtil.rawPreferences!.setInt('onDeviceTranscription.keepEverythingOnDevice', 1);
+    await ledgerKeep.confirmSessionTranscription(
+      100,
+      'conversation',
+      transcriptSpans: [(95, 105)],
+      exactTranscriptSpans: [(95.0, 105.0)],
+      conversationStartSeconds: 95,
+      allowTranscriptCoverageFallback: true,
+      allowOnDeviceLiveCoverage: true,
+      hasValidatedPhoneAnchor: true,
+    );
+    expect(localOnly.status, WalStatus.miss);
+
     await SharedPreferencesUtil.rawPreferences!.setBool('onDeviceTranscription.keepEverythingOnDevice', false);
     var fail = true;
     final ledgerFail = await custodyLedger(persist: (_) async {
