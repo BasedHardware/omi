@@ -15,7 +15,7 @@ from database.account_deletion_policy import account_deletion_marker_blocks_acce
 from langchain_core.callbacks import BaseCallbackHandler
 from openai import APIStatusError, APITimeoutError, DefaultAsyncHttpxClient
 
-from config.llm_spend import v3_summary_first_open_gating_enabled
+from config.llm_spend import background_outline_flex_enabled, v3_summary_first_open_gating_enabled
 from database import conversations_v3_leases as leases
 from utils.executors import db_executor, run_blocking
 from utils.llm import background_flex
@@ -186,12 +186,20 @@ async def summary_model_attempt():
     if foreground or background_lease is None:
         yield
         return
+    if background_outline_flex_enabled():
+        # Only authenticated, bounded Cloud Tasks deliveries can opt in.
+        preemptible = pass_budget.active()
+    else:
+        preemptible = v3_summary_first_open_gating_enabled()
+    if not preemptible:
+        yield
+        return
     cid, token, closed_at = background_lease
     feature = 'conversation_v3_summary'
     key = 'summary-' + cid
     with background_flex.background_flex(closed_at, features=frozenset({feature})):
         # The gateway needs 42s Standard reserve plus 12s of Flex headroom.
-        if not v3_summary_first_open_gating_enabled() or background_flex.budget_ms(feature) <= 54_000:
+        if background_flex.budget_ms(feature) <= 54_000:
             yield
             return
         await run_blocking(db_executor, leases.mark_llm_preemptible, uid, key, token, True)

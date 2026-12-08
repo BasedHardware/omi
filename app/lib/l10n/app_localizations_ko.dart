@@ -8280,6 +8280,14 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return '무료 체험은 $date까지입니다. 그 전에는 요금이 청구되지 않습니다.';
+  }
+
+  @override
+  String get keepMyTrial => '체험 유지';
+
+  @override
   String get ifYouCancel => '취소하면:';
 
   @override
@@ -14989,6 +14997,9 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Omi 플랜이 시작되지 않았어요. 카드를 업데이트하면 켜집니다.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan을 다시 이용하려면 카드를 업데이트하세요';
   }
@@ -15594,6 +15605,15 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get pairingConnected => '연결됨';
+
+  @override
+  String get pairingClosedCheckLight => '불이 꺼져 있나요? 버튼을 한 번 눌러 켜세요.';
+
+  @override
+  String get pairingClosedCheckCharge => '그래도 불이 없나요? 몇 분간 충전하세요.';
+
+  @override
+  String get pairingClosedCheckNear => 'Omi를 휴대폰 옆에 두고 다시 시도하세요.';
 
   @override
   String get pairingPickerClosed => '페어링 창이 닫혔습니다.';
@@ -16852,4 +16872,29 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => '바질이 시들고 있다고 했어요. 물 줄 때를 알려 드릴까요?';
+
+  @override
+  String get homeListeningHintMessage => '평소처럼 대화하세요. 대화를 마치고 몇 분 후에 요약이 표시됩니다.';
+
+  @override
+  String get homeSampleConversationTitle => 'Omi와 함께하는 첫날';
+
+  @override
+  String get homeSampleConversationLabel => '샘플';
+
+  @override
+  String get homeSampleConversationSummary =>
+      '치과에서 목요일 스케일링 예약을 옮겨야 한다고 합니다. 금요일 10시를 제안했고, 수요일까지 다시 전화하면 잡아 두겠다고 했습니다.';
+
+  @override
+  String get homeSampleConversationTask => '수요일까지 치과에 전화해서 금요일 10시 확정하기';
+
+  @override
+  String get homeSampleConversationLine1 => '안녕하세요, 치과입니다. 목요일 스케일링 예약을 옮겨야 할 것 같아요.';
+
+  @override
+  String get homeSampleConversationLine2 => '금요일은 괜찮을 수도 있어요. 확인하고 다시 전화드릴게요.';
+
+  @override
+  String get homeSampleConversationLine3 => '네. 금요일 10시가 비어 있어요. 수요일까지 전화 주시면 잡아 둘게요.';
 }

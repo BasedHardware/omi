@@ -8432,6 +8432,14 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Безплатният ви пробен период е до $date. Дотогава не плащате нищо.';
+  }
+
+  @override
+  String get keepMyTrial => 'Запази пробния период';
+
+  @override
   String get ifYouCancel => 'Ако отмените:';
 
   @override
@@ -15255,6 +15263,9 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Вашият план Omi не стартира. Обновете картата си, за да го включите.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Обновете картата, за да възстановите $plan';
   }
@@ -15873,6 +15884,15 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Свързано';
+
+  @override
+  String get pairingClosedCheckLight => 'Няма светлина? Натиснете бутона веднъж, за да го включите.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Все още няма светлина? Заредете го за няколко минути.';
+
+  @override
+  String get pairingClosedCheckNear => 'Дръжте Omi до телефона си и опитайте отново.';
 
   @override
   String get pairingPickerClosed => 'Прозорецът за сдвояване беше затворен.';
@@ -17161,4 +17181,31 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Казахте, че босилекът вехне. Да ви напомня ли да го полеете?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Говорете както обикновено. Резюмето се появява няколко минути след като приключите.';
+
+  @override
+  String get homeSampleConversationTitle => 'Първият ви ден с Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Пример';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Зъболекарският кабинет трябва да премести почистването ви от четвъртък. Предложиха петък в 10 и ще го запазят, ако се обадите до сряда.';
+
+  @override
+  String get homeSampleConversationTask => 'Обадете се в зъболекарския кабинет до сряда, за да потвърдите петък в 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Здравейте, от зъболекарския кабинет сме. Трябва да преместим почистването ви в четвъртък.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Петък може да ми е удобно. Ще проверя и ще ви се обадя.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим.';
 }

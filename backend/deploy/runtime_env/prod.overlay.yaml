@@ -10,6 +10,7 @@ overlay:
   conversations_v3: 'on'
   llm_gateway:
     env:
+      LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
       # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
       FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
       OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
@@ -712,6 +713,8 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+          LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
@@ -1168,6 +1171,10 @@ overlay:
           VAD_CACHE_TTL_SECONDS:
             value: '86400'
             category: rollout
+          # Declined first charge after a trial: dry_run sends nothing. The webhook logs the push it
+          # would send and leaves the night marker for the notifications job (already dry_run).
+          # Rollback: 'off'.
+          TRIAL_DECLINE_PUSH_MODE: {value: 'dry_run', category: rollout}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync:
         flags:
@@ -1228,6 +1235,8 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+          LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
@@ -1693,6 +1702,10 @@ overlay:
           VAD_CACHE_TTL_SECONDS:
             value: '7200'
             category: rollout
+          # Declined first charge after a trial: dry_run sends nothing. The webhook logs the push it
+          # would send and leaves the night marker for the notifications job (already dry_run).
+          # Rollback: 'off'.
+          TRIAL_DECLINE_PUSH_MODE: {value: 'dry_run', category: rollout}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync-backfill:
         secrets:
@@ -2171,6 +2184,10 @@ overlay:
           VAD_CACHE_TTL_SECONDS:
             value: '7200'
             category: rollout
+          # Declined first charge after a trial: dry_run sends nothing. The webhook logs the push it
+          # would send and leaves the night marker for the notifications job (already dry_run).
+          # Rollback: 'off'.
+          TRIAL_DECLINE_PUSH_MODE: {value: 'dry_run', category: rollout}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-integration:
         # Approved recovery-only binding; op1 pre-binds and verifies access before deploy.
@@ -2211,6 +2228,8 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+          LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
@@ -2578,6 +2597,10 @@ overlay:
             category: rollout
           BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
+          # Declined first charge after a trial: dry_run sends nothing. The webhook logs the push it
+          # would send and leaves the night marker for the notifications job (already dry_run).
+          # Rollback: 'off'.
+          TRIAL_DECLINE_PUSH_MODE: {value: 'dry_run', category: rollout}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       # SCA-3120: dedicated projection pump, prod only (never dev, auto-dev or staging).
       # Deployed only by gcp_backend.yml cloud_run_service=backend-projection-pump through
@@ -2683,6 +2706,16 @@ overlay:
             value: '13151'
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
+          # One push to a paying owner whose Omi recorded nothing for 24 hours, at most 300 a UTC day.
+          # On since 2026-12-08 (Nik). Rollback: 'off' stops the pass before any read.
+          SILENT_DEVICE_PUSH_MODE: {value: 'on', category: rollout}
+          # "Your summary is ready" for a new owner's first three conversations, at most 1000 a
+          # UTC day. On since 2026-12-08 (Nik) after three dry-run ticks: 37 to 43 s a pass, no
+          # deferred_budget, 3 distinct pairs in 45 minutes. Rollback: 'off' stops the pass before any read.
+          SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
+          # The declined-trial push skipped at night, sent at 10:00 local. Job first, then the
+          # webhook services. dry_run logs would_send and sends nothing. Rollback: 'off'.
+          TRIAL_DECLINE_PUSH_MODE: {value: 'dry_run', category: rollout}
       x-connector-sync-job:
         flags:
           --service-account: backend-runtime@based-hardware.iam.gserviceaccount.com

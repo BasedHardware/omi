@@ -18,7 +18,8 @@ from utils.conversations import phase_shadow
 from utils.observability.delivery import record_delivery
 
 from prometheus_client import Counter, Gauge, Histogram
-from models.finalization_owner import python_owns_finalization
+from models.finalization_owner import CUSTODY_FIELD, eligible_new_source, python_owns_finalization
+from utils.byok import has_byok_keys
 from config.refactor_modes import default_on
 from config.summary_guarantee import deadline_seconds, first_week_open
 from config.policy import FirstSummaryPolicy
@@ -44,9 +45,13 @@ LATENCY = Histogram(
 CLOSED_LATENCY = Histogram(
     'omi_closed_to_summary_seconds',
     'First durable summary after both server acceptance and last speech',
-    ['lane'],
+    ['lane', 'engine', 'population'],
     buckets=(30, 60, 120, 180, 300, 600, 1800, 3600, 14400, 43200, 86400, 172800, 345600, 604800),
 )
+# A quiet serving revision still exports an empty comparator histogram.
+for _lane in ('live', 'fresh'):
+    CLOSED_LATENCY.labels(_lane, 'python', 'ordinary_sync')
+
 PROCESSED_LATENCY = Histogram(
     'omi_conversation_processed_seconds',
     'First usable summary durable, once per conversation, from last speech or from the later of last speech and sync',
@@ -676,12 +681,23 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
         closed_latency = None
         if server_accepted is not None and isinstance(finished, datetime) and finished.timestamp() <= current:
             closed_latency = max(0, current - max(server_accepted, finished.timestamp()))
+        ordinary_sync = (
+            closed_latency is not None
+            and bool(existing.get('sync_content_revision'))
+            and field(write.get('relevance_decision'), 'trigger') == 'sync_update'
+            and not existing.get('sync_merged_from')
+            and CUSTODY_FIELD not in existing
+            and python_owns_finalization(existing)
+            and not has_byok_keys()
+            and eligible_new_source(existing, status=write['status'])
+        )
         return dict(
             lane=lane(existing),
             reason=('discarded' if discarded else 'summary') if accepted is not None else 'accept_unknown',
             present=rich,
             latency=max(0, current - accepted) if accepted is not None else None,
             closed_latency=closed_latency,
+            population='ordinary_sync' if ordinary_sync else 'other',
             # v3 rows publish a preview first; their notes commit owns the observation.
             processed=(
                 processed_latencies(finished, arrival, current) if rich and not existing.get('v3_derived') else None
@@ -734,7 +750,7 @@ def emit(receipt: Row | None) -> None:
     if receipt['present'] and receipt['latency'] is not None:
         LATENCY.labels(receipt['lane']).observe(receipt['latency'])
     if receipt['present'] and receipt.get('closed_latency') is not None:
-        CLOSED_LATENCY.labels(receipt['lane']).observe(receipt['closed_latency'])
+        CLOSED_LATENCY.labels(receipt['lane'], 'python', receipt['population']).observe(receipt['closed_latency'])
     if receipt['present']:
         observe_processed(receipt['lane'], receipt.get('processed'))
     elif receipt.get('unsummarized'):

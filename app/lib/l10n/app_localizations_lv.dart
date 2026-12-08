@@ -8421,6 +8421,14 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Jūsu bezmaksas izmēģinājums ilgst līdz $date. Līdz tam jūs neko nemaksājat.';
+  }
+
+  @override
+  String get keepMyTrial => 'Paturēt izmēģinājumu';
+
+  @override
   String get ifYouCancel => 'Ja atcelsiet:';
 
   @override
@@ -15239,6 +15247,9 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Jūsu Omi plāns nesākās. Atjauniniet karti, lai to ieslēgtu.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Atjauniniet karti, lai atgūtu $plan';
   }
@@ -15854,6 +15865,15 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Savienots';
+
+  @override
+  String get pairingClosedCheckLight => 'Nav gaismas? Vienreiz nospiediet pogu, lai to ieslēgtu.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Joprojām nav gaismas? Uzlādējiet to dažas minūtes.';
+
+  @override
+  String get pairingClosedCheckNear => 'Turiet Omi blakus tālrunim un mēģiniet vēlreiz.';
 
   @override
   String get pairingPickerClosed => 'Savienošanas logs tika aizvērts.';
@@ -17132,4 +17152,33 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Teicāt, ka baziliks vīst. Atgādināt aplaistīt?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Runājiet kā parasti. Kopsavilkums parādās dažas minūtes pēc tam, kad beidzat.';
+
+  @override
+  String get homeSampleConversationTitle => 'Jūsu pirmā diena ar Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Paraugs';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Zobārstniecībai jāpārceļ jūsu ceturtdienas zobu tīrīšana. Viņi piedāvāja piektdienu plkst. 10 un paturēs laiku, ja atzvanīsiet līdz trešdienai.';
+
+  @override
+  String get homeSampleConversationTask =>
+      'Līdz trešdienai piezvanīt uz zobārstniecību un apstiprināt piektdienu plkst. 10';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Labdien, zvanām no zobārstniecības. Mums jāpārceļ jūsu ceturtdienas zobu tīrīšana.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Piektdiena varētu derēt. Pārbaudīšu un atzvanīšu.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.';
 }

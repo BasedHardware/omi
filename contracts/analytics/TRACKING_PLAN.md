@@ -185,9 +185,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | upgradeBillingProvider | Upgrade Billing Provider | provider, stage, billing_interval | active | subscription-funnel |
 | subscriptionPlanChanged | Subscription Plan Changed | previous_plan, new_plan, billing_interval, change_source | active | subscription-funnel |
 | subscriptionCancelReasonSelected | Subscription Cancel Reason Selected | reason | active | subscription-funnel |
-| subscriptionCancelConfirmed | Subscription Cancel Confirmed | reason, has_details | active | subscription-funnel |
-| subscriptionCancelKeptPlan | Subscription Cancel Kept Plan | step, reason | active | subscription-funnel |
-| subscriptionCancelAbandoned | Subscription Cancel Abandoned | step, reason | active | subscription-funnel |
+| subscriptionCancelConfirmed | Subscription Cancel Confirmed | reason, has_details, trial_notice | active | subscription-funnel |
+| subscriptionCancelKeptPlan | Subscription Cancel Kept Plan | step, reason, trial_notice | active | subscription-funnel |
+| subscriptionCancelAbandoned | Subscription Cancel Abandoned | step, reason, trial_notice | active | subscription-funnel |
 | subscriptionYearlySwitchShown | Subscription Yearly Switch Shown | surface | active | subscription-funnel |
 | subscriptionYearlySwitchOpened | Subscription Yearly Switch Opened | surface | active | subscription-funnel |
 | subscriptionYearlySwitchConfirmed | Subscription Yearly Switch Confirmed | surface | active | subscription-funnel |
@@ -226,9 +226,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | livePreviewNotes | Live Preview Notes | engine, outcome, latency_ms, bullet_count | active | live-preview |
 | walReceiptRecovery | WAL Receipt Recovery | outcome, bytes_avoided | active | wal-receipt-recovery |
 | walUploadRefused | WAL Upload Refused | reason, status_code | active | wal-upload-refusals |
-| subscriptionPaymentIssueShown | Subscription Payment Issue Shown | none | active | subscription-payment-recovery |
-| subscriptionPaymentIssueUpdateTapped | Subscription Payment Issue Update Tapped | none | active | subscription-payment-recovery |
-| subscriptionPaymentIssuePortalOpened | Subscription Payment Issue Portal Opened | none | active | subscription-payment-recovery |
+| subscriptionPaymentIssueShown | Subscription Payment Issue Shown | trial_charge_declined | active | subscription-payment-recovery |
+| subscriptionPaymentIssueUpdateTapped | Subscription Payment Issue Update Tapped | trial_charge_declined | active | subscription-payment-recovery |
+| subscriptionPaymentIssuePortalOpened | Subscription Payment Issue Portal Opened | trial_charge_declined | active | subscription-payment-recovery |
 | subscriptionPaymentIssueMonthlyShown | Subscription Payment Issue Monthly Shown | none | active | subscription-payment-recovery |
 | subscriptionPaymentIssueMonthlyTapped | Subscription Payment Issue Monthly Tapped | none | active | subscription-payment-recovery |
 | subscriptionPaymentIssueMonthlySwitched | Subscription Payment Issue Monthly Switched | none | active | subscription-payment-recovery |
@@ -264,6 +264,12 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | homeAgentCardShown | Home Agent Card Shown | none | active | agent-connect |
 | homeAgentCardTapped | Home Agent Card Tapped | none | active | agent-connect |
 | homeAgentCardDismissed | Home Agent Card Dismissed | none | active | agent-connect |
+| homeSampleConversationShown | Home Sample Conversation Shown | none | active | home-sample-conversation |
+| homeSampleConversationOpened | Home Sample Conversation Opened | none | active | home-sample-conversation |
+| homeSampleConversationDismissed | Home Sample Conversation Dismissed | none | active | home-sample-conversation |
+| accessorySetupMigration | Accessory Setup Migration | reason, migrated_count, remaining_count, attempts, picker_started, error, bluetooth_permission, authorized_count | active | ios-accessory-setup |
+| connectAccessorySavedDevice | Connect Accessory Saved Device | saved_device_authorized | active | ios-accessory-setup |
+| connectAccessoryListedDevice | Connect Accessory Listed Device | outcome | active | ios-accessory-setup |
 
 ## App Review Opportunity decisions
 

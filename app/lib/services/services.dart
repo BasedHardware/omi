@@ -13,6 +13,7 @@ import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/sockets.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/utils/logger.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
 
 class ServiceManager {
@@ -28,10 +29,14 @@ class ServiceManager {
     sm._device = DeviceService();
     // iOS 18+: saved devices move to Apple's accessory setup on the first launch after the update;
     // reconnect the saved one as soon as that finishes rather than waiting for the next trigger.
-    AccessorySetup.instance.listen();
-    AccessorySetup.instance.events.where((event) => event.name == 'migrationFinished').listen((event) {
-      if (event.ids('migrated').isNotEmpty) unawaited(sm._device.reconnectSavedDevice('accessory_migrated'));
+    AccessorySetup.instance.events.listen((event) {
+      if (event.name == 'migrationFinished' && event.ids('migrated').isNotEmpty) {
+        unawaited(sm._device.reconnectSavedDevice('accessory_migrated'));
+      }
+      final migration = event.migrationTelemetry;
+      if (migration != null) const TypedEvents().emit(migration);
     });
+    AccessorySetup.instance.listen();
     sm._socket = SocketServicePool();
     sm._wal = WalService(fleetConnection: sm._device.connectionFor);
 

@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from routers import users as users_router
+from tests.support.billing_stripe import stub_billing_stripe
 from utils import billing_recovery, subscription as subscription_module
 
 NOW = int(datetime.now(timezone.utc).timestamp())
@@ -35,7 +36,11 @@ def _client(
     billing_reason='subscription_cycle',
     price_id=OMI_PRO_MONTHLY,
     plan=users_router.PlanType.basic,
+    trial_end=None,
+    next_payment_attempt=None,
 ):
+    stub_billing_stripe(monkeypatch)
+    monkeypatch.setattr(users_router.screen_vector_entitlements, '_stripe_api_key', lambda: None)
     stored = users_router.Subscription(
         plan=plan,
         status=users_router.SubscriptionStatus.active,
@@ -52,6 +57,9 @@ def _client(
                 'status': stripe_status,
                 'metadata': {'uid': 'fixture-user'},
                 'current_period_start': NOW - 86400,
+                'trial_end': trial_end,
+                'trial_start': NOW - 8 * 86400,
+                'start_date': NOW - 8 * 86400,
                 'latest_invoice': 'in_1',
                 'currency': 'usd',
                 'collection_method': 'charge_automatically',
@@ -68,6 +76,7 @@ def _client(
                 'attempted': True,
                 'amount_remaining': 2999,
                 'billing_reason': billing_reason,
+                'next_payment_attempt': next_payment_attempt,
                 'currency': 'usd',
             }
         )
@@ -81,7 +90,9 @@ def _client(
     monkeypatch.setattr(
         users_router, 'reconcile_basic_plan_with_stripe', subscription_module.reconcile_basic_plan_with_stripe
     )
-    monkeypatch.setattr(subscription_module, 'find_active_paid_subscription_for_user', lambda uid: None)
+    monkeypatch.setattr(
+        subscription_module, '_find_active_paid_subscription_for_customer', lambda uid, customer_id: None
+    )
     monkeypatch.setattr(users_router, 'get_monthly_usage_for_subscription', lambda uid: {'transcription_seconds': 10})
     monkeypatch.setattr(users_router, 'get_paid_plan_definitions', lambda *args, **kwargs: [])
     monkeypatch.setattr(users_router, 'should_hide_subscription_ui', lambda *args: hide_subscription_ui)
@@ -122,6 +133,26 @@ def test_past_due_payer_gets_payment_issue_and_stays_basic(monkeypatch):
     assert body['payment_issue'] == {'status': 'past_due', 'plan': 'unlimited_v2'}
     assert body['subscription']['plan'] == 'basic'
     assert stripe_calls == ['sub_1', 'in_1']
+
+
+def test_declined_first_trial_charge_is_reported_as_its_own_kind_and_stays_basic(monkeypatch):
+    body, stripe_calls = _client(monkeypatch, trial_end=NOW - 86400, next_payment_attempt=NOW + 3 * 86400)
+
+    assert body['payment_issue'] == {'status': 'past_due', 'plan': 'unlimited_v2', 'kind': 'trial_charge_declined'}
+    assert body['subscription']['plan'] == 'basic'
+    assert stripe_calls == ['sub_1', 'in_1']
+
+
+def test_renewal_body_carries_no_kind_on_the_wire(monkeypatch):
+    body, _ = _client(monkeypatch)
+
+    assert 'kind' not in body['payment_issue']
+
+
+def test_declined_first_trial_charge_is_not_reported_after_stripe_stopped_retrying(monkeypatch):
+    body, _ = _client(monkeypatch, trial_end=NOW - 86400, next_payment_attempt=None)
+
+    assert body.get('payment_issue') is None
 
 
 @pytest.mark.parametrize('stripe_status', ['past_due', 'unpaid'])

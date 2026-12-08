@@ -1112,10 +1112,15 @@ class SharedPreferencesUtil {
 
   set discardedOnlyExplained(bool value) => saveBool('discardedOnlyExplained', value);
 
-  /// When Home last showed the switch-to-yearly row (ms since epoch); it shows at most every 30 days.
-  int get yearlySwitchHomeShownAt => getInt('yearlySwitchHomeShownAt');
+  /// Home's sample conversation is gone for good for [ownerUid] on this device: dismissed, or a real
+  /// conversation arrived. No account means retired.
+  bool homeSampleConversationRetired(String ownerUid) =>
+      ownerUid.isEmpty || getBool(_userScopedKey('homeSampleConversationRetired', ownerUid));
 
-  set yearlySwitchHomeShownAt(int value) => saveInt('yearlySwitchHomeShownAt', value);
+  Future<void> retireHomeSampleConversation(String ownerUid) async {
+    if (ownerUid.isEmpty) return;
+    await saveBool(_userScopedKey('homeSampleConversationRetired', ownerUid), true);
+  }
 
   // Show short conversations - default is false (hidden)
   bool get showShortConversations => getBool('showShortConversations', defaultValue: false);

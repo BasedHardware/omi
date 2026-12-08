@@ -224,6 +224,17 @@ def test_closed_and_non_member_paths_add_no_firestore_operations(monkeypatch):
         assert admission.go_finalization_decision('synthetic-other') == ('python', 'not_member')
 
 
+def test_admission_labels_exist_before_the_first_decision():
+    labels = {tuple(sample.labels.values()) for sample in admission.ADMISSIONS.collect()[0].samples}
+    assert labels == {
+        ('python', 'closed'),
+        ('python', 'not_member'),
+        ('python', 'pin_declined'),
+        ('go', 'admitted'),
+        ('go', 'bucket'),
+    }
+
+
 @pytest.mark.parametrize('reason', ['admitted', 'bucket'])
 def test_admission_counter_is_labelled_by_engine_and_reason_only(reason):
     before = admission.ADMISSIONS.labels('go', reason)._value.get()
@@ -312,12 +323,13 @@ def test_cli_defaults_to_dry_run_and_writes_nothing(tmp_path, capsys):
 
 def test_cli_apply_binds_env_to_project_and_never_prints_uid(tmp_path, capsys):
     db = StrictFirestore()
-    projects = []
-    assert _cli(tmp_path, '--apply', factory=lambda **kw: projects.append(kw['project']) or db) == 0
+    calls = []
+    assert _cli(tmp_path, '--apply', factory=lambda **kw: calls.append((kw['project'], kw['database'])) or db) == 0
     out = capsys.readouterr().out
     # Dev membership lives on the shared customer data plane the dev runtime reads.
-    assert projects == ['based-hardware'] and UID not in out and '"after": true' in out
+    assert calls == [('based-hardware', 'omi-uc1')] and UID not in out and '"after": true' in out
     assert db.rows[('rollout_cohorts', UID)]['cohorts']['dev']['go-finalization'] is True
+    assert _cli(tmp_path, '--database', '(default)') == 2
 
 
 def test_cli_apply_requires_the_matching_operator_tier(tmp_path, monkeypatch, capsys):

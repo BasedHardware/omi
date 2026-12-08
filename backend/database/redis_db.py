@@ -163,7 +163,7 @@ def get_generic_cache(path: str) -> Any:
     key = base64.b64encode(f'{path}'.encode('utf-8'))
     key = key.decode('utf-8')
 
-    data = r.get(f'cache:{key}')
+    data = request_deadline_redis_client().get(f'cache:{key}')
     return json.loads(data) if data else None
 
 
@@ -473,7 +473,7 @@ def _cache_write_fail_open_reason(exc: BaseException) -> Optional[str]:
 def _cache_set_fail_open(key: str, value: Any, ttl: Optional[int]) -> None:
     """Best-effort cache write. Redis maxmemory and connection-class faults must not 500 product requests."""
     try:
-        r.set(key, value, ex=ttl)
+        request_deadline_redis_client().set(key, value, ex=ttl)
     except Exception as exc:
         reason = _cache_write_fail_open_reason(exc)
         if reason is None:
@@ -1061,6 +1061,11 @@ def claim_payment_recovery_notification(uid: str, invoice_id: str) -> bool:
             ex=PAYMENT_RECOVERY_NOTIFICATION_TTL_SECONDS,
         )
     )
+
+
+def payment_recovery_notification_claimed(uid: str, invoice_id: str) -> bool:
+    """Read-only twin of ``claim_payment_recovery_notification``. Errors propagate."""
+    return bool(r.exists(f'users:{uid}:payment_recovery_notification:{invoice_id}'))
 
 
 TRIAL_ENDING_NOTIFICATION_TTL_SECONDS = 60 * 24 * 60 * 60

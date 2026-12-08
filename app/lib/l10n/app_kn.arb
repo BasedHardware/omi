@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "ನಿಮ್ಮ ಉಚಿತ ಪ್ರಯೋಗ {date} ವರೆಗೆ ಇರುತ್ತದೆ. ಅದಕ್ಕೂ ಮೊದಲು ನೀವು ಏನನ್ನೂ ಪಾವತಿಸುವುದಿಲ್ಲ.",
+    "keepMyTrial": "ಪ್ರಯೋಗವನ್ನು ಉಳಿಸಿ",
     "ifYouCancel": "ನೀವು ರದ್ದುಗೊಳಿಸಿದರೆ:",
     "@ifYouCancel": {
         "description": "Header for consequences list"
@@ -12104,6 +12106,7 @@
     "referralClaimShort": "ಪಡೆಯಿರಿ",
     "paymentDeclinedTitle": "ನಿಮ್ಮ ಕಾರ್ಡ್ ನಿರಾಕರಿಸಲಾಗಿದೆ",
     "paymentDeclinedMonthlyMessage": "ಕಾರ್ಡ್ ನವೀಕರಿಸಿ, ಅಥವಾ {plan} ಅನ್ನು ತಿಂಗಳಿಗೆ {price} ಗೆ ಮರಳಿ ಪಡೆಯಿರಿ",
+    "trialChargeDeclinedMessage": "ನಿಮ್ಮ Omi ಪ್ಲಾನ್ ಪ್ರಾರಂಭವಾಗಲಿಲ್ಲ. ಅದನ್ನು ಆನ್ ಮಾಡಲು ನಿಮ್ಮ ಕಾರ್ಡ್ ಅನ್ನು ಅಪ್‌ಡೇಟ್ ಮಾಡಿ.",
     "paymentDeclinedMessage": "{plan} ಮರಳಿ ಪಡೆಯಲು ಕಾರ್ಡ್ ನವೀಕರಿಸಿ",
     "hasLinkedTasksLabel": "ಲಿಂಕ್ ಮಾಡಿದ ಕಾರ್ಯಗಳಿವೆ",
     "hasTasksFilter": "ಕಾರ್ಯಗಳಿವೆ",
@@ -12287,6 +12290,9 @@
     "firstMemoryGotYourVoice": "ನಿಮ್ಮ ಧ್ವನಿ ಗುರುತಿಸಲಾಗಿದೆ",
     "paywallTrialPerMonth": "{price}/ತಿಂಗಳು",
     "firstMemoryKeepTalking": "ಮಾತನಾಡುತ್ತಿರಿ…",
+    "pairingClosedCheckLight": "ಯಾವುದೇ ಬೆಳಕು ಇಲ್ಲವೇ? ಆನ್ ಮಾಡಲು ಬಟನ್ ಅನ್ನು ಒಮ್ಮೆ ಒತ್ತಿರಿ.",
+    "pairingClosedCheckCharge": "ಇನ್ನೂ ಬೆಳಕು ಇಲ್ಲವೇ? ಕೆಲವು ನಿಮಿಷ ಚಾರ್ಜ್ ಮಾಡಿ.",
+    "pairingClosedCheckNear": "Omi ಅನ್ನು ಫೋನ್ ಪಕ್ಕದಲ್ಲಿ ಹಿಡಿದು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
     "pairingPickerClosed": "ಜೋಡಣೆ ವಿಂಡೋವನ್ನು ಮುಚ್ಚಲಾಗಿದೆ.",
     "syncCardNoNewRecordings": "ಸಿಂಕ್ ಮಾಡಲು ಹೊಸ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳಿಲ್ಲ",
     "localAudioKeepRecentConfirmTitle": "ಕಳೆದ 7 ದಿನಗಳನ್ನು ಮಾತ್ರ ಇರಿಸಬೇಕೇ?",
@@ -12629,5 +12635,13 @@
     "activityLogTidiedPeople": "{count, plural, =1{1 ವ್ಯಕ್ತಿಯನ್ನು ವ್ಯವಸ್ಥಿತಗೊಳಿಸಲಾಗಿದೆ} other{{count} ವ್ಯಕ್ತಿಗಳನ್ನು ವ್ಯವಸ್ಥಿತಗೊಳಿಸಲಾಗಿದೆ}}",
     "yourDaysRecapTonight": "ಇಂದು ರಾತ್ರಿ {time}ಗೆ ಸಾರಾಂಶ",
     "yourDaysNextMonth": "ಮುಂದಿನ ತಿಂಗಳು",
-    "yourDaysAskAboutWeek": "ಈ ವಾರದ ಬಗ್ಗೆ ಕೇಳಿ"
+    "yourDaysAskAboutWeek": "ಈ ವಾರದ ಬಗ್ಗೆ ಕೇಳಿ",
+    "homeListeningHintMessage": "ಎಂದಿನಂತೆ ಮಾತನಾಡಿ. ನೀವು ಮುಗಿಸಿದ ಕೆಲವು ನಿಮಿಷಗಳ ನಂತರ ಸಾರಾಂಶ ಕಾಣಿಸುತ್ತದೆ.",
+    "homeSampleConversationTitle": "Omi ಜೊತೆ ನಿಮ್ಮ ಮೊದಲ ದಿನ",
+    "homeSampleConversationLabel": "ಮಾದರಿ",
+    "homeSampleConversationSummary": "ದಂತ ಚಿಕಿತ್ಸಾಲಯವು ನಿಮ್ಮ ಗುರುವಾರದ ಹಲ್ಲು ಸ್ವಚ್ಛತೆಯ ಸಮಯವನ್ನು ಬದಲಾಯಿಸಬೇಕಿದೆ. ಅವರು ಶುಕ್ರವಾರ 10 ಗಂಟೆಯನ್ನು ನೀಡಿದ್ದಾರೆ, ಬುಧವಾರದೊಳಗೆ ಕರೆ ಮಾಡಿದರೆ ಅದನ್ನು ಉಳಿಸುತ್ತಾರೆ.",
+    "homeSampleConversationTask": "ಶುಕ್ರವಾರ 10 ಗಂಟೆ ಖಚಿತಪಡಿಸಲು ಬುಧವಾರದೊಳಗೆ ದಂತ ಚಿಕಿತ್ಸಾಲಯಕ್ಕೆ ಕರೆ ಮಾಡಿ",
+    "homeSampleConversationLine1": "ನಮಸ್ಕಾರ, ದಂತ ಚಿಕಿತ್ಸಾಲಯದಿಂದ ಕರೆ ಮಾಡುತ್ತಿದ್ದೇವೆ. ನಿಮ್ಮ ಗುರುವಾರದ ಸ್ವಚ್ಛತೆಯ ಸಮಯವನ್ನು ಬದಲಾಯಿಸಬೇಕಿದೆ.",
+    "homeSampleConversationLine2": "ಶುಕ್ರವಾರ ಆಗಬಹುದು. ನೋಡಿ ಮತ್ತೆ ಕರೆ ಮಾಡುತ್ತೇನೆ.",
+    "homeSampleConversationLine3": "ಸರಿ. ಶುಕ್ರವಾರ 10 ಗಂಟೆ ಖಾಲಿ ಇದೆ. ಬುಧವಾರದೊಳಗೆ ಕರೆ ಮಾಡಿ, ನಾವು ಅದನ್ನು ಉಳಿಸುತ್ತೇವೆ."
 }

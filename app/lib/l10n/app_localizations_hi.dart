@@ -8382,6 +8382,14 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'आपका मुफ़्त ट्रायल $date तक चलेगा। उससे पहले आपसे कुछ नहीं लिया जाएगा।';
+  }
+
+  @override
+  String get keepMyTrial => 'मेरा ट्रायल रखें';
+
+  @override
   String get ifYouCancel => 'यदि आप रद्द करते हैं:';
 
   @override
@@ -15188,6 +15196,9 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'आपका Omi प्लान शुरू नहीं हुआ। इसे चालू करने के लिए अपना कार्ड अपडेट करें।';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan वापस पाने के लिए कार्ड अपडेट करें';
   }
@@ -15806,6 +15817,15 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get pairingConnected => 'कनेक्ट हो गया';
+
+  @override
+  String get pairingClosedCheckLight => 'कोई लाइट नहीं? इसे चालू करने के लिए बटन एक बार दबाएं।';
+
+  @override
+  String get pairingClosedCheckCharge => 'अब भी लाइट नहीं? इसे कुछ मिनट चार्ज करें।';
+
+  @override
+  String get pairingClosedCheckNear => 'Omi को फ़ोन के पास रखें, फिर दोबारा कोशिश करें।';
 
   @override
   String get pairingPickerClosed => 'पेयरिंग विंडो बंद हो गई।';
@@ -17081,4 +17101,30 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'आपने कहा था कि बेसिल मुरझा रहा है। पानी देने की याद दिलाऊँ?';
+
+  @override
+  String get homeListeningHintMessage => 'हमेशा की तरह बात करें। आपके खत्म करने के कुछ मिनट बाद सारांश दिखेगा।';
+
+  @override
+  String get homeSampleConversationTitle => 'Omi के साथ आपका पहला दिन';
+
+  @override
+  String get homeSampleConversationLabel => 'नमूना';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'डेंटल क्लिनिक को आपकी गुरुवार की दांतों की सफाई का समय बदलना है। उन्होंने शुक्रवार 10 बजे का समय दिया है और बुधवार तक कॉल करने पर उसे रखेंगे।';
+
+  @override
+  String get homeSampleConversationTask => 'शुक्रवार 10 बजे पक्का करने के लिए बुधवार तक डेंटल क्लिनिक को कॉल करें';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'नमस्ते, डेंटल क्लिनिक से बोल रहे हैं। हमें आपकी गुरुवार की सफाई का समय बदलना होगा।';
+
+  @override
+  String get homeSampleConversationLine2 => 'शुक्रवार चल सकता है। मैं देखकर आपको वापस कॉल करता हूं।';
+
+  @override
+  String get homeSampleConversationLine3 => 'ठीक है। शुक्रवार 10 बजे खाली है। बुधवार तक कॉल करें, हम इसे रख लेंगे।';
 }

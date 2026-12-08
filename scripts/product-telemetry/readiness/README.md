@@ -21,7 +21,7 @@ To reproduce a particular read, add `--snapshot YYYY-MM-DDTHH:MM:00Z` to the fir
 
 ### Which database to read
 
-Every collector takes `--database`, by default `(default)`. Production moved to the database `omi-uc1` on December 5, 2026 at 23:37 UTC. Checked the next day, `(default)` still received every new conversation row a fraction of a second after `omi-uc1`, so both gave the same picture. The two differ for rows from before the move: in `omi-uc1` a copied document's creation time is the time of the copy, not of the original write. Record creation, **Card and transcript** and the After End **Conversation ready** line all read that creation time. Read `(default)` while it still receives new rows. After switching to `--database omi-uc1`, do not re-read days before December 6, 2026: keep them from the stored history, and start the window with `--days` no earlier than that date. The rule that a refresh re-reads its open calendar month would otherwise replace the first days of December with copy times.
+Production moved to the database `omi-uc1` on December 5, 2026 at 23:37 UTC, reverse sync to `(default)` stopped on December 6, 2026 at 04:29 UTC, and `(default)` is now read-fenced pending deletion. Every collector therefore defaults `--database` to `omi-uc1` for `based-hardware` (and rejects `(default)` on `based-hardware`). Because copied documents in `omi-uc1` carry the copy timestamp as their creation time (affecting record creation, **Card and transcript**, and the After End **Conversation ready** line for pre-move rows), do not re-read days before December 6, 2026 from `omi-uc1`: keep earlier days from the stored history, and start the window with `--days` no earlier than December 6, 2026.
 
 ### Publish and check
 

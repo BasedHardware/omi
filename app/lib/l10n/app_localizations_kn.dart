@@ -8430,6 +8430,14 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'ನಿಮ್ಮ ಉಚಿತ ಪ್ರಯೋಗ $date ವರೆಗೆ ಇರುತ್ತದೆ. ಅದಕ್ಕೂ ಮೊದಲು ನೀವು ಏನನ್ನೂ ಪಾವತಿಸುವುದಿಲ್ಲ.';
+  }
+
+  @override
+  String get keepMyTrial => 'ಪ್ರಯೋಗವನ್ನು ಉಳಿಸಿ';
+
+  @override
   String get ifYouCancel => 'ನೀವು ರದ್ದುಗೊಳಿಸಿದರೆ:';
 
   @override
@@ -15254,6 +15262,10 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage =>
+      'ನಿಮ್ಮ Omi ಪ್ಲಾನ್ ಪ್ರಾರಂಭವಾಗಲಿಲ್ಲ. ಅದನ್ನು ಆನ್ ಮಾಡಲು ನಿಮ್ಮ ಕಾರ್ಡ್ ಅನ್ನು ಅಪ್‌ಡೇಟ್ ಮಾಡಿ.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan ಮರಳಿ ಪಡೆಯಲು ಕಾರ್ಡ್ ನವೀಕರಿಸಿ';
   }
@@ -15873,6 +15885,15 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get pairingConnected => 'ಸಂಪರ್ಕಗೊಂಡಿದೆ';
+
+  @override
+  String get pairingClosedCheckLight => 'ಯಾವುದೇ ಬೆಳಕು ಇಲ್ಲವೇ? ಆನ್ ಮಾಡಲು ಬಟನ್ ಅನ್ನು ಒಮ್ಮೆ ಒತ್ತಿರಿ.';
+
+  @override
+  String get pairingClosedCheckCharge => 'ಇನ್ನೂ ಬೆಳಕು ಇಲ್ಲವೇ? ಕೆಲವು ನಿಮಿಷ ಚಾರ್ಜ್ ಮಾಡಿ.';
+
+  @override
+  String get pairingClosedCheckNear => 'Omi ಅನ್ನು ಫೋನ್ ಪಕ್ಕದಲ್ಲಿ ಹಿಡಿದು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
 
   @override
   String get pairingPickerClosed => 'ಜೋಡಣೆ ವಿಂಡೋವನ್ನು ಮುಚ್ಚಲಾಗಿದೆ.';
@@ -17153,4 +17174,31 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'ತುಳಸಿ ಬಾಡುತ್ತಿದೆ ಎಂದಿದ್ದಿರಿ. ನೀರು ಹಾಕಲು ನೆನಪಿಸಲೇ?';
+
+  @override
+  String get homeListeningHintMessage => 'ಎಂದಿನಂತೆ ಮಾತನಾಡಿ. ನೀವು ಮುಗಿಸಿದ ಕೆಲವು ನಿಮಿಷಗಳ ನಂತರ ಸಾರಾಂಶ ಕಾಣಿಸುತ್ತದೆ.';
+
+  @override
+  String get homeSampleConversationTitle => 'Omi ಜೊತೆ ನಿಮ್ಮ ಮೊದಲ ದಿನ';
+
+  @override
+  String get homeSampleConversationLabel => 'ಮಾದರಿ';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'ದಂತ ಚಿಕಿತ್ಸಾಲಯವು ನಿಮ್ಮ ಗುರುವಾರದ ಹಲ್ಲು ಸ್ವಚ್ಛತೆಯ ಸಮಯವನ್ನು ಬದಲಾಯಿಸಬೇಕಿದೆ. ಅವರು ಶುಕ್ರವಾರ 10 ಗಂಟೆಯನ್ನು ನೀಡಿದ್ದಾರೆ, ಬುಧವಾರದೊಳಗೆ ಕರೆ ಮಾಡಿದರೆ ಅದನ್ನು ಉಳಿಸುತ್ತಾರೆ.';
+
+  @override
+  String get homeSampleConversationTask => 'ಶುಕ್ರವಾರ 10 ಗಂಟೆ ಖಚಿತಪಡಿಸಲು ಬುಧವಾರದೊಳಗೆ ದಂತ ಚಿಕಿತ್ಸಾಲಯಕ್ಕೆ ಕರೆ ಮಾಡಿ';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'ನಮಸ್ಕಾರ, ದಂತ ಚಿಕಿತ್ಸಾಲಯದಿಂದ ಕರೆ ಮಾಡುತ್ತಿದ್ದೇವೆ. ನಿಮ್ಮ ಗುರುವಾರದ ಸ್ವಚ್ಛತೆಯ ಸಮಯವನ್ನು ಬದಲಾಯಿಸಬೇಕಿದೆ.';
+
+  @override
+  String get homeSampleConversationLine2 => 'ಶುಕ್ರವಾರ ಆಗಬಹುದು. ನೋಡಿ ಮತ್ತೆ ಕರೆ ಮಾಡುತ್ತೇನೆ.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'ಸರಿ. ಶುಕ್ರವಾರ 10 ಗಂಟೆ ಖಾಲಿ ಇದೆ. ಬುಧವಾರದೊಳಗೆ ಕರೆ ಮಾಡಿ, ನಾವು ಅದನ್ನು ಉಳಿಸುತ್ತೇವೆ.';
 }

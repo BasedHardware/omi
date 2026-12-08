@@ -8268,6 +8268,14 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return '你的免费试用期持续到 $date。在此之前不会收取任何费用。';
+  }
+
+  @override
+  String get keepMyTrial => '保留试用';
+
+  @override
   String get ifYouCancel => '如果您取消：';
 
   @override
@@ -14958,6 +14966,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => '您的 Omi 方案未能开始。更新银行卡即可开启。';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '更新银行卡以恢复使用 $plan';
   }
@@ -15562,6 +15573,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pairingConnected => '已连接';
+
+  @override
+  String get pairingClosedCheckLight => '没有灯？按一下按钮开机。';
+
+  @override
+  String get pairingClosedCheckCharge => '还是没有灯？充电几分钟。';
+
+  @override
+  String get pairingClosedCheckNear => '把 Omi 放在手机旁边，然后重试。';
 
   @override
   String get pairingPickerClosed => '配对窗口已关闭。';
@@ -16817,4 +16837,28 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => '你说罗勒蔫了。要我提醒你浇水吗？';
+
+  @override
+  String get homeListeningHintMessage => '照常交谈即可。你结束后几分钟会出现摘要。';
+
+  @override
+  String get homeSampleConversationTitle => '你和 Omi 的第一天';
+
+  @override
+  String get homeSampleConversationLabel => '示例';
+
+  @override
+  String get homeSampleConversationSummary => '牙科诊所需要改你周四的洗牙预约。他们提供周五上午 10 点，周三前回电就会帮你保留。';
+
+  @override
+  String get homeSampleConversationTask => '周三前给牙科诊所回电，确认周五上午 10 点';
+
+  @override
+  String get homeSampleConversationLine1 => '你好，这里是牙科诊所。我们需要改一下你周四的洗牙预约。';
+
+  @override
+  String get homeSampleConversationLine2 => '周五可能可以。我确认一下再给你回电。';
+
+  @override
+  String get homeSampleConversationLine3 => '好的。周五上午 10 点有空。周三前打给我们，我们就帮你留着。';
 }

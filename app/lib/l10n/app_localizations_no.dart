@@ -8397,6 +8397,14 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Den gratis prøveperioden din varer til $date. Du betaler ingenting før da.';
+  }
+
+  @override
+  String get keepMyTrial => 'Behold prøveperioden';
+
+  @override
   String get ifYouCancel => 'Hvis du avbestiller:';
 
   @override
@@ -15207,6 +15215,9 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Omi-abonnementet ditt startet ikke. Oppdater kortet ditt for å slå det på.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Oppdater kortet for å få $plan tilbake';
   }
@@ -15825,6 +15836,15 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Tilkoblet';
+
+  @override
+  String get pairingClosedCheckLight => 'Ikke noe lys? Trykk én gang på knappen for å slå den på.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Fortsatt ikke noe lys? Lad den i noen minutter.';
+
+  @override
+  String get pairingClosedCheckNear => 'Hold Omi ved siden av telefonen, og prøv igjen.';
 
   @override
   String get pairingPickerClosed => 'Koblingsvinduet ble lukket.';
@@ -17100,4 +17120,29 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Du sa at basilikumen visner. Minne deg på å vanne den?';
+
+  @override
+  String get homeListeningHintMessage => 'Snakk som vanlig. Et sammendrag vises noen minutter etter at du er ferdig.';
+
+  @override
+  String get homeSampleConversationTitle => 'Din første dag med Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Eksempel';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Tannlegen må flytte tannrensen din på torsdag. De tilbød fredag kl. 10 og holder av tiden hvis du ringer tilbake innen onsdag.';
+
+  @override
+  String get homeSampleConversationTask => 'Ring tannlegen innen onsdag og bekreft fredag kl. 10';
+
+  @override
+  String get homeSampleConversationLine1 => 'Hei, det er fra tannlegen. Vi må flytte tannrensen din på torsdag.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Fredag kan passe. Jeg sjekker og ringer tilbake.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av.';
 }

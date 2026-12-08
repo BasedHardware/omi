@@ -40,9 +40,10 @@ from database import sync_cap_recovery
 from database import stuck_backfill as stuck_backfill_db
 from database.firestore_read_metrics import FirestoreReadSite
 from database.firestore_transaction_retry import FirestoreContentionExhausted
+from models.finalization_owner import eligible_new_source
 from models.conversation_enums import ConversationStatus
 from utils.conversations import finalization_status
-from utils.sync import go_finalization
+from utils.sync import go_finalization, processing_hold
 from utils.cloud_tasks import (
     enqueue_listen_finalization_job,
     is_listen_finalization_dispatch_configured,
@@ -237,7 +238,8 @@ def ingest_sync_conversation(
     if recovery_checkpoint is not None:
         before, after = sync_cap_recovery.ingest_hooks(uid, recovery_checkpoint, incoming)
         checkpoint_hooks = {'before_assign': before, 'after_assign': after}
-    if target_id is None and recovery_checkpoint is None and go_finalization.select_new_source(uid):
+    decision = go_finalization.new_source_decision(uid) if target_id is None and recovery_checkpoint is None else None
+    if decision is not None and decision[0] == 'go':
         checkpoint_hooks['can_pin_go_source'] = go_finalization.new_source_byok_check(uid)
     assigned, created, survivors = conversations_db.assign_sync_conversation(
         uid, incoming, candidate_id=candidate_id, target_id=target_id, **checkpoint_hooks
@@ -251,6 +253,12 @@ def ingest_sync_conversation(
     if created:
         if assigned.get('finalization_engine') == 'pending':
             record_admission('go', 'admitted')
+        elif decision is not None and not assigned.get('sync_merged_from') and eligible_new_source(assigned):
+            hold = assigned.get(processing_hold.FIELD) or {}
+            # A held Go candidate is counted when its owner is settled.
+            if hold.get(processing_hold.GO_CANDIDATE) is not True:
+                reason = decision[1] if decision[0] == 'python' else 'pin_declined'
+                record_admission('python', reason)
         observe_completed_conversation_shape(uid, assigned)
     return assigned, created, survivors
 

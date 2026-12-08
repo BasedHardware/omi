@@ -2862,9 +2862,16 @@ _add(
         domains={'user_document_loaded': [False, True], 'legacy_token': [None, 'legacy-1']},
     )
 )
-_add(DriverEntry('database.notifications.get_newest_conversation_at', base={'uid': UID}))
+_add(DriverEntry('database.notifications.get_newest_conversation', base={'uid': UID}))
 _add(DriverEntry('database.notifications.get_paid_plan_users', base={'limit': 20000}))
-_add(DriverEntry('database.notifications.has_omi_device_conversation', base={'uid': UID}))
+_add(DriverEntry('database.summary_ready_push.get_first_conversations', base={'uid': UID, 'limit': 100}))
+_add(DriverEntry('database.summary_ready_push.has_fresh_summary', base={'uid': UID, 'since': 1764950400.0}))
+_add(
+    DriverEntry(
+        'database.summary_ready_push.get_recent_signups',
+        base={'since': datetime(2026, 11, 10, tzinfo=timezone.utc), 'limit': 20000},
+    )
+)
 _add(
     DriverEntry(
         'database.notifications.get_users_for_daily_summary_indexed',

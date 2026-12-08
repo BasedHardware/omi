@@ -432,11 +432,13 @@ class GeneratedPaymentIssueMonthlySwitch {
 }
 
 class GeneratedPaymentIssue {
+  final String kind;
   final GeneratedPaymentIssueMonthlySwitch? monthlySwitch;
   final String plan;
   final String status;
 
   const GeneratedPaymentIssue({
+    this.kind = "renewal_declined",
     this.monthlySwitch,
     required this.plan,
     required this.status,
@@ -444,6 +446,7 @@ class GeneratedPaymentIssue {
 
   factory GeneratedPaymentIssue.fromJson(Map<String, dynamic> json) {
     return GeneratedPaymentIssue(
+      kind: _required(_readFieldValue<String>(_readField(json, const ["kind"]), "kind", _readString, requiredField: false, nullable: false, defaultValue: "renewal_declined"), "kind"),
       monthlySwitch: _readFieldValue<GeneratedPaymentIssueMonthlySwitch>(_readField(json, const ["monthly_switch"]), "monthly_switch", (value) => _readObject(value, GeneratedPaymentIssueMonthlySwitch.fromJson), requiredField: false, nullable: true),
       plan: _required(_readFieldValue<String>(_readField(json, const ["plan"]), "plan", _readString, requiredField: true, nullable: false), "plan"),
       status: _required(_readFieldValue<String>(_readField(json, const ["status"]), "status", _readString, requiredField: true, nullable: false), "status"),
@@ -452,6 +455,7 @@ class GeneratedPaymentIssue {
 
   Map<String, dynamic> toJson() {
     return {
+      'kind': kind,
       'monthly_switch': monthlySwitch?.toJson(),
       'plan': plan,
       'status': status,

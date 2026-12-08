@@ -1933,13 +1933,13 @@
       "budget_p50_minutes": 8,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0.1,
+      "expected_runs_per_day": 0.4,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder. 2026-10-21 plan B B2: pusher/Dockerfile now copies backend/omi_logging.py, so that file joins the qualification trigger closure; main-push only, the one-minute bump records the trigger change. 2026-10-22 plan B B3: a qualification may name the backend-pusher role image, so backend/Dockerfile.roles joins the trigger closure; expected runs stay main-push-driven with no PR runs, and the one-minute bump records the trigger change. SCA-4763: the canary inverse helper (.github/scripts/pusher_canary_inverse.py) and its import (.github/scripts/pusher_image_rehearsal.py) join the trigger closure because source admission binds them; both change rarely, main-push only with no PR runs, and the one-minute bump records the trigger change. Later SCA-4763 fix: the protected verifier (.github/scripts/pusher_image_only.py) and the live-template derivation (backend/scripts/pusher_canary_from_live.py) join the same closure for the same reason; expected runs move from 0 to 0.05/day to record the widened trigger, still main-push only. SCA-6744 adds a conservative forecast of about one extra development qualification every three weeks for edits to the Listen route reader and its guard dependency.",
+      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder. 2026-10-21 plan B B2: pusher/Dockerfile now copies backend/omi_logging.py, so that file joins the qualification trigger closure; main-push only, the one-minute bump records the trigger change. 2026-10-22 plan B B3: a qualification may name the backend-pusher role image, so backend/Dockerfile.roles joins the trigger closure; expected runs stay main-push-driven with no PR runs, and the one-minute bump records the trigger change. SCA-4763: the canary inverse helper (.github/scripts/pusher_canary_inverse.py) and its import (.github/scripts/pusher_image_rehearsal.py) join the trigger closure because source admission binds them; both change rarely, main-push only with no PR runs, and the one-minute bump records the trigger change. Later SCA-4763 fix: the protected verifier (.github/scripts/pusher_image_only.py) and the live-template derivation (backend/scripts/pusher_canary_from_live.py) join the same closure for the same reason; expected runs move from 0 to 0.05/day to record the widened trigger, still main-push only. SCA-6744 adds a conservative forecast of about one extra development qualification every three weeks for edits to the Listen route reader and its guard dependency. SCA-6392 adds 0.3 runs per day based on eight alert changes in a 30-day main history that missed the existing trigger.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1951,13 +1951,13 @@
       "budget_p50_minutes": 2,
       "display_name": "batch-pager-receipt",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 2,
+      "expected_runs_per_day": 1.9,
       "if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only && inputs.environment == 'prod'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Planning estimate for one protected Grafana read before and one after a production monitoring rollout. The manual pager dispatch skips both write jobs.",
+      "rationale": "Planning estimate for one protected Grafana read before and one after a production monitoring rollout. The manual pager dispatch skips both write jobs. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1969,13 +1969,13 @@
       "budget_p50_minutes": 16,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 3,
-      "if": "github.ref == 'refs/heads/main' && inputs.pager_only != true",
+      "expected_runs_per_day": 1,
+      "if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only != true && inputs.environment == 'prod'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Planning budget increased from 15 to 16 minutes: the trigger now also spans verify_pusher_live_alert_route.py and mute-timings.json so import-path fixes re-provision alerts on main; pinned base/candidate render verification, operator-created replica validation, frontend rollout and authenticated query probes unchanged; main/dev or explicit prod only, not a measured p50. Expected runs raised from 1 to 2 per day: the push filter now also spans alerts/firestore.json so a Firestore alert edit re-provisions on main in addition to the one prod dispatch per monitoring release (lead2 ruling bf9efb, option a, no waiver). SCA-3640 excludes pager-only dispatches. The planning allowance now covers two automatic runs on a busy day, as observed on November 27, plus one ordinary production dispatch. Pager reads are budgeted separately.",
+      "rationale": "Planning budget increased from 15 to 16 minutes: the trigger now also spans verify_pusher_live_alert_route.py and mute-timings.json so import-path fixes re-provision alerts on main; pinned base/candidate render verification, operator-created replica validation, frontend rollout and authenticated query probes unchanged; main/dev or explicit prod only, not a measured p50. Expected runs raised from 1 to 2 per day: the push filter now also spans alerts/firestore.json so a Firestore alert edit re-provisions on main in addition to the one prod dispatch per monitoring release (lead2 ruling bf9efb, option a, no waiver). SCA-3640 excludes pager-only dispatches. The planning allowance now covers two automatic runs on a busy day, as observed on November 27, plus one ordinary production dispatch. Pager reads are budgeted separately. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1987,13 +1987,13 @@
       "budget_p50_minutes": 8,
       "display_name": "provision-live-alerts",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 3,
-      "if": "github.ref == 'refs/heads/main' && inputs.pager_only != true && github.event.inputs.import_grafana != 'false'",
+      "expected_runs_per_day": 1,
+      "if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only != true && inputs.environment == 'prod' && github.event.inputs.import_grafana != 'false'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Planning budget increased from 7 to 8 minutes: the import now ensures referenced mute timings exist before any rule write (dev Grafana froze qualification on 2026-10-25 without it) and the trigger spans verify_pusher_live_alert_route.py and mute-timings.json; canary-first import/readback and live-STT coverage unchanged; no PR execution and no new runner. Expected runs raised from 1 to 2 per day: the push filter now also spans alerts/firestore.json, so a Firestore alert edit imports on main in addition to the one import per prod dispatch that leaves import_grafana at its default (lead2 ruling bf9efb, option a, no waiver). SCA-3640 excludes pager-only dispatches. The planning allowance now covers two automatic runs on a busy day, as observed on November 27, plus one ordinary production dispatch. Pager reads are budgeted separately.",
+      "rationale": "Planning budget increased from 7 to 8 minutes: the import now ensures referenced mute timings exist before any rule write (dev Grafana froze qualification on 2026-10-25 without it) and the trigger spans verify_pusher_live_alert_route.py and mute-timings.json; canary-first import/readback and live-STT coverage unchanged; no PR execution and no new runner. Expected runs raised from 1 to 2 per day: the push filter now also spans alerts/firestore.json, so a Firestore alert edit imports on main in addition to the one import per prod dispatch that leaves import_grafana at its default (lead2 ruling bf9efb, option a, no waiver). SCA-3640 excludes pager-only dispatches. The planning allowance now covers two automatic runs on a busy day, as observed on November 27, plus one ordinary production dispatch. Pager reads are budgeted separately. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2545,17 +2545,17 @@
       "budget_p50_minutes": 6,
       "display_name": "provision",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 2.6,
-      "if": "github.ref == 'refs/heads/main'",
+      "expected_runs_per_day": 1.1,
+      "if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
       "matrix": {
         "environment": [
-          "${{ github.event.inputs.environment || 'dev' }}"
+          "${{ github.event.inputs.environment || 'prod' }}"
         ]
       },
       "matrix_size": 1,
       "needs": "validate",
       "owner": "CI maintainers",
-      "rationale": "Existing main/manual Grafana workflow now includes the scoped Soniox apply/restore input. Push runs stay limited to dashboard and alert data changes; workflow and alert-helper-only changes are excluded so this PR's merge cannot itself provision dashboards. The Soniox scope uses the prod Environment and shared alert lock, and skips dashboard steps. Expected runs per day 2 conservatively covers data pushes plus the manual scoped operation; 6-minute p50 is retained for the existing environment job. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json trigger path: a scoped dispatch is production-only and still gated by the prod Environment, and a scoped run writes fewer objects than the full path it replaces. The extra 0.5 run/day covers one scoped census dispatch; push runs resolve to the dev environment, so the prod-only alert and Business steps cannot run from this trigger. SCA-2116 adds a protected five-rule apply or restore on the same job, with 0.1 additional runs/day for the rollout.",
+      "rationale": "Existing main/manual Grafana workflow now includes the scoped Soniox apply/restore input. Push runs stay limited to dashboard and alert data changes; workflow and alert-helper-only changes are excluded so this PR's merge cannot itself provision dashboards. The Soniox scope uses the prod Environment and shared alert lock, and skips dashboard steps. Expected runs per day 2 conservatively covers data pushes plus the manual scoped operation; 6-minute p50 is retained for the existing environment job. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json trigger path: a scoped dispatch is production-only and still gated by the prod Environment, and a scoped run writes fewer objects than the full path it replaces. The extra 0.5 run/day covers one scoped census dispatch; push runs resolve to the dev environment, so the prod-only alert and Business steps cannot run from this trigger. SCA-2116 adds a protected five-rule apply or restore on the same job, with 0.1 additional runs/day for the rollout. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only. SCA-7377 reserves 0.1 additional runs/day for the one-rule rollout and possible restore.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2573,7 +2573,7 @@
       "matrix_size": 1,
       "needs": "validate",
       "owner": "CI maintainers",
-      "rationale": "Prod Ops dashboard apply on dashboard or provisioning-data pushes to main (approved by David 2026-11-09); workflow and alert-helper-only changes are excluded to prevent code-only merges from writing dashboards. The same job applies Business TV boards once BUSINESS_GRAFANA_TOKEN is added to grafana-dashboards-prod and warns and skips until then (David 2026-11-12). The apply remains idempotent and uses the production MONITOR_GRAFANA_TOKEN from the no-reviewer dashboard environment. Expected runs per day 2 conservatively covers dashboard changes after excluding workflow and alert-helper pushes; the reviewed 6-minute p50 covers Ops and Business API applies. The job runs only in BasedHardware/omi. #SCA-2119 adds backend/charts/monitoring/provisioning-scopes.json to the trigger paths, so a review of the monitoring scope file also runs this idempotent push apply; expected_runs_per_day rises from 2 to 2.5 for that occasional extra merge. SCA-2116 changes the workflow dispatch inventory; this push-only job remains excluded from manual runs. The common workflow budget carries 0.1 runs/day of headroom.",
+      "rationale": "Prod Ops dashboard apply on dashboard or provisioning-data pushes to main (approved by David 2026-11-09); workflow and alert-helper-only changes are excluded to prevent code-only merges from writing dashboards. The same job applies Business TV boards once BUSINESS_GRAFANA_TOKEN is added to grafana-dashboards-prod and warns and skips until then (David 2026-11-12). The apply remains idempotent and uses the production MONITOR_GRAFANA_TOKEN from the no-reviewer dashboard environment. Expected runs per day 2 conservatively covers dashboard changes after excluding workflow and alert-helper pushes; the reviewed 6-minute p50 covers Ops and Business API applies. The job runs only in BasedHardware/omi. #SCA-2119 adds backend/charts/monitoring/provisioning-scopes.json to the trigger paths, so a review of the monitoring scope file also runs this idempotent push apply; expected_runs_per_day rises from 2 to 2.5 for that occasional extra merge. SCA-2116 changes the workflow dispatch inventory; this push-only job remains excluded from manual runs. The common workflow budget carries 0.1 runs/day of headroom. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only. The workflow-wide forecast reserves 0.1 runs/day for SCA-7377. This push-only job skips those dispatches.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2591,7 +2591,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Existing workflow validates dashboard and alert sources on data pushes and workflow dispatch; code-only changes are checked in PR CI and do not trigger a dashboard deploy. Added the explicit Soniox-only prod scope and source-bound restore input. Expected runs per day 2 conservatively covers data pushes plus manual scoped operations; 6-minute p50 is retained for validation and dashboard data checks. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json trigger path; the extra 0.5 run/day covers one scoped census dispatch, whose lint now also resolves every monitoring scope offline. SCA-2116 adds validation for the five-rule dispatch, with 0.1 additional runs/day for the rollout.",
+      "rationale": "Existing workflow validates dashboard and alert sources on data pushes and workflow dispatch; code-only changes are checked in PR CI and do not trigger a dashboard deploy. Added the explicit Soniox-only prod scope and source-bound restore input. Expected runs per day 2 conservatively covers data pushes plus manual scoped operations; 6-minute p50 is retained for validation and dashboard data checks. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json trigger path; the extra 0.5 run/day covers one scoped census dispatch, whose lint now also resolves every monitoring scope offline. SCA-2116 adds validation for the five-rule dispatch, with 0.1 additional runs/day for the rollout. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only. SCA-7377 reserves 0.1 additional runs/day for validation of the one-rule rollout and possible restore.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -5682,11 +5682,10 @@
     "gcp_admin.yml": {
       "name": "Deploy Admin Dashboard to Cloud Run",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
+      "rationale": "Automatically deploy qualifying development pushes and dispatch production deploys manually through the approval gate.",
       "triggers": {
         "push": {
           "branches": [
-            "main",
             "development"
           ],
           "paths": [
@@ -6215,7 +6214,7 @@
     "gcp_backend_pusher_auto_deploy.yml": {
       "name": "Auto Deploy Backend Pusher to GKE (Development)",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory. 2026-10-21 plan B B2: backend/omi_logging.py added to the pusher source-closure paths. 2026-10-22 plan B B3: backend/Dockerfile.roles added \u2014 a qualification may name the backend-pusher role image, so its image definition joins the bake trigger closure. SCA-4763: the canary inverse helper and pusher_image_rehearsal.py added, so a change to the code that produces the canary inverse receipt requires a fresh qualification; later SCA-4763 fix: pusher_image_only.py and pusher_canary_from_live.py join the closure because source admission compares them, so a verifier change must re-qualify main. SCA-6744 adds the Listen route reader and guard to the main-push closure so the prior dev receipt is replaced when the listener source controls change.",
+      "rationale": "Initial workflow inventory. 2026-10-21 plan B B2: backend/omi_logging.py added to the pusher source-closure paths. 2026-10-22 plan B B3: backend/Dockerfile.roles added \u2014 a qualification may name the backend-pusher role image, so its image definition joins the bake trigger closure. SCA-4763: the canary inverse helper and pusher_image_rehearsal.py added, so a change to the code that produces the canary inverse receipt requires a fresh qualification; later SCA-4763 fix: pusher_image_only.py and pusher_canary_from_live.py join the closure because source admission compares them, so a verifier change must re-qualify main. SCA-6744 adds the Listen route reader and guard to the main-push closure so the prior dev receipt is replaced when the listener source controls change. Retired dev monitor.omiapi.com alert-route steps and verify_pusher_live_alert_route.py push path. SCA-6392 also qualifies main after changes to monitoring alert definitions because source admission binds that directory. SCA-6392 adds verify_pusher_image_revision_label.py to the closure: the guard that reads the pushed digest's source revision label gates the receipt, so a change to it must re-qualify main.",
       "triggers": {
         "push": {
           "branches": [
@@ -6232,11 +6231,13 @@
             "backend/pusher/**",
             "backend/omi_logging.py",
             "backend/charts/pusher/**",
+            "backend/charts/monitoring/alerts/**",
             "backend/Dockerfile.roles",
             ".dockerignore",
             "backend/scripts/verify_pusher_source_closure.py",
             "backend/scripts/verify_pusher_live_deployment_gate.py",
             "backend/scripts/verify_pusher_dev_observability.py",
+            "backend/scripts/verify_pusher_image_revision_label.py",
             "backend/scripts/verify_pusher_promotion_evidence.py",
             "backend/scripts/pusher_release_receipt.py",
             "backend/scripts/pusher_semantic_probe.py",
@@ -6264,32 +6265,14 @@
     "gcp_cloud_run_metrics_egress.yml": {
       "name": "Deploy Cloud Run Metrics Egress",
       "owner": "CI maintainers",
-      "rationale": "Existing main/dev and explicit protected prod workflow; triggers now also span verify_pusher_live_alert_route.py, mute-timings.json and alerts/firestore.json so alert-import fixes and Firestore alert edits re-provision Grafana on main; render/query-path gates add work without adding runners or PR events. import_grafana (default true) lets an operator deploy the Helm and exporter changes with the Grafana import skipped; the provision-live-alerts row is gated on it. SCA-3640 adds a protected manual pager-only dispatch that skips both write jobs.",
+      "rationale": "Existing main/dev and explicit protected prod workflow; triggers now also span verify_pusher_live_alert_route.py, mute-timings.json and alerts/firestore.json so alert-import fixes and Firestore alert edits re-provision Grafana on main; render/query-path gates add work without adding runners or PR events. import_grafana (default true) lets an operator deploy the Helm and exporter changes with the Grafana import skipped; the provision-live-alerts row is gated on it. SCA-3640 adds a protected manual pager-only dispatch that skips both write jobs. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only.",
       "triggers": {
-        "push": {
-          "branches": [
-            "main"
-          ],
-          "paths": [
-            "backend/charts/monitoring/prometheus-stackdriver-exporter/*_omi_cloud_run_metrics_exporter.yaml",
-            "backend/charts/monitoring/kube-prometheus-stack/*_omi_monitoring_values.yaml",
-            "backend/charts/monitoring/alerts/live-stt.json",
-            "backend/charts/monitoring/alerts/resilience.json",
-            "backend/charts/monitoring/alerts/firestore.json",
-            "backend/charts/monitoring/live-alert-gate.json",
-            "backend/charts/monitoring/mute-timings.json",
-            "backend/charts/monitoring/gmp/frontend-values.prod.yaml",
-            "backend/scripts/verify_pusher_live_alert_route.py",
-            ".github/workflows/gcp_cloud_run_metrics_egress.yml"
-          ]
-        },
         "workflow_dispatch": {
           "inputs": {
             "environment": {
-              "default": "development",
-              "description": "Select the monitoring environment to deploy",
+              "default": "prod",
+              "description": "Select the monitoring environment to deploy (dev monitoring retired; prod only)",
               "options": [
-                "development",
                 "prod"
               ],
               "required": "true",
@@ -7154,7 +7137,7 @@
     "grafana_dashboard_provisioning.yml": {
       "name": "Provision Grafana dashboards",
       "owner": "CI maintainers",
-      "rationale": "Existing main/manual workflow validates dashboard and alert sources, selects one environment, and keeps production alert changes behind explicit prod dispatch. Its Soniox-only input applies or restores one rule under the same protected prod Environment and lock, while skipping dashboard steps. Workflow and alert-helper-only code changes are excluded from push paths so merging this route cannot itself write dashboards; dashboard and alert data changes retain their push behavior. Production Ops dashboards still use the no-reviewer grafana-dashboards-prod environment (David approved 2026-11-09), and Business TV dashboards use it when BUSINESS_GRAFANA_TOKEN is configured (David approved 2026-11-12). The Business API provisioning step remains in the existing job; no new workflow or PR matrix is added. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json push path: scope=full (default) is byte-for-byte the previous behaviour; scope=census applies only the stuck-state census dashboard and the 29 rules its registry renders, skips the Business boards, and records only those definitions in its rollback backup. Scoped dispatches are production-only and still gated by the prod Environment. SCA-2116 adds a five-rule alert-only apply and artifact-backed restore using the existing prod lock and approval.",
+      "rationale": "Existing main/manual workflow validates dashboard and alert sources, selects one environment, and keeps production alert changes behind explicit prod dispatch. Its Soniox-only input applies or restores one rule under the same protected prod Environment and lock, while skipping dashboard steps. Workflow and alert-helper-only code changes are excluded from push paths so merging this route cannot itself write dashboards; dashboard and alert data changes retain their push behavior. Production Ops dashboards still use the no-reviewer grafana-dashboards-prod environment (David approved 2026-11-09), and Business TV dashboards use it when BUSINESS_GRAFANA_TOKEN is configured (David approved 2026-11-12). The Business API provisioning step remains in the existing job; no new workflow or PR matrix is added. #SCA-2119 adds the optional `scope` dispatch input and the provisioning-scopes.json push path: scope=full (default) is byte-for-byte the previous behaviour; scope=census applies only the stuck-state census dashboard and the 29 rules its registry renders, skips the Business boards, and records only those definitions in its rollback backup. Scoped dispatches are production-only and still gated by the prod Environment. SCA-2116 adds a five-rule alert-only apply and artifact-backed restore using the existing prod lock and approval. Dev monitoring retired; manual provision job is prod-only (main pushes still run validate and provision-prod-ops-dashboards for monitor.omi.me). SCA-7377 adds a SHA-pinned one-rule apply and artifact-backed restore in that same job.",
       "triggers": {
         "push": {
           "branches": [
@@ -7186,21 +7169,21 @@
             },
             "alert_scope": {
               "default": "all",
-              "description": "Select all alerts, the Soniox daily-hours alert, or the SCA-2116 page alarms",
+              "description": "Select all alerts or a fixed production alert scope",
               "options": [
                 "all",
                 "soniox-alert",
-                "sca-2116-page-alarms"
+                "sca-2116-page-alarms",
+                "capture-retry-cap-shadow"
               ],
               "required": "true",
               "type": "choice"
             },
             "environment": {
               "default": "prod",
-              "description": "Select the Grafana to provision",
+              "description": "Select the Grafana to provision (dev monitoring retired; prod only)",
               "options": [
-                "prod",
-                "dev"
+                "prod"
               ],
               "required": "true",
               "type": "choice"
@@ -7221,7 +7204,7 @@
               "type": "string"
             },
             "source_sha": {
-              "description": "Full source SHA from the original scoped apply run (restore only)",
+              "description": "Full SHA of the original apply (restore), or the qualified main SHA (capture-retry-cap-shadow apply)",
               "required": "false",
               "type": "string"
             }

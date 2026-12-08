@@ -8478,6 +8478,14 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Votre essai gratuit dure jusqu\'au $date. Vous ne payez rien avant cette date.';
+  }
+
+  @override
+  String get keepMyTrial => 'Garder mon essai';
+
+  @override
   String get ifYouCancel => 'Si vous annulez :';
 
   @override
@@ -15331,6 +15339,10 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage =>
+      'Votre forfait Omi n\'a pas démarré. Mettez à jour votre carte pour l\'activer.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Mettez-la à jour pour retrouver $plan';
   }
@@ -15955,6 +15967,15 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Connecté';
+
+  @override
+  String get pairingClosedCheckLight => 'Aucun voyant ? Appuyez une fois sur le bouton pour l\'allumer.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Toujours pas de voyant ? Rechargez-le quelques minutes.';
+
+  @override
+  String get pairingClosedCheckNear => 'Tenez Omi près de votre téléphone, puis réessayez.';
 
   @override
   String get pairingPickerClosed => 'La fenêtre de jumelage a été fermée.';
@@ -17258,4 +17279,31 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Vous disiez que le basilic se fanait. Un rappel pour l’arroser ?';
+
+  @override
+  String get homeListeningHintMessage => 'Parlez normalement. Un résumé apparaît quelques minutes après la fin.';
+
+  @override
+  String get homeSampleConversationTitle => 'Votre premier jour avec Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Exemple';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Le cabinet dentaire doit déplacer votre détartrage de jeudi. Ils proposent vendredi à 10 h et le gardent si vous rappelez avant mercredi.';
+
+  @override
+  String get homeSampleConversationTask => 'Appeler le cabinet dentaire avant mercredi pour confirmer vendredi à 10 h';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Bonjour, c\'est le cabinet dentaire. Nous devons déplacer votre détartrage de jeudi.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Vendredi pourrait aller. Je vérifie et je vous rappelle.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'D\'accord. Vendredi à 10 h est libre. Rappelez-nous avant mercredi et on vous le garde.';
 }

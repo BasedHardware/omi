@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "మీ ఉచిత ట్రయల్ {date} వరకు ఉంటుంది. అంతకు ముందు మీరు ఏమీ చెల్లించరు.",
+    "keepMyTrial": "ట్రయల్ కొనసాగించండి",
     "ifYouCancel": "మీరు రద్దు చేసినట్లయితే:",
     "@ifYouCancel": {
         "description": "Header for consequences list"
@@ -12104,6 +12106,7 @@
     "referralClaimShort": "పొందండి",
     "paymentDeclinedTitle": "మీ కార్డ్ తిరస్కరించబడింది",
     "paymentDeclinedMonthlyMessage": "కార్డును అప్‌డేట్ చేయండి, లేదా {plan}ను నెలకు {price}తో తిరిగి పొందండి",
+    "trialChargeDeclinedMessage": "మీ Omi ప్లాన్ ప్రారంభం కాలేదు. దాన్ని ఆన్ చేయడానికి మీ కార్డ్‌ను అప్‌డేట్ చేయండి.",
     "paymentDeclinedMessage": "{plan} తిరిగి పొందడానికి కార్డును అప్‌డేట్ చేయండి",
     "hasLinkedTasksLabel": "లింక్ చేసిన పనులు ఉన్నాయి",
     "hasTasksFilter": "పనులు ఉన్నాయి",
@@ -12287,6 +12290,9 @@
     "firstMemoryGotYourVoice": "మీ స్వరం గుర్తించాం",
     "paywallTrialPerMonth": "{price}/నెల",
     "firstMemoryKeepTalking": "మాట్లాడటం కొనసాగించండి…",
+    "pairingClosedCheckLight": "లైట్ లేదా? ఆన్ చేయడానికి బటన్‌ను ఒకసారి నొక్కండి.",
+    "pairingClosedCheckCharge": "ఇంకా లైట్ లేదా? కొన్ని నిమిషాలు ఛార్జ్ చేయండి.",
+    "pairingClosedCheckNear": "Omiని ఫోన్ పక్కన ఉంచి మళ్లీ ప్రయత్నించండి.",
     "pairingPickerClosed": "పెయిరింగ్ విండో మూసివేయబడింది.",
     "syncCardNoNewRecordings": "సింక్ చేయడానికి కొత్త రికార్డింగ్‌లు లేవు",
     "localAudioKeepRecentConfirmTitle": "గత 7 రోజులు మాత్రమే ఉంచాలా?",
@@ -12629,5 +12635,13 @@
     "activityLogTidiedPeople": "{count, plural, =1{1 వ్యక్తిని క్రమబద్ధీకరించింది} other{{count} మంది వ్యక్తులను క్రమబద్ధీకరించింది}}",
     "yourDaysRecapTonight": "ఈ రాత్రి {time}కి సారాంశం",
     "yourDaysNextMonth": "తర్వాతి నెల",
-    "yourDaysAskAboutWeek": "ఈ వారం గురించి అడగండి"
+    "yourDaysAskAboutWeek": "ఈ వారం గురించి అడగండి",
+    "homeListeningHintMessage": "ఎప్పటిలాగే మాట్లాడండి. మీరు ముగించిన కొన్ని నిమిషాల తర్వాత సారాంశం కనిపిస్తుంది.",
+    "homeSampleConversationTitle": "Omi తో మీ మొదటి రోజు",
+    "homeSampleConversationLabel": "నమూనా",
+    "homeSampleConversationSummary": "డెంటల్ క్లినిక్ మీ గురువారం పళ్ల శుభ్రత సమయాన్ని మార్చాలి. వారు శుక్రవారం 10 గంటలు ఇచ్చారు, బుధవారం లోపు తిరిగి కాల్ చేస్తే దాన్ని ఉంచుతారు.",
+    "homeSampleConversationTask": "శుక్రవారం 10 గంటలు ఖరారు చేయడానికి బుధవారం లోపు డెంటల్ క్లినిక్‌కు కాల్ చేయండి",
+    "homeSampleConversationLine1": "నమస్తే, డెంటల్ క్లినిక్ నుంచి మాట్లాడుతున్నాం. మీ గురువారం శుభ్రత సమయాన్ని మార్చాల్సి ఉంది.",
+    "homeSampleConversationLine2": "శుక్రవారం కుదరవచ్చు. చూసి మళ్లీ కాల్ చేస్తాను.",
+    "homeSampleConversationLine3": "సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం."
 }

@@ -1035,6 +1035,7 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -1467,6 +1468,7 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -1885,6 +1887,7 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -2293,6 +2296,7 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -2706,6 +2710,8 @@ environments:
             NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
+            SUMMARY_READY_PUSH_MODE: {value: 'off', category: rollout}
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
@@ -2937,6 +2943,7 @@ environments:
       ingress_name: prod-omi-llm-gateway
       env:
         DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
+        LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
         FIRESTORE_DATABASE_ID:
           value: omi-uc1
           category: service_discovery
@@ -4220,6 +4227,7 @@ environments:
               secret: PLAY_ACCOUNT_ID_HMAC_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -4534,6 +4542,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+            LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
@@ -4907,6 +4917,7 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -5209,6 +5220,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+            LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
@@ -5578,6 +5591,7 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -6231,6 +6245,7 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -6478,6 +6493,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+            LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
@@ -6820,6 +6837,7 @@ environments:
               secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -7066,6 +7084,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+            LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
@@ -7444,7 +7464,9 @@ environments:
             DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
-            SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
+            SILENT_DEVICE_PUSH_MODE: {value: 'on', category: rollout}
+            SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery

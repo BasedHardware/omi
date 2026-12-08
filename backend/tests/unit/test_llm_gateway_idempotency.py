@@ -137,6 +137,7 @@ def test_rendered_dev_gateway_uses_customer_firestore(gateway, monkeypatch, rend
         }
     monkeypatch.setenv('GOOGLE_CLOUD_PROJECT', compute)
     monkeypatch.setenv(idempotency_store.DATA_PLANE_ENV, customer)
+    monkeypatch.setenv('OMI_FIRESTORE_DATA_PLANE_DATABASE_ID', env['OMI_FIRESTORE_DATA_PLANE_DATABASE_ID']['value'])
     monkeypatch.delenv('FIRESTORE_DATABASE_ID', raising=False)
     monkeypatch.setattr(firestore_clients, 'customer_entitlement_service_account', lambda: None)
     monkeypatch.setattr(firestore_clients, 'prepare_google_credentials', lambda: None)
@@ -148,7 +149,7 @@ def test_rendered_dev_gateway_uses_customer_firestore(gateway, monkeypatch, rend
     construct = Mock(return_value=SimpleNamespace(project=customer))
     monkeypatch.setattr(firestore_clients.firestore, 'Client', construct)
     assert idempotency_store.idempotency_firestore_client().project == customer
-    construct.assert_called_once_with(project=customer)
+    construct.assert_called_once_with(project=customer, database='omi-uc1')
 
     # A resolved compute client, or an absent pin, must fail before any collection access.
     construct.return_value = SimpleNamespace(project=compute)

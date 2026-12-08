@@ -68,8 +68,8 @@ class HomeRowShell extends StatelessWidget {
   /// Space around the card: [homeMargin] on Home, [listMargin] where the list has its own sides.
   final EdgeInsets margin;
 
-  /// A prompt whose title is its whole message may wrap to two lines; list rows keep one.
-  final int titleMaxLines;
+  /// A prompt whose title is its whole message may wrap to two lines; list rows keep one. Null: no cap.
+  final int? titleMaxLines;
 
   /// A prompt whose subtitle says what to do may wrap to two lines; list rows keep one.
   final int subtitleMaxLines;
@@ -149,7 +149,7 @@ class HomeRowShell extends StatelessWidget {
                                   ? Theme.of(context).textTheme.titleMedium?.copyWith(color: OmiColors.onAccent)
                                   : Theme.of(context).textTheme.titleMedium,
                               maxLines: titleMaxLines,
-                              overflow: TextOverflow.ellipsis),
+                              overflow: titleMaxLines == null ? null : TextOverflow.ellipsis),
                           if (line != null) ...[const SizedBox(height: 3), line],
                         ],
                       ),

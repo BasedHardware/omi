@@ -16,10 +16,12 @@ import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/billing_price.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
-/// Home's one row for a declined renewal: a red card icon, what happened, and a tap that updates it.
+/// Home's one row for a declined charge: a red card icon, what happened, and a tap that updates it.
 ///
 /// Shown only while the subscription response carries a payment issue (the plan's Stripe
 /// subscription is past_due or unpaid with an open invoice) and subscription UI is allowed.
+/// A declined first charge after a free trial has its own line (the plan did not start) and
+/// only Update; it never offers the monthly switch.
 /// Update opens Stripe's billing portal, where the card is changed and the invoice paid; on
 /// return the subscription is fetched again, so a paid invoice removes the row. A declined yearly
 /// renewal also offers Switch to Monthly: tapping the row then asks which, and the switch to the
@@ -45,11 +47,11 @@ class _PaymentIssueRowState extends State<PaymentIssueRow> {
   /// Set while the portal is opening, so a second tap does not open it twice.
   bool _opening = false;
 
-  Future<void> _openPortal(BuildContext context) async {
+  Future<void> _openPortal(BuildContext context, [int? trialChargeDeclined]) async {
     if (_opening) return;
     _opening = true;
     try {
-      await openPaymentIssuePortal(context, portalPage: widget.portalPage);
+      await openPaymentIssuePortal(context, portalPage: widget.portalPage, trialChargeDeclined: trialChargeDeclined);
     } finally {
       _opening = false;
     }
@@ -68,13 +70,14 @@ class _PaymentIssueRowState extends State<PaymentIssueRow> {
       return const SizedBox.shrink();
     }
     // A build that sells through Google Play opens no Stripe page and offers no charged switch.
-    final offer = playBuild ? null : issue.monthlySwitch;
+    final offer = playBuild || issue.isTrialChargeDeclined ? null : issue.monthlySwitch;
+    final trialCharge = issue.isTrialChargeDeclined ? 1 : null;
     if (_shownIssue != issue) {
       _shownIssue = issue;
       final monthlyShown = offer != null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _shownIssue == issue) {
-          const TypedEvents().emit(const SubscriptionPaymentIssueShown());
+          const TypedEvents().emit(SubscriptionPaymentIssueShown(trialChargeDeclined: trialCharge));
           if (monthlyShown) const TypedEvents().emit(const SubscriptionPaymentIssueMonthlyShown());
         }
       });
@@ -84,24 +87,28 @@ class _PaymentIssueRowState extends State<PaymentIssueRow> {
     final planName = planDisplayName(issue.plan, plans, l10n);
     final message = playBuild
         ? l10n.playStripePlanPaused(planName)
-        : offer == null
-            ? l10n.paymentDeclinedMessage(planName)
-            : l10n.paymentDeclinedMonthlyMessage(planName, formatBillingPrice(offer.amount, offer.currency));
+        : issue.isTrialChargeDeclined
+            ? l10n.trialChargeDeclinedMessage
+            : offer == null
+                ? l10n.paymentDeclinedMessage(planName)
+                : l10n.paymentDeclinedMonthlyMessage(planName, formatBillingPrice(offer.amount, offer.currency));
     return HomeRowShell(
       key: const ValueKey('payment_issue_row'),
       tile: HomeRowTile(child: Icon(Icons.credit_card_off_outlined, size: 20, color: OmiColors.danger)),
       title: l10n.paymentDeclinedTitle,
+      // Every word here is the action: title and message wrap in full at any text size.
+      titleMaxLines: null,
       subtitleWidget: Text(
         message,
         key: playBuild ? const ValueKey('payment_issue_plan_paused') : null,
         style: HomeRowShell.subtitleStyle,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
       ),
       semanticsLabel: '${l10n.paymentDeclinedTitle}, $message',
       // On a Play build nothing opens, so the row is not a button.
       trailing: playBuild ? null : HomeRowShell.chevron(),
-      onTap: playBuild ? null : () => offer == null ? _openPortal(context) : _chooseAction(context, issue, message),
+      onTap: playBuild
+          ? null
+          : () => offer == null ? _openPortal(context, trialCharge) : _chooseAction(context, issue, message),
     );
   }
 
@@ -157,14 +164,17 @@ class _PaymentIssueRowState extends State<PaymentIssueRow> {
 /// Opens Stripe's billing portal for the signed-in user, then refreshes the subscription.
 ///
 /// The app never charges anything here: the card and the payment live on the Stripe-hosted page.
+///
+/// [trialChargeDeclined] is 1 when the issue is a declined first charge after a free trial; it tags the events.
 Future<void> openPaymentIssuePortal(
   BuildContext context, {
   Widget Function(String url, VoidCallback onLoaded)? portalPage,
+  int? trialChargeDeclined,
 }) async {
   final usage = context.read<UsageProvider>();
   // A build that sells through Google Play never opens the Stripe portal, even from a row drawn before it knew.
   if (usage.buysThroughPlay) return;
-  const TypedEvents().emit(const SubscriptionPaymentIssueUpdateTapped());
+  const TypedEvents().emit(SubscriptionPaymentIssueUpdateTapped(trialChargeDeclined: trialChargeDeclined));
   final navigator = Navigator.of(context);
   final l10n = context.l10n;
   final url = (await usage.openCustomerPortal())?['url'];
@@ -174,7 +184,8 @@ Future<void> openPaymentIssuePortal(
     return;
   }
   if (!context.mounted) return;
-  void onLoaded() => const TypedEvents().emit(const SubscriptionPaymentIssuePortalOpened());
+  void onLoaded() =>
+      const TypedEvents().emit(SubscriptionPaymentIssuePortalOpened(trialChargeDeclined: trialChargeDeclined));
   await navigator.push(
     omiPageRoute(
       builder: (_) =>

@@ -9959,6 +9959,8 @@
             }
         }
     },
+    "cancelTrialNotice": "آپ کا مفت ٹرائل {date} تک چلے گا۔ اس سے پہلے آپ کچھ ادا نہیں کرتے۔",
+    "keepMyTrial": "میرا ٹرائل رکھیں",
     "ifYouCancel": "اگر آپ منسوخ کریں:",
     "@ifYouCancel": {
         "description": "Header for consequences list"
@@ -12104,6 +12106,7 @@
     "referralClaimShort": "حاصل کریں",
     "paymentDeclinedTitle": "آپ کا کارڈ مسترد ہو گیا",
     "paymentDeclinedMonthlyMessage": "کارڈ اپ ڈیٹ کریں، یا {plan} ماہانہ {price} میں واپس حاصل کریں",
+    "trialChargeDeclinedMessage": "آپ کا Omi پلان شروع نہیں ہوا۔ اسے آن کرنے کے لیے اپنا کارڈ اپ ڈیٹ کریں۔",
     "paymentDeclinedMessage": "{plan} واپس حاصل کرنے کے لیے کارڈ اپ ڈیٹ کریں",
     "hasLinkedTasksLabel": "منسلک کام موجود ہیں",
     "hasTasksFilter": "کام والے",
@@ -12287,6 +12290,9 @@
     "firstMemoryGotYourVoice": "آپ کی آواز پہچان لی گئی",
     "paywallTrialPerMonth": "{price}/ماہ",
     "firstMemoryKeepTalking": "بات کرتے رہیں…",
+    "pairingClosedCheckLight": "روشنی نہیں؟ آن کرنے کے لیے بٹن ایک بار دبائیں۔",
+    "pairingClosedCheckCharge": "اب بھی روشنی نہیں؟ اسے چند منٹ چارج کریں۔",
+    "pairingClosedCheckNear": "Omi کو فون کے پاس رکھیں، پھر دوبارہ کوشش کریں۔",
     "pairingPickerClosed": "پیئرنگ ونڈو بند کر دی گئی۔",
     "syncCardNoNewRecordings": "سنک کرنے کے لیے کوئی نئی ریکارڈنگ نہیں",
     "localAudioKeepRecentConfirmTitle": "صرف گزشتہ 7 دن رکھیں؟",
@@ -12629,5 +12635,13 @@
     "activityLogTidiedPeople": "{count, plural, =1{1 شخص کو مرتب کیا} other{{count} افراد کو مرتب کیا}}",
     "yourDaysRecapTonight": "خلاصہ آج رات {time} بجے",
     "yourDaysNextMonth": "اگلا مہینہ",
-    "yourDaysAskAboutWeek": "اس ہفتے کے بارے میں پوچھیں"
+    "yourDaysAskAboutWeek": "اس ہفتے کے بارے میں پوچھیں",
+    "homeListeningHintMessage": "معمول کے مطابق بات کریں۔ آپ کے ختم کرنے کے چند منٹ بعد خلاصہ دکھائی دے گا۔",
+    "homeSampleConversationTitle": "Omi کے ساتھ آپ کا پہلا دن",
+    "homeSampleConversationLabel": "نمونہ",
+    "homeSampleConversationSummary": "ڈینٹل کلینک کو آپ کی جمعرات کی دانتوں کی صفائی کا وقت بدلنا ہے۔ انہوں نے جمعہ 10 بجے کا وقت دیا ہے اور بدھ تک واپس کال کرنے پر اسے رکھیں گے۔",
+    "homeSampleConversationTask": "جمعہ 10 بجے کی تصدیق کے لیے بدھ تک ڈینٹل کلینک کو کال کریں",
+    "homeSampleConversationLine1": "السلام علیکم، ڈینٹل کلینک سے بات کر رہے ہیں۔ ہمیں آپ کی جمعرات کی صفائی کا وقت بدلنا ہوگا۔",
+    "homeSampleConversationLine2": "جمعہ ہو سکتا ہے۔ میں دیکھ کر آپ کو واپس کال کرتا ہوں۔",
+    "homeSampleConversationLine3": "ٹھیک ہے۔ جمعہ 10 بجے خالی ہے۔ بدھ تک کال کریں تو ہم اسے رکھ لیں گے۔"
 }
