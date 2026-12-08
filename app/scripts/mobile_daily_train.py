@@ -492,7 +492,9 @@ def ios_production_candidate(asc: ASCCall, live_version: str) -> IOSCandidate | 
     newest = ios_candidate(asc, live_version)
     if newest is None:
         return None
-    for number, build_id in sorted(ios_valid_builds(asc, newest.version), reverse=True)[:IOS_SOAK_SCAN_BUILDS]:
+    builds = sorted(ios_valid_builds(asc, newest.version), reverse=True)
+    scanned_builds = builds[:IOS_SOAK_SCAN_BUILDS]
+    for number, build_id in scanned_builds:
         status, reason = ios_build_beta_soak(build_id)
         if status == SOAK_WAITING:
             continue
@@ -517,6 +519,11 @@ def ios_production_candidate(asc: ASCCall, live_version: str) -> IOSCandidate | 
             f"newer internal build {newest.build_number} has not soaked"
         )
         return IOSCandidate(build_id, newest.version, number)
+    if len(builds) > len(scanned_builds):
+        log(
+            f"iOS {newest.version}: no beta-soaked build among the newest {len(scanned_builds)} builds "
+            f"(oldest scanned: {scanned_builds[-1][0]}). Older builds were not checked."
+        )
     return newest
 
 

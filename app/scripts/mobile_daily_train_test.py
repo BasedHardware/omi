@@ -266,10 +266,29 @@ class StateFetchTests(unittest.TestCase):
         self.assertEqual(candidate, train.IOSCandidate("b1336", "1.0.554", 1336))
 
     def test_production_candidate_reads_only_the_newest_builds(self):
-        with patch.object(train, "IOS_SOAK_SCAN_BUILDS", 2):
-            candidate, read = self.production_candidate({"b1336": self.WAITING, "b1335": self.YOUNG, "b1334": self.READY})
-        self.assertEqual(candidate, train.IOSCandidate("b1336", "1.0.554", 1336))
-        self.assertEqual(read, ["b1336", "b1335"])
+        for oldest_build in (1300, 1301):
+            with self.subTest(oldest_build=oldest_build):
+                builds = [build(f"b{number}", str(number)) for number in range(oldest_build, 1331)]
+                asc = FakeASC(live_responses(builds={"1.0.555": builds}))
+                soak = {"b1300": self.READY}
+                with (
+                    patch.object(
+                        train, "ios_build_beta_soak", side_effect=lambda build_id: soak.get(build_id, self.WAITING)
+                    ) as status,
+                    patch.object(train, "log") as log,
+                ):
+                    candidate = train.ios_production_candidate(asc, "1.0.553")
+                self.assertEqual(candidate, train.IOSCandidate("b1330", "1.0.555", 1330))
+                self.assertEqual(
+                    [call.args[0] for call in status.call_args_list], [f"b{number}" for number in range(1330, 1300, -1)]
+                )
+                if oldest_build == 1300:
+                    log.assert_called_once_with(
+                        "iOS 1.0.555: no beta-soaked build among the newest 30 builds "
+                        "(oldest scanned: 1301). Older builds were not checked."
+                    )
+                else:
+                    log.assert_not_called()
 
     def test_fetched_state_carries_the_soaked_candidate_and_the_watch_keeps_the_newest(self):
         soak = {"b1336": self.WAITING, "b1335": self.YOUNG, "b1334": self.READY}
