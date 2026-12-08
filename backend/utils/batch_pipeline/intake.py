@@ -1481,11 +1481,11 @@ async def _upload_failure_response(
     return _decode_failure_response(refused)
 
 
-async def _classify_unit(memo, store, item, input_language, wav, *, remember=True):
+async def _classify_unit(memo, store, item, input_language, wav):
     """One unit's LID decision and its probe guard: the conversation's sticky multilingual decision, else a probe.
 
     A reused decision is never Parakeet-safe and costs no probe, guard or vendor call. A fresh one is
-    recorded for the conversation when it routes multilingual (``remember``).
+    recorded for the conversation when it routes multilingual.
     """
     from utils.stt.batch_language import resolve_language
     from utils.batch_pipeline.language_probe_authorization import ServingLanguageProbeGuard
@@ -1506,8 +1506,7 @@ async def _classify_unit(memo, store, item, input_language, wav, *, remember=Tru
     )
     # Refusal preserves the caller's source; never acknowledge or admit it.
     probe_guard.raise_if_denied()
-    if remember:
-        await memo.remember(decision, item)
+    await memo.remember(decision, item)
     return decision, probe_guard
 
 
@@ -1515,7 +1514,7 @@ async def _sample_language_units(
     iterator, unit_item, store, input_language, uid, target, user, evidence, set_phase, memo
 ) -> tuple[list, dict] | None:
     """Decide a sampled upload whole before staging, preserving phase and privacy fences."""
-    from utils.stt.batch_language import self_language_class
+    from utils.stt.batch_language import LanguageDecision, self_language_class
 
     queue, decisions, first = [], {}, None
     set_phase('sample_decode')
@@ -1537,17 +1536,17 @@ async def _sample_language_units(
         # Authorize each as the exact unit it will replay as (index, derived conversation). A conversation
         # already decided multilingual refuses at its first speech unit without a probe; only a speech
         # unit's own answer is recorded (a silent unit's audio is not evidence of the conversation's language).
+        if speech is None:
+            decisions[index] = LanguageDecision('und', 0.0, 'unavailable')
+            continue
         decision, probe_guard = await _classify_unit(
             memo,
             store,
             unit_item(unit, index),
             input_language,
-            speech[0] if speech is not None else unit.wav,
-            remember=speech is not None,
+            speech[0],
         )
         decisions[index] = decision
-        if speech is None:
-            continue
         # Only vendor audio LID admits: worker self-LID evidence is bound to the unit's first 30 s.
         if not decision.parakeet_safe or decision.evidence != 'audio_lid':
             return _sampled_refusal(target, user, evidence)

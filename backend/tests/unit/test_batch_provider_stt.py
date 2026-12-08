@@ -1130,7 +1130,7 @@ async def test_guarded_sync_units_use_provider_before_gpu_admission(
     monkeypatch.setattr(intake, 'resolve_batch_policy', lambda _: POLICY)
     monkeypatch.setenv('BATCH_PIPELINE_LANGUAGE_INHERITANCE_ENABLED', 'true')
     monkeypatch.setenv('STT_PRERECORDED_LANGUAGE_GUARD_ENABLED', 'true')
-    dark_intake.user.update(language='en', live_stt_language_sessions=[{'ja': 12, 'en': 10}] * 2)
+    dark_intake.user.update(language='en', live_stt_language_sessions_v2=[{'ja': 12, 'en': 10}] * 2)
 
     def authorize(_store, _seed, *, snapshots):
         snapshots['user'] = dark_intake.user

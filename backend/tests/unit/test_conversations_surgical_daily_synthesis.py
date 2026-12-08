@@ -337,6 +337,10 @@ def test_write_strips_tasks_from_blocked_cards_and_keeps_admitted_ones():
         ('Unclear requirements for the launch', 40, 2, False, None),
         ('Nearby room booking', 40, 2, False, None),
         ('Unclear room audio', 60, 2, False, None),
+        ('Unclear Japanese Fragment', 59, 2, False, admission.FRAGMENT_TITLE_REASON),
+        ('Unclear Japanese Fragment', 60, 2, False, None),
+        ('Specific conversation', 49, 10, False, admission.HOLLOW_REASON),
+        ('Specific conversation', 50, 10, False, None),
         ('Unclear room audio', 40, 2, True, None),
         ('Synthetic planning', 40, 2, False, None),
     ],
@@ -826,3 +830,59 @@ def test_integration_redaction_strips_owner_profile_compared_receipt():
         'owner_profile_compared'
         not in redact_conversation_for_integration(conversation_to_dict(conv))['speaker_resolution']
     )
+
+
+@pytest.mark.parametrize(
+    'title',
+    [
+        'Unclear Japanese Fragment',
+        'Unclear Swedish Speech',
+        'Unclear Japanese and Swedish Speech',
+        'Unclear Multilingual Speech',
+        'Unclear Foreign-Language Audio',
+        'Brief Multilingual Room Talk',
+    ],
+)
+def test_sparse_script_placeholders_require_usable_clocks_and_restore(title):
+    segments = [
+        TranscriptSegment(is_user=False, text='かな漢字です' * 2, start=i * 40, end=i * 40 + 1) for i in range(6)
+    ]
+    row = _processed(
+        structured=Structured(title=title), transcript_segments=segments, finished_at=START + timedelta(minutes=4)
+    )
+    admission.apply_at_write(row, ProcessingTrigger.SYNC_UPDATE, user_kept=False)
+    assert row.home_hidden_reason == 'fragment_title'
+    row.transcript_segments[-1].text += ' a substantive addition' * 30
+    admission.apply_at_write(row, ProcessingTrigger.SYNC_UPDATE, user_kept=False)
+    assert not row.home_hidden
+    assert (
+        admission.home_hide_reason(title=title, words=72, seconds=240, manual_end=False, segments=[{'text': 'かな'}])
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    'title,continuous,manual,curated,hidden',
+    [
+        ('Unclear Japanese Speech', False, False, False, True),
+        ('Unclear Japanese Speech', True, False, False, False),
+        ('Japanese lessons for the Swedish exchange', False, False, False, False),
+        ('Unclear Japanese Speech', False, True, False, False),
+        ('Unclear Japanese Speech', False, False, True, False),
+    ],
+)
+def test_planner_sparse_script_admission(monkeypatch, title, continuous, manual, curated, hidden):
+    monkeypatch.setattr(planner, 'home_lists_short', lambda: True)
+    capture = recording('r', 0, 240)
+    lines = []
+    for i in range(6):
+        entry_line = line('r', i * 40, i * 40 + (40 if continuous else 1))
+        entry_line['text'] = entry_line['segment']['text'] = f'日本語の授業で漢字を学びます lesson {i}'
+        lines.append(entry_line)
+    (window,) = planner.windows([group(lines, legacy=manual, native=False)], [[entry(1, title=title)]])
+    recordings = {'r': capture}
+    row = planner.build('u', window, recordings)
+    if curated:
+        row['starred'] = True
+        row = planner.build('u', window, recordings, row)
+    assert row['home_hidden'] is hidden
