@@ -119,6 +119,7 @@ def test_limit_rejects_non_integer_and_boolean_values(value):
     'builder_call',
     [
         lambda: queries.owner_documents(None, 'ns', 'jobs', 'owner'),
+        lambda: queries.artifacts_by_owner_id(None, 'ns', 'owner-1'),
         lambda: queries.predecessor_documents(None, 'ns', 'seg_1', object()),
         lambda: queries.segment_artifacts(None, 'ns', 'seg_1', object()),
         lambda: queries.due_artifacts(None, 'ns', '2026-10-17T00:00:00Z'),
@@ -190,6 +191,23 @@ def test_segment_artifacts_builds_sanitized_query_and_forwards_transaction():
     assert len(docs) == 2
 
 
+def test_artifacts_by_owner_id_builds_sanitized_query_and_honors_cursor():
+    client = RecordingClient()
+    sentinel_cursor = object()
+    docs = queries.artifacts_by_owner_id(client, '  batch_prod  ', '  owner_42  ', after=sentinel_cursor)
+    assert client.collections[0].path == 'batch_prod_artifacts'
+    assert client.limits == [100]
+    filters = client.collections[0].filters
+    assert len(filters) == 1
+    assert isinstance(filters[0], FieldFilter)
+    assert filters[0].field_path == 'owner_id'
+    assert filters[0].op_string == '=='
+    assert filters[0].value == 'owner_42'
+    assert client.collections[0].cursor is sentinel_cursor
+    assert client.streams == [{'path': 'batch_prod_artifacts', 'transaction': None}]
+    assert len(docs) == 2
+
+
 def test_due_artifacts_builds_sanitized_query_with_bounded_limit():
     client = RecordingClient()
     timestamp = '2026-10-17T12:00:00Z'
@@ -212,6 +230,7 @@ def test_due_artifacts_builds_sanitized_query_with_bounded_limit():
     'builder_call',
     [
         lambda client: queries.owner_documents(client, 'ns', 'jobs', 'owner'),
+        lambda client: queries.artifacts_by_owner_id(client, 'ns', 'owner-1'),
         lambda client: queries.predecessor_documents(client, 'ns', 'seg_1', object()),
         lambda client: queries.segment_artifacts(client, 'ns', 'seg_1', object()),
         lambda client: queries.due_artifacts(client, 'ns', '2026-10-17T00:00:00Z'),
@@ -261,4 +280,3 @@ def test_owner_documents_pagination_termination_on_empty_page():
     assert len(first_page) == 1
     second_page = queries.owner_documents(client, 'ns', 'jobs', 'key', after=first_page[-1])
     assert second_page == []
-

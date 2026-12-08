@@ -62,7 +62,16 @@ def owner_documents(
 
 
 def artifacts_by_owner_id(client: Any, namespace: str, uid: str, *, after: Any = None) -> list:
-    """Privacy fallback for receipts whose denormalized owner key is corrupt."""
+    """Privacy fallback for receipts whose denormalized owner key is corrupt.
+
+    Errors during stream read are propagated so that calling sweeps crash and
+    retry rather than falsely concluding that the collection has reached
+    end-of-data.
+    """
+    client = _validate_client(client)
+    namespace = sanitize_identifier(namespace, 'namespace')
+    uid = sanitize_identifier(uid, 'uid')
+
     query = client.collection(f'{namespace}_artifacts').where(filter=FieldFilter('owner_id', '==', uid))
     if after is not None:
         query = query.start_after(after)
