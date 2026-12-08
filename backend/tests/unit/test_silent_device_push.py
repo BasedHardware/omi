@@ -771,8 +771,10 @@ def test_a_worker_still_reading_when_the_job_gives_up_sends_nothing_afterwards(
     """A real executor thread held past the job's timeout, in either read or in the Redis claim:
     when the call returns, no push leaves."""
     monkeypatch.setattr(push, 'run_blocking', real_run_blocking)
-    monkeypatch.setattr(push, 'PASS_BUDGET_SECONDS', 0.05)
-    monkeypatch.setattr(push, 'CLAIM_GRACE_SECONDS', 0.05)
+    # The pass's clock is the test's: it stands still while the worker is held and is past the
+    # job's timeout when the worker is let go. No real-time budget is raced.
+    clock = {'at': 0.0}
+    monkeypatch.setattr(push, 'monotonic', lambda: clock['at'])
     held, release, finished = threading.Event(), threading.Event(), threading.Event()
     results: List[str] = []
 
@@ -796,6 +798,7 @@ def test_a_worker_still_reading_when_the_job_gives_up_sends_nothing_afterwards(
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(push.run_silent_device_push(NOW), timeout=0.3)
         assert held.is_set() and not finished.is_set()
+        clock['at'] = push.PASS_TIMEOUT_SECONDS
         release.set()
         assert await asyncio.get_running_loop().run_in_executor(None, finished.wait, 10)
 
