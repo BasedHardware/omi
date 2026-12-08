@@ -2308,7 +2308,7 @@ workflows:
           # Copy Firebase config
           cp Desktop/Sources/GoogleService-Info.plist "$APP_BUNDLE/Contents/Resources/"
 
-          # Copy SPM resource bundle (app assets: permissions.gif, herologo.png, etc.)
+          # Copy SPM resource bundle (app assets: herologo.png, etc.)
           RESOURCE_BUNDLE="$SWIFT_BUILD_DIR/Omi Computer_Omi Computer.bundle"
           if [ -d "$RESOURCE_BUNDLE" ]; then
             cp -R "$RESOURCE_BUNDLE" "$APP_BUNDLE/Contents/Resources/"
