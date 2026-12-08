@@ -67,14 +67,19 @@ class _AmbientMotionState extends State<AmbientMotion> with WidgetsBindingObserv
   @override
   void didUpdateWidget(AmbientMotion oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.step != oldWidget.step) {
+      _timer?.cancel();
+      _timer = null;
+    }
     _sync();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted) return;
     final before = (_active, _phase);
     _sync(lifecycle: state);
-    if (mounted && (_active, _phase) != before) setState(() {});
+    if ((_active, _phase) != before) setState(() {});
   }
 
   void _sync({AppLifecycleState? lifecycle}) {
