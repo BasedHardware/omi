@@ -15833,6 +15833,15 @@ class AppLocalizationsFi extends AppLocalizations {
   String get pairingConnected => 'Yhdistetty';
 
   @override
+  String get pairingClosedCheckLight => 'Ei punaista valoa? Paina painiketta, kunnes Omi värisee.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Ei vieläkään valoa? Lataa sitä muutaman minuutin.';
+
+  @override
+  String get pairingClosedCheckNear => 'Pidä Omia puhelimen vieressä ja yritä uudelleen.';
+
+  @override
   String get pairingPickerClosed => 'Laiteparin muodostusikkuna suljettiin.';
 
   @override

@@ -305,4 +305,14 @@ void main() {
       expect(await setup.nearby(const []), isEmpty);
     });
   });
+
+  test('a closed picker counts its closes this session; other outcomes carry no count', () {
+    resetAccessoryPickerClosedCount();
+    const closed = AccessoryPick(AccessoryPickOutcome.cancelled);
+    expect(accessoryPickAnalytics(closed), {'outcome': 'cancelled', 'known': false, 'closed_count': 1});
+    expect(accessoryPickAnalytics(const AccessoryPick(AccessoryPickOutcome.unavailable, error: 'unsupported')),
+        {'outcome': 'unavailable', 'known': false, 'error': 'unsupported'});
+    expect(accessoryPickAnalytics(closed)['closed_count'], 2);
+    expect(accessoryPickAnalytics(closed)['closed_count'], 3);
+  });
 }

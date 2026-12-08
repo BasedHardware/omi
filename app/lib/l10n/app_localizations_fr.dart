@@ -15961,6 +15961,15 @@ class AppLocalizationsFr extends AppLocalizations {
   String get pairingConnected => 'Connecté';
 
   @override
+  String get pairingClosedCheckLight => 'Pas de voyant rouge ? Appuyez sur le bouton jusqu\'à ce qu\'Omi vibre.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Toujours pas de voyant ? Rechargez-le quelques minutes.';
+
+  @override
+  String get pairingClosedCheckNear => 'Tenez Omi près de votre téléphone, puis réessayez.';
+
+  @override
   String get pairingPickerClosed => 'La fenêtre de jumelage a été fermée.';
 
   @override

@@ -15871,6 +15871,15 @@ class AppLocalizationsNl extends AppLocalizations {
   String get pairingConnected => 'Verbonden';
 
   @override
+  String get pairingClosedCheckLight => 'Geen rood lampje? Druk op de knop tot Omi trilt.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Nog steeds geen lampje? Laad hem een paar minuten op.';
+
+  @override
+  String get pairingClosedCheckNear => 'Houd Omi naast je telefoon en probeer het opnieuw.';
+
+  @override
   String get pairingPickerClosed => 'Het koppelvenster is gesloten.';
 
   @override

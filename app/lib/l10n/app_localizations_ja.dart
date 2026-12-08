@@ -15593,6 +15593,15 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingConnected => '接続済み';
 
   @override
+  String get pairingClosedCheckLight => '赤いランプが点いていませんか？Omiが振動するまでボタンを押してください。';
+
+  @override
+  String get pairingClosedCheckCharge => 'まだ点灯しませんか？数分間充電してください。';
+
+  @override
+  String get pairingClosedCheckNear => 'Omiをスマートフォンのそばに置いて、もう一度お試しください。';
+
+  @override
   String get pairingPickerClosed => 'ペアリング画面が閉じられました。';
 
   @override

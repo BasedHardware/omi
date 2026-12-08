@@ -15821,6 +15821,15 @@ class AppLocalizationsBn extends AppLocalizations {
   String get pairingConnected => 'সংযুক্ত';
 
   @override
+  String get pairingClosedCheckLight => 'লাল আলো নেই? Omi কেঁপে ওঠা পর্যন্ত বোতাম চাপুন।';
+
+  @override
+  String get pairingClosedCheckCharge => 'এখনও আলো নেই? কয়েক মিনিট চার্জ করুন।';
+
+  @override
+  String get pairingClosedCheckNear => 'Omi ফোনের পাশে ধরে রাখুন, তারপর আবার চেষ্টা করুন।';
+
+  @override
   String get pairingPickerClosed => 'পেয়ারিং উইন্ডো বন্ধ করা হয়েছে।';
 
   @override

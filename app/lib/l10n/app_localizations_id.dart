@@ -15841,6 +15841,15 @@ class AppLocalizationsId extends AppLocalizations {
   String get pairingConnected => 'Terhubung';
 
   @override
+  String get pairingClosedCheckLight => 'Tidak ada lampu merah? Tekan tombol sampai Omi bergetar.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Masih tidak ada lampu? Isi daya beberapa menit.';
+
+  @override
+  String get pairingClosedCheckNear => 'Dekatkan Omi ke ponsel, lalu coba lagi.';
+
+  @override
   String get pairingPickerClosed => 'Jendela pemasangan ditutup.';
 
   @override

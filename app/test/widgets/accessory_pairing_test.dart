@@ -49,6 +49,11 @@ void main() {
       await tester.pump();
 
       expect(find.text(_l10n.pairingPickerClosed), findsOneWidget);
+      // What to check before trying again: the light, the charge, the distance.
+      expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsOneWidget);
+      expect(find.text(_l10n.pairingClosedCheckLight), findsOneWidget);
+      expect(find.text(_l10n.pairingClosedCheckCharge), findsOneWidget);
+      expect(find.text(_l10n.pairingClosedCheckNear), findsOneWidget);
       expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
       expect(find.byKey(const Key('pairing_accessory_trouble')), findsOneWidget);
       expect(find.byKey(const Key('pairing_accessory_not_now')), findsOneWidget);
@@ -60,6 +65,7 @@ void main() {
       await tester.pump();
       expect(connected, ['ID-1']);
       expect(find.text(_l10n.pairingReadyTitle), findsOneWidget);
+      expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsNothing);
       await tester.pump(const Duration(seconds: 1));
       expect(done, isTrue);
     });
@@ -76,6 +82,7 @@ void main() {
       await tester.pump();
       expect(find.text(_l10n.pairingConnectFailed), findsOneWidget);
       expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
+      expect(find.byKey(const Key('pairing_accessory_closed_checklist')), findsNothing);
       await tester.tap(find.byKey(const Key('pairing_accessory_not_now')));
       expect(skipped, isTrue);
     });

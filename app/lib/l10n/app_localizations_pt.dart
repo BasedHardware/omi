@@ -15855,6 +15855,15 @@ class AppLocalizationsPt extends AppLocalizations {
   String get pairingConnected => 'Ligado';
 
   @override
+  String get pairingClosedCheckLight => 'Sem luz vermelha? Prima o botão até o Omi vibrar.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Continua sem luz? Carregue-o durante alguns minutos.';
+
+  @override
+  String get pairingClosedCheckNear => 'Mantenha o Omi junto ao telefone e tente novamente.';
+
+  @override
   String get pairingPickerClosed => 'A janela de emparelhamento foi fechada.';
 
   @override

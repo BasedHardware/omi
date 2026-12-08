@@ -15830,6 +15830,15 @@ class AppLocalizationsNo extends AppLocalizations {
   String get pairingConnected => 'Tilkoblet';
 
   @override
+  String get pairingClosedCheckLight => 'Ikke noe rødt lys? Trykk på knappen til Omi vibrerer.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Fortsatt ikke noe lys? Lad den i noen minutter.';
+
+  @override
+  String get pairingClosedCheckNear => 'Hold Omi ved siden av telefonen, og prøv igjen.';
+
+  @override
   String get pairingPickerClosed => 'Koblingsvinduet ble lukket.';
 
   @override
