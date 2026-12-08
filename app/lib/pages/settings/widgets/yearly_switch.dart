@@ -602,6 +602,16 @@ abstract final class YearlySwitchHomeCadence {
   static const activeWithin = Duration(days: 7);
 }
 
+/// What Home remembers about its row, beside `yearlySwitchHomeShownAt`: when the reader last closed
+/// it or opened its offer (ms since epoch), and how many showings have begun.
+extension YearlySwitchHomeMemory on SharedPreferencesUtil {
+  int get yearlySwitchHomeAnsweredAt => getInt('yearlySwitchHomeAnsweredAt');
+  set yearlySwitchHomeAnsweredAt(int value) => saveInt('yearlySwitchHomeAnsweredAt', value);
+
+  int get yearlySwitchHomeShows => getInt('yearlySwitchHomeShows');
+  set yearlySwitchHomeShows(int value) => saveInt('yearlySwitchHomeShows', value);
+}
+
 /// [start] opens a new showing (it counts toward [YearlySwitchHomeCadence.maxShows]); [showing]
 /// continues the one already open.
 enum YearlySwitchHomePrompt { hidden, start, showing }

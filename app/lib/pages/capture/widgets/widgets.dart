@@ -49,7 +49,9 @@ class HomePromptCardRow extends StatelessWidget {
       semanticsLabel: subtitle == null ? label : '$label, $subtitle',
       actionTrailing: onDismiss != null,
       onDismiss: onDismiss,
-      titleMaxLines: onDismiss == null || subtitle != null ? 1 : 2,
+      // A prompt with a second line says an amount: at the largest text sizes both lines wrap, not cut.
+      titleMaxLines: onDismiss == null ? 1 : (subtitle == null ? 2 : 3),
+      subtitleMaxLines: 3,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

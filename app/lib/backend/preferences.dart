@@ -1117,16 +1117,6 @@ class SharedPreferencesUtil {
 
   set yearlySwitchHomeShownAt(int value) => saveInt('yearlySwitchHomeShownAt', value);
 
-  /// When the reader last closed that row or opened its offer (ms since epoch).
-  int get yearlySwitchHomeAnsweredAt => getInt('yearlySwitchHomeAnsweredAt');
-
-  set yearlySwitchHomeAnsweredAt(int value) => saveInt('yearlySwitchHomeAnsweredAt', value);
-
-  /// How many times Home has begun showing that row.
-  int get yearlySwitchHomeShows => getInt('yearlySwitchHomeShows');
-
-  set yearlySwitchHomeShows(int value) => saveInt('yearlySwitchHomeShows', value);
-
   // Show short conversations - default is false (hidden)
   bool get showShortConversations => getBool('showShortConversations', defaultValue: false);
 
