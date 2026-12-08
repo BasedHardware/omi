@@ -29,8 +29,12 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
 The iOS production candidate is the newest build of the candidate version
 whose soak is ready, not the newest internal build: internal builds land every
 few hours and only one a day is promoted to `Everyone`, so the newest build has
-rarely soaked. When no build is ready, or a newer build's soak evidence cannot
-be read, the train reports the wait on the newest build and submits nothing.
+rarely soaked. The train reports the wait on the newest build and submits
+nothing when no build is ready, when a newer build's soak evidence cannot be
+read, or when the App Store version already carries a build newer than the
+soaked one. A fix that landed after the soaked build does not hold the train:
+pause the release or pin `none` to stop it. The rollout watch never submits, so
+it skips this selection.
 
 For iOS production admission, the exact App Store Connect build must currently
 belong to the external `Everyone` group and be installable (`IN_BETA_TESTING`).
