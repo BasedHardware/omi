@@ -71,36 +71,44 @@ String? yearlySwitchCandidate(UsageProvider? provider) {
 /// [minor] units of [currency], exact and unambiguous like every purchase surface ("US$89.97").
 String yearlySwitchMoney(int minor, String? currency) => formatBillingPrice(minor, currency ?? 'usd');
 
-/// A candidate whose switch this build can start: the switch charges Stripe, which a build that sells
-/// through Google Play never does.
-String? _stripeCandidate(UsageProvider? usage) {
+/// What the two prompts key their offer on: this account's subscription at its current price, on a
+/// build that can start the switch (it charges Stripe, which a build selling through Google Play
+/// never does). A switch made anywhere changes the price and another account changes the uid, so
+/// neither keeps an answer that was read for something else. Null hides both prompts.
+String? _promptKey(UsageProvider? usage) {
   if (usage?.subscription == null) return null;
-  final candidate = yearlySwitchCandidate(usage);
-  return candidate == null || usage!.buysThroughPlay ? null : candidate;
+  final id = yearlySwitchCandidate(usage);
+  if (id == null || usage!.buysThroughPlay) return null;
+  return '${SharedPreferencesUtil().uid}|$id|${usage.subscription!.subscription.currentPriceId ?? ''}';
 }
 
-/// The offer without a preview, read once per app session for a subscription, so Home's row and the
+/// The offer without a preview, read once per app session for a [_promptKey], so Home's row and the
 /// Settings row agree and Settings draws its row at once. An unread answer is not kept; a switch
 /// forgets them all.
 abstract final class YearlySwitchOffers {
   static final Map<String, Future<wire.GeneratedYearlySwitchResponse?>> _reads = {};
   static final Map<String, wire.GeneratedYearlySwitchResponse> _answers = {};
+  static int _generation = 0;
 
   /// The answer already read this session, or null.
-  static wire.GeneratedYearlySwitchResponse? peek(String subscriptionId) => _answers[subscriptionId];
+  static wire.GeneratedYearlySwitchResponse? peek(String key) => _answers[key];
 
-  static Future<wire.GeneratedYearlySwitchResponse?> of(String subscriptionId, {YearlySwitchLoader? load}) {
-    final known = _answers[subscriptionId];
+  static Future<wire.GeneratedYearlySwitchResponse?> of(String key, {YearlySwitchLoader? load}) {
+    final known = _answers[key];
     if (known != null) return Future.value(known);
-    return _reads.putIfAbsent(subscriptionId, () async {
+    final generation = _generation;
+    return _reads.putIfAbsent(key, () async {
       final offer = await (load ?? payment_api.getYearlySwitch)(preview: false);
-      if (offer != null) _answers[subscriptionId] = offer;
-      unawaited(_reads.remove(subscriptionId));
+      // A read that began before a switch must not bring the old answer back.
+      if (generation != _generation) return offer;
+      if (offer != null) _answers[key] = offer;
+      unawaited(_reads.remove(key));
       return offer;
     });
   }
 
   static void clear() {
+    _generation++;
     _reads.clear();
     _answers.clear();
   }
@@ -564,7 +572,8 @@ class _YearlySwitchPlansRowState extends State<YearlySwitchPlansRow> {
   @override
   Widget build(BuildContext context) {
     // The switch charges Stripe; a build that sells through Google Play never offers it.
-    final candidate = context.select<UsageProvider?, String?>(_stripeCandidate);
+    final candidate = context.select<UsageProvider?, String?>(
+        (usage) => usage?.subscription == null || usage!.buysThroughPlay ? null : yearlySwitchCandidate(usage));
     if (candidate == null || _switched) return const SizedBox.shrink();
     if (_loadedFor != candidate) {
       _loadedFor = candidate;
@@ -653,10 +662,11 @@ class YearlySwitchHomeRow extends StatefulWidget {
   /// Test seam; defaults to [YearlySwitchPromptGate.isEnabled].
   final Future<bool> Function()? enabled;
 
-  static bool _shownThisSession = false;
+  /// The [_promptKey] whose Shown event went out this session.
+  static String? _shownFor;
 
   @visibleForTesting
-  static void resetSession() => _shownThisSession = false;
+  static void resetSession() => _shownFor = null;
 
   @override
   State<YearlySwitchHomeRow> createState() => _YearlySwitchHomeRowState();
@@ -685,7 +695,10 @@ class _YearlySwitchHomeRowState extends State<YearlySwitchHomeRow> {
   }
 
   void _answer() {
-    SharedPreferencesUtil().yearlySwitchHomeAnsweredAt = clock.now().millisecondsSinceEpoch;
+    final prefs = SharedPreferencesUtil();
+    // Never before the showing it answers, even if the phone's clock was moved back since.
+    final now = clock.now().millisecondsSinceEpoch;
+    prefs.yearlySwitchHomeAnsweredAt = now > prefs.yearlySwitchHomeShownAt ? now : prefs.yearlySwitchHomeShownAt;
     if (mounted) setState(() {});
   }
 
@@ -704,7 +717,7 @@ class _YearlySwitchHomeRowState extends State<YearlySwitchHomeRow> {
   @override
   Widget build(BuildContext context) {
     final candidate = context.select<UsageProvider?, String?>(
-      (usage) => usage?.subscription?.paymentIssue == null ? _stripeCandidate(usage) : null,
+      (usage) => usage?.subscription?.paymentIssue == null ? _promptKey(usage) : null,
     );
     final renewsAt = context.select<UsageProvider?, int?>(
       (usage) => usage?.subscription?.subscription.currentPeriodEnd,
@@ -738,8 +751,8 @@ class _YearlySwitchHomeRowState extends State<YearlySwitchHomeRow> {
     );
     if (prompt == YearlySwitchHomePrompt.hidden) return widget.fallback;
     if (prompt == YearlySwitchHomePrompt.start) WidgetsBinding.instance.addPostFrameCallback((_) => _started());
-    if (!YearlySwitchHomeRow._shownThisSession) {
-      YearlySwitchHomeRow._shownThisSession = true;
+    if (YearlySwitchHomeRow._shownFor != candidate) {
+      YearlySwitchHomeRow._shownFor = candidate;
       _emitShown(YearlySwitchSurface.home);
     }
     final l10n = context.l10n;
@@ -767,10 +780,11 @@ class YearlySwitchSettingsOffer {
   /// Test seam; defaults to [YearlySwitchPromptGate.isEnabled].
   final Future<bool> Function()? enabled;
 
-  static bool _shownThisSession = false;
+  /// The [_promptKey] whose Shown event went out this session.
+  static String? _shownFor;
 
   @visibleForTesting
-  static void resetSession() => _shownThisSession = false;
+  static void resetSession() => _shownFor = null;
 
   wire.GeneratedYearlySwitchResponse? _offer;
   String? _loadedFor;
@@ -788,7 +802,7 @@ class YearlySwitchSettingsOffer {
 
   /// The row for [usage]'s subscription, or null. Call from build.
   Widget? row(BuildContext context, UsageProvider? usage) {
-    final candidate = _stripeCandidate(usage);
+    final candidate = _promptKey(usage);
     if (candidate != _loadedFor) {
       _loadedFor = candidate;
       // Home has usually read both already: then the row is there from the first frame.
@@ -800,8 +814,8 @@ class YearlySwitchSettingsOffer {
     }
     final offer = _offer;
     if (candidate == null || offer == null) return null;
-    if (!_shownThisSession) {
-      _shownThisSession = true;
+    if (_shownFor != candidate) {
+      _shownFor = candidate;
       _emitShown(YearlySwitchSurface.settings);
     }
     final l10n = context.l10n;

@@ -137,7 +137,7 @@ int _renewsIn(int days) => DateTime.now().add(Duration(days: days)).milliseconds
 
 /// Settings' group around the row, as the drawer builds it.
 class _SettingsHost extends StatefulWidget {
-  const _SettingsHost({required this.backend, required this.enabled});
+  const _SettingsHost({super.key, required this.backend, required this.enabled});
 
   final _Backend backend;
   final bool enabled;
@@ -623,6 +623,61 @@ void main() {
       );
       expect(backend.loads, isEmpty);
       expect(rowKey, findsNothing);
+    });
+  });
+
+  group('A switch made elsewhere', () {
+    testWidgets('Home drops its row once the subscription is on the yearly price', (tester) async {
+      final backend = _Backend(offer: _offer());
+      final usage = await _pump(
+        tester,
+        YearlySwitchHomeRow(
+          fallback: const Text('fallback'),
+          load: backend.load,
+          apply: backend.apply,
+          enabled: () async => true,
+        ),
+        periodEnd: _renewsIn(3),
+        conversations: _Conversations(const Duration(days: 1)),
+      );
+      expect(find.byKey(const ValueKey('yearly_switch_home_row')), findsOneWidget);
+
+      // Plans & Billing, another phone or the web switched it: same subscription, yearly price.
+      backend.offer = _offer(eligible: false, reason: 'not_monthly');
+      usage.debugSetSubscription(
+        UserSubscriptionResponse(
+          subscription: Subscription(
+            plan: PlanType.unlimitedV2,
+            status: SubscriptionStatus.active,
+            stripeSubscriptionId: 'sub_monthly',
+            currentPriceId: 'price_unlimited_year',
+            currentPeriodEnd: _renewsIn(3),
+          ),
+          transcriptionSecondsUsed: 0,
+          transcriptionSecondsLimit: 0,
+          wordsTranscribedUsed: 0,
+          wordsTranscribedLimit: 0,
+          insightsGainedUsed: 0,
+          insightsGainedLimit: 0,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('yearly_switch_home_row')), findsNothing);
+      expect(find.text('fallback'), findsOneWidget);
+    });
+
+    testWidgets('another account on the same phone does not inherit the answer', (tester) async {
+      final first = _Backend(offer: _offer());
+      SharedPreferencesUtil().uid = 'account-a';
+      await _pump(tester, _SettingsHost(backend: first, enabled: true));
+      expect(find.byKey(const ValueKey('settings_row_yearlySwitch')), findsOneWidget);
+
+      final second = _Backend(offer: _offer(eligible: false, reason: 'trial'));
+      SharedPreferencesUtil().uid = 'account-b';
+      await _pump(tester, _SettingsHost(key: UniqueKey(), backend: second, enabled: true));
+      expect(second.loads, [false]);
+      expect(find.byKey(const ValueKey('settings_row_yearlySwitch')), findsNothing);
     });
   });
 
