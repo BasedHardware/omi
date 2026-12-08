@@ -12632,5 +12632,12 @@
     "yourDaysNextMonth": "ماه بعد",
     "yourDaysAskAboutWeek": "پرسش درباره این هفته",
     "homeListeningHintTitle": "گفتگوی شما اینجا نمایش داده می‌شود",
-    "homeListeningHintMessage": "مثل همیشه صحبت کنید. چند دقیقه پس از پایان، خلاصه نمایش داده می‌شود."
+    "homeListeningHintMessage": "مثل همیشه صحبت کنید. چند دقیقه پس از پایان، خلاصه نمایش داده می‌شود.",
+    "homeSampleConversationTitle": "نخستین روز شما با Omi",
+    "homeSampleConversationLabel": "نمونه",
+    "homeSampleConversationSummary": "این نمونه نشان می‌دهد Omi از یک گفتگو چه می‌سازد. امروز Omi را همراه داشته باشید و یک گفتگو ضبط کنید. پس از پردازش آن توسط Omi، خلاصه و هر کاری در صفحه اصلی نمایش داده می‌شود.",
+    "homeSampleConversationTask": "امروز Omi را همراه داشته باشید و یک گفتگو ضبط کنید.",
+    "homeSampleConversationLine1": "این Omi جدیدت است؟",
+    "homeSampleConversationLine2": "بله. امروز همراهم است تا یک گفتگو ضبط کنم.",
+    "homeSampleConversationLine3": "بعدش یک خلاصه و کارها را می‌گیری؟"
 }

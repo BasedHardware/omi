@@ -12632,5 +12632,12 @@
     "yourDaysNextMonth": "ಮುಂದಿನ ತಿಂಗಳು",
     "yourDaysAskAboutWeek": "ಈ ವಾರದ ಬಗ್ಗೆ ಕೇಳಿ",
     "homeListeningHintTitle": "ನಿಮ್ಮ ಸಂಭಾಷಣೆ ಇಲ್ಲಿ ಕಾಣಿಸುತ್ತದೆ",
-    "homeListeningHintMessage": "ಎಂದಿನಂತೆ ಮಾತನಾಡಿ. ನೀವು ಮುಗಿಸಿದ ಕೆಲವು ನಿಮಿಷಗಳ ನಂತರ ಸಾರಾಂಶ ಕಾಣಿಸುತ್ತದೆ."
+    "homeListeningHintMessage": "ಎಂದಿನಂತೆ ಮಾತನಾಡಿ. ನೀವು ಮುಗಿಸಿದ ಕೆಲವು ನಿಮಿಷಗಳ ನಂತರ ಸಾರಾಂಶ ಕಾಣಿಸುತ್ತದೆ.",
+    "homeSampleConversationTitle": "Omi ಜೊತೆ ನಿಮ್ಮ ಮೊದಲ ದಿನ",
+    "homeSampleConversationLabel": "ಮಾದರಿ",
+    "homeSampleConversationSummary": "ಸಂಭಾಷಣೆಯಿಂದ Omi ಏನು ತಯಾರಿಸುತ್ತದೆ ಎಂಬುದನ್ನು ಈ ಮಾದರಿ ತೋರಿಸುತ್ತದೆ. ಇಂದು ನಿಮ್ಮ Omi ಧರಿಸಿ ಮತ್ತು ಒಂದು ಸಂಭಾಷಣೆಯನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡಿ. Omi ಅದನ್ನು ಸಂಸ್ಕರಿಸಿದ ನಂತರ, ಸಾರಾಂಶ ಮತ್ತು ಯಾವುದೇ ಕಾರ್ಯಗಳು ಹೋಮ್‌ನಲ್ಲಿ ಕಾಣಿಸುತ್ತವೆ.",
+    "homeSampleConversationTask": "ಇಂದು ನಿಮ್ಮ Omi ಧರಿಸಿ ಮತ್ತು ಒಂದು ಸಂಭಾಷಣೆಯನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡಿ.",
+    "homeSampleConversationLine1": "ಅದು ನಿನ್ನ ಹೊಸ Omi ಆ?",
+    "homeSampleConversationLine2": "ಹೌದು. ಒಂದು ಸಂಭಾಷಣೆ ರೆಕಾರ್ಡ್ ಮಾಡಲು ಇಂದು ಇದನ್ನು ಧರಿಸಿದ್ದೇನೆ.",
+    "homeSampleConversationLine3": "ಆಮೇಲೆ ನಿನಗೆ ಸಾರಾಂಶ ಮತ್ತು ಕಾರ್ಯಗಳು ಸಿಗುತ್ತವಾ?"
 }

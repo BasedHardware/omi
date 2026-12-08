@@ -17235,4 +17235,26 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'Μιλήστε όπως συνήθως. Μια σύνοψη εμφανίζεται λίγα λεπτά αφού τελειώσετε.';
+
+  @override
+  String get homeSampleConversationTitle => 'Η πρώτη σας μέρα με το Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Δείγμα';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Αυτό το δείγμα δείχνει τι φτιάχνει το Omi από μια συζήτηση. Φορέστε το Omi σας σήμερα και καταγράψτε μια συζήτηση. Αφού το Omi την επεξεργαστεί, η σύνοψη και τυχόν εργασίες εμφανίζονται στην Αρχική.';
+
+  @override
+  String get homeSampleConversationTask => 'Φορέστε το Omi σας σήμερα και καταγράψτε μια συζήτηση.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Αυτό είναι το καινούργιο σου Omi;';
+
+  @override
+  String get homeSampleConversationLine2 => 'Ναι. Το φοράω σήμερα για να καταγράψω μια συζήτηση.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Και μετά παίρνεις σύνοψη και εργασίες;';
 }

@@ -5126,5 +5126,12 @@
     "yourDaysAskAboutWeek": "ถามเกี่ยวกับสัปดาห์นี้",
     "activityLogHistoryEmpty": "ไม่มีอะไรให้แสดง",
     "homeListeningHintTitle": "บทสนทนาของคุณจะแสดงที่นี่",
-    "homeListeningHintMessage": "พูดคุยตามปกติ สรุปจะแสดงขึ้นไม่กี่นาทีหลังจากคุณพูดจบ"
+    "homeListeningHintMessage": "พูดคุยตามปกติ สรุปจะแสดงขึ้นไม่กี่นาทีหลังจากคุณพูดจบ",
+    "homeSampleConversationTitle": "วันแรกของคุณกับ Omi",
+    "homeSampleConversationLabel": "ตัวอย่าง",
+    "homeSampleConversationSummary": "ตัวอย่างนี้แสดงสิ่งที่ Omi สร้างจากบทสนทนา สวม Omi ของคุณวันนี้และบันทึกบทสนทนา หลังจาก Omi ประมวลผลแล้ว สรุปและงานต่างๆ จะปรากฏในหน้าหลัก",
+    "homeSampleConversationTask": "สวม Omi ของคุณวันนี้และบันทึกบทสนทนา",
+    "homeSampleConversationLine1": "นั่น Omi เครื่องใหม่ของเธอเหรอ",
+    "homeSampleConversationLine2": "ใช่ วันนี้ใส่ไว้เพื่อบันทึกบทสนทนา",
+    "homeSampleConversationLine3": "แล้วหลังจากนั้นเธอจะได้สรุปกับงานใช่ไหม"
 }

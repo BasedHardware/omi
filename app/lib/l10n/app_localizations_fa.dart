@@ -17102,4 +17102,26 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'مثل همیشه صحبت کنید. چند دقیقه پس از پایان، خلاصه نمایش داده می‌شود.';
+
+  @override
+  String get homeSampleConversationTitle => 'نخستین روز شما با Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'نمونه';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'این نمونه نشان می‌دهد Omi از یک گفتگو چه می‌سازد. امروز Omi را همراه داشته باشید و یک گفتگو ضبط کنید. پس از پردازش آن توسط Omi، خلاصه و هر کاری در صفحه اصلی نمایش داده می‌شود.';
+
+  @override
+  String get homeSampleConversationTask => 'امروز Omi را همراه داشته باشید و یک گفتگو ضبط کنید.';
+
+  @override
+  String get homeSampleConversationLine1 => 'این Omi جدیدت است؟';
+
+  @override
+  String get homeSampleConversationLine2 => 'بله. امروز همراهم است تا یک گفتگو ضبط کنم.';
+
+  @override
+  String get homeSampleConversationLine3 => 'بعدش یک خلاصه و کارها را می‌گیری؟';
 }

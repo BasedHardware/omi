@@ -17201,4 +17201,26 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'Parla com sempre. Un resum apareix uns minuts després que acabis.';
+
+  @override
+  String get homeSampleConversationTitle => 'El teu primer dia amb Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Exemple';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Aquest exemple mostra què fa Omi amb una conversa. Porta el teu Omi avui i grava una conversa. Quan Omi l\'hagi processat, el resum i les tasques apareixeran a l\'Inici.';
+
+  @override
+  String get homeSampleConversationTask => 'Porta el teu Omi avui i grava una conversa.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Aquest és el teu Omi nou?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Sí. Avui el porto per gravar una conversa.';
+
+  @override
+  String get homeSampleConversationLine3 => 'I després tens un resum i les tasques?';
 }

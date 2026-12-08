@@ -5161,5 +5161,12 @@
     "yourDaysAskAboutWeek": "Bu Hafta Hakkında Sor",
     "activityLogHistoryEmpty": "Gösterilecek bir şey yok",
     "homeListeningHintTitle": "Konuşmanız burada görünecek",
-    "homeListeningHintMessage": "Her zamanki gibi konuşun. Bitirdikten birkaç dakika sonra bir özet görünür."
+    "homeListeningHintMessage": "Her zamanki gibi konuşun. Bitirdikten birkaç dakika sonra bir özet görünür.",
+    "homeSampleConversationTitle": "Omi ile ilk gününüz",
+    "homeSampleConversationLabel": "Örnek",
+    "homeSampleConversationSummary": "Bu örnek, Omi'nin bir konuşmadan ne çıkardığını gösterir. Omi'nizi bugün takın ve bir konuşma kaydedin. Omi işledikten sonra özet ve varsa görevler Ana Sayfa'da görünür.",
+    "homeSampleConversationTask": "Omi'nizi bugün takın ve bir konuşma kaydedin.",
+    "homeSampleConversationLine1": "Bu yeni Omi'n mi?",
+    "homeSampleConversationLine2": "Evet. Bir konuşma kaydetmek için bugün takıyorum.",
+    "homeSampleConversationLine3": "Sonra da bir özet ve görevler mi alıyorsun?"
 }

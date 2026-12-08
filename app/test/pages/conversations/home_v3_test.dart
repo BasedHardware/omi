@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:omi/services/experiments/home_empty_listening_hint.dart';
+import 'package:omi/services/experiments/home_sample_conversation_gate.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
 import 'package:omi/widgets/top_bar_glass.dart';
@@ -687,11 +688,14 @@ Future<_Home> _pumpHome(WidgetTester tester,
     void Function(_Home home)? prepare,
     _PageGate? page,
     ConversationCacheLoader? cache,
-    bool liveOpen = true}) async {
+    bool liveOpen = true,
+    bool sampleConversation = false}) async {
   tester.view.physicalSize = size ?? const Size(800, 1600);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+  HomeSampleConversationGate.debugSetFlag(sampleConversation);
+  addTearDown(HomeSampleConversationGate.debugReset);
   final home = _Home(v3: v3, remembered: remembered, page: page, cache: cache)..liveOpen = liveOpen;
   prepare?.call(home);
   await tester.pumpWidget(_app(home, boundary: boundary, theme: theme, recordings: recordings, usage: usage));
@@ -1357,6 +1361,104 @@ void main() {
         expect(find.byType(ConversationListItem), findsWidgets);
         expect(hint, findsNothing);
         expect(tester.getRect(_placeholder), rowBefore, reason: 'the Listening row does not move');
+        await _dispose(tester, home);
+      });
+    });
+  });
+
+  testWidgets('v3: an empty account with an Omi listening keeps the Listening row first, the sample below it',
+      (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true, sampleConversation: true, prepare: (home) {
+        home.conversations
+          ..conversations = []
+          ..groupConversationsByDate()
+          ..listStatus = const ApiViewState(phase: ApiViewPhase.empty);
+      });
+      home.liveOpen = false;
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump();
+      final sample = find.byKey(const ValueKey('home_sample_conversation_row'));
+      expect(_placeholder, findsOneWidget);
+      expect(sample, findsOneWidget);
+      expect(tester.getRect(sample).top, greaterThanOrEqualTo(tester.getRect(_placeholder).bottom));
+      expect(find.byType(NoConversationsHero), findsNothing);
+      expect(home.conversations.conversations, isEmpty, reason: 'the sample is never a conversation');
+      await _dispose(tester, home);
+    });
+  });
+
+  group('sample conversation, empty account', () {
+    final sample = find.byKey(const ValueKey('home_sample_conversation_row'));
+
+    Future<_Home> emptyHome(WidgetTester tester, {List<LocalRecording> recordings = const []}) async {
+      final home = await _pumpHome(tester, v3: true, sampleConversation: true, recordings: recordings, prepare: (home) {
+        home.conversations
+          ..conversations = []
+          ..groupConversationsByDate()
+          ..listStatus = const ApiViewState(phase: ApiViewPhase.empty);
+      });
+      home.liveOpen = false;
+      home.capture.streaming = false;
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump();
+      return home;
+    }
+
+    testWidgets('a saved recording listed: the recording, no sample', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        final saved = _saved('s-empty', _now.subtract(const Duration(minutes: 30)), 60, LocalRecordingState.processing,
+            uploadedAt: _now.subtract(const Duration(minutes: 5)));
+        final home = await emptyHome(tester, recordings: [saved]);
+        expect(find.byType(RecordingListItem), findsOneWidget);
+        expect(sample, findsNothing);
+        await _dispose(tester, home);
+      });
+    });
+
+    testWidgets('Home explaining a too-short or discarded recording: the explanation, no sample', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        final home = await emptyHome(tester);
+        expect(sample, findsOneWidget);
+        for (final explanation in [HomeEmptyExplanation.tooShort, HomeEmptyExplanation.discardedOnly]) {
+          home.conversations
+            ..homeEmptyExplanation = explanation
+            ..ping();
+          await tester.pump();
+          expect(sample, findsNothing, reason: '$explanation');
+          expect(find.byType(NoConversationsHero), findsOneWidget);
+        }
+        await _dispose(tester, home);
+      });
+    });
+  });
+
+  group('both flags', () {
+    testWidgets('sample and hint both qualify: sample shows, hint does not; dismissed, the hint takes over',
+        (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        HomeEmptyListeningHint.debugSetFlag(true);
+        addTearDown(HomeEmptyListeningHint.debugReset);
+        final home = await _pumpHome(tester, v3: true, sampleConversation: true, prepare: (home) {
+          home.conversations
+            ..conversations = []
+            ..groupConversationsByDate()
+            ..listStatus = const ApiViewState(phase: ApiViewPhase.empty);
+        });
+        home.liveOpen = false;
+        await home.conversationsV3.refresh();
+        await tester.pump();
+        await tester.pump();
+        final sample = find.byKey(const ValueKey('home_sample_conversation_row'));
+        expect(_placeholder, findsOneWidget);
+        expect(sample, findsOneWidget);
+        expect(find.byKey(const Key('home_empty_listening_hint')), findsNothing);
+        await tester.drag(sample, const Offset(-700, 0));
+        await tester.pumpAndSettle();
+        expect(sample, findsNothing);
+        expect(find.byKey(const Key('home_empty_listening_hint')), findsOneWidget);
         await _dispose(tester, home);
       });
     });

@@ -17179,4 +17179,26 @@ class AppLocalizationsMk extends AppLocalizations {
   @override
   String get homeListeningHintMessage =>
       'Зборувајте како и обично. Резимето се појавува неколку минути откако ќе завршите.';
+
+  @override
+  String get homeSampleConversationTitle => 'Вашиот прв ден со Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Пример';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Овој пример покажува што прави Omi од еден разговор. Носете го Omi денес и снимете разговор. Откако Omi ќе го обработи, резимето и задачите се појавуваат на почетниот екран.';
+
+  @override
+  String get homeSampleConversationTask => 'Носете го Omi денес и снимете разговор.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Дали е тоа твојот нов Omi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Да. Го носам денес за да снимам разговор.';
+
+  @override
+  String get homeSampleConversationLine3 => 'И потоа добиваш резиме и задачи?';
 }

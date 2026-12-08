@@ -5126,5 +5126,12 @@
     "yourDaysAskAboutWeek": "Tanya Tentang Minggu Ini",
     "activityLogHistoryEmpty": "Tiada apa-apa untuk ditunjukkan",
     "homeListeningHintTitle": "Perbualan anda dipaparkan di sini",
-    "homeListeningHintMessage": "Bercakap seperti biasa. Ringkasan dipaparkan beberapa minit selepas anda selesai."
+    "homeListeningHintMessage": "Bercakap seperti biasa. Ringkasan dipaparkan beberapa minit selepas anda selesai.",
+    "homeSampleConversationTitle": "Hari pertama anda dengan Omi",
+    "homeSampleConversationLabel": "Contoh",
+    "homeSampleConversationSummary": "Contoh ini menunjukkan apa yang dihasilkan Omi daripada perbualan. Pakai Omi anda hari ini dan rakam satu perbualan. Selepas Omi memprosesnya, ringkasan dan sebarang tugasan muncul di Laman Utama.",
+    "homeSampleConversationTask": "Pakai Omi anda hari ini dan rakam satu perbualan.",
+    "homeSampleConversationLine1": "Itu Omi baharu kamu?",
+    "homeSampleConversationLine2": "Ya. Saya memakainya hari ini untuk merakam perbualan.",
+    "homeSampleConversationLine3": "Lepas itu kamu dapat ringkasan dan tugasan?"
 }

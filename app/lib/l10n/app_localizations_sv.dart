@@ -17121,4 +17121,26 @@ class AppLocalizationsSv extends AppLocalizations {
   @override
   String get homeListeningHintMessage =>
       'Prata som vanligt. En sammanfattning visas några minuter efter att du är klar.';
+
+  @override
+  String get homeSampleConversationTitle => 'Din första dag med Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Exempel';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Det här exemplet visar vad Omi gör av ett samtal. Bär din Omi i dag och spela in ett samtal. När Omi har bearbetat det visas sammanfattningen och eventuella uppgifter på Hem.';
+
+  @override
+  String get homeSampleConversationTask => 'Bär din Omi i dag och spela in ett samtal.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Är det din nya Omi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Ja. Jag bär den i dag för att spela in ett samtal.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Och sedan får du en sammanfattning och uppgifter?';
 }

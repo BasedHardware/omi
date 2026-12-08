@@ -17103,4 +17103,26 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'Räägi nagu tavaliselt. Kokkuvõte ilmub paar minutit pärast lõpetamist.';
+
+  @override
+  String get homeSampleConversationTitle => 'Sinu esimene päev Omiga';
+
+  @override
+  String get homeSampleConversationLabel => 'Näidis';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'See näidis näitab, mida Omi vestlusest teeb. Kanna täna oma Omit ja salvesta vestlus. Kui Omi on selle töödelnud, ilmuvad kokkuvõte ja ülesanded avalehele.';
+
+  @override
+  String get homeSampleConversationTask => 'Kanna täna oma Omit ja salvesta vestlus.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Kas see on su uus Omi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Jah. Kannan seda täna, et vestlus salvestada.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Ja pärast saad kokkuvõtte ja ülesanded?';
 }

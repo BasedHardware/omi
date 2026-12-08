@@ -17151,4 +17151,26 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get homeListeningHintMessage =>
       'Bercakap seperti biasa. Ringkasan dipaparkan beberapa minit selepas anda selesai.';
+
+  @override
+  String get homeSampleConversationTitle => 'Hari pertama anda dengan Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Contoh';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Contoh ini menunjukkan apa yang dihasilkan Omi daripada perbualan. Pakai Omi anda hari ini dan rakam satu perbualan. Selepas Omi memprosesnya, ringkasan dan sebarang tugasan muncul di Laman Utama.';
+
+  @override
+  String get homeSampleConversationTask => 'Pakai Omi anda hari ini dan rakam satu perbualan.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Itu Omi baharu kamu?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Ya. Saya memakainya hari ini untuk merakam perbualan.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Lepas itu kamu dapat ringkasan dan tugasan?';
 }

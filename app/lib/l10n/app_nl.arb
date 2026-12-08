@@ -5126,5 +5126,12 @@
     "yourDaysAskAboutWeek": "Vraag over deze week",
     "activityLogHistoryEmpty": "Niets te tonen",
     "homeListeningHintTitle": "Je gesprek verschijnt hier",
-    "homeListeningHintMessage": "Praat zoals altijd. Een samenvatting verschijnt een paar minuten nadat je klaar bent."
+    "homeListeningHintMessage": "Praat zoals altijd. Een samenvatting verschijnt een paar minuten nadat je klaar bent.",
+    "homeSampleConversationTitle": "Je eerste dag met Omi",
+    "homeSampleConversationLabel": "Voorbeeld",
+    "homeSampleConversationSummary": "Dit voorbeeld laat zien wat Omi van een gesprek maakt. Draag je Omi vandaag en neem een gesprek op. Nadat Omi het heeft verwerkt, verschijnen de samenvatting en eventuele taken op Home.",
+    "homeSampleConversationTask": "Draag je Omi vandaag en neem een gesprek op.",
+    "homeSampleConversationLine1": "Is dat je nieuwe Omi?",
+    "homeSampleConversationLine2": "Ja. Ik draag hem vandaag om een gesprek op te nemen.",
+    "homeSampleConversationLine3": "En daarna krijg je een samenvatting en taken?"
 }

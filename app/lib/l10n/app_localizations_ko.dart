@@ -16861,4 +16861,26 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => '평소처럼 대화하세요. 대화를 마치고 몇 분 후에 요약이 표시됩니다.';
+
+  @override
+  String get homeSampleConversationTitle => 'Omi와 함께하는 첫날';
+
+  @override
+  String get homeSampleConversationLabel => '샘플';
+
+  @override
+  String get homeSampleConversationSummary =>
+      '이 샘플은 Omi가 대화로 무엇을 만드는지 보여줍니다. 오늘 Omi를 착용하고 대화를 녹음해 보세요. Omi가 처리하면 요약과 할 일이 홈에 표시됩니다.';
+
+  @override
+  String get homeSampleConversationTask => '오늘 Omi를 착용하고 대화를 녹음하기.';
+
+  @override
+  String get homeSampleConversationLine1 => '그게 새 Omi야?';
+
+  @override
+  String get homeSampleConversationLine2 => '응. 대화를 녹음하려고 오늘 차고 있어.';
+
+  @override
+  String get homeSampleConversationLine3 => '그러고 나면 요약이랑 할 일을 받는 거야?';
 }

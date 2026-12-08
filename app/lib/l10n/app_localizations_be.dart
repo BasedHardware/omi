@@ -17147,4 +17147,26 @@ class AppLocalizationsBe extends AppLocalizations {
   @override
   String get homeListeningHintMessage =>
       'Размаўляйце як звычайна. Кароткі змест з\'явіцца праз некалькі хвілін пасля таго, як вы скончыце.';
+
+  @override
+  String get homeSampleConversationTitle => 'Ваш першы дзень з Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Прыклад';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Гэты прыклад паказвае, што Omi робіць з размовы. Надзеньце Omi сёння і запішыце размову. Пасля таго як Omi яе апрацуе, кароткі змест і задачы з\'явяцца на галоўнай.';
+
+  @override
+  String get homeSampleConversationTask => 'Надзеньце Omi сёння і запішыце размову.';
+
+  @override
+  String get homeSampleConversationLine1 => 'Гэта твой новы Omi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Так. Я нашу яго сёння, каб запісаць размову.';
+
+  @override
+  String get homeSampleConversationLine3 => 'А потым ты атрымаеш кароткі змест і задачы?';
 }

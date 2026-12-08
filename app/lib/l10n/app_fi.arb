@@ -5126,5 +5126,12 @@
     "yourDaysAskAboutWeek": "Kysy tästä viikosta",
     "activityLogHistoryEmpty": "Ei näytettävää",
     "homeListeningHintTitle": "Keskustelusi näkyy tässä",
-    "homeListeningHintMessage": "Puhu kuten tavallisesti. Yhteenveto näkyy muutama minuutti sen jälkeen, kun lopetat."
+    "homeListeningHintMessage": "Puhu kuten tavallisesti. Yhteenveto näkyy muutama minuutti sen jälkeen, kun lopetat.",
+    "homeSampleConversationTitle": "Ensimmäinen päiväsi Omin kanssa",
+    "homeSampleConversationLabel": "Esimerkki",
+    "homeSampleConversationSummary": "Tämä esimerkki näyttää, mitä Omi tekee keskustelusta. Pidä Omia tänään ja tallenna keskustelu. Kun Omi on käsitellyt sen, yhteenveto ja mahdolliset tehtävät näkyvät Kotinäkymässä.",
+    "homeSampleConversationTask": "Pidä Omia tänään ja tallenna keskustelu.",
+    "homeSampleConversationLine1": "Onko tuo uusi Omisi?",
+    "homeSampleConversationLine2": "On. Pidän sitä tänään, jotta voin tallentaa keskustelun.",
+    "homeSampleConversationLine3": "Ja sen jälkeen saat yhteenvedon ja tehtävät?"
 }

@@ -17163,4 +17163,26 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'ಎಂದಿನಂತೆ ಮಾತನಾಡಿ. ನೀವು ಮುಗಿಸಿದ ಕೆಲವು ನಿಮಿಷಗಳ ನಂತರ ಸಾರಾಂಶ ಕಾಣಿಸುತ್ತದೆ.';
+
+  @override
+  String get homeSampleConversationTitle => 'Omi ಜೊತೆ ನಿಮ್ಮ ಮೊದಲ ದಿನ';
+
+  @override
+  String get homeSampleConversationLabel => 'ಮಾದರಿ';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'ಸಂಭಾಷಣೆಯಿಂದ Omi ಏನು ತಯಾರಿಸುತ್ತದೆ ಎಂಬುದನ್ನು ಈ ಮಾದರಿ ತೋರಿಸುತ್ತದೆ. ಇಂದು ನಿಮ್ಮ Omi ಧರಿಸಿ ಮತ್ತು ಒಂದು ಸಂಭಾಷಣೆಯನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡಿ. Omi ಅದನ್ನು ಸಂಸ್ಕರಿಸಿದ ನಂತರ, ಸಾರಾಂಶ ಮತ್ತು ಯಾವುದೇ ಕಾರ್ಯಗಳು ಹೋಮ್‌ನಲ್ಲಿ ಕಾಣಿಸುತ್ತವೆ.';
+
+  @override
+  String get homeSampleConversationTask => 'ಇಂದು ನಿಮ್ಮ Omi ಧರಿಸಿ ಮತ್ತು ಒಂದು ಸಂಭಾಷಣೆಯನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡಿ.';
+
+  @override
+  String get homeSampleConversationLine1 => 'ಅದು ನಿನ್ನ ಹೊಸ Omi ಆ?';
+
+  @override
+  String get homeSampleConversationLine2 => 'ಹೌದು. ಒಂದು ಸಂಭಾಷಣೆ ರೆಕಾರ್ಡ್ ಮಾಡಲು ಇಂದು ಇದನ್ನು ಧರಿಸಿದ್ದೇನೆ.';
+
+  @override
+  String get homeSampleConversationLine3 => 'ಆಮೇಲೆ ನಿನಗೆ ಸಾರಾಂಶ ಮತ್ತು ಕಾರ್ಯಗಳು ಸಿಗುತ್ತವಾ?';
 }

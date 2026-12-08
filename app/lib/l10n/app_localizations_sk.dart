@@ -17106,4 +17106,26 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'Hovorte ako zvyčajne. Zhrnutie sa zobrazí pár minút potom, ako skončíte.';
+
+  @override
+  String get homeSampleConversationTitle => 'Váš prvý deň s Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Ukážka';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Táto ukážka ukazuje, čo Omi vytvorí z rozhovoru. Noste dnes Omi a nahrajte rozhovor. Keď ho Omi spracuje, zhrnutie a prípadné úlohy sa zobrazia na Domov.';
+
+  @override
+  String get homeSampleConversationTask => 'Noste dnes Omi a nahrajte rozhovor.';
+
+  @override
+  String get homeSampleConversationLine1 => 'To je tvoje nové Omi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Áno. Dnes ho nosím, aby som nahral rozhovor.';
+
+  @override
+  String get homeSampleConversationLine3 => 'A potom dostaneš zhrnutie a úlohy?';
 }

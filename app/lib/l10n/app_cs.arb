@@ -5126,5 +5126,12 @@
     "yourDaysAskAboutWeek": "Zeptat se na tento týden",
     "activityLogHistoryEmpty": "Nic k zobrazení",
     "homeListeningHintTitle": "Váš rozhovor se zobrazí tady",
-    "homeListeningHintMessage": "Mluvte jako obvykle. Shrnutí se objeví pár minut poté, co skončíte."
+    "homeListeningHintMessage": "Mluvte jako obvykle. Shrnutí se objeví pár minut poté, co skončíte.",
+    "homeSampleConversationTitle": "Váš první den s Omi",
+    "homeSampleConversationLabel": "Ukázka",
+    "homeSampleConversationSummary": "Tato ukázka ukazuje, co Omi vytvoří z rozhovoru. Noste dnes Omi a nahrajte rozhovor. Až ho Omi zpracuje, shrnutí a případné úkoly se objeví na Domů.",
+    "homeSampleConversationTask": "Noste dnes Omi a nahrajte rozhovor.",
+    "homeSampleConversationLine1": "To je tvoje nové Omi?",
+    "homeSampleConversationLine2": "Ano. Dnes ho nosím, abych nahrál rozhovor.",
+    "homeSampleConversationLine3": "A pak dostaneš shrnutí a úkoly?"
 }

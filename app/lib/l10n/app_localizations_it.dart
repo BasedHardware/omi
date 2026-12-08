@@ -17200,4 +17200,26 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get homeListeningHintMessage => 'Parla come sempre. Un riepilogo appare qualche minuto dopo che hai finito.';
+
+  @override
+  String get homeSampleConversationTitle => 'Il tuo primo giorno con Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Esempio';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Questo esempio mostra cosa crea Omi da una conversazione. Indossa il tuo Omi oggi e registra una conversazione. Dopo che Omi l\'ha elaborata, il riepilogo e le eventuali attività compaiono nella Home.';
+
+  @override
+  String get homeSampleConversationTask => 'Indossa il tuo Omi oggi e registra una conversazione.';
+
+  @override
+  String get homeSampleConversationLine1 => 'È il tuo nuovo Omi?';
+
+  @override
+  String get homeSampleConversationLine2 => 'Sì. Lo indosso oggi per registrare una conversazione.';
+
+  @override
+  String get homeSampleConversationLine3 => 'E poi ricevi un riepilogo e le attività?';
 }
