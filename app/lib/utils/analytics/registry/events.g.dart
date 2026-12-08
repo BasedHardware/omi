@@ -4664,3 +4664,74 @@ final class HomeAgentCardDismissed extends RegisteredEvent {
   @override
   Map<String, Object> get properties => {};
 }
+
+enum AccessorySetupMigrationReason {
+  noPendingCandidates("no_pending_candidates"),
+  activationTimeout("activation_timeout"),
+  sessionInvalidated("session_invalidated"),
+  migrationAttemptsExhausted("migration_attempts_exhausted"),
+  migrationDeferredBusy("migration_deferred_busy"),
+  noMigrationItems("no_migration_items"),
+  migrationComplete("migration_complete"),
+  migrationError("migration_error"),
+  migrationTimeout("migration_timeout"),
+  pickerDismissed("picker_dismissed"),
+  dismissed("dismissed"),
+  error("error"),
+  unknown("unknown");
+  const AccessorySetupMigrationReason(this.wireName);
+  final String wireName;
+}
+
+enum AccessorySetupMigrationBluetoothPermission {
+  allowed("allowed"),
+  denied("denied"),
+  restricted("restricted"),
+  notDetermined("not_determined"),
+  unknown("unknown");
+  const AccessorySetupMigrationBluetoothPermission(this.wireName);
+  final String wireName;
+}
+
+final class AccessorySetupMigration extends RegisteredEvent {
+  const AccessorySetupMigration({required this.reason, required this.migratedCount, required this.remainingCount, required this.attempts, required this.pickerStarted, this.error, required this.bluetoothPermission, this.authorizedCount});
+  final AccessorySetupMigrationReason reason;
+  final int migratedCount;
+  final int remainingCount;
+  final int attempts;
+  final bool pickerStarted;
+  final int? error;
+  final AccessorySetupMigrationBluetoothPermission bluetoothPermission;
+  final int? authorizedCount;
+  @override
+  String get wireName => "Accessory Setup Migration";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName, "migrated_count": migratedCount, "remaining_count": remainingCount, "attempts": attempts, "picker_started": pickerStarted, if (error != null) "error": error!, "bluetooth_permission": bluetoothPermission.wireName, if (authorizedCount != null) "authorized_count": authorizedCount!};
+}
+
+final class ConnectAccessorySavedDevice extends RegisteredEvent {
+  const ConnectAccessorySavedDevice({required this.savedDeviceAuthorized});
+  final bool savedDeviceAuthorized;
+  @override
+  String get wireName => "Connect Accessory Saved Device";
+  @override
+  Map<String, Object> get properties => {"saved_device_authorized": savedDeviceAuthorized};
+}
+
+enum ConnectAccessoryListedDeviceOutcome {
+  connected("connected"),
+  failed("failed"),
+  timeout("timeout"),
+  stopped("stopped");
+  const ConnectAccessoryListedDeviceOutcome(this.wireName);
+  final String wireName;
+}
+
+final class ConnectAccessoryListedDevice extends RegisteredEvent {
+  const ConnectAccessoryListedDevice({required this.outcome});
+  final ConnectAccessoryListedDeviceOutcome outcome;
+  @override
+  String get wireName => "Connect Accessory Listed Device";
+  @override
+  Map<String, Object> get properties => {"outcome": outcome.wireName};
+}

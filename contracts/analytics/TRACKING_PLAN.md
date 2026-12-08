@@ -264,6 +264,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | homeAgentCardShown | Home Agent Card Shown | none | active | agent-connect |
 | homeAgentCardTapped | Home Agent Card Tapped | none | active | agent-connect |
 | homeAgentCardDismissed | Home Agent Card Dismissed | none | active | agent-connect |
+| accessorySetupMigration | Accessory Setup Migration | reason, migrated_count, remaining_count, attempts, picker_started, error, bluetooth_permission, authorized_count | active | ios-accessory-setup |
+| connectAccessorySavedDevice | Connect Accessory Saved Device | saved_device_authorized | active | ios-accessory-setup |
+| connectAccessoryListedDevice | Connect Accessory Listed Device | outcome | active | ios-accessory-setup |
 
 ## App Review Opportunity decisions
 

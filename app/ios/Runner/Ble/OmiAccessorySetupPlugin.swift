@@ -182,6 +182,30 @@ final class OmiAccessorySession: NSObject {
     /// Events for Dart (`com.omi/accessory_setup` `onEvent`).
     var eventSink: (([String: Any]) -> Void)?
 
+    // Activation can finish before Flutter registers its handler. Keep one ID-free launch
+    // summary until Dart is ready, independently of the reconnect event.
+    private var migrationTelemetryReady = false
+    private var migrationTelemetryReported = false
+    private var pendingMigrationTelemetry: [String: Any]?
+
+    fileprivate func listenForMigrationTelemetry() {
+        migrationTelemetryReady = true
+        if let summary = pendingMigrationTelemetry {
+            pendingMigrationTelemetry = nil
+            emit(summary)
+        }
+    }
+
+    fileprivate func reportMigrationTelemetry(_ summary: [String: Any]) {
+        guard !migrationTelemetryReported else { return }
+        migrationTelemetryReported = true
+        if migrationTelemetryReady {
+            emit(summary)
+        } else {
+            pendingMigrationTelemetry = summary
+        }
+    }
+
     private var activated = false
     private var centralAllowed = false
     private var centralWaiters: [() -> Void] = []
@@ -290,6 +314,8 @@ private final class OmiAccessorySessionCore {
     private var pickedAccessory: ASAccessory?
     private var pickerError: Error?
     private var pendingMigration: [OmiSavedPeripheral] = []
+    private var hadSavedPeripherals = false
+    private var migrationPickerStarted = false
     private var activationTimeout: DispatchWorkItem?
     private var migrationTimeout: DispatchWorkItem?
     private var foregroundObserver: NSObjectProtocol?
@@ -312,11 +338,13 @@ private final class OmiAccessorySessionCore {
         let saved = OmiAccessoryMigrationStore.savedPeripherals()
         let known = OmiAccessoryMigrationStore.known
         let candidates = saved.filter { !known.contains($0.id) }
+        hadSavedPeripherals = !saved.isEmpty
         pendingMigration = candidates
         OmiAccessorySession.trace("activation_requested saved=\(saved.count) migration_candidates=\(candidates.count)")
         let timeout = DispatchWorkItem { [weak self] in
             guard let self, !self.active else { return }
             NSLog("[OmiAccessorySetup] activation timed out; creating the central without migration")
+            self.reportMigration(reason: "activation_timeout", remaining: self.pendingMigration.count)
             self.owner?.allowCentral(reason: "activation_timeout")
         }
         activationTimeout = timeout
@@ -350,6 +378,7 @@ private final class OmiAccessorySessionCore {
             invalidated = true
             NSLog("[OmiAccessorySetup] session invalidated: \(String(describing: event.error))")
             finishOperation(error: event.error)
+            reportMigration(reason: "session_invalidated", remaining: pendingMigration.count, error: event.error)
             owner?.allowCentral(reason: "session_invalidated")
         case .migrationComplete:
             rememberKnown()
@@ -424,6 +453,7 @@ private final class OmiAccessorySessionCore {
         let remaining = pendingMigration.filter { !authorizedIds.contains($0.id) }
         pendingMigration = remaining
         guard !remaining.isEmpty else {
+            reportMigration(reason: "no_pending_candidates", remaining: remaining.count)
             owner?.allowCentral(reason: "already_migrated")
             return
         }
@@ -436,6 +466,7 @@ private final class OmiAccessorySessionCore {
         }
         guard OmiAccessoryMigrationStore.attempts < OmiAccessoryMigrationStore.maxAttempts else {
             NSLog("[OmiAccessorySetup] migration declined \(OmiAccessoryMigrationStore.attempts) times; not asking again")
+            reportMigration(reason: "migration_attempts_exhausted", remaining: remaining.count)
             owner?.allowCentral(reason: "migration_attempts_exhausted")
             return
         }
@@ -460,6 +491,7 @@ private final class OmiAccessorySessionCore {
             // app was killed, so nothing could connect; migrate on a later launch instead.
             NSLog("[OmiAccessorySetup] migration deferred: a pick is in progress")
             pendingMigration = []
+            reportMigration(reason: "migration_deferred_busy", remaining: devices.count)
             owner?.allowCentral(reason: "migration_deferred_busy")
             return
         }
@@ -475,10 +507,12 @@ private final class OmiAccessorySessionCore {
             return item
         }
         guard !items.isEmpty else {
+            reportMigration(reason: "no_migration_items", remaining: devices.count)
             owner?.allowCentral(reason: "no_migration_items")
             return
         }
         OmiAccessorySession.trace("migration_started count=\(items.count) attempt=\(OmiAccessoryMigrationStore.attempts + 1)")
+        migrationPickerStarted = true
         operation = .migrating(devices)
         if #available(iOS 26.0, *) { session.pickerDisplaySettings = nil }
         OmiAccessoryMigrationStore.setAttempts(OmiAccessoryMigrationStore.attempts + 1)
@@ -488,7 +522,7 @@ private final class OmiAccessorySessionCore {
             if let error {
                 NSLog("[OmiAccessorySetup] migration picker failed: \(error.localizedDescription)")
                 OmiAccessorySession.trace("migration_picker_error reason=\(Self.errorCode(error as NSError))")
-                self.finishMigration(reason: "migration_error")
+                self.finishMigration(reason: "migration_error", error: error)
                 return
             }
             // iOS 26.4+ can migrate without UI; a sheet that never reports back must not hold the
@@ -499,7 +533,7 @@ private final class OmiAccessorySessionCore {
         }
     }
 
-    private func finishMigration(reason: String) {
+    private func finishMigration(reason: String, error: Error? = nil) {
         guard case .migrating(let devices) = operation else { return }
         operation = nil
         migrationTimeout?.cancel()
@@ -508,12 +542,40 @@ private final class OmiAccessorySessionCore {
         let authorized = authorizedIds
         let migrated = devices.filter { authorized.contains($0.id) }.map(\.id)
         let remaining = devices.filter { !authorized.contains($0.id) }.map(\.id)
+        reportMigration(reason: reason, migrated: migrated.count, remaining: remaining.count, error: error)
         if remaining.isEmpty { OmiAccessoryMigrationStore.setAttempts(0) }
         pendingMigration = []
         NSLog("[OmiAccessorySetup] migration finished (\(reason)): migrated=\(migrated.count) remaining=\(remaining.count)")
         OmiAccessorySession.trace("migration_finished reason=\(reason) migrated=\(migrated.count) remaining=\(remaining.count)")
         owner?.allowCentral(reason: "migration_\(reason)")
         owner?.emit(["event": "migrationFinished", "reason": reason, "migrated": migrated, "remaining": remaining])
+    }
+
+    private func reportMigration(reason: String, migrated: Int = 0, remaining: Int, error: Error? = nil) {
+        guard hadSavedPeripherals else { return }
+        let permission: String
+        switch CBManager.authorization {
+        case .allowedAlways: permission = "allowed"
+        case .denied: permission = "denied"
+        case .restricted: permission = "restricted"
+        case .notDetermined: permission = "not_determined"
+        @unknown default: permission = "unknown"
+        }
+        var summary: [String: Any] = [
+            "event": "migrationTelemetry",
+            "reason": reason,
+            "migrated_count": min(migrated, 100),
+            "remaining_count": min(remaining, 100),
+            "attempts": min(max(OmiAccessoryMigrationStore.attempts, 0), OmiAccessoryMigrationStore.maxAttempts),
+            "picker_started": migrationPickerStarted,
+            "bluetooth_permission": permission,
+        ]
+        if active { summary["authorized_count"] = min(session.accessories.filter { $0.state == .authorized }.count, 100) }
+        if let failure = error as NSError?, failure.domain == ASErrorDomain,
+           (-9999...9999).contains(failure.code) {
+            summary["error"] = failure.code
+        }
+        owner?.reportMigrationTelemetry(summary)
     }
 
     // MARK: Picker
@@ -646,7 +708,7 @@ private final class OmiAccessorySessionCore {
             }
             completion(["outcome": "cancelled"])
         case .migrating:
-            finishMigration(reason: error == nil ? "dismissed" : "error")
+            finishMigration(reason: error == nil ? "dismissed" : "error", error: error)
         case nil:
             break
         }
@@ -774,7 +836,7 @@ private final class OmiAccessorySessionCore {
 /// - `pick {preferKnownExcluding?: [id]}` → `{outcome: picked|cancelled|failed|unavailable, bluetoothId?, name?, serviceUuid?, companyId?, known?, error?}`
 /// - `remove {bluetoothId}` → `{removed, found, error?}`
 /// - `nearby {ids: [id], seconds}` → `{id: rssi}` for those near the phone (0 = already linked to it)
-/// - native → Dart `onEvent {event: accessoryAdded|accessoryChanged|accessoryRemoved|migrationFinished, …}`
+/// - native → Dart `onEvent {event: accessoryAdded|accessoryChanged|accessoryRemoved|migrationFinished|migrationTelemetry, …}`
 final class OmiAccessorySetupPlugin: NSObject {
     static let channelName = "com.omi/accessory_setup"
 
@@ -795,6 +857,9 @@ final class OmiAccessorySetupPlugin: NSObject {
         let session = OmiAccessorySession.shared
         let args = call.arguments as? [String: Any] ?? [:]
         switch call.method {
+        case "listenForMigrationTelemetry":
+            session.listenForMigrationTelemetry()
+            result(nil)
         case "isSupported":
             result(OmiAccessorySession.isSupported)
         case "status":
