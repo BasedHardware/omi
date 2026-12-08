@@ -8470,11 +8470,6 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String cancelTrialNoticeWithReminder(String date) {
-    return 'உங்கள் இலவச சோதனை $date வரை நீடிக்கும். அதற்கு முன் நீங்கள் எதையும் செலுத்த வேண்டியதில்லை. அது முடிவதற்கு 3 நாட்களுக்கு முன் உங்களுக்கு அறிவிப்பு அனுப்புவோம்.';
-  }
-
-  @override
   String get keepMyTrial => 'சோதனையைத் தொடரவும்';
 
   @override

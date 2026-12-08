@@ -2715,7 +2715,6 @@
     "feedbackTitleNotUsing": "Hva ville fått deg til å bruke Omi mer?",
     "feedbackTitleTooExpensive": "Hvilken pris ville passet deg?",
     "cancelTrialNotice": "Den gratis prøveperioden din varer til {date}. Du betaler ingenting før da.",
-    "cancelTrialNoticeWithReminder": "Den gratis prøveperioden din varer til {date}. Du betaler ingenting før da. Vi sender deg et varsel 3 dager før den slutter.",
     "keepMyTrial": "Behold prøveperioden",
     "ifYouCancel": "Hvis du avbestiller:",
     "justAMoment": "Et øyeblikk",

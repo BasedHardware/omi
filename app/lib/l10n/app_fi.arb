@@ -2715,7 +2715,6 @@
     "feedbackTitleNotUsing": "Mikä saisi sinut käyttämään Omia enemmän?",
     "feedbackTitleTooExpensive": "Mikä hinta sopisi sinulle?",
     "cancelTrialNotice": "Ilmainen kokeilusi on voimassa {date} asti. Siihen asti et maksa mitään.",
-    "cancelTrialNoticeWithReminder": "Ilmainen kokeilusi on voimassa {date} asti. Siihen asti et maksa mitään. Lähetämme sinulle ilmoituksen 3 päivää ennen sen päättymistä.",
     "keepMyTrial": "Pidä kokeilu",
     "ifYouCancel": "Jos peruutat:",
     "justAMoment": "Hetkinen",

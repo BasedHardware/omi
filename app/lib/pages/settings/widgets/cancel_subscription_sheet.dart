@@ -55,6 +55,9 @@ class _CancelFlow {
   final details = TextEditingController();
   String? reason;
 
+  /// The last step showed the free-trial notice; the step-1 abandon carries it.
+  bool trialNotice = false;
+
   void dispose() => details.dispose();
 }
 
@@ -110,7 +113,8 @@ class _CancelSubscriptionFlowState extends State<CancelSubscriptionFlow> {
       subtitle: context.l10n.cancelReasonSubtitle,
       onPopInvoked: (didPop) {
         if (didPop && !_flow.exit.finished) {
-          PlatformManager.instance.analytics.subscriptionCancelAbandoned(step: 1, reason: _flow.reason);
+          PlatformManager.instance.analytics
+              .subscriptionCancelAbandoned(step: 1, reason: _flow.reason, trialNotice: _flow.trialNotice);
         }
       },
       body: Padding(
@@ -239,11 +243,6 @@ DateTime? cancelFlowTrialEnd(Subscription? sub, DateTime now) {
   return at.isAfter(now) ? at : null;
 }
 
-/// The backend's reminder push: Stripe's `trial_will_end` fires 3 days before a Stripe trial ends
-/// (backend/utils/trial_reminder.py). Play trials and trials with 3 days or less left get none.
-bool cancelFlowTrialReminderComing(Subscription sub, DateTime trialEnd, DateTime now) =>
-    !sub.billedByPlay && trialEnd.difference(now) > const Duration(days: 3);
-
 class _CancelConfirmStep extends StatefulWidget {
   const _CancelConfirmStep({required this.flow});
 
@@ -260,7 +259,6 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
 
   /// Set while the subscription being cancelled is still in its free trial: the trial notice and Keep My Trial.
   late final DateTime? _trialEnd;
-  late final bool _trialReminder;
 
   _CancelFlow get _flow => widget.flow;
 
@@ -270,10 +268,8 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
   void initState() {
     super.initState();
     final sub = context.read<UsageProvider>().subscription?.subscription;
-    final now = DateTime.now();
-    final trialEnd = cancelFlowTrialEnd(sub, now);
-    _trialEnd = trialEnd;
-    _trialReminder = trialEnd != null && cancelFlowTrialReminderComing(sub!, trialEnd, now);
+    _trialEnd = cancelFlowTrialEnd(sub, DateTime.now());
+    if (_trialEnd != null) _flow.trialNotice = true;
     _loadOffer();
   }
 
@@ -360,14 +356,6 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
       title: context.l10n.justAMoment,
       subtitle: context.l10n.cancelConsequencesSubtitle,
       canPop: !_busy,
-      onPopInvoked: trialEnd == null
-          ? null
-          : (didPop) {
-              if (didPop && !_flow.exit.finished) {
-                PlatformManager.instance.analytics
-                    .subscriptionCancelAbandoned(step: 3, reason: _flow.reason, trialNotice: true);
-              }
-            },
       body: Column(
         children: [
           LeaveFlowNotice(
@@ -375,9 +363,7 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
             icon: FontAwesomeIcons.circleInfo,
             text: trialEnd == null
                 ? context.l10n.cancelBillingPeriodInfo(renewalDate)
-                : _trialReminder
-                    ? context.l10n.cancelTrialNoticeWithReminder(trialEndDate)
-                    : context.l10n.cancelTrialNotice(trialEndDate),
+                : context.l10n.cancelTrialNotice(trialEndDate),
             color: OmiColors.textPrimary,
           ),
           const SizedBox(height: OmiSpacing.md),

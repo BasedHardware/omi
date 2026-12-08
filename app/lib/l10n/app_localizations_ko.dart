@@ -8285,11 +8285,6 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String cancelTrialNoticeWithReminder(String date) {
-    return '무료 체험은 $date까지입니다. 그 전에는 요금이 청구되지 않습니다. 종료 3일 전에 알림을 보내 드립니다.';
-  }
-
-  @override
   String get keepMyTrial => '체험 유지';
 
   @override

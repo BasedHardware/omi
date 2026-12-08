@@ -8415,11 +8415,6 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String cancelTrialNoticeWithReminder(String date) {
-    return 'तुमची मोफत चाचणी $date पर्यंत चालेल. त्यापूर्वी तुम्ही काहीही भरत नाही. ती संपण्याच्या 3 दिवस आधी आम्ही तुम्हाला सूचना पाठवतो.';
-  }
-
-  @override
   String get keepMyTrial => 'माझी चाचणी ठेवा';
 
   @override

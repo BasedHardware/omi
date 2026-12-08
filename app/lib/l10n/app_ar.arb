@@ -2706,7 +2706,6 @@
     "feedbackTitleNotUsing": "ما الذي يجعلك تستخدم Omi أكثر؟",
     "feedbackTitleTooExpensive": "ما السعر المناسب لك؟",
     "cancelTrialNotice": "تستمر فترتك التجريبية المجانية حتى {date}. لن تدفع شيئًا قبل ذلك.",
-    "cancelTrialNoticeWithReminder": "تستمر فترتك التجريبية المجانية حتى {date}. لن تدفع شيئًا قبل ذلك. نرسل إليك إشعارًا قبل انتهائها بثلاثة أيام.",
     "keepMyTrial": "الاحتفاظ بفترتي التجريبية",
     "ifYouCancel": "إذا ألغيت:",
     "justAMoment": "لحظة من فضلك",

@@ -8452,11 +8452,6 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String cancelTrialNoticeWithReminder(String date) {
-    return 'La teva prova gratuïta dura fins al $date. Fins aleshores no pagues res. T\'enviem una notificació 3 dies abans que acabi.';
-  }
-
-  @override
   String get keepMyTrial => 'Mantén la prova';
 
   @override

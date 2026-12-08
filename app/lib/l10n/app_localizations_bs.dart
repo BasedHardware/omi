@@ -8424,11 +8424,6 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
-  String cancelTrialNoticeWithReminder(String date) {
-    return 'Vaš besplatni probni period traje do $date. Do tada ne plaćate ništa. Poslat ćemo vam obavijest 3 dana prije isteka.';
-  }
-
-  @override
   String get keepMyTrial => 'Zadrži probni period';
 
   @override

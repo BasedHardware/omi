@@ -15711,12 +15711,6 @@ abstract class AppLocalizations {
   /// **'Your free trial runs until {date}. You pay nothing before then.'**
   String cancelTrialNotice(String date);
 
-  /// Same as cancelTrialNotice, plus the push notification the backend sends 3 days before a Stripe trial ends
-  ///
-  /// In en, this message translates to:
-  /// **'Your free trial runs until {date}. You pay nothing before then. We send you a notification 3 days before it ends.'**
-  String cancelTrialNoticeWithReminder(String date);
-
   /// Cancel flow, last step, primary button while in a free trial: leave the flow and keep the trial
   ///
   /// In en, this message translates to:

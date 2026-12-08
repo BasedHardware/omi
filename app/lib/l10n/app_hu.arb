@@ -2811,7 +2811,6 @@
     "feedbackTitleNotUsing": "Mi késztetne arra, hogy többet használd az Omit?",
     "feedbackTitleTooExpensive": "Milyen ár lenne megfelelő számodra?",
     "cancelTrialNotice": "Az ingyenes próbaidőszakod {date}-ig tart. Addig nem fizetsz semmit.",
-    "cancelTrialNoticeWithReminder": "Az ingyenes próbaidőszakod {date}-ig tart. Addig nem fizetsz semmit. 3 nappal a vége előtt értesítést küldünk.",
     "keepMyTrial": "Próbaidőszak megtartása",
     "ifYouCancel": "Ha lemondod:",
     "justAMoment": "Egy pillanat, kérlek",

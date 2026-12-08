@@ -16,8 +16,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 import '../spine/c7_registry_test.dart' show RecordingAdapter;
 
 // The cancel flow's last step while the subscription is still in its free trial: when it ends, that nothing is
-// charged before then, the reminder only when the backend sends one, and Keep My Trial. Paid plans see the
-// last step exactly as before.
+// charged before then, and Keep My Trial. Paid plans see the last step exactly as before.
 
 class _Usage extends UsageProvider {
   _Usage() : super(deviceTimeZone: () async => 'UTC');
@@ -53,14 +52,13 @@ Subscription _paid() => Subscription(
       stripeSubscriptionId: 'sub_paid',
     );
 
-Subscription _trial({Duration left = const Duration(days: 7), String? provider}) => Subscription(
+Subscription _trial({Duration left = const Duration(days: 7)}) => Subscription(
       plan: PlanType.unlimitedV2,
       status: SubscriptionStatus.active,
       currentPeriodEnd: _at(left),
       trialStart: _at(left - const Duration(days: 7)),
       trialEnd: _at(left),
-      stripeSubscriptionId: provider == null ? 'sub_trial' : null,
-      provider: provider,
+      stripeSubscriptionId: 'sub_trial',
     );
 
 final _trialNotice = find.byKey(const ValueKey('cancel_trial_notice'));
@@ -152,12 +150,24 @@ void main() {
     expect(kept.single.$2, {'step': 3, 'reason': 'too_expensive'});
   });
 
-  testWidgets('a paid plan that goes back from the last step logs nothing new', (tester) async {
-    final (l10n, _, _) = await toLastStep(tester, _paid());
+  /// Back from the last step (nothing logged yet), then out of the flow from step 1.
+  Future<void> leaveFromLastStep(WidgetTester tester, AppLocalizations l10n) async {
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.text(l10n.justAMoment), findsNothing);
     expect(await events(tester, 'Subscription Cancel Abandoned'), isEmpty);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('home'), findsOneWidget);
+  }
+
+  testWidgets('a paid plan that leaves from the last step logs one abandon, as before', (tester) async {
+    final (l10n, _, _) = await toLastStep(tester, _paid());
+    await leaveFromLastStep(tester, l10n);
+    final abandoned = await events(tester, 'Subscription Cancel Abandoned');
+    expect(abandoned.single.$2, {'step': 1, 'reason': 'too_expensive'});
   });
 
   testWidgets('a paid cancel confirms without the trial property', (tester) async {
@@ -170,13 +180,12 @@ void main() {
     expect(confirmed.single.$2, {'reason': 'too_expensive', 'has_details': false});
   });
 
-  testWidgets('a Stripe trial shows when it ends, no charge before then, the reminder and Keep My Trial',
-      (tester) async {
+  testWidgets('a Stripe trial shows when it ends, no charge before then, and Keep My Trial', (tester) async {
     final sub = _trial();
     final (l10n, usage, result) = await toLastStep(tester, sub);
 
     expect(_trialNotice, findsOneWidget);
-    expect(find.text(l10n.cancelTrialNoticeWithReminder(date(tester, sub.trialEnd!))), findsOneWidget);
+    expect(find.text(l10n.cancelTrialNotice(date(tester, sub.trialEnd!))), findsOneWidget);
     expect(find.textContaining('Your plan will remain active'), findsNothing);
     expect(_button(l10n.keepMyTrial), findsOneWidget);
     expect(_button(l10n.keepSubscription), findsNothing);
@@ -201,16 +210,14 @@ void main() {
     expect(confirmed.single.$2, {'reason': 'too_expensive', 'has_details': false, 'trial_notice': 1});
   });
 
-  testWidgets('going back from the trial notice is logged once with the trial property', (tester) async {
+  testWidgets('one visit that saw the trial notice logs Abandoned once, with the trial property', (tester) async {
     final (l10n, _, _) = await toLastStep(tester, _trial());
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    expect(find.text(l10n.justAMoment), findsNothing);
+    await leaveFromLastStep(tester, l10n);
     final abandoned = await events(tester, 'Subscription Cancel Abandoned');
-    expect(abandoned.single.$2, {'step': 3, 'reason': 'too_expensive', 'trial_notice': 1});
+    expect(abandoned.single.$2, {'step': 1, 'reason': 'too_expensive', 'trial_notice': 1});
   });
 
-  testWidgets('no reminder promise with 3 days or less left (Stripe already sent it)', (tester) async {
+  testWidgets('the notice shows for any trial still running, even with 2 days left', (tester) async {
     final sub = _trial(left: const Duration(days: 2));
     final (l10n, _, _) = await toLastStep(tester, sub);
     expect(find.text(l10n.cancelTrialNotice(date(tester, sub.trialEnd!))), findsOneWidget);
@@ -218,14 +225,9 @@ void main() {
     expect(_button(l10n.keepMyTrial), findsOneWidget);
   });
 
-  test('trial detection: Play trials get no reminder; ended trials and free plans are not trials', () {
+  test('trial detection: running trials only; ended trials, paid and free plans are not trials', () {
     final now = DateTime.now();
-    final play = _trial(provider: 'play');
-    final playEnd = cancelFlowTrialEnd(play, now);
-    expect(playEnd, isNotNull);
-    expect(cancelFlowTrialReminderComing(play, playEnd!, now), isFalse);
-    final stripe = _trial();
-    expect(cancelFlowTrialReminderComing(stripe, cancelFlowTrialEnd(stripe, now)!, now), isTrue);
+    expect(cancelFlowTrialEnd(_trial(), now), isNotNull);
     expect(cancelFlowTrialEnd(_trial(left: const Duration(seconds: -5)), now), isNull);
     expect(cancelFlowTrialEnd(_paid(), now), isNull);
     expect(cancelFlowTrialEnd(null, now), isNull);

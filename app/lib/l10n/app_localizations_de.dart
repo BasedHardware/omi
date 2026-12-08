@@ -8476,11 +8476,6 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String cancelTrialNoticeWithReminder(String date) {
-    return 'Deine kostenlose Testphase läuft bis zum $date. Bis dahin zahlst du nichts. Wir schicken dir 3 Tage vor dem Ende eine Benachrichtigung.';
-  }
-
-  @override
   String get keepMyTrial => 'Testphase behalten';
 
   @override

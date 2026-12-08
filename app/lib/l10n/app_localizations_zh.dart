@@ -8273,11 +8273,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String cancelTrialNoticeWithReminder(String date) {
-    return '你的免费试用期持续到 $date。在此之前不会收取任何费用。我们会在结束前 3 天向你发送通知。';
-  }
-
-  @override
   String get keepMyTrial => '保留试用';
 
   @override

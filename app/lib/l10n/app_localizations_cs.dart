@@ -8403,11 +8403,6 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
-  String cancelTrialNoticeWithReminder(String date) {
-    return 'Vaše bezplatná zkušební verze běží do $date. Do té doby nic neplatíte. 3 dny před jejím koncem vám pošleme oznámení.';
-  }
-
-  @override
   String get keepMyTrial => 'Ponechat zkušební verzi';
 
   @override

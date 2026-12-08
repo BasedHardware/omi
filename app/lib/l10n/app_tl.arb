@@ -9960,7 +9960,6 @@
         }
     },
     "cancelTrialNotice": "Tatagal ang iyong libreng trial hanggang {date}. Wala kang babayaran bago iyon.",
-    "cancelTrialNoticeWithReminder": "Tatagal ang iyong libreng trial hanggang {date}. Wala kang babayaran bago iyon. Padadalhan ka namin ng notification 3 araw bago ito matapos.",
     "keepMyTrial": "Panatilihin ang Trial",
     "ifYouCancel": "Kung magcancel ka:",
     "@ifYouCancel": {

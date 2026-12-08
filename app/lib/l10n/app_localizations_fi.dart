@@ -8407,11 +8407,6 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String cancelTrialNoticeWithReminder(String date) {
-    return 'Ilmainen kokeilusi on voimassa $date asti. Siihen asti et maksa mitään. Lähetämme sinulle ilmoituksen 3 päivää ennen sen päättymistä.';
-  }
-
-  @override
   String get keepMyTrial => 'Pidä kokeilu';
 
   @override

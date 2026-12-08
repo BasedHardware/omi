@@ -8434,11 +8434,6 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String cancelTrialNoticeWithReminder(String date) {
-    return 'Ваш бесплатный пробный период длится до $date. До этого вы ничего не платите. Мы пришлём вам уведомление за 3 дня до его окончания.';
-  }
-
-  @override
   String get keepMyTrial => 'Оставить пробный период';
 
   @override

@@ -2706,7 +2706,6 @@
     "feedbackTitleNotUsing": "Was würde dich dazu bringen, Omi mehr zu nutzen?",
     "feedbackTitleTooExpensive": "Welcher Preis wäre passend für dich?",
     "cancelTrialNotice": "Deine kostenlose Testphase läuft bis zum {date}. Bis dahin zahlst du nichts.",
-    "cancelTrialNoticeWithReminder": "Deine kostenlose Testphase läuft bis zum {date}. Bis dahin zahlst du nichts. Wir schicken dir 3 Tage vor dem Ende eine Benachrichtigung.",
     "keepMyTrial": "Testphase behalten",
     "ifYouCancel": "Wenn du kündigst:",
     "justAMoment": "Einen Moment bitte",

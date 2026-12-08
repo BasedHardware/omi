@@ -9960,7 +9960,6 @@
         }
     },
     "cancelTrialNotice": "Vaš besplatni probni period traje do {date}. Do tada ne plaćate ništa.",
-    "cancelTrialNoticeWithReminder": "Vaš besplatni probni period traje do {date}. Do tada ne plaćate ništa. Poslat ćemo vam obavijest 3 dana prije isteka.",
     "keepMyTrial": "Zadrži probni period",
     "ifYouCancel": "Ako otkazuješ:",
     "@ifYouCancel": {

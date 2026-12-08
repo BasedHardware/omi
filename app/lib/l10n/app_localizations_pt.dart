@@ -8413,11 +8413,6 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
-  String cancelTrialNoticeWithReminder(String date) {
-    return 'Sua avaliação gratuita vai até $date. Você não paga nada antes disso. Enviamos uma notificação 3 dias antes de terminar.';
-  }
-
-  @override
   String get keepMyTrial => 'Manter minha avaliação';
 
   @override

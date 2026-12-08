@@ -8483,11 +8483,6 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String cancelTrialNoticeWithReminder(String date) {
-    return 'Votre essai gratuit dure jusqu\'au $date. Vous ne payez rien avant cette date. Nous vous envoyons une notification 3 jours avant la fin.';
-  }
-
-  @override
   String get keepMyTrial => 'Garder mon essai';
 
   @override

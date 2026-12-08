@@ -8420,11 +8420,6 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
-  String cancelTrialNoticeWithReminder(String date) {
-    return 'آپ کا مفت ٹرائل $date تک چلے گا۔ اس سے پہلے آپ کچھ ادا نہیں کرتے۔ اس کے ختم ہونے سے 3 دن پہلے ہم آپ کو اطلاع بھیجتے ہیں۔';
-  }
-
-  @override
   String get keepMyTrial => 'میرا ٹرائل رکھیں';
 
   @override

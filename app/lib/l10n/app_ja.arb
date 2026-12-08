@@ -2740,7 +2740,6 @@
     "feedbackTitleNotUsing": "Omiをもっと使うきっかけは何ですか？",
     "feedbackTitleTooExpensive": "どの価格帯が適切ですか？",
     "cancelTrialNotice": "無料トライアルは{date}まで続きます。それまでは料金はかかりません。",
-    "cancelTrialNoticeWithReminder": "無料トライアルは{date}まで続きます。それまでは料金はかかりません。終了の3日前に通知でお知らせします。",
     "keepMyTrial": "トライアルを続ける",
     "ifYouCancel": "キャンセルすると：",
     "justAMoment": "少しお待ちください",

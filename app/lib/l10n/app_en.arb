@@ -10129,15 +10129,6 @@
             }
         }
     },
-    "cancelTrialNoticeWithReminder": "Your free trial runs until {date}. You pay nothing before then. We send you a notification 3 days before it ends.",
-    "@cancelTrialNoticeWithReminder": {
-        "description": "Same as cancelTrialNotice, plus the push notification the backend sends 3 days before a Stripe trial ends",
-        "placeholders": {
-            "date": {
-                "type": "String"
-            }
-        }
-    },
     "keepMyTrial": "Keep My Trial",
     "@keepMyTrial": {
         "description": "Cancel flow, last step, primary button while in a free trial: leave the flow and keep the trial"
