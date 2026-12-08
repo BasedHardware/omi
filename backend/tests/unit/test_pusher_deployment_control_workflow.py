@@ -378,13 +378,13 @@ def test_dev_fails_fast_when_the_deploy_identity_cannot_sign_as_the_named_signer
     assert "GCP_CREDENTIALS key rotated to another" in block
 
 
-def test_dev_rechecks_pusher_attributed_telemetry_after_rollout_before_semantic_probe() -> None:
+def test_dev_auto_deploy_skips_retired_dev_grafana_and_still_runs_semantic_probe() -> None:
     record = AUTO.index("Record exact live development Pusher deployment receipt")
-    telemetry = AUTO.index("Verify deployed development finalization telemetry and alert route")
     probe = AUTO.index("Probe deployed development Pusher finalization semantics")
 
-    assert record < telemetry < probe
-    assert "--phase postrollout" in AUTO[telemetry:probe]
+    assert record < probe
+    assert "monitor.omiapi.com" not in AUTO
+    assert "python3 backend/scripts/verify_pusher_live_alert_route.py" not in AUTO
 
 
 def test_prod_records_runtime_identity_after_rollout_without_calling_workflow_success_state() -> None:
@@ -415,18 +415,18 @@ def test_dev_and_prod_validate_semantic_runtime_admission_before_cluster_mutatio
     assert prod_admission < prod_publish < prod_canary
 
 
-def test_dev_and_prod_require_the_live_finalization_alert_route_before_publishing() -> None:
-    dev_alert = AUTO.index("verify_pusher_live_alert_route.py")
-    dev_publish = AUTO.index('docker push "${PUSHER_IMAGE_REPOSITORY}:${GITHUB_SHA::7}"')
+def test_prod_requires_the_live_finalization_alert_route_before_publishing() -> None:
     prod_alert = MANUAL.index("verify_pusher_live_alert_route.py")
     prod_publish = MANUAL.index("gcloud container images add-tag --quiet")
 
-    assert dev_alert < dev_publish
     assert prod_alert < prod_publish
-    assert "secrets.MONITOR_GRAFANA_TOKEN" in AUTO
-    assert "secrets.GRAFANA_TOKEN" not in AUTO
+    assert "monitor.omiapi.com" not in MANUAL
     assert "secrets.MONITOR_GRAFANA_TOKEN" in MANUAL
     assert "secrets.GRAFANA_TOKEN" not in MANUAL
+    steps = {step["name"]: step for step in yaml.safe_load(MANUAL)["jobs"]["deploy"]["steps"] if "name" in step}
+    assert steps["Verify live finalization alert route before publishing"]["if"] == (
+        "env.SERVICE == 'pusher' && github.event.inputs.environment == 'prod'"
+    )
 
 
 def test_prod_rechecks_live_finalization_alerts_after_rollout_before_final_pass() -> None:

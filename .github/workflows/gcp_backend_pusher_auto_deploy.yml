@@ -164,23 +164,6 @@ jobs:
               exit 1
           fi
 
-      - name: Verify live finalization alert route before publishing
-        env:
-          # Dest ops Grafana (monitor.omiapi.com). Use the monitor token above.
-          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
-        run: |
-          set -euo pipefail
-          umask 077
-          token_file="$(mktemp "$RUNNER_TEMP/omi-grafana-token.XXXXXX")"
-          cleanup() { rm -f "$token_file"; unset MONITOR_GRAFANA_TOKEN; }
-          trap cleanup EXIT
-          test -n "$MONITOR_GRAFANA_TOKEN"
-          printf '%s' "$MONITOR_GRAFANA_TOKEN" > "$token_file"
-          python3 backend/scripts/verify_pusher_live_alert_route.py \
-            --grafana-url https://monitor.omiapi.com \
-            --token-file "$token_file" \
-            --phase prepublish
-
       - name: Build and Push Docker image
         run: |
           PUSHER_IMAGE_REPOSITORY="gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}"
@@ -248,23 +231,6 @@ jobs:
             --source-sha "$GITHUB_SHA" \
             --run-id "$GITHUB_RUN_ID" \
             --output pusher-dev-deployment-receipt.json
-
-      - name: Verify deployed development finalization telemetry and alert route
-        env:
-          MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
-        run: |
-          set -euo pipefail
-          umask 077
-          token_file="$(mktemp "$RUNNER_TEMP/omi-grafana-postrollout-token.XXXXXX")"
-          cleanup() { rm -f "$token_file"; unset MONITOR_GRAFANA_TOKEN; }
-          trap cleanup EXIT
-          test -n "$MONITOR_GRAFANA_TOKEN"
-          printf '%s' "$MONITOR_GRAFANA_TOKEN" > "$token_file"
-          python3 backend/scripts/verify_pusher_live_alert_route.py \
-            --grafana-url https://monitor.omiapi.com \
-            --token-file "$token_file" \
-            --phase postrollout \
-            --attempts 12
 
       - name: Probe deployed development Pusher finalization semantics
         env:
