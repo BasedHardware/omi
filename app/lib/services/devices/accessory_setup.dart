@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/models.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/logger.dart';
 
 /// One discovery descriptor Apple's accessory picker offers, and the device type it maps back to.
@@ -35,7 +36,10 @@ abstract final class AccessoryCatalog {
   static const entries = <AccessoryCatalogEntry>[
     AccessoryCatalogEntry(deviceType: DeviceType.omi, name: 'Omi', serviceUuid: omiServiceUuid),
     AccessoryCatalogEntry(
-        deviceType: DeviceType.limitless, name: 'Limitless Pendant', serviceUuid: limitlessServiceUuid),
+      deviceType: DeviceType.limitless,
+      name: 'Limitless Pendant',
+      serviceUuid: limitlessServiceUuid,
+    ),
     AccessoryCatalogEntry(deviceType: DeviceType.plaud, name: 'PLAUD', serviceUuid: plaudServiceUuid),
     AccessoryCatalogEntry(deviceType: DeviceType.plaud, name: 'PLAUD NotePin', companyId: plaudCompanyId),
     AccessoryCatalogEntry(deviceType: DeviceType.bee, name: 'Bee', serviceUuid: beeServiceUuid),
@@ -273,11 +277,36 @@ class AccessoryPick {
 class AccessoryEvent {
   const AccessoryEvent(this.name, this.payload);
 
-  /// `accessoryAdded`, `accessoryChanged`, `accessoryRemoved` or `migrationFinished`.
+  /// `accessoryAdded`, `accessoryChanged`, `accessoryRemoved`, `migrationFinished` or `migrationTelemetry`.
   final String name;
   final Map<Object?, Object?> payload;
 
   List<String> ids(String key) => (payload[key] as List?)?.whereType<String>().toList() ?? const [];
+
+  AccessorySetupMigration? get migrationTelemetry {
+    if (name != 'migrationTelemetry') return null;
+    int? boundedInt(String key, int low, int high) {
+      final value = payload[key];
+      return value is int && value >= low && value <= high ? value : null;
+    }
+
+    return AccessorySetupMigration(
+      reason: AccessorySetupMigrationReason.values.firstWhere(
+        (reason) => reason.wireName == payload['reason'],
+        orElse: () => AccessorySetupMigrationReason.unknown,
+      ),
+      migratedCount: boundedInt('migrated_count', 0, 100) ?? 0,
+      remainingCount: boundedInt('remaining_count', 0, 100) ?? 0,
+      attempts: boundedInt('attempts', 0, 3) ?? 0,
+      pickerStarted: payload['picker_started'] == true,
+      error: boundedInt('error', -9999, 9999),
+      bluetoothPermission: AccessorySetupMigrationBluetoothPermission.values.firstWhere(
+        (permission) => permission.wireName == payload['bluetooth_permission'],
+        orElse: () => AccessorySetupMigrationBluetoothPermission.unknown,
+      ),
+      authorizedCount: boundedInt('authorized_count', 0, 100),
+    );
+  }
 }
 
 typedef AccessoryInvoke = Future<Object?> Function(String method, [Object? arguments]);
@@ -332,6 +361,16 @@ class AccessorySetup {
       if (name is String) _events.add(AccessoryEvent(name, payload));
       return null;
     });
+    // The native session can settle before this Dart handler exists.
+    unawaited(_listenForMigrationTelemetry());
+  }
+
+  Future<void> _listenForMigrationTelemetry() async {
+    try {
+      await _invoke('listenForMigrationTelemetry');
+    } catch (e) {
+      Logger.debug('AccessorySetup telemetry listener unavailable: ${e.runtimeType}');
+    }
   }
 
   @visibleForTesting
@@ -410,12 +449,27 @@ class AccessorySetup {
   /// Every device the session holds for this app and has finished authorizing, as connectable
   /// devices (the same mapping a pick uses). An accessory whose descriptor maps to no device type is
   /// left out rather than guessed.
-  Future<List<BtDevice>> authorizedDevices() async {
+  Future<List<BtDevice>> authorizedDevices({
+    String? savedBluetoothId,
+    void Function(bool authorized)? onSavedAuthorization,
+  }) async {
     if (!await isActive()) return const [];
     try {
       final status = await _invoke('status');
       final accessories = status is Map ? status['accessories'] : null;
       if (accessories is! List) return const [];
+      // An inactive session or a failed status call cannot establish a mismatch.
+      if (status is Map && status['active'] == true && savedBluetoothId != null && savedBluetoothId.isNotEmpty) {
+        final savedId = savedBluetoothId.toUpperCase();
+        onSavedAuthorization?.call(
+          accessories.any(
+            (accessory) =>
+                accessory is Map &&
+                accessory['state'] == 'authorized' &&
+                (accessory['bluetoothId'] is String && (accessory['bluetoothId'] as String).toUpperCase() == savedId),
+          ),
+        );
+      }
       final devices = <BtDevice>[];
       final seen = <String>{};
       for (final accessory in accessories) {

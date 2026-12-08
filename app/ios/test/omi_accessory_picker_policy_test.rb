@@ -146,7 +146,7 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
     show = plugin[/private func showMigration\(.*?\n    }\n/m]
     refute_includes show, 'setDeclines', 'a migration sheet that has not shown must not count'
     assert_includes show, 'migrationPresented = false'
-    finish = plugin[/private func finishMigration\(reason: String\) \{.*?\n    }\n/m]
+    finish = plugin[/private func finishMigration\(reason: String(?:, error: Error\? = nil)?\) \{.*?\n    }\n/m]
     assert_includes finish, 'OmiAccessoryMigrationPolicy.declines('
     assert_includes finish, 'presented: presented'
     assert_includes finish, 'migrationPresented || reason == "picker_dismissed"'
