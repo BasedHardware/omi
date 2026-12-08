@@ -17227,6 +17227,5 @@ class AppLocalizationsEl extends AppLocalizations {
   String get onboardingAgentExample47 => 'Είπατε ότι ο βασιλικός μαραίνεται. Να σας θυμίσω να τον ποτίσετε;';
 
   @override
-  String get homeSampleConversationHint =>
-      'Πάτησε τη δείγμα συνομιλία για να δεις τη σύνοψή της και την εργασία που βρήκε το Omi.';
+  String get homeSampleConversationHint => 'Πάτησε το δείγμα για σύνοψη και εργασία.';
 }

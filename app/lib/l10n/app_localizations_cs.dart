@@ -17098,6 +17098,5 @@ class AppLocalizationsCs extends AppLocalizations {
   String get onboardingAgentExample47 => 'Zmínili jste, že bazalka vadne. Připomenout zalévání?';
 
   @override
-  String get homeSampleConversationHint =>
-      'Klepněte na ukázkovou konverzaci a uvidíte její shrnutí a úkol, který Omi našel.';
+  String get homeSampleConversationHint => 'Klepněte na ukázku a uvidíte shrnutí a úkol.';
 }

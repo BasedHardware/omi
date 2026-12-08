@@ -17016,5 +17016,5 @@ class AppLocalizationsTh extends AppLocalizations {
   String get onboardingAgentExample47 => 'คุณบอกว่าต้นโหระพาเริ่มเหี่ยว ให้ตั้งเตือนรดน้ำไหม?';
 
   @override
-  String get homeSampleConversationHint => 'แตะบทสนทนาตัวอย่างเพื่อดูสรุปและงานที่ Omi พบ';
+  String get homeSampleConversationHint => 'แตะตัวอย่างเพื่อดูสรุปและงาน';
 }

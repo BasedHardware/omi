@@ -29934,7 +29934,7 @@ abstract class AppLocalizations {
   /// Home hint above the sample conversation a new owner sees after onboarding when they skipped recording their first one. Tapping opens the sample.
   ///
   /// In en, this message translates to:
-  /// **'Tap the sample conversation to see its summary and the task Omi found.'**
+  /// **'Tap the sample to see its summary and task.'**
   String get homeSampleConversationHint;
 }
 

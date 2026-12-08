@@ -17134,6 +17134,5 @@ class AppLocalizationsLv extends AppLocalizations {
   String get onboardingAgentExample47 => 'Teicāt, ka baziliks vīst. Atgādināt aplaistīt?';
 
   @override
-  String get homeSampleConversationHint =>
-      'Pieskarieties parauga sarunai, lai redzētu tās kopsavilkumu un uzdevumu, ko atrada Omi.';
+  String get homeSampleConversationHint => 'Pieskarieties paraugam, lai redzētu kopsavilkumu un uzdevumu.';
 }

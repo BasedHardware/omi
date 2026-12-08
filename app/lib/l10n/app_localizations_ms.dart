@@ -17143,6 +17143,5 @@ class AppLocalizationsMs extends AppLocalizations {
   String get onboardingAgentExample47 => 'Anda kata selasih dah layu. Nak saya ingatkan untuk siram?';
 
   @override
-  String get homeSampleConversationHint =>
-      'Ketik perbualan contoh untuk melihat ringkasannya dan tugasan yang ditemui Omi.';
+  String get homeSampleConversationHint => 'Ketik contoh untuk melihat ringkasan dan tugasannya.';
 }

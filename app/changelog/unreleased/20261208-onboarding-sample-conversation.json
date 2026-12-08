@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The sample conversation needs the server flag onboarding-sample-conversation, off until it is ramped. Until then the server writes nothing and Home looks as it does today."
+}

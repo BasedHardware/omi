@@ -17244,6 +17244,5 @@ class AppLocalizationsTl extends AppLocalizations {
   String get onboardingAgentExample47 => 'Sabi mo nalalanta ang basil. I-remind kitang diligan ito?';
 
   @override
-  String get homeSampleConversationHint =>
-      'I-tap ang halimbawang usapan para makita ang buod nito at ang gawaing nahanap ng Omi.';
+  String get homeSampleConversationHint => 'I-tap ang halimbawa para makita ang buod at gawain.';
 }

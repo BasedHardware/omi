@@ -17112,6 +17112,5 @@ class AppLocalizationsFi extends AppLocalizations {
   String get onboardingAgentExample47 => 'Sanoit, että basilika nuutuu. Muistutanko kastelusta?';
 
   @override
-  String get homeSampleConversationHint =>
-      'Napauta esimerkkikeskustelua nähdäksesi sen yhteenvedon ja tehtävän, jonka Omi löysi.';
+  String get homeSampleConversationHint => 'Napauta esimerkkiä nähdäksesi yhteenvedon ja tehtävän.';
 }

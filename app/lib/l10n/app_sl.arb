@@ -12630,5 +12630,5 @@
     "yourDaysRecapTonight": "povzetek danes zvečer ob {time}",
     "yourDaysNextMonth": "Naslednji mesec",
     "yourDaysAskAboutWeek": "Vprašaj o tem tednu",
-    "homeSampleConversationHint": "Tapnite primer pogovora, da vidite njegov povzetek in nalogo, ki jo je našel Omi."
+    "homeSampleConversationHint": "Tapnite primer za povzetek in nalogo."
 }

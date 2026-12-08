@@ -17128,6 +17128,5 @@ class AppLocalizationsBs extends AppLocalizations {
   String get onboardingAgentExample47 => 'Rekli ste da bosiljak vene. Da vas podsjetim da ga zalijete?';
 
   @override
-  String get homeSampleConversationHint =>
-      'Dodirnite primjer razgovora da vidite njegov sažetak i zadatak koji je Omi pronašao.';
+  String get homeSampleConversationHint => 'Dodirnite primjer da vidite sažetak i zadatak.';
 }

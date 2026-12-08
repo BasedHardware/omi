@@ -85,6 +85,14 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "A pure planner with no I/O. It returns receipt, create and patch dicts for action-item task rows, never conversation rows. 'status' is a task field (action_item_refresh_policy.py:103)",
     ),
+    'backend/database/onboarding_sample.py::_claim': _writer(
+        NOT_LIVE,
+        'Updates only the users/{uid} document field onboarding_sample_conversation, never a conversation row',
+    ),
+    'backend/database/onboarding_sample.py::release': _writer(
+        NOT_LIVE,
+        'Deletes only the users/{uid} document field onboarding_sample_conversation, never a conversation row',
+    ),
     'backend/database/apps.py::change_app_approval_status': _writer(
         NOT_LIVE,
         "Updates the `apps` collection doc (apps.py:337-339). 'status' is the app approval state",

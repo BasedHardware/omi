@@ -17240,6 +17240,5 @@ class AppLocalizationsTa extends AppLocalizations {
   String get onboardingAgentExample47 => 'துளசி வாடுவதாகச் சொன்னீர்கள். தண்ணீர் ஊற்ற நினைவூட்டவா?';
 
   @override
-  String get homeSampleConversationHint =>
-      'மாதிரி உரையாடலைத் தட்டி அதன் சுருக்கத்தையும் Omi கண்டறிந்த பணியையும் பாருங்கள்.';
+  String get homeSampleConversationHint => 'சுருக்கம் மற்றும் பணியைப் பார்க்க மாதிரியைத் தட்டவும்.';
 }

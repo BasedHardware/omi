@@ -17098,5 +17098,5 @@ class AppLocalizationsDa extends AppLocalizations {
   String get onboardingAgentExample47 => 'Du sagde, at basilikummen visner. Skal jeg minde dig om at vande den?';
 
   @override
-  String get homeSampleConversationHint => 'Tryk på eksempelsamtalen for at se dens resumé og den opgave, Omi fandt.';
+  String get homeSampleConversationHint => 'Tryk på eksemplet for at se resumé og opgave.';
 }

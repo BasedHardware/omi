@@ -17113,6 +17113,5 @@ class AppLocalizationsSv extends AppLocalizations {
   String get onboardingAgentExample47 => 'Du sa att basilikan slokar. Vill du ha en påminnelse om att vattna?';
 
   @override
-  String get homeSampleConversationHint =>
-      'Tryck på exempelsamtalet för att se sammanfattningen och uppgiften som Omi hittade.';
+  String get homeSampleConversationHint => 'Tryck på exemplet för sammanfattning och uppgift.';
 }

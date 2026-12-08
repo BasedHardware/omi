@@ -262,7 +262,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// Reliability experiment fast_end_feedback: End was pressed here and the page stays as the ended
   /// conversation's page.
   bool get _endKeepsPage => _liveEndRequested && ReliabilityExperiments.enabled('fast_end_feedback');
-  bool _resultViewedRecorded = false;
+  late bool _resultViewedRecorded = widget.conversation.isOnboardingSample; // The sample is no viewed result.
 
   /// When the summary of this conversation first showed; leaving after [ValueMomentPaywall.summaryDwell]
   /// is the first-summary moment.
@@ -671,8 +671,6 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       !conversation.discarded;
 
   void _recordResultViewed(ConversationDetailProvider provider, int identityEpoch) {
-    // The onboarding sample is fixed copy: neither a viewed result nor the first-summary paywall moment.
-    if (widget.conversation.isOnboardingSample) return;
     if (_resultViewedRecorded || !mounted || identityEpoch != AnalyticsManager.identityEpoch) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_resultViewedRecorded || !mounted || identityEpoch != AnalyticsManager.identityEpoch) return;

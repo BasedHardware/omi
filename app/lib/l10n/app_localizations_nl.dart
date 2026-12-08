@@ -17152,6 +17152,5 @@ class AppLocalizationsNl extends AppLocalizations {
   String get onboardingAgentExample47 => 'Je zei dat de basilicum slap hangt. Zal ik je herinneren water te geven?';
 
   @override
-  String get homeSampleConversationHint =>
-      'Tik op het voorbeeldgesprek om de samenvatting en de taak te zien die Omi vond.';
+  String get homeSampleConversationHint => 'Tik op het voorbeeld voor samenvatting en taak.';
 }

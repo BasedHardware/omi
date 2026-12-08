@@ -17101,6 +17101,5 @@ class AppLocalizationsVi extends AppLocalizations {
   String get onboardingAgentExample47 => 'Bạn nói cây húng quế đang héo. Đặt lời nhắc tưới cây nhé?';
 
   @override
-  String get homeSampleConversationHint =>
-      'Chạm vào cuộc trò chuyện mẫu để xem bản tóm tắt và việc cần làm mà Omi tìm thấy.';
+  String get homeSampleConversationHint => 'Chạm vào mẫu để xem tóm tắt và việc cần làm.';
 }

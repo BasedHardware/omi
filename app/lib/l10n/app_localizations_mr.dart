@@ -17104,5 +17104,5 @@ class AppLocalizationsMr extends AppLocalizations {
   String get onboardingAgentExample47 => 'बेसिल कोमेजतंय, असं म्हणालात. पाणी घालायची आठवण देऊ?';
 
   @override
-  String get homeSampleConversationHint => 'नमुना संभाषणावर टॅप करा आणि त्याचा सारांश व Omi ला सापडलेले काम पहा.';
+  String get homeSampleConversationHint => 'सारांश आणि काम पाहण्यासाठी नमुन्यावर टॅप करा.';
 }

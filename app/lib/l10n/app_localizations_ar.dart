@@ -16997,5 +16997,5 @@ class AppLocalizationsAr extends AppLocalizations {
   String get onboardingAgentExample47 => 'قلت إن الريحان يذبل. أذكّرك بسقيه؟';
 
   @override
-  String get homeSampleConversationHint => 'اضغط على المحادثة النموذجية لترى ملخصها والمهمة التي وجدها Omi.';
+  String get homeSampleConversationHint => 'اضغط على المثال لترى ملخصه ومهمته.';
 }

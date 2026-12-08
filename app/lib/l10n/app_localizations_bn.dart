@@ -17090,6 +17090,5 @@ class AppLocalizationsBn extends AppLocalizations {
   String get onboardingAgentExample47 => 'বলেছিলেন, বেসিল গাছটা নেতিয়ে পড়ছে। পানি দেওয়ার কথা মনে করিয়ে দেব?';
 
   @override
-  String get homeSampleConversationHint =>
-      'নমুনা কথোপকথনে ট্যাপ করে এর সারাংশ এবং Omi যে কাজটি খুঁজে পেয়েছে তা দেখুন।';
+  String get homeSampleConversationHint => 'সারাংশ ও কাজ দেখতে নমুনায় ট্যাপ করুন।';
 }

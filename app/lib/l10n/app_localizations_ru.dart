@@ -17152,6 +17152,5 @@ class AppLocalizationsRu extends AppLocalizations {
   String get onboardingAgentExample47 => 'Вы сказали, что базилик вянет. Напомнить о поливе?';
 
   @override
-  String get homeSampleConversationHint =>
-      'Нажмите на пример разговора, чтобы увидеть его сводку и задачу, которую нашёл Omi.';
+  String get homeSampleConversationHint => 'Нажмите на пример, чтобы увидеть сводку и задачу.';
 }

@@ -17143,6 +17143,5 @@ class AppLocalizationsPt extends AppLocalizations {
   String get onboardingAgentExample47 => 'Você disse que o manjericão está murchando. Quer um lembrete para regar?';
 
   @override
-  String get homeSampleConversationHint =>
-      'Toque na conversa de exemplo para ver o resumo e a tarefa que o Omi encontrou.';
+  String get homeSampleConversationHint => 'Toque no exemplo para ver o resumo e a tarefa.';
 }

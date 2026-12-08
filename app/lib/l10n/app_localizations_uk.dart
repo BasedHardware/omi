@@ -17140,6 +17140,5 @@ class AppLocalizationsUk extends AppLocalizations {
   String get onboardingAgentExample47 => 'Ви казали, що базилік в’яне. Нагадати полити?';
 
   @override
-  String get homeSampleConversationHint =>
-      'Торкніться прикладу розмови, щоб побачити її підсумок і завдання, яке знайшов Omi.';
+  String get homeSampleConversationHint => 'Торкніться прикладу, щоб побачити підсумок і завдання.';
 }

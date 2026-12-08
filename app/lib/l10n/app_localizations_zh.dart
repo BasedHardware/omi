@@ -16819,5 +16819,5 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onboardingAgentExample47 => '你说罗勒蔫了。要我提醒你浇水吗？';
 
   @override
-  String get homeSampleConversationHint => '点按示例对话，查看摘要和 Omi 找到的任务。';
+  String get homeSampleConversationHint => '点按示例，查看摘要和任务。';
 }

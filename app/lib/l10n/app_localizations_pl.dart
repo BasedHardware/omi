@@ -17154,6 +17154,5 @@ class AppLocalizationsPl extends AppLocalizations {
   String get onboardingAgentExample47 => 'Bazylia więdnie. Przypomnieć o podlewaniu?';
 
   @override
-  String get homeSampleConversationHint =>
-      'Dotknij przykładowej rozmowy, aby zobaczyć jej podsumowanie i zadanie znalezione przez Omi.';
+  String get homeSampleConversationHint => 'Dotknij przykładu, aby zobaczyć podsumowanie i zadanie.';
 }

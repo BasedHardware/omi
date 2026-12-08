@@ -17194,6 +17194,5 @@ class AppLocalizationsCa extends AppLocalizations {
   String get onboardingAgentExample47 => 'Vas dir que l’alfàbrega es marceix. Et recordo que la reguis?';
 
   @override
-  String get homeSampleConversationHint =>
-      'Toca la conversa de mostra per veure\'n el resum i la tasca que ha trobat Omi.';
+  String get homeSampleConversationHint => 'Toca la mostra per veure\'n el resum i la tasca.';
 }

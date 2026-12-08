@@ -17162,6 +17162,5 @@ class AppLocalizationsHu extends AppLocalizations {
   String get onboardingAgentExample47 => 'Mondtad, hogy hervad a bazsalikom. Emlékeztesselek a locsolásra?';
 
   @override
-  String get homeSampleConversationHint =>
-      'Koppints a mintabeszélgetésre, hogy lásd az összefoglalóját és a feladatot, amelyet az Omi talált.';
+  String get homeSampleConversationHint => 'Koppints a mintára az összefoglalóért és a feladatért.';
 }

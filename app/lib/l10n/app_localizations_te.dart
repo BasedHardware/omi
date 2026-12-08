@@ -17162,5 +17162,5 @@ class AppLocalizationsTe extends AppLocalizations {
   String get onboardingAgentExample47 => 'బేసిల్ మొక్క వాడుతోందన్నారు. నీళ్లు పోయమని గుర్తుచేయనా?';
 
   @override
-  String get homeSampleConversationHint => 'నమూనా సంభాషణను నొక్కి దాని సారాంశం మరియు Omi కనుగొన్న పనిని చూడండి.';
+  String get homeSampleConversationHint => 'సారాంశం, పని చూడటానికి నమూనాను నొక్కండి.';
 }

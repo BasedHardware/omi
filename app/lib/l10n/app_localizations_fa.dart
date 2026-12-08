@@ -17095,5 +17095,5 @@ class AppLocalizationsFa extends AppLocalizations {
   String get onboardingAgentExample47 => 'گفتید ریحان دارد پژمرده می‌شود. یادآوری کنم به آن آب بدهید؟';
 
   @override
-  String get homeSampleConversationHint => 'روی گفتگوی نمونه بزنید تا خلاصه آن و کاری را که Omi پیدا کرد ببینید.';
+  String get homeSampleConversationHint => 'روی نمونه بزنید تا خلاصه و کار آن را ببینید.';
 }

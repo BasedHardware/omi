@@ -2045,16 +2045,14 @@ Future<MergeConversationsResponse?> mergeConversations(List<String> conversation
   }
 }
 
-/// Asks for the sample conversation that opens the `pocket` onboarding's Home for an owner who
-/// skipped their own first one. `seed_v1` tells the server this build shows it; released builds
-/// send an empty body and get nothing. Once per account on the server; false on any failure
-/// (Home then simply starts empty).
+/// Asks for the sample conversation on the `pocket` onboarding's Home. `seed_v1` marks a build that shows it
+/// (released builds post an empty body and get nothing). False on any failure (Home then simply starts empty).
 Future<bool> seedOnboardingConversation() async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/onboarding/seed-conversation',
     headers: {},
     method: 'POST',
-    body: jsonEncode({'client': 'seed_v1'}),
+    body: '{"client":"seed_v1"}',
   );
   if (response == null) return false;
   Logger.debug('seedOnboardingConversation: ${response.statusCode}');

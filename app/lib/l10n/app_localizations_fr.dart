@@ -17260,6 +17260,5 @@ class AppLocalizationsFr extends AppLocalizations {
   String get onboardingAgentExample47 => 'Vous disiez que le basilic se fanait. Un rappel pour l’arroser ?';
 
   @override
-  String get homeSampleConversationHint =>
-      'Touchez la conversation d\'exemple pour voir son résumé et la tâche trouvée par Omi.';
+  String get homeSampleConversationHint => 'Touchez l\'exemple pour voir son résumé et sa tâche.';
 }

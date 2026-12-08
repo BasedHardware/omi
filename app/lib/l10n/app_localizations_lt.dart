@@ -17125,6 +17125,5 @@ class AppLocalizationsLt extends AppLocalizations {
   String get onboardingAgentExample47 => 'Sakėte, kad bazilikas vysta. Priminti palaistyti?';
 
   @override
-  String get homeSampleConversationHint =>
-      'Bakstelėkite pavyzdinį pokalbį, kad pamatytumėte jo santrauką ir užduotį, kurią rado Omi.';
+  String get homeSampleConversationHint => 'Bakstelėkite pavyzdį, kad pamatytumėte santrauką ir užduotį.';
 }

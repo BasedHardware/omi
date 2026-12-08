@@ -17096,6 +17096,5 @@ class AppLocalizationsEt extends AppLocalizations {
   String get onboardingAgentExample47 => 'Ütlesite, et basiilik närbub. Kas tuletan kastmist meelde?';
 
   @override
-  String get homeSampleConversationHint =>
-      'Puuduta näidisvestlust, et näha selle kokkuvõtet ja ülesannet, mille Omi leidis.';
+  String get homeSampleConversationHint => 'Puuduta näidist, et näha kokkuvõtet ja ülesannet.';
 }
