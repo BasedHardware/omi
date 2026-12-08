@@ -158,7 +158,9 @@ def _build_fakes() -> dict:
     pydub.AudioSegment = MagicMock
     fakes['pydub'] = pydub
 
-    fakes['stripe'] = ModuleType('stripe')
+    stripe = ModuleType('stripe')
+    stripe.StripeClient = MagicMock
+    fakes['stripe'] = stripe
 
     # Keep the installed lightweight multipart package real: routers.sync also
     # imports utils.multipart, which needs python_multipart.exceptions. A plain
