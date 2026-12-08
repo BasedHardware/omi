@@ -184,6 +184,22 @@ static int lsm6dsl_timestamp_read(uint32_t *ts)
 
 void lsm6dsl_power_off(void)
 {
+    /* R4/R5 tie SDA/SCL to P1.12. Both CV1 I2C pinctrl states enable
+     * internal pull-ups; these would source current into the grounded rail.
+     * Park the two GPIOs after the bus releases them, also on an early boot
+     * where the bus is still deferred. No sensor transactions or NVS writes. */
+    if (device_is_ready(lsm6dsl_i2c.bus)) {
+        int rc = pm_device_action_run(lsm6dsl_i2c.bus, PM_DEVICE_ACTION_SUSPEND);
+        if (rc && rc != -EALREADY) {
+            LOG_WRN("IMU bus suspend failed (%d)", rc);
+        }
+    }
+    const struct device *port = DEVICE_DT_GET(DT_NODELABEL(gpio1));
+    int scl = gpio_pin_configure(port, 14, GPIO_DISCONNECTED);
+    int sda = gpio_pin_configure(port, 15, GPIO_DISCONNECTED);
+    if (scl || sda) {
+        LOG_ERR("IMU bus disconnect failed (SCL %d, SDA %d)", scl, sda);
+    }
     int rc = gpio_pin_configure_dt(&lsm6dsl_en, GPIO_OUTPUT_INACTIVE);
     if (rc) {
         LOG_ERR("IMU rail disable failed (%d)", rc);
