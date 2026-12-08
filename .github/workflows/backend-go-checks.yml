@@ -273,6 +273,17 @@ jobs:
           if [[ "$go_changed" == true ]]; then
             echo "go_changed=true" >> "$GITHUB_OUTPUT"
           fi
+          mapped=$(python .github/scripts/go_port_tasks.py --mapped-only --changed-files "$changed_count" < "$RUNNER_TEMP/pr-files.json")
+          if jq -e 'length > 0' <<< "$mapped" > /dev/null; then
+            jq -r 'to_entries[] | .key as $family | .value[] | "::warning file=\(.),title=Go-mapped (\($family))::backend-go mirrors this file. Port the behavior in this PR or say in the PR body why Go needs no change; a port or corpus task is filed at merge."' <<< "$mapped"
+            {
+              echo "## Go-mapped Python files"
+              echo
+              echo "Listed in backend-go/docs/port-map.yaml. The check job replays Python and Go finalization on this PR, and the merge files a port or corpus task."
+              echo
+              jq -r 'to_entries[] | .key as $family | .value[] | "- `\(.)` (\($family))"' <<< "$mapped"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Test the port generator and mapped paths
         run: python -m unittest discover -s .github/scripts -p test_go_port_tasks.py -v
 
