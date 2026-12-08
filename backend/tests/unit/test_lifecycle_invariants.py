@@ -368,7 +368,10 @@ def assert_clause(row, clause):
         if not row.terminal:
             if row.deadline_exemption:
                 if row.key == 'batch:allowance_held':
-                    assert 'SCA-2195' in row.deadline_exemption and 'no recording expiry' in row.deadline_exemption
+                    # SCA-6157 F4: a usage-month rollover does not release; authority changes do.
+                    # Unclaimed staged input expires at day 59/60 under David's ruling.
+                    assert 'SCA-2195' in row.deadline_exemption and '60-day bucket lifecycle' in row.deadline_exemption
+                    assert 'rollover' in row.deadline_exemption and 'ev-b0911b15627430e5ea3f' in row.deadline_exemption
                     assert row.deadline_field is None and not row.deadline_stamped_at_entry
                     assert row.exit.cite == 'utils/batch_pipeline/allowance_hold.py:AllowanceHolds.tick'
                     return

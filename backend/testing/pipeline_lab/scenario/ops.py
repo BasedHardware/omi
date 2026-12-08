@@ -669,12 +669,12 @@ class ScenarioOps(ProductV3Ops):
             'queues': self.tasks.stats() if self.tasks is not None else {},
         }
 
-    def snapshot(self, uid: str) -> list[dict[str, Any]]:
+    def snapshot(self, uid: str, *, quality_rows: list | None = None) -> list[dict[str, Any]]:
         """Every v3 conversation now, summarized (labels, words, visibility; no text)."""
         with budget.lab_io():
-            return self._snapshot(uid)
+            return self._snapshot(uid, quality_rows)
 
-    def _snapshot(self, uid: str) -> list[dict[str, Any]]:
+    def _snapshot(self, uid: str, quality_rows: list | None = None) -> list[dict[str, Any]]:
         from testing.pipeline_lab.v3.product import read_v3_rows
         from utils.conversations.v3.word_floor import text_word_count
 
@@ -694,6 +694,8 @@ class ScenarioOps(ProductV3Ops):
             if self.speaker_scoring is not None and self.speaker_scoring.label in summary['recordings']:
                 summary['speakers'] = self.speaker_scoring.card(row)
             rows.append(summary)
+            if quality_rows is not None:
+                quality_rows.append((summary['handle'], row))
         rows.sort(key=lambda r: str(r.get('started_at') or ''))
         return self.home.annotate_rows(rows) if self.home is not None else rows
 

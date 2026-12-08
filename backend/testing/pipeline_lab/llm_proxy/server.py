@@ -325,6 +325,8 @@ class _Handler(BaseHTTPRequestHandler):
             prompt=wire.prompt_view(parsed),
             extra={'request_key': key, 'path': self.path, 'stream': stream},
         )
+        if recordings := tagging.recording_ids(self.headers):
+            call.extra['recording_ids'] = recordings
         try:
             with owner.key_lock(key):
                 entry = owner.cache_get(key) if config.mode != 'refresh' else None
@@ -364,6 +366,8 @@ class _Handler(BaseHTTPRequestHandler):
         call.tokens_out = int(entry.get('tokens_out') or 0)
         call.output = entry.get('output')
         call.usd = 0.0
+        call.upstream_ms = entry.get('upstream_ms')
+        call.ttft_ms = entry.get('ttft_ms')
         call.extra.update(status=int(entry.get('status') or 200), recorded_usd=entry.get('usd'))
         return partial(
             self._send,
@@ -409,6 +413,8 @@ class _Handler(BaseHTTPRequestHandler):
         target = upstream.path.rstrip('/') + self.path
         connection = None
         sent = False
+        relaying = False
+        upstream_started = time.monotonic()
         try:
             # A transient gateway answer (429/502/503/504) is retried before anything reaches the
             # client, so one blip does not fail a whole replay. Those answers are not billed upstream.
@@ -447,7 +453,10 @@ class _Handler(BaseHTTPRequestHandler):
             event_stream = 'text/event-stream' in content_type
             send_response = None
             if event_stream or stream:
-                payload = self._relay_stream(response, content_type, call.id)
+                relaying = True
+                payload, send_response = self._relay_stream(response, content_type, call, upstream_started)
+                if not event_stream:
+                    call.ttft_ms = None
             else:
                 payload = response.read()
                 send_response = partial(
@@ -465,10 +474,16 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 owner.ledger.release(reservation)
             call.extra.update(status=502, error=f'upstream_transport:{type(error).__name__}')
+            if relaying:
+                self.close_connection = True
+                return None
             return partial(
                 self._send, 502, _error_body('pipeline_lab_upstream', 'upstream_transport', type(error).__name__)
             )
         finally:
+            call.upstream_ms = _elapsed_ms(upstream_started)
+            if call.ttft_ms is None:
+                call.ttft_ms = call.upstream_ms
             if connection is not None:
                 connection.close()
 
@@ -500,6 +515,8 @@ class _Handler(BaseHTTPRequestHandler):
                 'model': call.model,
                 'tokens_in': call.tokens_in,
                 'tokens_out': call.tokens_out,
+                'upstream_ms': call.upstream_ms,
+                'ttft_ms': call.ttft_ms,
                 'usd': call.usd,
                 'output': call.output,
                 'recorded_run': config.run_id,
@@ -507,14 +524,16 @@ class _Handler(BaseHTTPRequestHandler):
         )
         return send_response
 
-    def _relay_stream(self, response: http.client.HTTPResponse, content_type: str, call_id: str) -> bytes:
-        """Relay upstream chunks to the client as they arrive; return the full body."""
+    def _relay_stream(
+        self, response: http.client.HTTPResponse, content_type: str, call: LlmCall, upstream_started: float
+    ) -> tuple[bytes, Callable[[], None] | None]:
+        """Relay as bytes arrive, ending the stream after publishing the cassette and ledger row."""
         self.send_response(response.status)
         self.send_header('Content-Type', _header_value(content_type))
         self.send_header('Transfer-Encoding', 'chunked')
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Pipeline-Lab-Cache', 'miss')
-        self.send_header('X-Pipeline-Lab-Call-Id', call_id)
+        self.send_header('X-Pipeline-Lab-Call-Id', call.id)
         self.end_headers()
         buffered = bytearray()
         client_alive = True
@@ -522,6 +541,8 @@ class _Handler(BaseHTTPRequestHandler):
             chunk = response.read1(65536)
             if not chunk:
                 break
+            if call.ttft_ms is None:
+                call.ttft_ms = _elapsed_ms(upstream_started)
             buffered.extend(chunk)
             if client_alive:
                 try:
@@ -529,13 +550,16 @@ class _Handler(BaseHTTPRequestHandler):
                     self.wfile.flush()
                 except OSError:
                     client_alive = False  # keep draining upstream so the recording is complete
-        if client_alive:
-            try:
-                self.wfile.write(b'0\r\n\r\n')
-                self.wfile.flush()
-            except OSError:
-                pass
-        return bytes(buffered)
+
+        def finish() -> None:
+            self.wfile.write(b'0\r\n\r\n')
+            self.wfile.flush()
+
+        return bytes(buffered), finish if client_alive else None
+
+
+def _elapsed_ms(started: float) -> float:
+    return round((time.monotonic() - started) * 1000.0, 1)
 
 
 def _is_utf8(payload: bytes) -> bool:
