@@ -533,6 +533,8 @@ OMI_DEVICE_SOURCES = ('omi', 'friend')
 # The phone app names its platform on every capture it relays. A client that names no source is
 # tagged ``omi`` by default, so the source alone proves no pendant; the phone app saying so does.
 PHONE_APP_PLATFORMS = ('ios', 'android')
+# A card cut from more recordings than this is not proven at all: one read per recording, per account.
+MAX_PROVEN_RECORDINGS = 4
 
 
 class NewestConversation(NamedTuple):
@@ -541,7 +543,7 @@ class NewestConversation(NamedTuple):
     last_activity_at: datetime  # its end when stored, else its start
     source: Optional[str]
     client_platform: Optional[str]
-    recording_id: Optional[str]  # the recording a server-cut conversation's last piece came from
+    recording_ids: Tuple[str, ...]  # the recordings a server-cut conversation came from; empty when too many
 
 
 def get_paid_plan_users(limit: int, *, firestore_client: Any = None) -> List[Tuple[str, Dict[str, Any]]]:
@@ -585,13 +587,18 @@ def get_newest_conversation(uid: str, *, firestore_client: Any = None) -> Option
             return None
         ends = [fields.get(name) for name in ('finished_at', 'recorded_end')]
         source, platform, pieces = fields.get('source'), fields.get('client_platform'), fields.get('recording_pieces')
-        last_piece = pieces[-1] if isinstance(pieces, list) and pieces and isinstance(pieces[-1], dict) else {}
-        recording_id = last_piece.get('recording_id')
+        # Every recording the card was cut from, not the last in the list: the list is not in time order.
+        named = [
+            piece.get('recording_id')
+            for piece in (pieces if isinstance(pieces, list) else ())
+            if isinstance(piece, dict)
+        ]
+        recording_ids = tuple(dict.fromkeys(rid for rid in named if isinstance(rid, str) and rid))
         return NewestConversation(
             last_activity_at=max([created_at] + [end for end in ends if isinstance(end, datetime)]),
             source=source if isinstance(source, str) else None,
             client_platform=platform if isinstance(platform, str) else None,
-            recording_id=recording_id if isinstance(recording_id, str) and recording_id else None,
+            recording_ids=recording_ids if len(recording_ids) <= MAX_PROVEN_RECORDINGS else (),
         )
     return None
 

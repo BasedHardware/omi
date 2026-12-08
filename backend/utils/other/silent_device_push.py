@@ -203,7 +203,8 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
         return refusal or 'no_conversation'
     # The phone app's own word on this capture, or on the recording the server cut it from.
     if newest.client_platform not in notification_db.PHONE_APP_PLATFORMS:
-        if not notification_db.recording_relayed_by_phone_app(uid, newest.recording_id):
+        proven = [notification_db.recording_relayed_by_phone_app(uid, rid) for rid in newest.recording_ids]
+        if not proven or not all(proven):
             return 'no_pendant_proof'
     if account_deletion_blocks_user_work(uid):
         return 'account_deletion'
@@ -248,6 +249,20 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     at = clock.admission_time()
     if at is None or _utc_day(at) != day or _local_hour(fresh.get('time_zone'), at) != SEND_LOCAL_HOUR:
         return PAST_CUTOFF
+    # The dispatcher reads the deletion marker and the tokens itself, and those reads can be slow
+    # as well. It asks this once more after them, right before FCM, so no push leaves on another
+    # UTC date, after the 10:00 hour or after the pass was given up.
+    declined: list[bool] = []
+
+    def still_admitted() -> bool:
+        last = clock.admission_time()
+        admitted = (
+            last is not None and _utc_day(last) == day and _local_hour(fresh.get('time_zone'), last) == SEND_LOCAL_HOUR
+        )
+        if not admitted:
+            declined.append(True)
+        return admitted
+
     outcome = dispatch_notification(
         NotificationIntent(
             user_id=uid,
@@ -256,8 +271,11 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
             source='silent_device_push',
             kind=NotificationKind.SILENT_DEVICE,
             data=PUSH_DATA,
+            before_send=still_admitted,
         )
     )
+    if declined:
+        return PAST_CUTOFF
     if not outcome.delivered:
         return NOT_DELIVERED
     SENT_TOTAL.inc()

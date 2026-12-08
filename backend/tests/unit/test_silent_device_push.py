@@ -28,7 +28,7 @@ FROM_OMI = ('omi', 'ios')
 
 
 def _last(ended_at: datetime, source: Optional[str] = 'omi', platform: Optional[str] = 'ios') -> NewestConversation:
-    return NewestConversation(ended_at, source, platform, 'rec-1' if platform is None else None)
+    return NewestConversation(ended_at, source, platform, ('rec-1',) if platform is None else ())
 
 
 def _user(**overrides: Any) -> Dict[str, Any]:
@@ -61,6 +61,11 @@ class World:
         self.paired: set[str] = set()
         self.on_fresh_read: Optional[Callable[[], None]] = None
         self.on_claim: Optional[Callable[[], None]] = None
+        # The dispatcher's own reads (deletion marker, tokens), made before it asks the sender again.
+        self.on_dispatch_read: Optional[Callable[[], None]] = None
+        # The recordings each account's server-cut newest conversation names, when not the default one.
+        self.recordings: Dict[str, Tuple[str, ...]] = {}
+        self.unproven: set[str] = set()
         self.tokens: Dict[str, List[str]] = {UID: ['token-1']}
         self.deleting: set[str] = set()
         self.claims: Dict[str, datetime] = {}
@@ -81,7 +86,10 @@ class World:
             if self.on_newest_read is not None:
                 self.on_newest_read()
             created_at = self.newest.get(uid)
-            return _last(created_at, *self.last_from.get(uid, FROM_OMI)) if created_at is not None else None
+            if created_at is None:
+                return None
+            last = _last(created_at, *self.last_from.get(uid, FROM_OMI))
+            return last._replace(recording_ids=self.recordings[uid]) if uid in self.recordings else last
 
         def fresh_user(uid: str) -> Optional[Dict[str, Any]]:
             self.reads.append(f'fresh:{uid}')
@@ -105,6 +113,11 @@ class World:
             return self.day_counts[day] <= cap
 
         def dispatch(intent: Any) -> NotificationDispatchOutcome:
+            # As the real transport does: its reads first, then the sender's last word, then FCM.
+            if self.on_dispatch_read is not None:
+                self.on_dispatch_read()
+            if intent.before_send is not None and not intent.before_send():
+                return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED, delivered=0)
             self.sent.append(intent)
             return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED, delivered=self.delivered)
 
@@ -115,7 +128,7 @@ class World:
 
         def paired(uid: str, recording_id: Optional[str]) -> bool:
             self.reads.append(f'paired:{uid}:{recording_id}')
-            return uid in self.paired
+            return uid in self.paired and recording_id not in self.unproven
 
         monkeypatch.setattr(push.notification_db, 'recording_relayed_by_phone_app', paired)
         monkeypatch.setattr(push.notification_db, 'get_all_tokens', lambda uid, **_k: list(self.tokens.get(uid, [])))
@@ -283,8 +296,9 @@ def test_only_an_omi_recording_counts_and_the_phone_app_must_have_relayed_one(
     assert len(world.sent) == (1 if reason is None else 0)
     if reason is not None:
         assert world.claims == {} and world.day_counts == {}
-    # The phone app's own word on the newest conversation needs no second read.
-    assert any(read.startswith(f'paired:{UID}') for read in world.reads) == (reason == 'no_pendant_proof')
+    # The phone app's own word on the newest conversation needs no second read; neither does a
+    # conversation that names no recording to ask about.
+    assert any(read.startswith(f'paired:{UID}') for read in world.reads) == (last_from == ('omi', None))
 
 
 def test_a_conversation_cut_from_uploaded_audio_counts_when_the_phone_app_relayed_its_recording(world: World):
@@ -293,6 +307,105 @@ def test_a_conversation_cut_from_uploaded_audio_counts_when_the_phone_app_relaye
     world.paired.add(UID)
     assert world.run()[push.SENT] == 1
     assert f'paired:{UID}:rec-1' in world.reads
+
+
+def test_a_card_cut_from_several_recordings_needs_every_one_of_them_proven(world: World):
+    """The pieces are not stored in time order, so no single one stands for the last capture: a card
+    that also holds phone-microphone speech earns nothing."""
+    world.last_from[UID] = ('omi', None)
+    world.paired.add(UID)
+    world.recordings[UID] = ('rec-phone', 'rec-pendant')
+    world.unproven.add('rec-phone')
+    assert world.run()['no_pendant_proof'] == 1
+    assert world.sent == [] and world.claims == {} and world.day_counts == {}
+
+    world.unproven.clear()
+    assert world.run()[push.SENT] == 1
+    assert {f'paired:{UID}:rec-phone', f'paired:{UID}:rec-pendant'} <= set(world.reads)
+
+
+def test_a_card_cut_from_too_many_recordings_is_not_proven():
+    import database.notifications as db
+
+    created = datetime(2026, 11, 30, tzinfo=timezone.utc)
+    pieces = [{'recording_id': f'rec-{index}'} for index in range(db.MAX_PROVEN_RECORDINGS + 1)]
+    client = _Firestore([_Doc('c', {'created_at': created, 'source': 'omi', 'recording_pieces': pieces})])
+    assert db.get_newest_conversation('a', firestore_client=client) == NewestConversation(created, 'omi', None, ())
+
+
+def test_a_card_that_names_no_recording_is_not_proven(world: World):
+    world.last_from[UID] = ('omi', None)
+    world.paired.add(UID)
+    world.recordings[UID] = ()
+    assert world.run()['no_pendant_proof'] == 1 and world.sent == []
+
+
+# ------------------------------------------------------------------ the dispatcher's own reads
+
+
+def test_a_dispatcher_read_that_crosses_utc_midnight_hands_nothing_to_fcm(
+    world: World, monkeypatch: pytest.MonkeyPatch
+):
+    """The 300th push of the old day must not leave on the new one: the slot and the claim stay spent."""
+    start = datetime(2026, 12, 2, 23, 59, 30, tzinfo=timezone.utc)
+    world.users[UID] = _user(time_zone='Australia/Adelaide')
+    world.newest[UID] = start - timedelta(hours=30)
+    world.day_counts['2026-12-02'] = push.MAX_SENDS_PER_DAY - 1
+    _slow_read(world, monkeypatch, 40.0, 'dispatch')
+    assert world.run(start)[push.PAST_CUTOFF] == 1
+    assert world.sent == []
+    assert world.day_counts == {'2026-12-02': push.MAX_SENDS_PER_DAY} and UID in world.claims
+
+
+@pytest.mark.parametrize('time_zone, start', [
+    ('America/Los_Angeles', NOW.replace(minute=59, second=30)),
+    ('Asia/Kathmandu', datetime(2026, 12, 2, 5, 14, 30, tzinfo=timezone.utc)),
+])  # fmt: skip
+def test_a_dispatcher_read_that_outlasts_the_10_oclock_hour_hands_nothing_to_fcm(
+    world: World, monkeypatch: pytest.MonkeyPatch, time_zone: str, start: datetime
+):
+    world.users[UID] = _user(time_zone=time_zone)
+    world.newest[UID] = start - timedelta(hours=30)
+    _slow_read(world, monkeypatch, 40.0, 'dispatch')
+    assert world.run(start)[push.PAST_CUTOFF] == 1 and world.sent == []
+
+
+def test_a_dispatcher_read_that_outlasts_the_pass_hands_nothing_to_fcm(world: World, monkeypatch: pytest.MonkeyPatch):
+    """A worker stuck in the token read until after the pass was given up must not send when it wakes."""
+    _slow_read(world, monkeypatch, push.PASS_TIMEOUT_SECONDS + 1.0, 'dispatch')
+    assert world.run()[push.PAST_CUTOFF] == 1 and world.sent == []
+
+
+def test_the_real_transport_asks_the_sender_after_its_token_read_and_before_fcm(monkeypatch: pytest.MonkeyPatch):
+    """Below the dispatcher seam: the real dispatcher and the real per-user send, with only the
+    deletion marker, the token read and FCM itself replaced."""
+    import utils.notification_dispatch as dispatch_module
+    import utils.notifications as transport
+
+    events: List[str] = []
+    monkeypatch.setattr(transport, 'account_deletion_blocks_user_work', lambda uid: events.append('deletion') and False)
+    monkeypatch.setattr(transport.notification_db, 'get_all_tokens', lambda uid: events.append('tokens') or ['t-1'])
+    monkeypatch.setattr(transport, '_send_messages', lambda messages: events.append('fcm') or [])
+    monkeypatch.setattr(transport, '_collect_send_results', lambda response, tokens: (len(tokens), []))
+    dispatcher = dispatch_module.NotificationDispatcher(deletion_blocks=lambda uid: False)
+
+    def intent(answer: bool) -> dispatch_module.NotificationIntent:
+        return dispatch_module.NotificationIntent(
+            user_id=UID,
+            title='t',
+            body='b',
+            source='silent_device_push',
+            kind=NotificationKind.SILENT_DEVICE,
+            before_send=lambda: events.append('asked') or answer,
+        )
+
+    assert dispatcher.dispatch(intent(False)).delivered == 0
+    assert events == ['deletion', 'tokens', 'asked']
+    events.clear()
+    assert dispatcher.dispatch(intent(True)).delivered == 1
+    assert events == ['deletion', 'tokens', 'asked', 'fcm']
+    with pytest.raises(ValueError):
+        asyncio.run(dispatcher.dispatch_async(intent(True)))
 
 
 @pytest.mark.parametrize('end_field', ['finished_at', 'recorded_end'])
@@ -552,7 +665,9 @@ def _slow_read(world: World, monkeypatch: pytest.MonkeyPatch, seconds: float, st
     monkeypatch.setattr(push, 'monotonic', lambda: clock['at'])
     setattr(
         world,
-        {'newest': 'on_newest_read', 'fresh': 'on_fresh_read', 'claim': 'on_claim'}[step],
+        {'newest': 'on_newest_read', 'fresh': 'on_fresh_read', 'claim': 'on_claim', 'dispatch': 'on_dispatch_read'}[
+            step
+        ],
         lambda: clock.update(at=seconds),
     )
 
@@ -773,6 +888,9 @@ def test_a_tick_that_runs_out_of_budget_does_not_starve_the_same_accounts(
     clock = iter(range(1000))
     monkeypatch.setattr(push, 'monotonic', lambda: float(next(clock)))
     monkeypatch.setattr(push, 'PASS_BUDGET_SECONDS', 1.5)
+    # This clock moves a second per reading and a batch reads it three times an account: leave the
+    # batch that started inside the budget room to finish.
+    monkeypatch.setattr(push, 'CLAIM_GRACE_SECONDS', 60.0)
     for quarter in range(4):
         world.run(NOW.replace(minute=15 * quarter))
     assert len({intent.user_id for intent in world.sent}) == 32
@@ -909,7 +1027,7 @@ def test_the_reads_ask_for_paid_plans_the_account_again_and_its_newest_conversat
 
     created = datetime(2026, 11, 30, tzinfo=timezone.utc)
     ended = created + timedelta(minutes=20)
-    pieces = [{'recording_id': 'rec-0'}, {'recording_id': 'rec-9', 'start': 0.0}]
+    pieces = [{'recording_id': 'rec-0'}, {'recording_id': 'rec-9', 'start': 0.0}, {'recording_id': 'rec-0'}]
     client = _Firestore(
         [_Doc('a', {'subscription': {'plan': 'plus'}})],
         [_Doc('c1', {'created_at': created, 'finished_at': ended, 'source': 'omi', 'client_platform': 'ios'})],
@@ -918,8 +1036,10 @@ def test_the_reads_ask_for_paid_plans_the_account_again_and_its_newest_conversat
         [],
     )
     assert db.get_paid_plan_users(500, firestore_client=client) == [('a', {'subscription': {'plan': 'plus'}})]
-    assert db.get_newest_conversation('a', firestore_client=client) == NewestConversation(ended, 'omi', 'ios', None)
-    assert db.get_newest_conversation('a', firestore_client=client) == NewestConversation(created, 'omi', None, 'rec-9')
+    assert db.get_newest_conversation('a', firestore_client=client) == NewestConversation(ended, 'omi', 'ios', ())
+    assert db.get_newest_conversation('a', firestore_client=client) == NewestConversation(
+        created, 'omi', None, ('rec-0', 'rec-9')
+    )
     assert db.get_newest_conversation('a', firestore_client=client) is None
     assert db.get_newest_conversation('a', firestore_client=client) is None
 
