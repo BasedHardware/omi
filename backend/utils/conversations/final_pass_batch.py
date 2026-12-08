@@ -621,7 +621,7 @@ def _defer(uid, conversation, requeue, outcome: str, **details) -> FinalPassResu
 
 def _retry_after_seconds(error):
     response = getattr(error, 'response', None)
-    if getattr(response, 'status_code', None) != 429:
+    if response is None or getattr(response, 'status_code', None) != 429:
         return None
     value = response.headers.get('Retry-After')
     try:
