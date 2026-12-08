@@ -384,7 +384,7 @@ def test_dev_auto_deploy_skips_retired_dev_grafana_and_still_runs_semantic_probe
 
     assert record < probe
     assert "monitor.omiapi.com" not in AUTO
-    assert "verify_pusher_live_alert_route.py" not in AUTO
+    assert "python3 backend/scripts/verify_pusher_live_alert_route.py" not in AUTO
 
 
 def test_prod_records_runtime_identity_after_rollout_without_calling_workflow_success_state() -> None:

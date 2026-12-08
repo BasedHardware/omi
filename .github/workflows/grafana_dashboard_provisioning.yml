@@ -68,7 +68,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: grafana-dashboard-provisioning-${{ github.event.inputs.environment || 'prod' }}
+  group: grafana-dashboard-provisioning-${{ github.event_name == 'workflow_dispatch' && 'prod' || 'push' }}
   cancel-in-progress: false
 
 env:

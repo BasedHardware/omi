@@ -1372,6 +1372,22 @@ def test_desktop_collector_rejects_unqualified_allocation():
         )
 
 
+def test_patch_service_cpu_throttling_flag_enables_request_based_cpu():
+    module = _load_module()
+    rendered = module.patch_service(
+        _service(),
+        project_number='123',
+        base_revision='base',
+        latest_created_revision='base',
+        final_revision='final',
+        ingress_container_name='desktop-backend-1',
+        config_secret='cloud-run-gmp-config',
+        config_secret_version='7',
+        cpu_throttling=True,
+    )
+    assert rendered['spec']['template']['metadata']['annotations']['run.googleapis.com/cpu-throttling'] == 'true'
+
+
 def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
     root = SCRIPT.parents[2]
     config = yaml.safe_load((root / 'backend/deploy/cloud_run_gmp_sync.yaml').read_text())
