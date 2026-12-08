@@ -398,6 +398,14 @@ class IOSBetaSoakTests(unittest.TestCase):
         self.asc.responses[("GET", f"/v1/builds/{self.build_id}")] = (503, {})
         self.assertEqual(status(), train.SOAK_UNREADABLE)
 
+    def test_status_is_unreadable_for_a_future_upload_or_a_malformed_review_date(self):
+        self.build["attributes"]["uploadedDate"] = "2027-01-01T00:00:00+00:00"
+        self.assertEqual(_BETA_SOAK_STATUS_IMPLEMENTATION(self.build_id, now=self.now)[0], train.SOAK_UNREADABLE)
+        self.build["attributes"]["uploadedDate"] = "2026-12-04T00:00:00Z"
+        path = ("GET", f"/v1/builds/{self.build_id}/betaAppReviewSubmission")
+        self.asc.responses[path] = {"attributes": {"betaReviewState": "IN_REVIEW", "submittedDate": "garbage"}}
+        self.assertEqual(_BETA_SOAK_STATUS_IMPLEMENTATION(self.build_id, now=self.now)[0], train.SOAK_UNREADABLE)
+
     def test_requires_current_exact_group_installability(self):
         self.detail["externalBuildState"] = "BETA_APPROVED"
         self.assertIn("not installable", self.ready()[1])
@@ -838,7 +846,9 @@ class RunIOSTests(unittest.TestCase):
     def test_advance_mode_only_checks_the_phase_window(self):
         asc = FakeASC(live_responses())
         with patch.object(train, "ios_phased_release_action", return_value=("none", "phased rollout is 5.0h old (< 12h observation window)")) as check:
-            summary = train.run_ios(dry_run=False, release_date="2026-10-06", advance_only=True, asc=asc)
+            with patch.object(train, "ios_build_beta_soak") as soak:
+                summary = train.run_ios(dry_run=False, release_date="2026-10-06", advance_only=True, asc=asc)
+            soak.assert_not_called()  # the watch never selects a candidate to submit
         self.assertEqual(summary, "ios=advance (phased rollout is 5.0h old (< 12h observation window))")
         check.assert_called_once()
         self.assertEqual(asc.mutations(), [])
