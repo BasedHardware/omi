@@ -152,7 +152,7 @@ void main() {
     });
   }
 
-  // At the largest iOS text size the whole title reads (up to three lines) and the emoji fits its tile.
+  // At the largest iOS text size the whole title reads and the emoji fits its tile.
   testWidgets('largest text: the full title, the emoji inside its tile', (tester) async {
     tester.platformDispatcher.textScaleFactorTestValue = 3.2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
@@ -169,6 +169,18 @@ void main() {
         isTrue,
         reason: 'emoji $emojiRect inside tile $tileRect');
     await captureRenderFrame(tester, '011-mobile-ios-home-sample-largest-text');
+  });
+
+  testWidgets('largest text: the full Tagalog sample title', (tester) async {
+    tester.platformDispatcher.localesTestValue = const [Locale('tl')];
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+    tester.platformDispatcher.textScaleFactorTestValue = 3.2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpEmptyHome(tester, brightness: Brightness.light);
+
+    final title = find.descendant(of: row, matching: find.text('Ang unang araw mo kasama ang Omi'));
+    expect(tester.renderObject<RenderParagraph>(title).didExceedMaxLines, isFalse);
+    await captureRenderFrame(tester, '001-mobile-ios-home-sample-tagalog-largest-text');
   });
 
   testWidgets('default text: the sample row title stays one line', (tester) async {
