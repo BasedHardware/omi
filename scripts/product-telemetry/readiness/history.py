@@ -15,6 +15,10 @@ from zoneinfo import ZoneInfo
 
 NY = ZoneInfo("America/New_York")
 CALENDAR = ("week", "month")
+# First NY day after the 2026-12-05T23:37Z nam5 -> omi-uc1 cutover (SCA-6184).
+# Re-reading earlier days from omi-uc1 would overwrite stored pre-cutover history with copy timestamps.
+CUTOVER_FLOOR = datetime(2026, 12, 6, tzinfo=NY)
+CUTOVER_FLOOR_EPOCH = int(CUTOVER_FLOOR.timestamp())
 
 
 def local_midnight(epoch):
@@ -42,7 +46,14 @@ def window_start(end_midnight, days, previous=None):
     if previous is None:
         return int(default.timestamp())
     stored_from = local_midnight(history_start(previous))
-    resume = min(default, local_midnight(previous["cutoff"]))
+    stored_cutoff = local_midnight(previous["cutoff"])
+    resume = min(default, stored_cutoff)
+    if stored_cutoff >= CUTOVER_FLOOR:
+        floor = max(stored_from, CUTOVER_FLOOR)
+        if resume <= floor:
+            return int(floor.timestamp())
+        aligned = min(period_start(grain, resume) for grain in CALENDAR)
+        return int(max(aligned, floor).timestamp())
     if resume <= stored_from:
         return int(resume.timestamp())
     aligned = min(period_start(grain, resume) for grain in CALENDAR)
@@ -55,7 +66,10 @@ def _kept_calendar(grain, start_epoch, run_start, stored_from, stored_until):
         return False
     if period_end(grain, start_epoch) <= run_start:
         return True
-    # The run reads only the end of this period. The stored row must already be final.
+    # The run reads only the end of this period. The stored row must already be final,
+    # unless the run was clamped at the Firestore cutover floor to preserve pre-cutover history.
+    if start_epoch < CUTOVER_FLOOR_EPOCH and run_start == CUTOVER_FLOOR_EPOCH:
+        return True
     if max(start_epoch, stored_from) >= run_start:
         return False
     if period_end(grain, start_epoch) <= stored_until:

@@ -142,6 +142,17 @@ func TestEraseConfigPinsTheAuthoritativeFirestorePlane(t *testing.T) {
 			t.Fatal("erase listener started without a valid explicit marker database")
 		}
 	}
+	env["ERASE_FIRESTORE_PROJECT"] = "based-hardware"
+	env["ERASE_FIRESTORE_DATABASE"] = "omi-uc1"
+	if _, err := readConfig(envLookup(env), false); err != nil {
+		t.Fatalf("prod erase listener rejected omi-uc1: %v", err)
+	}
+	for _, db := range []string{"(default)", "omi-uc-1"} {
+		env["ERASE_FIRESTORE_DATABASE"] = db
+		if _, err := readConfig(envLookup(env), false); err == nil {
+			t.Fatalf("prod erase listener accepted unlisted database %q", db)
+		}
+	}
 	env["ERASE_FIRESTORE_DATABASE"] = "staging"
 	delete(env, "ERASE_FIRESTORE_PROJECT")
 	if _, err := readConfig(envLookup(env), false); err == nil {

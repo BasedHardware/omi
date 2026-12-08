@@ -135,6 +135,33 @@ def test_operator_clients_select_their_database():
                     for alias in node.names:
                         if alias.name in sdk_modules and alias.asname:
                             targets.update({f'{alias.asname}.{name}': keyword for name, keyword in selectors.items()})
+            # Also track simple aliases such as `fs = cast(Any, firestore)` or `factory = firestore.Client`.
+            for node in nodes:
+                value = None
+                names: list[str] = []
+                if isinstance(node, ast.Assign):
+                    value = node.value
+                    names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+                elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                    value = node.value
+                    names = [node.target.id]
+                if value is None or not names:
+                    continue
+                if (
+                    isinstance(value, ast.Call)
+                    and isinstance(value.func, ast.Name)
+                    and value.func.id == 'cast'
+                    and len(value.args) == 2
+                ):
+                    value = value.args[1]
+                rhs = ast.unparse(value)
+                for local_name in names:
+                    if rhs in targets:
+                        targets[local_name] = targets[rhs]
+                    elif any(f'{rhs}.{sel}' in targets for sel in selectors):
+                        for sel, keyword in selectors.items():
+                            if f'{rhs}.{sel}' in targets:
+                                targets[f'{local_name}.{sel}'] = keyword
             for node in nodes:
                 if not isinstance(node, ast.Call):
                     continue

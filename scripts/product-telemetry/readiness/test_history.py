@@ -64,7 +64,8 @@ class HistoryTest(unittest.TestCase):
             # The stored cutoff's day comes first when the refresh is late.
             ("2026-12-20", 7, stored, "2026-11-30"),
             ("2026-12-12", 30, stored, "2026-11-12"),
-            ("2026-12-22", 7, {**stored, "cutoff": epoch("2026-12-20") + 3600}, "2026-12-01"),
+            ("2026-12-22", 7, {**stored, "cutoff": epoch("2026-12-20") + 3600}, "2026-12-06"),
+            ("2027-01-22", 7, {**stored, "cutoff": epoch("2027-01-20") + 3600}, "2027-01-01"),
             # A stored history never grows backwards by itself.
             ("2026-12-06", 2, {**stored, "history_start": epoch("2026-12-03")}, "2026-12-03"),
         ]:
@@ -102,10 +103,15 @@ class HistoryTest(unittest.TestCase):
             "2026-12-19T09:00",
             "third",
         )
-        self.assertEqual(again[0]["window_start"], epoch("2026-12-01"))
+        # Stored history already extends past the 2026-12-06 omi-uc1 cutover floor, so refreshes clamp there
+        # instead of re-reading Dec 1-5 from omi-uc1 and keep the stored pre-cutover December month row.
+        self.assertEqual(again[0]["window_start"], epoch("2026-12-06"))
         series, _ = merge(series, latency, *again)
-        self.assertEqual(origin(series, "month"), {"2026-11-01": "old", "2026-12-01": "third"})
+        self.assertEqual(origin(series, "month"), {"2026-11-01": "old", "2026-12-01": "new"})
         self.assertEqual(origin(series, "week")["2026-11-30"], "new")
+        self.assertEqual(origin(series, "week")["2026-12-07"], "third")
+        self.assertEqual(origin(series, "day")["2026-12-05"], "new")
+        self.assertEqual(origin(series, "day")["2026-12-06"], "third")
         self.assertEqual(len(origin(series, "day")), 32)
 
     def test_refuses_windows_that_would_leave_a_gap_or_a_partial_period(self):
