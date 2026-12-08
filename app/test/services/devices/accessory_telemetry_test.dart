@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices/accessory_pairing_flow.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
-import 'package:omi/services/devices/models.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 
 const _id = '9BC33C07-6BC5-4526-B72E-F50D026E38A0';
