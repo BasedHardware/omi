@@ -7,6 +7,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
+from unittest.mock import Mock
 
 import anthropic
 import httpx
@@ -143,6 +144,20 @@ def test_ingest_sync_conversation_records_created_versus_merged(monkeypatch):
     )
     assert merged_result == ({'id': 'merged-row'}, False, [])
     assert recorded == [{'created': False, 'projected_size_bucket': None}]
+
+
+def test_python_admission_counts_only_a_committed_ordinary_sync_creation(monkeypatch):
+    row = {'id': 'new', 'status': 'completed', 'source': 'omi', 'data_protection_level': 'standard'}
+    monkeypatch.setattr(lifecycle_service.go_finalization, 'new_source_decision', lambda uid: ('python', 'not_member'))
+    assign = Mock(side_effect=[(row, True, []), (row, False, []), ({**row, 'v3_derived': True}, True, [])])
+    monkeypatch.setattr(conversations_db, 'assign_sync_conversation', assign)
+    record = Mock()
+    monkeypatch.setattr(lifecycle_service, 'record_admission', record)
+
+    for _ in range(3):
+        lifecycle_service.ingest_sync_conversation('uid', {'status': 'completed'})
+
+    record.assert_called_once_with('python', 'not_member')
 
 
 def test_lifecycle_service_allows_only_declared_transitions(lifecycle_store):

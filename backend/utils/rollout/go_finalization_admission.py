@@ -54,6 +54,10 @@ ADMISSIONS = Counter(
     'Ordinary-sync finalization admissions by engine and reason, counted once after the creating commit.',
     ['engine', 'reason'],
 )
+# Labeled counters have no samples until a child is created.
+for _engine, _reason in (('python', 'closed'), ('python', 'not_member'), ('go', 'admitted'), ('go', 'bucket')):
+    ADMISSIONS.labels(_engine, _reason)
+
 SWITCH_READS = Counter(
     'omi_go_finalization_switch_reads_total',
     'Go finalization switch refresh reads by result (open, closed, absent, error, event_loop).',
