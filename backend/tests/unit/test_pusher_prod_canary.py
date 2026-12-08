@@ -5,7 +5,7 @@ import json
 import pytest
 
 from scripts import pusher_prod_canary
-from scripts.listen_canary_routes import HOST, INCUMBENT, PATHS, SECOND_SLOT, URL_MAP
+from scripts.listen_canary_routes import HOST, INCUMBENT, RULE_PATHS, SECOND_SLOT, URL_MAP
 
 NAMESPACE = 'prod-omi-backend'
 
@@ -15,7 +15,7 @@ def listen_route(**target):
         'name': URL_MAP,
         'fingerprint': 'live',
         'hostRules': [{'hosts': [HOST], 'pathMatcher': 'api'}],
-        'pathMatchers': [{'name': 'api', 'pathRules': [{'paths': sorted(PATHS), **target}]}],
+        'pathMatchers': [{'name': 'api', 'pathRules': [{'paths': sorted(RULE_PATHS), **target}]}],
     }
 
 
