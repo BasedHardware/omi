@@ -24,8 +24,7 @@ PASSIVE_KINDS = frozenset({'media', 'background', 'bystander', 'noise'})
 PASSIVE_CONTENT_KINDS = frozenset({'media', 'noise'})
 # Consumers that write personal facts or commitments: the zero-owner guard applies to them.
 PERSONAL_CONSUMERS = frozenset({'memories', 'action_items', 'short_tasks'})
-# Speaker identity decisions that positively say a voice is not the owner. ``no_match``, ``ambiguous`` and
-# ``unknown`` decide nothing: on a day the owner profile matches poorly every segment reads that way.
+# Explicit non-owner labels are also used by transcript admission, which has no resolver receipt.
 NON_OWNER_STATUSES = frozenset({'not_user'})
 
 HOLLOW_REASON = 'hollow_envelope'
@@ -80,16 +79,16 @@ def admit_to_life_graph(conversation: Any) -> bool:
     return not excluded_by_r20261026_02(conversation)
 
 
-def owner_absence_conclusive(segments: Any) -> bool:
-    """True only when every segment positively says "not the owner": owner words are then a known zero.
+def owner_absence_conclusive(segments: Any, resolution: Any = None) -> bool:
+    """Require a non-owner decision for every segment (ruling: R-20261026-02).
 
-    A segment decides when its identity status is ``not_user``, or when a producer that records no identity status
-    sets ``is_user`` to False explicitly. Any owner segment, or any undecided one, makes the absence unknown, which
-    is never read as zero (as ``l1_admission.owner_word_count`` reads it).
+    A resolved receipt allows ``no_match`` to decide because the pass included the owner voiceprint.
+    ``unknown`` and ``ambiguous`` still abstain, including for enrolled users with too little evidence.
     """
     rows = list(segments or ())
     if not rows:
         return False
+    owner_compared = _field(resolution, 'status') == 'resolved' and _field(resolution, 'owner_profile_compared') is True
     for segment in rows:
         if _field(segment, 'is_user') is True:
             return False
@@ -97,7 +96,7 @@ def owner_absence_conclusive(segments: Any) -> bool:
         if status is None:
             if _field(segment, 'is_user') is not False:
                 return False
-        elif status not in NON_OWNER_STATUSES:
+        elif status not in NON_OWNER_STATUSES and not (status == 'no_match' and owner_compared):
             return False
     return True
 
@@ -110,7 +109,9 @@ def blocks_personal_extraction(conversation: Any, consumer: str) -> bool:
         return False
     if _field(conversation, 'source') == 'external_integration' or _user_authority(conversation):
         return False
-    return owner_absence_conclusive(_field(conversation, 'transcript_segments'))
+    return owner_absence_conclusive(
+        _field(conversation, 'transcript_segments'), _field(conversation, 'speaker_resolution')
+    )
 
 
 def fragment_title(title: Any) -> bool:

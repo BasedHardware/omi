@@ -561,6 +561,7 @@ def run_job(
     budget_seconds: float = RUN_BUDGET_SECONDS,
 ) -> str:
     """Execute (or resume) one dispatched generation. Raises on a retryable failure."""
+    from database.batch_go_privacy import push_conversation_deletion
     from database.batch_pipeline_conversation_purge import ArtifactUploadPending, PurgeCheckpointed, purge_conversation
 
     # The run's budget and its absolute RPC deadline start at entry: admission is debited too.
@@ -605,6 +606,8 @@ def run_job(
                 purge_conversation(uid, conversation_id, progress, clock=clock)
             if _owes_segments(client, job):
                 raise RuntimeError('batch purge finished with segment erasure still recorded')
+            if not push_conversation_deletion(uid, conversation_id):
+                raise RuntimeError('Go session purge notice unavailable')
         except RunSuperseded:
             finish('checkpointed')  # re-arms rewind and redrive; another owner remains untouched
             return 'superseded'

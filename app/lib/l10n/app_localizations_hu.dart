@@ -9098,6 +9098,17 @@ class AppLocalizationsHu extends AppLocalizations {
   String get syncStatusWaiting => 'Szinkronizálásra vár';
 
   @override
+  String get syncStatusAutoUploadOff => 'Automatikus feltöltés kikapcsolva';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Az automatikus feltöltés ki van kapcsolva, mert saját átírási szolgáltatót használsz. A „Szinkronizálás” elküldi ezeket a felvételeket az Omi-nak.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Az automatikus feltöltés ki van kapcsolva, mert az „Automatikus szinkronizálás” ki van kapcsolva. A „Szinkronizálás” elküldi ezeket a felvételeket az Omi-nak.';
+
+  @override
   String get syncStatusRetrying => 'A feldolgozás sikertelen — újrapróbálkozás';
 
   @override

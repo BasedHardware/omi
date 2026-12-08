@@ -9064,6 +9064,17 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncStatusWaiting => 'Đang chờ đồng bộ';
 
   @override
+  String get syncStatusAutoUploadOff => 'Tự động tải lên đang tắt';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Tự động tải lên đang tắt vì bạn đang dùng nhà cung cấp phiên âm riêng. “Đồng bộ” gửi các bản ghi này đến Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Tự động tải lên đang tắt vì “Tự động đồng bộ” đang tắt. “Đồng bộ” gửi các bản ghi này đến Omi.';
+
+  @override
   String get syncStatusRetrying => 'Không xử lý được — đang thử lại';
 
   @override

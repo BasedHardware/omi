@@ -9143,6 +9143,17 @@ class AppLocalizationsTl extends AppLocalizations {
   String get syncStatusWaiting => 'Naghihintay na mag-sync';
 
   @override
+  String get syncStatusAutoUploadOff => 'Naka-off ang awtomatikong pag-upload';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Naka-off ang awtomatikong pag-upload dahil gumagamit ka ng sarili mong transcription provider. Ipinapadala ng “I-sync” ang mga recording na ito sa Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Naka-off ang awtomatikong pag-upload dahil naka-off ang “Awtomatikong pag-sync”. Ipinapadala ng “I-sync” ang mga recording na ito sa Omi.';
+
+  @override
   String get syncStatusRetrying => 'Hindi naproseso — sinusubukang muli';
 
   @override

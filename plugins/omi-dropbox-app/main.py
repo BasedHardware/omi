@@ -23,6 +23,8 @@ from urllib.parse import quote, urlencode
 
 import requests
 from dotenv import load_dotenv
+import asyncio
+
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
@@ -39,6 +41,7 @@ from db import (
 )
 from models import Conversation, EndpointResponse
 from omi_plugin_auth import (
+    auth_ready,
     clear_oauth,
     finish_oauth,
     page_account,
@@ -401,7 +404,7 @@ async def home(request: Request, uid: str = Query(None), omi_token: str = Query(
             }
         )
 
-    if page_account(request, uid, omi_token) is None:
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
         return signin_required_page("Dropbox")
 
     tokens = get_dropbox_tokens(uid)
@@ -423,6 +426,7 @@ async def home(request: Request, uid: str = Query(None), omi_token: str = Query(
 
 @app.get("/health")
 async def health():
+    await asyncio.to_thread(auth_ready)
     """Health check endpoint."""
     return {"status": "healthy"}
 
@@ -441,7 +445,7 @@ async def check_setup(request: Request, uid: str = Query(...)):
 @app.get("/auth/dropbox")
 async def auth_dropbox(request: Request, uid: str = Query(...), omi_token: str = Query(None)):
     """Start Dropbox OAuth flow for the signed-in account."""
-    if page_account(request, uid, omi_token) is None:
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
         return signin_required_page("Dropbox")
 
     # A random state, held server-side per account and bound to this browser.

@@ -1065,6 +1065,7 @@ def workflow_gate_violations(
                 and job.get('permissions')
                 in (
                     {'contents': 'read', 'issues': 'write'},
+                    {'actions': 'write', 'contents': 'read', 'issues': 'write'},
                     {'contents': 'read', 'issues': 'read'},
                 )
                 and 'secrets' not in job

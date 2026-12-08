@@ -791,7 +791,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum(increase(omi_capture_retry_cap_total{outcome=\"would_quarantine\"}[7d]))",
+      "expression": "sum(increase(omi_capture_retry_cap_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-batch-pipeline-worker(-.*)?|omi-cloud-run-application-metrics\",outcome=\"would_quarantine\"}[7d]))",
       "file": "alerts/batch-queue-safety.json",
       "issues": [],
       "metrics": [
@@ -6677,6 +6677,23 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "(0.005 - (sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d])) / ((sum(increase(omi_translation_requests_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d])) + sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d]))) > 0))) / 0.005",
+      "file": "dashboards/omi-services/omi-translation.json",
+      "issues": [],
+      "metrics": [
+        "omi_translation_errors_total",
+        "omi_translation_requests_total"
+      ],
+      "owner_title": "Omi Translation Pipeline",
+      "owner_uid": "omi-translation-pipeline",
+      "panel": {
+        "id": 35,
+        "title": "Error Budget Remaining (99.5% SLO)"
+      },
+      "pointer": "/panels/8/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "(sum(rate(omi_fallback_total{from_mode=\"nllb\",to_mode=\"luna\"}[$__rate_interval])) / (sum(rate(omi_translation_requests_total[$__rate_interval])) > 0)) * 100",
       "file": "dashboards/omi-services/omi-translation.json",
       "issues": [
@@ -7144,7 +7161,7 @@
   ],
   "counts": {
     "explicit_bridge": 22,
-    "query_consumers": 462
+    "query_consumers": 463
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

@@ -10,11 +10,13 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
+from google.cloud.firestore_v1 import _helpers
 
+from database import conversations as conversations_db
 import database.notifications as notification_db
 from config import conversations_v3 as v3_config
 from config.memory_l1_admission import COMPOSER_REUSE_ENV
-from models.conversation import Conversation
+from models.conversation import Conversation, ConversationSpeakers
 from models.conversation_photo import ConversationPhoto
 from models.structured import ActionItem, Structured
 from models.daily_summary import DailySummaryResponse
@@ -185,6 +187,105 @@ def test_zero_owner_guard_blocks_only_a_conclusive_owner_absence(monkeypatch):
     assert not admission.blocks_personal_extraction({**bystander, 'source': 'external_integration'}, 'memories')
     off(monkeypatch, v3_config.QUALITY_GUARDS_ENV)
     assert not admission.blocks_personal_extraction(bystander, 'memories')
+
+
+def test_trap_a_no_voiceprint_and_unknown_voices_keep_personal_extraction():
+    row = card(
+        transcript_segments=[segment('unknown speech', sid=sid, status='unknown') for sid in ('a', 'b')],
+        speaker_resolution={'status': 'capture'},
+    )
+    assert not any(admission.blocks_personal_extraction(row, c) for c in admission.PERSONAL_CONSUMERS)
+
+
+@pytest.mark.parametrize('as_model', [False, True])
+def test_resolved_owner_comparison_blocks_personal_extraction_but_keeps_notes(monkeypatch, as_model):
+    fields = {
+        'transcript_segments': [segment('bystander speech', sid=sid, status='no_match') for sid in ('a', 'b')],
+        'speaker_resolution': {'status': 'resolved', 'owner_profile_compared': True},
+    }
+    row = _processed(**fields) if as_model else card(**fields)
+    for consumer in ('memories', 'action_items', 'short_tasks'):
+        assert admission.blocks_personal_extraction(row, consumer)
+    assert not admission.blocks_personal_extraction(row, 'notes')
+    off(monkeypatch, v3_config.QUALITY_GUARDS_ENV)
+    assert not admission.blocks_personal_extraction(row, 'memories')
+
+
+@pytest.mark.parametrize(
+    'resolution, statuses',
+    [
+        ({'status': 'resolved'}, ['no_match', 'no_match']),
+        ({'status': 'resolved', 'owner_profile_compared': None}, ['no_match', 'no_match']),
+        ({'status': 'resolved', 'owner_profile_compared': False}, ['no_match', 'no_match']),
+        ({'status': 'unavailable', 'owner_profile_compared': True}, ['no_match', 'no_match']),
+        ({'status': 'resolved', 'owner_profile_compared': True}, ['no_match', 'user']),
+        ({'status': 'resolved', 'owner_profile_compared': True}, ['ambiguous', 'ambiguous']),
+        ({'status': 'resolved', 'owner_profile_compared': True}, ['no_match', 'unknown']),
+    ],
+)
+def test_no_match_requires_a_receipt_and_every_voice_must_decide(resolution, statuses):
+    row = card(
+        transcript_segments=[segment('synthetic speech', sid=str(i), status=s) for i, s in enumerate(statuses)],
+        speaker_resolution=resolution,
+    )
+    assert not any(admission.blocks_personal_extraction(row, c) for c in admission.PERSONAL_CONSUMERS)
+
+
+@pytest.mark.parametrize(
+    'authority',
+    [
+        {'user_title': 'Synthetic title'},
+        {'source': 'external_integration'},
+        {'has_photos': True},
+        {'sync_relevance_user_kept': True},
+    ],
+)
+def test_user_authority_beats_a_resolved_owner_comparison(authority):
+    row = card(
+        transcript_segments=[segment('bystander speech', status='no_match')],
+        speaker_resolution={'status': 'resolved', 'owner_profile_compared': True},
+        **authority,
+    )
+    assert not admission.blocks_personal_extraction(row, 'action_items')
+
+
+def test_manual_owner_label_beats_a_resolved_owner_comparison():
+    row = card(
+        transcript_segments=[
+            segment('bystander speech', status='no_match'),
+            {
+                **segment('I am speaking here', sid='manual', is_user=True, status='no_match'),
+                'end': 4.0,
+                'speaker_label_source': 'manual',
+            },
+        ],
+        speaker_resolution={'status': 'resolved', 'owner_profile_compared': True},
+    )
+    assert not admission.blocks_personal_extraction(row, 'action_items')
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+def test_owner_comparison_receipt_round_trips_through_firestore_codec(level):
+    conversation = _processed(
+        speaker_resolution={'status': 'resolved', 'owner_profile_compared': True},
+        transcript_segments=[segment('bystander speech', status='no_match')],
+    )
+    assert 'owner_profile_compared' not in conversation.model_dump(mode='json')['speaker_resolution']
+    for mode in ('validation', 'serialization'):
+        assert 'owner_profile_compared' not in ConversationSpeakers.model_json_schema(mode=mode)['properties']
+
+    for compared in (True, None):
+        conversation.speaker_resolution.owner_profile_compared = compared
+        payload = conversations_db.encode_conversation_for_write(
+            'synthetic-uid', {**conversation.model_dump(), 'data_protection_level': level}, level
+        )
+        # Use the SDK's own Firestore Value encoding between the production write and read codecs.
+        stored = _helpers.decode_dict(_helpers.encode_dict(payload), None)
+        assert stored['speaker_resolution']['owner_profile_compared'] is compared
+        readable = conversations_db.prepare_conversation_for_read(stored, 'synthetic-uid')
+        restored = Conversation.model_validate(readable)
+        assert restored.speaker_resolution.owner_profile_compared is compared
+        assert admission.blocks_personal_extraction(restored, 'memories') is bool(compared)
 
 
 def _processed(**fields):
@@ -704,3 +805,24 @@ def test_retained_native_finish_card_survives_the_quality_guard():
     retained = planner.build('owner', natural, recordings, prior)
     assert fresh['home_hidden']
     assert retained['home_hidden'] is False and retained[policy.NATIVE_MANUAL_NOTES_VISIBILITY] == receipt
+
+
+def test_integration_redaction_strips_owner_profile_compared_receipt():
+    from models.conversation import ConversationSpeakers
+    from utils.conversations.render import conversation_to_dict, redact_conversation_for_integration
+
+    conv = _processed(
+        speaker_resolution=ConversationSpeakers(
+            status='resolved',
+            version=1,
+            participant_speaker_ids=[0],
+            owner_profile_compared=True,
+        ),
+    )
+    raw = conv.model_dump()
+    assert raw['speaker_resolution'].get('owner_profile_compared') is True
+    assert 'owner_profile_compared' not in redact_conversation_for_integration(raw)['speaker_resolution']
+    assert (
+        'owner_profile_compared'
+        not in redact_conversation_for_integration(conversation_to_dict(conv))['speaker_resolution']
+    )

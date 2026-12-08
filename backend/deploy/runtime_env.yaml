@@ -3552,6 +3552,18 @@ environments:
             secret:
               name: prod-omi-backend-secrets
               key: MCP_OAUTH_CLIENTS_JSON
+          OMI_PLUGIN_SIGNER_JSON:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_SIGNER_JSON
+          OMI_PLUGIN_VERIFY_KEYS:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_VERIFY_KEYS
+          OMI_PLUGIN_TRANSPORT_JSON:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_TRANSPORT_JSON
           NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
           SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST: {value: vi7SA9ckQCe4ccobWNxlbdcNdC23, category: rollout}
           CONVERSATIONS_V3_STAGE:
@@ -3817,6 +3829,18 @@ environments:
             secret:
               name: prod-omi-backend-secrets
               key: POSTHOG_PROJECT_API_KEY
+          OMI_PLUGIN_SIGNER_JSON:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_SIGNER_JSON
+          OMI_PLUGIN_VERIFY_KEYS:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_VERIFY_KEYS
+          OMI_PLUGIN_TRANSPORT_JSON:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_TRANSPORT_JSON
           PROACTIVITY_REDIS_HOST:
             config_map:
               name: prod-omi-backend-config
@@ -4182,6 +4206,15 @@ environments:
               version: latest
             MCP_OAUTH_CLIENTS_JSON:
               secret: MCP_OAUTH_CLIENTS_JSON
+              version: latest
+            OMI_PLUGIN_SIGNER_JSON:
+              secret: OMI_PLUGIN_SIGNER_JSON
+              version: latest
+            OMI_PLUGIN_VERIFY_KEYS:
+              secret: OMI_PLUGIN_VERIFY_KEYS
+              version: latest
+            OMI_PLUGIN_TRANSPORT_JSON:
+              secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
             PLAY_ACCOUNT_ID_HMAC_KEY:
               secret: PLAY_ACCOUNT_ID_HMAC_KEY
@@ -4864,6 +4897,15 @@ environments:
             DREAM_AGENT_FEEDBACK_SALT:
               secret: DREAM_AGENT_FEEDBACK_SALT
               version: latest
+            OMI_PLUGIN_SIGNER_JSON:
+              secret: OMI_PLUGIN_SIGNER_JSON
+              version: latest
+            OMI_PLUGIN_VERIFY_KEYS:
+              secret: OMI_PLUGIN_VERIFY_KEYS
+              version: latest
+            OMI_PLUGIN_TRANSPORT_JSON:
+              secret: OMI_PLUGIN_TRANSPORT_JSON
+              version: latest
           env:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
@@ -5526,6 +5568,15 @@ environments:
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
+            OMI_PLUGIN_SIGNER_JSON:
+              secret: OMI_PLUGIN_SIGNER_JSON
+              version: latest
+            OMI_PLUGIN_VERIFY_KEYS:
+              secret: OMI_PLUGIN_VERIFY_KEYS
+              version: latest
+            OMI_PLUGIN_TRANSPORT_JSON:
+              secret: OMI_PLUGIN_TRANSPORT_JSON
+              version: latest
           env:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
@@ -6170,6 +6221,15 @@ environments:
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
+            OMI_PLUGIN_SIGNER_JSON:
+              secret: OMI_PLUGIN_SIGNER_JSON
+              version: latest
+            OMI_PLUGIN_VERIFY_KEYS:
+              secret: OMI_PLUGIN_VERIFY_KEYS
+              version: latest
+            OMI_PLUGIN_TRANSPORT_JSON:
+              secret: OMI_PLUGIN_TRANSPORT_JSON
+              version: latest
           env:
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
@@ -6749,6 +6809,15 @@ environments:
               version: '1'
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
+              version: latest
+            OMI_PLUGIN_SIGNER_JSON:
+              secret: OMI_PLUGIN_SIGNER_JSON
+              version: latest
+            OMI_PLUGIN_VERIFY_KEYS:
+              secret: OMI_PLUGIN_VERIFY_KEYS
+              version: latest
+            OMI_PLUGIN_TRANSPORT_JSON:
+              secret: OMI_PLUGIN_TRANSPORT_JSON
               version: latest
           env:
             CONVERSATION_TERMINAL_FAMILY_MODE:

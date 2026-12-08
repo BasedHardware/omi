@@ -151,7 +151,7 @@ class MobileStandardBatch {
   Future<void> _initialize() async {
     _initializing = true;
     try {
-      await buffer.initialize(now: now());
+      await buffer.initialize(now: now(), background: !visibility.value.foreground);
       _bufferReady = true;
       final bytes = await freeDiskBytes();
       if (bytes == null || bytes < 512 * 1024 * 1024 || _closed) return;

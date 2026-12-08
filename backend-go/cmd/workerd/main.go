@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -55,12 +56,23 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if migrate {
 		defer store.Close()
 		defer endStartup()
-		if migrationErr := store.Migrate(startup); migrationErr != nil {
-			reportQueueError(logger, "migrate", migrationErr)
-			return errors.New("could not migrate PostgreSQL queue")
-		}
-		return nil
+		return migrateWorkerd(startup, store, cfg.databaseURL, logger)
 	}
+	return serveWorkerd(ctx, startup, endStartup, cfg, store, registry, logger)
+}
+
+func migrateWorkerd(ctx context.Context, store *queue.Store, databaseURL string, logger *slog.Logger) error {
+	if err := store.Migrate(ctx); err != nil {
+		reportQueueError(logger, "migrate", err)
+		return errors.New("could not migrate PostgreSQL queue")
+	}
+	if err := migrateSession(ctx, databaseURL); err != nil {
+		return errors.New("could not migrate PostgreSQL session log")
+	}
+	return nil
+}
+
+func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, cfg config, store *queue.Store, registry *prometheus.Registry, logger *slog.Logger) error {
 	if readyErr := store.Ready(startup); readyErr != nil {
 		reportQueueError(logger, "ready", readyErr)
 		endStartup()
@@ -78,6 +90,18 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 			logger.Warn("could not close finalization adapters")
 		}
 	}()
+	var sessionLog *sessionRuntime
+	if key := os.Getenv("GO_BATCH_SESSION_EDGE_KEY"); key != "" {
+		sessionLog, err = openSessionRuntime(ctx, startup, cfg, store, registry, os.LookupEnv, key, logger)
+		if err != nil {
+			endStartup()
+			store.Close()
+			return err
+		}
+		defer sessionLog.close()
+		cfg.sessionHandler = sessionLog.handler
+	}
+
 	eraseServer, closeErase, err := openEraseServer(startup, cfg, store, logger)
 	endStartup()
 	if err != nil {
@@ -102,7 +126,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	registry.MustRegister(newStrandedCollector(workers), newCustomerWaitCollector(store))
 
 	return serve(ctx, cfg, store, workers, registry, func(ctx context.Context) {
-		maintenance.run(ctx, logger)
+		runWorkerMaintenance(ctx, logger, &maintenance, sessionLog)
 	}, func(mux *http.ServeMux) {
 		if status := maintenance.finalizationStatusHandler(cfg); status != nil {
 			mux.Handle("POST "+finalizationStatusPath, status)
@@ -116,4 +140,11 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 // Values from the signal context are kept; its cancellation is not.
 func workerParent(signal context.Context) (context.Context, context.CancelFunc) {
 	return context.WithCancel(context.WithoutCancel(signal))
+}
+
+func runWorkerMaintenance(ctx context.Context, logger *slog.Logger, maintenance *finalizationRuntime, session *sessionRuntime) {
+	var group sync.WaitGroup
+	group.Go(func() { maintenance.run(ctx, logger) })
+	session.run(ctx, logger)
+	group.Wait()
 }

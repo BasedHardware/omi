@@ -211,7 +211,8 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     # Drafts defer the gate. Superseded pull_request runs stay neutral.
     assert "github.event.pull_request.draft" in gate
     assert (
-        "if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() }}" in gate
+        "if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}"
+        in gate
     )
     assert 'if: ${{ always() }}' not in gate.split('    steps:\n', 1)[0]
     gate_needs = next(line for line in gate.splitlines() if line.strip().startswith('needs:'))

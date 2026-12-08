@@ -9088,6 +9088,17 @@ class AppLocalizationsEs extends AppLocalizations {
   String get syncStatusWaiting => 'Esperando para sincronizar';
 
   @override
+  String get syncStatusAutoUploadOff => 'Subida automática desactivada';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'La subida automática está desactivada porque usas tu propio proveedor de transcripción. «Sinc» envía estas grabaciones a Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'La subida automática está desactivada porque «Sincronización automática» está desactivada. «Sinc» envía estas grabaciones a Omi.';
+
+  @override
   String get syncStatusRetrying => 'No se pudo procesar — reintentando';
 
   @override

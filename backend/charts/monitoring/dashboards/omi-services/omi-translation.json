@@ -366,7 +366,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "${datasource}"
+        "uid": "gmp-cloud-run"
       },
       "fieldConfig": {
         "defaults": {
@@ -415,7 +415,11 @@
       "type": "stat",
       "targets": [
         {
-          "expr": "(0.005 - (sum(increase(nllb_requests_total{status!=\"ok\",status!=\"unsupported_target\",status!=\"unsupported_source\"}[30d])) / (sum(increase(nllb_requests_total{status!=\"unsupported_target\",status!=\"unsupported_source\"}[30d])) > 0))) / 0.005",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "(0.005 - (sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d])) / ((sum(increase(omi_translation_requests_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d])) + sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d]))) > 0))) / 0.005",
           "legendFormat": "budget"
         }
       ]

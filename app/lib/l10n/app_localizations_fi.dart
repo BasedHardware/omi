@@ -9061,6 +9061,17 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncStatusWaiting => 'Odottaa synkronointia';
 
   @override
+  String get syncStatusAutoUploadOff => 'Automaattinen lähetys pois päältä';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Automaattinen lähetys on pois päältä, koska käytät omaa litterointipalveluasi. ”Synkronoi” lähettää nämä tallenteet Omiin.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Automaattinen lähetys on pois päältä, koska ”Automaattinen synkronointi” on pois päältä. ”Synkronoi” lähettää nämä tallenteet Omiin.';
+
+  @override
   String get syncStatusRetrying => 'Käsittely epäonnistui — yritetään uudelleen';
 
   @override

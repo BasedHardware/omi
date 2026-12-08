@@ -1,0 +1,166 @@
+"""Post-commit notices from the customer-data plane to the Go session log."""
+
+import hashlib
+import logging
+import os
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from google.cloud import firestore_v1 as firestore
+
+from config.go_batch import workerd_endpoint, workerd_url
+from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
+from database.batch_account_authority_schema import (
+    PRIVACY_COLLECTION,
+    data_protection_denies,
+    account_recording_policy_denies,
+)
+
+logger = logging.getLogger(__name__)
+PATH = '/internal/batch/privacy'
+
+
+def _target() -> tuple[str, str] | None:
+    if os.getenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'true').strip().lower() in {'0', 'false', 'no', 'off'}:
+        return None
+    origin, audience = workerd_endpoint()
+    if not origin and not audience:
+        return None
+    parsed = urlsplit(origin)
+    if (
+        parsed.scheme != 'https'
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+        or not audience
+    ):
+        raise ValueError('explicit workerd HTTPS origin and OIDC audience required')
+    return origin + PATH, audience
+
+
+def authority_fields(family: str, previous: dict, patch: dict | None, merge: bool | None) -> dict:
+    """Project only batch policy in the same transaction as the source write."""
+    following = {} if patch is None or merge is False else previous.copy()
+    for field, value in (patch or {}).items():
+        if value is firestore.DELETE_FIELD:
+            following.pop(field, None)
+        else:
+            following[field] = value
+    if family == 'users':
+        fields = {
+            'go_user_refused': patch is None
+            or data_protection_denies(following)
+            or account_recording_policy_denies(following)
+        }
+    else:
+        fields = deletion_fields(patch is not None, following)
+    return {**fields, 'go_revision': firestore.SERVER_TIMESTAMP}
+
+
+def legacy_projection_enabled() -> bool:
+    """Keep the refresh source current even when HTTP delivery is disabled."""
+    return bool(workerd_url())
+
+
+def project_legacy_authority(transaction, client, reference, before, patch, merge) -> None:
+    key = hashlib.sha256(reference.id.encode()).hexdigest()
+    owner = client.collection(PRIVACY_COLLECTION).document(key)
+    fields = authority_fields(reference.parent.id, before, patch, merge)
+    transaction.set(owner, {**fields, 'go_owner_key': key}, merge=True)
+
+
+def write_user_with_projection(client, uid: str, patch: dict, *, merge: bool | None = None) -> None:
+    """Keep the legacy user mutation and the Go projection atomic."""
+    from database._client import run_transactional
+    from database.batch_account_authority import write_account_authority
+
+    user = client.collection('users').document(uid)
+    operation_id = uuid4().hex
+
+    @firestore.transactional
+    def commit(transaction):
+        write_account_authority(transaction, user, patch, operation_id=operation_id, merge=merge, client=client)
+
+    run_transactional(client, commit, transient=True)
+    push_owner_privacy(client, uid)
+
+
+def deletion_fields(exists: bool, data: dict) -> dict:
+    status = normalize_account_deletion_status(marker_exists=exists, raw_status=data.get('wipe_status'))
+    return {
+        'go_deletion_refused': account_deletion_blocks_access(status),
+        # A grace-period intent still permits restore. Destructive cleanup starts
+        # with an immediate intent or when a worker claims the grace wipe.
+        'go_deleting': status in {'pending', 'retrying', 'running', 'failed', 'completed'}
+        or data.get('wipe_auth_deleted_at') is not None,
+    }
+
+
+def _send(target: tuple[str, str], body: dict) -> None:
+    from google.auth.transport.requests import Request as GoogleRequest
+    from google.oauth2.id_token import fetch_id_token
+
+    url, audience = target
+    request = GoogleRequest()
+    with request.session as session:
+
+        def auth_request(url, method='GET', body=None, headers=None, timeout=None, **kwargs):
+            return request(url, method, body, headers, timeout=2, **kwargs)
+
+        token = fetch_id_token(auth_request, audience)
+        with session.post(
+            url,
+            json={'version': 1, **body},
+            headers={'Authorization': f'Bearer {token}'},
+            allow_redirects=False,
+            timeout=(1, 2),
+            stream=True,
+        ) as response:
+            if response.status_code != 204:
+                raise RuntimeError('privacy notice rejected')
+
+
+def push_owner_privacy(client, uid: str) -> None:
+    """Use the current committed revision, even when a later writer won the race."""
+    try:
+        target = _target()
+        if target is None:
+            return
+        key = hashlib.sha256(uid.encode()).hexdigest()
+        row = client.collection(PRIVACY_COLLECTION).document(key).get(timeout=2, retry=None).to_dict() or {}
+        revision = row.get('go_revision')
+        if revision is None:
+            return
+        deleting = row.get('blocked') is True or row.get('go_deleting') is True
+        refused = deleting or any(
+            row.get(field) is True for field in ('purging', 'go_user_refused', 'go_deletion_refused')
+        )
+        staging = {'purge_staging': True} if not deleting and row.get('go_user_refused') is True else {}
+        _send(
+            target,
+            {
+                'uid': uid,
+                'revision': revision.rfc3339(),
+                'generation': row.get('generation', 0),
+                'memo_token': row.get('memo_token') or '',
+                'state': 'refused' if refused else 'allowed',
+                'deleting': deleting,
+                **staging,
+            },
+        )
+    except Exception as error:
+        logger.warning('Go batch privacy push failed (%s)', type(error).__name__)
+
+
+def push_conversation_deletion(uid: str, conversation_id: str, *, required: bool = False) -> bool:
+    try:
+        target = _target()
+        if target is not None:
+            url, audience = target
+            _send((url + '/conversation-delete', audience), {'uid': uid, 'conversation_id': conversation_id})
+        return target is not None or not required
+    except Exception as error:
+        logger.warning('Go batch conversation deletion push failed (%s)', type(error).__name__)
+        return False

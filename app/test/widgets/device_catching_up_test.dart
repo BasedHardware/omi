@@ -143,8 +143,10 @@ Wal _phone({int minutes = 60, String? conversationId}) => _wal(minutes: minutes)
 
 void main() {
   Future<PendingWorkStore> pump(WidgetTester tester, _Sync sync,
-      {List<PendingWorkItem> pending = const [], List<ServerConversation> conversations = const []}) async {
-    SharedPreferences.setMockInitialValues({});
+      {List<PendingWorkItem> pending = const [],
+      List<ServerConversation> conversations = const [],
+      Map<String, Object> prefs = const {}}) async {
+    SharedPreferences.setMockInitialValues(prefs);
     await SharedPreferencesUtil.init();
     final store = PendingWorkStore(
       loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, items: pending, attentionUnseenCount: 0)),
@@ -291,6 +293,83 @@ void main() {
     expect(onDevice, findsNothing, reason: 'nothing is on the pendant: no "On Device 0s"');
     expectQuiet();
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  // A third-party transcription provider turns automatic upload off: the tile must not claim an
+  // upload the app will not start, and must agree with On the Way, which it opens.
+  group('automatic upload off', () {
+    const customStt = {'customSttConfig': '{"provider":"deepgramLive"}'};
+    final off = find.byKey(const Key('device_stat_auto_upload_off'));
+
+    testWidgets('phone audio waiting for a manual Sync reads Automatic upload off, never Uploading', (tester) async {
+      await pump(tester, _Sync(wals: [_phone(minutes: 83)]), prefs: customStt);
+      expect(find.descendant(of: off, matching: find.text('Automatic upload off')), findsOneWidget);
+      expect(valueOf(tester, off), '1h 23m');
+      expect(find.text('Uploading'), findsNothing);
+      expect(find.byKey(const Key('device_stat_uploading')), findsNothing);
+      await tester.tap(off);
+      await tester.pumpAndSettle();
+      expect(find.byType(OnTheWayPage), findsOneWidget, reason: 'the tile still opens On the Way');
+      expect(find.text('Automatic upload off'), findsOneWidget, reason: 'and that page says the same');
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('the Auto-Sync switch off reads the same', (tester) async {
+      await pump(tester, _Sync(wals: [_phone(minutes: 20)]), prefs: const {'autoSyncOfflineRecordings': false});
+      expect(valueOf(tester, off), '20m');
+      expect(find.text('Uploading'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('with pendant audio too it never says the phone audio is uploading', (tester) async {
+      await pump(tester, _Sync(wals: [_wal(minutes: 180), _phone(minutes: 20)..timerStart += 4 * 3600]),
+          prefs: customStt);
+      expect(valueOf(tester, off), '20m');
+      expect(find.text('20m uploading'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('while a manual Sync runs the audio is uploading', (tester) async {
+      await pump(tester, _Sync(wals: [_phone(minutes: 83)], state: const SyncState(status: SyncStatus.syncing)),
+          prefs: customStt);
+      expect(off, findsNothing);
+      expect(find.byKey(const Key('device_stat_uploading')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    // A manual Sync tried it once and it failed: nothing retries it while automatic upload is off.
+    testWidgets('a recording a Sync already tried reads Automatic upload off, never Uploading', (tester) async {
+      for (final prefs in <Map<String, Object>>[
+        customStt,
+        const {'autoSyncOfflineRecordings': false}
+      ]) {
+        await pump(tester, _Sync(wals: [_phone(minutes: 20)..retryCount = 1]), prefs: prefs);
+        expect(find.descendant(of: off, matching: find.text('Automatic upload off')), findsOneWidget, reason: '$prefs');
+        expect(valueOf(tester, off), '20m');
+        expect(find.text('Uploading'), findsNothing, reason: '$prefs');
+        expect(find.byKey(const Key('device_stat_uploading')), findsNothing, reason: '$prefs');
+        await tester.tap(off);
+        await tester.pumpAndSettle();
+        expect(find.byType(OnTheWayPage), findsOneWidget);
+        expect(find.text('Automatic upload off'), findsOneWidget, reason: 'On the Way says the same: $prefs');
+        expect(find.text('Waiting to sync'), findsNothing, reason: '$prefs');
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('with automatic upload on, a recording due a retry is still uploading', (tester) async {
+      await pump(tester, _Sync(wals: [_phone(minutes: 20)..retryCount = 1]));
+      expect(off, findsNothing);
+      expect(valueOf(tester, find.byKey(const Key('device_stat_uploading'))), '20m');
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('a backup copy of a saved conversation shows no tile for it', (tester) async {
+      await pump(tester, _Sync(wals: [_phone(minutes: 20, conversationId: 'conv-1')]), prefs: customStt);
+      expect(off, findsNothing);
+      expect(find.text('Automatic upload off'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
   });
 
   testWidgets('audio on the pendant and phone uploads share one tile', (tester) async {

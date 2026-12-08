@@ -10842,6 +10842,18 @@
     "syncStatusBackedUp": "Backed up",
     "syncStatusBackingUp": "Syncing…",
     "syncStatusWaiting": "Waiting to sync",
+    "syncStatusAutoUploadOff": "Automatic upload off",
+    "@syncStatusAutoUploadOff": {
+        "description": "Offline Sync row status for a recording on the phone that is not uploaded by itself because automatic upload is off. Replaces Waiting to sync."
+    },
+    "autoUploadOffCustomStt": "Automatic upload is off because you use your own transcription provider. Sync sends these recordings to Omi.",
+    "@autoUploadOffCustomStt": {
+        "description": "One line on Offline Sync and On the Way when recordings stay on the phone because a third-party transcription provider is selected. Sync is the existing Sync button."
+    },
+    "autoUploadOffAutoSync": "Automatic upload is off because Auto-Sync is turned off. Sync sends these recordings to Omi.",
+    "@autoUploadOffAutoSync": {
+        "description": "One line on Offline Sync and On the Way when recordings stay on the phone because the Auto-Sync switch in device settings is off. Sync is the existing Sync button."
+    },
     "syncStatusRetrying": "Couldn’t process — retrying",
     "syncStatusFailed": "Failed — tap Retry",
     "syncStatusFileUnavailable": "File unavailable",

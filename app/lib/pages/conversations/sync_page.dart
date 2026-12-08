@@ -10,7 +10,8 @@ import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
-import 'package:omi/pages/conversations/sync_pending_work.dart' show walAttentionLabel;
+import 'package:omi/pages/conversations/sync_pending_work.dart'
+    show AutoUploadOffLine, walAttentionLabel, walWaitingLabel;
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
@@ -20,6 +21,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
+import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/sync_confirmation.dart';
 import 'widgets/sync_error_card.dart';
@@ -71,7 +73,7 @@ class WalListItem extends StatelessWidget {
     return null;
   }
 
-  (Color, String) _rowStatus(BuildContext context, bool hasError) {
+  (Color, String) _rowStatus(BuildContext context, bool hasError, AutoUploadOff? uploadOff) {
     final l = context.l10n;
     // Listed as synced, but the server produced no conversation from it.
     if (wal.serverHeld) return (OmiColors.textTertiary, l.transcriptionUnavailable);
@@ -91,6 +93,8 @@ class WalListItem extends StatelessWidget {
       case WalSyncDisplayState.uploaded:
         return (OmiColors.textSecondary, l.syncDetailsTranscribing);
       case WalSyncDisplayState.retrying:
+        // No retry starts by itself while automatic upload is off.
+        if (uploadOff != null && walWaitsForManualSync(wal)) return (OmiColors.textTertiary, l.syncStatusAutoUploadOff);
         return (OmiColors.textSecondary, l.syncStatusRetrying);
       case WalSyncDisplayState.failed:
         return (OmiColors.danger, l.syncStatusFailed);
@@ -106,7 +110,10 @@ class WalListItem extends StatelessWidget {
       case WalSyncDisplayState.waiting:
         // A backup copy of a saved conversation is kept on the phone; it is not waiting its turn.
         if (walIsConversationCopy(wal)) return (OmiColors.textTertiary, l.storageOnThisPhone);
-        return (OmiColors.textTertiary, l.syncStatusWaiting);
+        // Nothing moves audio off the device by itself either: it says where it is, as the
+        // multi-file page does.
+        if (uploadOff != null && walIsOnDevice(wal)) return (OmiColors.textTertiary, l.syncStatusOnDevice);
+        return (OmiColors.textTertiary, walWaitingLabel([wal], l, uploadOff));
       case WalSyncDisplayState.syncing:
         return (OmiColors.textTertiary, l.syncStatusWaiting);
     }
@@ -158,7 +165,8 @@ class WalListItem extends StatelessWidget {
       builder: (context, syncProvider, child) {
         final hasError = syncProvider.failedWal?.id == wal.id;
         final displayState = wal.syncDisplayState;
-        final (statusColor, statusLabel) = _rowStatus(context, hasError);
+        final (statusColor, statusLabel) =
+            _rowStatus(context, hasError, autoUploadOffShown(syncing: syncProvider.syncState.isSyncing));
         final start = recordingStart;
         final time = start == null ? null : OmiDateFormat.of(context).time(start);
         final duration = OmiDuration.compact(wal.seconds, context.l10n);
@@ -819,6 +827,9 @@ class _SyncPageState extends State<SyncPage> {
                     children: [
                       const SizedBox(height: 16),
                       _buildProcessCard(syncProvider),
+                      AutoUploadOffLine(
+                          wals: syncProvider.derivedWals.pendingWork,
+                          off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
                       const OnDeviceChargerWaitLine(),
                       const SizedBox(height: 16),
                       _buildConversationsCreatedCard(syncProvider),

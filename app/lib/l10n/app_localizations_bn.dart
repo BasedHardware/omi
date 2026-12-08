@@ -9066,6 +9066,17 @@ class AppLocalizationsBn extends AppLocalizations {
   String get syncStatusWaiting => 'সিঙ্কের অপেক্ষায়';
 
   @override
+  String get syncStatusAutoUploadOff => 'স্বয়ংক্রিয় আপলোড বন্ধ';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'আপনি নিজের ট্রান্সক্রিপশন প্রদানকারী ব্যবহার করেন বলে স্বয়ংক্রিয় আপলোড বন্ধ আছে। “সিঙ্ক করুন” এই রেকর্ডিংগুলি Omi-তে পাঠায়।';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      '“স্বয়ংক্রিয় সিঙ্ক” বন্ধ থাকায় স্বয়ংক্রিয় আপলোড বন্ধ আছে। “সিঙ্ক করুন” এই রেকর্ডিংগুলি Omi-তে পাঠায়।';
+
+  @override
   String get syncStatusRetrying => 'প্রক্রিয়া করা যায়নি — আবার চেষ্টা চলছে';
 
   @override

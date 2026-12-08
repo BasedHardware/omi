@@ -15,6 +15,8 @@ from urllib.parse import quote, urlencode
 
 import requests
 from dotenv import load_dotenv
+import asyncio
+
 from fastapi import Depends, FastAPI, Request, Query, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 
@@ -31,6 +33,7 @@ from db import (
 )
 from models import ChatToolResponse
 from omi_plugin_auth import (
+    auth_ready,
     clear_oauth,
     finish_oauth,
     page_account,
@@ -1010,7 +1013,7 @@ async def root(request: Request, uid: str = Query(None), omi_token: str = Query(
             }
         }
 
-    if page_account(request, uid, omi_token) is None:
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
         return signin_required_page("Google Calendar")
 
     tokens = get_google_tokens(uid)
@@ -1131,7 +1134,7 @@ async def google_auth(request: Request, uid: str = Query(...), omi_token: str = 
     """Start Google OAuth2 flow for the signed-in account."""
     if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
         raise HTTPException(status_code=500, detail="Google OAuth credentials not configured")
-    if page_account(request, uid, omi_token) is None:
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
         return signin_required_page("Google Calendar")
 
     # A random state, held server-side per account and bound to this browser.
@@ -1311,6 +1314,7 @@ async def update_calendar(request: Request):
 
 @app.get("/health")
 async def health_check():
+    await asyncio.to_thread(auth_ready)
     """Health check endpoint."""
     return {"status": "healthy", "service": "google-calendar-omi"}
 
