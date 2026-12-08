@@ -1080,6 +1080,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       'oldest_pending_age_seconds': now.millisecondsSinceEpoch ~/ 1000 - oldestEnd,
       'exhausted_retry_count': stale.where((w) => w.retryCount >= walMaxAutoRetries).length,
       'coverage_wait_count': stale.where((w) => syncWalHasUnresolvedCoverage(w.filePath)).length,
+      'on_device_only_count': stale.where((w) => w.onDeviceOnly).length,
     };
     try {
       if (_staleWalTelemetry != null) {
@@ -1169,13 +1170,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
     if (!await _purgeDeletedAccountWalsAtLoad(generation)) return;
 
-    // Fix any inconsistent WAL states from old implementations
-    await WalFileManager.migrateInconsistentWals(
-      _wals,
-      persist: () async {
-        await _saveWalsToFile(generation);
-      },
-    );
+    await WalFileManager.migrateInconsistentWals(_wals, persist: () async => _saveWalsToFile(generation));
+    await _reconcileConfirmedLiveOnDeviceWals(generation);
     if (!_isCurrent(generation)) {
       if (!_walReady.isCompleted) _walReady.complete();
       return;
