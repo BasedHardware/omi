@@ -179,10 +179,12 @@ class DebugLogManager {
         error.message == 'No data from device' ? RingDiagnosticReason.firstDataTimeout : RingDiagnosticReason.deadline,
       );
     }
+    final errorText = error.toString();
     final payload = <String, Object?>{
       'ts': _timestamp(),
       'level': 'ERROR',
-      'message': message ?? error.toString(),
+      'message': message ?? errorText,
+      if (message != null && errorText.isNotEmpty && errorText != message) 'error': errorText,
       if (stack != null) 'stack': stack.toString(),
       if (extra.isNotEmpty) 'extra': extra,
     };
