@@ -1158,6 +1158,7 @@
         ".github/workflows/desktop_backend_prod.yml"
       ],
       "tests": [
+        "tests/unit/test_dev_finops_deploy_contract.py",
         "tests/unit/test_render_backend_runtime_env.py",
         "tests/unit/test_tts_deploy_contract.py"
       ],
@@ -1234,6 +1235,30 @@
       "checks": [],
       "invariants": [
         "registered deployment workflows select their existing backend contract tests"
+      ]
+    },
+    {
+      "id": "finops_deploy_contracts",
+      "risk": "medium",
+      "sources": [
+        ".github/workflows/desktop_backend_prod.yml",
+        ".github/workflows/desktop_backend_auto_dev.yml",
+        ".github/actions/deploy-backend-stack/action.yml",
+        ".github/actions/deploy-projection-pump/action.yml",
+        ".github/workflows/gcp_backend_pusher_auto_deploy.yml",
+        ".github/workflows/gcp_backend_pusher.yml",
+        ".github/workflows/grafana_dashboard_provisioning.yml",
+        ".github/workflows/gcp_cloud_run_metrics_egress.yml",
+        "backend/deploy/staging/deploy.sh"
+      ],
+      "tests": [
+        "tests/unit/test_dev_finops_deploy_contract.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "every Cloud Run service GMP sidecar attachment uses --config-env rather than minting Secret Manager versions",
+        "non-prod Cloud Run deploy paths preserve request-based CPU throttling",
+        "active workflows do not target retired dev monitoring host monitor.omiapi.com"
       ]
     }
   ]
