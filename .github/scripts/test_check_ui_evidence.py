@@ -133,7 +133,47 @@ class UIEvidenceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("adds or modifies 51 evidence files (limit 50)", result.stderr)
 
-    def test_bloat_checks_both_directories_of_a_move_and_fails_on_missing_base(self) -> None:
+    def test_bloat_allows_pure_multi_directory_deletions(self) -> None:
+        for slug in ("slug-a", "slug-b", "slug-c"):
+            self.write(f".agent-artifacts/ui-evidence/{slug}/shot.png", "old")
+        self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        for slug in ("slug-a", "slug-b", "slug-c"):
+            self.git("rm", "-r", f".agent-artifacts/ui-evidence/{slug}")
+        self.commit()
+        result = self.run_bloat_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_bloat_rejects_modifications_across_multiple_directories(self) -> None:
+        self.write(".agent-artifacts/ui-evidence/slug-a/shot.png", "old")
+        self.write(".agent-artifacts/ui-evidence/slug-b/shot.png", "old")
+        self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.write(".agent-artifacts/ui-evidence/slug-a/shot.png", "new-a")
+        self.write(".agent-artifacts/ui-evidence/slug-b/shot.png", "new-b")
+        self.commit()
+        result = self.run_bloat_check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("touches 2 top-level evidence directories (limit 1)", result.stderr)
+        self.assertIn("'slug-a', 'slug-b'", result.stderr)
+
+    def test_bloat_counts_only_non_delete_paths_toward_the_directory_cap(self) -> None:
+        # Deleting slug-b while editing slug-a is one directory: status D is
+        # excluded from `slugs`, matching the file-count cap.
+        self.write(".agent-artifacts/ui-evidence/slug-a/shot.png", "old")
+        self.write(".agent-artifacts/ui-evidence/slug-b/shot.png", "old")
+        self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("rm", ".agent-artifacts/ui-evidence/slug-b/shot.png")
+        self.write(".agent-artifacts/ui-evidence/slug-a/shot.png", "edited")
+        self.write(".agent-artifacts/ui-evidence/slug-a/added.png", "new")
+        self.commit()
+        result = self.run_bloat_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_bloat_move_counts_only_the_destination_directory_and_fails_on_missing_base(self) -> None:
+        # --no-renames reports a move as a deletion plus an addition. The deleted
+        # source directory does not count; only the destination does.
         self.write(IMAGE, "screenshot")
         self.commit()
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
@@ -141,8 +181,7 @@ class UIEvidenceTests(unittest.TestCase):
         self.git("mv", IMAGE, ".agent-artifacts/ui-evidence/another-pr/moved.png")
         self.commit()
         result = self.run_bloat_check()
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("touches 2 top-level evidence directories (limit 1)", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotEqual(self.run_bloat_check("missing-base").returncode, 0)
 
     def test_no_ui_passes_without_body(self) -> None:
