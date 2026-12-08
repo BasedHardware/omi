@@ -19,12 +19,22 @@ def _stripe_sub(uid: str = "uid-1") -> scanner.StripeSub:
     )
 
 
-def test_firestore_database_defaults_to_default_and_follows_env(monkeypatch):
+import pytest
+
+
+def test_firestore_database_defaults_to_omi_uc1_for_prod_and_default_for_dev(monkeypatch):
     monkeypatch.delenv("FIRESTORE_DATABASE_ID", raising=False)
-    assert scanner.firestore_database() == "(default)"
+    monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
+    assert scanner.firestore_database("based-hardware") == "omi-uc1"
+    assert scanner.firestore_database() == "omi-uc1"
+    assert scanner.firestore_database("based-hardware-dev") == "(default)"
 
     monkeypatch.setenv("FIRESTORE_DATABASE_ID", "omi-uc1")
-    assert scanner.firestore_database() == "omi-uc1"
+    assert scanner.firestore_database("based-hardware") == "omi-uc1"
+
+    monkeypatch.setenv("FIRESTORE_DATABASE_ID", "(default)")
+    with pytest.raises(ValueError, match="FIRESTORE_DATABASE_ID"):
+        scanner.firestore_database("based-hardware")
 
 
 def test_compare_firestore_targets_the_selected_database(monkeypatch):

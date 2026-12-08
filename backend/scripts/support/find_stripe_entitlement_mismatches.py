@@ -40,20 +40,16 @@ from config.plan_catalog import (  # noqa: E402 - path bootstrap above is intent
     PAID_PLAN_IDS,
     RECOGNIZED_STRIPE_PRICE_PLAN_TYPES,
 )
+from database.operator_firestore import operator_firestore_database  # noqa: E402
 
 DEFAULT_PRICE_TO_PLAN = {price_id: plan.value for price_id, plan in RECOGNIZED_STRIPE_PRICE_PLAN_TYPES.items()}
 ENV_PRICE_PLAN_KEYS = {env_var: plan.value for env_var, plan in BILLING_ENV_VAR_PLAN_TYPES.items()}
 PAID_PLANS = set(PAID_PLAN_IDS)
 
 
-def firestore_database() -> str:
-    """The Firestore database this run reads.
-
-    Mirrors ``backend/scripts/finops/run_unit_cost.py``: an unset variable keeps the
-    historical ``(default)`` (nam5) target, and the value is recorded in the output
-    so a readback names the database it actually read.
-    """
-    return os.environ.get("FIRESTORE_DATABASE_ID") or "(default)"
+def firestore_database(project: str = "based-hardware") -> str:
+    """The Firestore database this run reads (omi-uc1 for production, explicit env/dev otherwise)."""
+    return operator_firestore_database(project)
 
 
 @dataclass
@@ -184,7 +180,7 @@ def build_stripe_source_of_truth(
 def compare_firestore(project: str, stripe_by_uid: dict[str, StripeSub]) -> list[Mismatch]:
     from google.cloud import firestore
 
-    db = firestore.Client(project=project, database=firestore_database())
+    db = firestore.Client(project=project, database=firestore_database(project))
     mismatches: list[Mismatch] = []
 
     for uid, stripe_sub in sorted(stripe_by_uid.items()):
@@ -271,7 +267,7 @@ def main() -> int:
 
     result = {
         "project": args.project,
-        "firestore_database": firestore_database(),
+        "firestore_database": firestore_database(args.project),
         "scanned_at": datetime.now(timezone.utc).isoformat(),
         "stripe_statuses": args.statuses,
         "stripe_paid_uid_count": len(stripe_by_uid),

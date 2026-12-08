@@ -46,9 +46,8 @@ def window_start(end_midnight, days, previous=None):
     if previous is None:
         return int(default.timestamp())
     stored_from = local_midnight(history_start(previous))
-    stored_cutoff = local_midnight(previous["cutoff"])
-    resume = min(default, stored_cutoff)
-    if stored_cutoff >= CUTOVER_FLOOR:
+    resume = min(default, local_midnight(previous["cutoff"]))
+    if end_midnight >= CUTOVER_FLOOR:
         floor = max(stored_from, CUTOVER_FLOOR)
         if resume <= floor:
             return int(floor.timestamp())
@@ -92,7 +91,8 @@ def merge(previous_series, previous_latency, series, latency):
         raise ValueError("The stored history is newer than this run")
     if run_start <= stored_from:
         return {**series, "history_start": run_start}, latency
-    if stored_until < run_start:
+    cutover_seam = run_start == CUTOVER_FLOOR_EPOCH and stored_until >= int((CUTOVER_FLOOR - timedelta(days=1)).timestamp())
+    if stored_until < run_start and not cutover_seam:
         raise ValueError("The new window starts after the stored history ends; widen it with --days")
 
     def keep(period, start_epoch):
