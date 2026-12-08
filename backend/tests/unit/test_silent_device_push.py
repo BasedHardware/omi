@@ -387,8 +387,7 @@ def test_an_unreadable_daily_count_sends_nothing(world: World, monkeypatch: pyte
 
 
 def test_the_default_cap_is_a_few_times_the_measured_daily_flow():
-    # reach.json, 2026-12-02: 94 pushable owners crossed 48 hours a day. The flow at 24 hours is
-    # not measured yet; until it is, the cap also bounds a normal day (see `daily_cap` in the pass log).
+    # Prod dry run, 2026-12-08: about 130 pushable owners cross 24 hours a day.
     assert push.MAX_SENDS_PER_DAY == 300
 
 

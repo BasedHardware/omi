@@ -61,11 +61,12 @@ MIN_GAP = timedelta(days=7)
 # spell could earn two pushes.
 assert SILENT_UNTIL <= SILENT_AFTER + MIN_GAP
 
-# Hard ceiling on pushes per UTC day, across all accounts. About three times the daily flow of
-# newly silent owners measured at 48 hours (94 a day, 2026-12-02); the flow at 24 hours is not
-# measured yet, so until the pass log shows it the cap may also bound a normal day. An account
-# it leaves out is still in its window at its next 10:00. In a capture outage, when every owner
-# looks silent, it holds the damage to this many.
+# Hard ceiling on pushes per UTC day, across all accounts. A little over twice the measured
+# daily flow of newly silent owners (about 130 a day cross 24 hours, prod dry run 2026-12-08),
+# so after the first day, which also reaches the owners already 48 to 72 hours silent (319 in
+# that dry run), it only binds when something is wrong: a capture outage makes every owner look
+# silent, and the cap holds the damage to this many. An account it leaves out is still in its
+# window at its next 10:00.
 MAX_SENDS_PER_DAY = 300
 # Ceiling on the paid-plan read of one pass, about three times today's paid accounts.
 MAX_PAID_ACCOUNTS_PER_PASS = 20000
