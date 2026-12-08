@@ -1020,10 +1020,16 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
     # builder runner; the projection pump inherits it from integration.
     settle_older = ('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', 'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '1')
     recovery_dsn = ('GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', 'GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', '2')
+    # SCA-4373: Step 0 mounts both versioned secrets on the four managed API/sync roles.
+    batch_step0 = {
+        ('GO_BATCH_SESSION_EDGE_KEY', 'go-batch-session-edge-key', '1'),
+        ('GO_BATCH_SESSION_UID_ALLOWLIST', 'go-batch-session-uid-allowlist', '1'),
+    }
     pinned = {
-        ('services', 'backend'): {(_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'), settle_older, recovery_dsn},
+        ('services', 'backend'): {(_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'), settle_older, recovery_dsn}
+        | batch_step0,
         **{
-            ('services', name): {settle_older, recovery_dsn}
+            ('services', name): {settle_older, recovery_dsn} | batch_step0
             for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration')
         },
         ('services', 'backend-projection-pump'): {settle_older},
