@@ -157,9 +157,10 @@ preflight: `PR preflight passed: 41 checks in 167.67s` (exit 0). UI screenshot,
 file-size, invariant, failure-class, backend compatibility/isolation/source
 closure and the other selected repository checks passed without exceptions.
 The actual Offline Sync page is also rendered with hermetic provider fixtures
-and bundled fonts by `sync_edge_throttle_render_test.dart`. Its screenshot lives
-at `.agent-artifacts/ui-evidence/sync-poll-storm/001-mobile-ios-sync-edge-paused.png`
-and was visually inspected. Screenshot command from `app/`:
+and bundled fonts by `sync_edge_throttle_render_test.dart`. The screenshot was
+visually inspected. The tracked copy was pruned from the tree; recover it from
+git history for the commit that added the sync-poll-storm UI evidence.
+Screenshot command from `app/`:
 
 ```sh
 flutter test --no-pub --dart-define=OMI_SYNC_UI_EVIDENCE_DIR=../.agent-artifacts/ui-evidence/sync-poll-storm test/widgets/sync_edge_throttle_render_test.dart --reporter expanded
