@@ -246,6 +246,8 @@ env:
     value: "0"
   - name: RECORD_SEAL_OVERLAP_TRIM_ENABLED
     value: "true"
+  - name: BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED
+    value: "off"
   - name: BATCH_PIPELINE_SERVING_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_WORKER_ENABLED
