@@ -15220,7 +15220,7 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String get trialChargeDeclinedMessage => 'Omi planın başlamadı. Açmak için kartını güncelle.';
+  String get trialChargeDeclinedMessage => 'Omi planınız başlamadı. Açmak için kartınızı güncelleyin.';
 
   @override
   String paymentDeclinedMessage(Object plan) {

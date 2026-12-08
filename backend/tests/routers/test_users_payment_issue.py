@@ -55,6 +55,8 @@ def _client(
                 'metadata': {'uid': 'fixture-user'},
                 'current_period_start': NOW - 86400,
                 'trial_end': trial_end,
+                'trial_start': NOW - 8 * 86400,
+                'start_date': NOW - 8 * 86400,
                 'latest_invoice': 'in_1',
                 'currency': 'usd',
                 'collection_method': 'charge_automatically',
@@ -134,6 +136,12 @@ def test_declined_first_trial_charge_is_reported_as_its_own_kind_and_stays_basic
     assert body['payment_issue'] == {'status': 'past_due', 'plan': 'unlimited_v2', 'kind': 'trial_charge_declined'}
     assert body['subscription']['plan'] == 'basic'
     assert stripe_calls == ['sub_1', 'in_1']
+
+
+def test_renewal_body_carries_no_kind_on_the_wire(monkeypatch):
+    body, _ = _client(monkeypatch)
+
+    assert 'kind' not in body['payment_issue']
 
 
 def test_declined_first_trial_charge_is_not_reported_after_stripe_stopped_retrying(monkeypatch):

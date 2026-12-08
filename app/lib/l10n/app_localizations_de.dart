@@ -15320,7 +15320,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get trialChargeDeclinedMessage =>
-      'Dein Omi-Abo wurde nicht gestartet. Aktualisiere deine Karte, um es einzuschalten.';
+      'Ihr Omi-Abo wurde nicht gestartet. Aktualisieren Sie Ihre Karte, um es zu aktivieren.';
 
   @override
   String paymentDeclinedMessage(Object plan) {

@@ -694,12 +694,24 @@ def _trial_decline_event(event_id='evt-trial-decline'):
     event['id'] = event_id
     subscription = event['data']['object']
     subscription['trial_end'] = subscription['current_period_start']
+    subscription['trial_start'] = subscription['start_date'] = subscription['trial_end'] - 7 * 86400
     return event
 
 
 @pytest.fixture
-def trial_lane(recovery_lane):
+def trial_lane(recovery_lane, monkeypatch):
     recovery_lane.invoice['next_payment_attempt'] = 1758900000
+    recovery_lane.time_zone = 'America/Los_Angeles'
+    recovery_lane.hour = 14
+
+    def time_zone(uid):
+        recovery_lane.calls.append(('time_zone', uid))
+        return recovery_lane.time_zone
+
+    monkeypatch.setattr(payment.notification_db, 'get_user_time_zone', time_zone)
+    monkeypatch.setattr(
+        payment.billing_recovery, 'local_hour', lambda zone, now=None: recovery_lane.hour if zone else None
+    )
     return recovery_lane
 
 
@@ -747,13 +759,75 @@ def test_trial_decline_dry_run_claims_and_sends_nothing(trial_lane, monkeypatch,
         tasks = BackgroundTasks()
         await payment._handle_stripe_event(_trial_decline_event(), tasks)
         await tasks()
-        assert trial_lane.calls == [('write', 'user-fixture'), ('invoice', 'in-recovery')]
+        assert trial_lane.calls == [
+            ('write', 'user-fixture'),
+            ('invoice', 'in-recovery'),
+            ('time_zone', 'user-fixture'),
+        ]
         assert trial_lane.claims == set()
         assert trial_lane.notifications == []
 
     with caplog.at_level('INFO', logger=payment.logger.name):
         asyncio.run(run())
-    assert 'trial decline push dry_run would_send uid=user-fixture' in caplog.text
+    assert (
+        'trial decline push skipped mode=dry_run quiet=False uid=user-fixture invoice=in-recovery local_hour=14'
+        in caplog.text
+    )
+
+
+@pytest.mark.parametrize('hour', [22, 23, 0, 7])
+def test_trial_decline_push_in_quiet_hours_claims_nothing_and_a_later_trigger_still_sends(
+    trial_lane, monkeypatch, caplog, hour
+):
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'on')
+    trial_lane.hour = hour
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(_trial_decline_event(), tasks)
+        await tasks()
+        assert trial_lane.claims == set()
+        assert trial_lane.notifications == []
+
+        # The same invoice, delivered again after 08:00: it still sends once.
+        trial_lane.hour = 9
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(_trial_decline_event('evt-trial-decline-redelivered'), tasks)
+        await tasks()
+        assert trial_lane.notifications == [TRIAL_PUSH]
+
+    with caplog.at_level('INFO', logger=payment.logger.name):
+        asyncio.run(run())
+    assert f'trial decline push skipped mode=on quiet=True uid=user-fixture invoice=in-recovery local_hour={hour}' in (
+        caplog.text
+    )
+
+
+def test_trial_decline_push_with_no_stored_time_zone_is_treated_as_quiet(trial_lane, monkeypatch):
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'on')
+    trial_lane.time_zone = None
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(_trial_decline_event(), tasks)
+        await tasks()
+        assert trial_lane.claims == set()
+        assert trial_lane.notifications == []
+
+    asyncio.run(run())
+
+
+def test_renewal_push_reads_no_time_zone_and_ignores_quiet_hours(trial_lane, monkeypatch):
+    trial_lane.hour = 23
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(_recovery_event(), tasks)
+        await tasks()
+        assert ('time_zone', 'user-fixture') not in trial_lane.calls
+        assert [n['title'] for n in trial_lane.notifications] == ['Payment declined']
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize('renewal_switch', [None, 'off'])

@@ -28,6 +28,7 @@ from urllib.parse import urljoin
 
 from database import (
     apps as apps_db,
+    notifications as notification_db,
     users as users_db,
     conversations as conversations_db,
     memories as memories_db,
@@ -1464,7 +1465,8 @@ async def _schedule_payment_recovery_notification(
 
     One push per owner and invoice: a declined renewal (PAYMENT_RECOVERY_NOTIFICATION_ENABLED) or a
     declined first charge after a trial (TRIAL_DECLINE_PUSH_MODE off|dry_run|on). Both use the same
-    kind, so the same opt-out and quiet hours apply, and the same tap target.
+    kind, dispatcher and tap target. Neither reads the app's notification setting. Only the trial push
+    checks quiet hours (22:00 to 08:00 in the stored time zone; unknown zone counts as quiet).
     """
     renewal_enabled = payment_recovery_notification_enabled()
     trial_mode = trial_decline_push_mode()
@@ -1486,22 +1488,23 @@ async def _schedule_payment_recovery_notification(
     if not isinstance(invoice_id, str) or not invoice_id.strip():
         raise ValueError('Payment recovery notification requires a current invoice id')
     issue = billing_recovery.payment_recovery_notification_issue(uid, subscription_obj, previous_attributes, invoice)
-    if issue is None:
+    if issue is None or not billing_recovery.push_switched_on(issue, renewal_enabled, trial_mode):
         return
     if issue.kind == billing_recovery.TRIAL_CHARGE_DECLINED:
-        if trial_mode == 'off':
+        hour = billing_recovery.local_hour(await run_blocking(db_executor, notification_db.get_user_time_zone, uid))
+        quiet = billing_recovery.in_quiet_hours(hour)
+        if trial_mode == 'dry_run' or quiet:
+            # Claims nothing, so a later trigger for this invoice can still send.
+            logger.info(
+                'trial decline push skipped mode=%s quiet=%s uid=%s invoice=%s local_hour=%s',
+                trial_mode,
+                quiet,
+                uid,
+                invoice_id.strip(),
+                hour,
+            )
             return
-        if trial_mode == 'dry_run':
-            # Claims nothing and sends nothing: turning the switch on later still sends for a live invoice.
-            logger.info('trial decline push dry_run would_send uid=%s', uid)
-            return
-        title = billing_recovery.TRIAL_DECLINE_NOTIFICATION_TITLE
-        body = billing_recovery.TRIAL_DECLINE_NOTIFICATION_BODY
-    else:
-        if not renewal_enabled:
-            return
-        title = billing_recovery.PAYMENT_RECOVERY_NOTIFICATION_TITLE
-        body = billing_recovery.PAYMENT_RECOVERY_NOTIFICATION_BODY
+    title, body = billing_recovery.notification_copy(issue)
     claimed = await run_blocking(db_executor, claim_payment_recovery_notification, uid, invoice_id.strip())
     if not claimed:
         return

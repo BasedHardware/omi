@@ -101,7 +101,15 @@ def test_chosen_cancellations_and_foreign_subscriptions_are_not_payment_issues(o
 
 
 def _trial_ended(**overrides):
-    return _stripe_sub(**{'trial_end': NOW - DAY, 'current_period_start': NOW - DAY, **overrides})
+    return _stripe_sub(
+        **{
+            'trial_end': NOW - DAY,
+            'current_period_start': NOW - DAY,
+            'trial_start': NOW - 8 * DAY,
+            'start_date': NOW - 8 * DAY,
+            **overrides,
+        }
+    )
 
 
 def _retrying_invoice(**overrides):
@@ -119,6 +127,65 @@ def test_renewal_kind_is_unchanged():
 
     assert issue == PaymentIssue(status='past_due', plan=PlanType.unlimited_v2)
     assert issue.kind == 'renewal_declined'
+
+
+def test_trial_that_began_with_the_subscription_is_a_trial_charge():
+    issue = billing_recovery.payment_issue_from_stripe(
+        'uid-1', _trial_ended(trial_start=NOW - 8 * DAY + 5, start_date=NOW - 8 * DAY), _retrying_invoice()
+    )
+
+    assert issue is not None and issue.kind == 'trial_charge_declined'
+
+
+@pytest.mark.parametrize(
+    'overrides',
+    [
+        # Free time added 60 days after the subscription started: it already paid, so no "did not start".
+        {'trial_start': NOW - 8 * DAY, 'start_date': NOW - 68 * DAY},
+        {'trial_start': None},
+        {'start_date': None},
+    ],
+)
+def test_trial_added_to_a_subscription_that_already_ran_shows_nothing(overrides):
+    assert billing_recovery.payment_issue_from_stripe('uid-1', _trial_ended(**overrides), _retrying_invoice()) is None
+
+
+@pytest.mark.parametrize(
+    'zone, utc_hour, expected',
+    [
+        ('UTC', 12, 12),
+        ('America/Los_Angeles', 12, 4),
+        ('Asia/Tokyo', 12, 21),
+        ('Not/AZone', 12, None),
+        ('', 12, None),
+        (None, 12, None),
+    ],
+)
+def test_local_hour_reads_the_stored_zone(zone, utc_hour, expected):
+    now = datetime(2026, 12, 8, utc_hour, 30, tzinfo=timezone.utc)
+
+    assert billing_recovery.local_hour(zone, now) == expected
+
+
+@pytest.mark.parametrize(
+    'hour, quiet', [(21, False), (22, True), (23, True), (0, True), (7, True), (8, False), (None, True)]
+)
+def test_quiet_hours_are_22_to_08_and_an_unknown_zone_is_quiet(hour, quiet):
+    assert billing_recovery.in_quiet_hours(hour) is quiet
+
+
+def test_each_kind_has_its_own_switch_and_copy():
+    trial = PaymentIssue(status='past_due', plan=PlanType.unlimited_v2, kind='trial_charge_declined')
+    renewal = PaymentIssue(status='past_due', plan=PlanType.unlimited_v2)
+
+    assert billing_recovery.push_switched_on(trial, renewal_enabled=True, trial_mode='off') is False
+    assert billing_recovery.push_switched_on(trial, renewal_enabled=False, trial_mode='dry_run') is True
+    assert billing_recovery.push_switched_on(renewal, renewal_enabled=False, trial_mode='on') is False
+    assert billing_recovery.notification_copy(trial) == (
+        'Your card was declined',
+        'Your Omi plan did not start. Update your card to turn it on.',
+    )
+    assert billing_recovery.notification_copy(renewal)[0] == 'Payment declined'
 
 
 def test_trial_decline_stops_once_stripe_stops_retrying():

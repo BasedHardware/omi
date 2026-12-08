@@ -350,7 +350,7 @@ def test_refusals_happen_before_any_charge(monkeypatch, kwargs, expected_amount,
 
 
 def test_a_declined_first_charge_after_a_trial_is_never_switched(monkeypatch):
-    trial_first_charge = _sub(trial_end=NOW - 2 * DAY)
+    trial_first_charge = _sub(trial_end=NOW - 2 * DAY, trial_start=NOW - 367 * DAY)
     fake = _Stripe(monkeypatch, sub=trial_first_charge, invoice=_invoice(next_payment_attempt=NOW + DAY))
     assert (
         _billing_recovery.payment_issue_from_stripe(UID, fake.sub, fake.invoices['in_yearly']).kind
