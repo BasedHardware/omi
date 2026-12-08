@@ -161,6 +161,63 @@
       },
       "runs_on": "ubuntu-latest"
     },
+    "backend-hermetic-e2e.yml/cancel-failed-hermetic-e2e-merge-group": {
+      "budget_p50_minutes": 1,
+      "display_name": "Cancel merge-group run (Hermetic Backend E2E failure)",
+      "expected_merge_group_runs_per_day": 2,
+      "expected_runs_class": "merge-group-failures",
+      "expected_runs_per_day": 0,
+      "if": "${{ github.event_name == 'merge_group' && failure() }}",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": "hermetic-e2e-merge-group",
+      "owner": "CI maintainers",
+      "rationale": "Failure-only coordinator on a standard Linux runner; provisionally budget two invocations per day at the one-minute cap.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "backend-hermetic-e2e.yml/cancel-failed-listen-pusher-stack-gauntlet-merge-group": {
+      "budget_p50_minutes": 1,
+      "display_name": "Cancel merge-group run (Listen Pusher Stack Gauntlet failure)",
+      "expected_merge_group_runs_per_day": 2,
+      "expected_runs_class": "merge-group-failures",
+      "expected_runs_per_day": 0,
+      "if": "${{ github.event_name == 'merge_group' && failure() }}",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": "listen-pusher-stack-gauntlet-merge-group",
+      "owner": "CI maintainers",
+      "rationale": "Failure-only coordinator on a standard Linux runner; provisionally budget two invocations per day at the one-minute cap.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "backend-hermetic-e2e.yml/cancel-failed-sync-cloud-tasks-stack-gauntlet-merge-group": {
+      "budget_p50_minutes": 1,
+      "display_name": "Cancel merge-group run (Sync Cloud Tasks Stack Gauntlet failure)",
+      "expected_merge_group_runs_per_day": 2,
+      "expected_runs_class": "merge-group-failures",
+      "expected_runs_per_day": 0,
+      "if": "${{ github.event_name == 'merge_group' && failure() }}",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": "sync-cloud-tasks-stack-gauntlet-merge-group",
+      "owner": "CI maintainers",
+      "rationale": "Failure-only coordinator on a standard Linux runner; provisionally budget two invocations per day at the one-minute cap.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
     "backend-hermetic-e2e.yml/hermetic-e2e": {
       "budget_p50_minutes": 3,
       "display_name": "Hermetic Backend E2E",
@@ -250,7 +307,7 @@
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 207,
-      "if": "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() }}",
+      "if": "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
@@ -263,7 +320,7 @@
         "sync-cloud-tasks-stack-gauntlet-merge-group"
       ],
       "owner": "CI maintainers",
-      "rationale": "Defers draft PR runs until ready_for_review and fails closed on cancelled merge_group siblings.",
+      "rationale": "Defers draft PR runs until ready_for_review and fails closed on cancelled merge_group siblings. Keep the required gate active after merge-group cancellation.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -401,8 +458,9 @@
     "backend-slow-timing-tests.yml/slow-timing-tests": {
       "budget_p50_minutes": 3,
       "display_name": "Slow timing / ${{ matrix.test_file }}",
-      "expected_runs_class": "main-push-forecast",
-      "expected_runs_per_day": 120,
+      "expected_nightly_runs_per_day": 1,
+      "expected_runs_class": "scheduled-nightly",
+      "expected_runs_per_day": 1,
       "if": null,
       "matrix": {
         "test_file": [
@@ -413,7 +471,7 @@
       "matrix_size": 2,
       "needs": [],
       "owner": "Backend CI maintainers",
-      "rationale": "SCA-1994: two isolated standard Linux jobs per main commit; local calls take 2s and 19s, with a conservative 3-minute p50 including setup and 120 main commits/day forecast. No PR runner minutes; SCA-1998/SCA-1999 track restoration.",
+      "rationale": "SCA-1994: one pinned nightly invocation with two independent standard Linux jobs budgeted at 3 minutes each; standalone dispatch stays available for diagnostics.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -654,6 +712,44 @@
       "needs": [],
       "owner": "CI maintainers",
       "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "desktop-swift-ci.yml/cancel-failed-desktop-swift-release-compile": {
+      "budget_p50_minutes": 1,
+      "display_name": "Cancel merge-group run (Desktop Swift Release Compile failure)",
+      "expected_merge_group_runs_per_day": 2,
+      "expected_runs_class": "merge-group-failures",
+      "expected_runs_per_day": 0,
+      "if": "${{ github.event_name == 'merge_group' && failure() && needs.desktop-swift-release-compile.result == 'failure' }}",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": "desktop-swift-release-compile",
+      "owner": "CI maintainers",
+      "rationale": "Failure-only coordinator on a standard Linux runner; provisionally budget two invocations per day at the one-minute cap.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "desktop-swift-ci.yml/cancel-failed-desktop-swift-verify": {
+      "budget_p50_minutes": 1,
+      "display_name": "Cancel merge-group run (Desktop Swift Static & Test Contracts failure)",
+      "expected_merge_group_runs_per_day": 2,
+      "expected_runs_class": "merge-group-failures",
+      "expected_runs_per_day": 0,
+      "if": "${{ github.event_name == 'merge_group' && failure() && needs.desktop-swift-verify.result == 'failure' }}",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": "desktop-swift-verify",
+      "owner": "CI maintainers",
+      "rationale": "Failure-only coordinator on a standard Linux runner; provisionally budget two invocations per day at the one-minute cap.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2634,6 +2730,25 @@
       },
       "runs_on": null
     },
+    "main_nightly_full.yml/backend-slow-timing-tests": {
+      "budget_p50_minutes": 5,
+      "display_name": "backend-slow-timing-tests",
+      "expected_nightly_runs_per_day": 1,
+      "expected_runs_class": "daily-main-health",
+      "expected_runs_per_day": 1,
+      "if": null,
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": "source",
+      "owner": "CI maintainers",
+      "rationale": "One daily pinned call runs both backend slow timing shards; the called workflow budgets their runner minutes.",
+      "reusable": "./.github/workflows/backend-slow-timing-tests.yml",
+      "runner": "reusable",
+      "runner_counts": {
+        "reusable": 1
+      },
+      "runs_on": null
+    },
     "main_nightly_full.yml/backend-unit-tests": {
       "budget_p50_minutes": 5,
       "display_name": "backend-unit-tests",
@@ -2878,6 +2993,7 @@
         "backend-emulator-proofs",
         "backend-go-checks",
         "backend-hermetic-e2e",
+        "backend-slow-timing-tests",
         "backend-unit-tests",
         "desktop-backend-contracts",
         "desktop-checks",
@@ -2899,7 +3015,7 @@
         "windows-preflight-portability"
       ],
       "owner": "CI maintainers",
-      "rationale": "P18 daily orchestration only; called test workflows retain their own runner/time caps and account for one extra daily invocation. Source and report use standard Ubuntu. Report also waits on sdk-dart so the Dart device SDK suite is reported nightly, and on backend-go-checks so the Go backend foundation is reported nightly.",
+      "rationale": "P18 daily orchestration only; called test workflows retain their own runner/time caps and account for one extra daily invocation. Source and report use standard Ubuntu. Report also waits on sdk-dart so the Dart device SDK suite is reported nightly, and on backend-go-checks so the Go backend foundation is reported nightly. Include the two backend slow timing shards in the existing report.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4595,12 +4711,17 @@
     "backend-slow-timing-tests.yml": {
       "name": "Backend slow timing tests",
       "owner": "Backend CI maintainers",
-      "rationale": "SCA-1994: run the two existing slow-marked timing files independently on every main push; no PR trigger, path filter, or concurrency coalescing.",
+      "rationale": "SCA-1994: run the two timing files on the pinned Main Nightly Full SHA; manual dispatch remains available.",
       "triggers": {
-        "push": {
-          "branches": [
-            "main"
-          ]
+        "workflow_call": {
+          "inputs": {
+            "nightly_main_sha": {
+              "default": "",
+              "description": "Main SHA pinned by the unfiltered nightly caller",
+              "required": "false",
+              "type": "string"
+            }
+          }
         },
         "workflow_dispatch": ""
       }

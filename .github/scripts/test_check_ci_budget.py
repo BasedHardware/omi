@@ -315,8 +315,9 @@ jobs:
         self.assertEqual(refresh(self.root)["jobs"]["fixture.yml/test"]["expected_merge_group_runs_per_day"], 4)
 
     def test_fail_fast_merge_group_gate_preserves_existing_run_forecast(self):
-        old_if = "${{ !cancelled() }}"
-        fail_fast_if = "${{ always() && (github.event_name == 'merge_group' || !cancelled()) }}"
+        old_if = "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled() }}"
+        fail_fast_if = "${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'merge_group' || !cancelled()) }}"
+        self.path = self.path.rename(self.path.with_name("backend-hermetic-e2e.yml"))
         job = "  test:\n    runs-on: ubuntu-latest\n"
         old_workflow = MERGE_GROUP_WORKFLOW.replace(
             job, f"  merge-gate:\n    if: {old_if}\n    runs-on: ubuntu-latest\n"
@@ -324,7 +325,7 @@ jobs:
         self.path.write_text(old_workflow)
         refresh(self.root)
         base = json.loads((self.root / ".github/ci-budget.yaml").read_text())
-        key = "fixture.yml/merge-gate"
+        key = "backend-hermetic-e2e.yml/merge-gate"
         base["jobs"][key]["rationale"] = "Required gate runs once for each existing workflow event"
         self.save(base)
         self.base = copy.deepcopy(base)

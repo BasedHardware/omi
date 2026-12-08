@@ -28,6 +28,7 @@ PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
 # labeled, and unlabeled events. The immutable nightly main snapshot has no PR
 # body or label context; Repo Checks still covers its code and hygiene lanes.
 PR_EVENT_ONLY_WORKFLOWS = {"pr-metadata.yml"}
+NIGHTLY_ONLY_WORKFLOWS = {"backend-slow-timing-tests.yml"}
 # Repo Checks' metadata job moved to the event-only workflow above; it must not
 # run from the pinned nightly reusable call that has no PR body or labels.
 REMOVED_NIGHTLY_JOBS = {"repo-checks.yml": {"metadata-preflight"}}
@@ -160,7 +161,7 @@ class WorkflowTests(unittest.TestCase):
         self.calls = dict(re.findall(r"(?m)^  ([\w-]+):\n    needs: source\n    uses: \./\.github/workflows/([\w-]+\.yml)$", self.nightly))
 
     def test_every_path_selected_pr_workflow_is_called(self):
-        expected = set()
+        expected = set(NIGHTLY_ONLY_WORKFLOWS)
         for path in WORKFLOWS.glob("*.yml"):
             text = path.read_text()
             triggers = text.split("\njobs:\n", 1)[0]
@@ -171,6 +172,12 @@ class WorkflowTests(unittest.TestCase):
                 else:
                     expected.add(path.name)
         self.assertEqual(set(self.calls.values()), expected)
+
+    def test_slow_timing_checks_are_pinned_nightly_and_manually_dispatchable(self):
+        worker = (WORKFLOWS / "backend-slow-timing-tests.yml").read_text()
+        triggers = worker.split("\npermissions:\n", 1)[0]
+        self.assertEqual(re.findall(r"(?m)^  ([a-z_]+):$", triggers), ["workflow_call", "workflow_dispatch"])
+        self.assertIn("      - backend-slow-timing-tests\n", jobs(self.nightly)["report"])
 
     def test_priority_author_policy_stays_aligned_and_candidate_has_read_only_access(self):
         dispatcher = jobs((WORKFLOWS / "mobile-pr-checks.yml").read_text())
@@ -231,6 +238,8 @@ class WorkflowTests(unittest.TestCase):
                 if "preflight_public_build_config.py" in text:
                     self.assertIn('--ref "${{ inputs.nightly_main_sha || github.sha }}"', text)
                 for name, body in jobs(text).items():
+                    if "actions: write" in body:
+                        self.assertRegex(body, r"if: .*github.event_name == 'merge_group' && failure\(\)", name)
                     if "issues: write" in body or "id-token: write" in body:
                         self.assertRegex(body, r"if: .*inputs\.nightly_main_sha == ''", name)
 
@@ -247,18 +256,22 @@ class WorkflowTests(unittest.TestCase):
                 continue
             baseline = shown.stdout
             before, after = jobs(baseline), jobs((WORKFLOWS / filename).read_text())
+            coordinators = {name for name in after if name.startswith("cancel-failed-")}
+            for name in coordinators:
+                self.assertIn("    runs-on: ubuntu-latest\n", after[name])
+                self.assertIn("    timeout-minutes: 1\n", after[name])
             approved_jobs = {
                 name for workflow, name, field in INTENTIONAL_BUDGET_CHANGES
                 if workflow == filename and field == "runs-on"
             }
             added_jobs = ADDED_NIGHTLY_JOBS.get(filename, set())
             self.assertEqual(
-                set(before) - REMOVED_NIGHTLY_JOBS.get(filename, set()) | approved_jobs | added_jobs,
+                set(before) - REMOVED_NIGHTLY_JOBS.get(filename, set()) | approved_jobs | added_jobs | coordinators,
                 set(after),
                 filename,
             )
             for name in after:
-                if name in added_jobs:
+                if name in coordinators or name in added_jobs:
                     # The job is push-only; the CI budget inventory owns its runner and frequency.
                     continue
                 for field in ("runs-on", "timeout-minutes"):
