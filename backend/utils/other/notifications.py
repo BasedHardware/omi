@@ -529,12 +529,12 @@ async def start_cron_job() -> None:
         # job-lock fail-open (Redis maxmemory). Summaries still fail-open.
         if acquired:
             await send_daily_notification()
-        # The recap picks its recipients by this instant. It is read before the silent-device
-        # pass, so however long that pass waits it cannot move the recap into the next cohort.
-        recap_at = datetime.now(pytz.utc)
-        if acquired:
-            await _run_silent_device_push()
-        summary_outcome = await send_daily_summary_notification(recap_at)
+        # Beside the recap, never ahead of it: the recap starts on time whatever the pass does.
+        silent_pass = asyncio.ensure_future(_run_silent_device_push(acquired))
+        try:
+            summary_outcome = await send_daily_summary_notification()
+        finally:
+            await silent_pass
         if not summary_outcome.ok:
             logger.error('Daily summary cron run failed: %s', summary_outcome.error_text)
     finally:
@@ -542,25 +542,25 @@ async def start_cron_job() -> None:
             await run_blocking(db_executor, redis_db.release_notifications_job_run_lock, token)
 
 
-async def _run_silent_device_push() -> None:
+async def _run_silent_device_push(run_locked: bool) -> None:
     """The silent-device push pass; off by env, and neither its failure nor a hang costs the recap."""
-    if silent_device_push_mode() == SILENT_DEVICE_MODE_OFF:
-        return  # off schedules no task, so it cannot delay the recap
+    if not run_locked or silent_device_push_mode() == SILENT_DEVICE_MODE_OFF:
+        return  # no pass without the job's run lock, and off reads nothing
     try:
         await asyncio.wait_for(run_silent_device_push(), timeout=SILENT_DEVICE_PASS_TIMEOUT_SECONDS)
     except Exception as error:
         logger.error('silent_device_push pass failed error_type=%s', type(error).__name__)
 
 
-async def send_daily_summary_notification(now: Optional[datetime] = None) -> DailySummaryCronOutcome:
-    """Run the cohorts due at ``now`` (this instant when not given), then drain their open-loops passes once."""
+async def send_daily_summary_notification() -> DailySummaryCronOutcome:
+    """Run the due cohorts, then drain their open-loops passes once."""
     try:
-        return await _send_daily_summary_cohorts(now)
+        return await _send_daily_summary_cohorts()
     finally:
         await _drain_open_loops_passes()
 
 
-async def _send_daily_summary_cohorts(now: Optional[datetime] = None) -> DailySummaryCronOutcome:
+async def _send_daily_summary_cohorts() -> DailySummaryCronOutcome:
     """Resume the original due cohort before selecting the current local hours.
 
     A cursor without its UTC selection instant only reorders *today's* query;
@@ -568,7 +568,7 @@ async def _send_daily_summary_cohorts(now: Optional[datetime] = None) -> DailySu
     Preserve the instant through selection and generation (including the noon
     date split), then run the current cohort if the saved one completes.
     """
-    now = now if now is not None else datetime.now(pytz.utc)
+    now = datetime.now(pytz.utc)
     cursor = await run_blocking(db_executor, summary_budget.read_job_cursor, summary_budget.job_cursor_key())
     resumed_at = summary_budget.cursor_cohort_utc(cursor)
     cursor_age_seconds = (now - resumed_at).total_seconds() if resumed_at is not None else 0.0

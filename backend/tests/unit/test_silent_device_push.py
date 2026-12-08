@@ -27,8 +27,8 @@ UID = 'uid-1'
 FROM_OMI = ('omi', 'ios')
 
 
-def _last(created_at: datetime, source: Optional[str] = 'omi', platform: Optional[str] = 'ios') -> NewestConversation:
-    return NewestConversation(created_at, source, platform)
+def _last(ended_at: datetime, source: Optional[str] = 'omi', platform: Optional[str] = 'ios') -> NewestConversation:
+    return NewestConversation(ended_at, source, platform, 'rec-1' if platform is None else None)
 
 
 def _user(**overrides: Any) -> Dict[str, Any]:
@@ -57,8 +57,10 @@ class World:
         # What the account's document says when it is read again just before the push.
         self.fresh: Dict[str, Optional[Dict[str, Any]]] = {}
         self.on_newest_read: Optional[Callable[[], None]] = None
-        # Accounts with a pendant recording the phone app relayed itself, at any time.
+        # Accounts whose server-cut newest conversation came from a recording the phone app relayed.
         self.paired: set[str] = set()
+        self.on_fresh_read: Optional[Callable[[], None]] = None
+        self.on_claim: Optional[Callable[[], None]] = None
         self.tokens: Dict[str, List[str]] = {UID: ['token-1']}
         self.deleting: set[str] = set()
         self.claims: Dict[str, datetime] = {}
@@ -83,6 +85,8 @@ class World:
 
         def fresh_user(uid: str) -> Optional[Dict[str, Any]]:
             self.reads.append(f'fresh:{uid}')
+            if self.on_fresh_read is not None:
+                self.on_fresh_read()
             return self.fresh[uid] if uid in self.fresh else self.users.get(uid)
 
         def claimed(uid: str) -> bool:
@@ -92,6 +96,8 @@ class World:
             if claimed(uid):
                 return False
             self.claims[uid] = self.now + timedelta(seconds=gap_seconds)
+            if self.on_claim is not None:
+                self.on_claim()
             return True
 
         def reserve_daily_slot(day: str, cap: int) -> bool:
@@ -107,11 +113,11 @@ class World:
         monkeypatch.setattr(push.notification_db, 'get_newest_conversation', newest)
         monkeypatch.setattr(push.notification_db, 'get_silent_device_user', fresh_user)
 
-        def paired(uid: str) -> bool:
-            self.reads.append(f'paired:{uid}')
+        def paired(uid: str, recording_id: Optional[str]) -> bool:
+            self.reads.append(f'paired:{uid}:{recording_id}')
             return uid in self.paired
 
-        monkeypatch.setattr(push.notification_db, 'has_omi_device_conversation', paired)
+        monkeypatch.setattr(push.notification_db, 'recording_relayed_by_phone_app', paired)
         monkeypatch.setattr(push.notification_db, 'get_all_tokens', lambda uid, **_k: list(self.tokens.get(uid, [])))
         monkeypatch.setattr(push, 'account_deletion_blocks_user_work', lambda uid: uid in self.deleting)
         monkeypatch.setattr(push.claims, 'account_claimed', claimed)
@@ -278,14 +284,37 @@ def test_only_an_omi_recording_counts_and_the_phone_app_must_have_relayed_one(
     if reason is not None:
         assert world.claims == {} and world.day_counts == {}
     # The phone app's own word on the newest conversation needs no second read.
-    assert (f'paired:{UID}' in world.reads) == (reason == 'no_pendant_proof')
+    assert any(read.startswith(f'paired:{UID}') for read in world.reads) == (reason == 'no_pendant_proof')
 
 
-def test_a_conversation_cut_from_uploaded_audio_counts_when_the_phone_app_relayed_an_earlier_one(world: World):
-    """Those carry the pendant's source and no platform: the account's history is the proof."""
+def test_a_conversation_cut_from_uploaded_audio_counts_when_the_phone_app_relayed_its_recording(world: World):
+    """It carries the pendant's source and no platform: the recording it was cut from is the proof."""
     world.last_from[UID] = ('omi', None)
     world.paired.add(UID)
     assert world.run()[push.SENT] == 1
+    assert f'paired:{UID}:rec-1' in world.reads
+
+
+@pytest.mark.parametrize('end_field', ['finished_at', 'recorded_end'])
+def test_the_silence_is_counted_from_the_end_of_the_last_recording(end_field: str):
+    """Opened 25 hours ago, ended five minutes ago: the Omi was heard five minutes ago."""
+    import database.notifications as db
+
+    row = {'created_at': NOW - timedelta(hours=25), 'source': 'omi', 'client_platform': 'ios'}
+    row[end_field] = NOW - timedelta(minutes=5)
+    newest = db.get_newest_conversation('a', firestore_client=_Firestore([_Doc('c1', row)]))
+    assert newest is not None and newest.last_activity_at == NOW - timedelta(minutes=5)
+    assert push.silence_refusal(newest, NOW) == 'recorded_recently'
+
+
+def test_a_recording_that_ended_while_the_pass_was_reading_is_seen_before_the_push(
+    world: World, monkeypatch: pytest.MonkeyPatch
+):
+    """24 h to the second at the start of the pass is judged again on the later clock, and still holds."""
+    world.newest[UID] = NOW - timedelta(hours=72) + timedelta(seconds=20)
+    _slow_read(world, monkeypatch, 40.0, 'fresh')
+    assert world.run()['silent_too_long'] == 1
+    assert world.sent == [] and world.claims == {} and world.day_counts == {}
 
 
 def test_an_account_with_no_conversation_gets_nothing(world: World):
@@ -516,24 +545,31 @@ def test_a_change_after_the_scan_is_seen_before_the_push(
     assert world.sent == [] and world.claims == {} and world.day_counts == {}
 
 
-def _slow_read(world: World, monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
-    """The account's conversation read takes ``seconds`` of the pass's clock."""
+def _slow_read(world: World, monkeypatch: pytest.MonkeyPatch, seconds: float, step: str = 'newest') -> None:
+    """One step of the account's check takes ``seconds`` of the pass's clock: its conversation read
+    (``newest``), the read of the account just before the push (``fresh``), or the Redis claim (``claim``)."""
     clock = {'at': 0.0}
     monkeypatch.setattr(push, 'monotonic', lambda: clock['at'])
-    world.on_newest_read = lambda: clock.update(at=seconds)
+    setattr(
+        world,
+        {'newest': 'on_newest_read', 'fresh': 'on_fresh_read', 'claim': 'on_claim'}[step],
+        lambda: clock.update(at=seconds),
+    )
 
 
+@pytest.mark.parametrize('step', ['newest', 'fresh'])
 def test_a_pass_that_runs_over_utc_midnight_takes_from_the_new_days_pushes(
-    world: World, monkeypatch: pytest.MonkeyPatch
+    world: World, monkeypatch: pytest.MonkeyPatch, step: str
 ):
     """Adelaide is 10:29 at 23:59 UTC. The push is taken 40 s later, on the next UTC date, and counts there."""
     monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 10)
     start = datetime(2026, 12, 2, 23, 59, 30, tzinfo=timezone.utc)
     world.users[UID] = _user(time_zone='Australia/Adelaide')
     world.newest[UID] = start - timedelta(hours=30)
-    _slow_read(world, monkeypatch, 40.0)
+    _slow_read(world, monkeypatch, 40.0, step)
     assert world.run(start)[push.SENT] == 1
     assert world.day_counts == {'2026-12-03': 1}
+    world.on_newest_read = world.on_fresh_read = None
 
     # The new day is already full: yesterday's room, which this pass read at its start, buys nothing.
     world.add_silent_owner('uid-2')
@@ -545,35 +581,83 @@ def test_a_pass_that_runs_over_utc_midnight_takes_from_the_new_days_pushes(
     assert len(world.sent) == 1 and '2026-12-02' not in world.day_counts
 
 
-def test_a_push_reached_after_the_10_oclock_hour_ended_is_not_sent(world: World, monkeypatch: pytest.MonkeyPatch):
+def test_the_room_left_is_the_new_days_once_the_pass_crosses_utc_midnight(
+    world: World, monkeypatch: pytest.MonkeyPatch
+):
+    """Two of yesterday's three used, none of today's: the accounts reached after midnight get today's three."""
+    monkeypatch.setattr(push, 'MAX_SENDS_PER_DAY', 3)
+    monkeypatch.setattr(push, '_BATCH_SIZE', 1)
+    start = datetime(2026, 12, 2, 23, 59, 30, tzinfo=timezone.utc)
+    world.users.clear()
+    for index in range(4):
+        world.add_silent_owner(f'uid-{index}')
+        world.users[f'uid-{index}'] = _user(time_zone='Australia/Adelaide')
+        world.newest[f'uid-{index}'] = start - timedelta(hours=30)
+    world.day_counts['2026-12-02'] = 2
     _slow_read(world, monkeypatch, 40.0)
-    outcomes = world.run(NOW.replace(minute=59, second=30))  # 10:59:30 in Los Angeles
+    outcomes = world.run(start)
+    assert outcomes[push.SENT] == 3 and outcomes[push.DAILY_CAP] == 1
+    assert world.day_counts['2026-12-02'] == 2 and world.day_counts['2026-12-03'] >= 3
+
+
+@pytest.mark.parametrize('step', ['newest', 'fresh'])
+@pytest.mark.parametrize('time_zone, start', [
+    ('America/Los_Angeles', NOW.replace(minute=59, second=30)),
+    ('Asia/Kolkata', datetime(2026, 12, 2, 5, 29, 30, tzinfo=timezone.utc)),
+    ('Asia/Kathmandu', datetime(2026, 12, 2, 5, 14, 30, tzinfo=timezone.utc)),
+])  # fmt: skip
+def test_a_push_reached_after_the_10_oclock_hour_ended_is_not_sent(
+    world: World, monkeypatch: pytest.MonkeyPatch, step: str, time_zone: str, start: datetime
+):
+    world.users[UID] = _user(time_zone=time_zone)
+    world.newest[UID] = start - timedelta(hours=30)
+    _slow_read(world, monkeypatch, 40.0, step)
+    outcomes = world.run(start)  # 10:59:30 local
     assert outcomes['not_send_hour'] == 1
     assert world.sent == [] and world.claims == {} and world.day_counts == {}
 
 
 @pytest.mark.parametrize('mode', ['on', 'dry_run'])
+@pytest.mark.parametrize('step', ['newest', 'fresh'])
 def test_a_worker_that_gets_there_after_the_cutoff_takes_nothing(
-    world: World, monkeypatch: pytest.MonkeyPatch, mode: str
+    world: World, monkeypatch: pytest.MonkeyPatch, mode: str, step: str
 ):
     monkeypatch.setenv(push.MODE_ENV, mode)
-    _slow_read(world, monkeypatch, push.PASS_BUDGET_SECONDS + push._CLAIM_GRACE_SECONDS)
-    assert world.run()[push.PAST_CUTOFF] == 1
+    _slow_read(world, monkeypatch, push.PASS_BUDGET_SECONDS + push.CLAIM_GRACE_SECONDS, step)
+    outcomes = world.run()
+    assert outcomes[push.PAST_CUTOFF] == 1 and outcomes[push.WOULD_SEND] == 0
     assert world.sent == [] and world.claims == {} and world.day_counts == {}
-    assert f'fresh:{UID}' not in world.reads
+
+
+@pytest.mark.parametrize('late, start, time_zone', [
+    (85.0, NOW, 'America/Los_Angeles'),  # past the cutoff
+    (40.0, datetime(2026, 12, 2, 23, 59, 30, tzinfo=timezone.utc), 'Australia/Adelaide'),  # the UTC date changed
+    (40.0, NOW.replace(minute=59, second=30), 'America/Los_Angeles'),  # the 10:00 hour ended
+])  # fmt: skip
+def test_a_slow_claim_sends_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch, late: float, start: datetime, time_zone: str
+):
+    """Redis answered late: the slot and the claim stay spent, and no push leaves."""
+    world.users[UID] = _user(time_zone=time_zone)
+    world.newest[UID] = start - timedelta(hours=30)
+    _slow_read(world, monkeypatch, late, 'claim')
+    assert world.run(start)[push.PAST_CUTOFF] == 1
+    assert world.sent == [] and UID in world.claims
 
 
 def test_the_cutoff_comes_before_the_job_gives_up_on_the_pass():
-    assert push.PASS_BUDGET_SECONDS + push._CLAIM_GRACE_SECONDS < push.PASS_TIMEOUT_SECONDS
+    assert push.PASS_BUDGET_SECONDS + push.CLAIM_GRACE_SECONDS < push.PASS_TIMEOUT_SECONDS
 
 
+@pytest.mark.parametrize('hook', ['on_newest_read', 'on_fresh_read', 'on_claim'])
 def test_a_worker_still_reading_when_the_job_gives_up_sends_nothing_afterwards(
-    world: World, monkeypatch: pytest.MonkeyPatch
+    world: World, monkeypatch: pytest.MonkeyPatch, hook: str
 ):
-    """A real executor thread held in a read past the job's timeout: when the read returns, no claim and no push."""
+    """A real executor thread held past the job's timeout, in either read or in the Redis claim:
+    when the call returns, no push leaves."""
     monkeypatch.setattr(push, 'run_blocking', real_run_blocking)
     monkeypatch.setattr(push, 'PASS_BUDGET_SECONDS', 0.05)
-    monkeypatch.setattr(push, '_CLAIM_GRACE_SECONDS', 0.05)
+    monkeypatch.setattr(push, 'CLAIM_GRACE_SECONDS', 0.05)
     held, release, finished = threading.Event(), threading.Event(), threading.Event()
     results: List[str] = []
 
@@ -581,7 +665,7 @@ def test_a_worker_still_reading_when_the_job_gives_up_sends_nothing_afterwards(
         held.set()
         assert release.wait(10)
 
-    world.on_newest_read = hold
+    setattr(world, hook, hold)
     consider = push._consider
 
     def watched(*args: Any) -> str:
@@ -602,7 +686,9 @@ def test_a_worker_still_reading_when_the_job_gives_up_sends_nothing_afterwards(
 
     asyncio.run(the_job())
     assert results == [push.PAST_CUTOFF]
-    assert world.sent == [] and world.claims == {} and world.day_counts == {}
+    assert world.sent == []
+    if hook != 'on_claim':
+        assert world.claims == {} and world.day_counts == {}
 
 
 # ------------------------------------------------------------------ local time
@@ -656,7 +742,7 @@ def test_one_failing_account_does_not_stop_the_others(world: World, monkeypatch:
     world.add_silent_owner('uid-2')
     real = push.notification_db.get_newest_conversation
 
-    def flaky(uid: str) -> Optional[datetime]:
+    def flaky(uid: str) -> Optional[NewestConversation]:
         if uid == UID:
             raise TimeoutError('firestore')
         return real(uid)
@@ -822,28 +908,20 @@ def test_the_reads_ask_for_paid_plans_the_account_again_and_its_newest_conversat
     import database.notifications as db
 
     created = datetime(2026, 11, 30, tzinfo=timezone.utc)
+    ended = created + timedelta(minutes=20)
+    pieces = [{'recording_id': 'rec-0'}, {'recording_id': 'rec-9', 'start': 0.0}]
     client = _Firestore(
         [_Doc('a', {'subscription': {'plan': 'plus'}})],
-        [_Doc('c1', {'created_at': created, 'source': 'omi', 'client_platform': 'ios'})],
-        [_Doc('c2', {'created_at': created})],
+        [_Doc('c1', {'created_at': created, 'finished_at': ended, 'source': 'omi', 'client_platform': 'ios'})],
+        [_Doc('c2', {'created_at': created, 'source': 'omi', 'recording_pieces': pieces})],
         [_Doc('c3', {'source': 'omi'})],
         [],
     )
     assert db.get_paid_plan_users(500, firestore_client=client) == [('a', {'subscription': {'plan': 'plus'}})]
-    assert db.get_newest_conversation('a', firestore_client=client) == NewestConversation(created, 'omi', 'ios')
-    assert db.get_newest_conversation('a', firestore_client=client) == NewestConversation(created, None, None)
+    assert db.get_newest_conversation('a', firestore_client=client) == NewestConversation(ended, 'omi', 'ios', None)
+    assert db.get_newest_conversation('a', firestore_client=client) == NewestConversation(created, 'omi', None, 'rec-9')
     assert db.get_newest_conversation('a', firestore_client=client) is None
     assert db.get_newest_conversation('a', firestore_client=client) is None
-
-    paired_client = _Firestore([_Doc('c4', {})], [])
-    assert db.has_omi_device_conversation('a', firestore_client=paired_client) is True
-    assert db.has_omi_device_conversation('a', firestore_client=paired_client) is False
-    filters = [op[2]['filter'] for op in paired_client.queries[0][1] if op[0] == 'where']
-    assert [(f.field_path, f.op_string, f.value) for f in filters] == [
-        ('source', 'in', ['omi', 'friend']),
-        ('client_platform', 'in', ['ios', 'android']),
-    ]
-    assert [op[0] for op in paired_client.queries[0][1]] == ['where', 'where', 'limit', 'select']
 
     paid, newest = client.queries[0], client.queries[1]
     assert paid[0] == 'users'
@@ -855,7 +933,9 @@ def test_the_reads_ask_for_paid_plans_the_account_again_and_its_newest_conversat
     assert newest[0] == 'users/a/conversations'
     assert [op[0] for op in newest[1]] == ['order_by', 'limit', 'select']
     assert newest[1][0][1] == ('created_at',) and newest[1][0][2] == {'direction': 'DESCENDING'}
-    assert newest[1][2][1] == (['created_at', 'source', 'client_platform'],)
+    assert newest[1][2][1] == (
+        ['created_at', 'finished_at', 'recorded_end', 'source', 'client_platform', 'recording_pieces'],
+    )
 
 
 class _UserDoc:
@@ -894,3 +974,41 @@ def test_the_account_is_read_again_with_the_same_fields_the_scan_reads():
     assert db.get_silent_device_user('a', firestore_client=there) == {'notifications_enabled': False}
     assert there.asked == [db._SILENT_DEVICE_USER_FIELDS]
     assert db.get_silent_device_user('a', firestore_client=_Users(None)) is None
+
+
+class _Recordings:
+    def __init__(self, data: Optional[dict]) -> None:
+        self.data, self.asked, self.path = data, [], []
+
+    def collection(self, name: str) -> '_Recordings':
+        self.path.append(name)
+        return self
+
+    def document(self, doc_id: str) -> '_Recordings':
+        self.path.append(doc_id)
+        return self
+
+    def get(self, field_paths: Any = None) -> _UserDoc:
+        self.asked.append(field_paths)
+        return _UserDoc(self.data)
+
+
+@pytest.mark.parametrize(
+    'recording, proven',
+    [
+        ({'source': 'omi', 'client_platform': 'ios'}, True),
+        ({'source': 'friend', 'client_platform': 'android'}, True),
+        ({'source': 'omi'}, False),  # default-tagged: no phone app behind it
+        ({'source': 'omi', 'client_platform': 'macos'}, False),
+        ({'source': 'phone', 'client_platform': 'ios'}, False),
+        (None, False),  # the recording is gone
+    ],
+)
+def test_a_server_cut_conversation_is_proven_by_the_recording_it_was_cut_from(recording: Optional[dict], proven: bool):
+    import database.notifications as db
+
+    there = _Recordings(recording)
+    assert db.recording_relayed_by_phone_app('a', 'rec-9', firestore_client=there) is proven
+    assert there.asked == [['source', 'client_platform']]
+    assert there.path == ['users', 'a', 'conversations', 'rec-9']
+    assert db.recording_relayed_by_phone_app('a', None, firestore_client=_Recordings(recording)) is False

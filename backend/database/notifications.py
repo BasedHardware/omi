@@ -538,9 +538,10 @@ PHONE_APP_PLATFORMS = ('ios', 'android')
 class NewestConversation(NamedTuple):
     """What the silent-device push reads off an account's newest conversation."""
 
-    created_at: datetime
+    last_activity_at: datetime  # its end when stored, else its start
     source: Optional[str]
     client_platform: Optional[str]
+    recording_id: Optional[str]  # the recording a server-cut conversation's last piece came from
 
 
 def get_paid_plan_users(limit: int, *, firestore_client: Any = None) -> List[Tuple[str, Dict[str, Any]]]:
@@ -575,39 +576,44 @@ def get_newest_conversation(uid: str, *, firestore_client: Any = None) -> Option
         .collection('conversations')
         .order_by('created_at', direction=firestore.Query.DESCENDING)
         .limit(1)
-        .select(['created_at', 'source', 'client_platform'])
+        .select(['created_at', 'finished_at', 'recorded_end', 'source', 'client_platform', 'recording_pieces'])
     )
     for doc in query.stream():
         fields = _typed_doc(doc)
         created_at = fields.get('created_at')
         if not isinstance(created_at, datetime):
             return None
-        source, platform = fields.get('source'), fields.get('client_platform')
+        ends = [fields.get(name) for name in ('finished_at', 'recorded_end')]
+        source, platform, pieces = fields.get('source'), fields.get('client_platform'), fields.get('recording_pieces')
+        last_piece = pieces[-1] if isinstance(pieces, list) and pieces and isinstance(pieces[-1], dict) else {}
+        recording_id = last_piece.get('recording_id')
         return NewestConversation(
-            created_at=created_at,
+            last_activity_at=max([created_at] + [end for end in ends if isinstance(end, datetime)]),
             source=source if isinstance(source, str) else None,
             client_platform=platform if isinstance(platform, str) else None,
+            recording_id=recording_id if isinstance(recording_id, str) and recording_id else None,
         )
     return None
 
 
-def has_omi_device_conversation(uid: str, *, firestore_client: Any = None) -> bool:
-    """Whether the phone app ever relayed an Omi pendant's recording on this account.
+def recording_relayed_by_phone_app(uid: str, recording_id: Optional[str], *, firestore_client: Any = None) -> bool:
+    """Whether the phone app relayed this recording and named it an Omi pendant's.
 
-    The server keeps no pairing record, so this is its proof of a paired Omi. Two equality
-    filters and no order: served by the automatic single-field indexes.
+    The proof behind a conversation the server cut from uploaded audio, which carries no platform
+    itself. The server keeps no pairing record, so this is as close as it gets to a paired Omi.
     """
+    if not recording_id:
+        return False
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    query = (
+    doc = (
         client.collection('users')
         .document(uid)
         .collection('conversations')
-        .where(filter=FieldFilter('source', 'in', list(OMI_DEVICE_SOURCES)))
-        .where(filter=FieldFilter('client_platform', 'in', list(PHONE_APP_PLATFORMS)))
-        .limit(1)
-        .select(['source'])
+        .document(recording_id)
+        .get(field_paths=['source', 'client_platform'])
     )
-    return any(True for _ in query.stream())
+    fields = _typed_doc(doc) if doc.exists else {}
+    return fields.get('source') in OMI_DEVICE_SOURCES and fields.get('client_platform') in PHONE_APP_PLATFORMS
 
 
 def _get_users_in_timezones(timezones: list[str], filter: str) -> List[Any]:
