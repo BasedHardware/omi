@@ -12629,5 +12629,7 @@
     "activityLogTidiedPeople": "{count, plural, =1{Средена 1 личност} other{Средени {count} лица}}",
     "yourDaysRecapTonight": "резиме вечер во {time}",
     "yourDaysNextMonth": "Следен месец",
-    "yourDaysAskAboutWeek": "Прашај за оваа недела"
+    "yourDaysAskAboutWeek": "Прашај за оваа недела",
+    "homeListeningHintTitle": "Вашиот разговор ќе се појави тука",
+    "homeListeningHintMessage": "Зборувајте како и обично. Резимето се појавува неколку минути откако ќе завршите."
 }

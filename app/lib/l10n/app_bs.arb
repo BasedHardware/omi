@@ -12629,5 +12629,7 @@
     "activityLogTidiedPeople": "{count, plural, =1{Uređena 1 osoba} other{Uređeno {count} osoba}}",
     "yourDaysRecapTonight": "sažetak večeras u {time}",
     "yourDaysNextMonth": "Sljedeći mjesec",
-    "yourDaysAskAboutWeek": "Pitaj o ovoj sedmici"
+    "yourDaysAskAboutWeek": "Pitaj o ovoj sedmici",
+    "homeListeningHintTitle": "Vaš razgovor će se pojaviti ovdje",
+    "homeListeningHintMessage": "Pričajte kao i obično. Sažetak se pojavi nekoliko minuta nakon što završite."
 }

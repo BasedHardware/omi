@@ -5165,5 +5165,7 @@
     "yourDaysRecapTonight": "resumé i aften kl. {time}",
     "yourDaysNextMonth": "Næste måned",
     "yourDaysAskAboutWeek": "Spørg om denne uge",
-    "activityLogHistoryEmpty": "Intet at vise"
+    "activityLogHistoryEmpty": "Intet at vise",
+    "homeListeningHintTitle": "Din samtale vises her",
+    "homeListeningHintMessage": "Tal som du plejer. Et resumé vises et par minutter efter, du er færdig."
 }

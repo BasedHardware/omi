@@ -17111,4 +17111,11 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Du sa att basilikan slokar. Vill du ha en påminnelse om att vattna?';
+
+  @override
+  String get homeListeningHintTitle => 'Ditt samtal visas här';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Prata som vanligt. En sammanfattning visas några minuter efter att du är klar.';
 }

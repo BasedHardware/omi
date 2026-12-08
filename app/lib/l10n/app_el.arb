@@ -5123,5 +5123,7 @@
     "yourDaysRecapTonight": "σύνοψη απόψε στις {time}",
     "yourDaysNextMonth": "Επόμενος μήνας",
     "yourDaysAskAboutWeek": "Ρωτήστε για αυτή την εβδομάδα",
-    "activityLogHistoryEmpty": "Τίποτα προς εμφάνιση"
+    "activityLogHistoryEmpty": "Τίποτα προς εμφάνιση",
+    "homeListeningHintTitle": "Η συνομιλία σας θα εμφανιστεί εδώ",
+    "homeListeningHintMessage": "Μιλήστε όπως συνήθως. Μια σύνοψη εμφανίζεται λίγα λεπτά αφού τελειώσετε."
 }

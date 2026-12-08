@@ -17088,4 +17088,10 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'বলেছিলেন, বেসিল গাছটা নেতিয়ে পড়ছে। পানি দেওয়ার কথা মনে করিয়ে দেব?';
+
+  @override
+  String get homeListeningHintTitle => 'আপনার কথোপকথন এখানে দেখা যাবে';
+
+  @override
+  String get homeListeningHintMessage => 'স্বাভাবিকভাবে কথা বলুন। আপনি শেষ করার কয়েক মিনিট পরে একটি সারাংশ দেখা যাবে।';
 }

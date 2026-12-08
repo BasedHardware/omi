@@ -29930,6 +29930,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'You said the basil was wilting. Want a watering reminder?'**
   String get onboardingAgentExample47;
+
+  /// Home empty state while an Omi is listening and the account has no conversations yet
+  ///
+  /// In en, this message translates to:
+  /// **'Your conversation shows up here'**
+  String get homeListeningHintTitle;
+
+  /// Home empty state message under homeListeningHintTitle: when the result appears
+  ///
+  /// In en, this message translates to:
+  /// **'Talk as usual. A summary appears a few minutes after you finish.'**
+  String get homeListeningHintMessage;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

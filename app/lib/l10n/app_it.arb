@@ -5123,5 +5123,7 @@
     "yourDaysRecapTonight": "riassunto stasera alle {time}",
     "yourDaysNextMonth": "Mese successivo",
     "yourDaysAskAboutWeek": "Chiedi di questa settimana",
-    "activityLogHistoryEmpty": "Niente da mostrare"
+    "activityLogHistoryEmpty": "Niente da mostrare",
+    "homeListeningHintTitle": "La tua conversazione apparirà qui",
+    "homeListeningHintMessage": "Parla come sempre. Un riepilogo appare qualche minuto dopo che hai finito."
 }

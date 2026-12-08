@@ -17147,4 +17147,11 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Kažeš da bosiljak vene. Da te podsjetim da ga zaliješ?';
+
+  @override
+  String get homeListeningHintTitle => 'Vaš razgovor pojavit će se ovdje';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Razgovarajte kao i obično. Sažetak se pojavi nekoliko minuta nakon što završite.';
 }

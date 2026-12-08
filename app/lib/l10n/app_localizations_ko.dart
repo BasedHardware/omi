@@ -16852,4 +16852,10 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => '바질이 시들고 있다고 했어요. 물 줄 때를 알려 드릴까요?';
+
+  @override
+  String get homeListeningHintTitle => '대화가 여기에 표시됩니다';
+
+  @override
+  String get homeListeningHintMessage => '평소처럼 대화하세요. 대화를 마치고 몇 분 후에 요약이 표시됩니다.';
 }

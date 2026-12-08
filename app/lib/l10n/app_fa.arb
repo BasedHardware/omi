@@ -12629,5 +12629,7 @@
     "activityLogTidiedPeople": "{count, plural, =1{۱ نفر مرتب شد} other{{count} نفر مرتب شدند}}",
     "yourDaysRecapTonight": "خلاصه امشب ساعت {time}",
     "yourDaysNextMonth": "ماه بعد",
-    "yourDaysAskAboutWeek": "پرسش درباره این هفته"
+    "yourDaysAskAboutWeek": "پرسش درباره این هفته",
+    "homeListeningHintTitle": "گفتگوی شما اینجا نمایش داده می‌شود",
+    "homeListeningHintMessage": "مثل همیشه صحبت کنید. چند دقیقه پس از پایان، خلاصه نمایش داده می‌شود."
 }

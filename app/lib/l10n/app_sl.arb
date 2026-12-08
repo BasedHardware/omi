@@ -12629,5 +12629,7 @@
     "activityLogTidiedPeople": "{count, plural, =1{Počiščena 1 oseba} other{Počiščene osebe: {count}}}",
     "yourDaysRecapTonight": "povzetek danes zvečer ob {time}",
     "yourDaysNextMonth": "Naslednji mesec",
-    "yourDaysAskAboutWeek": "Vprašaj o tem tednu"
+    "yourDaysAskAboutWeek": "Vprašaj o tem tednu",
+    "homeListeningHintTitle": "Vaš pogovor se bo prikazal tukaj",
+    "homeListeningHintMessage": "Govorite kot običajno. Povzetek se prikaže nekaj minut po tem, ko končate."
 }

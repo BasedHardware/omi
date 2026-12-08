@@ -5123,5 +5123,7 @@
     "yourDaysRecapTonight": "kopsavilkums šovakar plkst. {time}",
     "yourDaysNextMonth": "Nākamais mēnesis",
     "yourDaysAskAboutWeek": "Jautāt par šo nedēļu",
-    "activityLogHistoryEmpty": "Nav ko rādīt"
+    "activityLogHistoryEmpty": "Nav ko rādīt",
+    "homeListeningHintTitle": "Jūsu saruna parādīsies šeit",
+    "homeListeningHintMessage": "Runājiet kā parasti. Kopsavilkums parādās dažas minūtes pēc tam, kad beidzat."
 }

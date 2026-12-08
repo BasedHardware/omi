@@ -17100,4 +17100,10 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Du sa at basilikumen visner. Minne deg på å vanne den?';
+
+  @override
+  String get homeListeningHintTitle => 'Samtalen din vises her';
+
+  @override
+  String get homeListeningHintMessage => 'Snakk som vanlig. Et sammendrag vises noen minutter etter at du er ferdig.';
 }

@@ -17138,4 +17138,10 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Ви казали, що базилік в’яне. Нагадати полити?';
+
+  @override
+  String get homeListeningHintTitle => 'Ваша розмова з\'явиться тут';
+
+  @override
+  String get homeListeningHintMessage => 'Говоріть як зазвичай. Підсумок з\'явиться за кілька хвилин після завершення.';
 }

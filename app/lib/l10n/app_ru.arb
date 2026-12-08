@@ -5158,5 +5158,7 @@
     "yourDaysRecapTonight": "сводка сегодня вечером в {time}",
     "yourDaysNextMonth": "Следующий месяц",
     "yourDaysAskAboutWeek": "Спросить об этой неделе",
-    "activityLogHistoryEmpty": "Нечего показывать"
+    "activityLogHistoryEmpty": "Нечего показывать",
+    "homeListeningHintTitle": "Ваш разговор появится здесь",
+    "homeListeningHintMessage": "Говорите как обычно. Краткое содержание появится через несколько минут после окончания."
 }

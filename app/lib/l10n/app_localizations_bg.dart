@@ -17161,4 +17161,11 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Казахте, че босилекът вехне. Да ви напомня ли да го полеете?';
+
+  @override
+  String get homeListeningHintTitle => 'Разговорът ви ще се появи тук';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Говорете както обикновено. Резюмето се появява няколко минути след като приключите.';
 }

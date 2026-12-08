@@ -5123,5 +5123,7 @@
     "yourDaysRecapTonight": "오늘 밤 {time}에 요약",
     "yourDaysNextMonth": "다음 달",
     "yourDaysAskAboutWeek": "이번 주에 대해 물어보기",
-    "activityLogHistoryEmpty": "표시할 내용 없음"
+    "activityLogHistoryEmpty": "표시할 내용 없음",
+    "homeListeningHintTitle": "대화가 여기에 표시됩니다",
+    "homeListeningHintMessage": "평소처럼 대화하세요. 대화를 마치고 몇 분 후에 요약이 표시됩니다."
 }
