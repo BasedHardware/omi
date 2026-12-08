@@ -369,7 +369,7 @@ async def run_scenario(
         cassette_plays=len((result.get('audio') or {}).get('recordings') or []),
         llm_paths=llm_paths,
     )
-    facts = {**ops.facts(), 'ops': counts, 'paging': paging}
+    facts = {**ops.facts(), 'ops': counts, 'paging': paging, 'claims': {r['label']: r['claims'] for r in recordings}}
     results = []
     for index_, check in enumerate(scenario.checks):
         if check.at is not None:

@@ -42,9 +42,30 @@ COUNTS = frozenset('''enqueued attempted successful failed comparisons owner_com
 DURATIONS = frozenset(('pcm_seconds', 'evidence_seconds', 'speech_seconds', 'elapsed_seconds', 'coverage'))
 IDS = ('uid', 'conversation', 'socket', 'recording', 'scope')
 ENUMS = frozenset(('reason', 'stop', 'status', 'pass', 'scores'))
+COUNTS |= frozenset('''expected_count actual_count effective_attempt_cap qualified_owner_matches
+    scopes_count recording_id_mismatch'''.split())
+STAGES = frozenset(('reference_read_s', 'artifact_decode_s', 'embedding_s', 'revalidation_s'))
+DURATIONS |= STAGES
+GATES = frozenset(('global_disabled', 'skip_automatic_non_claimed', 'final_record_bypass', 'batch_authoritative'))
+REASONS |= GATES
 ENUM_VALUES = REASONS | frozenset(
     ('first', 'late', 'capture', 'unavailable', 'absent', 'present', 'none', 'complete', 'done')
 )
+CATEGORIES = {
+    'gate': GATES,
+    'claim_state': {'claimed', 'stale', 'terminal', 'exhausted', 'early'},
+    'audio_store': {'conversation_id', 'recording_id'},
+    'inventory_mode': {'strict', 'per_window'},
+    'inventory_predicate': {
+        'bounds_invalid',
+        'timestamp_diff',
+        'span_presence_mismatch',
+        'endpoint_diff',
+        'unreconciled_extent',
+    },
+    'stop_stage': STAGES,
+    'stop_reason': ENUM_VALUES,
+}
 
 
 def identifier(value):
@@ -67,6 +88,10 @@ def summary(value: Any) -> dict[str, Any]:
     for key in ENUMS:
         if isinstance(value.get(key), str) and value[key] in ENUM_VALUES:
             result[key] = value[key]
+    for key, allowed in CATEGORIES.items():
+        category = value.get(key)
+        if isinstance(category, str) and category in allowed:
+            result[key] = category
     reasons = value.get('reasons')
     if isinstance(reasons, Mapping):
         result['reasons'] = {
