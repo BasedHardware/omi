@@ -309,13 +309,19 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
     final details = _flow.details.text.trim().isNotEmpty ? _flow.details.text.trim() : null;
     final attempt =
         ProductTelemetry.instance.start(ProductJourney.subscriptionCancel, surface: ProductSurface.settings);
-    PlatformManager.instance.analytics
-        .subscriptionCancelConfirmed(reason: _flow.reason!, details: details, trialNotice: _trialEnd != null);
+    final trialNotice = _trialEnd != null;
+    if (!trialNotice) {
+      PlatformManager.instance.analytics.subscriptionCancelConfirmed(reason: _flow.reason!, details: details);
+    }
 
     try {
       final success = await provider.cancelUserSubscription(reason: _flow.reason, reasonDetails: details);
       if (!mounted) return;
       if (success) {
+        if (trialNotice) {
+          PlatformManager.instance.analytics
+              .subscriptionCancelConfirmed(reason: _flow.reason!, details: details, trialNotice: true);
+        }
         attempt.complete(ProductOutcome.success);
         OmiFeedback.confirm(context, context.l10n.subscriptionSetToCancel);
         _flow.exit.close(context, true);
