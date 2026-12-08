@@ -191,6 +191,7 @@ from utils.other.list_budget import (
     finish_list_budget,
     indexed_list_reads_enabled,
     list_read_budget_for_request,
+    resolve_list_read_max_documents,
     resolve_list_read_budget_seconds,
 )
 from utils.other.raise_site import raise_site_of, serialized_detail_bytes, tag_raise_site
@@ -3254,10 +3255,17 @@ async def search_conversations_endpoint(
 ):
     request_state = getattr(request, 'state', None)
     started = getattr(request_state, REQUEST_STARTED_MONOTONIC_STATE_KEY, time.monotonic())
+    max_documents = None
+    if search_request.speaker_id and not (search_request.query or '').strip():
+        max_documents = min(
+            conversation_scan_db.CONVERSATION_SCAN_MAX_DOCUMENTS,
+            resolve_list_read_max_documents(owner_uid=uid),
+        )
     budget = list_read_budget_for_request(
         request,
         route='conversation-search',
         seconds=CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
+        max_documents=max_documents,
     )
     try:
         async with asyncio.timeout(budget.remaining_seconds):

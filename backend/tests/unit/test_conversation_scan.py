@@ -1005,9 +1005,7 @@ def _speaker_client(monkeypatch, docs, budget=None):
         ),
     )
     if budget is not None:
-        monkeypatch.setattr(
-            conversations_router.conversation_scan_db, 'conversation_scan_budget', lambda request, route: budget
-        )
+        monkeypatch.setattr(conversations_router, 'list_read_budget_for_request', lambda request, **kwargs: budget)
     monkeypatch.setattr(conversations_router.users_db, 'get_person', lambda uid, pid: {'id': pid})
     monkeypatch.setattr(auth_endpoints, 'check_rate_limit', lambda *a, **k: (True, 9, 0))
     app = FastAPI()
