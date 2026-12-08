@@ -1,7 +1,9 @@
 """A GCS outage cannot revoke custody or end a live listen session."""
 
 import asyncio
+import gc
 import logging
+from concurrent.futures import Future
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -181,6 +183,68 @@ async def test_transient_upload_retry_emits_success(error):
     await live_cap_upload.prepare(source, upload)
     assert upload.call_count == 2
     assert metrics.STAGING_RETRY.labels(outcome='retried_ok')._value.get() == before + 1
+
+
+def _late_failure() -> requests.exceptions.ReadTimeout:
+    """A worker failure that carries the traceback a real late put would have."""
+    try:
+        raise requests.exceptions.ReadTimeout('late GCS failure')
+    except requests.exceptions.ReadTimeout as error:
+        return error
+
+
+def _drain(loop: asyncio.AbstractEventLoop) -> None:
+    loop.run_until_complete(asyncio.sleep(0))
+    loop.run_until_complete(asyncio.sleep(0))
+
+
+def test_a_late_upload_waiter_outcome_is_retrieved():
+    """Neither await future is left to report an anonymous traceback at collection.
+
+    Run 48172584347 printed "Future exception was never retrieved" from a
+    passing resilience test: the deadline fired, the retained attempt kept
+    running, and the wrapper's late failure was never read. `prepare` awaits a
+    shield around the wrapper, so either one can be the future left holding an
+    unread exception, and both take the same retriever.
+    """
+    loop = asyncio.new_event_loop()
+    reported: list[dict] = []
+    loop.set_exception_handler(lambda _loop, context: reported.append(context))
+    try:
+        late: Future = Future()
+        waiter = asyncio.wrap_future(late, loop=loop)
+        shielded = asyncio.shield(waiter)
+        waiter.add_done_callback(live_cap_upload.observe_waiter)
+        shielded.add_done_callback(live_cap_upload.observe_waiter)
+        late.set_exception(_late_failure())
+        _drain(loop)
+        # The retained attempt's done callbacks still reference the wrappers, so
+        # all three must go before the interpreter reports a leaked exception.
+        del late, waiter, shielded
+        gc.collect()
+    finally:
+        loop.close()
+    assert reported == []
+
+
+def test_the_unobserved_waiter_is_the_traceback_that_leaked():
+    """Control for the test above: without observation the wrapper reports."""
+    loop = asyncio.new_event_loop()
+    reported: list[dict] = []
+    loop.set_exception_handler(lambda _loop, context: reported.append(context))
+    try:
+        late: Future = Future()
+        waiter = asyncio.wrap_future(late, loop=loop)
+        shielded = asyncio.shield(waiter)
+        late.set_exception(_late_failure())
+        _drain(loop)
+        # The retained attempt's done callbacks still reference the wrappers, so
+        # all three must go before the interpreter reports a leaked exception.
+        del late, waiter, shielded
+        gc.collect()
+    finally:
+        loop.close()
+    assert 'Future exception was never retrieved' in reported[0]['message']
 
 
 @pytest.mark.parametrize('shutdown', [False, True])
