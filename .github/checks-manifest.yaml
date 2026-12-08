@@ -791,6 +791,11 @@ checks:
     triggers: ["desktop/macos/Desktop/Sources/**/*.swift", "desktop/macos/scripts/check-grdb-insert-idiom.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#11204: a mutating didInsert never witnesses PersistableRecord's non-mutating insert, so a direct record.insert(db) drops the rowid silently onto an optional field; two shipped instances went undetected until unrelated work tripped over them"
+  - id: desktop-sources-root-layout
+    command: ["python3", "desktop/macos/scripts/check-sources-root-layout.py"]
+    triggers: ["desktop/macos/Desktop/Sources/**/*.swift", "desktop/macos/scripts/check-sources-root-layout.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#8848: desktop/macos/AGENTS.md says CI keeps new Swift files out of Desktop/Sources/ root, but nothing ran this ratchet and the count drifted from 77 to 93"
   - id: desktop-single-chat-shell-self-test
     command: ["python3", "desktop/macos/scripts/check-single-chat-shell.py", "--self-test"]
     triggers: ["desktop/macos/scripts/check-single-chat-shell.py", ".github/checks-manifest.yaml"]
