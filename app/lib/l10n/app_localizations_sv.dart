@@ -13166,6 +13166,9 @@ class AppLocalizationsSv extends AppLocalizations {
   String get watchCaptureSync => 'Your recording syncs to Omi on this phone.';
 
   @override
+  String get pairingTurnOnBluetooth => 'Slå på Bluetooth';
+
+  @override
   String get pairingBluetoothOff => 'Turn on Bluetooth on your phone, then try again.';
 
   @override

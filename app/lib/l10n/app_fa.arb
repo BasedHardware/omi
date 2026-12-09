@@ -11422,6 +11422,7 @@
     "watchCaptureOpen": "Open Omi on your Apple Watch.",
     "watchCaptureRecord": "Tap Record. Allow microphone access if asked.",
     "watchCaptureSync": "Your recording syncs to Omi on this phone.",
+    "pairingTurnOnBluetooth": "روشن کردن بلوتوث",
     "pairingBluetoothOff": "Turn on Bluetooth on your phone, then try again.",
     "pairingBluetoothPermission": "Allow Bluetooth access for Omi in Settings, then try again.",
     "pairingNearbyPermission": "Allow Nearby devices access for Omi in Settings, then try again.",

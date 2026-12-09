@@ -506,6 +506,41 @@
       "correlation": null
     },
     {
+      "id": "devicePairingBluetoothEnableTapped",
+      "wire_name": "Device Pairing Bluetooth Enable Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "devicePairingBluetoothEnableResult",
+      "wire_name": "Device Pairing Bluetooth Enable Result",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "outcome": {
+          "type": "enum",
+          "wire_name": "outcome",
+          "values": [
+            "enabled",
+            "declined"
+          ]
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
       "id": "deviceConnectFailed",
       "wire_name": "Device Connect Failed",
       "status": "active",

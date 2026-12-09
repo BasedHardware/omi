@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import 'package:collection/collection.dart';
@@ -14,8 +15,10 @@ import 'package:omi/pages/onboarding/apple_watch_permission_page.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/connectors/apple_watch_connection.dart';
+import 'package:omi/services/devices/bluetooth_readiness.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/discovery/rayban_meta_discoverer.dart';
+import 'package:omi/services/devices/pairing_failure.dart';
 import 'package:omi/utils/error_message.dart';
 import 'package:omi/widgets/rayban_meta_setup_sheet.dart';
 import 'package:omi/services/services.dart';
@@ -368,6 +371,9 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
                     onDismiss: provider.dismissPairingFailure,
                     onRetry: widget.onRescan,
                     onOpenSettings: provider.pairingBlockNeedsSettings ? openAppSettings : null,
+                    onTurnOnBluetooth: defaultTargetPlatform == TargetPlatform.android
+                        ? () => turnOnBluetoothForPairing(BluetoothReadiness.instance)
+                        : null,
                     onGuide: () => ConnectionGuideSheet.show(context),
                   ),
                 ),

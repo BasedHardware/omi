@@ -210,6 +210,8 @@
     "Device Onboarding Step Completed",
     "Device Paired",
     "Device Pairing Blocked",
+    "Device Pairing Bluetooth Enable Result",
+    "Device Pairing Bluetooth Enable Tapped",
     "Device Scan Empty",
     "Diagnostics Opened",
     "Disconnect Friend Clicked",
@@ -1533,6 +1535,22 @@
   },
   "Device Pairing Blocked": {
    "est_events_per_day": 58,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/onboarding-activation-funnel.sql"
+   ]
+  },
+  "Device Pairing Bluetooth Enable Result": {
+   "est_events_per_day": 8,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/onboarding-activation-funnel.sql"
+   ]
+  },
+  "Device Pairing Bluetooth Enable Tapped": {
+   "est_events_per_day": 8,
    "identified": true,
    "purpose": "product",
    "reader": [

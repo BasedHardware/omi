@@ -266,6 +266,169 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('Android Bluetooth off leads with Turn On Bluetooth, then scans again once it is on', (tester) async {
+    viewport(tester);
+    for (final enabled in [true, false]) {
+      final events = <RegisteredEvent>[];
+      var retries = 0, requests = 0;
+      final answer = Completer<bool>();
+      await tester.pumpWidget(host(
+          Center(
+              child: PairingFailureCard(
+                  key: ValueKey(enabled),
+                  reason: Reason.bluetoothOff,
+                  onDismiss: () {},
+                  onGuide: () {},
+                  onRetry: () async => retries++,
+                  onTurnOnBluetooth: () {
+                    requests++;
+                    return answer.future;
+                  },
+                  emit: events.add)),
+          platform: TargetPlatform.android));
+      await tester.pump(const Duration(milliseconds: 300));
+      final turnOn = find.byKey(const Key('pairing_failure_turn_on_bluetooth'));
+      final retry = find.byKey(const Key('pairing_failure_retry'));
+      expect(find.descendant(of: turnOn, matching: find.text('Turn On Bluetooth')), findsOneWidget);
+      expect(tester.widget<OmiButton>(turnOn).variant, OmiButtonVariant.primary);
+      expect(tester.widget<OmiButton>(retry).variant, OmiButtonVariant.secondary);
+      expect(tester.getRect(turnOn).bottom, lessThan(tester.getRect(retry).top));
+
+      events.clear();
+      await tester.tap(turnOn);
+      await tester.pump();
+      // A second tap while the system prompt is up asks nothing more.
+      await tester.tap(turnOn, warnIfMissed: false);
+      await tester.pump();
+      expect(requests, 1);
+      expect(events.map((e) => e.wireName), ['Device Pairing Bluetooth Enable Tapped']);
+      expect(retries, 0, reason: 'no scan before the answer');
+
+      answer.complete(enabled);
+      await tester.pump();
+      await tester.pump();
+      expect(events.last.wireName, 'Device Pairing Bluetooth Enable Result');
+      expect(events.last.properties, {'outcome': enabled ? 'enabled' : 'declined'});
+      expect(retries, enabled ? 1 : 0);
+      // Declined: Try Again stays on the card as the fallback.
+      expect(retry, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a failing enable request reports declined and keeps Try Again', (tester) async {
+    viewport(tester);
+    final events = <RegisteredEvent>[];
+    var retries = 0;
+    await tester.pumpWidget(host(
+        Center(
+            child: PairingFailureCard(
+                reason: Reason.bluetoothOff,
+                onDismiss: () {},
+                onGuide: () {},
+                onRetry: () async => retries++,
+                onTurnOnBluetooth: () async => throw Exception('no activity'),
+                emit: events.add)),
+        platform: TargetPlatform.android));
+    await tester.tap(find.byKey(const Key('pairing_failure_turn_on_bluetooth')));
+    await tester.pump();
+    await tester.pump();
+    expect(events.last.properties, {'outcome': 'declined'});
+    expect(retries, 0);
+    expect(find.byKey(const Key('pairing_failure_retry')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Turn On Bluetooth shows only for Bluetooth off, and only when offered (iOS is unchanged)',
+      (tester) async {
+    viewport(tester);
+    for (final reason in Reason.values) {
+      await tester.pumpWidget(host(Center(
+          child: PairingFailureCard(
+              key: ValueKey(reason),
+              reason: reason,
+              onDismiss: () {},
+              onGuide: () {},
+              onRetry: () async {},
+              onTurnOnBluetooth: () async => true,
+              emit: (_) {}))));
+      expect(find.byKey(const Key('pairing_failure_turn_on_bluetooth')),
+          reason == Reason.bluetoothOff ? findsOneWidget : findsNothing,
+          reason: '$reason');
+    }
+    // No enable request (iOS): Try Again stays the one primary.
+    await tester.pumpWidget(host(Center(
+        child: PairingFailureCard(
+            reason: Reason.bluetoothOff, onDismiss: () {}, onGuide: () {}, onRetry: () async {}, emit: (_) {}))));
+    expect(find.byKey(const Key('pairing_failure_turn_on_bluetooth')), findsNothing);
+    expect(tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_retry'))).variant, OmiButtonVariant.primary);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('render the Android Bluetooth-off connect card (light, dark, large text, locales)', (tester) async {
+    final out = Platform.environment['BT_ENABLE_RENDER_DIR'];
+    if (out == null || out.isEmpty) return;
+    viewport(tester);
+    await tester.runAsync(() => loadFonts());
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final previousPalette = OmiColors.active;
+    addTearDown(() => OmiColors.active = previousPalette);
+    const boundary = Key('bt-enable-render');
+    Future<void> render(String name,
+        {Brightness brightness = Brightness.light, double scale = 1, Locale locale = const Locale('en')}) async {
+      OmiColors.active = OmiColors.forBrightness(brightness);
+      final theme = buildOmiTheme(brightness: brightness);
+      final pairing = PairingProvider()..pairingFailureReason = Reason.bluetoothOff;
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(RepaintBoundary(
+          key: boundary,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: theme.copyWith(
+                platform: TargetPlatform.android,
+                textTheme: theme.textTheme.apply(fontFamily: 'Roboto'),
+                appBarTheme:
+                    theme.appBarTheme.copyWith(titleTextStyle: OmiType.headline.copyWith(fontFamily: 'Roboto'))),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: locale,
+            home: Builder(
+                builder: (context) => MediaQuery(
+                      data: MediaQuery.of(context).copyWith(
+                          textScaler: TextScaler.linear(scale),
+                          padding: const EdgeInsets.only(top: 24, bottom: 24),
+                          viewPadding: const EdgeInsets.only(top: 24, bottom: 24)),
+                      child: Scaffold(body: connect(pairing)),
+                    )),
+          )));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(tester.takeException(), isNull, reason: name);
+      await tester.runAsync(() async {
+        final image = tester.element(find.byKey(boundary)).renderObject! as RenderRepaintBoundary;
+        final png = await (await image.toImage(pixelRatio: 3)).toByteData(format: ui.ImageByteFormat.png);
+        final file = File('$out/$name.png');
+        file.parent.createSync(recursive: true);
+        file.writeAsBytesSync(png!.buffer.asUint8List());
+      });
+      await tester.pumpWidget(const SizedBox());
+      pairing.dispose();
+    }
+
+    await render('light-connect');
+    await render('dark-connect', brightness: Brightness.dark);
+    await render('xxxl-connect', scale: 2);
+    if (Platform.environment['BT_ENABLE_RENDER_LOCALES'] == '1') {
+      for (final code in ['es', 'de', 'fr']) {
+        await render('locale-$code-connect', locale: Locale(code));
+      }
+    }
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   testWidgets('all twelve survey choices fit above Continue at 393x852; large text scrolls', (tester) async {
     viewport(tester);
     await tester.runAsync(() => loadFonts());

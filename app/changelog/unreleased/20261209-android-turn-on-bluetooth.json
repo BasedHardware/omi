@@ -1,0 +1,4 @@
+{
+  "change": "When Bluetooth is off while you connect your Omi, you can turn it on from the same screen",
+  "platforms": ["android"]
+}

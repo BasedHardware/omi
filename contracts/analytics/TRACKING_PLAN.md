@@ -20,6 +20,8 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | deviceScanEmptyDiagnosis | Device Scan Empty Diagnosis | scan_outcome, peripherals_seen | active | device-scan-empty-diagnosis |
 | deviceConnectFailureShown | Device Connect Failure Shown | failure_reason, platform | active | onboarding-activation-funnel |
 | devicePairingSettingsOpened | Device Pairing Settings Opened | failure_reason, platform | active | onboarding-activation-funnel |
+| devicePairingBluetoothEnableTapped | Device Pairing Bluetooth Enable Tapped | none | active | onboarding-activation-funnel |
+| devicePairingBluetoothEnableResult | Device Pairing Bluetooth Enable Result | outcome | active | onboarding-activation-funnel |
 | deviceConnectFailed | Device Connect Failed | error_class | active | onboarding-activation-funnel |
 | phoneMicRecordingStarted | Phone Mic Recording Started | none | active | mobile-instrumentation-presence |
 | phoneMicRecordingStopped | Phone Mic Recording Stopped | none | active | mobile-instrumentation-presence |

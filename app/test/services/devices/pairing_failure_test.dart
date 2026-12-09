@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/devices/bluetooth_readiness.dart';
 import 'package:omi/services/devices/pairing_failure.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 
@@ -89,5 +90,55 @@ void main() {
     remove();
     BleBridge.instance.onScanBlocked('no_adapter');
     expect(reasons, ['bluetooth_off']);
+  });
+
+  group('turnOnBluetoothForPairing', () {
+    BluetoothReadiness readiness(List<String> states, {void Function()? onRequest}) {
+      var i = 0;
+      return BluetoothReadiness(
+        readState: () async => states[i < states.length - 1 ? i++ : i],
+        requestEnable: () async {
+          onRequest?.call();
+          return true;
+        },
+        observeBridge: false,
+      );
+    }
+
+    test('asks the system once and resolves true when Bluetooth reads on', () async {
+      var requests = 0;
+      final r = readiness(['on'], onRequest: () => requests++);
+      expect(await turnOnBluetoothForPairing(r), isTrue);
+      expect(requests, 1);
+      expect(r.state, BluetoothAdapterState.on);
+    });
+
+    test('a declined prompt resolves false and leaves no guidance to reopen', () async {
+      final r = readiness(['off']);
+      expect(await turnOnBluetoothForPairing(r), isFalse);
+      expect(r.guidance, isNull);
+    });
+
+    test('an adapter still turning on counts once the native state reports on', () async {
+      final r = readiness(['resetting']);
+      final result = turnOnBluetoothForPairing(r, settle: const Duration(seconds: 5));
+      await Future<void>.delayed(Duration.zero);
+      r.onNativeStateChangedForTesting('on');
+      expect(await result, isTrue);
+    });
+
+    test('an adapter that never finishes turning on resolves false after the settle window', () async {
+      final r = readiness(['resetting']);
+      expect(await turnOnBluetoothForPairing(r, settle: const Duration(milliseconds: 20)), isFalse);
+    });
+
+    test('a failing native call resolves false', () async {
+      final r = BluetoothReadiness(
+        readState: () async => 'off',
+        requestEnable: () async => throw Exception('no activity'),
+        observeBridge: false,
+      );
+      expect(await turnOnBluetoothForPairing(r), isFalse);
+    });
   });
 }

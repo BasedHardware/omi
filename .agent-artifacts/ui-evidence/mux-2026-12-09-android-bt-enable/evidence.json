@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-bt-off-card-before-after.png",
+      "platform": "mobile-android",
+      "description": "Connect page with Bluetooth off, Android, light. Left: main (Try Again leads). Right: this branch (Turn On Bluetooth leads, Try Again under it).",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-android-bt-off-card-dark-large-text.png",
+      "platform": "mobile-android",
+      "description": "This branch, Bluetooth off on Connect, Android: dark mode (left) and 2x text (right). Card fits with all three buttons.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

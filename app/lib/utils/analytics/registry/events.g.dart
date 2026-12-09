@@ -369,6 +369,30 @@ final class DevicePairingSettingsOpened extends RegisteredEvent {
   Map<String, Object> get properties => {"failure_reason": failureReason.wireName, "platform": platform.wireName};
 }
 
+final class DevicePairingBluetoothEnableTapped extends RegisteredEvent {
+  const DevicePairingBluetoothEnableTapped();
+  @override
+  String get wireName => "Device Pairing Bluetooth Enable Tapped";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+enum DevicePairingBluetoothEnableResultOutcome {
+  enabled("enabled"),
+  declined("declined");
+  const DevicePairingBluetoothEnableResultOutcome(this.wireName);
+  final String wireName;
+}
+
+final class DevicePairingBluetoothEnableResult extends RegisteredEvent {
+  const DevicePairingBluetoothEnableResult({required this.outcome});
+  final DevicePairingBluetoothEnableResultOutcome outcome;
+  @override
+  String get wireName => "Device Pairing Bluetooth Enable Result";
+  @override
+  Map<String, Object> get properties => {"outcome": outcome.wireName};
+}
+
 enum DeviceConnectFailedErrorClass {
   timeout("timeout"),
   bluetoothOff("bluetooth_off"),

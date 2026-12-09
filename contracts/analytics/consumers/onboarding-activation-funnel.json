@@ -16,7 +16,9 @@
     "deviceScanEmpty",
     "deviceConnectFailed",
     "deviceConnectFailureShown",
-    "devicePairingSettingsOpened"
+    "devicePairingSettingsOpened",
+    "devicePairingBluetoothEnableTapped",
+    "devicePairingBluetoothEnableResult"
   ],
   "namespace_property": "$app_namespace",
   "dimensions": [

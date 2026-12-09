@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
@@ -5,6 +7,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/logger.dart';
 
 String pairingFailureCopy(AppLocalizations l10n, DeviceConnectFailureShownFailureReason reason) => switch (reason) {
       DeviceConnectFailureShownFailureReason.bluetoothOff => l10n.pairingBluetoothOff,
@@ -35,6 +38,7 @@ class PairingFailureCard extends StatefulWidget {
       required this.onGuide,
       this.onRetry,
       this.onOpenSettings,
+      this.onTurnOnBluetooth,
       this.emit});
   final DeviceConnectFailureShownFailureReason reason;
   final VoidCallback onDismiss;
@@ -44,6 +48,10 @@ class PairingFailureCard extends StatefulWidget {
   /// Opens this app's page in system Settings. Only a Bluetooth or Nearby devices permission block
   /// shows it, as the primary action, with Try Again under it.
   final Future<void> Function()? onOpenSettings;
+
+  /// Android, Bluetooth off: asks the system to turn Bluetooth on and resolves true once it is on.
+  /// Shown as the primary action; on success the card scans again through [onRetry].
+  final Future<bool> Function()? onTurnOnBluetooth;
   final void Function(RegisteredEvent)? emit;
 
   @override
@@ -86,9 +94,29 @@ class _PairingFailureCardState extends State<PairingFailureCard> {
     await widget.onOpenSettings!();
   }
 
+  Future<void> _turnOnBluetooth() async {
+    final emit = widget.emit ?? const TypedEvents().emit;
+    emit(const DevicePairingBluetoothEnableTapped());
+    bool enabled;
+    try {
+      enabled = await widget.onTurnOnBluetooth!();
+    } catch (error) {
+      // No system prompt: counts as declined, and Try Again stays on the card.
+      Logger.warning('Turn on Bluetooth request failed: $error');
+      enabled = false;
+    }
+    emit(DevicePairingBluetoothEnableResult(
+        outcome: enabled
+            ? DevicePairingBluetoothEnableResultOutcome.enabled
+            : DevicePairingBluetoothEnableResultOutcome.declined));
+    if (enabled && mounted) unawaited(widget.onRetry?.call());
+  }
+
   @override
   Widget build(BuildContext context) {
     final settingsReason = widget.onOpenSettings == null ? null : _settingsReason(widget.reason);
+    final canTurnOn =
+        widget.onTurnOnBluetooth != null && widget.reason == DeviceConnectFailureShownFailureReason.bluetoothOff;
     final labelStyle = OmiType.callout
         .copyWith(fontWeight: FontWeight.w600, fontFamily: Theme.of(context).textTheme.labelLarge?.fontFamily);
     return Material(
@@ -125,10 +153,19 @@ class _PairingFailureCardState extends State<PairingFailureCard> {
                 expand: true),
             const SizedBox(height: OmiSpacing.sm),
           ],
+          if (canTurnOn) ...[
+            OmiButton(
+                key: const Key('pairing_failure_turn_on_bluetooth'),
+                labelStyle: labelStyle,
+                label: context.l10n.pairingTurnOnBluetooth,
+                onPressed: _turnOnBluetooth,
+                expand: true),
+            const SizedBox(height: OmiSpacing.sm),
+          ],
           if (widget.onRetry != null) ...[
             OmiButton(
                 key: const Key('pairing_failure_retry'),
-                variant: settingsReason == null ? OmiButtonVariant.primary : OmiButtonVariant.secondary,
+                variant: settingsReason == null && !canTurnOn ? OmiButtonVariant.primary : OmiButtonVariant.secondary,
                 labelStyle: labelStyle,
                 label: context.l10n.tryAgain,
                 onPressed: widget.onRetry,

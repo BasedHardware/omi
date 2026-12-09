@@ -23565,6 +23565,12 @@ abstract class AppLocalizations {
   /// **'Your recording syncs to Omi on this phone.'**
   String get watchCaptureSync;
 
+  /// Button on the pairing card when Bluetooth is off (Android). Opens the system prompt to turn Bluetooth on.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn On Bluetooth'**
+  String get pairingTurnOnBluetooth;
+
   /// No description provided for @pairingBluetoothOff.
   ///
   /// In en, this message translates to:

@@ -14,6 +14,8 @@ WHERE app_namespace = :app_namespace AND build_number = :build_number
     'Device Scan Empty',
     'Device Connect Failed',
     'Device Connect Failure Shown',
-    'Device Pairing Settings Opened'
+    'Device Pairing Settings Opened',
+    'Device Pairing Bluetooth Enable Tapped',
+    'Device Pairing Bluetooth Enable Result'
   )
 GROUP BY event ORDER BY event;

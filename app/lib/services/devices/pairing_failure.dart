@@ -37,6 +37,26 @@ DevicePairingBlockedReason? pairingBlockBeforeScan({
   return null;
 }
 
+/// Android: shows the system prompt to turn Bluetooth on (the request the shared guidance dialog
+/// makes) and resolves true once the radio is on. An adapter still turning on gets [settle] to
+/// finish; a refusal or a missing prompt resolves false.
+Future<bool> turnOnBluetoothForPairing(BluetoothReadiness readiness,
+    {Duration settle = const Duration(seconds: 3)}) async {
+  if (await readiness.requestEnable(BluetoothUse.discovery)) return true;
+  if (readiness.state != BluetoothAdapterState.resetting) return false;
+  final on = Completer<bool>();
+  void listener() {
+    if (readiness.state == BluetoothAdapterState.on && !on.isCompleted) on.complete(true);
+  }
+
+  readiness.addListener(listener);
+  try {
+    return await on.future.timeout(settle, onTimeout: () => readiness.state == BluetoothAdapterState.on);
+  } finally {
+    readiness.removeListener(listener);
+  }
+}
+
 /// Major iOS version from `systemVersion` (`"18.1.2"` → 18). Unparseable is 0.
 int iosMajorVersion(String systemVersion) {
   final major = int.tryParse(systemVersion.split('.').first.trim());
