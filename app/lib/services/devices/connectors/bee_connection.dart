@@ -305,6 +305,12 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     if (_cachedFirmwareVersion != null) {
       device = device.copyWith(firmwareRevision: _cachedFirmwareVersion);
     }
+    await _finishSetup(epoch);
+  }
+
+  /// Runs the encrypted-audio handshake, then subscribes to audio. Returns
+  /// whether audio was subscribed.
+  Future<bool> _finishSetup(int epoch) async {
     try {
       await _setUpEncryptionIfNeeded(epoch);
     } catch (e) {
@@ -315,9 +321,19 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     // retention), but never on a link that dropped while the handshake ran.
     if (_stillConnected(epoch)) {
       startAudioSubscription();
-    } else {
-      Logger.debug('[Bee] link dropped during setup; not subscribing to audio');
+      return true;
     }
+    Logger.debug('[Bee] link dropped during setup; not subscribing to audio');
+    return false;
+  }
+
+  /// Test hook: run the handshake and audio subscription on a link that is
+  /// already up, as [connect] does after the firmware query. Returns whether
+  /// audio was subscribed.
+  @visibleForTesting
+  Future<bool> debugFinishSetup(String firmwareVersion) {
+    _cachedFirmwareVersion = firmwareVersion;
+    return _finishSetup(connectionEpoch);
   }
 
   /// The encrypted-audio handshake: GetSecureIds, then either reuse the

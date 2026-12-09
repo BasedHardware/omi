@@ -692,12 +692,8 @@ class BtDevice {
         return _unverifiedFirmwareNote('PLAUD');
 
       case DeviceType.bee:
-        if (isBeeFirmwareUnsupported) {
-          return 'Your $name is running firmware v$firmwareRevision which encrypts its audio.\n\n'
-              'Omi can decode it once it has the bracelet\'s audio key: open Device settings, tap Bee audio key, '
-              'fetch the key with your Bee login or paste one you already have, then reconnect.\n\n'
-              'Until a key is imported, audio capture will not work with this firmware.';
-        }
+        // Encrypted firmware without a key gets the localized
+        // l10n.beeFirmwareNeedsKey from the pairing screen instead of this note.
         return 'Your $name\'s current firmware works great with Omi.\n\n'
             'We recommend keeping your current firmware and not updating through the Bee app, as newer versions may affect compatibility.\n\n'
             'For the best experience, please keep your current firmware version.';
