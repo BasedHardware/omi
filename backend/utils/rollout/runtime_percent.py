@@ -287,8 +287,7 @@ def effective_percents(snapshot: RampSnapshot) -> dict[str, float]:
             percent('batch-vendor-routing', parse_percent(os.getenv('BATCH_VENDOR_ROUTING_PERCENT', '0'))), batch
         ),
         'new-owner-cell1': percent('new-owner-cell1', owner_default),
-        # Telemetry only. Go admission reads this name strictly (no last-known-good) in
-        # utils/rollout/go_finalization_admission.py and opens only at exactly 100.
+        # Telemetry only. Go ordinary-sync admission is retired (Wave B2); nothing reads these to decide.
         'go-finalization': percent('go-finalization', 0.0),
         store.GO_FINALIZATION_BUCKET_PERCENT: percent(store.GO_FINALIZATION_BUCKET_PERCENT, 0.0),
     }

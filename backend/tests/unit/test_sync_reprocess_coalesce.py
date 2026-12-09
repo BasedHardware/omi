@@ -41,9 +41,6 @@ def state(monkeypatch):
         blocked,
         client,
         committed_version=None,
-        live_user_out=None,
-        live_generation_out=None,
-        observed_version=None,
     ):
         def apply(old):
             if not old or old.get('task_token') != wake_token:

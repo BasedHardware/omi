@@ -50,9 +50,6 @@ def mutate_with_privacy_fence(
     client: Any = None,
     committed_version: list[tuple[DocumentReference, datetime]] | None = None,
     lease_owner: str | None = None,
-    live_user_out: list[firestore.DocumentSnapshot] | None = None,
-    live_generation_out: list[int] | None = None,
-    observed_version: list[datetime] | None = None,
     scanned: firestore.DocumentSnapshot | None = None,
 ) -> ResultT | GateResultT:
     """Apply the row update in the same transaction that authorizes it."""
@@ -64,15 +61,7 @@ def mutate_with_privacy_fence(
 
     @track_queue_transaction(firestore.transactional)
     def discard(transaction, snapshot):
-        if live_user_out is not None:
-            live_user_out.clear()
-        if live_generation_out is not None:
-            live_generation_out.clear()
         observed = snapshot if snapshot is not None else ref.get(transaction=transaction)
-        if observed_version is not None:
-            observed_version.clear()
-            if observed.update_time is not None:
-                observed_version.append(observed.update_time)
         row = observed.to_dict()
         write_fence = {'option': firestore.LastUpdateOption(snapshot.update_time)} if snapshot is not None else {}
         # A superseded push has no authority over the current obligation.
@@ -87,16 +76,13 @@ def mutate_with_privacy_fence(
         source = None
         if not row.get('dormant') or outbox.ownership_parked(row):
             try:
-                generation = assert_batch_write_allowed(
+                assert_batch_write_allowed(
                     client,
                     transaction,
                     row['uid'],
                     conversation_ids=[row['conversation_id']],
                     live_conversations_out=live_sources,
-                    live_user_out=live_user_out,
                 )
-                if live_generation_out is not None:
-                    live_generation_out.append(generation)
                 source = live_sources.get(row['conversation_id'])
             except BatchPrivacyBlocked as error:
                 # Invalid topology is not evidence of user deletion. The real

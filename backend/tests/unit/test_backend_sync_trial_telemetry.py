@@ -56,7 +56,6 @@ def test_go_finalization_signals_are_scraped_with_the_receiving_revision(profile
     endpoint = spec['endpoints'][0]
     assert (endpoint['port'], endpoint['path'], endpoint['interval']) == (9090, '/metrics', '120s')
     relabels = endpoint['metricRelabeling']
-    assert _kept('omi_finalization_admission_total', relabels)
     assert _kept('omi_conversation_finalization_dead_letter_total', relabels)
     for suffix in ('bucket', 'count', 'sum'):
         assert _kept(f'omi_closed_to_summary_seconds_{suffix}', relabels)
