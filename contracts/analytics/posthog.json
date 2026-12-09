@@ -3783,6 +3783,30 @@
     "backend/docs/mcp-analytics.md"
    ],
    "note": "Server (backend/utils/mcp_key_telemetry.py): one row when an MCP key authenticates for the first time, with the agent label and hours since the key was made. Created minus first used, per agent, is the never-used count. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Superwall Paywall Shown": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
+   ]
+  },
+  "Superwall Paywall Action": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
+   ]
+  },
+  "Superwall Paywall Fallback": {
+   "est_events_per_day": 5,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
+   ]
   }
  }
 }

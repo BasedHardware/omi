@@ -72,7 +72,9 @@ def registry_entry(registry: dict[str, dict[str, Any]], key: str) -> dict[str, A
     entry = registry.get(key)
     if entry is None:
         raise FlagCliError(f'{key}: not a kind: posthog flag in config/feature-flags.yaml')
-    if entry.get('lifecycle') == 'experiment':
+    # An experiment with a PostHog row stays there until it concludes; one registered without a row
+    # (`posthog.row: absent`) only ever lived in this store, which is the only store new clients read.
+    if entry.get('lifecycle') == 'experiment' and (entry.get('posthog') or {}).get('row') != 'absent':
         raise FlagCliError(f'{key}: experiments stay on PostHog until they conclude')
     return entry
 
