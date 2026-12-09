@@ -12,7 +12,8 @@ spec:
   endpoints:
     - port: 9090
       path: /metrics
-      interval: 60s
+      # Wave 1 margin: match shared sync profile 120s interval; rollback 60s.
+      interval: 120s
       timeout: 10s
       metricRelabeling:
         # Sync exporter: sync/resilience, journey SLO, owner recognition,

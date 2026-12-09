@@ -435,13 +435,18 @@ def test_deploy_step_fixes_size_and_keeps_the_service_internal():
     for flag in (
         '--cpu=2',
         '--memory=4Gi',
-        '--min-instances=4',
         '--max-instances=4',
         '--no-cpu-throttling',
         '--ingress=internal',
         '--no-allow-unauthenticated',
     ):
         assert flag in flags, flag
+    assert '--min-instances=${{ steps.pump-min-instances.outputs.value }}' in step['with']['flags']
+    steps_by_id = [s.get('id') for s in PUMP_ACTION['runs']['steps']]
+    assert steps_by_id.index('pump-min-instances') < steps_by_id.index('deploy-backend-projection-pump')
+    min_step = next(s for s in PUMP_ACTION['runs']['steps'] if s.get('id') == 'pump-min-instances')
+    assert 'BATCH_PIPELINE_PROJECTION_PUMP_ENABLED' in min_step['run']
+    assert 'value=4' in min_step['run'] and 'value=0' in min_step['run']
     assert '--allow-unauthenticated' not in flags
     assert '${{ steps.runtime-env.outputs.backend_projection_pump_identity_flags }}' in step['with']['flags']
     assert '${{ steps.runtime-env.outputs.backend_projection_pump_env_vars }}' in step['with']['env_vars']
@@ -506,7 +511,7 @@ def _live(**changes):
                 'metadata': {
                     'name': 'backend-projection-pump-aaaaaaa-17-1',
                     'annotations': {
-                        'autoscaling.knative.dev/minScale': '4',
+                        'autoscaling.knative.dev/minScale': '0',
                         'autoscaling.knative.dev/maxScale': '4',
                         'run.googleapis.com/cpu-throttling': 'false',
                     },
@@ -741,7 +746,7 @@ def _set_limit(name, value):
     [
         (lambda s: s['metadata']['annotations'].__setitem__('run.googleapis.com/ingress', 'all'), 'ingress'),
         (_set_template_annotation('autoscaling.knative.dev/maxScale', '8'), 'maxScale'),
-        (_set_template_annotation('autoscaling.knative.dev/minScale', '0'), 'minScale'),
+        (_set_template_annotation('autoscaling.knative.dev/minScale', '4'), 'minScale'),
         (_set_template_annotation('run.googleapis.com/cpu-throttling', 'true'), 'cpu-throttling'),
         (lambda s: s['metadata']['annotations'].__setitem__('run.googleapis.com/maxScale', '10'), 'service-level'),
         (lambda s: s['spec']['template']['spec'].__setitem__('timeoutSeconds', 300), 'timeoutSeconds'),
@@ -1416,7 +1421,21 @@ def _with_pump_flag(revision, value):
     for entry in revision['spec']['containers'][0]['env']:
         if entry['name'] == 'BATCH_PIPELINE_PROJECTION_PUMP_ENABLED':
             entry['value'] = value
+    if value == 'true':
+        revision['metadata']['annotations']['autoscaling.knative.dev/minScale'] = '4'
     return revision
+
+
+def test_shape_readback_requires_fixed_min_when_pump_enabled():
+    active_env = {**MANIFEST_ENV, 'BATCH_PIPELINE_PROJECTION_PUMP_ENABLED': 'true'}
+    service_zero = _live()
+    for entry in service_zero['spec']['template']['spec']['containers'][0]['env']:
+        if entry['name'] == 'BATCH_PIPELINE_PROJECTION_PUMP_ENABLED':
+            entry['value'] = 'true'
+    assert any('minScale' in err for err in _evaluate(service_zero, env=active_env))
+    service_four = copy.deepcopy(service_zero)
+    service_four['spec']['template']['metadata']['annotations']['autoscaling.knative.dev/minScale'] = '4'
+    assert _evaluate(service_four, env=active_env) == []
 
 
 @pytest.mark.parametrize('value, accepted', [('true', True), ('false', True), ('True', False), ('yes', False)])
