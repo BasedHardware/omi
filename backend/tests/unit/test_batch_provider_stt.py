@@ -1114,17 +1114,22 @@ async def test_active_legacy_owner_is_acknowledged_never_readmitted(dark_intake)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('enabled', [True, False])
-@pytest.mark.parametrize('vendor_table,service', [(True, 'soniox'), (False, 'modulate')])
+@pytest.mark.parametrize(
+    'mode_name,vendor_table,service',
+    [('DRAINING', True, 'soniox'), ('DRAINING', False, 'modulate'), ('ON', True, 'modulate')],
+)
 async def test_guarded_sync_units_use_provider_before_gpu_admission(
-    dark_intake, monkeypatch, enabled, vendor_table, service
+    dark_intake, monkeypatch, enabled, mode_name, vendor_table, service
 ):
     from types import SimpleNamespace
 
     from utils.stt import batch_language
     from utils.batch_pipeline import route_selection
     from utils.batch_pipeline.vendor_route_contracts import AlwaysHealthy
+    from utils.sync.legacy_dark import LegacySyncMode
 
     intake, store = dark_intake.intake, dark_intake.store
+    dark_intake.mode['value'] = LegacySyncMode[mode_name]
     monkeypatch.setenv('BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED', str(enabled).lower())
     monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
     monkeypatch.setenv('BATCH_VENDOR_ROUTING_ENABLED', 'true')
@@ -1141,7 +1146,10 @@ async def test_guarded_sync_units_use_provider_before_gpu_admission(
 
     def authorize(_store, _seed, *, snapshots):
         snapshots['user'] = dark_intake.user
-        snapshots['conversations'] = {'conv-1': {'language': 'en'}}
+        target = {'language': 'en'}
+        if mode_name == 'ON':
+            target['record_lane_owner'] = 'batch_sync_v1'
+        snapshots['conversations'] = {'conv-1': target}
         return SimpleNamespace(generation=0, level='standard')
 
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)

@@ -1264,7 +1264,13 @@ async def accept_upload(
                 language_decision, _ = await _classify_unit(memo, store, item, input_language, unit.wav)
             proof = _frozen_language_proof(input_language, language_decision)
             await _route_guarded_unit(
-                unit_routes, item.segment_id, proof['stt_language'], uid, policy, vendor_table, route_guarded_units
+                unit_routes,
+                item.segment_id,
+                proof['stt_language'],
+                uid,
+                policy,
+                vendor_table and mode is not LegacySyncMode.ON,
+                route_guarded_units,
             )
             repair_languages[item.segment_id] = proof
             packing.note(item.segment_id, unit, proof)
@@ -1805,16 +1811,16 @@ async def _route_guarded_unit(
     language: str,
     uid: str,
     policy: BatchUnitPolicy,
-    vendor_table: bool,
+    vendor_eligible: bool,
     enabled: bool,
 ) -> None:
     if enabled and language_class(language) != 'supported':
         unit_routes[segment_id] = await run_blocking(
-            db_executor, _guarded_unit_route, language, uid, policy, vendor_table
+            db_executor, _guarded_unit_route, language, uid, policy, vendor_eligible
         )
 
 
-def _guarded_unit_route(language: str, uid: str, policy: BatchUnitPolicy, vendor_table: bool) -> SttRoute:
+def _guarded_unit_route(language: str, uid: str, policy: BatchUnitPolicy, vendor_eligible: bool) -> SttRoute:
     # The batch model advertises "multi", but its worker rejects it. Use the
     # unavailable language code to select a multilingual vendor with auto LID.
     return select_route(
@@ -1822,7 +1828,7 @@ def _guarded_unit_route(language: str, uid: str, policy: BatchUnitPolicy, vendor
         byok=policy.provider_reason == 'byok',
         uid=uid,
         batch_percent=policy.batch_percent,
-        vendor_eligible=vendor_table,
+        vendor_eligible=vendor_eligible,
     ).route
 
 

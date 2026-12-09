@@ -1224,6 +1224,22 @@ def chat_response_failure_reason(staged: object) -> ChatResponseFailureReason:
     return _CHAT_EXCEPTION_FAILURE_REASONS.get(staged, ChatResponseFailureReason.UNKNOWN)
 
 
+class BackgroundSttResumeReason(StrEnum):
+    """``omi_listen_background_stt_resumes_total{reason}``: why a paused Listen vendor socket reopened (SCA-3656)."""
+
+    UNKNOWN = 'unknown'
+    FOREGROUND = 'foreground'
+    FALLBACK = 'fallback'
+
+
+class BackgroundSttResumeOutcome(StrEnum):
+    """``omi_listen_background_stt_resumes_total{outcome}``: result of reopening a paused Listen vendor socket."""
+
+    UNKNOWN = 'unknown'
+    OPENED = 'opened'
+    UNAVAILABLE = 'unavailable'
+
+
 def exception_class_name(value: object) -> str | None:
     """The value when it is shaped like an exception class name, else None (no message text ever passes)."""
     if isinstance(value, str) and _EXCEPTION_CLASS_NAME.fullmatch(value):
