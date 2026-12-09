@@ -4843,7 +4843,7 @@
     "firstMemoryListeningPhone": "Słuchanie przez telefon",
     "pairingClosedCheckLight": "Brak światła? Naciśnij przycisk raz, aby go włączyć.",
     "pairingClosedCheckCharge": "Nadal brak światła? Ładuj go przez kilka minut.",
-    "pairingClosedCheckNear": "Trzymaj Omi obok telefonu i spróbuj ponownie.",
+    "pairingClosedCheckNear": "Przytrzymaj urządzenie obok telefonu i spróbuj ponownie.",
     "pairingPickerClosed": "Okno parowania zostało zamknięte.",
     "syncCardNoNewRecordings": "Brak nowych nagrań do synchronizacji",
     "permissionPrimingLocationTitle": "Pamiętaj, gdzie coś się wydarzyło",

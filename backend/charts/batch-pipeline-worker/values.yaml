@@ -129,6 +129,11 @@ worker:
   # HTTPS policy host and exact OIDC audience; admission remains on CPU hosts.
   apiUrl: ""
   audience: ""
+  # Go Batch compute lease client (SCA-4373). Default off; set goComputeEnabled: "1" (or true) with
+  # private workerd intake URL and OIDC audience to drain GPU-routed Go Batch chunks alongside Python.
+  goComputeEnabled: "0"
+  goComputeUrl: ""
+  goComputeAudience: ""
   batchSize: 8
   # Ship-on pump pipelining (1-4). Set 1 to restore the serial pump.
   pipelineDepth: 2

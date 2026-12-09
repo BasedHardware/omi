@@ -79,6 +79,14 @@ MEMORY_EXTRACTIONS = Counter(
     'Memory extraction and redrive outcomes for work owed by a summary pass',
     ['outcome'],
 )
+MEMORY_BUSY = Counter(
+    'omi_conversations_v3_memory_busy_total',
+    'Retryable memory route responses from the owner lock or conversation claim',
+    ['reason'],
+)
+MEMORY_BUSY.labels('lock')
+MEMORY_BUSY.labels('claim')
+
 STAGE_HANDOFFS = Counter(
     'omi_conversations_v3_stage_handoffs_total',
     'How a conversation stage was started after the one before it: enqueued to its queue or run in the same task',

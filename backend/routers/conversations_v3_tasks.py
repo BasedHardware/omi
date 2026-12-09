@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AwareDatetime, BaseModel, Field, ValidationInfo, ValidatorFunctionWrapHandler, field_validator
 
 from database.conversations_v3_fence import ProcessingPersistenceFenced
+from database.firestore_write_probe import count_delivery_writes
 from utils.cloud_tasks import verify_cloud_tasks_oidc
 from utils.conversations.v3 import (
     Conflict,
@@ -18,6 +19,7 @@ from utils.conversations.v3 import (
     metrics,
     pass_budget,
     service,
+    wake_attribution,
 )
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import exhausted_transaction_retry_class, retry_response
@@ -55,7 +57,8 @@ class ReconcileRequest(BaseModel):
         return handler(trigger)
 
 
-async def _builder_task(body: ReconcileRequest):
+async def _builder_task(body: ReconcileRequest, seen: dict | None = None):
+    seen = {} if seen is None else seen
     if body.stage == handoff.SUMMARY and body.cid:
         # One conversation's summary, handed off by the task that grouped the account.
         outcome = await service.run_summary_task(body.uid, body.cid)
@@ -72,9 +75,11 @@ async def _builder_task(body: ReconcileRequest):
         # owner is busy, so the deadline is never acknowledged unplanned.
         outcome = await service.reconcile(body.uid, background=True)
     elif body.trigger != 'native_manual_ready':
-        return {'outcome': await service.reconcile(body.uid, background=True)}
+        seen['outcome'] = await service.reconcile(body.uid, background=True)
+        return {'outcome': seen['outcome']}
     else:
         outcome = await service.reconcile(body.uid)
+    seen['outcome'] = outcome
     if outcome in ('busy', 'deferred'):
         # Contract (d): a task target answers an expected retry with 409, never 503.
         return retry_response(RetryReason.LOCKED)
@@ -83,17 +88,29 @@ async def _builder_task(body: ReconcileRequest):
 
 @router.post('/v1/conversations-v3/reconcile', include_in_schema=False)
 async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depends(verify_cloud_tasks_oidc)):
+    # SCA-6050 Phase 0: count each delivery by its task-name class, how it was answered, and whether it
+    # committed no write, only lease bookkeeping, or work. Observation only; the answer is unchanged.
+    seen = {'outcome': 'error'}
+    with count_delivery_writes() as writes:
+        try:
+            return await _reconcile(body, request, _retry, seen)
+        finally:
+            wake_attribution.delivered(request.headers.get('x-cloudtasks-taskname'), seen['outcome'], writes)
+
+
+async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen: dict):
     try:
         with bind_request_log_trace(dict(request.headers.raw)), card_trace.delivery(
             body.uid, request.headers, _retry, body.card_wake_ms
         ):
             if os.getenv('CONVERSATIONS_V3_PASS_BUDGET', 'on').strip().lower() == 'off':
-                return await _builder_task(body)
+                return await _builder_task(body, seen)
             with pass_budget.limit():
-                return await _builder_task(body)
+                return await _builder_task(body, seen)
     except pass_budget.PassBudgetSpent:
         # Retry the same delivery, preserving an End's lane or a summary's conversation ID.
         # No work is detached: the next delivery starts after this pass unwound its leases.
+        seen['outcome'] = 'budget_yield'
         metrics.safe_metric(lambda: metrics.RECONCILES.labels('budget_yield').inc())
         return retry_response(RetryReason.POLICY_DEFER)
     except Exception as error:
@@ -101,6 +118,7 @@ async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depe
         # to the task-target 409 contract; Cloud Tasks ignores Retry-After.
         if isinstance(error, HTTPException):
             if is_retryable_processing_http_exception(error):
+                seen['outcome'] = 'retry'
                 return retry_response(RetryReason.DEPENDENCY_WARMING)
             raise
         if os.getenv('CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE', 'on').strip().lower() != 'off':
@@ -114,23 +132,25 @@ async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depe
                 reason = RetryReason.PERSISTENCE_FENCED
             if retry_class is not None:
                 metrics.RACES.labels(retry_class).inc()
+                seen['outcome'] = 'retry'
                 return retry_response(reason)
         # Classify and record provider faults with the shared adapter, then use
         # the contract-(d) response shape for this Cloud Tasks target.
         retryable = retryable_provider_failure_http_exception(error, route='conversations_v3_reconcile')
         if retryable is None:
             raise
+        seen['outcome'] = 'retry'
         return retry_response(RetryReason.DEPENDENCY_WARMING)
 
 
 class MemoryRequest(BaseModel):
     uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
-    cid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+    cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
 
 
 @router.post('/v1/conversations-v3/memory', include_in_schema=False)
 async def extract_memory(body: MemoryRequest, request: Request, _retry: int = Depends(verify_cloud_tasks_oidc)):
-    """One conversation's memory extraction, owed by its summary (utils/conversations/v3/memory.py).
+    """Drain the owner's owed memory extractions, including legacy conversation tasks.
 
     Its own route on purpose: a revision without it answers 404 and the queue retries the task on a
     revision that has it, instead of an older handler acknowledging work it cannot do.
@@ -138,6 +158,8 @@ async def extract_memory(body: MemoryRequest, request: Request, _retry: int = De
     try:
         with bind_request_log_trace(dict(request.headers.raw)):
             outcome = await memory.run_task(body.uid, body.cid)
+    except pass_budget.PassBudgetSpent:
+        return retry_response(RetryReason.POLICY_DEFER)
     except Exception as error:
         # A typed answer from the composition boundary is re-raised as is; a provider 5xx from the
         # extraction's model call answers the retryable contract instead of an unhandled 500.
@@ -147,7 +169,8 @@ async def extract_memory(body: MemoryRequest, request: Request, _retry: int = De
         if retryable is None:
             raise
         raise retryable from error
-    if outcome == 'busy':
+    if outcome in ('lock', 'claim'):
+        metrics.safe_metric(lambda: metrics.MEMORY_BUSY.labels(outcome).inc())
         raise HTTPException(503, 'Owner busy; retry')
     return {'outcome': outcome}
 

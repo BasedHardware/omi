@@ -4808,7 +4808,7 @@
     "firstMemoryListeningPhone": "Ascultă prin telefon",
     "pairingClosedCheckLight": "Nicio lumină? Apasă butonul o dată ca să-l pornești.",
     "pairingClosedCheckCharge": "Tot nu e lumină? Încarcă-l câteva minute.",
-    "pairingClosedCheckNear": "Ține Omi lângă telefon, apoi încearcă din nou.",
+    "pairingClosedCheckNear": "Ține dispozitivul lângă telefon, apoi încearcă din nou.",
     "pairingPickerClosed": "Fereastra de asociere a fost închisă.",
     "syncCardNoNewRecordings": "Nu există înregistrări noi de sincronizat",
     "permissionPrimingLocationTitle": "Ține minte unde s-au întâmplat lucrurile",

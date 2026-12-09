@@ -15847,7 +15847,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Ei vieläkään valoa? Lataa sitä muutaman minuutin.';
 
   @override
-  String get pairingClosedCheckNear => 'Pidä Omia puhelimen vieressä ja yritä uudelleen.';
+  String get pairingClosedCheckNear => 'Pidä laitetta puhelimesi vieressä ja yritä uudelleen.';
 
   @override
   String get pairingPickerClosed => 'Laiteparin muodostusikkuna suljettiin.';

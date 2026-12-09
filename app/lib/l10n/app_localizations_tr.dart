@@ -15854,7 +15854,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Hâlâ ışık yok mu? Birkaç dakika şarj edin.';
 
   @override
-  String get pairingClosedCheckNear => 'Omi\'yi telefonunuzun yanında tutun, sonra tekrar deneyin.';
+  String get pairingClosedCheckNear => 'Cihazınızı telefonunuzun yanında tutup tekrar deneyin.';
 
   @override
   String get pairingPickerClosed => 'Eşleştirme penceresi kapatıldı.';

@@ -4843,7 +4843,7 @@
     "firstMemoryListeningPhone": "Écoute via votre téléphone",
     "pairingClosedCheckLight": "Aucun voyant ? Appuyez une fois sur le bouton pour l'allumer.",
     "pairingClosedCheckCharge": "Toujours pas de voyant ? Rechargez-le quelques minutes.",
-    "pairingClosedCheckNear": "Tenez Omi près de votre téléphone, puis réessayez.",
+    "pairingClosedCheckNear": "Tenez votre appareil près de votre téléphone, puis réessayez.",
     "pairingPickerClosed": "La fenêtre de jumelage a été fermée.",
     "syncCardNoNewRecordings": "Aucun nouvel enregistrement à synchroniser",
     "permissionPrimingLocationTitle": "Retrouvez le lieu de chaque événement",

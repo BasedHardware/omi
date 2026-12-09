@@ -15869,7 +15869,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Continua sem luz? Carregue-o durante alguns minutos.';
 
   @override
-  String get pairingClosedCheckNear => 'Mantenha o Omi junto ao telefone e tente novamente.';
+  String get pairingClosedCheckNear => 'Mantenha o dispositivo junto ao telemóvel e tente novamente.';
 
   @override
   String get pairingPickerClosed => 'A janela de emparelhamento foi fechada.';

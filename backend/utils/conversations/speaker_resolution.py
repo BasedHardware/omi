@@ -14,6 +14,8 @@ from config.batch_conversation_speakers import (
     original_evidence_enabled,
 )
 from utils.conversations.speaker_clips import MAX_CLIP_SECONDS, SAMPLE_RATE, verified_clip as _verified_clip
+from utils.conversations.speaker_clips import verified_speech_seconds
+from utils.conversations.speaker_embed_order import paced_clips
 from utils.conversations.speaker_sync_store import in_store, single_store_placements
 from utils.conversations.speaker_window_cohort import per_window_evidence
 from utils.speakers import processing as speaker_evidence
@@ -339,13 +341,12 @@ def _embed_missing(
         index = bisect.bisect_left(midpoints, start)
         return index < len(midpoints) and (next_start is None or midpoints[index] < next_start)
 
-    def clips():
-        base_ids: set[str] = set()
+    base_ids: set[str] = set()
+
+    def base_clips():
         if session is not None:
 
             def cached_chunks(read_session: AudioChunkReadSession):
-                # Mirror the base iterator's wanted/filter/order semantics, but
-                # read only the already generation-verified invocation cache.
                 chunks = sorted(read_session.chunks, key=lambda c: c.get('span', {}).get('start', c['timestamp']))
                 for index, chunk in enumerate(chunks):
                     if time.monotonic() > deadline:
@@ -391,31 +392,30 @@ def _embed_missing(
                         base_ids.add(segment.id)
                 actual_start = chunk_start + max(0, int(round((begin - chunk_start) * SAMPLE_RATE))) / SAMPLE_RATE
                 yield segment, clip, (actual_start, actual_start + len(clip) / (SAMPLE_RATE * 2))
-        if session is not None:
-            for segment in pending:
-                if segment.id in base_ids:
-                    continue
-                if time.monotonic() > deadline:
-                    return
-                windows: List[Tuple[float, float]] = []
-                clip, reason = _verified_clip(session, *window_of(segment), windows=windows, store=store_of(segment))
-                if clip is None:
-                    diagnostics.clip_skips += 1
-                    if reason == 'clip_too_short':
-                        diagnostics.clip_too_short += 1
-                    elif reason == 'chunk_boundary':
-                        diagnostics.chunk_boundary += 1
-                    continue
-                if not windows:
-                    continue
-                yield segment, clip, (windows[0][0], windows[-1][1])
+
+    def verified(segment: TranscriptSegment):
+        assert session is not None  # Passed as the fallback only for a verified read session.
+        windows: List[Tuple[float, float]] = []
+        clip, reason = _verified_clip(session, *window_of(segment), windows=windows, store=store_of(segment))
+        if clip is None:
+            diagnostics.clip_skips += 1
+            diagnostics.clip_too_short += reason == 'clip_too_short'
+            diagnostics.chunk_boundary += reason == 'chunk_boundary'
+        return (segment, clip, (windows[0][0], windows[-1][1])) if clip is not None and windows else None
+
+    def speech_seconds(segment: TranscriptSegment) -> float:
+        assert session is not None  # Ranking runs only with the verified fallback.
+        return verified_speech_seconds(session, *window_of(segment), store_of(segment), segment.speaker_word_seconds)
 
     with httpx.Client(timeout=EMBED_TIMEOUT_SECONDS) as client:
         if session is not None and time.monotonic() > deadline:
             return embedded, 'budget'
         if session is not None and limit <= 0:
             return embedded, 'max_embeddings'
-        for segment, clip, measured_window in clips():
+        fallback = verified if session is not None else None
+        for segment, clip, measured_window in paced_clips(
+            base_clips(), pending, base_ids, fallback, lambda: deadline - time.monotonic(), speech_seconds
+        ):
             segment_id = segment.id
             if segment_id is None or segment_id in done:
                 continue

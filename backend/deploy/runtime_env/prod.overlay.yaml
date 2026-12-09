@@ -1170,9 +1170,6 @@ overlay:
           DEMAND_PROCESSING_TOOL_ENABLED:
             value: 'false'
             category: rollout
-          SYNC_DURABLE_STATUS_RECONCILIATION:
-            value: 'true'
-            category: rollout
           SYNC_TASKS_OIDC_AUDIENCE:
             env_var: SYNC_TASKS_HANDLER_URL
             default: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
@@ -1180,10 +1177,10 @@ overlay:
           VAD_CACHE_TTL_SECONDS:
             value: '86400'
             category: rollout
-          # Declined first charge after a trial: dry_run sends nothing. The webhook logs the push it
-          # would send and leaves the night marker for the notifications job (already dry_run).
-          # Rollback: 'off'.
-          TRIAL_DECLINE_PUSH_MODE: {value: 'dry_run', category: rollout}
+          # Declined first charge after a trial: on since 2026-12-09 after a day of dry run (about 11 a
+          # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
+          # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
+          TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync:
         flags:
@@ -1427,9 +1424,6 @@ overlay:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
             value: omi-audio-derived-uc1
-          SYNC_BACKFILL_RETIRE_EXPIRED_AT_CLAIM:
-            value: 'false'
-            category: rollout
           HOSTED_LID_API_URL: {value: '', category: service_discovery}  # held empty until prod-omi-parakeet-lid passes acceptance (cpu-language-id.md step 4)
           HOSTED_PARAKEET_API_URL:
             value: http://parakeet.omi.me
@@ -1659,12 +1653,6 @@ overlay:
           SYNC_BACKFILL_MAX_AGE_SECONDS:
             value: '5184000'
             category: rollout
-          SYNC_BACKFILL_ORDER:
-            value: 'newest'
-            category: rollout
-          SYNC_BACKFILL_ORDER_PERCENT:
-            value: '100'
-            category: rollout
           SYNC_BACKFILL_ROUTING_ENABLED:
             value: 'true'
             category: rollout
@@ -1679,23 +1667,14 @@ overlay:
           SYNC_BACKFILL_TASKS_QUEUE:
             value: 'sync-backfill-fresh'
             category: reliability
-          SYNC_BACKFILL_UID_SEQUENCER:
-            value: 'on'
-            category: rollout
           SYNC_BACKFILL_USER_DAILY_HOURS:
             value: '4'
-            category: rollout
-          SYNC_DURABLE_REDRIVE_GUARD:
-            value: 'true'
             category: rollout
           SYNC_JOB_COMPLETED_TTL_SECONDS:
             value: '21600'
             category: rollout
           SYNC_JOB_METRIC_ONCE_TTL_SECONDS:
             value: '3600'
-            category: rollout
-          SYNC_LEGACY_COMPLETION_CONVERGENCE:
-            value: 'true'
             category: rollout
           # Notes wait 120 s (code floor) instead of 600 s after the last synced audio. Rollback: remove (default 600).
           SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
@@ -1715,10 +1694,10 @@ overlay:
           VAD_CACHE_TTL_SECONDS:
             value: '7200'
             category: rollout
-          # Declined first charge after a trial: dry_run sends nothing. The webhook logs the push it
-          # would send and leaves the night marker for the notifications job (already dry_run).
-          # Rollback: 'off'.
-          TRIAL_DECLINE_PUSH_MODE: {value: 'dry_run', category: rollout}
+          # Declined first charge after a trial: on since 2026-12-09 after a day of dry run (about 11 a
+          # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
+          # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
+          TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync-backfill:
         secrets:
@@ -1942,9 +1921,6 @@ overlay:
             value: 'true'
           BUCKET_AUDIO_DERIVED:
             value: omi-audio-derived-uc1
-          SYNC_BACKFILL_RETIRE_EXPIRED_AT_CLAIM:
-            value: 'false'
-            category: rollout
           HOSTED_LID_API_URL: {value: '', category: service_discovery}  # held empty until prod-omi-parakeet-lid passes acceptance (cpu-language-id.md step 4)
           HOSTED_PARAKEET_API_URL:
             value: http://parakeet.omi.me
@@ -2145,12 +2121,6 @@ overlay:
           SYNC_BACKFILL_MAX_AGE_SECONDS:
             value: '5184000'
             category: rollout
-          SYNC_BACKFILL_ORDER:
-            value: 'newest'
-            category: rollout
-          SYNC_BACKFILL_ORDER_PERCENT:
-            value: '0'
-            category: rollout
           SYNC_BACKFILL_ROUTING_ENABLED:
             value: 'true'
             category: rollout
@@ -2165,23 +2135,14 @@ overlay:
           SYNC_BACKFILL_TASKS_QUEUE:
             value: 'sync-backfill-fresh'
             category: reliability
-          SYNC_BACKFILL_UID_SEQUENCER:
-            value: 'on'
-            category: rollout
           SYNC_BACKFILL_USER_DAILY_HOURS:
             value: '4'
-            category: rollout
-          SYNC_DURABLE_REDRIVE_GUARD:
-            value: 'true'
             category: rollout
           SYNC_JOB_COMPLETED_TTL_SECONDS:
             value: '21600'
             category: rollout
           SYNC_JOB_METRIC_ONCE_TTL_SECONDS:
             value: '3600'
-            category: rollout
-          SYNC_LEGACY_COMPLETION_CONVERGENCE:
-            value: 'true'
             category: rollout
           # Notes wait 120 s (code floor) instead of 600 s after the last synced audio. Rollback: remove (default 600).
           SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
@@ -2201,10 +2162,10 @@ overlay:
           VAD_CACHE_TTL_SECONDS:
             value: '7200'
             category: rollout
-          # Declined first charge after a trial: dry_run sends nothing. The webhook logs the push it
-          # would send and leaves the night marker for the notifications job (already dry_run).
-          # Rollback: 'off'.
-          TRIAL_DECLINE_PUSH_MODE: {value: 'dry_run', category: rollout}
+          # Declined first charge after a trial: on since 2026-12-09 after a day of dry run (about 11 a
+          # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
+          # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
+          TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-integration:
         # Approved recovery-only binding; op1 pre-binds and verifies access before deploy.
@@ -2618,10 +2579,10 @@ overlay:
             category: rollout
           BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
-          # Declined first charge after a trial: dry_run sends nothing. The webhook logs the push it
-          # would send and leaves the night marker for the notifications job (already dry_run).
-          # Rollback: 'off'.
-          TRIAL_DECLINE_PUSH_MODE: {value: 'dry_run', category: rollout}
+          # Declined first charge after a trial: on since 2026-12-09 after a day of dry run (about 11 a
+          # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
+          # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
+          TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       # SCA-3120: dedicated projection pump, prod only (never dev, auto-dev or staging).
       # Deployed only by gcp_backend.yml cloud_run_service=backend-projection-pump through
@@ -2738,9 +2699,9 @@ overlay:
           # UTC day. On since 2026-12-08 (Nik) after three dry-run ticks: 37 to 43 s a pass, no
           # deferred_budget, 3 distinct pairs in 45 minutes. Rollback: 'off' stops the pass before any read.
           SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
-          # The declined-trial push skipped at night, sent at 10:00 local. Job first, then the
-          # webhook services. dry_run logs would_send and sends nothing. Rollback: 'off'.
-          TRIAL_DECLINE_PUSH_MODE: {value: 'dry_run', category: rollout}
+          # The declined-trial push skipped at night, sent at 10:00 local, at most 200 a day. On since
+          # 2026-12-09 (job deployed before the webhook services). Rollback: 'dry_run' or 'off'.
+          TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
       x-connector-sync-job:
         flags:
           --service-account: backend-runtime@based-hardware.iam.gserviceaccount.com

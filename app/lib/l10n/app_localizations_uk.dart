@@ -15872,7 +15872,7 @@ class AppLocalizationsUk extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Світла досі немає? Заряджайте його кілька хвилин.';
 
   @override
-  String get pairingClosedCheckNear => 'Тримайте Omi поруч із телефоном і спробуйте ще раз.';
+  String get pairingClosedCheckNear => 'Піднесіть пристрій до телефона й спробуйте ще раз.';
 
   @override
   String get pairingPickerClosed => 'Вікно з’єднання закрито.';

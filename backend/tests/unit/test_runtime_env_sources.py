@@ -17,6 +17,16 @@ def test_checked_in_manifest_matches_sources():
     assert COMPOSER['compose_manifest']() == manifest
 
 
+@pytest.mark.parametrize('name', ['dev', 'prod'])
+def test_live_stt_background_pause_ships_dark_on_listen(name):
+    key = 'LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT'
+    environment = COMPOSER['compose_manifest']()['environments'][name]
+    assert environment['gke']['backend-listen']['env'][key] == {'value': '0', 'category': 'rollout'}
+    chart = ROOT / f'backend/charts/backend-listen/{name}_omi_backend_listen_values.yaml'
+    values = yaml.load(chart.read_text(), Loader=SAFE_LOADER)
+    assert [item for item in values['env'] if item['name'] == key] == [{'name': key, 'value': '0'}]
+
+
 def test_derived_service_forbidden_env_removes_inherited_values_and_keeps_inherited_forbidden():
     config = {
         'cloud_run': {

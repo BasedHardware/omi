@@ -1416,6 +1416,16 @@ Anonymous live windows join only within one persisted voice; anonymous replay
 removal also requires compatible duration and an unambiguous occurrence. These
 lexical checks never rewrite capture clocks or prove audio recovery.
 
+## Background vendor socket pause
+
+`LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT` defaults to `0`. Backend Listen
+assigns owners deterministically at WebSocket startup. A session can pause its
+paid provider only after an explicit background report and a lifecycle read
+showing the current recording has native batch ownership, durable content and
+published audio. The raw archive and PCM relay continue through the pause.
+Foreground demand starts a fresh live provider connection and capture epoch.
+See the [Stage 1 rollout](listen_pusher_pipeline/changes/2026-12-08-background-vendor-stt.md).
+
 ## Demand-driven live provider lane
 
 The `/v4/listen` runtime owns the dark-by-default live-demand policy. Existing

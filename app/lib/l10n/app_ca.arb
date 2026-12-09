@@ -4808,7 +4808,7 @@
     "firstMemoryListeningPhone": "Escoltant a través del telèfon",
     "pairingClosedCheckLight": "No hi ha llum? Prem el botó un cop per encendre'l.",
     "pairingClosedCheckCharge": "Encara no hi ha llum? Carrega'l uns minuts.",
-    "pairingClosedCheckNear": "Posa l'Omi al costat del telèfon i torna-ho a provar.",
+    "pairingClosedCheckNear": "Acosta el dispositiu al telèfon i torna-ho a provar.",
     "pairingPickerClosed": "S'ha tancat la finestra d'aparellament.",
     "syncCardNoNewRecordings": "No hi ha enregistraments nous per sincronitzar",
     "permissionPrimingLocationTitle": "Recorda on han passat les coses",

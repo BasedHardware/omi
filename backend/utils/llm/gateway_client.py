@@ -851,7 +851,8 @@ def _post_openai_embedding_batch(response: httpx.Response) -> list[list[float]]:
 _EMBEDDING_RETRY_STATUSES = frozenset({502, 503, 504})
 _EMBEDDING_MAX_RETRIES = 2
 _OPENAI_EMBEDDING_CONNECT_MAX_RETRIES = 2
-_OPENAI_EMBEDDING_CONNECT_BACKOFF_SECONDS = 0.05
+# At minimum jitter, the last dial is 1.125s after an immediate refusal.
+_OPENAI_EMBEDDING_CONNECT_BACKOFF_SECONDS = 0.75
 _OPENAI_EMBEDDING_CONNECT_ERRORS = (httpx.ConnectTimeout, httpx.ConnectError)
 
 

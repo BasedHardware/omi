@@ -15855,7 +15855,7 @@ class AppLocalizationsUr extends AppLocalizations {
   String get pairingClosedCheckCharge => 'اب بھی روشنی نہیں؟ اسے چند منٹ چارج کریں۔';
 
   @override
-  String get pairingClosedCheckNear => 'Omi کو فون کے پاس رکھیں، پھر دوبارہ کوشش کریں۔';
+  String get pairingClosedCheckNear => 'اپنے آلے کو فون کے پاس رکھیں، پھر دوبارہ کوشش کریں۔';
 
   @override
   String get pairingPickerClosed => 'پیئرنگ ونڈو بند کر دی گئی۔';

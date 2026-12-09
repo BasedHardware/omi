@@ -216,33 +216,7 @@ class EnrichmentConsumer:
         return enrich_conversation
 
     def run_push(self, row_id: str, wake_token: str, *, now: float) -> Result:
-        from database.outbox_firestore import FirestoreEnrichmentOutbox, StagedGoAdmission
-
-        if self._process is not None or not isinstance(self.outbox, FirestoreEnrichmentOutbox):
-            return run_push(self, self.outbox, row_id, wake_token, now=now)
-
-        def claim_key(key, token, lease_seconds, *, now):
-            claimed = self.outbox.claim_key(key, token, lease_seconds, now=now, pin_ready_go=True)
-            if not isinstance(claimed, StagedGoAdmission):
-                return claimed
-
-            from utils.rollout.go_finalization_admission import record_admission
-            from utils.sync.go_finalization import admit_pending
-
-            if 'hold_outcome' in claimed.pin:
-                processing_hold.record(claimed.pin['hold_outcome'])
-                record_admission('go', 'admitted')
-            try:
-                released = admit_pending(claimed.uid, claimed.conversation_id, claimed.pin)
-            except Exception as error:
-                retry = _dependency_retry(error)
-                if retry is None:
-                    raise
-                return retry
-            cause = 'go_hold_admission_declined' if released else 'go_finalization_admission_unresolved'
-            return _callback_pending(cause, now)
-
-        return run_push(self, self.outbox, row_id, wake_token, now=now, claim_key=claim_key)
+        return run_push(self, self.outbox, row_id, wake_token, now=now)
 
     def process(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
         # Covers every store/gateway call below, including the effects-only path and the empty-output strike.
@@ -323,7 +297,6 @@ class EnrichmentConsumer:
             held_source = getattr(claim, 'held_source', None)
             if self._process is None and held_source is not None and not first_week_forced:
                 context['held_source_snapshot'] = held_source
-                context['held_go_pin'] = getattr(claim, 'held_go_pin', None)
         summary_seen = superseded = empty_blocked = False
         retry_revision = None
         lost = threading.Event()

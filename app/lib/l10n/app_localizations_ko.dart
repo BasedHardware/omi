@@ -15613,7 +15613,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingClosedCheckCharge => '그래도 불이 없나요? 몇 분간 충전하세요.';
 
   @override
-  String get pairingClosedCheckNear => 'Omi를 휴대폰 옆에 두고 다시 시도하세요.';
+  String get pairingClosedCheckNear => '기기를 휴대전화 가까이에 두고 다시 시도하세요.';
 
   @override
   String get pairingPickerClosed => '페어링 창이 닫혔습니다.';

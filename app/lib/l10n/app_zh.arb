@@ -4808,7 +4808,7 @@
     "firstMemoryListeningPhone": "正在通过手机收听",
     "pairingClosedCheckLight": "没有灯？按一下按钮开机。",
     "pairingClosedCheckCharge": "还是没有灯？充电几分钟。",
-    "pairingClosedCheckNear": "把 Omi 放在手机旁边，然后重试。",
+    "pairingClosedCheckNear": "将设备放在手机旁边，然后重试。",
     "pairingPickerClosed": "配对窗口已关闭。",
     "syncCardNoNewRecordings": "没有需要同步的新录音",
     "permissionPrimingLocationTitle": "记住事情发生的地点",
