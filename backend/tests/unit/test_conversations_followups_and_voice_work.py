@@ -193,7 +193,7 @@ class _CaptureModel:
         return SimpleNamespace(content=json.dumps(self.reply))
 
 
-def _notes(monkeypatch, reply, **extra):
+def _notes(monkeypatch, reply, *, language_code='en', output_language_code='en', transcript_body='', **extra):
     from utils.llm import conversation_processing, notes_packet
 
     monkeypatch.setattr(notes_packet, 'notes_prompt_time', lambda: START)
@@ -209,13 +209,14 @@ def _notes(monkeypatch, reply, **extra):
     structured = conversation_processing.get_conversation_notes(
         ConversationPromptPrefix(
             conversation_id='conv-synthetic',
-            context='FULL TRANSCRIPT\nhello there',
-            shaped_context='hello there',
+            context=transcript_body or 'FULL TRANSCRIPT\nhello there',
+            shaped_context=transcript_body or 'hello there',
+            transcript_body=transcript_body,
             has_usable_content=True,
         ),
         started_at=START,
-        language_code='en',
-        output_language_code='en',
+        language_code=language_code,
+        output_language_code=output_language_code,
         tz='UTC',
         task_intelligence_capture=False,
         **extra,
@@ -281,3 +282,58 @@ def test_followups_drop_named_subjects_and_ungrounded_proper_nouns():
         '- Follow up on the Acme invoice before Monday',
         '- Someone agreed to share the timeline',
     ]
+
+
+def test_non_english_output_omits_followups_rule_and_drops_section(monkeypatch):
+    reply = {
+        'title': 'Revisión',
+        'overview': 'o',
+        'emoji': '📝',
+        'category': 'work',
+        'sections': [
+            {'heading': 'Resumen', 'body_markdown': '- Se habló del plan.', 'source_segment_ids': []},
+            {'heading': 'Follow-ups mentioned', 'body_markdown': '- Check item 1', 'source_segment_ids': []},
+        ],
+        'action_items': [],
+        'events': [],
+    }
+    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'serve')
+    messages, structured = _notes(
+        monkeypatch,
+        reply,
+        language_code='es',
+        output_language_code='es',
+        transcript_body='Hablamos del plan.',
+        **quality_levers.notes_inputs(card(kind='conversation')),
+    )
+    assert messages is not None
+    evidence = json.loads(next(m['content'] for m in messages if '"capture_evidence"' in str(m.get('content'))))
+    assert followups_section.FOLLOWUPS_RULE not in str(evidence.get('writer_rules') or '')
+    assert [s.heading for s in structured.sections] == ['Resumen']
+
+
+def test_end_to_end_notes_pass_prefix_transcript_and_clear_overview_if_only_followups_removed(monkeypatch):
+    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'serve')
+    reply = {
+        'title': 'Invoice review',
+        'overview': 'You should follow up with PhantomCorp.',
+        'emoji': '📝',
+        'category': 'work',
+        'sections': [
+            {
+                'heading': 'Follow-ups mentioned',
+                'body_markdown': '- Send the draft to PhantomCorp\n- You should follow up',
+                'source_segment_ids': [],
+            }
+        ],
+        'action_items': [],
+        'events': [],
+    }
+    _, structured = _notes(
+        monkeypatch,
+        reply,
+        transcript_body='We reviewed the Acme invoice today.',
+        **quality_levers.notes_inputs(card(kind='conversation')),
+    )
+    assert structured.sections == []
+    assert structured.overview == ''

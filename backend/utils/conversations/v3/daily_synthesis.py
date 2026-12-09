@@ -101,10 +101,13 @@ def select(conversations: Sequence[Any], start: datetime | None, end: datetime |
             continue
         if clock_anomaly(conversation, start, end):
             continue
-        if _field(conversation, 'home_hidden_reason') in BELOW_MINIMUM_REASONS and not _structured(
-            conversation, 'action_items'
+        if (
+            _field(conversation, 'home_hidden_reason') in BELOW_MINIMUM_REASONS
+            and not _structured(conversation, 'action_items')
+            and not admission.user_curated(conversation)
+            and not admission.protected_from_stored_media(conversation)
         ):
-            continue  # a fragment under the Home word minimum, unless it carries an action item
+            continue  # a fragment under the Home word minimum, unless action-item or user-curated
         (voice_work if _field(conversation, 'kind') == 'voice_work' else episodes).append(conversation)
     order = lambda row: _utc(_field(row, 'started_at')) or datetime.min.replace(tzinfo=timezone.utc)
     # The newest MAX_EPISODES, still in time order (as ``daily_summary_budget`` keeps them).

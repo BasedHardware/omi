@@ -98,7 +98,7 @@ PINNED: dict[str, dict[str, str]] = {
         # notes-14 adds optional volatile quality_rules in utils/llm/conversation_processing.py.
         'notes-14': 'b450459e4ca2059ee0bd6be3f7c34d4f8e28afd7769d65f893c0f22e30dbfe37',
         # notes-15 adds the voice-work task rule and the "Follow-ups mentioned" section (followups_section.py).
-        'notes-15': '7494cc794da83187b5f0fdadd670a1b9d3e1ec52a91ca4990d48a9bdd9ff6ff7',
+        'notes-15': 'd32367d7653921ca6ef809dffe0754a09104b47eecec0233bb6688cf20627b59',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

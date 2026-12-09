@@ -22,17 +22,33 @@ PASSIVE_CONTENT_KINDS = frozenset({'media', 'noise'})
 
 FOLLOWUPS_RULE = (
     f'FOLLOW-UPS MENTIONED: when the transcript contains concrete requests, promises or open follow-ups, end the '
-    f'note with one section headed exactly "{HEADING}" (translated into the response language when it is not '
-    f'English) listing at most {MAX_FOLLOWUPS} short "- " bullets. Write each one without attributing it to anyone '
-    '("Follow up on the supplier quote", "Check the shipping date", "Someone agreed to send the draft"); never '
-    'write "you", "your", a name or "the owner" in this section. It records what was said only: it is not a task '
-    'list and adds nothing to action_items. Leave the section out entirely when there is nothing concrete. It does '
-    'not count toward the section target.'
+    f'note with one section headed exactly "{HEADING}" listing at most {MAX_FOLLOWUPS} short "- " bullets. Write '
+    'each one without attributing it to anyone ("Follow up on the supplier quote", "Check the shipping date", '
+    '"Someone agreed to send the draft"); never write "you", "your", a name or "the owner" in this section. It '
+    'records what was said only: it is not a task list and adds nothing to action_items. Leave the section out '
+    'entirely when there is nothing concrete. It does not count toward the section target.'
 )
 VOICE_WORK_FOLLOWUPS_RULE = (
     ' Instructions dictated to an AI assistant, agent or software tool are not follow-ups; list only what the '
     'speaker said they would do later.'
 )
+
+
+def is_english_language(code: Any) -> bool:
+    """True for English (or unset) output languages where the English heading & filters apply."""
+    text = str(code or '').strip().casefold().replace('_', '-')
+    return not text or text == 'en' or text == 'english' or text.startswith('en-')
+
+
+def filter_rules_for_language(quality_rules: Any, response_language: Any) -> str:
+    """Strip the English-only follow-ups rule when ``response_language`` is not English."""
+    text = str(quality_rules or '')
+    if not text or is_english_language(response_language):
+        return text
+    for block in (FOLLOWUPS_RULE + VOICE_WORK_FOLLOWUPS_RULE, FOLLOWUPS_RULE):
+        text = text.replace(block, '')
+    return ' '.join(text.split())
+
 
 SECOND_PERSON = re.compile(r"\b(?:you|your|yours|yourself|yourselves|you're|you'll|you've|you'd)\b", re.IGNORECASE)
 _BULLET = re.compile(r'^\s*(?:[-*•]|\d+[.)])\s+')
