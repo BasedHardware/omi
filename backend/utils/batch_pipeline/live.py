@@ -542,7 +542,7 @@ async def _manual_finish_admitted(
         def cut():
             # Sets the cut and wakes the builder again; the transcript write's own wake may have
             # run before the cut existed.
-            v3_triggers.changed(uid, conversation_id, manual_end=True)
+            v3_triggers.changed(uid, conversation_id, source='manual_end', manual_end=True)
 
         def run():
             # The cohort read is synchronous on this thread. Owners outside the rollout stop here

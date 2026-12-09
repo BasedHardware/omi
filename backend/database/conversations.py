@@ -3618,7 +3618,7 @@ def update_conversation(
         from utils.conversations.v3.triggers import changed
 
         try:
-            changed(uid, conversation_id)
+            changed(uid, conversation_id, source='audio_rearm')
         except Exception as error:  # the write committed; opening the conversation rebuilds its pieces
             logger.warning('v3 audio re-arm deferred exception_type=%s', type(error).__name__)
     return True
@@ -5629,7 +5629,7 @@ def update_conversation_segments(
         if v3_recording[0]:
             from utils.conversations.v3.triggers import changed
 
-            changed(uid, conversation_id)
+            changed(uid, conversation_id, source='speech_write')
     return result
 
 
