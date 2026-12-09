@@ -138,10 +138,11 @@ def build_artifact(uid, conversation):
                         source_identity=True,
                         playback_sources=[af],
                         listing_memo=listing_memo,
+                        raw_memo=listing_memo,
                     ),
                 )
             pcm = playback._merge_playback_sources(  # pyright: ignore[reportPrivateUsage] -- shared source identity/PCM assembly
-                uid, part['recording_id'], sorted(af['chunk_timestamps']), selected
+                uid, part['recording_id'], sorted(af['chunk_timestamps']), selected, raw_memo=listing_memo
             )
             if selected is not None:
                 playback.validate_sources(

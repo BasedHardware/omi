@@ -68,7 +68,10 @@ def chunk_metadata(memo, bucket, uid, path, generation):
 
 def completed_listing(bucket, uid, conversation_id, prefix, *, bounds, kwargs, memo):
     """Replay only an exhausted bucket iterator with the same scope and bounds."""
-    key = ('list', bucket.name, uid, conversation_id, prefix, bounds) if memo is not None else None
+    bucket_key = getattr(bucket, 'name', None)
+    if not isinstance(bucket_key, str) or not bucket_key:
+        bucket_key = id(bucket)
+    key = ('list', bucket_key, uid, conversation_id, prefix, bounds) if memo is not None else None
     observed = memo.get(key) if memo is not None else None
     if observed is not None:
         expires, entries = observed
