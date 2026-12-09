@@ -899,6 +899,9 @@ def _live_walk(
     if deletion_snapshot is None:
         deletion_snapshot = live_read(client.collection('account_deletions').document(uid))
     _assert_active_account(deletion_snapshot)
+    # On a certificate/memo miss the account policy must be read in this
+    # transaction. A standalone read cannot establish that this policy was
+    # observed at the same authority version as the token and deletion marker.
     user = client.collection('users').document(uid)
     snapshot = live_read(user)
     data = snapshot.to_dict() or {}

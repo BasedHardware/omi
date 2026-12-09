@@ -1,6 +1,7 @@
 """Allowance parking/release on the shared sim, Firestore and Postgres matrix."""
 
 import json
+from datetime import datetime, timezone
 from unittest.mock import Mock
 from threading import Barrier, Lock
 import time
@@ -13,8 +14,11 @@ from database import batch_pipeline_allowance_migration as migration
 from database import batch_pipeline_store as store_module
 from database.batch_pipeline_allowance_migration import KEY, apply_page, counts
 from database.batch_pipeline_intake import admit
+from config import batch_idle_backlog
 from config.policy import BatchUnitPolicy
-from utils.batch_pipeline.allowance_hold import AllowanceHolds
+from utils.batch_pipeline import idle_promote
+from utils.batch_pipeline.allowance_hold import AllowanceHolds, Entitlement, authority, generation
+from utils.batch_pipeline.input_retention import STAGING_BUCKET
 from database.batch_pipeline_allowance_hold import IntakeRefusal, OWNERS, STATE, park
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, WorkResult, Priority
 from utils.batch_pipeline.merge import OrderedMerge
@@ -117,6 +121,108 @@ def test_intake_parks_before_queueing_and_releases_in_capture_order(h):
         assert row['compute_decision'] == {'outcome': 'unattempted'} and not row.get('compute_admission_token')
     owner = h.store.run(lambda tx: tx.get(OWNERS, key))
     assert owner['held_count'] == 0 and not owner['active']
+
+
+def test_pl1003_month_rollover_preserves_held_stock_until_authority_changes(h, monkeypatch):
+    monkeypatch.setenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED', 'off')
+    december = datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp()
+    november = december - 3600
+    snapshot = {'subscription': {'plan': 'basic', 'status': 'active'}}
+    key = owner_key(h.uid('owner'))
+    queue = hold(h, capture=november - 60, now=november)
+
+    def resolve(uid, now, previous):
+        assert uid == h.uid('owner')
+        return Entitlement(generation(snapshot, now), now >= december, authority(snapshot, now))
+
+    assert AllowanceHolds(h.store, resolve).tick(november) == 0
+    previous = h.store.run(lambda tx: tx.get(OWNERS, key))
+    assert previous['generation'] == generation(snapshot, november)
+
+    # A replacement controller reads the persisted authority across the month boundary.
+    controller = AllowanceHolds(h.store, resolve)
+    assert controller.tick(december) == 0
+    current = h.store.run(lambda tx: tx.get(OWNERS, key))
+    assert current['generation'] == generation(snapshot, december)
+    assert current['generation'] != previous['generation']
+    assert current['authority'] == previous['authority']
+    assert current['held_count'] == 1 and not current['draining']
+    assert get(h)['state'] == STATE
+    assert queue.pull(december) == []
+
+    snapshot['subscription']['plan'] = 'unlimited_v2'
+    assert controller.tick(december + 3600) == 1
+    assert controller.tick(december + 7200) == 0
+    assert h.store.run(lambda tx: tx.get(OWNERS, key))['held_count'] == 0
+    assert [lease.item.segment_id for lease in queue.pull(december + 7200)] == ['a']
+
+
+def test_pl1004_closed_month_idle_drain_preserves_ordinary_priority(h, monkeypatch):
+    monkeypatch.setenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED', 'true')
+    november = datetime(2026, 11, 25, tzinfo=timezone.utc).timestamp()
+    december = datetime(2026, 12, 2, tzinfo=timezone.utc).timestamp()
+    queue = Scheduler(h.store)
+    backlog_ids = {f'held-{index}' for index in range(9)}
+    for index, segment in enumerate(sorted(backlog_ids)):
+        hold(h, segment=segment, capture=november + index, now=november + 60 + index)
+
+    def resolve(*_):
+        return Entitlement('current', False, 'authority')
+
+    assert AllowanceHolds(h.store, resolve, idle_until=december).tick(december) == 0
+    assert queue.pull(december, 32) == []
+    now = december + 3600
+    assert AllowanceHolds(h.store, resolve, idle_until=now + 60).tick(now) == len(backlog_ids)
+    for priority in (Priority.FRESH, Priority.RECENT, Priority.DEEP):
+        segment = f'ordinary-{priority.name}'
+        assert queue.enqueue(WorkItem(segment, h.uid('owner'), now, f'gs://synthetic/{segment}', 30, priority), now)
+
+    ordinary = queue.pull(now, 32)
+    assert [lease.item.priority for lease in ordinary] == [Priority.FRESH, Priority.RECENT, Priority.DEEP]
+    backlog = queue.pull(now, 32)
+    assert len(backlog) == 8
+    assert all(lease.item.priority == Priority.BACKLOG for lease in backlog)
+    assert {lease.item.segment_id for lease in backlog} < backlog_ids
+    for segment in backlog_ids:
+        assert get(h, segment)['idle_backlog']['period'] == '2026-11'
+
+
+@pytest.mark.parametrize('from_backlog', [False, True])
+def test_pl1004_staged_age_promotes_once_at_day_45(h, monkeypatch, from_backlog):
+    staged = datetime(2026, 11, 10, tzinfo=timezone.utc).timestamp()
+    capture = datetime(2026, 10, 31, tzinfo=timezone.utc).timestamp()
+    due = staged + 45 * 86400
+    queue = hold(h, capture=capture, now=staged + 60)
+
+    def set_staging_clock(tx):
+        row = tx.get('jobs', 'a')
+        row.update(audio_staged_at=staged, enqueued_at=staged, audio_uri=f'gs://{STAGING_BUCKET}/synthetic/a')
+        tx.put('jobs', 'a', row)
+
+    h.store.run(set_staging_clock)
+    if from_backlog:
+        assert h.store.run(lambda tx: queue.release_backlog_in_transaction(tx, tx.get('jobs', 'a'), due - 2))
+    # Candidate discovery is Firestore-specific. Exercise the shared promotion
+    # decision and transaction on every store with one synthetic candidate.
+    monkeypatch.setattr(
+        idle_promote,
+        'candidates',
+        lambda store, backlog, field, *args: (
+            [('a', staged)] if backlog == from_backlog and field == 'audio_staged_at' else []
+        ),
+    )
+    before = get(h)
+    idle_promote.promote_page(h.store, due - 1, None)
+    assert get(h) == before
+    idle_promote.promote_page(h.store, due, None)
+    after = get(h)
+    assert after['state'] == 'ready' and after['priority'] == Priority.DEEP
+    assert after['idle_backlog']['period'] == '2026-10'
+    assert h.store.run(lambda tx: tx.get(OWNERS, owner_key(h.uid('owner'))))['held_count'] == 0
+    idle_promote.promote_page(h.store, due + 1, None)
+    assert get(h) == after
 
 
 def test_probe_crossing_owner_release_falls_back_to_worker(h):

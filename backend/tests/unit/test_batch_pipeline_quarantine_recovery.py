@@ -2,20 +2,24 @@
 
 from copy import deepcopy
 from dataclasses import asdict, replace
+import json
 import logging
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 from types import SimpleNamespace
 import pytest
+from google.api_core.exceptions import Aborted
 
 from config.batch_pipeline import recovery_owners
 from config.policy import ProjectionPolicy, resolve_batch_policy, resolve_stage_policy
-from database.batch_pipeline_privacy import privacy_owner_key
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
 from database.batch_pipeline_projection import ProjectionStore
 from database.batch_pipeline_projection_protocol import ProjectionBlocked, ProjectionReplay
 from database.batch_pipeline_store import FirestoreStore
+from database.batch_privacy_cert import store_site
+from database.firestore_transaction_retry import FirestoreContentionExhausted
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 from utils.batch_pipeline.contracts import ProjectionBinding, Priority, WorkItem
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.quarantine_recovery import QuarantineRecovery, log_failure
@@ -101,6 +105,53 @@ def setup(monkeypatch):
 
 def row(client, table='jobs', sid='bad'):
     return client.rows[(f'batch_pipeline_prod_{table}', sid)]
+
+
+@pytest.mark.parametrize('revoked', [False, True])
+def test_recovery_live_privacy_read_restarts_in_a_new_transaction(setup, monkeypatch, revoked):
+    client, _, binding, _, _, recovery = setup
+    monkeypatch.setenv('BPP_CERT_MODE', 'off')
+    get = StrictFirestoreDocument.get
+    attempts = []
+
+    def abort_account_read(ref, transaction=None, **kwargs):
+        if (
+            ref.path == ('users', binding.owner_id)
+            and transaction is not None
+            and store_site() == 'store_post_intake'
+            and transaction not in attempts
+        ):
+            attempts.append(transaction)
+            if len(attempts) == 1:
+                if revoked:
+                    client.rows[ref.path]['data_protection_level'] = 'e2ee'
+                raise Aborted('synthetic concurrent account write')
+        return get(ref, transaction=transaction, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', abort_account_read)
+    if revoked:
+        with pytest.raises(BatchPrivacyBlocked, match='data_protection_changed'):
+            recovery.protocol.prepare('bad', binding.owner_id, 100)
+        assert row(client)['recovery_state'] == 'held'
+    else:
+        assert recovery.protocol.prepare('bad', binding.owner_id, 100)['recovery_state'] == 'prepared'
+        assert row(client)['recovery_state'] == 'prepared'
+    assert len(attempts) == 2
+
+
+@pytest.mark.asyncio
+async def test_recovery_task_retries_exhausted_atomic_contention(setup, monkeypatch):
+    from routers import batch_pipeline as routes
+    from utils.batch_pipeline.serving import Serving
+
+    _, store, _, _, _, recovery = setup
+    recovery.recover_async = AsyncMock(side_effect=FirestoreContentionExhausted('synthetic contention'))
+    service = Serving(store, recovery=recovery)
+    monkeypatch.setattr(routes, 'serving_for_stage', lambda stage: service)
+    body = routes.RedriveRequest(stage='prod', segment_id='bad')
+    response = await routes.recover_quarantine(body, SimpleNamespace(headers={}))
+    assert response.status_code == 409
+    assert json.loads(response.body) == {'status': 'retry', 'reason': 'dependency_warming'}
 
 
 @pytest.mark.parametrize('mode,owners', [('off', 'synthetic-owner'), ('bad', 'synthetic-owner'), ('on', '')])

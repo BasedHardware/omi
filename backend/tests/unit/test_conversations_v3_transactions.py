@@ -14,7 +14,7 @@ import importlib
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from google.api_core.exceptions import Aborted
+from google.api_core.exceptions import Aborted, InvalidArgument
 from google.cloud import firestore
 
 
@@ -1635,6 +1635,34 @@ def test_open_can_promote_summary_only_until_background_result_returns(strict):
     assert leases.acquire(uid, key, promote_llm=True, firestore_client=strict) is not None
     with pytest.raises(store.Conflict, match='lease_lost'):
         leases.mark_llm_preemptible(uid, key, token, False, firestore_client=strict)
+
+
+@pytest.mark.parametrize('failures', [1, 3])
+def test_mark_llm_preemptible_restarts_expired_transactions(strict, monkeypatch, failures):
+    uid, key = 'synthetic', 'builder'
+    token = leases.acquire(uid, key, firestore_client=strict)
+    attempts = []
+
+    def transactional(body):
+        def run(tx):
+            attempts.append(tx)
+            if len(attempts) <= failures:
+                raise InvalidArgument('The referenced transaction has expired or is no longer valid.')
+            return body(tx)
+
+        return run
+
+    monkeypatch.setattr(leases.firestore, 'transactional', transactional)
+    if failures == 3:
+        with pytest.raises(FirestoreContentionExhausted):
+            leases.mark_llm_preemptible(uid, key, token, True, firestore_client=strict)
+        assert 'llm_preemptible' not in strict.rows[L]
+        assert len(attempts) == 3
+    else:
+        leases.mark_llm_preemptible(uid, key, token, True, firestore_client=strict)
+        assert strict.rows[L]['llm_preemptible'] is True
+        assert len(attempts) == 2
+    assert len({id(tx) for tx in attempts}) == len(attempts)
 
 
 @pytest.mark.asyncio
