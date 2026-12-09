@@ -6,8 +6,13 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/backend/http/api/payment.dart' as payment_api show getPaywallDeclineOffer;
 import 'package:omi/gen/assets.gen.dart';
+import 'package:omi/models/new_owner_offer.dart';
+import 'package:omi/models/paywall_decline_offer.dart';
+import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
+import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
 import 'package:omi/pages/settings/widgets/plans/play_plans_content.dart';
 import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
@@ -15,6 +20,7 @@ import 'package:omi/pages/paywall/trial_paywall_proof.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/billing/play_billing.dart';
+import 'package:omi/services/experiments/paywall_decline_experiment.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
@@ -35,6 +41,8 @@ class TrialPaywallPage extends StatefulWidget {
     this.now,
     this.clock,
     this.onOfferPresented,
+    this.declineOffer,
+    this.newOwnerCheckout,
   });
 
   /// Days before the first charge; the backend only honors it for a first-time subscriber.
@@ -52,6 +60,12 @@ class TrialPaywallPage extends StatefulWidget {
 
   /// Test seam: replaces [PaywallCheckout.start].
   final Future<PaywallCheckoutOutcome> Function(BuildContext context, PaywallPrice price, String tierId)? checkout;
+
+  /// Test seam: replaces the server's decline-moment answer ([payment_api.getPaywallDeclineOffer]).
+  final Future<PaywallDeclineOffer?> Function()? declineOffer;
+
+  /// Test seam: replaces the first-year arm's checkout ([NewOwnerCloseOffer.startCheckout]).
+  final Future<PaywallCheckoutOutcome> Function(BuildContext context, NewOwnerOffer offer)? newOwnerCheckout;
 
   /// Test seam: the clock the timeline dates are computed from.
   final DateTime? now;
@@ -109,6 +123,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
     WidgetsBinding.instance.addObserver(this);
     _scheduleDayChange();
     PaywallPacing.markShown();
+    PaywallDeclineExperiment.takeArmOfferShown();
     // Read the new-owner price now, so it is on hand when the page closes (`NewOwnerCloseOffer`).
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -246,6 +261,12 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
         usage.subscription!.subscription.plan.isPaid ||
         !usage.subscription!.trialEligible ||
         !usage.showSubscriptionUI) return;
+    final arm = await _declineArm(offer, playBilled || usage.buysThroughPlay);
+    if (!mounted || _dismissed) return;
+    if (arm?.arm == PaywallDeclineArm.longTrial) return _offerLongTrial(offer);
+    if (arm?.arm == PaywallDeclineArm.firstYear) return _offerFirstYear(arm!.newOwnerOffer!);
+    final control = arm?.arm == PaywallDeclineArm.control;
+    if (control) const TypedEvents().emit(const PaywallDeclineOfferShown(arm: PaywallDeclineOfferShownArm.control));
     final trial = usage.subscription?.trialEligible == true;
     const TypedEvents().emit(PaywallMonthlyFallbackShown(trial: trial));
     final accepted = await showOmiSurfaceSheet<bool>(
@@ -259,6 +280,9 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
     );
     if (accepted != true) {
       const TypedEvents().emit(PaywallMonthlyFallbackDismissed(trial: trial));
+      if (control) {
+        const TypedEvents().emit(const PaywallDeclineOfferDismissed(arm: PaywallDeclineOfferDismissedArm.control));
+      }
       return;
     }
     PaywallCheckoutOutcome? outcome;
@@ -278,6 +302,116 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
         PaywallCheckoutOutcome.alreadyPaid ||
         null =>
           PaywallMonthlyFallbackAcceptedOutcome.failed,
+      },
+    ));
+    if (control) _declineAccepted(PaywallDeclineOfferAcceptedArm.control, outcome);
+  }
+
+  /// The decline-moment arm (`PaywallDeclineExperiment`), asked once the reader is back from the yearly
+  /// checkout. Null (the shipped monthly sheet, no exposure) for a Google Play build, a reader the server
+  /// leaves out, a failed or slow read, or an answer this build cannot show. An arm is recorded as exposed.
+  Future<PaywallDeclineOffer?> _declineArm(PaywallOffer offer, bool buysThroughPlay) async {
+    if (buysThroughPlay) return null;
+    PaywallDeclineOffer? answer;
+    setState(() => _busy = true);
+    try {
+      answer = await (widget.declineOffer ?? payment_api.getPaywallDeclineOffer)().timeout(const Duration(seconds: 3));
+    } catch (_) {
+      answer = null;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    final arm = answer?.arm;
+    if (arm == null || !mounted) return null;
+    final showable = switch (arm) {
+      PaywallDeclineArm.control => true,
+      PaywallDeclineArm.longTrial => answer!.trialDays == TrialUpsellSheet.trialDays && offer.yearly != null,
+      PaywallDeclineArm.firstYear => answer!.newOwnerOffer?.isOpenAt(_clock.now()) == true,
+    };
+    // A first-year window that has closed was shown before: that reader stays exposed in their arm and
+    // gets the shipped sheet now. Any other answer this build cannot show is treated as not in the test.
+    final shownBefore =
+        arm == PaywallDeclineArm.firstYear && answer!.newOwnerOffer?.state == NewOwnerOfferState.expired;
+    if (!showable && !shownBefore) return null;
+    PaywallDeclineExperiment.recordExposure(arm);
+    return showable ? answer : null;
+  }
+
+  /// Arm B: the yearly plan with a 30-day free trial, on the onboarding downsell's sheet.
+  Future<void> _offerLongTrial(PaywallOffer offer) async {
+    PaywallDeclineExperiment.markArmOfferShown();
+    const TypedEvents().emit(const PaywallDeclineOfferShown(arm: PaywallDeclineOfferShownArm.longTrial));
+    PaywallCheckoutOutcome? outcome;
+    final started = await showOmiSheet<bool>(
+      context: context,
+      showCloseButton: false,
+      builder: (_) => TrialUpsellContent(
+        offer: offer,
+        price: offer.yearly!,
+        source: widget.source,
+        downsell: false,
+        checkout: (context, price, tierId) async => outcome = await (widget.checkout ??
+            (BuildContext context, PaywallPrice price, String tierId) => PaywallCheckout.start(
+                  context,
+                  priceId: price.priceId,
+                  plan: tierId,
+                  interval: price.interval,
+                  source: widget.source,
+                  trialDays: TrialUpsellSheet.trialDays,
+                  currency: price.currency,
+                ))(context, price, tierId),
+      ),
+    );
+    _declineAnswered(PaywallDeclineArm.longTrial, outcome, bought: started == true);
+  }
+
+  /// Arm C: the first year at the new-owner price, in the reader's own window.
+  Future<void> _offerFirstYear(NewOwnerOffer newOwner) async {
+    PaywallDeclineExperiment.markArmOfferShown();
+    const TypedEvents().emit(const PaywallDeclineOfferShown(arm: PaywallDeclineOfferShownArm.firstYear199));
+    PaywallCheckoutOutcome? outcome;
+    final bought = await NewOwnerCloseOffer.present(
+      context,
+      newOwner,
+      source: widget.source,
+      checkout: (context, offer) async => outcome = await (widget.newOwnerCheckout ??
+          (BuildContext context, NewOwnerOffer offer) =>
+              NewOwnerCloseOffer.startCheckout(context, offer, source: widget.source))(context, offer),
+    );
+    _declineAnswered(PaywallDeclineArm.firstYear, outcome, bought: bought);
+  }
+
+  /// A purchase closes the page like the main button's; otherwise the reader is back on the page.
+  void _declineAnswered(PaywallDeclineArm arm, PaywallCheckoutOutcome? outcome, {required bool bought}) {
+    final wire = arm == PaywallDeclineArm.longTrial
+        ? PaywallDeclineOfferAcceptedArm.longTrial
+        : PaywallDeclineOfferAcceptedArm.firstYear199;
+    if (outcome == null) {
+      const TypedEvents().emit(PaywallDeclineOfferDismissed(
+          arm: arm == PaywallDeclineArm.longTrial
+              ? PaywallDeclineOfferDismissedArm.longTrial
+              : PaywallDeclineOfferDismissedArm.firstYear199));
+    } else {
+      _declineAccepted(wire, outcome);
+    }
+    final paid = bought || outcome == PaywallCheckoutOutcome.alreadyPaid;
+    if (paid && mounted && !_dismissed) {
+      _dismissed = true;
+      Navigator.of(context).pop(outcome == PaywallCheckoutOutcome.purchased);
+    }
+  }
+
+  static void _declineAccepted(PaywallDeclineOfferAcceptedArm arm, PaywallCheckoutOutcome? outcome) {
+    const TypedEvents().emit(PaywallDeclineOfferAccepted(
+      arm: arm,
+      outcome: switch (outcome) {
+        PaywallCheckoutOutcome.purchased => PaywallDeclineOfferAcceptedOutcome.purchased,
+        PaywallCheckoutOutcome.cancelled => PaywallDeclineOfferAcceptedOutcome.cancelled,
+        PaywallCheckoutOutcome.failed ||
+        PaywallCheckoutOutcome.pending ||
+        PaywallCheckoutOutcome.alreadyPaid ||
+        null =>
+          PaywallDeclineOfferAcceptedOutcome.failed,
       },
     ));
   }

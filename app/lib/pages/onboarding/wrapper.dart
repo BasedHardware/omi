@@ -22,6 +22,7 @@ import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/services/experiments/onboarding_trial_paywall_placement.dart';
+import 'package:omi/services/experiments/paywall_decline_experiment.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
 import 'package:omi/providers/home_provider.dart';
@@ -256,6 +257,8 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
   Future<void> _showDownsell({String? placement}) {
     final uid = SharedPreferencesUtil().uid;
     return SignupOffers.upsell(uid, () async {
+      // A decline-moment arm (30 days, or the first-year price) was this paywall's one offer: it was declined.
+      if (PaywallDeclineExperiment.takeArmOfferShown()) return false;
       // The one-time new-owner price takes the downsell's slot when the server offers it; otherwise the
       // 30-day trial runs as before. Never both: one offer after the paywall closes.
       final newOwner = await NewOwnerCloseOffer.showAfterClose(context, source: 'onboarding');
