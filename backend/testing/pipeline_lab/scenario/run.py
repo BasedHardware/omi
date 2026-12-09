@@ -449,7 +449,13 @@ async def run_scenario(
         llm_paths=llm_paths,
     )
     quality.update(firestore_metrics(counts))
-    facts = {**ops.facts(), 'ops': counts, 'paging': paging, 'quality': quality}
+    facts = {
+        **ops.facts(),
+        'ops': counts,
+        'paging': paging,
+        'quality': quality,
+        'claims': {r['label']: r['claims'] for r in recordings},
+    }
     results = []
     for index_, check in enumerate(scenario.checks):
         if check.at is not None:
