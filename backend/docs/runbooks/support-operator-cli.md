@@ -2,8 +2,9 @@
 
 Not the read-only support harness (`omi-support`, [support-harness.md](support-harness.md)),
 which a support person runs with their own Firebase session. This CLI runs on operator
-cloud credentials and is the only path for holds, retention checks, DSAR exports and
-account operations.
+cloud credentials and is the audited operator path for holds, retention checks, DSAR exports and
+account operations. The support bot reaches the same commands over HTTP through the
+internal `omi-support-api` Cloud Run service ([support-api-cloud-run.md](support-api-cloud-run.md)).
 
 The one audited path for support work that touches customer data: legal holds,
 retention checks, DSAR exports and allowlisted account operations. Support staff
