@@ -120,120 +120,34 @@ diarization request. Retire it in stages:
    preserving the one-replica HPA floor and primary-only Service selectors.
 
 The standard production workflow runs these stages automatically for an active
-fallback: it applies the policy-only upgrade, waits for Attached, keeps the
-current image and pod template through Service detachment, confirms the fallback
-is absent from the Gateway NEG, waits for zero per-pod queue depth and the full
-drain window, then deploys the new digest. The manual commands below use the
-currently deployed chart for the first policy-only step.
-
-For step 1, use the current main chart before the PR's chart changes are applied:
-
-```bash
-helm --kube-context gke_based-hardware_us-central1_prod-omi-gke \
-  -n prod-omi-backend upgrade prod-omi-diarizer-batch backend/charts/diarizer \
-  --reuse-values --set gateway.connectionDrainingSeconds=900 \
-  --atomic --wait --timeout 15m
-kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
-  wait --for=condition=Attached gcpbackendpolicy/prod-omi-diarizer-batch-gw --timeout=5m
-kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
-  get gcpbackendpolicy prod-omi-diarizer-batch-gw -o yaml
-```
-
-Capture the currently serving images, then apply the routed-but-drained
-transition with `--reuse-values` and no image override. This keeps the fallback
-pod template unchanged while the Services detach it:
+fallback: it applies the policy-only upgrade, confirms the Gateway backend service
+has the 900-second drain timeout, keeps the current image and pod template through
+Service detachment, confirms the fallback is absent from the Gateway NEG, waits
+for zero per-pod queue depth and the full drain window, then deploys the new digest.
+Manual deployments with an active fallback must use the same helper from the merged
+checkout; do not split the policy, Service detach, NEG wait, queue wait, and final
+image upgrade into separate Helm commands.
 
 ```bash
 set -euo pipefail
-: "${BATCH_IMAGE_DIGEST:?required published sha256 digest}"
-primary_image="$(kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
-  get deployment/prod-omi-diarizer-batch -o jsonpath='{.spec.template.spec.containers[0].image}')"
-fallback_image="$(kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
-  get deployment/prod-omi-diarizer-batch-fallback -o jsonpath='{.spec.template.spec.containers[0].image}')"
-test -n "$primary_image" && test "$primary_image" = "$fallback_image"
-fallback_template="$(kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
-  get deployment/prod-omi-diarizer-batch-fallback -o json | jq -cS '.spec.template' | shasum -a 256 | awk '{print $1}')"
-helm --kube-context gke_based-hardware_us-central1_prod-omi-gke \
-  -n prod-omi-backend upgrade prod-omi-diarizer-batch backend/charts/diarizer \
-  --reuse-values \
-  -f backend/charts/diarizer/prod_omi_diarizer_values.yaml \
-  -f backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml \
-  -f backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml \
-  --atomic --wait --timeout 15m
-test "$(kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
-  get deployment/prod-omi-diarizer-batch-fallback -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$fallback_image"
-test "$(kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
-  get deployment/prod-omi-diarizer-batch-fallback -o json | jq -cS '.spec.template' | shasum -a 256 | awk '{print $1}')" = "$fallback_template"
-
 context=gke_based-hardware_us-central1_prod-omi-gke
-fallback_ips="$(kubectl --context "$context" -n prod-omi-backend \
-  get pods -l app.kubernetes.io/instance=prod-omi-diarizer-batch-fallback -o json \
-  | jq -er '[.items[].status.podIP | select(. != null)] | if length > 0 then .[] else error("fallback pod IP missing") end')"
-neg_deadline=$((SECONDS + 1800))
-neg_detached=false
-while (( SECONDS < neg_deadline )); do
-  neg_status="$(kubectl --context "$context" -n prod-omi-backend \
-    get service/prod-omi-diarizer-batch-gw -o json \
-    | jq -er '.metadata.annotations["cloud.google.com/neg-status"] | fromjson')"
-  neg_refs="$(jq -er '.zones[] as $zone | .network_endpoint_groups[] as $name | "\($zone) \($name)"' <<< "$neg_status")"
-  attached=false
-  while read -r zone neg; do
-    endpoint_ips="$(gcloud compute network-endpoint-groups list-network-endpoints "$neg" \
-      --zone="$zone" --project=based-hardware --format=json \
-      | jq -r '(.items // .)[] | (.networkEndpoint.ipAddress // .ipAddress // empty)')"
-    while read -r fallback_ip; do
-      if grep -Fqx "$fallback_ip" <<< "$endpoint_ips"; then
-        attached=true
-      fi
-    done <<< "$fallback_ips"
-  done <<< "$neg_refs"
-  if [[ "$attached" == false ]]; then
-    neg_detached=true
-    break
-  fi
-  sleep 30
+test "$(kubectl config current-context)" = "$context"
+test "$(gcloud config get project)" = "based-hardware"
+: "${BATCH_IMAGE_DIGEST:?required published sha256 digest}"
+python3 .github/scripts/deploy_diarizer_batch.py --release prod-omi-diarizer-batch --namespace prod-omi-backend --chart ./backend/charts/diarizer --base-values ./backend/charts/diarizer/prod_omi_diarizer_values.yaml --steady-values ./backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml --drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml --image-digest "$BATCH_IMAGE_DIGEST"
+kubectl --context "$context" -n prod-omi-backend get hpa/prod-omi-diarizer-batch -o json | jq -e '.spec.minReplicas == 1'
+fallback="$(kubectl --context "$context" -n prod-omi-backend get deployment/prod-omi-diarizer-batch-fallback --ignore-not-found -o name)"
+test -z "$fallback"
+for service in prod-omi-diarizer-batch prod-omi-diarizer-batch-gw; do
+  kubectl --context "$context" -n prod-omi-backend get service "$service" -o json | jq -e '.spec.selector["app.kubernetes.io/instance"] == "prod-omi-diarizer-batch" and .spec.selector["omi.ai/diarizer-batch-route"] == "prod"'
 done
-test "$neg_detached" = true
-
-# Start the timer only after the Gateway NEG no longer contains fallback IPs.
-drain_deadline=$((SECONDS + 900))
-queue_deadline=$((SECONDS + 1800))
-expected_pods="$(kubectl --context "$context" -n prod-omi-backend \
-  get pods -l 'app.kubernetes.io/instance in (prod-omi-diarizer-batch,prod-omi-diarizer-batch-fallback)' -o json \
-  | jq -ce '[.items[] | select(.status.phase != "Failed" and .status.phase != "Succeeded") | .metadata.name] | if length > 0 then . else error("no batch pods found") end')"
-drain_complete=false
-while (( SECONDS < queue_deadline )); do
-  queue="$(kubectl --context "$context" get --raw \
-    '/apis/custom.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/pods/*/omi_diarization_v2_queue_depth' \
-    | jq -er --argjson expected "$expected_pods" '
-        [.items[] | {name: .describedObject.name, value: (.value | tonumber)}] as $samples
-        | [$samples[] | select(.name as $name | ($expected | index($name)) != null)] as $target
-        | ($expected - [$target[].name]) as $missing
-        | if ($missing | length) > 0 then error("missing per-pod queue samples")
-          elif any($target[]; .value != 0) then "nonzero"
-          else "0"
-          end')"
-  if [[ "$queue" == "0" ]] && (( SECONDS >= drain_deadline )); then
-    drain_complete=true
-    break
-  fi
-  sleep 30
-done
-test "$drain_complete" = true
-
-# Retire the fallback and roll the new image only after the drain above.
-helm --kube-context gke_based-hardware_us-central1_prod-omi-gke \
-  -n prod-omi-backend upgrade prod-omi-diarizer-batch backend/charts/diarizer \
-  -f backend/charts/diarizer/prod_omi_diarizer_values.yaml \
-  -f backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml \
-  --set-string image.tag= --set-string image.digest="$BATCH_IMAGE_DIGEST" \
-  --atomic --wait --timeout 15m
 ```
 
-Do not skip the connection-drain readiness check or the queue-empty wait when
-upgrading the existing release. The steady install command below is the final
-step for an existing release, or the direct install path when no fallback has
-ever served traffic.
+The helper returns success only after the one-replica HPA values are installed
+and the fallback is retired. A timeout, missing metric sample, unattached Gateway
+policy, or unavailable NEG/backend-service read fails the command and retains
+the fallback. The steady install command below is the direct install path only
+when no fallback has ever served traffic.
 
 The chart supports a validated digest, which takes precedence over tag. Pin the
 successful image build's published `sha256:<64 lowercase hex>` digest:

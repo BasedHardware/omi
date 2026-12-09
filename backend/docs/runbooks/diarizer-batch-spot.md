@@ -146,6 +146,9 @@ mandatory before any normal batch workflow deploy on the new chart. There is
 no new release to install or independently update:
 
 ```bash
+set -euo pipefail
+: "${SPOTDIAR_CONTEXT:?required GKE context}"
+: "${SPOTDIAR_NAMESPACE:?required production namespace}"
 : "${SPOTDIAR_IMAGE_DIGEST:?exact currently served sha256 digest}"
 helm --kube-context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
   upgrade prod-omi-diarizer-batch backend/charts/diarizer \
@@ -156,34 +159,35 @@ helm --kube-context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
 kubectl --context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
   rollout status deployment/prod-omi-diarizer-batch-fallback --timeout=900s
 # Verify BOTH Deployments are Ready on-demand, and synthetic /health and audio
-# pass directly on the warm replica. Then omit ONLY the bootstrap overlay:
-helm --kube-context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
-  upgrade prod-omi-diarizer-batch backend/charts/diarizer \
-  -f backend/charts/diarizer/prod_omi_diarizer_values.yaml \
-  -f backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml \
-  --set-string image.digest="$SPOTDIAR_IMAGE_DIGEST" --atomic --wait --timeout 15m
+# pass directly on the warm replica. Then use the standard staged deploy helper;
+# it changes primary placement, drains the active fallback, and only then retires it.
+kubectl config use-context "$SPOTDIAR_CONTEXT"
+python3 .github/scripts/deploy_diarizer_batch.py --release prod-omi-diarizer-batch --namespace "$SPOTDIAR_NAMESPACE" --chart ./backend/charts/diarizer --base-values ./backend/charts/diarizer/prod_omi_diarizer_values.yaml --steady-values ./backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml --drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml --image-digest "$SPOTDIAR_IMAGE_DIGEST"
 ```
 
-Apply any captured tuning overrides to both commands after the checked-in
-values; retain the reviewed scheduling and route labels. Verify both rendered
-Deployment images, commands, resources and env references match before apply.
-Do not use `--reuse-values`: the second upgrade must remove the temporary
-primary nodepool pin and restore the shared Service selector from batch values.
+The helper keeps the fallback on its live node pool while it moves the primary
+onto the steady batch placement, checks the Gateway NEG and per-pod queues, and
+applies the one-replica HPA floor. Verify the fallback is retired, the primary
+is Ready on the intended pool, and the Gateway Service selects only the primary
+before proceeding. Put any captured tuning overrides in reviewed values files
+and deploy them through the standard workflow; do not add ad hoc Helm flags.
 Apply the monitoring scrape delta through the lead's existing monitoring Helm
 release (see [batch installation](../../scripts/diarization_eval/batch_install.md));
 preserve unrelated monitoring values and chart version.
 
-Before moving more work, require: warm on-demand Ready replica; primary and
+Before the staged deployment, require: warm on-demand Ready replica; primary and
 fallback Pod IPs both in the existing Gateway Service's Ready EndpointSlices;
 accepted/resolved HTTPRoute and healthy backend; fresh queue samples for both
 instances; healthy HPA metrics; synthetic success via the actual GKE and Cloud
-Run Gateway route. Record primary/fallback image IDs and actual Spot node count.
+Run Gateway route. Afterward, verify the fallback is absent, the primary HPA
+floor is one, and synthetic success continues through the actual route. Record
+the primary image ID and actual Spot node count.
 Run the existing per-pod/route synthetic contract, then watch queue age/depth,
 diarization error/timeout rate, endpoint readiness and total node-hours for a
-full hour. Stop on lost warm readiness, unavailable endpoints, failed HPA
-metrics, request failures or a rising queue that cannot drain on fallback.
-Do not resize other GPU pools to pass this gate. A one-pod fallback is an
-availability floor; if stockout demand exceeds it, retain on-demand scale-out.
+full hour. Stop on lost primary readiness, unavailable endpoints, failed HPA
+metrics, request failures or a rising queue. Do not resize other GPU pools to
+pass this gate; Spot is preferred and the primary may use on-demand capacity when
+Spot stock is unavailable.
 Record billable net costs after export settles before claiming savings.
 
 ## Rollback (lead-owned; no node or data deletion)

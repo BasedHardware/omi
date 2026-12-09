@@ -52,6 +52,8 @@ class FakeRuntime:
         queue_empty=True,
         change_fallback_on_drain=False,
         neg_detach_after=1,
+        neg_reattach_at=None,
+        policy_apply_after=2,
         missing_queue_pods=(),
     ):
         current_image = "gcr.io/omi/diarizer@sha256:" + "b" * 64
@@ -66,7 +68,11 @@ class FakeRuntime:
         self.missing_queue_pods = set(missing_queue_pods)
         self.change_fallback_on_drain = change_fallback_on_drain
         self.neg_detach_after = neg_detach_after
+        self.neg_reattach_at = neg_reattach_at
         self.neg_reads = 0
+        self.policy_apply_after = policy_apply_after
+        self.policy_backend_reads = 0
+        self.policy_applied = False
         self.routing_detached = False
         self.calls = []
 
@@ -76,6 +82,7 @@ class FakeRuntime:
         if argv[:2] == ["helm", "upgrade"] and any(
             "prod_omi_diarizer_batch_drain_values.yaml" in item for item in argv
         ):
+            assert self.policy_applied
             self.routing_detached = True
             if self.change_fallback_on_drain:
                 self.deployments[FALLBACK]["spec"]["template"]["metadata"]["labels"]["changed"] = "true"
@@ -105,6 +112,15 @@ class FakeRuntime:
         elif argv[:3] == ["kubectl", "get", "service"]:
             status = {"network_endpoint_groups": {"8080": "prod-diarizer-neg"}, "zones": ["us-central1-a"]}
             stdout = json.dumps({"metadata": {"annotations": {deploy_batch.NEG_STATUS_ANNOTATION: json.dumps(status)}}})
+        elif argv[:3] == ["kubectl", "get", "gcpbackendpolicy"]:
+            stdout = json.dumps(
+                {
+                    "metadata": {"generation": 2},
+                    "spec": {"default": {"connectionDraining": {"drainingTimeoutSec": 900}}},
+                    # Deliberately omit observedGeneration like the GKE status example.
+                    "status": {"conditions": [{"type": "Attached", "status": "True"}]},
+                }
+            )
         elif argv[:3] == ["kubectl", "get", "--raw"]:
             assert "/custom.metrics.k8s.io/" in argv[3]
             items = [
@@ -116,10 +132,33 @@ class FakeRuntime:
                 if name not in self.missing_queue_pods
             ]
             stdout = json.dumps({"items": items})
+        elif argv[:4] == ["gcloud", "compute", "backend-services", "list"]:
+            stdout = json.dumps(
+                [
+                    {
+                        "name": "k8s1-prod-diarizer-gw",
+                        "backends": [
+                            {
+                                "group": "https://www.googleapis.com/compute/v1/projects/based-hardware/"
+                                "zones/us-central1-a/networkEndpointGroups/prod-diarizer-neg"
+                            }
+                        ],
+                    }
+                ]
+            )
+        elif argv[:4] == ["gcloud", "compute", "backend-services", "describe"]:
+            self.policy_backend_reads += 1
+            effective_drain = 900 if self.policy_backend_reads >= self.policy_apply_after else 0
+            self.policy_applied = effective_drain == 900
+            stdout = json.dumps({"connectionDraining": {"drainingTimeoutSec": effective_drain}})
         elif argv[:4] == ["gcloud", "compute", "network-endpoint-groups", "list-network-endpoints"]:
             self.neg_reads += 1
             endpoints = [{"networkEndpoint": {"ipAddress": "10.0.0.1"}}]
-            if not self.routing_detached or self.neg_reads < self.neg_detach_after:
+            if (
+                not self.routing_detached
+                or self.neg_reads < self.neg_detach_after
+                or self.neg_reads == self.neg_reattach_at
+            ):
                 endpoints.append({"networkEndpoint": {"ipAddress": "10.0.0.2"}})
             stdout = json.dumps(endpoints)
         return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
@@ -141,7 +180,7 @@ def deploy(runtime, *, monotonic=lambda: 0.0, sleep=lambda _: None):
 
 
 def test_serving_fallback_stays_on_old_image_until_neg_detach_queue_and_drain_finish():
-    runtime = FakeRuntime(neg_detach_after=3)
+    runtime = FakeRuntime(neg_detach_after=3, policy_apply_after=3)
     elapsed = [0.0]
     deploy(runtime, monotonic=lambda: elapsed[0], sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds))
 
@@ -154,10 +193,13 @@ def test_serving_fallback_stays_on_old_image_until_neg_detach_queue_and_drain_fi
     assert not any("image.digest=" in item or "image.tag=" in item for item in helm_calls[1])
     assert "--reuse-values" not in helm_calls[2]
     assert f"image.digest={DIGEST}" in helm_calls[2]
-    policy_wait = next(i for i, call in enumerate(runtime.calls) if call[:2] == ["kubectl", "wait"])
-    assert "--for=condition=Attached" in runtime.calls[policy_wait]
-    assert runtime.calls.index(helm_calls[0]) < policy_wait < runtime.calls.index(helm_calls[1])
-    assert elapsed[0] >= deploy_batch.CONNECTION_DRAIN_SECONDS + 60
+    policy_get = next(i for i, call in enumerate(runtime.calls) if call[:3] == ["kubectl", "get", "gcpbackendpolicy"])
+    backend_confirm = max(
+        i for i, call in enumerate(runtime.calls) if call[:4] == ["gcloud", "compute", "backend-services", "describe"]
+    )
+    assert runtime.calls.index(helm_calls[0]) < policy_get < backend_confirm < runtime.calls.index(helm_calls[1])
+    assert runtime.policy_backend_reads >= 3
+    assert elapsed[0] >= deploy_batch.CONNECTION_DRAIN_SECONDS + 80
     assert runtime.calls.index(helm_calls[1]) < runtime.calls.index(helm_calls[2])
     raw_path = next(call[3] for call in runtime.calls if call[:3] == ["kubectl", "get", "--raw"])
     assert "/custom.metrics.k8s.io/" in raw_path
@@ -218,5 +260,28 @@ def test_fallback_neg_membership_must_disappear_before_drain_timer_starts():
         deploy(
             runtime, monotonic=lambda: elapsed[0], sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds)
         )
-    assert elapsed[0] == deploy_batch.QUEUE_WAIT_SECONDS
+    assert elapsed[0] == deploy_batch.QUEUE_WAIT_SECONDS + deploy_batch.POLICY_POLL_SECONDS
     assert not any(call[0:2] == ["helm", "upgrade"] and f"image.digest={DIGEST}" in call for call in runtime.calls)
+
+
+def test_fallback_reattachment_restarts_the_connection_drain_window():
+    runtime = FakeRuntime(neg_detach_after=1, neg_reattach_at=4)
+    elapsed = [0.0]
+    deploy(runtime, monotonic=lambda: elapsed[0], sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds))
+    assert elapsed[0] >= deploy_batch.CONNECTION_DRAIN_SECONDS + 130
+
+
+def test_attached_policy_condition_does_not_bypass_effective_backend_drain_config(monkeypatch):
+    monkeypatch.setattr(deploy_batch, "POLICY_WAIT_SECONDS", 20)
+    runtime = FakeRuntime(policy_apply_after=100)
+    elapsed = [0.0]
+    with pytest.raises(TimeoutError, match="did not apply the connection-drain timeout"):
+        deploy(
+            runtime,
+            monotonic=lambda: elapsed[0],
+            sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
+        )
+    assert not any(
+        call[0:2] == ["helm", "upgrade"] and any("prod_omi_diarizer_batch_drain_values.yaml" in item for item in call)
+        for call in runtime.calls
+    )

@@ -5,11 +5,8 @@ warmFallback:
   enabled: true
   routeThroughService: false
   maxTotalReplicas: 6
-  nodeSelector:
-    service: diarizer-batch
-    env: prod
-    cloud.google.com/gke-nodepool: diarizer-batch-pool
-    cloud.google.com/gke-provisioning: standard
+  # Leave nodeSelector inherited with --reuse-values so the serving fallback's
+  # live pod template remains unchanged through the drain stage.
 
 service:
   selectorLabels:

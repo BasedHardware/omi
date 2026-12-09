@@ -262,14 +262,30 @@ def test_batch_warm_fallback_rolls_with_primary_image_in_the_same_release(digest
     assert object_for(burst, 'HorizontalPodAutoscaler')['spec']['maxReplicas'] + warm_deploy['spec']['replicas'] == 6
 
 
-def test_batch_drain_overlay_detaches_warm_fallback_before_deletion():
+def test_batch_drain_overlay_detaches_warm_fallback_before_deletion(tmp_path):
     directory = CHARTS / 'diarizer'
+    live_values = tmp_path / 'live-warm-values.yaml'
+    live_values.write_text(
+        yaml.safe_dump(
+            {
+                'warmFallback': {
+                    'enabled': True,
+                    'routeThroughService': True,
+                    'maxTotalReplicas': 6,
+                    'nodeSelector': {
+                        'service': 'diarizer-batch',
+                        'env': 'prod',
+                        'cloud.google.com/gke-nodepool': 'diarizer-batch-pool-v2',
+                        'cloud.google.com/gke-provisioning': 'standard',
+                    },
+                }
+            }
+        ),
+        encoding='utf-8',
+    )
     args = ['helm', 'template', 'prod-omi-diarizer-batch', str(directory), '--namespace', 'prod-omi-backend']
-    for filename in (
-        'prod_omi_diarizer_values.yaml',
-        'prod_omi_diarizer_batch_values.yaml',
-        'prod_omi_diarizer_batch_drain_values.yaml',
-    ):
+    args += ['-f', str(directory / 'prod_omi_diarizer_values.yaml'), '-f', str(live_values)]
+    for filename in ('prod_omi_diarizer_batch_values.yaml', 'prod_omi_diarizer_batch_drain_values.yaml'):
         args += ['-f', str(directory / filename)]
     args += ['--set-string', 'image.tag=drain-contract']
     objects = [obj for obj in yaml.safe_load_all(subprocess.check_output(args, text=True)) if obj]
@@ -279,7 +295,9 @@ def test_batch_drain_overlay_detaches_warm_fallback_before_deletion():
         'prod-omi-diarizer-batch-fallback',
     }
     primary = deployments['prod-omi-diarizer-batch']['spec']['template']['metadata']['labels']
-    fallback = deployments['prod-omi-diarizer-batch-fallback']['spec']['template']['metadata']['labels']
+    fallback_template = deployments['prod-omi-diarizer-batch-fallback']['spec']['template']
+    fallback = fallback_template['metadata']['labels']
+    assert fallback_template['spec']['nodeSelector']['cloud.google.com/gke-nodepool'] == 'diarizer-batch-pool-v2'
     selector = {
         'app.kubernetes.io/instance': 'prod-omi-diarizer-batch',
         'app.kubernetes.io/name': 'diarizer',
@@ -321,7 +339,7 @@ def test_batch_drain_overlay_preserves_the_live_fallback_pod_template(tmp_path):
         'nodeSelector': {
             'service': 'diarizer-batch',
             'env': 'prod',
-            'cloud.google.com/gke-nodepool': 'diarizer-batch-pool',
+            'cloud.google.com/gke-nodepool': 'diarizer-batch-pool-v2',
             'cloud.google.com/gke-provisioning': 'standard',
         },
     }
@@ -344,6 +362,8 @@ def test_batch_drain_overlay_preserves_the_live_fallback_pod_template(tmp_path):
             subprocess.check_output(
                 base_args
                 + [
+                    '-f',
+                    str(live_values),
                     '-f',
                     str(directory / 'prod_omi_diarizer_batch_values.yaml'),
                     '-f',

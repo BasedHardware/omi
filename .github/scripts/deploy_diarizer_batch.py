@@ -18,6 +18,8 @@ NEG_STATUS_ANNOTATION = "cloud.google.com/neg-status"
 GCP_PROJECT = "based-hardware"
 CONNECTION_DRAIN_SECONDS = 900
 QUEUE_WAIT_SECONDS = 1800
+POLICY_WAIT_SECONDS = 300
+POLICY_POLL_SECONDS = 10
 
 
 def _run(runner: Runner, argv: Sequence[str], *, capture: bool = False) -> subprocess.CompletedProcess[str]:
@@ -135,11 +137,139 @@ def _service_endpoint_targets(runner: Runner, namespace: str, service: str) -> t
     addresses: set[str] = set()
     for endpoint_slice in json.loads(result.stdout).get("items", []):
         for endpoint in endpoint_slice.get("endpoints", []):
-            name = endpoint.get("targetRef", {}).get("name")
+            name = (endpoint.get("targetRef") or {}).get("name")
             if name:
                 pods.add(name)
-            addresses.update(endpoint.get("addresses", []))
+            addresses.update(endpoint.get("addresses") or [])
     return pods, addresses
+
+
+def _gateway_neg_groups(runner: Runner, namespace: str, gateway_service: str) -> tuple[dict, list]:
+    service_result = _run(
+        runner,
+        ["kubectl", "get", "service", gateway_service, "-n", namespace, "-o", "json"],
+        capture=True,
+    )
+    service = json.loads(service_result.stdout)
+    annotations = service.get("metadata", {}).get("annotations", {})
+    raw_status = annotations.get(NEG_STATUS_ANNOTATION)
+    if not raw_status:
+        return {}, []
+    status = json.loads(raw_status)
+    groups = status.get("network_endpoint_groups")
+    zones = status.get("zones")
+    if not isinstance(groups, dict) or not groups or not isinstance(zones, list) or not zones:
+        raise RuntimeError("Gateway Service NEG status is incomplete; keeping the fallback")
+    return groups, zones
+
+
+def _gateway_drain_timeout_applied(
+    runner: Runner,
+    namespace: str,
+    gateway_service: str,
+    drain_seconds: int,
+) -> bool:
+    policy_result = _run(
+        runner,
+        ["kubectl", "get", "gcpbackendpolicy", gateway_service, "-n", namespace, "-o", "json"],
+        capture=True,
+    )
+    policy = json.loads(policy_result.stdout)
+    policy_seconds = (
+        policy.get("spec", {}).get("default", {}).get("connectionDraining", {}).get("drainingTimeoutSec")
+    )
+    if policy_seconds != drain_seconds:
+        return False
+    attached = any(
+        item.get("type") == "Attached" and item.get("status") == "True"
+        for item in policy.get("status", {}).get("conditions", [])
+    )
+    if not attached:
+        return False
+
+    groups, zones = _gateway_neg_groups(runner, namespace, gateway_service)
+    if not groups or not zones:
+        return False
+    expected_groups = {(str(zone), str(group)) for zone in zones for group in groups.values()}
+    if not expected_groups:
+        return False
+
+    result = _run(
+        runner,
+        [
+            "gcloud",
+            "compute",
+            "backend-services",
+            "list",
+            "--global",
+            "--format=json",
+            f"--project={GCP_PROJECT}",
+            "--quiet",
+        ],
+        capture=True,
+    )
+    backend_services = json.loads(result.stdout)
+    if not isinstance(backend_services, list):
+        raise RuntimeError("Gateway backend-service listing returned an unexpected response")
+    group_pattern = re.compile(r"/zones/([^/]+)/networkEndpointGroups/([^/?#]+)$")
+    candidates: set[str] = set()
+    for backend_service in backend_services:
+        attached_groups = set()
+        for backend in backend_service.get("backends", []):
+            group_url = backend.get("group", "")
+            match = group_pattern.search(group_url)
+            if match:
+                attached_groups.add((match.group(1), match.group(2)))
+        if expected_groups <= attached_groups and backend_service.get("name"):
+            candidates.add(backend_service["name"])
+    if not candidates:
+        return False
+
+    for name in sorted(candidates):
+        backend_result = _run(
+            runner,
+            [
+                "gcloud",
+                "compute",
+                "backend-services",
+                "describe",
+                name,
+                "--global",
+                "--format=json",
+                f"--project={GCP_PROJECT}",
+                "--quiet",
+            ],
+            capture=True,
+        )
+        backend_service = json.loads(backend_result.stdout)
+        effective_seconds = (
+            backend_service.get("connectionDraining", {}).get("drainingTimeoutSec")
+        )
+        if effective_seconds != drain_seconds:
+            return False
+    return True
+
+
+def _wait_for_gateway_drain_timeout(
+    runner: Runner,
+    namespace: str,
+    gateway_service: str,
+    *,
+    monotonic: Callable[[], float],
+    sleep: Callable[[float], None],
+    drain_seconds: int = CONNECTION_DRAIN_SECONDS,
+    timeout_seconds: int = POLICY_WAIT_SECONDS,
+) -> None:
+    deadline = monotonic() + timeout_seconds
+    while True:
+        if _gateway_drain_timeout_applied(runner, namespace, gateway_service, drain_seconds):
+            print(f"Gateway backend service confirms the {drain_seconds}-second connection drain.")
+            return
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Gateway backend service did not apply the connection-drain timeout; keeping the fallback")
+        print("Retaining the fallback: waiting for the Gateway backend service to apply connection draining.")
+        sleep(min(POLICY_POLL_SECONDS, remaining))
 
 
 def _gateway_neg_has_fallback(
@@ -162,21 +292,9 @@ def _gateway_neg_has_fallback(
     if (fallback_names & (gateway_pods | service_pods)) or (fallback_ips & (gateway_ips | service_ips)):
         return True
 
-    service_result = _run(
-        runner,
-        ["kubectl", "get", "service", gateway_service, "-n", namespace, "-o", "json"],
-        capture=True,
-    )
-    service = json.loads(service_result.stdout)
-    annotations = service.get("metadata", {}).get("annotations", {})
-    raw_status = annotations.get(NEG_STATUS_ANNOTATION)
-    if not raw_status:
+    groups, zones = _gateway_neg_groups(runner, namespace, gateway_service)
+    if not groups or not zones:
         return True
-    status = json.loads(raw_status)
-    groups = status.get("network_endpoint_groups")
-    zones = status.get("zones")
-    if not isinstance(groups, dict) or not groups or not isinstance(zones, list) or not zones:
-        raise RuntimeError("Gateway Service NEG status is incomplete; keeping the fallback")
 
     for zone in zones:
         for group in groups.values():
@@ -234,14 +352,22 @@ def _wait_for_drain(
         if detached and drain_deadline is None:
             drain_deadline = now + drain_seconds
             print(f"Gateway NEG no longer contains fallback endpoints; starting the {drain_seconds}-second drain.")
+        elif not detached:
+            # A newly attached endpoint invalidates the previous drain window.
+            drain_deadline = None
         if drain_deadline is not None:
             empty = _queue_is_empty(runner, namespace, (primary, fallback))
         else:
             empty = False
         now = monotonic()
         if empty and drain_deadline is not None and now >= drain_deadline:
-            print(f"Queue depth is zero and the {drain_seconds}-second connection drain elapsed.")
-            return
+            final_fallback_pods = _pods(runner, namespace, fallback)
+            if not _gateway_neg_has_fallback(
+                runner, namespace, f"{release}-gw", final_fallback_pods
+            ):
+                print(f"Queue depth is zero and the {drain_seconds}-second connection drain elapsed.")
+                return
+            drain_deadline = None
         remaining = timeout - now
         if remaining <= 0:
             raise TimeoutError("fallback did not detach and drain within 30 minutes; keeping the fallback")
@@ -301,17 +427,12 @@ def deploy(
             raise RuntimeError("policy-only stage changed a serving image")
         if _template(fallback_after_policy) != original_template:
             raise RuntimeError("policy-only stage changed the fallback pod template")
-        _run(
+        _wait_for_gateway_drain_timeout(
             runner,
-            [
-                "kubectl",
-                "wait",
-                "--namespace",
-                namespace,
-                "--for=condition=Attached",
-                f"gcpbackendpolicy/{release}-gw",
-                "--timeout=5m",
-            ],
+            namespace,
+            f"{release}-gw",
+            monotonic=monotonic,
+            sleep=sleep,
         )
 
         # Keep the prior image and pod spec while the Services detach the fallback.
