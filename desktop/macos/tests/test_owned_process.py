@@ -444,6 +444,100 @@ raise SystemExit(2)
         self.assertFalse(cleared)
         self.assertTrue(alive(child.pid))
 
+    def _module(self, name: str):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(name, SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def _settled_receipt(self, mod, token: str) -> dict:
+        """A receipt whose only owned process is already dead."""
+        env = os.environ.copy()
+        env[mod.TOKEN_ENV] = token
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            env=env,
+            start_new_session=True,
+        )
+        child.kill()
+        child.wait(timeout=5)
+        return {
+            "schema_version": 1,
+            "token": token,
+            "leader_pid": child.pid,
+            "leader_start": mod.process_start(child.pid),
+            "leader_pgid": None,
+            "supervisor_pid": os.getpid(),
+            "supervisor_start": "not-the-test-process",
+        }
+
+    def test_stalled_verification_read_clears_a_proven_cleanup(self):
+        """One stalled ps must not turn a proven cleanup into a failure.
+
+        The stall lands after the shutdown deadline, so the read has to finish
+        on its own budget instead of reporting the already-dead child.
+        """
+        mod = self._module("owned_process_stalled")
+        receipt = self._settled_receipt(mod, "9a" * 16)
+        real_ps = mod._ps
+        table_reads = {"count": 0}
+
+        def stalling(args, *, missing_ok):
+            if args[:2] == ["ps", "-axww"]:
+                table_reads["count"] += 1
+                if table_reads["count"] == 2:
+                    time.sleep(0.6)
+            return real_ps(args, missing_ok=missing_ok)
+
+        mod._ps = stalling
+        try:
+            self.assertTrue(mod.reap(receipt, signal.SIGTERM, 0.2))
+        finally:
+            mod._ps = real_ps
+        self.assertEqual(table_reads["count"], 2)
+
+    def test_unreadable_verification_table_is_not_success(self):
+        mod = self._module("owned_process_unreadable")
+        receipt = self._settled_receipt(mod, "9b" * 16)
+        real_ps = mod._ps
+        table_reads = {"count": 0}
+
+        def unreadable(args, *, missing_ok):
+            if args[:2] == ["ps", "-axww"]:
+                table_reads["count"] += 1
+                if table_reads["count"] >= 2:
+                    return None
+            return real_ps(args, missing_ok=missing_ok)
+
+        mod._ps = unreadable
+        try:
+            self.assertFalse(mod.reap(receipt, signal.SIGTERM, 0.2))
+        finally:
+            mod._ps = real_ps
+
+    def test_nonzero_table_read_keeps_the_rows_it_could_read(self):
+        """ps -E exits nonzero for another user's unreadable environment.
+
+        The rows it did print are still evidence for processes this user owns,
+        so they are kept; an empty failing read still means "unreadable".
+        """
+        mod = self._module("owned_process_nonzero")
+        rows = b"    1     0     1\n  100     1   100\n"
+        args = ["ps", "-axww", "-E", "-o", "pid=", "-o", "command="]
+        real_run = subprocess.run
+        try:
+            subprocess.run = lambda *a, **k: subprocess.CompletedProcess(args, 1, rows, b"denied")
+            self.assertEqual(mod._ps(args, missing_ok=False), rows)
+            subprocess.run = lambda *a, **k: subprocess.CompletedProcess(args, 1, b"", b"denied")
+            self.assertIsNone(mod._ps(args, missing_ok=False))
+            self.assertEqual(mod._ps(args, missing_ok=True), b"")
+            subprocess.run = lambda *a, **k: subprocess.CompletedProcess(args, 0, b"", b"")
+            self.assertEqual(mod._ps(args, missing_ok=False), b"")
+        finally:
+            subprocess.run = real_run
+
     def test_parent_death_during_startup(self):
         marker = f"owned-early-{os.getpid()}-{time.time_ns()}"
         parent_code = r"""
