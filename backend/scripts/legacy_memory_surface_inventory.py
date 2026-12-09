@@ -375,6 +375,12 @@ def load_baseline_from_ref(
     return parse_baseline(payload)
 
 
+def stale_baseline_keys(baseline: Mapping[str, int], root: Path = ROOT) -> list[str]:
+    """Baseline keys whose path no longer exists; they must be deleted, not left to rot."""
+
+    return sorted(key for key in baseline if not (root / key.rsplit("|", 1)[-1]).exists())
+
+
 def evaluate_ratchet(
     current: Mapping[str, int],
     baseline: Mapping[str, int],
@@ -403,6 +409,7 @@ def report(
     baseline = load_baseline(baseline_path)
     base_baseline = load_baseline_from_ref(base_ref, root=root) if base_ref else None
     growth, shrinkage = evaluate_ratchet(current, baseline, base_baseline=base_baseline)
+    growth.extend(f"stale baseline path (delete this key): {key}" for key in stale_baseline_keys(baseline, root))
     return {
         "baseline": str(baseline_path.relative_to(root).as_posix()),
         "base_ref": base_ref,
