@@ -16007,7 +16007,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeLockedSubtitle => 'Kept safe · unlock to read';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Kept safe until your allowance resets';
+  String get homeLockedSubtitleNoPlans => 'Kept safe · upgrade to process';
 
   @override
   String get homeTakingLonger => 'Taking longer than usual';

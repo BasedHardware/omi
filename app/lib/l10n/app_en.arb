@@ -19720,9 +19720,9 @@
     "@homeLockedSubtitle": {
         "description": "Second line of the Home row for conversations over the plan's limit; the row has an Unlock button that opens the plans."
     },
-    "homeLockedSubtitleNoPlans": "Kept safe until your allowance resets",
+    "homeLockedSubtitleNoPlans": "Kept safe · upgrade to process",
     "@homeLockedSubtitleNoPlans": {
-        "description": "Second line of the Home row for conversations over the plan's limit, on a build that sells no plan (no Unlock button)."
+        "description": "Second line of the Home row for conversations over the plan's limit, on a build that sells no plan (no Unlock button). Nothing releases these on reset; they are kept until the owner upgrades."
     },
     "homeTakingLonger": "Taking longer than usual",
     "@homeTakingLonger": {
