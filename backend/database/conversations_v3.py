@@ -46,6 +46,7 @@ from database.conversations_v3_row_codec import (
     DEFERRED_PARTS as _DEFERRED_PARTS,
     decode_row,
     encode_row,
+    guard_patch,
     guard_staged,
     report_written,
 )
@@ -1674,6 +1675,22 @@ BATCH_WRITE_BYTES = 8 * 1024 * 1024
 BATCH_MAX_WRITES = 450
 
 
+def _deleted_targets(gone, rows, existing, recordings):
+    """What a ``target_deleted`` park may log about the planned ids that hold a deletion tombstone: how many are
+    new windows, stored rows or patched neighbours, and how many recordings (and pending ones) feed them."""
+    planned = [row for row in rows if row['id'] in gone]
+    sources = {rid for row in planned for rid in row.get('v3_recording_ids') or ()}
+    stored = sum(row['id'] in existing for row in planned)
+    return 'targets=%d new=%d stored=%d patched=%d sources=%d pending_sources=%d' % (
+        len(gone),
+        len(planned) - stored,
+        stored,
+        len(gone) - len(planned),
+        len(sources),
+        sum(bool((recordings.get(rid) or {}).get('v3_pending')) for rid in sources),
+    )
+
+
 def size_error(error):
     """'document' or 'request' when a Firestore InvalidArgument is a size limit, else None."""
     text = str(error)
@@ -2029,11 +2046,15 @@ def commit_projection(
 
         def refuse_deleted(ids):
             ids = list(dict.fromkeys(ids))
-            if any(
-                snapshot.exists
-                for _, snapshot in _projection_snapshots(client, tombstones, tx, ids, batch_reads=batch_reads)
-            ):
-                raise Conflict('target_deleted')
+            gone = {
+                cid
+                for cid, snapshot in _projection_snapshots(client, tombstones, tx, ids, batch_reads=batch_reads)
+                if snapshot.exists
+            }
+            if gone:
+                conflict = Conflict('target_deleted')
+                conflict.detail = _deleted_targets(gone, batch_rows, existing, recordings)
+                raise conflict
 
         if not written_only:
             refuse_deleted([*(row['id'] for row in batch_rows), *patched])
@@ -2221,6 +2242,7 @@ def commit_projection(
         replaced = (
             {r['id'] for r in batch_rows} | set(absorbed) | deleting | (retired | settle.keys() if final else set())
         )
+        stood_aside = 0
         for rid, recording in recordings.items():
             if (
                 recording.get('deleted')
@@ -2258,7 +2280,7 @@ def commit_projection(
                     or datetime.now(timezone.utc),
                 }
                 staged['recordings'][rid] = (observed[rid], update)
-                guard_staged({**observed[rid], **update}, f'users/{uid}/conversations/{rid}')
+                stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
                 update_if_changed(coll.document(rid), observed[rid], update)
                 continue
             claims = [c for c in recording.get('claims') or [] if c['conversation_id'] not in replaced]
@@ -2306,8 +2328,19 @@ def commit_projection(
                 # claims: it never arms or cancels an audio purge, so undo can restore every row it touched.
                 update = {'claims': claims}
             staged['recordings'][rid] = (observed.get(rid) or {}, update)
-            guard_staged({**observed[rid], **update}, f'users/{uid}/conversations/{rid}')
+            stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
             update_if_changed(coll.document(rid), observed[rid], update)
+        if stood_aside:
+            # Sources Firestore already stores over the size estimate (#27655): their claim updates go to
+            # Firestore to judge instead of parking the owner on the estimate. Counted per attempt.
+            record_fallback(
+                component='conversations_v3',
+                from_mode='size_estimate',
+                to_mode='firestore_limit',
+                reason='document_size_limit',
+                outcome='recovered',
+                log=logger,
+            )
         lease_update = {
             **({'v3_blocked_count': 0, 'v3_backoff_until': None, 'v3_blocked_reason': None} if final else {}),
             'outline_cache': encrypted_cache,
