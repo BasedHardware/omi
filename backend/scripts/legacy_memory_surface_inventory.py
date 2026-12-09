@@ -376,9 +376,19 @@ def load_baseline_from_ref(
 
 
 def stale_baseline_keys(baseline: Mapping[str, int], root: Path = ROOT) -> list[str]:
-    """Baseline keys whose path no longer exists; they must be deleted, not left to rot."""
+    """Baseline keys whose path no longer exists; they must be deleted, not left to rot.
 
-    return sorted(key for key in baseline if not (root / key.rsplit("|", 1)[-1]).exists())
+    A key whose top-level directory is absent (a cone-mode sparse checkout) is
+    not judged: its path is out of cone, not deleted.
+    """
+
+    stale = []
+    for key in baseline:
+        relative = key.rsplit("|", 1)[-1]
+        top_level = relative.split("/", 1)[0] if "/" in relative else ""
+        if (root / top_level).is_dir() and not (root / relative).exists():
+            stale.append(key)
+    return sorted(stale)
 
 
 def evaluate_ratchet(
