@@ -125,8 +125,14 @@ void main() {
     await tester.pump();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('Not transcribed yet'), findsOneWidget);
-    expect(find.text('Waiting for processing'), findsNWidgets(2));
+    final notice = find.byKey(const Key('on_the_way_allowance_held'));
+    expect(find.descendant(of: notice, matching: find.text('Waiting to process')), findsOneWidget);
+    expect(find.descendant(of: notice, matching: find.text('Saved on your phone. Our servers keep it 60\u00a0days.')),
+        findsOneWidget);
+    // Title plus two waiting day rows; no date is promised.
+    expect(find.text('Waiting to process'), findsNWidgets(3));
+    expect(find.textContaining('Processes free'), findsNothing);
+    expect(find.textContaining('Dec 1'), findsNothing);
     if (_evidence.isNotEmpty) {
       await tester.runAsync(() async {
         final render = _boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;

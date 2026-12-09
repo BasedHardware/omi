@@ -280,13 +280,16 @@ void _heldAllowanceGroup() {
       _wal(DateTime(2026, 10, 18, 8, 15), 40 * 60, WalStatus.uploaded)..allowanceHeldUntil = renewal,
       _wal(DateTime(2026, 10, 17, 10), 20 * 60, WalStatus.uploaded),
     ]);
-    expect(find.text('Not transcribed yet'), findsOneWidget);
-    expect(
-        find.text(
-            'Unclaimed audio stays on our servers for 60 days. Your phone keeps a local copy.\nUpgrade to start processing right away.'),
+    final notice = find.byKey(const Key('on_the_way_allowance_held'));
+    expect(find.descendant(of: notice, matching: find.text('Waiting to process')), findsOneWidget);
+    expect(find.descendant(of: notice, matching: find.text('Saved on your phone. Our servers keep it 60\u00a0days.')),
         findsOneWidget);
-    expect(_dayTexts(tester, '2026-10-18').last, 'Waiting for processing');
-    expect(_dayTexts(tester, '2026-10-17').last, isNot('Waiting for processing'));
+    // The whole row opens the plans; no trailing label squeezes the notice.
+    expect(find.descendant(of: notice, matching: find.text('Upgrade')), findsNothing);
+    expect(find.textContaining('Processes free'), findsNothing);
+    expect(find.textContaining('Nov 1'), findsNothing);
+    expect(_dayTexts(tester, '2026-10-18').last, 'Waiting to process');
+    expect(_dayTexts(tester, '2026-10-17').last, isNot('Waiting to process'));
   });
 
   testWidgets('a held date already past shows no allowance row', (tester) async {

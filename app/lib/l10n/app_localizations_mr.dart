@@ -16434,11 +16434,16 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String get cloudHeldAudioRetention =>
-      'ज्या ऑडिओवर प्रक्रिया करण्याची विनंती तुम्ही केली नाही, तो आमच्या सर्व्हरवर ६० दिवस राहतो. तुमच्या फोनवर त्याची स्थानिक प्रत राहते.';
+  String get heldAudioWaitingTitle => 'Waiting to process';
 
   @override
-  String get cloudHeldAudioUpgradeNow => 'प्रक्रिया लगेच सुरू करण्यासाठी तुमचा प्लॅन अपग्रेड करा.';
+  String get heldAudioWaitingStatus => 'Waiting to process';
+
+  @override
+  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
 
   @override
   String get cloudHeldAudioBody =>

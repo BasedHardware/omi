@@ -16429,11 +16429,16 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String get cloudHeldAudioRetention =>
-      'Zvuk, o ktorého spracovanie ste nepožiadali, zostáva na našich serveroch 60 dní. V telefóne zostáva miestna kópia.';
+  String get heldAudioWaitingTitle => 'Waiting to process';
 
   @override
-  String get cloudHeldAudioUpgradeNow => 'Prejdite na vyšší program a spracovanie sa začne okamžite.';
+  String get heldAudioWaitingStatus => 'Waiting to process';
+
+  @override
+  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
 
   @override
   String get cloudHeldAudioBody => 'Spracovanie teraz použije minúty na tento mesiac, najnovšie nahrávky ako prvé.';

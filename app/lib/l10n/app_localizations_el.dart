@@ -16545,11 +16545,16 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String get cloudHeldAudioRetention =>
-      'Ο ήχος για τον οποίο δεν έχεις ζητήσει επεξεργασία παραμένει στους διακομιστές μας για 60 ημέρες. Το τηλέφωνό σου διατηρεί ένα τοπικό αντίγραφο.';
+  String get heldAudioWaitingTitle => 'Waiting to process';
 
   @override
-  String get cloudHeldAudioUpgradeNow => 'Αναβάθμισε το πρόγραμμά σου για να ξεκινήσει αμέσως η επεξεργασία.';
+  String get heldAudioWaitingStatus => 'Waiting to process';
+
+  @override
+  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
 
   @override
   String get cloudHeldAudioBody =>

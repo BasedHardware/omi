@@ -16453,11 +16453,16 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
-  String get cloudHeldAudioRetention =>
-      'Audio za koji niste zatražili obradu ostaje na našim serverima 60 dana. Vaš telefon čuva lokalnu kopiju.';
+  String get heldAudioWaitingTitle => 'Waiting to process';
 
   @override
-  String get cloudHeldAudioUpgradeNow => 'Nadogradite paket da obrada počne odmah.';
+  String get heldAudioWaitingStatus => 'Waiting to process';
+
+  @override
+  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
 
   @override
   String get cloudHeldAudioBody => 'Obrada sada koristi minute za ovaj mjesec, počevši od najnovijih snimaka.';

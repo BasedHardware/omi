@@ -20306,13 +20306,21 @@
             }
         }
     },
-    "cloudHeldAudioRetention": "Unclaimed audio stays on our servers for 60 days. Your phone keeps a local copy.",
-    "@cloudHeldAudioRetention": {
-        "description": "Explains the server retention period and local phone copy for free-tier audio already uploaded and waiting for processing."
+    "heldAudioWaitingTitle": "Waiting to process",
+    "@heldAudioWaitingTitle": {
+        "description": "Heading for a recording (or set of recordings) already uploaded on the free plan that has not been processed yet, on a conversation's Summary tab and on On the Way."
     },
-    "cloudHeldAudioUpgradeNow": "Upgrade to start processing right away.",
-    "@cloudHeldAudioUpgradeNow": {
-        "description": "Shown next to an Upgrade action that releases allowance-held cloud audio for immediate processing."
+    "heldAudioWaitingStatus": "Waiting to process",
+    "@heldAudioWaitingStatus": {
+        "description": "Short status on a conversation row, an Activity row, and a day row on On the Way: the recording is uploaded but not processed yet. No date is promised."
+    },
+    "heldAudioKeptNotice": "Saved on your phone. Our servers keep it 60 days.",
+    "@heldAudioKeptNotice": {
+        "description": "One line under a waiting recording: the phone keeps its own copy, and the server keeps the unprocessed upload for 60 days. 'it' is the waiting audio. Keep the number and 'days' together (non-breaking space)."
+    },
+    "heldAudioUpgradeToProcess": "Upgrade to process now",
+    "@heldAudioUpgradeToProcess": {
+        "description": "Button (or trailing row label) when Upgrade is the only way offered: upgrading the plan processes the waiting audio right away. Keep it short; it is a compact button."
     },
     "cloudHeldAudioBody": "Process now uses this month's minutes, newest first.",
     "@cloudHeldAudioBody": {

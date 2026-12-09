@@ -28893,17 +28893,29 @@ abstract class AppLocalizations {
   /// **'{duration} waiting'**
   String cloudHeldAudioTitle(String duration);
 
-  /// Explains the server retention period and local phone copy for free-tier audio already uploaded and waiting for processing.
+  /// Heading for a recording (or set of recordings) already uploaded on the free plan that has not been processed yet, on a conversation's Summary tab and on On the Way.
   ///
   /// In en, this message translates to:
-  /// **'Unclaimed audio stays on our servers for 60 days. Your phone keeps a local copy.'**
-  String get cloudHeldAudioRetention;
+  /// **'Waiting to process'**
+  String get heldAudioWaitingTitle;
 
-  /// Shown next to an Upgrade action that releases allowance-held cloud audio for immediate processing.
+  /// Short status on a conversation row, an Activity row, and a day row on On the Way: the recording is uploaded but not processed yet. No date is promised.
   ///
   /// In en, this message translates to:
-  /// **'Upgrade to start processing right away.'**
-  String get cloudHeldAudioUpgradeNow;
+  /// **'Waiting to process'**
+  String get heldAudioWaitingStatus;
+
+  /// One line under a waiting recording: the phone keeps its own copy, and the server keeps the unprocessed upload for 60 days. 'it' is the waiting audio. Keep the number and 'days' together (non-breaking space).
+  ///
+  /// In en, this message translates to:
+  /// **'Saved on your phone. Our servers keep it 60 days.'**
+  String get heldAudioKeptNotice;
+
+  /// Button (or trailing row label) when Upgrade is the only way offered: upgrading the plan processes the waiting audio right away. Keep it short; it is a compact button.
+  ///
+  /// In en, this message translates to:
+  /// **'Upgrade to process now'**
+  String get heldAudioUpgradeToProcess;
 
   /// Line on the 'waiting' card under the status, shown when monthly minutes remain: the Process Now button spends them, newest recordings first.
   ///

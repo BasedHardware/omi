@@ -16488,11 +16488,16 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get cloudHeldAudioRetention =>
-      'Azok a hangfelvételek, amelyek feldolgozását nem kérted, 60 napig maradnak a szervereinken. A telefonod megőrzi a helyi másolatot.';
+  String get heldAudioWaitingTitle => 'Waiting to process';
 
   @override
-  String get cloudHeldAudioUpgradeNow => 'Válts magasabb csomagra az azonnali feldolgozáshoz.';
+  String get heldAudioWaitingStatus => 'Waiting to process';
+
+  @override
+  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
 
   @override
   String get cloudHeldAudioBody => 'Az azonnali feldolgozás e havi perceket használ, a legújabb felvételekkel kezdve.';

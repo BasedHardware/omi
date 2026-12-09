@@ -235,10 +235,14 @@ void main() {
       expect(find.text('Process on Phone Now'), findsOneWidget);
       expect(find.text("Use This Month's Minutes"), findsOneWidget);
       expect(find.text('3h 5m waiting'), findsOneWidget);
-      expect(find.text('Unclaimed audio stays on our servers for 60 days. Your phone keeps a local copy.'),
-          findsOneWidget);
+      expect(find.text('Saved on your phone. Our servers keep it 60\u00a0days.'), findsOneWidget);
       expect(find.text("Process now uses this month's minutes, newest first."), findsOneWidget);
       expect(find.text('Process Now'), findsOneWidget);
+      // Beside Process Now, Upgrade stays short; no date is promised.
+      expect(find.descendant(of: find.byKey(const Key('cloud_held_upgrade')), matching: find.text('Upgrade')),
+          findsOneWidget);
+      expect(find.textContaining('Processes free'), findsNothing);
+      expect(find.textContaining('Jan 1'), findsNothing);
       await _shot(tester, '01-plan-usage-held-audio');
 
       await tester.tap(find.text("Use This Month's Minutes"));
@@ -322,19 +326,24 @@ void main() {
       final none = _usage(_subscription(remaining: 0, held: _held));
       addTearDown(none.dispose);
       await _pump(tester, const CloudHeldAudioCard(), usage: none, height: 300);
-      expect(find.text('Unclaimed audio stays on our servers for 60 days. Your phone keeps a local copy.'),
-          findsOneWidget);
+      expect(find.text('Saved on your phone. Our servers keep it 60\u00a0days.'), findsOneWidget);
       expect(find.text("Process now uses this month's minutes, newest first."), findsNothing);
       expect(find.byKey(const Key('cloud_held_process')), findsNothing);
-      expect(find.byKey(const Key('cloud_held_upgrade')), findsOneWidget);
-      expect(find.text('Upgrade to start processing right away.'), findsOneWidget);
+      // Alone, the button carries what upgrading does: process it now.
+      expect(
+          find.descendant(
+              of: find.byKey(const Key('cloud_held_upgrade')), matching: find.text('Upgrade to process now')),
+          findsOneWidget);
+      expect(find.textContaining('Processes free'), findsNothing);
+      expect(find.textContaining('Jan 1'), findsNothing);
       await _shot(tester, '07-cloud-held-no-minutes');
 
       final running = _usage(_subscription(held: _held.copyWith(processing: true)));
       addTearDown(running.dispose);
       await _pump(tester, const CloudHeldAudioCard(key: Key('running')), usage: running, height: 300);
       expect(find.text('Processing'), findsOneWidget);
-      expect(find.textContaining('Unclaimed audio'), findsNothing);
+      expect(find.textContaining('Our servers keep it'), findsNothing);
+      expect(find.text('Upgrade to process now'), findsNothing);
       expect(find.byKey(const Key('cloud_held_process')), findsNothing);
       await _shot(tester, '08-cloud-held-processing');
     });
@@ -345,8 +354,9 @@ void main() {
       final usage = _usage(_subscription(held: _held));
       addTearDown(usage.dispose);
       await _pump(tester, const CloudHeldAudioCard(), usage: usage, height: 300);
-      expect(find.text('Unclaimed audio stays on our servers for 60 days. Your phone keeps a local copy.'),
-          findsOneWidget);
+      expect(find.text('Saved on your phone. Our servers keep it 60\u00a0days.'), findsOneWidget);
+      expect(find.textContaining('Processes free'), findsNothing);
+      expect(find.textContaining('Mar 1'), findsNothing);
     });
   });
 
@@ -391,8 +401,9 @@ void main() {
       expect(find.text('3h 5m waiting'), findsOneWidget);
       // The cloud card describes the held uploads; no second row repeats them.
       expect(find.byKey(const Key('on_the_way_allowance_held')), findsNothing);
-      expect(find.text('Waiting for processing'), findsOneWidget);
+      expect(find.text('Waiting to process'), findsOneWidget);
       expect(find.text('Processing'), findsOneWidget);
+      expect(find.textContaining('Processes free'), findsNothing);
       await _shot(tester, '09-on-the-way-held-and-kept');
     });
   });
@@ -403,12 +414,16 @@ void main() {
       final usage = _usage(_subscription());
       addTearDown(usage.dispose);
       await _pump(tester, OnTheWayPage(multiFileSync: true, clock: () => _now), sync: sync, usage: usage, page: true);
-      expect(find.text('Not transcribed yet'), findsOneWidget);
-      expect(find.text('Waiting for processing'), findsOneWidget);
-      expect(
-          find.text(
-              'Unclaimed audio stays on our servers for 60 days. Your phone keeps a local copy.\nUpgrade to start processing right away.'),
+      // The notice title and the day's status both say it is waiting; no date is promised.
+      expect(find.text('Waiting to process'), findsNWidgets(2));
+      final notice = find.byKey(const Key('on_the_way_allowance_held'));
+      expect(find.descendant(of: notice, matching: find.text('Waiting to process')), findsOneWidget);
+      expect(find.descendant(of: notice, matching: find.text('Saved on your phone. Our servers keep it 60\u00a0days.')),
           findsOneWidget);
+      // The whole row opens the plans; no trailing label squeezes the notice.
+      expect(find.descendant(of: notice, matching: find.text('Upgrade')), findsNothing);
+      expect(find.textContaining('Processes free'), findsNothing);
+      expect(find.textContaining('Jan 1'), findsNothing);
       await _shot(tester, '10-on-the-way-legacy-server');
     });
   });

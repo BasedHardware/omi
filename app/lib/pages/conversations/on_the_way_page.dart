@@ -174,8 +174,8 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                 OmiSettingsGroup(children: [
                   OmiSettingsRow(
                     key: const Key('on_the_way_allowance_held'),
-                    title: l.summaryTranscriptionPendingTitle,
-                    subtitle: '${l.cloudHeldAudioRetention}\n${l.cloudHeldAudioUpgradeNow}',
+                    title: l.heldAudioWaitingTitle,
+                    subtitle: l.heldAudioKeptNotice,
                     onTap: () => openHeldAudioPlans(context),
                   ),
                 ]),
@@ -346,7 +346,7 @@ class _PendingWork {
         item = heldUntil > nowSeconds
             ? _PendingItem.block(block,
                 start: start,
-                label: heldStart == null ? l.processingDeferred : heldStatus(heldStart),
+                label: heldStart == null ? l.heldAudioWaitingStatus : heldStatus(heldStart),
                 step: 2,
                 allowanceHeldUntil: heldUntil)
             : _PendingItem.block(block,

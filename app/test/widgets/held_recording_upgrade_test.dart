@@ -165,7 +165,9 @@ void main() {
     final attempts = await pump(tester, _usage(PlanType.basic), _recording());
     expect(find.byKey(const Key('activity_held_$heldConversationId')), findsOneWidget);
     expect(find.text('Not transcribed yet'), findsOneWidget);
-    expect(find.textContaining('Waiting for processing'), findsOneWidget);
+    expect(find.textContaining('Waiting to process'), findsOneWidget);
+    expect(find.textContaining('Processes free'), findsNothing);
+    expect(find.textContaining('Dec 1'), findsNothing);
     expect(find.text('Upgrade'), findsOneWidget);
     expect(find.text('Try Again'), findsNothing);
     expect(find.byIcon(Icons.hourglass_empty), findsOneWidget);
@@ -183,7 +185,9 @@ void main() {
     await pump(
         tester, _usage(PlanType.basic, allowance: _left), _recording(homeStep: 'transcribing', title: 'Transcribing…'));
     expect(find.text('Not transcribed yet'), findsOneWidget);
-    expect(find.textContaining('Waiting for processing'), findsOneWidget);
+    expect(find.textContaining('Waiting to process'), findsOneWidget);
+    expect(find.textContaining('Processes free'), findsNothing);
+    expect(find.textContaining('Dec 1'), findsNothing);
     expect(find.text('Process Now'), findsOneWidget);
     expect(find.text('Try Again'), findsNothing);
     expect(find.text('Upgrade'), findsNothing);

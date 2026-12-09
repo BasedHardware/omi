@@ -192,7 +192,9 @@ void main() {
     });
     final l10n = _l10n(tester);
     expect(find.text(l10n.summaryTranscriptionPendingTitle), findsOneWidget);
-    expect(find.text(l10n.processingDeferred), findsOneWidget);
+    expect(find.text(l10n.heldAudioWaitingStatus), findsOneWidget);
+    expect(find.textContaining('Processes free'), findsNothing);
+    expect(find.textContaining('Dec 1'), findsNothing);
     expect(_retryButton, findsNothing);
     expect(_indicator, findsNothing);
   });

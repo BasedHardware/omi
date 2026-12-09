@@ -16409,11 +16409,16 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get cloudHeldAudioRetention =>
-      'Unclaimed audio stays on our servers for 60 days. Your phone keeps a local copy.';
+  String get heldAudioWaitingTitle => 'Waiting to process';
 
   @override
-  String get cloudHeldAudioUpgradeNow => 'Upgrade to start processing right away.';
+  String get heldAudioWaitingStatus => 'Waiting to process';
+
+  @override
+  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
 
   @override
   String get cloudHeldAudioBody => 'Process now uses this month\'s minutes, newest first.';

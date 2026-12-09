@@ -16424,11 +16424,16 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String get cloudHeldAudioRetention =>
-      'صدایی که درخواست پردازش آن را نداده‌اید، ۶۰ روز روی سرورهای ما می‌ماند. گوشی شما یک نسخهٔ محلی را نگه می‌دارد.';
+  String get heldAudioWaitingTitle => 'Waiting to process';
 
   @override
-  String get cloudHeldAudioUpgradeNow => 'برای شروع فوری پردازش، طرح خود را ارتقا دهید.';
+  String get heldAudioWaitingStatus => 'Waiting to process';
+
+  @override
+  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
 
   @override
   String get cloudHeldAudioBody => 'پردازش همین حالا از دقایق این ماه استفاده می‌کند؛ ابتدا جدیدترین‌ها.';

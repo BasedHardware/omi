@@ -582,10 +582,8 @@ class GetAppsWidgets extends StatelessWidget {
                 return SliverToBoxAdapter(
                   child: _SummaryWaitingNotice(
                     key: const Key('conversation_detail_held_recording'),
-                    title: l.summaryTranscriptionPendingTitle,
-                    body: canUpgrade
-                        ? '${l.cloudHeldAudioRetention}\n${l.cloudHeldAudioUpgradeNow}'
-                        : l.cloudHeldAudioRetention,
+                    title: l.heldAudioWaitingTitle,
+                    body: l.heldAudioKeptNotice,
                     actionLabel: l.processNow,
                     onAction: () => processHeldAudioWithMinutes(context, conversationId: conversation.id),
                     secondaryLabel: canUpgrade ? l.upgrade : null,
@@ -601,11 +599,9 @@ class GetAppsWidgets extends StatelessWidget {
                   source: AllowanceBlockShownSource.heldRecordingDetail,
                   child: _SummaryWaitingNotice(
                     key: const Key('conversation_detail_held_recording'),
-                    title: started ? l.cloudHeldAudioProcessing : l.summaryTranscriptionPendingTitle,
-                    body: offersUpgrade
-                        ? '${l.cloudHeldAudioRetention}\n${l.cloudHeldAudioUpgradeNow}'
-                        : l.cloudHeldAudioRetention,
-                    actionLabel: offersUpgrade ? l.upgrade : null,
+                    title: started ? l.cloudHeldAudioProcessing : l.heldAudioWaitingTitle,
+                    body: l.heldAudioKeptNotice,
+                    actionLabel: offersUpgrade ? l.heldAudioUpgradeToProcess : null,
                     onAction: offersUpgrade ? upgrade : null,
                   ),
                 ),

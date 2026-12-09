@@ -275,8 +275,7 @@ class CloudHeldAudioCardView extends StatelessWidget {
       title: l.cloudHeldAudioTitle(OmiDuration.compact(held.seconds, l)),
       busy: busy,
       lines: [
-        busy ? l.cloudHeldAudioProcessing : l.cloudHeldAudioRetention,
-        if (!busy && canUpgrade) l.cloudHeldAudioUpgradeNow,
+        busy ? l.cloudHeldAudioProcessing : l.heldAudioKeptNotice,
         if (!busy && hasMinutes) l.cloudHeldAudioBody,
       ],
       actions: [
@@ -297,9 +296,10 @@ class CloudHeldAudioCardView extends StatelessWidget {
             onPressed: onUpgrade,
           )
         else if (canUpgrade)
+          // Alone, the button says what upgrading does for this audio.
           OmiButton.secondary(
             key: const Key('cloud_held_upgrade'),
-            label: l.upgrade,
+            label: busy ? l.upgrade : l.heldAudioUpgradeToProcess,
             size: OmiButtonSize.compact,
             onPressed: onUpgrade,
           ),

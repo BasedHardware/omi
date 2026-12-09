@@ -27,7 +27,7 @@ bool heldFreeProcessingStarted(DateTime capturedAt, DateTime now) =>
 
 /// Short status for a held recording, without promising a processing date.
 String heldRecordingStatus(AppLocalizations l, DateTime capturedAt, DateTime now) =>
-    heldFreeProcessingStarted(capturedAt, now) ? l.cloudHeldAudioProcessing : l.processingDeferred;
+    heldFreeProcessingStarted(capturedAt, now) ? l.cloudHeldAudioProcessing : l.heldAudioWaitingStatus;
 
 /// Same eligibility as the on-device overflow offer: this phone can run the engine.
 bool heldAudioPhoneEligible(OnDeviceTranscriptionController controller) {
