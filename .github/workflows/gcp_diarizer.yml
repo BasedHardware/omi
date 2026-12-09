@@ -593,25 +593,38 @@ jobs:
 
       - name: Deploy Diarizer to GKE cluster using Helm
         if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.preserve_live_worker != true && inputs.worker_dry_run != true
+        timeout-minutes: 95
         env:
           DEPLOY_NAMESPACE: ${{ vars.ENV }}-omi-backend
+          DEPLOY_ENV: ${{ vars.ENV }}
           TARGET_CHART: ${{ steps.target.outputs.chart }}
           TARGET_VALUES: ${{ steps.target.outputs.values_file }}
           TARGET_VALUES_OVERLAY: ${{ steps.target.outputs.values_overlay }}
           TARGET_RELEASE: ${{ steps.target.outputs.release_name }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.image_digest }}
         run: |
           if [[ "$SERVICE" == "batch-pipeline-worker" ]]; then
             helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
               -f "./$TARGET_VALUES" --set-string "image.digest=${{ steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}"
           elif [[ "$SERVICE" == "diarizer-batch" ]]; then
-            # Same invocation as the lead-only install (backend/scripts/diarization_eval/
-            # batch_install.md): base values with the batch overlay stacked on top, the
-            # published digest pinned and the tag explicitly emptied (the chart prefers
-            # a validated digest), atomic so a failed upgrade rolls the release back.
-            helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
-              -f "./$TARGET_VALUES" -f "./$TARGET_VALUES_OVERLAY" \
-              --set-string image.tag= --set-string "image.digest=${{ steps.build.outputs.image_digest }}" \
-              --atomic --wait --timeout 15m
+            if [[ "$DEPLOY_ENV" == "prod" ]]; then
+              # The helper qualifies the external HPA metric while the fallback
+              # still serves, preserves the live pod template through the detach
+              # and 900-second Gateway drain, then applies this run's digest.
+              python3 .github/scripts/deploy_diarizer_batch.py \
+                --release "$TARGET_RELEASE" --namespace "$DEPLOY_NAMESPACE" \
+                --chart "./$TARGET_CHART" --base-values "./$TARGET_VALUES" \
+                --steady-values "./$TARGET_VALUES_OVERLAY" \
+                --drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml \
+                --hpa-values ./backend/charts/diarizer/prod_omi_diarizer_batch_hpa_values.yaml \
+                --shared-values ./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml \
+                --image-digest "$IMAGE_DIGEST"
+            else
+              helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
+                -f "./$TARGET_VALUES" -f "./$TARGET_VALUES_OVERLAY" \
+                --set-string image.tag= --set-string "image.digest=$IMAGE_DIGEST" \
+                --atomic --wait --timeout 15m
+            fi
           else
             helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
               -f "./$TARGET_VALUES" --set-string "image.tag=${{ steps.vars.outputs.short_sha }}"
