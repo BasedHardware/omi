@@ -149,14 +149,14 @@ def instrument_storage_session(session, bucket_name: str) -> None:
                     if state and state[0] == request.url:
                         GCS_READ_HTTP.labels(role, method, 'retry').inc()
                     state[:] = [request.url]
+                if role == 'private_sync':
+                    try:
+                        CALLS.labels(_reader.get().value, _first_party_caller(inspect.currentframe()), method).inc()
+                    except Exception:
+                        pass  # Caller attribution must not interfere with transport metrics.
         except Exception:
             # Observability never changes the storage operation.
             read = None
-        if read is not None and role == 'private_sync':
-            try:
-                CALLS.labels(_reader.get().value, _first_party_caller(inspect.currentframe()), method).inc()
-            except Exception:
-                pass  # Caller attribution must not interfere with transport metrics.
         response = send(request, **kwargs)
         try:
             if read is not None and 200 <= response.status_code < 300:
