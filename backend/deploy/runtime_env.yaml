@@ -4605,6 +4605,8 @@ environments:
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
+            RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+            RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
             MOBILE_CHUNK_DIAGNOSTICS_ENABLED: {value: 'true', category: rollout}
             FIRESTORE_MIGRATION_EPOCH: {value: '2026-12-05T23:37:00Z', category: rollout}
             BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
