@@ -68,16 +68,10 @@ def overlap(
     live_runs: Sequence[Sequence[Packet]],
     live_index: Mapping[Anchor, Placement | None],
     check: Callable[[float], object],
-    *,
-    strict_ambiguity: bool = False,
 ) -> dict[int, Placement]:
     """Return matched coordinates only if the ordered anchor placement is unique."""
     anchors = list(_anchors(wal, check))
     counts = Counter(key for key, _ in anchors)
-    if strict_ambiguity and any(
-        key in live_index and (count != 1 or live_index[key] is None) for key, count in counts.items()
-    ):
-        return {}
     matches: dict[int, Placement] = {}
     for counter, (key, wal_index) in enumerate(anchors):
         if counter % 128 == 0:
@@ -106,52 +100,3 @@ def tick(timestamp: object) -> int:
     if not isinstance(timestamp, (int, float)) or not math.isfinite(timestamp) or not 0 < timestamp < 10**10:
         raise ValueError('invalid capture position')
     return round(timestamp * CLOCK_RATE)
-
-
-def packet_diff(wal: Sequence[Packet], live: Sequence[Packet], placements, check):
-    """Return half-open unmatched WAL runs and unambiguous live coordinates."""
-    seeds = {
-        index: pos
-        for index, (_, pos) in overlap(wal, [live], placements, check, strict_ambiguity=True).items()
-    }
-    matches = dict(seeds)
-    for step, indexes in ((1, range(len(wal))), (-1, range(len(wal) - 1, -1, -1))):
-        previous = None
-        for index in indexes:
-            if index % 128 == 0:
-                check(2)
-            if index in seeds:
-                previous = seeds[index]
-                continue
-            if previous is None:
-                continue
-            pos = previous + step
-            if not 0 <= pos < len(live) or wal[index].identity != live[pos].identity:
-                previous = None
-                continue
-            left, right = live[min(pos, previous)], live[max(pos, previous)]
-            if abs(left.start + left.ticks - right.start) > 96:
-                previous = None
-                continue
-            if index in matches and matches[index] != pos:
-                return [(0, len(wal))], {}
-            matches[index] = pos
-            previous = pos
-
-    missing = []
-    start = 0
-    previous = -1
-    for index in range(len(wal)):
-        if index % 128 == 0:
-            check(2)
-        if index not in matches:
-            continue
-        if matches[index] <= previous:
-            return [(0, len(wal))], {}
-        previous = matches[index]
-        if start < index:
-            missing.append((start, index))
-        start = index + 1
-    if start < len(wal):
-        missing.append((start, len(wal)))
-    return missing, matches

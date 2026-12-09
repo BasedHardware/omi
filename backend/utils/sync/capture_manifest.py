@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from config.record_wal_packet_diff import mode as packet_diff_mode
+from config.record_wal_packet_diff import packet_diff_mode
 from database.redis_db import r as redis_client
 from utils.sync.content_id import sync_content_id_from_claims
 

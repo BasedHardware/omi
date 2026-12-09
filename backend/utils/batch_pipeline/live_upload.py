@@ -1,7 +1,9 @@
 """Cold WAL admission fence for a registered live record, including rollback.
 
 No frame/segment/pusher path calls this. A named WAL reuses the record result
-only after coverage is proven by record PCM or raw-live packet custody.
+only after its PCM is proven covered by that record's pinned raw references,
+or, in ``RECORD_WAL_PACKET_DIFF_MODE=enforce``, after every packet is found by
+hash in the live custody manifests (``record_wal_packet_diff``).
 An unproven/late tail remains client-owned; it never starts a second GPU job.
 """
 
@@ -24,9 +26,9 @@ from config.batch_pipeline import (
 )
 from config.policy import resolve_batch_policy
 from config.record_gap_fill import gap_fill_enabled
-from config import record_wal_packet_diff as packet_diff_config
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD
+from config.record_wal_packet_diff import packet_diff_mode
 from config.batch_pipeline_coverage_wait import (
     coverage_wait_memo_enabled,
     coverage_wait_retry_after_seconds,
@@ -37,7 +39,6 @@ from database.conversations import claim_record_lane_owner
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.record_wal_capacity import CapacityExceeded
-from database.record_wal_handoff import check_owner_authority
 from database.sync_ledger import LEDGER_RETENTION_DAYS
 from database.record_custody_append import resolve_target
 from database.sync_record_wait_cache import (
@@ -55,9 +56,9 @@ from utils.batch_pipeline.live import OWNER, record_identity
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
-from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_packet_diff
-from utils.batch_pipeline import record_wal_sample
+from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
+from utils.batch_pipeline import record_wal_packet_diff
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
@@ -252,7 +253,7 @@ def _upload_identity(paths):
     return (len(paths), total)
 
 
-def _coverage_wait_key(uid, conversation_id, content_id, jobs, upload_identity, packet_mode=None):
+def _coverage_wait_key(uid, conversation_id, content_id, jobs, upload_identity):
     # content_id already hashes each uploaded basename (capture timestamp and
     # codec) plus its bytes, without decoding. record_identity is stable for the
     # conversation, NOT a revision: hash the current jobs too, so added units or
@@ -263,10 +264,7 @@ def _coverage_wait_key(uid, conversation_id, content_id, jobs, upload_identity, 
     # supply all inputs; no extra Firestore lookup or local file read is needed.
     # ``upload_identity`` keeps the key sensitive to the upload as well: a second,
     # different WAL for the same record must never inherit this one's miss.
-    fields = [uid, conversation_id, content_id, upload_identity, jobs]
-    if packet_mode in {'shadow', 'enforce'}:
-        fields.append(packet_mode)
-    payload = json.dumps(fields, sort_keys=True, default=str)
+    payload = json.dumps([uid, conversation_id, content_id, upload_identity, jobs], sort_keys=True, default=str)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -731,10 +729,7 @@ async def _answer_registered_upload(
                     return response
             return start_response(held)
 
-    packet_mode = packet_diff_config.mode(uid) if jobs and not prior and client_device_id and envelope_allowed else 'off'
-    if packet_mode != 'off' and not record_wal_packet_diff.supports(paths):
-        packet_mode = 'off'
-    if packet_mode != 'enforce' and before_coverage is not None:
+    if before_coverage is not None:
         await before_coverage()
     from utils.batch_pipeline.record_lease_append import rearm_partial, retain_upload
 
@@ -742,7 +737,13 @@ async def _answer_registered_upload(
     if coverage_wait_memo_enabled():
         identity = _upload_identity(paths)
         if identity is not None:
-            coverage_key = _coverage_wait_key(uid, conversation_id, content_id, jobs, identity, packet_mode)
+            coverage_key = _coverage_wait_key(uid, conversation_id, content_id, jobs, identity)
+    # A copy only its source-position proof may release (envelope_allowed False) is not
+    # released by packet identity either.
+    packet_mode = packet_diff_mode(uid) if jobs and not prior and client_device_id and envelope_allowed else 'off'
+    if packet_mode == 'enforce' and coverage_key is not None:
+        # A miss memoized before enforcement never ran the packet diff.
+        coverage_key = 'packet_diff_v1:' + coverage_key
     memo_checked = False
     if coverage_key is not None and record_wait_memo_first_enabled() and not prior and jobs:
         # Fast path: the same bytes were already compared against these same
@@ -753,12 +754,9 @@ async def _answer_registered_upload(
         # kind of wasted work for slower delivery.
         memo_checked = True
         if await run_blocking(db_executor, cached_coverage_wait, coverage_key):
-            if packet_mode == 'enforce' and before_coverage is not None:
-                await before_coverage()
             await rearm_partial(uid, conversation_id, row, store)
             return _coverage_pending(uid, conversation_id, content, coverage_key, identity, memo='hit')
-    if packet_mode != 'enforce':
-        await retain_upload(uid, conversation_id, row, paths, store)
+    await retain_upload(uid, conversation_id, row, paths, store)
     if prior.get('dispatch_protocol') == 'batch_v1' and prior.get('job_id') == 'bp_' + content:
         status = await run_blocking(db_executor, durable_status, store, uid, prior['job_id'])
         return start_response(status) if status else _pending(RecordUploadWait.RECEIPT_STATUS_MISSING, content)
@@ -789,36 +787,34 @@ async def _answer_registered_upload(
     ):
         # Memo disabled at the fast path, or a receipt/jobs branch kept this
         # request below it: the identical check still answers without decoding.
-        if packet_mode == 'enforce':
-            if before_coverage is not None:
-                await before_coverage()
-            await retain_upload(uid, conversation_id, row, paths, store)
         return _coverage_pending(uid, conversation_id, content, coverage_key, identity, memo='hit')
-    packet_generation = None
-    if packet_mode == 'enforce':
-        verdict, packet_generation = await record_wal_packet_diff.evaluate(
-            store, uid, conversation_id, source, client_device_id, paths, packet_mode
-        )
-        covered = packet_generation is not None
-        memoize = verdict == 'unmatched'
-        if not covered:
-            if before_coverage is not None:
-                await before_coverage()
-            await retain_upload(uid, conversation_id, row, paths, store)
-
     failure_reason = RecordUploadWait.ARTIFACT_LOOKUP_FAILED
     try:
-        if packet_mode != 'enforce':
+        packet_state = None
+        if packet_mode != 'off':
+            # Before the PCM check: its decode removes the staged files the diff hashes.
+            packet_state = await record_wal_packet_diff.evaluate(
+                mode=packet_mode,
+                uid=uid,
+                cid=conversation_id,
+                source=source,
+                device=client_device_id,
+                paths=paths,
+                store=store,
+            )
+        covered = packet_mode == 'enforce' and packet_state == 'matched'
+        if not covered:
             artifacts = await run_blocking(storage_executor, artifacts_for, store)
             failure_reason = RecordUploadWait.COVERAGE_CHECK_FAILED
             covered = await run_blocking(sync_executor, _covered, paths, jobs, artifacts)
-            memoize = True
-            if not covered and packet_mode == 'shadow':
-                await record_wal_packet_diff.evaluate(
-                    store, uid, conversation_id, source, client_device_id, paths, packet_mode
-                )
+            if packet_state is not None:
+                record_wal_metrics.packet_diff_pcm.labels(packet_state, 'covered' if covered else 'miss').inc()
         if not covered:
-            if coverage_key is not None and memoize:
+            if packet_mode == 'enforce' and packet_state in record_wal_packet_diff.RETRYABLE:
+                # Not a verdict on these bytes. No memo and no coverage ticket, so the
+                # phone's retry uploads and reaches the diff again.
+                coverage_key = None
+            if coverage_key is not None:
                 await run_blocking(db_executor, remember_coverage_wait, coverage_key)
             return _coverage_pending(
                 uid, conversation_id, content, coverage_key, identity, memo='miss' if coverage_key else 'off'
@@ -827,14 +823,7 @@ async def _answer_registered_upload(
         def alias(tx):
             current = tx.get('content', f'{uid}/{content_id}')
             original = tx.get('content', f'{uid}/{content}')
-            if packet_generation is None:
-                tx.check_privacy(uid, (conversation_id,))
-            else:
-                check_owner_authority(
-                    store.client, tx.transaction, uid, conversation_id, source, client_device_id, packet_generation
-                )
-                if original.get('job_id') != 'bp_' + content or original.get('dispatch_protocol') != 'batch_v1':
-                    return False
+            tx.check_privacy(uid, (conversation_id,))
             if RECEIPT_FIELD in current:
                 # A concurrent settlement owns this alias. Retry reads its receipt.
                 return False

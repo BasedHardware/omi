@@ -10,7 +10,7 @@ import pytest
 
 from config.policy import BatchUnitPolicy
 from database import sync_record_wait_cache as cache
-from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction
+from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils.batch_pipeline import live_upload
 from utils.sync.content_id import compute_sync_content_id
 
@@ -353,14 +353,13 @@ async def test_a_content_receipt_is_answered_before_the_memo(world):
     assert world.counts['decode'] == 1
 
 
-async def test_shadow_only_probes_fresh_pcm_refusals_and_writes_no_alias(world, monkeypatch):
-    monkeypatch.setattr(live_upload.packet_diff_config, 'mode', lambda _: 'shadow')
-    monkeypatch.setattr(live_upload.record_wal_packet_diff, 'supports', lambda _: True)
+async def test_shadow_probes_fresh_checks_only_and_writes_no_alias(world, monkeypatch):
+    monkeypatch.setattr(live_upload, 'packet_diff_mode', lambda _: 'shadow')
     calls = []
 
-    async def evaluate(*args):
-        calls.append(args[-1])
-        return 'matched', 0
+    async def evaluate(**kwargs):
+        calls.append(kwargs['mode'])
+        return 'matched'
 
     monkeypatch.setattr(live_upload.record_wal_packet_diff, 'evaluate', evaluate)
     original_rows = world.store.rows.copy()
@@ -372,26 +371,15 @@ async def test_shadow_only_probes_fresh_pcm_refusals_and_writes_no_alias(world, 
 
 
 async def test_enforce_bypasses_shadow_negative_and_uses_existing_alias(world, monkeypatch):
-    monkeypatch.setattr(live_upload.record_wal_packet_diff, 'supports', lambda _: True)
-    monkeypatch.setattr(live_upload.packet_diff_config, 'mode', lambda _: 'shadow')
-
-    async def evaluate(*args):
-        return 'matched', 0
+    async def evaluate(**_kwargs):
+        return 'matched'
 
     monkeypatch.setattr(live_upload.record_wal_packet_diff, 'evaluate', evaluate)
+    monkeypatch.setattr(live_upload, 'packet_diff_mode', lambda _: 'shadow')
     assert (await world.upload()).status_code == 503
-    monkeypatch.setattr(live_upload.packet_diff_config, 'mode', lambda _: 'enforce')
-    monkeypatch.setattr(world.store, 'client', None, raising=False)
-    # The in-memory store supplies a transaction wrapper without a Firestore RPC.
-    monkeypatch.setattr(MemoryTransaction, 'transaction', None, raising=False)
-    authority = []
-
-    def check_authority(*args):
-        authority.append(args[-1])
-
-    monkeypatch.setattr(live_upload, 'check_owner_authority', check_authority)
+    monkeypatch.setattr(live_upload, 'packet_diff_mode', lambda _: 'enforce')
     assert (await world.upload()).status_code == 200
-    assert authority == [0]
+    # The match answered without a second decode or record fetch.
     assert world.counts == {'decode': 1, 'fetch': 1, 'artifacts': 1}
     assert (await world.upload()).status_code == 200
-    assert authority == [0]
+    assert world.counts == {'decode': 1, 'fetch': 1, 'artifacts': 1}

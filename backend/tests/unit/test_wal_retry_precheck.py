@@ -374,6 +374,10 @@ def test_coverage_tickets_are_invalidated_when_packet_enforcement_changes(monkey
     monkeypatch.setattr(capture_manifest, 'packet_diff_mode', lambda _: 'enforce')
     assert capture_manifest.verify_coverage_ticket(shadow, uid, DEVICE, 'target', CLAIMS) is None
     enforce = capture_manifest.issue_coverage_ticket(*fields)
-    assert capture_manifest.verify_coverage_ticket(enforce, uid, DEVICE, 'target', CLAIMS) == ('b' * 64, 437000, expires)
+    assert capture_manifest.verify_coverage_ticket(enforce, uid, DEVICE, 'target', CLAIMS) == (
+        'b' * 64,
+        437000,
+        expires,
+    )
     monkeypatch.setattr(capture_manifest, 'packet_diff_mode', lambda _: 'off')
     assert capture_manifest.verify_coverage_ticket(enforce, uid, DEVICE, 'target', CLAIMS) is None
