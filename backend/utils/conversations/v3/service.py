@@ -203,6 +203,7 @@ def recording_short_path(fn):
             changed(
                 uid,
                 conversation.id,
+                source='finalize',
                 manual_end=kwargs.get('trigger') is not None
                 and getattr(kwargs['trigger'], 'value', '') == 'client_finalize',
             )
@@ -636,7 +637,7 @@ async def _wake_unvisited_unlocked(uid, page, token, scheduled_at=None):
         # the selected groups' deadlines or on the presence of pending recordings.
         scheduled_at = now + timedelta(minutes=1)
         # The pass's lease token names the task, so an earlier same-minute wake cannot swallow it.
-        await run_blocking(db_executor, enqueue, uid, at=scheduled_at, wake_key=token)
+        await run_blocking(db_executor, enqueue, uid, source='self_unvisited', at=scheduled_at, wake_key=token)
     return scheduled_at
 
 
@@ -647,7 +648,7 @@ async def _wake_after_backoff(uid, page, token):
         return
     until, _ = await run_blocking(db_executor, store.backoff_state, uid)
     at = max(until or datetime.now(timezone.utc), datetime.now(timezone.utc)) + timedelta(seconds=5)
-    await run_blocking(db_executor, enqueue, uid, at=at, wake_key=token)
+    await run_blocking(db_executor, enqueue, uid, source='self_backoff', at=at, wake_key=token)
 
 
 def _measure_reconcile_writes(run):
@@ -852,19 +853,23 @@ async def _after_projection(
         # recordings stay owed. Wake the owner at the next minute instead of an immediate re-pass,
         # which would race the same live recording again.
         metrics.safe_metric(lambda: metrics.RACES.labels('source_moved').inc())
-        await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + RACE_RETRY)
+        await run_blocking(db_executor, enqueue, uid, source='self_race', at=datetime.now(timezone.utc) + RACE_RETRY)
     for group in groups if not derive else ():
         if not (group['locked'] if custom_timing else group['finished']):
             # A different minute than the currently executing task avoids
             # Cloud Tasks' completed-name dedupe swallowing the continuation.
             delay = lock_delay if group['outline_ready'] else min(silence_gap, lock_delay)
             settle_from = group.get('settle_from', group['end'])
-            await run_blocking(db_executor, enqueue, uid, at=max(settle_from + delay, now + timedelta(minutes=1)))
+            await run_blocking(
+                db_executor, enqueue, uid, source='self_group', at=max(settle_from + delay, now + timedelta(minutes=1))
+            )
     holds = [r[outline.HOLD_UNTIL] for r in recordings.values() if r.get(outline.HOLD_UNTIL) is not None]
     if holds and not derive:
         # A held manual-end cut applies when its wait ends, even if no transcript lands.
         metrics.safe_metric(lambda: metrics.FINISH_HELD.inc())
-        await run_blocking(db_executor, enqueue, uid, at=max(min(holds), now + timedelta(minutes=1)))
+        await run_blocking(
+            db_executor, enqueue, uid, source='self_hold', at=max(min(holds), now + timedelta(minutes=1))
+        )
     settling = [r[outline.SETTLE_UNTIL] for r in recordings.values() if r.get(outline.SETTLE_UNTIL) is not None]
     unscheduled = False  # a settlement wake that could not be created: the pass reports more work
     if settling and not derive:
@@ -893,7 +898,7 @@ async def _wake_settlement(uid, at):
     failure = 'none'
     for attempt in range(SETTLEMENT_WAKE_ATTEMPTS):
         try:
-            await run_blocking(db_executor, enqueue, uid, at=at, settlement=True)
+            await run_blocking(db_executor, enqueue, uid, source='self_settle', at=at, settlement=True)
             return True
         except Exception as error:
             failure = type(error).__name__
@@ -1319,7 +1324,7 @@ async def _plan_projection(
                 row['tile_state'] = 'transcribing'
                 row['v3_process_pending'] = False
                 if not derive:
-                    await effect(partial(enqueue, at=now + timedelta(minutes=1)), uid)
+                    await effect(partial(enqueue, source='self_transcribing', at=now + timedelta(minutes=1)), uid)
             if ended and not waiting and needs_processing:
                 if outline_recovered:
                     row.update(v3_process_failed=False, v3_process_failure_reason=None, summary_retryable=False)
@@ -1331,6 +1336,7 @@ async def _plan_projection(
                         await effect(
                             partial(
                                 enqueue,
+                                source='self_end_tail',
                                 at=row['v3_process_retry_after'],
                                 wake_key=f"end-tail:{row['id']}:{int(now.timestamp())}",
                             ),
@@ -1915,7 +1921,9 @@ async def reconcile(
             # owner at the next minute: a minute name the executing task cannot already hold, shared
             # with every other wake for that minute. Without a scheduled wake, fall back to a retry.
             try:
-                await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + RACE_RETRY)
+                await run_blocking(
+                    db_executor, enqueue, uid, source='self_race', at=datetime.now(timezone.utc) + RACE_RETRY
+                )
             except Exception as dispatch:
                 metrics.safe_metric(lambda: metrics.RECONCILES.labels('dispatch_error').inc())
                 metrics.safe_metric(lambda: metrics.RECONCILES.labels('error').inc())
@@ -1995,7 +2003,9 @@ async def reconcile(
         return 'blocked'
     await _wake_unvisited_unlocked(uid, unlocked_page, token, unlocked_wake)
     if on_open:
-        await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + timedelta(minutes=1))
+        await run_blocking(
+            db_executor, enqueue, uid, source='on_open', at=datetime.now(timezone.utc) + timedelta(minutes=1)
+        )
         return 'committed'
     if derive:
         # The backfill task drains its own notes marker within its deadline.
@@ -2018,7 +2028,9 @@ async def reconcile(
     if pending and _pass < 2:
         return await reconcile(uid, background=background, lane=lane, _pass=_pass + 1)
     if pending:
-        await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + timedelta(minutes=1))
+        await run_blocking(
+            db_executor, enqueue, uid, source='self_tail', at=datetime.now(timezone.utc) + timedelta(minutes=1)
+        )
     return 'committed'
 
 
@@ -2167,7 +2179,9 @@ async def summarise(uid, cid, lane=handoff.BACKGROUND):
             primary_failed = True
             raise
         try:
-            await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + RACE_RETRY)
+            await run_blocking(
+                db_executor, enqueue, uid, source='self_race', at=datetime.now(timezone.utc) + RACE_RETRY
+            )
         except BaseException:
             primary_failed = True
             raise
@@ -2204,11 +2218,23 @@ async def drain_processing(uid, lane=handoff.BACKGROUND):
             uid,
             row_lane,
             handoff.SUMMARY,
-            enqueue=partial(triggers.enqueue_summary, uid, row, **({'user_ended': True} if user_ended else {})),
+            enqueue=partial(
+                triggers.enqueue_summary,
+                uid,
+                row,
+                source='summary_handoff',
+                **({'user_ended': True} if user_ended else {}),
+            ),
             run=partial(summarise, uid, row['id'], **({'lane': row_lane} if row_lane != handoff.BACKGROUND else {})),
         )
         if outcome == 'busy':
-            await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + timedelta(minutes=1))
+            await run_blocking(
+                db_executor,
+                enqueue,
+                uid,
+                source='processing_retry',
+                at=datetime.now(timezone.utc) + timedelta(minutes=1),
+            )
         memory_owed = memory_owed or outcome == 'memory_owed'
     await _after_summaries(uid, lane, memory_owed=memory_owed)
 
@@ -2445,7 +2471,12 @@ def _sweep_summary_task(uid, cid, row):
     if handoff.step(uid, handoff.BACKGROUND, handoff.SUMMARY) != handoff.ENQUEUE:
         return False
     try:
-        triggers.enqueue_summary(uid, {**row, 'id': cid}, **({'user_ended': True} if policy.manual_intent(row) else {}))
+        triggers.enqueue_summary(
+            uid,
+            {**row, 'id': cid},
+            source='sweep',
+            **({'user_ended': True} if policy.manual_intent(row) else {}),
+        )
     except Exception as error:
         handoff.fell_back(handoff.SUMMARY, error)
         return False
@@ -2501,7 +2532,7 @@ async def sweep():
             if ids <= held:
                 continue
         users.add(uid)
-        await run_blocking(db_executor, enqueue, uid)
+        await run_blocking(db_executor, enqueue, uid, source='sweep')
     cursor = None
     while True:
         query = (
@@ -2528,7 +2559,7 @@ async def sweep():
             if parts[1] not in users:
                 users.add(parts[1])
                 try:
-                    await run_blocking(db_executor, enqueue, parts[1])
+                    await run_blocking(db_executor, enqueue, parts[1], source='sweep')
                 except Exception as exc:
                     logger.warning('event=v3_process_dispatch outcome=retry exception_type=%s', type(exc).__name__)
         if len(processing) < 1000:
@@ -2855,7 +2886,7 @@ def _has_owed_work(uid: str, deferred: Collection[str], now: datetime) -> bool:
     # it: its settlement task is (re)created here, idempotent by name, and until that succeeds the chain goes on.
     if held:
         try:
-            enqueue(uid, at=min(held), settlement=True)
+            enqueue(uid, source='self_settle', at=min(held), settlement=True)
         except Exception as error:
             logger.warning('event=v3_settle_wake outcome=enqueue_failed exception_type=%s', type(error).__name__)
             record_fallback(

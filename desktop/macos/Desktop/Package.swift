@@ -134,9 +134,9 @@ let package = Package(
         // Resources/Sounds/*.m4a, the generated onboarding cinematic audio,
         // Resources/three-doors.html, the onboarding ask-demo page, and
         // Resources/ProductKnowledge/, the shipped desktop product guide).
-        // NOTE: SwiftPM caches the resource manifest, so new files added to
-        // Resources/ are only picked up when the manifest regenerates — editing
-        // this file forces incremental builds to re-scan and include them.
+        // SwiftPM caches the resource manifest. Editing this file after adding
+        // resources forces incremental builds to re-scan Resources/ and bundle
+        // the restored Resources/permissions.gif for the Screen Recording tutorial.
         .process("Resources"),
       ],
       swiftSettings: [

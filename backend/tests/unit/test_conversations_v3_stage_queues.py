@@ -237,8 +237,8 @@ async def test_a_refused_enqueue_runs_the_stage_now_and_is_counted(monkeypatch):
 
 def test_off_a_user_end_wake_is_the_task_it_always_was(monkeypatch, tasks):
     off(monkeypatch)
-    triggers.enqueue(UID, manual_end_id='end-1')
-    triggers.enqueue(UID, native_manual_ready=('c', 3))
+    triggers.enqueue(UID, source='manual_end', manual_end_id='end-1')
+    triggers.enqueue(UID, source='native_ready', native_manual_ready=('c', 3))
     assert [(queue, payload) for queue, _, _, payload, _ in tasks.seen] == [
         ('conversations-v3', {'uid': UID}),
         ('conversations-v3', {'uid': UID, 'trigger': 'native_manual_ready'}),
@@ -247,9 +247,9 @@ def test_off_a_user_end_wake_is_the_task_it_always_was(monkeypatch, tasks):
 
 def test_on_a_user_end_wake_travels_on_the_user_queue(monkeypatch, tasks):
     on(monkeypatch)
-    triggers.enqueue(UID, manual_end_id='end-1')
-    triggers.enqueue(UID, native_manual_ready=('c', 3))
-    triggers.enqueue(UID)
+    triggers.enqueue(UID, source='manual_end', manual_end_id='end-1')
+    triggers.enqueue(UID, source='native_ready', native_manual_ready=('c', 3))
+    triggers.enqueue(UID, source='speech_write')
     assert [(queue, url, payload) for queue, url, _, payload, _ in tasks.seen] == [
         ('conversations-v3-user', triggers.RECONCILE_PATH, {'uid': UID, 'lane': 'user'}),
         (
@@ -266,9 +266,9 @@ def test_on_a_missing_user_queue_sends_the_wake_as_before(monkeypatch, tasks):
     off_names = []
     tasks.missing.add('conversations-v3-user')
     before = fallbacks()
-    triggers.enqueue(UID, manual_end_id='end-1')
+    triggers.enqueue(UID, source='manual_end', manual_end_id='end-1')
     off(monkeypatch)
-    triggers.enqueue(UID, manual_end_id='end-1')
+    triggers.enqueue(UID, source='manual_end', manual_end_id='end-1')
     off_names = [(queue, name, payload) for queue, _, name, payload, _ in tasks.seen]
     assert off_names[0] == off_names[1] == ('conversations-v3', off_names[0][1], {'uid': UID})
     assert fallbacks() == before + 1
@@ -277,11 +277,13 @@ def test_on_a_missing_user_queue_sends_the_wake_as_before(monkeypatch, tasks):
 def test_stage_task_names_change_only_with_the_work(monkeypatch, tasks):
     monkeypatch.setattr(triggers, '_stage_task_id', lambda stage, uid, cid, stamp: f'{stage}-{cid}-{stamp}')
     owed = derived(v3_process_pending=True)
-    assert triggers.enqueue_summary(UID, owed) is True
-    assert triggers.enqueue_summary(UID, owed) is False  # the same hand-off made twice is one task
-    assert triggers.enqueue_summary(UID, {**owed, 'sync_content_revision': 2}) is True
-    assert triggers.enqueue_summary(UID, {**owed, 'v3_process_attempts': 1}) is True
-    assert triggers.enqueue_summary(UID, {**owed, 'v3_process_retry_after': AT}) is True
+    assert triggers.enqueue_summary(UID, owed, source='summary_handoff') is True
+    assert (
+        triggers.enqueue_summary(UID, owed, source='summary_handoff') is False
+    )  # the same hand-off made twice is one task
+    assert triggers.enqueue_summary(UID, {**owed, 'sync_content_revision': 2}, source='summary_handoff') is True
+    assert triggers.enqueue_summary(UID, {**owed, 'v3_process_attempts': 1}, source='summary_handoff') is True
+    assert triggers.enqueue_summary(UID, {**owed, 'v3_process_retry_after': AT}, source='summary_handoff') is True
     assert triggers.enqueue_memory(UID, 'c', 'a' * 64, 0) is True
     assert triggers.enqueue_memory(UID, 'c', 'a' * 64, 0) is False
     assert triggers.enqueue_memory(UID, 'c', 'b' * 64, 0) is True
@@ -302,10 +304,12 @@ def test_a_summary_takes_the_queue_of_who_is_waiting_for_it(tasks):
     assert handoff.summary_queue(user_ended=True, rewrite=True) == handoff.USER
     first = derived(id='first', v3_process_pending=True)
     rewrite = derived(id='rewrite', v3_process_pending=True, v3_rewrites=1)
-    triggers.enqueue_summary(UID, first)
-    triggers.enqueue_summary(UID, {**first, 'v3_rewrites': 0})
-    triggers.enqueue_summary(UID, rewrite)
-    triggers.enqueue_summary(UID, {**rewrite, 'id': 'ended', 'manual_end': True}, user_ended=True)
+    triggers.enqueue_summary(UID, first, source='summary_handoff')
+    triggers.enqueue_summary(UID, {**first, 'v3_rewrites': 0}, source='summary_handoff')
+    triggers.enqueue_summary(UID, rewrite, source='summary_handoff')
+    triggers.enqueue_summary(
+        UID, {**rewrite, 'id': 'ended', 'manual_end': True}, source='summary_handoff', user_ended=True
+    )
     assert [(queue, url, payload) for queue, url, _, payload, _ in tasks.seen] == [
         ('conversations-v3-summary', triggers.RECONCILE_PATH, {'uid': UID, 'stage': 'summary', 'cid': 'first'}),
         ('conversations-v3-summary', triggers.RECONCILE_PATH, {'uid': UID, 'stage': 'summary', 'cid': 'first'}),
@@ -316,7 +320,9 @@ def test_a_summary_takes_the_queue_of_who_is_waiting_for_it(tasks):
 
 
 def test_stage_task_names_are_valid_cloud_tasks_ids_and_carry_no_raw_ids(tasks):
-    triggers.enqueue_summary('owner/with:odd chars', derived(id='conversation id', v3_process_pending=True))
+    triggers.enqueue_summary(
+        'owner/with:odd chars', derived(id='conversation id', v3_process_pending=True), source='summary_handoff'
+    )
     triggers.enqueue_memory('owner/with:odd chars', 'conversation id', None, 0)
     for _, _, name, _, _ in tasks.seen:
         assert set(name) <= set('abcdefghijklmnopqrstuvwxyz0123456789-') and len(name) < 200
@@ -538,7 +544,7 @@ def test_on_the_sweep_re_creates_the_summary_task_instead_of_waking_the_builder(
     ]
     assert tasks.seen[0][2] == tasks.seen[1][2]
     # The same name the grouping task gave it: a sweep never adds a second task for work already queued.
-    triggers.enqueue_summary(UID, {**raw, 'id': 'auto'})
+    triggers.enqueue_summary(UID, {**raw, 'id': 'auto'}, source='summary_handoff')
     assert tasks.seen[-1][2] == tasks.seen[0][2]
 
 
@@ -595,7 +601,7 @@ async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(
     reliability_experiments.configure_resolver(lambda key, uid: (key, uid) == (handoff.FLAG, 'staged'))
     woken = []
     retirement_calls = []
-    monkeypatch.setattr(service, 'enqueue', woken.append)
+    monkeypatch.setattr(service, 'enqueue', lambda uid, **_: woken.append(uid))
 
     def retire(now):
         retirement_calls.append(now)

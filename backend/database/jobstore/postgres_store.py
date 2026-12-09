@@ -178,8 +178,10 @@ class PostgresTransaction:
         row = self.store.first_pending_in(self.conn, owner_key)
         return self._locked_query_row(*row) if row else None
 
-    def pending_page(self, owner_key: str, limit: int) -> list[dict]:
-        return [self._locked_query_row(*row) for row in self.store.pending_page_in(self.conn, owner_key, limit)]
+    def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
+        return [
+            self._locked_query_row(*row) for row in self.store.pending_page_in(self.conn, owner_key, limit, after=after)
+        ]
 
     def first_ready_pending(self, owner_key: str) -> dict | None:
         """The owner's earliest-captured pending row that already has a result (bounded head wait)."""
@@ -849,12 +851,18 @@ class PostgresStore:
             (self.namespace, owner_key),
         ).fetchone()
 
-    def pending_page_in(self, conn: Any, owner_key: str, limit: int) -> list[tuple[str, dict]]:
-        """``first_pending_in``'s rows, at most ``limit`` (capped at 160)."""
+    def pending_page_in(self, conn: Any, owner_key: str, limit: int, *, after=None) -> list[tuple[str, dict]]:
+        """Capture-ordered pending rows strictly after the cursor, at most 160."""
+        cursor = 'AND (capture_at, key COLLATE "C") > (%s, %s) ' if after is not None else ''
+        params = (self.namespace, owner_key, *after) if after is not None else (self.namespace, owner_key)
         return conn.execute(
-            'SELECT key, doc FROM jobs WHERE namespace = %s AND owner_key = %s AND merge_pending '
-            'ORDER BY capture_at, key COLLATE "C" LIMIT %s',
-            (self.namespace, owner_key, max(1, min(limit, 160))),
+            sql()
+            .SQL(
+                'SELECT key, doc FROM jobs WHERE namespace = %s AND owner_key = %s AND merge_pending {}'
+                'ORDER BY capture_at, key COLLATE "C" LIMIT %s'
+            )
+            .format(sql().SQL(cursor)),
+            (*params, max(1, min(limit, 160))),
         ).fetchall()
 
     def write_doc(self, conn: Any, table: str, key: str, value: dict) -> None:

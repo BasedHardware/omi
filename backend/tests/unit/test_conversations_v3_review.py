@@ -447,7 +447,7 @@ async def test_sweeper_filters_age_in_query_and_cursors_past_1000(monkeypatch):
     enqueued = []
     monkeypatch.setattr(service, 'run_blocking', blocking)
     monkeypatch.setattr(store, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(service, 'enqueue', lambda uid: enqueued.append(uid))
+    monkeypatch.setattr(service, 'enqueue', lambda uid, **_: enqueued.append(uid))
     assert await service.sweep() == 1001
     assert 'young' not in enqueued
     pending = [call for call in client.calls if any(f[0] == 'v3_pending_since' for f in call[0])]
@@ -901,7 +901,7 @@ async def test_processing_and_purge_sweeps_cursor_past_errors_and_1000_rows(monk
 
     monkeypatch.setattr(service, 'run_blocking', blocking)
     monkeypatch.setattr(store, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(service, 'enqueue', lambda uid: enqueued.append(uid))
+    monkeypatch.setattr(service, 'enqueue', lambda uid, **_: enqueued.append(uid))
     monkeypatch.setattr(service, 'purge_audio', purge)
     monkeypatch.setattr(service.conversations_db, 'update_conversation', lambda *a: retries.append(a))
     assert await service.sweep() == 1001
@@ -1117,7 +1117,7 @@ async def test_one_hour_lock_leaves_only_the_last_stretch_open(builder, monkeypa
     )
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': raw}, {}, []))
     wakes = []
-    monkeypatch.setattr(service, 'enqueue', lambda uid, *, at: wakes.append(at))
+    monkeypatch.setattr(service, 'enqueue', lambda uid, *, at, **_: wakes.append(at))
 
     assert await service.reconcile('synthetic') == 'committed'
     first, second = committed[-1][4]
@@ -1240,7 +1240,7 @@ async def test_configured_builder_wakes_at_outline_then_lock(builder, monkeypatc
     raw = source(started_at=end - timedelta(seconds=10), finished_at=end)
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': raw}, {}, []))
     wakes = []
-    monkeypatch.setattr(service, 'enqueue', lambda uid, *, at: wakes.append(at))
+    monkeypatch.setattr(service, 'enqueue', lambda uid, *, at, **_: wakes.append(at))
 
     assert await service.reconcile('synthetic') == 'committed'
     assert wakes == [end + timedelta(seconds=delay)]
