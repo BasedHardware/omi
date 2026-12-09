@@ -651,9 +651,8 @@ def test_hourly_schedule_is_fleet_wide_and_keeps_a_failed_stocks_last_observatio
 
     jobs = yaml.safe_load(SCHEDULER.read_text())['environments']['prod']['jobs']
     hourly = [j for j in jobs if 'age_distribution=true' in j['target']['uri']]
-    assert [(j['name'], j['schedule'], j['time_zone']) for j in hourly] == [
-        ('batch-stock-census-ages', '5 * * * *', 'UTC')
-    ]
+    # SCA-7911 step 1 declares only deployed jobs; step 2 re-declares the hourly census.
+    assert [(j['name'], j['schedule'], j['time_zone']) for j in hourly] == []
     claimed = set()
 
     def claim(key, value, *, nx, ex):
