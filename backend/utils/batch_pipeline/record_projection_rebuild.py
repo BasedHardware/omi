@@ -202,7 +202,7 @@ def _wake_v3(uid: str, cid: str, *, attempts: int = 3) -> None:
 
     for attempt in range(attempts):
         try:
-            v3_triggers.changed(uid, cid, wake_key=SYNC_PLAYBACK_WAKE_KEY + cid)
+            v3_triggers.changed(uid, cid, source='playback_rebuild', wake_key=SYNC_PLAYBACK_WAKE_KEY + cid)
             return
         except Exception:
             if attempt + 1 == attempts:

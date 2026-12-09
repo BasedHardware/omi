@@ -1708,6 +1708,11 @@ checks:
     triggers: ["backend-go/deploy/workerd/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-3883 keeps the workerd release identity stable for equal inputs, sensitive to tree, digest and Release values, and refusing on any failure"
+  - id: go-runtime-wiring-contract
+    command: ["bash", "scripts/dev-harness/run-python.sh", "backend/scripts/go_runtime_contract.py"]
+    triggers: ["backend-go/cmd/workerd/**", "backend-go/deploy/workerd/**", "backend-go/internal/session/**", ".github/workflows/gcp_backend.yml", "backend/config/go_batch.py", "backend/services/users/go_queue_erase.py", "backend/deploy/runtime_env.yaml", "backend/deploy/runtime_env/prod.overlay.yaml", "backend/deploy/ops/live_only.yaml", "backend/charts/batch-pipeline-worker/**", "backend/deploy/go_runtime_known_gaps.json", "backend/scripts/go_runtime_contract.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-3883 / SCA-4373 enforce cross-plane Go runtime wiring across backend-go and backend PRs so missing WI GSAs, optional vendor keys, or undeclared env vars fail before deploy"
   - id: batchshadowd-chart-render
     command: ["bash", "backend-go/deploy/batchshadowd/test-render.sh"]
     triggers: ["backend-go/deploy/batchshadowd/**", ".github/checks-manifest.yaml"]

@@ -15849,7 +15849,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String get pairingClosedCheckCharge => 'И даље нема светла? Пуните га неколико минута.';
 
   @override
-  String get pairingClosedCheckNear => 'Држите Omi поред телефона, па покушајте поново.';
+  String get pairingClosedCheckNear => 'Приближите уређај телефону и покушајте поново.';
 
   @override
   String get pairingPickerClosed => 'Прозор за упаривање је затворен.';

@@ -15877,7 +15877,7 @@ class AppLocalizationsBe extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Святла ўсё яшчэ няма? Зарадзіце яго некалькі хвілін.';
 
   @override
-  String get pairingClosedCheckNear => 'Трымайце Omi побач з тэлефонам і паспрабуйце зноў.';
+  String get pairingClosedCheckNear => 'Паднясіце прыладу да тэлефона і паспрабуйце яшчэ раз.';
 
   @override
   String get pairingPickerClosed => 'Акно спалучэння закрыта.';

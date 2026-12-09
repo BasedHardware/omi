@@ -15892,7 +15892,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Все още няма светлина? Заредете го за няколко минути.';
 
   @override
-  String get pairingClosedCheckNear => 'Дръжте Omi до телефона си и опитайте отново.';
+  String get pairingClosedCheckNear => 'Доближете устройството до телефона си и опитайте отново.';
 
   @override
   String get pairingPickerClosed => 'Прозорецът за сдвояване беше затворен.';

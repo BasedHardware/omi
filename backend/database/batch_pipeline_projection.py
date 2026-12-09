@@ -1470,7 +1470,7 @@ class ProjectionStore:
             recording_id, outcome = finish_resolution[0]
             v3_metrics.FINISH_NO_POINTER.labels(outcome).inc()
             if outcome == 'whole_record_consumed':
-                v3_triggers.enqueue_pending(binding.owner_id, manual_end_id=recording_id)
+                v3_triggers.enqueue_pending(binding.owner_id, source='manual_end', manual_end_id=recording_id)
         if changed:
             # Before any notes wake: the woken callback's seal proof reads this stage.
             self._observe_transcription(binding, now, completion_accounting, result)

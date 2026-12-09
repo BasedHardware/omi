@@ -15843,7 +15843,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Vẫn không có đèn? Sạc trong vài phút.';
 
   @override
-  String get pairingClosedCheckNear => 'Để Omi cạnh điện thoại, rồi thử lại.';
+  String get pairingClosedCheckNear => 'Đặt thiết bị cạnh điện thoại, rồi thử lại.';
 
   @override
   String get pairingPickerClosed => 'Đã đóng cửa sổ ghép nối.';

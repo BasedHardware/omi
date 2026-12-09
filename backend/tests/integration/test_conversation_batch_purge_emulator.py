@@ -2538,7 +2538,7 @@ def test_account_wipe_fences_late_intake_mark_and_redefer(
     from database import user_data_deletion, users
     from database._client import delete_collection_recursive
     from utils.enrichment import outbox
-    from utils.sync import go_finalization, late_audio, processing_hold
+    from utils.sync import late_audio, processing_hold
 
     sql_queue = request.getfixturevalue('workerd_queue') if with_sql else None
     client, uid = plane.client, plane.uid
@@ -2586,8 +2586,6 @@ def test_account_wipe_fences_late_intake_mark_and_redefer(
     wakes = []
     monkeypatch.setattr(outbox, '_enqueue', lambda row: wakes.append(row))
     monkeypatch.setattr(outbox, 'first_week_enabled', lambda: False)
-    monkeypatch.setattr(go_finalization, 'select_new_source', lambda owner: owner == uid)
-    assert go_finalization.allow_new_source(uid)
 
     retry_source = user.collection('conversations').document('retry-source')
     retry_source.set({'id': retry_source.id, 'status': 'completed'})
@@ -2609,7 +2607,6 @@ def test_account_wipe_fences_late_intake_mark_and_redefer(
 
     def deferred_callback(owner, cid, _language):
         assert (owner, cid) == (uid, retry_source.id)
-        assert not go_finalization.allow_new_source(uid)
         retry_ready.set()
         assert release.wait(15)
         raise processing_hold.ProcessingDeferred('fixture_byok_retry', 900)

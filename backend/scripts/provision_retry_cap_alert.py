@@ -42,6 +42,12 @@ def reviewed_rule(rules: dict[str, dict]) -> dict:
     return rule
 
 
+def check_dispatch_definition(pinned: dict, dispatch_rules: dict[str, dict]) -> None:
+    """Refuse an apply whose pinned definition is no longer the one `main` carries."""
+    if dispatch_rules.get(UID) != pinned:
+        raise ValueError(f'{UID}: pinned definition differs from the dispatch commit definition')
+
+
 def snapshot_identity(source_sha: str, run_id: str) -> dict:
     if not re.fullmatch(r'[0-9a-f]{40}', source_sha) or not re.fullmatch(r'[1-9][0-9]*', run_id):
         raise ValueError('a full lowercase source SHA and positive workflow run ID are required')
@@ -143,18 +149,31 @@ def change_rule(api: Grafana, snapshot: dict, *, restore: bool) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=('dry-run', 'prepare', 'apply', 'restore'))
+    parser.add_argument(
+        '--rules-file', type=Path, default=RULES, help='Combined rule export next to the split alerts directory'
+    )
+    parser.add_argument(
+        '--dispatch-rules-file',
+        type=Path,
+        help='Combined rule export at the dispatch commit; dry-run refuses a pinned definition that differs from it',
+    )
     parser.add_argument('--backup-file', type=Path)
     parser.add_argument('--source-sha')
     parser.add_argument('--source-run-id')
     args = parser.parse_args()
     if args.operation != 'dry-run' and not (args.backup_file and args.source_sha and args.source_run_id):
         parser.error('prepare, apply, and restore require --backup-file, --source-sha, and --source-run-id')
+    if args.dispatch_rules_file and args.operation != 'dry-run':
+        parser.error('--dispatch-rules-file is checked by dry-run only')
     try:
-        desired = reviewed_rule(load_rules(RULES)) if args.operation != 'restore' else None
         if args.operation == 'dry-run':
+            desired = reviewed_rule(load_rules(args.rules_file))
+            if args.dispatch_rules_file:
+                check_dispatch_definition(desired, load_rules(args.dispatch_rules_file))
             print(f'Selected alert UID: {desired["uid"]}')
             return 0
 
+        desired = reviewed_rule(load_rules(args.rules_file)) if args.operation != 'restore' else None
         identity = snapshot_identity(args.source_sha, args.source_run_id)
         api = Grafana('https://monitor.omi.me', os.environ['MONITOR_GRAFANA_TOKEN'])
         if args.operation == 'prepare':

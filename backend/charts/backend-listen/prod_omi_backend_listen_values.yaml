@@ -279,6 +279,9 @@ env:
     value: "off"
   - name: BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED
     value: "off"
+  # SCA-7557 keeps the legacy allowance period disabled on production Listen. Rollback: set to "on".
+  - name: BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED
+    value: "off"
   - name: BATCH_PIPELINE_SERVING_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_WORKER_ENABLED
@@ -738,6 +741,8 @@ env:
   - name: STT_LIVE_DEMAND_ENABLED
     value: "true"
   - name: STT_LIVE_DEMAND_PERCENT
+    value: "0"
+  - name: LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT
     value: "0"
   - name: STT_LIVE_DEMAND_UID_ALLOWLIST
     value: "vi7SA9ckQCe4ccobWNxlbdcNdC23"

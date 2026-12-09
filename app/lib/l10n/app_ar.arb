@@ -4808,7 +4808,7 @@
     "firstMemoryListeningPhone": "يستمع عبر هاتفك",
     "pairingClosedCheckLight": "لا يوجد ضوء؟ اضغط على الزر مرة واحدة لتشغيله.",
     "pairingClosedCheckCharge": "ما زال لا يوجد ضوء؟ اشحنه لبضع دقائق.",
-    "pairingClosedCheckNear": "ضع Omi بجوار هاتفك، ثم حاول مرة أخرى.",
+    "pairingClosedCheckNear": "ضع جهازك بجوار هاتفك، ثم حاول مرة أخرى.",
     "pairingPickerClosed": "تم إغلاق نافذة الاقتران.",
     "syncCardNoNewRecordings": "لا توجد تسجيلات جديدة للمزامنة",
     "permissionPrimingLocationTitle": "تذكّر أين حدثت الأمور",

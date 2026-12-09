@@ -15949,7 +15949,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Ακόμα δεν ανάβει; Φορτίστε το για λίγα λεπτά.';
 
   @override
-  String get pairingClosedCheckNear => 'Κρατήστε το Omi δίπλα στο τηλέφωνο και δοκιμάστε ξανά.';
+  String get pairingClosedCheckNear => 'Κράτησε τη συσκευή σου δίπλα στο τηλέφωνό σου και δοκίμασε ξανά.';
 
   @override
   String get pairingPickerClosed => 'Το παράθυρο σύζευξης έκλεισε.';
