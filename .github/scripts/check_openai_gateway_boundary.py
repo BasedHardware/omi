@@ -133,9 +133,13 @@ class OpenAISignals(ast.NodeVisitor):
                     if root in SDK_CLIENTS or alias.name in BACKEND_CLIENTS:
                         self.imports[alias.asname or root] = alias.name if alias.asname else root
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-                if node.module.split('.')[0] in SDK_CLIENTS or node.module in BACKEND_CLIENTS:
+                root = node.module.split('.')[0]
+                if root in SDK_CLIENTS or node.module in BACKEND_CLIENTS:
                     for alias in node.names:
-                        self.imports[alias.asname or alias.name] = f'{node.module}.{alias.name}'
+                        module = node.module
+                        if root == 'langchain_openai' and alias.name in SDK_CLIENTS[root]:
+                            module = root
+                        self.imports[alias.asname or alias.name] = f'{module}.{alias.name}'
         for statement in tree.body:
             if isinstance(statement, ast.Assign) and any(
                 isinstance(node, ast.Constant) and isinstance(node.value, str) and OPENAI_HOST.search(node.value)
