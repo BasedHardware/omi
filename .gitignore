@@ -314,4 +314,3 @@ pnpm-workspace.yaml
 .agent-artifacts/*
 !.agent-artifacts/ui-evidence/
 .agent-artifacts/ui-evidence/*
-!.agent-artifacts/ui-evidence/lane-web-batch/
