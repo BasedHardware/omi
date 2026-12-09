@@ -39,10 +39,14 @@ def segment_artifacts(client: Any, namespace: str, segment_id: str, transaction:
     )
 
 
-def due_artifacts(client: Any, namespace: str, now: Any, limit: int = 100) -> list:
-    return list(
-        client.collection(f'{namespace}_artifacts')
-        .where(filter=FieldFilter('cleanup_after', '<=', now))
-        .limit(max(1, min(100, limit)))
-        .stream()
-    )
+def due_artifacts(client: Any, namespace: str, now: Any, limit: int = 100, after: Any = None) -> list:
+    """Receipts whose cleanup is due, oldest first; ``after`` is the last row's ``(cleanup_after, id)``."""
+    query = client.collection(f'{namespace}_artifacts').where(filter=FieldFilter('cleanup_after', '<=', now))
+    if after is not None:
+        # The implicit order of a single inequality, made explicit for the cursor: no new index.
+        query = (
+            query.order_by('cleanup_after')
+            .order_by('__name__')
+            .start_after({'cleanup_after': after[0], '__name__': after[1]})
+        )
+    return list(query.limit(max(1, min(100, limit))).stream())
