@@ -145,12 +145,12 @@ async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen
 
 class MemoryRequest(BaseModel):
     uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
-    cid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+    cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
 
 
 @router.post('/v1/conversations-v3/memory', include_in_schema=False)
 async def extract_memory(body: MemoryRequest, request: Request, _retry: int = Depends(verify_cloud_tasks_oidc)):
-    """One conversation's memory extraction, owed by its summary (utils/conversations/v3/memory.py).
+    """Drain the owner's owed memory extractions, including legacy conversation tasks.
 
     Its own route on purpose: a revision without it answers 404 and the queue retries the task on a
     revision that has it, instead of an older handler acknowledging work it cannot do.
@@ -158,6 +158,8 @@ async def extract_memory(body: MemoryRequest, request: Request, _retry: int = De
     try:
         with bind_request_log_trace(dict(request.headers.raw)):
             outcome = await memory.run_task(body.uid, body.cid)
+    except pass_budget.PassBudgetSpent:
+        return retry_response(RetryReason.POLICY_DEFER)
     except Exception as error:
         # A typed answer from the composition boundary is re-raised as is; a provider 5xx from the
         # extraction's model call answers the retryable contract instead of an unhandled 500.
@@ -167,7 +169,8 @@ async def extract_memory(body: MemoryRequest, request: Request, _retry: int = De
         if retryable is None:
             raise
         raise retryable from error
-    if outcome == 'busy':
+    if outcome in ('lock', 'claim'):
+        metrics.safe_metric(lambda: metrics.MEMORY_BUSY.labels(outcome).inc())
         raise HTTPException(503, 'Owner busy; retry')
     return {'outcome': outcome}
 
