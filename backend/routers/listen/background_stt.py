@@ -10,6 +10,12 @@ from prometheus_client import Counter, Histogram
 from config.audio_archive import admitted as archive_admitted
 from routers.listen.realtime_demand import MAX_STATE_REPORTS
 from utils.observability.demand_cohort import telemetry_call
+from utils.observability.reasons import (
+    BackgroundSttResumeOutcome,
+    BackgroundSttResumeReason,
+    ReasonFamily,
+    reason_label,
+)
 from utils.stt.provider_stream_end import US_BACKGROUND, note_stream_close_intent
 from utils.stt.recovery_state import LiveRecoveryController
 from utils.stt.replay_delivery import ReplayTailSocket, abort_replay_socket, raw_transport
@@ -36,9 +42,12 @@ RESUME_OPEN = Histogram(
     'Seconds from foreground demand to an open live STT socket',
     buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 3, 5, 10),
 )
-for reason in ('foreground', 'fallback'):
-    for outcome in ('opened', 'unavailable'):
-        RESUMES.labels(reason=reason, outcome=outcome)
+for _reason in (BackgroundSttResumeReason.FOREGROUND, BackgroundSttResumeReason.FALLBACK):
+    for _outcome in (BackgroundSttResumeOutcome.OPENED, BackgroundSttResumeOutcome.UNAVAILABLE):
+        RESUMES.labels(
+            reason=reason_label(ReasonFamily.LIVE_STT, _reason, BackgroundSttResumeReason),
+            outcome=reason_label(ReasonFamily.LIVE_STT, _outcome, BackgroundSttResumeOutcome),
+        )
 
 
 class BackgroundSTT:
@@ -177,10 +186,30 @@ class BackgroundSTT:
             finally:
                 release_live_stt_socket(socket)
 
+    def handle_paused_flush(self, buffer: bytearray) -> bool:
+        """Trim or drop the live provider scratch buffer when paused; never affect durable capture."""
+        if not self.paused:
+            return False
+        receiver = self.receiver
+        if receiver.client_closing or self.wants_pause():
+            buffer.clear()
+            receiver._stt_buffer_start_sample = None
+        else:
+            excess = len(buffer) - 2 * receiver.host.request.sample_rate * RESUME_BUFFER_SECONDS
+            if excess > 0:
+                del buffer[:excess]
+                if receiver._stt_buffer_start_sample is not None:
+                    receiver._stt_buffer_start_sample += excess // 2
+        return True
+
     async def resume(self) -> None:
         receiver = self.receiver
         host = receiver.host
-        reason = 'fallback' if host.state.realtime_demand.in_background else 'foreground'
+        resume_reason = (
+            BackgroundSttResumeReason.FALLBACK
+            if host.state.realtime_demand.in_background
+            else BackgroundSttResumeReason.FOREGROUND
+        )
         selection = host.stt_service, host.stt_language, host.stt_model
         recovery = receiver.recovery
         raw = None
@@ -199,7 +228,12 @@ class BackgroundSTT:
             async with asyncio.timeout(RESUME_TIMEOUT_SECONDS):
                 raw, epoch = await receiver._dial_single_stt()
             if raw is None:
-                RESUMES.labels(reason=reason, outcome='unavailable').inc()
+                RESUMES.labels(
+                    reason=reason_label(ReasonFamily.LIVE_STT, resume_reason, BackgroundSttResumeReason),
+                    outcome=reason_label(
+                        ReasonFamily.LIVE_STT, BackgroundSttResumeOutcome.UNAVAILABLE, BackgroundSttResumeOutcome
+                    ),
+                ).inc()
                 return
             if (
                 self.wants_pause()
@@ -218,12 +252,22 @@ class BackgroundSTT:
             adopted = True
             receiver._candidate_token = None
             self.paused = False
-            RESUMES.labels(reason=reason, outcome='opened').inc()
+            RESUMES.labels(
+                reason=reason_label(ReasonFamily.LIVE_STT, resume_reason, BackgroundSttResumeReason),
+                outcome=reason_label(
+                    ReasonFamily.LIVE_STT, BackgroundSttResumeOutcome.OPENED, BackgroundSttResumeOutcome
+                ),
+            ).inc()
             if self.resume_at is not None:
                 RESUME_OPEN.observe(time.monotonic() - self.resume_at)
                 self.resume_at = None
         except Exception as error:
-            RESUMES.labels(reason=reason, outcome='unavailable').inc()
+            RESUMES.labels(
+                reason=reason_label(ReasonFamily.LIVE_STT, resume_reason, BackgroundSttResumeReason),
+                outcome=reason_label(
+                    ReasonFamily.LIVE_STT, BackgroundSttResumeOutcome.UNAVAILABLE, BackgroundSttResumeOutcome
+                ),
+            ).inc()
             logger.info('Background STT resume unavailable type=%s', type(error).__name__)
         finally:
             if not adopted:

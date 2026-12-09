@@ -22,8 +22,8 @@ from collections import OrderedDict, deque
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 from config import audio_timeline as audio_flags
-from config.listen_background_stt import selected as background_stt_selected
-from routers.listen.background_stt import BackgroundSTT, RESUME_BUFFER_SECONDS, redial_suppressed
+from config.listen_background_stt import enabled as background_stt_enabled, selected as background_stt_selected
+from routers.listen.background_stt import BackgroundSTT, redial_suppressed
 from routers.listen.preview_custody import claim_preview_batch_custody, archive_preview_frame
 from config.server_batch import suppress_live as server_batch_suppresses_live
 from config.cloud_live_stt import resolve_cloud_live_stt_mode, suppresses_provider_stream
@@ -317,10 +317,11 @@ class ListenReceiver(ReplayFilterMixin):
         self.stt_socket: Any = None
         self.background_stt = (
             BackgroundSTT(self)
-            if background_stt_selected(getattr(getattr(host, 'request', None), 'uid', ''))
-            and not host.use_custom_stt
+            if not host.use_custom_stt
             and not host.is_multi_channel
-            and not getattr(host.request, 'onboarding_mode', False)
+            and background_stt_enabled()
+            and not getattr(getattr(host, 'request', None), 'onboarding_mode', False)
+            and background_stt_selected(getattr(getattr(host, 'request', None), 'uid', ''))
             else None
         )
         # Providers whose socket already died this session; a failover must not
@@ -2134,21 +2135,7 @@ class ListenReceiver(ReplayFilterMixin):
             await hold.notice(paused=False)
         if (background_stt := getattr(self, 'background_stt', None)) is not None:
             background_stt.kick()
-            if background_stt.paused:
-                # Only the live provider's scratch buffer is affected. The
-                # original archive already received the frame, and receive_data
-                # still forwards the full decoded frame to pusher after this.
-                if self.client_closing or background_stt.wants_pause():
-                    buffer.clear()
-                    self._stt_buffer_start_sample = None
-                else:
-                    # Audio received during the foreground handshake starts the
-                    # fresh epoch. Bound the live copy even if the dial fails.
-                    excess = len(buffer) - 2 * self.host.request.sample_rate * RESUME_BUFFER_SECONDS
-                    if excess > 0:
-                        del buffer[:excess]
-                        if self._stt_buffer_start_sample is not None:
-                            self._stt_buffer_start_sample += excess // 2
+            if background_stt.handle_paused_flush(buffer):
                 return
         if getattr(self, 'recovery', None) is None:
             return await legacy_recovery.flush_stt_buffer(self, buffer, force=force)
@@ -2219,6 +2206,8 @@ class ListenReceiver(ReplayFilterMixin):
         # may be a VAD-gated silence away. `_failover_stt_socket` enforces
         # MAX_RECOVERY_TARGETS, so the bound here is a backstop, not the limit.
         for _ in range(MAX_RECOVERY_TARGETS + 2):
+            if background_stt is not None and background_stt.handle_paused_flush(buffer):
+                return
             socket_dead = self.stt_socket is not None and live_stt_socket_is_dead(self.stt_socket)
             decision = decide_stt_buffer_flush(
                 buffer_len=len(buffer),
@@ -2285,6 +2274,8 @@ class ListenReceiver(ReplayFilterMixin):
                 self._stt_buffer_start_sample = None
                 return
             if self.host.state.stt_terminal_failure:
+                return
+            if background_stt is not None and background_stt.handle_paused_flush(buffer):
                 return
 
     async def _recover_ingested_audio(self) -> None:

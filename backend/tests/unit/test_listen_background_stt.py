@@ -328,3 +328,74 @@ def test_managed_pause_does_not_record_provider_no_text(make_receiver, monkeypat
     health.record.assert_not_called()
     leg._health_close.assert_called_once()
     assert leg.raw.closed == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('legacy', [False, True])
+async def test_mid_flush_pause_overlap_never_terminates_session(make_receiver, monkeypatch, legacy):
+    from routers.listen import receiver as receiver_mod
+    from utils.stt.recovery_state import LiveRecoveryController
+
+    receiver, _ = make_receiver()
+    receiver.recovery = None if legacy else LiveRecoveryController(receiver.host)
+    buf = bytearray(b'\x01\x00' * 4000)
+    receiver._stt_buffer_start_sample = 0
+    calls = 0
+
+    async def overlap_flush(websocket, state, *, stt_socket, buffer, **kwargs):
+        nonlocal calls
+        calls += 1
+        assert stt_socket is not None, 'retry must not invoke flush_live_stt_buffer with stt_socket=None after pause'
+        # Simulate pause() winning the race while send_live_stt_audio is suspended.
+        receiver.host.state.realtime_demand.observe({'foreground': False, 'transcript_visible': False})
+        await receiver.background_stt.pause()
+        return False
+
+    monkeypatch.setattr(receiver_mod, 'flush_live_stt_buffer', overlap_flush)
+    await receiver._flush_stt_buffer(buf, force=True)
+
+    assert calls == 1
+    assert receiver.background_stt.paused is True
+    assert receiver.stt_socket is None
+    assert receiver.host.state.stt_terminal_failure is False
+    assert len(buf) == 0
+
+
+@pytest.mark.anyio
+async def test_cancelled_deepgram_dial_closes_late_connection(monkeypatch):
+    import threading
+    from utils.stt import streaming
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    class LateDeepgramSocket:
+        def __init__(self):
+            self.finished = 0
+
+        def finish(self):
+            self.finished += 1
+
+    late_socket = LateDeepgramSocket()
+
+    def slow_connect(*args, **kwargs):
+        entered.set()
+        release.wait(timeout=5)
+        return late_socket
+
+    monkeypatch.setattr(streaming, 'connect_to_deepgram', slow_connect)
+    task = asyncio.create_task(
+        streaming.connect_to_deepgram_with_backoff(
+            lambda *a: None, lambda *a: None, 'en', 16000, 1, 'nova-3', retries=1
+        )
+    )
+    assert await asyncio.to_thread(entered.wait, 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    release.set()
+    for _ in range(50):
+        if late_socket.finished:
+            break
+        await asyncio.sleep(0.02)
+    assert late_socket.finished == 1

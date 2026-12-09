@@ -1321,17 +1321,23 @@ async def connect_to_deepgram_with_backoff(
                         rejection.status,
                     )
                     raise rejection
-            result = await run_blocking(
-                sync_executor,
-                connect_to_deepgram,
-                on_message,
-                on_error,
-                language,
-                sample_rate,
-                channels,
-                model,
-                keywords,
-            )
+            dial_cancelled = threading.Event()
+
+            def _connect_deepgram_checked():
+                conn = connect_to_deepgram(on_message, on_error, language, sample_rate, channels, model, keywords)
+                if conn is not None and dial_cancelled.is_set():
+                    try:
+                        conn.finish()
+                    except Exception:
+                        pass
+                    return None
+                return conn
+
+            try:
+                result = await run_blocking(sync_executor, _connect_deepgram_checked)
+            except asyncio.CancelledError:
+                dial_cancelled.set()
+                raise
             if result is not None:
                 return result
             # start() returned False — retry unless this is the last attempt
