@@ -1,7 +1,9 @@
 """A GCS outage cannot revoke custody or end a live listen session."""
 
 import asyncio
+import gc
 import logging
+from concurrent.futures import Future
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -181,6 +183,103 @@ async def test_transient_upload_retry_emits_success(error):
     await live_cap_upload.prepare(source, upload)
     assert upload.call_count == 2
     assert metrics.STAGING_RETRY.labels(outcome='retried_ok')._value.get() == before + 1
+
+
+def _late_failure() -> requests.exceptions.ReadTimeout:
+    """A worker failure that carries the traceback a real late put would have."""
+    try:
+        raise requests.exceptions.ReadTimeout('late GCS failure')
+    except requests.exceptions.ReadTimeout as error:
+        return error
+
+
+def _drain(loop: asyncio.AbstractEventLoop) -> None:
+    loop.run_until_complete(asyncio.sleep(0))
+    loop.run_until_complete(asyncio.sleep(0))
+
+
+def test_observe_waiter_retrieves_a_late_failure_without_consuming_it():
+    """The retriever marks the outcome read; a flush that adopts it still raises."""
+    loop = asyncio.new_event_loop()
+    try:
+        late: Future = Future()
+        waiter = asyncio.wrap_future(late, loop=loop)
+        live_cap_upload.observe_waiter(waiter)  # Not done yet: no state change.
+        late.set_exception(_late_failure())
+        _drain(loop)
+        assert waiter.done() and not waiter.cancelled()
+        live_cap_upload.observe_waiter(waiter)
+        assert waiter._log_traceback is False
+        with pytest.raises(requests.exceptions.ReadTimeout):
+            waiter.result()
+    finally:
+        loop.close()
+
+
+def test_a_cancelled_shield_leaves_the_waiter_to_report_at_collection():
+    """The observed shape of run 48172584347, without the retriever.
+
+    When the attempt deadline fires, the shield is cancelled and asyncio drops
+    its callback from the wrapper. The stalled put fails afterwards, so the
+    wrapper holds an exception no one reads and the interpreter reports it at
+    collection time — the traceback the run's error annotation pointed at.
+    """
+    loop = asyncio.new_event_loop()
+    reported: list[dict] = []
+    loop.set_exception_handler(lambda _loop, context: reported.append(context))
+    try:
+        late: Future = Future()
+        waiter = asyncio.wrap_future(late, loop=loop)
+        shielded = asyncio.shield(waiter)
+        shielded.cancel()
+        _drain(loop)
+        late.set_exception(_late_failure())
+        _drain(loop)
+        # The attempt's done callbacks still reference the wrapper, so every
+        # reference must go before the interpreter reports a leaked exception.
+        del late, waiter, shielded
+        gc.collect()
+    finally:
+        loop.close()
+    assert 'Future exception was never retrieved' in reported[0]['message']
+
+
+async def test_prepare_retrieves_a_late_failure_no_one_awaits(monkeypatch):
+    """The wiring inside `prepare`, not just the retriever, must observe it.
+
+    Drives the real function: two attempts whose wait deadline expires, then
+    the stalled puts fail. Either await future can be the one left holding that
+    failure, and the loop reports it when the attempt chain is collected — the
+    traceback run 48172584347 annotated.
+    """
+    loop = asyncio.get_running_loop()
+    reported: list[dict] = []
+    loop.set_exception_handler(lambda _loop, context: reported.append(context))
+    release = Event()
+
+    def stalled():
+        assert release.wait(3)
+        raise requests.exceptions.ReadTimeout('late GCS failure')
+
+    monkeypatch.setattr(live_cap_upload, 'UPLOAD_ATTEMPT_SECONDS', 0.01)
+    monkeypatch.setattr(live_cap_upload.random, 'uniform', lambda *_: 0)
+    source = Publication(UID)
+    try:
+        with pytest.raises(requests.exceptions.ReadTimeout):
+            await live_cap_upload.prepare(source, stalled)
+        assert len(source.upload_attempts) == live_cap_upload.UPLOAD_ATTEMPTS
+        release.set()
+        # Let both late puts fail and their results chain into the wrappers.
+        for _ in range(20):
+            await asyncio.sleep(0.02)
+            if all(attempt.done() for attempt in source.upload_attempts):
+                break
+        assert all(attempt.exception() is not None for attempt in source.upload_attempts)
+        del source
+        gc.collect()
+    finally:
+        release.set()
+    assert [context for context in reported if 'never retrieved' in context['message']] == []
 
 
 @pytest.mark.parametrize('shutdown', [False, True])
