@@ -1691,6 +1691,47 @@ def _deleted_targets(gone, rows, existing, recordings):
     )
 
 
+# The load's time query reaches this far around a recording it replans (load: margin).
+NEIGHBOUR_REACH = timedelta(minutes=20)
+
+
+def _existing_targets(taken, rows, recordings):
+    """What a ``target_exists`` park may log about the stored documents that hold a new window's id, to tell why
+    the load did not bring them in: not a builder row (``derived``), named by a loaded recording's claims or
+    within the time query of a loaded pending recording (the load saw it and dropped it), fed by a loaded
+    recording that does not claim it, or none of these. Kinds and counts only."""
+    planned = {row['id']: row for row in rows}
+    pending = [r for r in recordings.values() if r.get('v3_pending') and isinstance(r.get('started_at'), datetime)]
+    claimed = {
+        c.get('conversation_id') for r in recordings.values() for c in r.get('claims') or () if isinstance(c, dict)
+    }
+
+    def near(doc):
+        start, end = doc.get('started_at'), doc.get('finished_at') or doc.get('started_at')
+        if not isinstance(start, datetime) or not isinstance(end, datetime):
+            return False
+        return any(
+            end >= r['started_at'] - NEIGHBOUR_REACH and start <= speech_end(r) + NEIGHBOUR_REACH for r in pending
+        )
+
+    docs = list(taken.items())
+    return (
+        'targets=%d derived=%d open=%d deleted=%d discarded=%d same_start=%d fed_by_loaded=%d claimed_by_loaded=%d '
+        'near_pending=%d'
+        % (
+            len(docs),
+            sum(bool(doc.get('v3_derived')) for _, doc in docs),
+            sum(doc.get('status') == 'in_progress' for _, doc in docs),
+            sum(bool(doc.get('deleted')) for _, doc in docs),
+            sum(bool(doc.get('discarded')) for _, doc in docs),
+            sum(doc.get('started_at') == planned[cid].get('started_at') for cid, doc in docs),
+            sum(bool(set(doc.get('v3_recording_ids') or ()) & recordings.keys()) for _, doc in docs),
+            sum(cid in claimed for cid, _ in docs),
+            sum(near(doc) for _, doc in docs),
+        )
+    )
+
+
 def size_error(error):
     """'document' or 'request' when a Firestore InvalidArgument is a size limit, else None."""
     text = str(error)
@@ -2059,10 +2100,15 @@ def commit_projection(
         if not written_only:
             refuse_deleted([*(row['id'] for row in batch_rows), *patched])
         new_ids = sorted({r['id'] for r in batch_rows} - existing.keys())
-        if any(
-            snapshot.exists for _, snapshot in _projection_snapshots(client, coll, tx, new_ids, batch_reads=batch_reads)
-        ):
-            raise Conflict('target_exists')
+        taken = {
+            cid: snapshot.to_dict() or {}
+            for cid, snapshot in _projection_snapshots(client, coll, tx, new_ids, batch_reads=batch_reads)
+            if snapshot.exists
+        }
+        if taken:
+            conflict = Conflict('target_exists')
+            conflict.detail = _existing_targets(taken, batch_rows, recordings)
+            raise conflict
         deleting = set()
         user = client.collection('users').document(uid)
         if final and remove:

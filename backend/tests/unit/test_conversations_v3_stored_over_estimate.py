@@ -106,6 +106,55 @@ def test_a_deleted_target_park_says_what_the_tombstoned_id_is_without_naming_it(
     assert CARD not in strict.rows and strict.rows[R] == recording({})
 
 
+def test_an_existing_target_park_says_what_holds_the_new_windows_id_without_naming_it(strict):
+    """18 owners parked on ``target_exists`` on 2026-12-09 and the park line said nothing about the stored
+    document. The commit already reads it, so the park can say which way the load missed it."""
+    stored = {'id': 'c', 'v3_derived': True, 'status': 'completed', 'started_at': AT, 'v3_recording_ids': ['r']}
+    strict.rows[CARD] = dict(stored)
+    with pytest.raises(Conflict, match='^target_exists$') as parked:
+        commit(strict, recording({}), window())
+    assert parked.value.detail == (
+        'targets=1 derived=1 open=0 deleted=0 discarded=0 same_start=1 fed_by_loaded=1 claimed_by_loaded=0 '
+        'near_pending=0'
+    )
+    assert service.redacted_cause(parked.value) == parked.value.detail
+    assert strict.rows[CARD] == stored and strict.rows[R] == recording({})
+
+
+@pytest.mark.parametrize(
+    'doc,source,expected',
+    [
+        # Not a builder row: neither the claims read nor the time query can return it.
+        (
+            {'status': 'completed'},
+            {},
+            'derived=0 open=0 deleted=0 discarded=0 same_start=0 fed_by_loaded=0 claimed_by_loaded=0 near_pending=0',
+        ),
+        # A loaded recording claims it, so the load read it and dropped it.
+        (
+            {'v3_derived': True, 'status': 'in_progress', 'started_at': AT + timedelta(hours=5)},
+            {'claims': [{'conversation_id': 'c'}]},
+            'derived=1 open=1 deleted=0 discarded=0 same_start=0 fed_by_loaded=0 claimed_by_loaded=1 near_pending=0',
+        ),
+        # Inside the time query of a loaded pending recording (19 minutes after its speech).
+        (
+            {'v3_derived': True, 'deleted': True, 'discarded': True, 'started_at': AT + timedelta(minutes=20)},
+            {'started_at': AT, 'finished_at': AT + timedelta(minutes=1)},
+            'derived=1 open=0 deleted=1 discarded=1 same_start=0 fed_by_loaded=0 claimed_by_loaded=0 near_pending=1',
+        ),
+        # ... and just outside it.
+        (
+            {'v3_derived': True, 'started_at': AT + timedelta(minutes=22), 'finished_at': AT + timedelta(minutes=23)},
+            {'started_at': AT, 'finished_at': AT + timedelta(minutes=1)},
+            'derived=1 open=0 deleted=0 discarded=0 same_start=0 fed_by_loaded=0 claimed_by_loaded=0 near_pending=0',
+        ),
+    ],
+)
+def test_an_existing_target_detail_tells_the_ways_the_load_can_miss_a_stored_row_apart(doc, source, expected):
+    loaded = {'r': recording({}, id='r', **source)}
+    assert store._existing_targets({'c': doc}, [window()], loaded) == 'targets=1 ' + expected
+
+
 @pytest.mark.parametrize(
     'named,by_estimate,expected',
     [
