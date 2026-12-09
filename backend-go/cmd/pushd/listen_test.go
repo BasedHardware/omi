@@ -16,7 +16,7 @@ import (
 func TestListenRefusesBadQueryBeforeUpgradeAndClosesAfterAcceptLikePython(t *testing.T) {
 	t.Parallel()
 	h := startHarness(t, testConfig(), newRecorder(pushd.Settings{}).sinks())
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), ioTimeout)
 	defer cancel()
 	url := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/v1/trigger/listen?sample_rate=16000"
 	_, resp, err := websocket.Dial(ctx, url, nil)
@@ -112,7 +112,7 @@ func TestInvalidFrameClosesWith1003(t *testing.T) {
 		}
 	}
 	ws := h.dial(t, "uid=u")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), ioTimeout)
 	defer cancel()
 	if err := ws.Write(ctx, websocket.MessageText, []byte("{}")); err != nil {
 		t.Fatal(err)

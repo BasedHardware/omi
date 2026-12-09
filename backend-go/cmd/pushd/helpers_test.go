@@ -115,6 +115,10 @@ func (r *recorder) snapshot() (map[string]int, int, int, int) {
 	return counts, len(r.audio), len(r.finalized), len(r.learned)
 }
 
+// ioTimeout bounds one client step. It only catches hangs, so it is generous: CI and shared
+// build hosts run these tests under heavy load and the race detector.
+const ioTimeout = 30 * time.Second
+
 func testConfig() config {
 	return config{
 		mode: modeShadow, maxSessions: 1000, maxFrameBytes: 4 << 20, receiveTimeout: time.Minute,
@@ -145,7 +149,7 @@ func startHarness(t *testing.T, cfg config, s sinks) *harness {
 
 func (h *harness) dial(t *testing.T, query string) *websocket.Conn {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), ioTimeout)
 	defer cancel()
 	url := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/v1/trigger/listen?" + query
 	ws, resp, err := websocket.Dial(ctx, url, nil)
@@ -159,7 +163,7 @@ func (h *harness) dial(t *testing.T, query string) *websocket.Conn {
 
 func send(t *testing.T, ws *websocket.Conn, frame []byte) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), ioTimeout)
 	defer cancel()
 	if err := ws.Write(ctx, websocket.MessageBinary, frame); err != nil {
 		t.Fatalf("write: %v", err)
@@ -169,7 +173,7 @@ func send(t *testing.T, ws *websocket.Conn, frame []byte) {
 // readUntilClose returns the frames received before the close and the close code.
 func readUntilClose(t *testing.T, ws *websocket.Conn) ([][]byte, websocket.StatusCode) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*ioTimeout)
 	defer cancel()
 	var frames [][]byte
 	for {
@@ -186,7 +190,7 @@ func readUntilClose(t *testing.T, ws *websocket.Conn) ([][]byte, websocket.Statu
 
 func readOne(t *testing.T, ws *websocket.Conn) []byte {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), ioTimeout)
 	defer cancel()
 	_, data, err := ws.Read(ctx)
 	if err != nil {
@@ -210,7 +214,7 @@ func audioFrame(start float64, pcm []byte) []byte {
 
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(2 * ioTimeout)
 	for !ok() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)

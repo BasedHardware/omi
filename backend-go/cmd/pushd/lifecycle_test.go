@@ -28,7 +28,7 @@ func TestSlowAudioConsumerNeverStallsCaptureAndDrainIsBounded(t *testing.T) {
 	h := startHarness(t, cfg, rec.sinks())
 	ws := h.dial(t, "uid=u&sample_rate=16000")
 	second := make([]byte, 32000)
-	for i := range 400 { // 400 s of audio: 12.8 MB against an 8 MiB optional budget
+	for i := range 60 { // 60 one-second batches against a 20-item optional queue
 		send(t, ws, audioFrame(float64(i), second))
 	}
 	// The receive loop is still live: a close control round-trips while the sink is stuck.
@@ -43,7 +43,8 @@ func TestSlowAudioConsumerNeverStallsCaptureAndDrainIsBounded(t *testing.T) {
 	start := time.Now()
 	hangUp(t, ws)
 	eventually(t, "bounded drain", func() bool { return h.srv.sessions() == 0 })
-	if waited := time.Since(start); waited > 3*time.Second {
+	// drainTimeout (200 ms) plus the 5 s cancellation grace, with room for a loaded host.
+	if waited := time.Since(start); waited > 15*time.Second {
 		t.Fatalf("drain took %s", waited)
 	}
 }
@@ -139,7 +140,7 @@ func TestRunServesUntilSignalThenDrains(t *testing.T) {
 	url := "ws://" + cfg.addr + "/v1/trigger/listen?uid=u"
 	var ws *websocket.Conn
 	eventually(t, "listener", func() bool {
-		dctx, dcancel := context.WithTimeout(context.Background(), time.Second)
+		dctx, dcancel := context.WithTimeout(context.Background(), ioTimeout)
 		defer dcancel()
 		c, resp, err := websocket.Dial(dctx, url, nil)
 		closeBody(t, resp)
@@ -167,6 +168,12 @@ func TestHundredsOfSessionsFitTheMemoryBudget(t *testing.T) {
 	conns := make([]*websocket.Conn, 0, sockets)
 	for i := range sockets {
 		ws := h.dial(t, "uid=u"+strings.Repeat("x", i%3)+"&sample_rate=16000")
+		// Registered at once, so a failure part-way never leaks sockets into later tests.
+		t.Cleanup(func() {
+			if err := ws.CloseNow(); err != nil && !errors.Is(err, net.ErrClosed) {
+				t.Logf("close: %v", err)
+			}
+		})
 		send(t, ws, frameOf(pushd.OpConversationID, "c"))
 		send(t, ws, audioFrame(0, make([]byte, 3200)))
 		conns = append(conns, ws)
