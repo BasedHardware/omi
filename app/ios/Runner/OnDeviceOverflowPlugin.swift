@@ -151,7 +151,7 @@ final class OnDeviceOverflowPlugin {
                                 if #available(iOS 17, *), self?.parakeet != nil { _ = try? await self?.fluidCall(["method": "cancel"]) }
                             }
                         }
-                        monitor.start(queue: DispatchQueue(label: "com.omi.on-device.wifi"))
+                        monitor.start(queue: DispatchQueue(label: "com.omi.on-device.wifi", qos: .utility))
                     }
                     if selected == "speech_analyzer", #available(iOS 26, *),
                        let locale = await SpeechAnalyzerTranscription.locale(for: language) {

@@ -89,7 +89,7 @@ async def renew_run(job_id: str, token: str, stop: asyncio.Event, owner: asyncio
 
 
 async def cleanup_terminal(payload: dict, job: dict) -> None:
-    from database import sync_dead_letters, sync_ledger
+    from database import sync_ledger
     from utils.executors import db_executor, run_blocking
     from utils.sync.backfill import release_backfill_slot
     from utils.sync.job_retry_policy import terminal_repeat_failure_kwargs
@@ -97,14 +97,6 @@ async def cleanup_terminal(payload: dict, job: dict) -> None:
 
     uid, job_id = payload['uid'], payload['job_id']
     if job['status'] in ('failed', 'partial_failure'):
-        await run_blocking(
-            db_executor,
-            sync_dead_letters.ensure_dead_letter_confirmed,
-            job_id,
-            uid=uid,
-            conversation_id=job.get('conversation_id'),
-            failure_code=job.get('reason_code') or 'unknown',
-        )
         if payload.get('content_id'):
             await run_blocking(
                 db_executor,

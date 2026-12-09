@@ -72,20 +72,6 @@ func protectedDifferenceEvidence(path string, python, goRun *observation) (strin
 		field = "home_display"
 		pyValue, _ = nestedField(python.Document, "home_display")
 		goValue, _ = nestedField(goRun.Document, "home_display")
-	case len(parts) == 3 && parts[0] == "derived_documents" && parts[2] == "content":
-		if !episodeDocumentPath(parts[1]) {
-			return "", ""
-		}
-		field = "episode content"
-		pyValue = derivedField(python, parts[1], "content")
-		goValue = derivedField(goRun, parts[1], "content")
-	case len(parts) == 3 && parts[0] == "derived_documents" && parts[2] == "home_display":
-		if !episodeDocumentPath(parts[1]) {
-			return "", ""
-		}
-		field = "home_display"
-		pyValue = derivedField(python, parts[1], "home_display")
-		goValue = derivedField(goRun, parts[1], "home_display")
 	default:
 		return "", ""
 	}
@@ -118,30 +104,38 @@ func protectedDifferenceEvidence(path string, python, goRun *observation) (strin
 			return "", "corrections_plaintext_mismatch"
 		}
 		return "both correction blobs have storage consistent with their protection level and decrypt to the same correction list", ""
-	case "episode content":
-		if !equalReplayValue(pyPlain, goPlain) {
-			return "", "episode_content_plaintext_mismatch"
-		}
-		return "both episode content ciphertexts decrypt with the fixture key to the same content plaintext", ""
 	default:
 		if !equalReplayValue(pyPlain, goPlain) {
+			if path == "/conversation/home_display" && emptyDiscardEmojis(python, goRun) {
+				pyCard, pyOK := pyPlain.(map[string]any)
+				goCard, goOK := goPlain.(map[string]any)
+				if pyOK && goOK && pyCard["emoji"] == objectField(objectField(python.Document, "structured"), "emoji") &&
+					goCard["emoji"] == objectField(objectField(goRun.Document, "structured"), "emoji") {
+					delete(pyCard, "emoji")
+					delete(goCard, "emoji")
+					if equalReplayValue(pyCard, goCard) {
+						return emptyDiscardEmojiReason, ""
+					}
+				}
+			}
 			return "", "home_display_plaintext_mismatch"
 		}
 		return "both home_display ciphertexts decrypt with the fixture key to the same card plaintext", ""
 	}
 }
 
-func episodeDocumentPath(path string) bool {
-	parts := strings.Split(path, "/")
-	return len(parts) == 4 && parts[0] == "users" && parts[2] == "episodes"
-}
+const emptyDiscardEmojiReason = "both empty sync discards use the shared relevance-discard emoji set"
 
-func derivedField(run *observation, docPath, field string) any {
-	doc, ok := run.Derived[docPath].(map[string]any)
-	if !ok {
-		return nil
+func emptyDiscardEmojis(python, goRun *observation) bool {
+	for _, run := range []*observation{python, goRun} {
+		decision := objectField(run.Document, "relevance_decision")
+		emoji := objectField(objectField(run.Document, "structured"), "emoji")
+		if objectField(run.Document, "discarded") != true || objectField(decision, "trigger") != "sync_update" ||
+			objectField(decision, "reason") != "empty_transcript" || (emoji != "🧠" && emoji != "🎉") {
+			return false
+		}
 	}
-	return doc[field]
+	return true
 }
 
 func protectedPlaintext(kind, uid string, value any, compressed bool, key string) (any, error) {

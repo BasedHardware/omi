@@ -898,6 +898,68 @@ def test_claude_prod_client_is_registered_for_cloud_connector_callback():
     assert not mcp_oauth.validate_redirect_uri(client, 'https://example.com/api/mcp/auth_callback')
 
 
+def test_muse_client_is_builtin_public_read_only_with_meta_callback():
+    client = mcp_oauth.get_client('meta-muse')
+
+    assert client['id'] == 'meta-muse'
+    assert client['name'] == 'Muse (Meta)'
+    assert client['token_endpoint_auth_method'] == 'none'
+    assert mcp_oauth.verify_client_auth(client, None)
+    assert not mcp_oauth.verify_client_auth(client, 'unexpected-secret')
+    assert mcp_oauth.validate_resource(client, mcp_oauth.MCP_RESOURCE_URL)
+    assert mcp_oauth.validate_redirect_uri(client, 'https://agent.meta.ai/api/hatch/oauth/callback')
+    assert not mcp_oauth.validate_redirect_uri(client, 'https://agent.meta.ai/api/hatch/oauth/callback/x')
+    assert not mcp_oauth.validate_redirect_uri(client, 'https://evil.example/api/hatch/oauth/callback')
+    read = 'memories.read conversations.read action_items.read goals.read'
+    assert mcp_oauth.normalize_scopes(read, client) == sorted(read.split())
+    with pytest.raises(ValueError):
+        mcp_oauth.normalize_scopes('memories.read memories.write', client)
+
+
+def test_disabled_muse_document_falls_back_to_the_builtin_client():
+    collection = mcp_oauth.db.collection('mcp_oauth_clients')
+    original_docs = dict(collection._docs)
+    try:
+        collection.document('meta-muse').set(
+            {
+                'id': 'meta-muse',
+                'name': 'Muse (manual)',
+                'allowed_redirect_uris': ['https://agent.meta.ai/api/hatch/oauth/callback'],
+                'token_endpoint_auth_method': 'none',
+                'disabled_at': '2026-12-06T00:00:00Z',
+            }
+        )
+        client = mcp_oauth.get_client('meta-muse')
+        assert client['name'] == 'Muse (Meta)'
+        assert not client.get('disabled_at')
+        assert mcp_oauth.validate_redirect_uri(client, 'https://agent.meta.ai/api/hatch/oauth/callback')
+    finally:
+        collection._docs.clear()
+        collection._docs.update(original_docs)
+
+
+@pytest.mark.parametrize(
+    ('registered', 'requested', 'allowed'),
+    [
+        ('http://localhost/callback', 'http://localhost:56911/callback', True),
+        ('http://127.0.0.1/callback', 'http://127.0.0.1:62577/callback', True),
+        ('http://[::1]/callback', 'http://[::1]:5000/callback', True),
+        ('http://localhost:8080/callback', 'http://localhost:9090/callback', True),
+        ('http://localhost/callback', 'http://localhost:56911/other', False),
+        ('http://localhost/callback', 'http://localhost:56911/callback?next=x', False),
+        ('http://localhost/callback', 'http://127.0.0.1:56911/callback', False),
+        ('http://localhost/callback', 'https://localhost:56911/callback', False),
+        ('http://localhost/callback', 'http://user@localhost:56911/callback', False),
+        ('https://app.example.com/callback', 'https://app.example.com:8443/callback', False),
+        ('http://app.example.com/callback', 'http://app.example.com:8080/callback', False),
+    ],
+)
+def test_loopback_redirect_ignores_port_only(registered, requested, allowed):
+    """RFC 8252 section 7.3: native apps listen on a random loopback port."""
+    client = {'allowed_redirect_uris': [registered], 'allowed_redirect_uri_prefixes': []}
+    assert mcp_oauth.validate_redirect_uri(client, requested) is allowed
+
+
 def test_chatgpt_token_auth_method_env_can_force_confidential_client(monkeypatch):
     monkeypatch.setenv('MCP_OAUTH_CHATGPT_CLIENT_ID', 'omi-chatgpt-prod')
     monkeypatch.setenv('MCP_OAUTH_CHATGPT_CLIENT_SECRET', 'client-secret')

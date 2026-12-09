@@ -796,7 +796,7 @@ async def test_auto_partial_freezes_audio_proof_without_changing_custody(source,
     if profile:
         monkeypatch.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'true')
         monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
-        source[1].rows[ROW[:2]]['live_stt_language_sessions'] = [{'zh': 30}, {'en': 4, 'zh': 21}]
+        source[1].rows[ROW[:2]]['live_stt_language_sessions_v2'] = [{'zh': 30}, {'en': 4, 'zh': 21}]
     else:
         row.update(
             language='multi',
@@ -857,7 +857,7 @@ async def test_partial_profile_rollback_keeps_declared_language(source, audio, m
     monkeypatch.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'true')
     monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
     monkeypatch.setenv(disabled_switch, 'false')
-    source[1].rows[ROW[:2]]['live_stt_language_sessions'] = [{'zh': 30}, {'en': 4, 'zh': 21}]
+    source[1].rows[ROW[:2]]['live_stt_language_sessions_v2'] = [{'zh': 30}, {'en': 4, 'zh': 21}]
     classify = AsyncMock()
     monkeypatch.setattr(record_language, 'classify_wav', classify)
 
@@ -1230,3 +1230,30 @@ def test_post_seal_recovery_preserves_old_work_and_waits_for_full_publication(so
     source[0].run(lambda tx: tx.put('content', 'synthetic/' + content, {'status': 'completed'}))
     assert continuation_refusal(source[0], recovery) is None
     assert pending(source) == original
+
+
+@pytest.mark.parametrize('speech_first,tail,expected', [(True, 'en', 'en'), (True, 'ja', 'und'), (False, 'en', 'und')])
+async def test_record_probe_keeps_each_windows_speech(monkeypatch, speech_first, tail, expected):
+    from utils.batch_pipeline import record_language as lid
+    from utils.stt.batch_language import probe_wav
+
+    step = 32000
+    pcm = bytes(step * 60)
+    spans = [{'start': 4, 'end': 6}, {'start': 58, 'end': 60}]
+    monkeypatch.setattr(lid, 'inspect_audio', lambda *_: (pcm, 60, spans))
+    monkeypatch.setattr(lid, 'speech_windows_only', AsyncMock(return_value=speech_first))
+    calls = []
+
+    def classify(wav, guard):
+        _, seconds = probe_wav(wav)
+        calls.append(seconds)
+        return (
+            SimpleNamespace(language='en', confidence=0.95)
+            if seconds == 2 and (len(calls) == 1 or tail == 'en')
+            else None
+        )
+
+    monkeypatch.setattr(lid, 'classify_probe', classify)
+    proof = await lid.classify_wav(SimpleNamespace(owner_id='u'), b'', None)
+    assert proof['stt_language'] == expected
+    assert calls == ([2, 2] if speech_first else [30])

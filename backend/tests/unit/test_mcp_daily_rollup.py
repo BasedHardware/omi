@@ -6,6 +6,8 @@ from unittest.mock import Mock
 import fakeredis
 import pytest
 
+from utils.mcp_server.handlers import other
+
 from utils import mcp_analytics as analytics
 from utils import mcp_daily_rollup as rollup
 
@@ -132,7 +134,14 @@ def test_success_path_queues_rollup_without_blocking_raw_event(monkeypatch):
     fn, kwargs = queued[0]
     occurred_at = capture.call_args.kwargs['timestamp']
     assert fn is rollup.record_success
-    assert kwargs == {'uid': 'u', 'client': 'codex', 'tool': 'get_memories', 'initiator': 'user', 'now': kwargs['now']}
+    assert kwargs == {
+        'uid': 'u',
+        'client': 'codex',
+        'tool': 'get_memories',
+        'initiator': 'user',
+        'now': kwargs['now'],
+        'agent': 'unknown',
+    }
     # The UTC day comes from the success time, not from when the queued task runs.
     assert kwargs['now'].tzinfo is not None and kwargs['now'] == occurred_at
     monkeypatch.setenv(rollup.ENABLED_ENV, 'false')
@@ -232,3 +241,73 @@ async def test_sweeper_offloads_work_and_cancels(monkeypatch):
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+
+
+def test_snapshot_reports_dominant_agent_without_changing_the_key(redis):
+    for at, agent in ((0, 'muse'), (60, 'muse'), (120, 'custom')):
+        assert rollup.record_success(
+            uid='u1',
+            client='unknown',
+            tool='get_memories',
+            initiator='user',
+            now=DAY + timedelta(seconds=at),
+            redis=redis,
+            clock_s=T0 + at,
+            agent=agent,
+        )
+    count, emitted = flush(redis, DAY + timedelta(days=1))
+    assert count == 1
+    props = emitted[0]['properties']
+    assert props['agent'] == 'muse' and props['agent_count'] == 2
+    assert props['raw_calls'] == 3 and props['schema_version'] == rollup.ROLLUP_SCHEMA_VERSION
+
+
+def test_snapshot_without_agent_labels_reads_unknown(redis):
+    assert record(redis, 0)
+    _, emitted = flush(redis, DAY + timedelta(days=1))
+    assert emitted[0]['properties']['agent'] == 'unknown'
+    assert emitted[0]['properties']['agent_count'] == 0
+
+
+def test_success_path_passes_a_bounded_agent_to_the_rollup(monkeypatch):
+    queued = []
+    monkeypatch.setattr(analytics, 'emit_product_event', Mock(return_value=True))
+    monkeypatch.setattr(analytics, 'submit_with_context', lambda executor, fn, **kw: queued.append(kw))
+    monkeypatch.delenv(rollup.ENABLED_ENV, raising=False)
+    analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', agent='muse')
+    analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', agent='Muse!')
+    assert [kw['agent'] for kw in queued] == ['muse', 'unknown']
+
+
+def test_hosted_recap_has_both_counts_and_explains_missing_days(monkeypatch):
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 10, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(other, 'datetime', FixedDatetime)
+    recap = {
+        'date': '2026-12-08',
+        'window_start': '2026-12-06T01:00:00+00:00',
+        'stats': {'total_conversations': 132, 'watching_minutes': 1440},
+    }
+    monkeypatch.setattr(
+        other.daily_summaries_db,
+        'get_daily_summary_by_date',
+        lambda uid, date: recap if date == recap['date'] else None,
+    )
+    monkeypatch.setattr(other.daily_summaries_db, 'get_daily_summary_generation_status', lambda *args: None)
+    monkeypatch.setattr(other.daily_summaries_db, 'get_day_recording_count', lambda *args: 91)
+    ahead = Mock(return_value=[])
+    monkeypatch.setattr(other.daily_summaries_db, 'get_daily_summaries', ahead)
+
+    page = other.get_daily_summaries('synthetic-owner', {'start_date': '2026-12-01', 'end_date': '2026-12-09'})
+    rows = {row['date']: row for row in page['daily_summaries']}
+    assert rows['2026-12-08']['stats']['total_conversations'] == 132
+    assert rows['2026-12-08']['stats']['conversations_started_in_local_day'] == 91
+    assert 'Includes idle time' in rows['2026-12-08']['stats']['reported_device_watching_minutes_basis']
+    assert rows['2026-12-07']['status'] == 'covered_by_later_recap'
+    assert rows['2026-12-07']['covered_by_date'] == '2026-12-08'
+    assert rows['2026-12-09']['status'] == 'pending_next_recap'
+    assert rows['2026-12-01']['status'] == 'not_generated'
+    ahead.assert_called_once_with('synthetic-owner', limit=8, start_date='2026-12-10', end_date='2026-12-17')

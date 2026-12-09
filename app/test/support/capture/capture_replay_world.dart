@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:omi/services/audio_sources/microphone_input.dart';
+import 'package:omi/services/capture/recording_lifecycle_telemetry.dart';
 import 'package:omi/services/capture/calendar_capture_gap_monitor.dart';
 import 'dart:io';
 
@@ -32,6 +33,7 @@ import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/services/wals/wal_service.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 
 import 'scripted_device_connection.dart';
 
@@ -288,6 +290,9 @@ class CaptureReplayWorld {
   /// Every transcription socket the controller opened, in order, with the source it declared.
   final List<({String? source, ScriptedPureSocket transport})> sockets = [];
 
+  /// Recording lifecycle events the controller emitted, in order.
+  final List<({String name, Map<String, dynamic> properties})> recordingEvents = [];
+
   /// The pendant's BLE link, when a scenario connects one.
   ScriptedDeviceConnection? deviceConnection;
 
@@ -455,6 +460,15 @@ class CaptureReplayWorld {
         return null;
       },
     );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('com.omi/live_wal_receipt_durability'),
+      (MethodCall call) async {
+        if (call.method != 'syncDirectory') {
+          throw MissingPluginException('Unsupported live WAL durability method: ${call.method}');
+        }
+        return null;
+      },
+    );
 
     scheduler = ManualScheduler(clock: clock);
     wal = WalService(
@@ -496,6 +510,14 @@ class CaptureReplayWorld {
         },
       ),
       now: clock.now,
+      // One clock: the recording's start and the controller's window closes compare against each other.
+      recordingTelemetry: RecordingLifecycleTelemetry(
+        clock: clock.now,
+        emitter: (name, properties) {
+          recordingEvents.add((name: name, properties: properties));
+          AnalyticsManager().track(name, properties: properties);
+        },
+      ),
       scheduling: scheduler,
       inProgressConversationLoader: () async {},
       deviceConnectionLoader: (deviceId) async => await deviceConnectionOverride?.call(deviceId) ?? deviceConnection,
@@ -668,6 +690,7 @@ class _ReplayCaptureController extends CaptureController {
     required super.connectivity,
     required super.authBoundary,
     required super.now,
+    super.recordingTelemetry,
     required super.scheduling,
     super.inProgressConversationLoader,
     super.audioCodecLoader,

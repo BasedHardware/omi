@@ -4,7 +4,7 @@ import asyncio
 import copy
 import json
 import time
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 from datetime import datetime, timezone
 from contextvars import Context
 from types import SimpleNamespace
@@ -339,7 +339,11 @@ def test_fresh_usage_aggregates_hourly_totals_with_rpc_bound(env, monkeypatch, s
     recorded = Mock()
     monkeypatch.setattr(user_usage, 'record_firestore_read', recorded)
     caller_counter = probe.FIRESTORE_BILLED_READS_BY_CALLER.labels(
-        collection='users/hourly_usage', kind='query', caller='database.user_usage:read_hourly_usage_for_shadow'
+        collection='users/hourly_usage',
+        kind='query',
+        caller='database.user_usage:read_hourly_usage_for_shadow',
+        engine='other',
+        population='other',
     )
     origin_counter = probe.FIRESTORE_BILLED_READS_BY_ORIGIN.labels(
         collection='users/hourly_usage', kind='query', origin='job:usage_month_total_shadow'
@@ -572,6 +576,59 @@ def test_request_memo_crosses_fastapi_threadpool_and_resets(env, monkeypatch, en
     assert len(env[0].reads) == expected
 
 
+def test_request_dedupe_projects_stripe_renewal_state(env, monkeypatch):
+    enable(monkeypatch, 'request_read_dedupe')
+    subscription = env[0].docs['users/u']['subscription']
+    subscription.update(
+        {
+            'plan': 'unlimited_v2',
+            'status': 'active',
+            'stripe_subscription_id': 'sub_test',
+            'cancel_at_period_end': False,
+        }
+    )
+    env[0].docs['users/u']['stripe_renewal_state'] = {
+        'subscription_id': 'sub_test',
+        'cancel_at_period_end': True,
+        'revision': 'confirmed',
+    }
+
+    async def request():
+        scope = cache.request_read_scope()
+        await anext(scope)
+        try:
+            assert users.get_user_subscription('u').cancel_at_period_end is True
+        finally:
+            await scope.aclose()
+
+    asyncio.run(request())
+    assert len(env[0].reads) == 1
+
+
+def test_request_dedupe_ignores_a_fence_left_on_a_terminal_row(env, monkeypatch):
+    enable(monkeypatch, 'request_read_dedupe')
+    subscription = env[0].docs['users/u']['subscription']
+    subscription.update({'stripe_subscription_id': 'sub_test', 'cancel_at_period_end': False})
+    env[0].docs['users/u']['stripe_renewal_state'] = {
+        'subscription_id': 'sub_test',
+        'cancel_at_period_end': True,
+        'revision': 'stale',
+    }
+
+    async def request():
+        scope = cache.request_read_scope()
+        await anext(scope)
+        try:
+            # The default fixture is a Basic row; a leftover fence must not make it
+            # look like a cancelled paid plan.
+            assert users.get_user_subscription('u').cancel_at_period_end is False
+        finally:
+            await scope.aclose()
+
+    asyncio.run(request())
+    assert len(env[0].reads) == 1
+
+
 def test_request_writer_invalidates_shared_snapshot_and_return_value(env, monkeypatch):
     enable(monkeypatch, 'request_read_dedupe')
 
@@ -666,7 +723,7 @@ def test_real_users_endpoints_read_count_with_auth(env, monkeypatch, route, enab
     monkeypatch.setattr(auth, '_recover_locked_content_if_request', lambda *args: None)
     monkeypatch.setattr(auth, '_enforce_cutover_http_if_request', lambda *args: None)
     monkeypatch.setattr(router, 'is_marketplace_reviewer', lambda uid: False)
-    monkeypatch.setattr(router, 'reconcile_basic_plan_with_stripe', lambda uid, sub, **kwargs: sub)
+    monkeypatch.setattr(router, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
     monkeypatch.setattr(router, 'get_paid_plan_definitions', lambda: [])
     monkeypatch.setattr(router, 'should_hide_subscription_ui', lambda *args: False)
     monkeypatch.setattr(

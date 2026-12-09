@@ -38,26 +38,10 @@ def _common() -> argparse.ArgumentParser:
     return parent
 
 
-def build_parser() -> argparse.ArgumentParser:
-    common = _common()
-    parser = argparse.ArgumentParser(prog='python -m testing.pipeline_lab', description=__doc__.splitlines()[0])
-    parser.add_argument('--root', help='run store (default $OMI_PIPELINE_LAB_ROOT)')
-    parser.add_argument('--verdicts', help='verdict root (default $OMI_PIPELINE_LAB_VERDICTS)')
-    parser.add_argument('--json', action='store_true', default=False, help='JSON on stdout')
-    sub = parser.add_subparsers(dest='command', required=True)
-
-    corpus = sub.add_parser('corpus', parents=[common], help='corpus days')
-    corpus_sub = corpus.add_subparsers(dest='corpus_command', required=True)
-    corpus_sub.add_parser('list', parents=[common], help='list corpus days')
-    show_day = corpus_sub.add_parser('show', parents=[common], help='one corpus day')
-    show_day.add_argument('day_id')
-    corpus_sub.add_parser('add-day', parents=[common], help='build a corpus day (ingest/chain lanes)')
-
-    sub.add_parser('record-stt', parents=[common], help='record STT cassettes (ingest lane)')
-
-    run = sub.add_parser('run', parents=[common], help='replay a day at a ref')
-    run.add_argument('--day', required=True)
-    run.add_argument('--ref', required=True, help='branch, tag or commit to pin')
+def _replay_arguments(run: argparse.ArgumentParser, *, sequence: bool = False) -> None:
+    run.add_argument(
+        '--ref', required=not sequence, default='HEAD' if sequence else None, help='branch, tag or commit to pin'
+    )
     run.add_argument(
         '--overlay', help='overlay JSON: {"name", "env":{}, "model_config":{}, "serving":{}, "gates":{}, "strict"}'
     )
@@ -83,6 +67,37 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument('--llm-prices', help='price table JSON file (USD per million tokens)')
     run.add_argument('--allow-missing', action='store_true', help='skip stages without a driver instead of failing')
     run.add_argument('--no-cache', action='store_true', help='ignore the stage cache')
+
+
+def build_parser() -> argparse.ArgumentParser:
+    common = _common()
+    parser = argparse.ArgumentParser(prog='python -m testing.pipeline_lab', description=__doc__.splitlines()[0])
+    parser.add_argument('--root', help='run store (default $OMI_PIPELINE_LAB_ROOT)')
+    parser.add_argument('--verdicts', help='verdict root (default $OMI_PIPELINE_LAB_VERDICTS)')
+    parser.add_argument('--json', action='store_true', default=False, help='JSON on stdout')
+    sub = parser.add_subparsers(dest='command', required=True)
+
+    corpus = sub.add_parser('corpus', parents=[common], help='corpus days')
+    corpus_sub = corpus.add_subparsers(dest='corpus_command', required=True)
+    corpus_sub.add_parser('list', parents=[common], help='list corpus days')
+    show_day = corpus_sub.add_parser('show', parents=[common], help='one corpus day')
+    show_day.add_argument('day_id')
+    corpus_sub.add_parser('add-day', parents=[common], help='build a corpus day (ingest/chain lanes)')
+
+    sub.add_parser('record-stt', parents=[common], help='record STT cassettes (ingest lane)')
+
+    run = sub.add_parser('run', parents=[common], help='replay a day at a ref')
+    run.add_argument('--day', required=True)
+    run.add_argument('--run-id', help='name for a new run directory (must be unused)')
+    _replay_arguments(run)
+    sequence = sub.add_parser('day-sequence', parents=[common], help='replay consecutive v3 days with shared state')
+    sequence.add_argument('days', nargs='+')
+    sequence.add_argument('--out', type=Path, help='also save the numeric summary outside Git')
+    _replay_arguments(sequence, sequence=True)
+
+    quality = sub.add_parser('quality-report', parents=[common], help='numeric quality comparison for replay artifacts')
+    quality.add_argument('run_dirs', nargs='+', type=Path)
+    quality.add_argument('--ground-truth', type=Path, help='private day ledger JSONL')
 
     runs = sub.add_parser('runs', parents=[common], help='list runs')
     runs.add_argument('--day')
@@ -331,6 +346,15 @@ def dispatch(args: argparse.Namespace, store: Store, registry: Registry, as_json
         from testing.pipeline_lab.sample import write_sample
 
         return write_sample(store), 0
+    if command == 'day-sequence':
+        from testing.pipeline_lab.day.sequence import run_sequence
+
+        return run_sequence(
+            args,
+            store,
+            _read_json_file(args.overlay),
+            lambda step, overlay: _run(step, store, registry, overlay=overlay),
+        )
     if command == 'run':
         body, code = _run(args, store, registry)
         if not as_json:  # the per-stage cache table, for people; the JSON body carries it as stage_report
@@ -384,10 +408,14 @@ def _run_summary(run) -> dict[str, Any]:
     }
 
 
-def _run(args: argparse.Namespace, store: Store, registry: Registry) -> tuple[Any, int]:
-    overlay = _read_json_file(args.overlay)
+def _run(
+    args: argparse.Namespace, store: Store, registry: Registry, *, overlay: dict[str, Any] | None = None
+) -> tuple[Any, int]:
+    if overlay is None:
+        overlay = _read_json_file(args.overlay)
     request = orchestrator.RunRequest(
         day_id=args.day,
+        run_id=getattr(args, 'run_id', None),
         ref=args.ref,
         overlay=overlay,
         from_stage=args.from_stage,
@@ -716,6 +744,20 @@ def main(argv: Optional[Sequence[str]] = None, *, registry: Optional[Registry] =
         parser.error('unrecognized arguments: ' + ' '.join(unknown))
     args.rest = unknown
     as_json = bool(getattr(args, 'json', False))
+    if args.command == 'quality-report':
+        from testing.pipeline_lab.compare_metrics import format_report, report
+
+        try:
+            values = report(args.run_dirs, args.ground_truth)
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+            message = 'could not read quality artifacts or ground-truth ledger'
+            if as_json:
+                _emit({'error': message}, True)
+            else:
+                print(f'error: {message}', file=sys.stderr)
+            return orchestrator.EXIT_ERROR
+        _emit(values if as_json else _Raw(format_report(values) + '\n'), as_json)
+        return 0
     if args.command == 'scenario':
         return _scenario(args, as_json)
     if args.command == 'view':  # picks the page from the path; no run store is opened here

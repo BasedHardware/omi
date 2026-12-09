@@ -278,9 +278,9 @@ class ArtifactsModel:
     def fetch_audio(self, item, *, confirm_retained_digest=False) -> bytes:
         return b'synthetic-audio-placeholder'
 
-    def find_recovery_result(self, item, token):
+    def recover_result(self, item, token):
         uri = f'sim://recovery/{item.segment_id}/{token}'
-        return uri if uri in self.objects else None
+        return (uri, self.load_result(item, uri)) if uri in self.objects else None
 
     def persist_recovery_result(self, item, payload, token) -> str:
         uri = f'sim://recovery/{item.segment_id}/{token}'

@@ -175,3 +175,56 @@ rows. No new flag, backend query, scheduler, inference or history scan is added.
 Clients can land before the new kind: old ledgers decode normally and future
 kinds remain readable without mutation. The backend must publish the new kind
 before these previously hidden notes failures become discoverable.
+
+## Automatic summary retry (SCA-6950)
+
+A retryable summary failure gets one automatic retry in the background, so the
+user does not have to press Retry. The default-on kill switch
+`SUMMARY_AUTO_RETRY_ENABLED` stops both arming and the sweep when set false.
+
+- **Arming.** The failure writer merges `users/{uid}/summary_auto_retry/{conversation_id}`
+  with `due_at` = failure time + `SUMMARY_AUTO_RETRY_SETTLE_SECONDS` (1800). Legacy
+  finalization dead letters arm inside the attention-item transaction
+  (`processing_attention.create_in_transaction`), only for retryable items whose
+  code is not `recovery_structure_unavailable`. v3 failures arm right after their
+  commit: `begin_processing` (attempts exhausted), `fail_processing`, and outline
+  failures from the projection commit. Transcription failures, backfill and
+  historical rows are never armed. The arm is a hint. A lost arm only means no
+  automatic retry.
+- **Sweep.** The Scheduler job `summary-auto-retry-sweep` (every 15 minutes) POSTs
+  `/v2/summary-auto-retry/sweep` on backend-sync (OIDC). Each pass reads at most
+  25 armed rows through the collection-group `due_at <= now` page, ordered by
+  `due_at` (index `summary_auto_retry_due_group_ascending`).
+- **Claim transaction.** For each row, one transaction re-reads the conversation,
+  the attention item, the user, the queue document and the daily budgets. It
+  claims through `processing_attention.claim_in_transaction`, the same
+  generation-fenced `processing_retry_claims` lease that Retry, retry-all and
+  reprocess use. It then records `attempted_key`
+  (`generation(row)|processing_hash(row)`), reserves budgets and clears `due_at`.
+  Every product or stored-row skip also clears `due_at`; `skipped_not_due`
+  (another pass took it) and `capped_global` (the pass stops) leave it due.
+- **Run.** At most 6 claims run per pass, 3 at a time. Each runs through
+  `pending_work.run_claimed_retry` with `first_party_only=True` (Omi notes only,
+  no apps) under the 165 s reprocess budget. The runner re-checks
+  `owns_live_claim` before paid work. The summary retry is LLM-only and never
+  requests transcription.
+- **Caps.** Each input (finalization generation plus transcript content) gets one
+  automatic attempt. Each owner gets `SUMMARY_AUTO_RETRY_OWNER_DAILY_CAP` (10) per
+  UTC day, and the whole service `SUMMARY_AUTO_RETRY_GLOBAL_DAILY_CAP` (500). An
+  owner cap defers the row to the next UTC day. The global cap stops the pass.
+- **Races.** A live user claim defers the row by the settle delay. A user's Retry
+  during an automatic attempt joins that operation instead of paying twice.
+- **Never retried.** Deleted, discarded, locked, local or client-processed,
+  non-Python-owned, historical, privacy-restricted, BYOK and deleting accounts.
+  Also rows with an overview, rows without speech, rows whose audio is awaiting
+  transcription, and arms older than 7 days.
+- **Cleanup.** The queue document is deleted after a successful retry that was
+  not re-armed, when its row is gone or resolved, when the conversation is
+  deleted (`delete_conversation`), and with the account's recursive subtree purge.
+  An account being deleted is re-checked immediately before each paid retry.
+- **Observability.** `omi_summary_auto_retry_total{outcome}` counts the outcome
+  of every row. `omi_summary_auto_retry_llm_tokens_total{model,kind}` meters the
+  tokens of each retry; multiply by the rate card for spend. Each pass logs one
+  count-only line, `event=summary_auto_retry_pass ...`.
+- **Rollback.** Set `SUMMARY_AUTO_RETRY_ENABLED=false` on backend-sync and the
+  backend runtimes, or pause the Scheduler job.

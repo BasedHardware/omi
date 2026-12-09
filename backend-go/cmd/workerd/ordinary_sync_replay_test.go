@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/api/idtoken"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/finalizationdocs"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/llmgateway"
@@ -91,12 +92,29 @@ func TestOrdinarySyncReplay(t *testing.T) {
 	attempts := map[string][]int{}
 	wireFinalizationDocuments(runtime.family, finalizationdocs.Store{
 		Docs: docs, Codec: crypt.New(input.Key), Clock: clk, SyncOnly: true,
+		IdentityStage:    "local",
+		SummaryLedgerTTL: pipelineLedgerTTL(os.LookupEnv),
 		ObserveFoldedAttempts: func(phase string, count int) {
 			attemptsMu.Lock()
 			defer attemptsMu.Unlock()
 			attempts[phase] = append(attempts[phase], count)
 		},
 	}, nil, true)
+	// Export independent resolver attempts from the worker, not from the stored document.
+	documents, ok := runtime.family.Documents.(finalizationDocuments)
+	if !ok {
+		t.Fatal("missing serving finalization adapter")
+	}
+	var resolverMu sync.Mutex
+	var resolverExits []map[string]any
+	var resolverClock []float64
+	documents.store.ObserveSyncResolver = func(exit conversations.SyncResolverExit) {
+		resolverMu.Lock()
+		defer resolverMu.Unlock()
+		resolverExits = append(resolverExits, exit.Summary)
+		resolverClock = append(resolverClock, float64(exit.Begin.UnixNano())/1e9, float64(exit.End.UnixNano())/1e9)
+	}
+	runtime.family.Documents = documents
 	wireSyncFinalizationReference(runtime.family, syncfinalization.Reference{
 		Client: transport, Bearer: func(context.Context) (string, error) { return "replay-only", nil },
 	})
@@ -104,7 +122,16 @@ func TestOrdinarySyncReplay(t *testing.T) {
 		Sender: replayRecipient(origin, transport), Receipts: integrations.Receipts{Store: docs},
 	}}
 
-	intent := replaySyncAdmission(t, runtime.family, input)
+	var intent finalization.Intent
+	if input.HeldAssignment {
+		var admitted bool
+		intent, admitted = replayHeldAdmission(t, control, runtime, input)
+		if !admitted {
+			return
+		}
+	} else {
+		intent = replaySyncAdmission(t, runtime.family, input)
+	}
 	if input.CheckStatus {
 		reportReplayStatus(t, runtime.family, intent, "QUEUED")
 	}
@@ -123,6 +150,9 @@ func TestOrdinarySyncReplay(t *testing.T) {
 	if input.CheckStatus {
 		reportReplayStatus(t, runtime.family, intent, "TERMINAL")
 	}
+	if input.HeldAssignment {
+		awaitReplayLifecycle(t, control, "settlement")
+	}
 	if input.Lifecycle == "erase" {
 		if *job.Outcome != queue.TerminalSuccess {
 			t.Fatal("ordinary finalization did not complete before erasure")
@@ -139,6 +169,43 @@ func TestOrdinarySyncReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Printf("ORDINARY_SYNC_ATTEMPTS=%s\n", attemptReport)
+	resolverMu.Lock()
+	trace, err := json.Marshal(map[string]any{"exits": resolverExits, "resolver_clock_seconds": resolverClock})
+	resolverMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Printf("ORDINARY_SYNC_SPEAKER_TRACE=%s\n", trace)
+
+}
+
+func replayHeldAdmission(t *testing.T, control *json.Decoder, runtime finalizationRuntime, input ordinaryReplayInput) (finalization.Intent, bool) {
+	t.Helper()
+	const caller = "sync-replay@example.invalid"
+	mux := http.NewServeMux()
+	runtime.registerSyncFinalizationControls(mux, config{syncControlAudience: "replay", syncAdmissionCaller: caller},
+		func(_ context.Context, bearer, audience string) (*idtoken.Payload, error) {
+			if bearer != "replay-only" || audience != "replay" {
+				return nil, fmt.Errorf("unexpected replay authorization")
+			}
+			return &idtoken.Payload{Issuer: "https://accounts.google.com",
+				Claims: map[string]any{"email": caller, "email_verified": true}}, nil
+		})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	fmt.Printf("ORDINARY_SYNC_ORIGIN=%s\n", server.URL)
+	var binding *syncAdmissionResponse
+	if err := control.Decode(&binding); err != nil {
+		t.Fatal("missing held admission result")
+	}
+	if binding == nil {
+		return finalization.Intent{}, false
+	}
+	if binding.JobID == "" || binding.Revision <= 0 || binding.Epoch <= 0 {
+		t.Fatal("invalid held admission binding")
+	}
+	return finalization.Intent{Ref: finalization.Ref{Owner: input.Owner, ID: input.Conversation},
+		JobID: binding.JobID, Revision: binding.Revision, OwnerEpoch: binding.Epoch}, true
 }
 
 func replaySyncAdmission(t *testing.T, family *finalization.Service, input ordinaryReplayInput) finalization.Intent {
@@ -168,13 +235,14 @@ func replaySyncAdmission(t *testing.T, family *finalization.Service, input ordin
 }
 
 type ordinaryReplayInput struct {
-	Project      string `json:"Project"`
-	Origin       string `json:"Origin"`
-	Key          string `json:"Key"`
-	Owner        string `json:"Owner"`
-	Conversation string `json:"Conversation"`
-	Lifecycle    string `json:"Lifecycle"`
-	CheckStatus  bool   `json:"CheckStatus"`
+	Project        string `json:"Project"`
+	Origin         string `json:"Origin"`
+	Key            string `json:"Key"`
+	Owner          string `json:"Owner"`
+	Conversation   string `json:"Conversation"`
+	Lifecycle      string `json:"Lifecycle"`
+	CheckStatus    bool   `json:"CheckStatus"`
+	HeldAssignment bool   `json:"HeldAssignment"`
 }
 
 func awaitReplayLifecycle(t *testing.T, control *json.Decoder, event string) {

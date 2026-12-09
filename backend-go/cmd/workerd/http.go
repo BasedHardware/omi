@@ -50,7 +50,7 @@ func newServer(port int, handler http.Handler) *http.Server {
 }
 
 // serve owns the workers and their store after startup.
-func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.Workers, registry *prometheus.Registry, maintenance func(context.Context), status http.Handler, extra ...*http.Server) error {
+func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.Workers, registry *prometheus.Registry, maintenance func(context.Context), register func(*http.ServeMux), extra ...tlsListener) error {
 	lifetime, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var maintenanceGroup sync.WaitGroup
@@ -58,19 +58,23 @@ func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.W
 		maintenanceGroup.Go(func() { maintenance(lifetime) })
 	}
 	mux := healthHandler(lifetime.Done(), store.Ready)
-	if status != nil {
-		mux.Handle("POST "+finalizationStatusPath, status)
+	if register != nil {
+		register(mux)
 	}
 	health := newServer(cfg.healthPort, mux)
+	if cfg.sessionHandler != nil && cfg.intake.port == 0 {
+		mux.Handle("/internal/batch/", cfg.sessionHandler)
+		health.ReadTimeout, health.WriteTimeout = 35*time.Second, 35*time.Second
+	}
 	metrics := newServer(cfg.metricsPort, metricsHandler(registry))
 	ended := make(chan error, 2+len(extra))
 	go listen(health, "health", ended)
 	go listen(metrics, "metrics", ended)
 	servers := []*http.Server{health, metrics}
-	for _, server := range extra {
-		if server != nil {
-			servers = append(servers, server)
-			go listenErase(server, cfg.erase, ended)
+	for _, listener := range extra {
+		if listener.server != nil {
+			servers = append(servers, listener.server)
+			go listener.listen(ended)
 		}
 	}
 
@@ -80,19 +84,26 @@ func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.W
 	case serveErr = <-ended:
 	}
 	cancel()
-	// Workers.Stop cancels active handlers and returns claims that never launched.
-	// A queue drain API is needed to preserve active handlers until a grace deadline
-	// and release their leases safely at that deadline.
+	// lifetime is the signal context (or already cancelled by it). Drain must
+	// not see that context: a cancelled parent returns immediately and
+	// releaseClaims races a handler still inside Guard. Handlers keep running
+	// until stopTimeout, then Drain cancels them and refunds leases still held.
+	grace, endGrace := context.WithTimeout(context.WithoutCancel(ctx), cfg.stopTimeout)
+	drainErr := workers.Drain(grace)
+	endGrace()
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
+		// Drain already called stop. Stop waits for handler goroutines so the
+		// store is not closed under them. A handler that ignores cancel cannot
+		// block past the join deadline below.
 		workers.Stop()
 		maintenanceGroup.Wait()
 		store.Close()
 	}()
-	shutdown, end := context.WithTimeout(context.WithoutCancel(ctx), cfg.stopTimeout)
-	defer end()
-	return errors.Join(serveErr, stopServers(shutdown, stopped, servers...))
+	join, endJoin := context.WithTimeout(context.WithoutCancel(ctx), cfg.stopTimeout)
+	defer endJoin()
+	return errors.Join(serveErr, drainErr, stopServers(join, stopped, servers...))
 }
 
 func stopServers(ctx context.Context, stopped <-chan struct{}, servers ...*http.Server) error {
@@ -117,11 +128,18 @@ func listen(server *http.Server, name string, ended chan<- error) {
 	ended <- fmt.Errorf("%s listener failed: %w", name, err)
 }
 
-func listenErase(server *http.Server, cfg eraseConfig, ended chan<- error) {
-	err := server.ListenAndServeTLS(cfg.cert, cfg.key)
+type tlsListener struct {
+	server *http.Server
+	name   string
+	cert   string
+	key    string
+}
+
+func (l tlsListener) listen(ended chan<- error) {
+	err := l.server.ListenAndServeTLS(l.cert, l.key)
 	if errors.Is(err, http.ErrServerClosed) {
 		ended <- nil
 		return
 	}
-	ended <- fmt.Errorf("queue erase TLS listener failed: %w", err)
+	ended <- fmt.Errorf("%s TLS listener failed: %w", l.name, err)
 }

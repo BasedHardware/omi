@@ -1252,6 +1252,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.4.16"
+  klaviyo_flutter_sdk:
+    dependency: "direct main"
+    description:
+      name: klaviyo_flutter_sdk
+      sha256: f9bb7121c3b836b75044645534cafcd53398b5e1482ddce3b15417cefd53a178
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.5.0"
   latlong2:
     dependency: "direct main"
     description:
@@ -1552,7 +1560,7 @@ packages:
     source: hosted
     version: "2.5.1"
   path_provider_linux:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: path_provider_linux
       sha256: f7a1fe3a634fe7734c8d3f2766ad746ae2a2884abe22e241a8b301bf5cac3279
@@ -1848,7 +1856,7 @@ packages:
     source: hosted
     version: "2.5.6"
   shared_preferences_linux:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: shared_preferences_linux
       sha256: "580abfd40f415611503cae30adf626e6656dfb2f0cee8f465ece7b6defb40f2f"

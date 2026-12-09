@@ -9,6 +9,7 @@ import os
 from threading import Lock
 import time
 
+from config import batch_idle_backlog
 from config import batch_pipeline_protected_share as protected_share
 from config.batch_pipeline import (
     batch_held_dead_letter_enabled,
@@ -31,10 +32,11 @@ from config.batch_pipeline import (
 )
 from database.outbox import OutboxKind, outbox_for
 from database.batch_privacy_attempt import batch_privacy_attempt, with_batch_privacy_attempt
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from database.batch_pipeline_staging import reap
-from utils.batch_pipeline import commit_wake
+from utils.batch_pipeline import commit_wake, followup_push, projection_followup_recent
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.live import drain_recordings
 from utils.batch_pipeline.projection import HELD_PARTIAL_PAGE, Projector, Walk, error_type
@@ -114,6 +116,11 @@ class Serving:
         # A non-serving legacy /metrics process still runs idempotent maintenance,
         # but must not hold the lease used by the serving supervisor.
         self.legacy_metrics_leader = legacy_metrics_leader
+        # Rule batch_followup_recent_read: the follow-up scheduler's read of recent commits runs only
+        # where the last periodic pass held the maintenance lease (see ``reconcile``).
+        self.recent_lead = projection_followup_recent.RecentLead()
+        if projector is not None:
+            projector.followup_recent_lead = self.recent_lead
         self.held_dead_letter = HeldDeadLetter(store, metrics=metrics)
         self.projection_held_dead_letter = ProjectionHeldDeadLetter(store, metrics=metrics)
         self.merge = OrderedMerge(store, metrics=metrics)
@@ -125,6 +132,9 @@ class Serving:
         self.release_held_due = 0.0
         # Share one cadence across the dedicated loop and skipped-expiry maintenance.
         self.allowance_hold_due = 0.0
+        self.idle_sample_due = 0.0
+        self.idle_until = 0.0
+        self.idle_promote_due = 0.0
         self.allowance_hold_lock = Lock()
         # (monotonic instant, reads charged) pairs: the hourly read governor.
         # Per serving instance; the maintenance lease usually pins one leader.
@@ -196,6 +206,7 @@ class Serving:
         if self.projector:
             if walk.followups:
                 await self.projector.start_followups(walk.followups, discover=False)
+            await followup_push.flush(self.projector)
             if getattr(self.projector, 'owes_index', False) is True:
                 self.projector.schedule_index_flush(owner_id)
         return walk
@@ -225,11 +236,16 @@ class Serving:
         # Walk-owed follow-ups keep the drain scheduled until they are queued.
         owes = getattr(self.projector, 'owes_followups', False) is True
         if self.projector:
+            # The recent-commits read needs the scheduler's pass even when the sweep saw no async row.
+            # Only a periodic pass makes it: a request (POST /reconcile) never starts the read.
+            recent = periodic and not owner_only and self.recent_lead.current() and projection_followup_recent.rule_on()
             if owner_only:
                 if priority:
                     await self.projector.start_followups(priority, discover=False)
-            elif priority or self.projector.has_async_followups or owes:
-                await self.projector.start_followups(priority or ())
+            elif priority or self.projector.has_async_followups or owes or recent:
+                # The keyword is passed only when set, so a pass with the rule off calls as before.
+                await self.projector.start_followups(priority or (), **({'recent': True} if recent else {}))
+            await followup_push.flush(self.projector)
         # A recovery wake may leave a durable owner continuation, but it must
         # not consume the process-wide queue of owners discovered by a sweep.
         # The periodic maintenance owner starts those drains on its next pass.
@@ -253,22 +269,90 @@ class Serving:
             return self.legacy_metrics_leader
         return self.leader
 
+    def _note_recent_lead(self, leads: bool, lease) -> bool:
+        elected_now = bool(leads) and projection_followup_recent.elected(lease)
+        self.recent_lead.note(elected_now, lease)
+        return elected_now
+
     @with_batch_privacy_attempt
     def tick_allowance_holds(self) -> int:
         """Check one bounded due-owner batch on the shared maintenance lease."""
         maintenance_leader = self._maintenance_leader(run_held_expiry=False)
-        if not self._leads(True, leader=maintenance_leader):
+        leads = self._leads(True, leader=maintenance_leader)
+        self._note_recent_lead(leads, maintenance_leader)
+        if not leads:
             return 0
         with self.allowance_hold_lock:
             now = time.monotonic()
             if now < self.allowance_hold_due:
                 return 0
             self.allowance_hold_due = now + ALLOWANCE_HOLD_TICK_SECONDS
-        return AllowanceHolds(self.store, entitlement).tick(time.time(), owners=OWNER_BATCH_SIZE)
+        clock = time.time()
+        from config.policy.kill_switches import kill_switch
+        from utils.batch_pipeline.idle_promote import promote_page
+
+        if (
+            batch_idle_backlog.rollover_enabled()
+            and clock >= self.idle_promote_due
+            and kill_switch('BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED', log=False)
+        ):
+            self.idle_promote_due = clock + 600
+            try:
+                promote_page(self.store, clock, self.metrics)
+            except Exception as error:
+                # A missing age index must never interrupt normal upgrade releases.
+                logging.getLogger(__name__).warning('event=idle_backlog_promote error=%s', type(error).__name__)
+        if batch_idle_backlog.enabled() and clock >= self.idle_sample_due:
+            self.idle_sample_due = clock + 30
+            self.idle_until = 0.0
+            try:
+                from config.backlog_release import IDLE_MAX_FRESH_RECENT_READY, IDLE_MAX_DEEP_READY
+
+                count = self.store.ready_for_capacity
+                if (
+                    count(0, clock) + count(1, clock) < IDLE_MAX_FRESH_RECENT_READY
+                    and count(2, clock) < IDLE_MAX_DEEP_READY
+                    and count(3, clock) < batch_idle_backlog.READY_TARGET
+                ):
+                    self.idle_until = self.idle_sample_due
+            except Exception as error:
+                logging.getLogger(__name__).warning('event=batch_idle_sample error=%s', type(error).__name__)
+        return AllowanceHolds(self.store, entitlement, idle_until=self.idle_until).tick(clock, owners=OWNER_BATCH_SIZE)
 
     def refresh_serving_fresh_guard(self) -> bool:
         """Use the same lease as the serving loop, which leaves expiry to its supervisor."""
-        return self.refresh_fresh_guard(leader=self._maintenance_leader(run_held_expiry=False))
+        if not self.metrics:
+            return False
+        leader = self._maintenance_leader(run_held_expiry=False)
+        leads = self.refresh_fresh_guard(leader=leader)
+        self._note_recent_lead(leads, leader)
+        return leads
+
+    @with_batch_privacy_attempt
+    async def tick_followup_recent(self) -> None:
+        """Advance the leader's recent-commits follow-up read on its own lightweight cadence.
+
+        General maintenance (``reconcile``) can occupy ``sync_executor`` for minutes, which both
+        outlives ``LEAD_FRESH_SECONDS`` and slows the 15-minute recent-commits lap below its
+        target cadence. This tick runs on the event loop, borrows only ``db_executor`` for page
+        reads, and does nothing while ``batch_followup_recent_read`` is off.
+        """
+        if self.projector is None:
+            return
+        if not projection_followup_recent.rule_on():
+            followups = getattr(self.projector, 'followups', None)
+            if followups is not None and followups.recent.led:
+                followups.recent.reset()
+            return
+        if not self.recent_lead.current():
+            leader = self._maintenance_leader(run_held_expiry=False)
+            if projection_followup_recent.elected(leader):
+                self._note_recent_lead(True, leader)
+        from utils.batch_pipeline.projection_followup import ProjectionFollowups
+
+        if self.projector.followups is None:
+            self.projector.followups = ProjectionFollowups(self.projector)
+        await self.projector.followups.offer_recent(True)
 
     def _walk_settled(self, owner_id: str, origin: str, started) -> Walk:
         """``_reconcile_owner`` without a recovered unit, keeping the walk's stop reason."""
@@ -318,7 +402,10 @@ class Serving:
         # maintenance on the separate lease so they cannot retain the
         # supervisor's expiry lease while omitting its tick.
         maintenance_leader = self._maintenance_leader(run_held_expiry=run_held_expiry)
-        if self._leads(periodic, leader=maintenance_leader):
+        leads = self._leads(periodic, leader=maintenance_leader)
+        if periodic:
+            self._note_recent_lead(leads, maintenance_leader)
+        if leads:
             maintenance_options = {}
             if maintenance_leader is not self.leader:
                 maintenance_options['maintenance_leader'] = maintenance_leader
@@ -345,12 +432,20 @@ class Serving:
         for held_owner in list(self.merge.held_owners):
             try:
                 self.drain_owner_in_maintenance(held_owner)
+            except BatchPrivacyBlocked as error:
+                # The durable marker can re-offer this owner after the fence lifts.
+                self.merge.held_owners.discard(held_owner)
+                logging.getLogger(__name__).info(
+                    'event=batch_merge action=held_drain outcome=privacy_fenced reason=%s', error.reason.value
+                )
             except Exception as error:
                 logging.getLogger(__name__).error(
                     'event=batch_merge action=held_drain outcome=retry exception_type=%s', type(error).__name__
                 )
         if self.metrics:
             self.metrics.refresh(self.store, time.time())
+        if periodic:
+            self._note_recent_lead(projection_followup_recent.elected(maintenance_leader), maintenance_leader)
         return priority
 
     def dispatch_recovery(self):
@@ -660,6 +755,26 @@ async def _supervise_fresh_guard(stop):
             pass
 
 
+async def _supervise_followup_recent(stop):
+    # General maintenance (and its sync executor) may be occupied for minutes,
+    # starving both LEAD_FRESH_SECONDS (60 s) and the 15-minute recent-commits lap.
+    # Drive the bounded recent-commits read on its own cadence via db_executor.
+    while not stop.is_set():
+        try:
+            service = await run_blocking(db_executor, serving_for_stage, current_stage())
+            tick = getattr(service, 'tick_followup_recent', None)
+            if tick is not None:
+                await tick()
+        except Exception as error:
+            logging.getLogger(__name__).error(
+                'event=batch_followup_recent outcome=retry exception_type=%s', type(error).__name__
+            )
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=serving_tick_seconds())
+        except asyncio.TimeoutError:
+            pass
+
+
 async def _supervise_allowance_holds(stop):
     # Keep allowance discovery independent of the broader reconciliation
     # pass. Its bounded batches need a fixed cadence even when maintenance
@@ -890,6 +1005,7 @@ def start_serving_from_env():
                     _supervise_held_dead_letters(stop),
                     drain_upload_holds(),
                     _supervise_fresh_guard(stop),
+                    _supervise_followup_recent(stop),
                     _supervise_backlog_heartbeat(stop),
                 )
             if outbox_enabled:

@@ -14,6 +14,13 @@ the proof and the first-window parity; ``conversation_list_bookmark`` serves
 proven pages. Both are per-uid Firestore read levers; 0 restores the offset path
 on the next request, and nothing persists past the 15-minute key TTL.
 
+A proof that outruns the page's remaining budget is a degradation, not an
+error: the offset page is served instead (at the same snapshot when the count
+times out, so the rows, their order and ``has_more`` are the plain offset page's).
+A bookmark deadline is never logged at WARNING or above with a traceback, because
+a cloud text handler splits one and Cloud Error Reporting groups the traceback
+line as an outage (SCA-6888).
+
 Implicit state: ``clbm:{uid}:{scope}`` holds the last four scanned pages. It is
 keyed by owner and the full query scope, last write wins, and it is never
 authoritative: a stale, crossed or lost entry can only cause an offset fallback.
@@ -30,6 +37,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
+from google.api_core.exceptions import DeadlineExceeded
 from google.cloud import firestore
 from prometheus_client import REGISTRY, Counter
 
@@ -57,6 +65,9 @@ _RPC_TIMEOUT_CAP_SECONDS = 1.0
 _SHADOW_MIN_REMAINING_SECONDS = 2.0
 # Page-map GET/SET wait at most this long; a stalled Redis falls back to the offset page.
 _REDIS_TIMEOUT_SECONDS = 0.5
+# An RPC that outran the page budget. ``rpc_timeout`` raises builtin ``TimeoutError``
+# when no time is left; Firestore answers the un-retried call with ``DeadlineExceeded``.
+_BOOKMARK_DEADLINE = (DeadlineExceeded, TimeoutError)
 _redis_client: Any = None
 
 
@@ -75,6 +86,8 @@ OUTCOMES = frozenset(
         'divergent',
         'deadline_only',
         'deadline_skip',
+        'count_deadline',
+        'deadline_fallback',
         'budget_skip',
         'no_candidate',
         'expired',
@@ -363,8 +376,9 @@ def fill_offset_page(conversations_ref, page_fill, bookmarks, *, offset, limit, 
     Proof (SCA-6364): ``n`` = rows at or before the anchor in ``(sort DESC, __name__ DESC)`` order,
     counted in the same read-only snapshot as the first window. ``n == offset`` makes
     ``start_after(anchor)`` and ``offset(offset)`` the same result index, so the same rows.
-    Anything unproven, and any error before a row reached the caller, reads the offset query
-    outside the snapshot exactly as before.
+    A count that outruns the page budget serves the offset window at that same snapshot
+    (SCA-6888); anything else unproven, and any error before a row reached the caller, reads
+    the offset query outside the snapshot exactly as before.
     """
     offset_query = conversations_ref.limit(limit).offset(offset)
     anchor = bookmarks.candidate(offset)
@@ -381,13 +395,19 @@ def fill_offset_page(conversations_ref, page_fill, bookmarks, *, offset, limit, 
     try:
         _fill_in_snapshot(fill, bookmarks, snapshot, offset_query, ordered, position, offset, limit, budget)
         return fill
-    except Exception:
+    except Exception as error:
         if fill.consume is not None and fill.rows:
             # Rows already reached on_prepared, and the route returns them at its deadline. A re-read
             # would publish them twice, so the error stands, exactly as it does on the offset query.
             raise
-        logger.warning('conversation_list_bookmark: snapshot read failed; offset page', exc_info=True)
-        bookmarks.outcome('error')
+        if isinstance(error, _BOOKMARK_DEADLINE):
+            # Expected: a bookmark RPC outran the page budget. The offset page below covers it, and a
+            # traceback here would be grouped by Cloud Error Reporting as an outage (SCA-6888).
+            logger.info('conversation_list_bookmark: bookmark RPC hit the page budget; offset page')
+            bookmarks.outcome('deadline_fallback')
+        else:
+            logger.warning('conversation_list_bookmark: snapshot read failed; offset page', exc_info=True)
+            bookmarks.outcome('error')
         # The failed snapshot read is wasted; the offset page below is read again in full.
         bookmarks.spent('served' if bookmarks.serve else 'shadow', 'fallback', max(fill.consumed, 1))
     finally:
@@ -400,7 +420,17 @@ def _fill_in_snapshot(fill, bookmarks, snapshot, offset_query, ordered, position
         fill.run(offset_query, limit, transaction=snapshot)
         _shadow(bookmarks, fill, ordered, position, snapshot, offset=offset, limit=limit, budget=budget)
         return
-    count = count_through(ordered.end_at(position), snapshot, budget)
+    try:
+        count = count_through(ordered.end_at(position), snapshot, budget)
+    except _BOOKMARK_DEADLINE:
+        # The proof outran the page budget. Serve the offset window from the snapshot that is
+        # already open: the rows, their order and ``has_more`` are the plain offset page's, and no
+        # second read or transaction is added (SCA-6888). No traceback here: this is degradation.
+        bookmarks.outcome('count_deadline')
+        bookmarks.spent('served', 'count', 1)
+        logger.info('conversation_list_bookmark: count hit the page budget; offset page at the same snapshot')
+        fill.run(offset_query, limit, transaction=snapshot)
+        return
     bookmarks.spent('served', 'count', count_reads(count))
     if count == offset:
         outcome, gap, first = 'match', 0, ordered.start_after(position).limit(limit)

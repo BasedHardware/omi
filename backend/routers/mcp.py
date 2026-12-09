@@ -3,7 +3,12 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 from utils.external_list_reads import ExternalListCacheRoute, cached_external_list, lever_enabled
-from utils.other.list_budget import finish_list_budget, list_read_budget_for_request
+from utils.other.list_budget import (
+    ListReadBudget,
+    ListReadBudgetExhausted,
+    finish_list_budget,
+    list_read_budget_for_request,
+)
 from utils.executors import postprocess_executor
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
@@ -540,6 +545,9 @@ class SimpleConversation(BaseModel):
     id: str
     started_at: Optional[datetime]
     finished_at: Optional[datetime]
+    arrival_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+    clock: Optional[str] = None
     structured: SimpleStructured
     language: Optional[str] = None
     apps_results: List[AppResult] = []
@@ -561,13 +569,14 @@ class FullConversation(SimpleConversation):
 
 class ListedConversationWithTranscript(FullConversation):
     # include_transcript=true on the list: why this card carries no transcript
-    # (paid_plan_required or not_found); null when the transcript is attached.
+    # (paid_plan_required, not_found, or read_budget_exhausted); null when attached.
     transcript_error: Optional[str] = None
 
 
 @router.get("/v1/mcp/conversations", response_model=List[SimpleConversation], tags=["mcp"])
 def get_conversations(
     response: Response,
+    request: Request = None,
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
     categories: Optional[str] = None,
@@ -605,6 +614,7 @@ def get_conversations(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=f"Invalid category {str(e)}")
 
+    budget = list_read_budget_for_request(request, route='mcp_conversations')
     try:
         start_date, end_date, zone = rest_datetime_window(uid, start_date, end_date, timezone)
         page, next_cursor = mcp_conversation_handlers.conversation_cards_page_core(
@@ -617,14 +627,25 @@ def get_conversations(
             categories=category_list,
             cursor_kind="rest_get_conversations",
             extra_field_paths=_REST_CONVERSATION_EXTRA_FIELD_PATHS,
+            budget=budget,
         )
     except ToolExecutionError as e:
         raise _http_error_from_tool_error(e)
     if include_transcript:
         return _conversations_with_transcripts(
-            uid, page, next_cursor, zone=zone, start_date=start_date, end_date=end_date, categories=category_list
+            uid,
+            page,
+            next_cursor,
+            zone=zone,
+            start_date=start_date,
+            end_date=end_date,
+            categories=category_list,
+            budget=budget,
+            cursor=cursor,
+            offset=offset,
         )
     _next_cursor_header(response, next_cursor)
+    finish_list_budget(response, budget)
 
     # Validate each record individually so one malformed conversation (e.g. a category
     # no longer in CategoryEnum) cannot 500 the whole page via response_model coercion.
@@ -654,6 +675,9 @@ def _conversations_with_transcripts(
     start_date: Any,
     end_date: Any,
     categories: List[str],
+    budget: ListReadBudget,
+    cursor: Optional[str],
+    offset: int,
 ) -> JSONResponse:
     """``include_transcript=true``: the same card page, each with its bounded verbatim transcript.
 
@@ -665,42 +689,69 @@ def _conversations_with_transcripts(
     def name_speakers(rows: List[Dict[str, Any]]) -> None:
         readable = [row for row in rows if not row.get("is_locked", False)]
         if readable:
-            populate_speaker_names(uid, readable)
+            budget.check()
+            populate_speaker_names(uid, readable, budget=budget)
 
     transcripts = mcp_conversation_handlers.CardTranscripts(
-        uid, page, chunk=_REST_LIST_TRANSCRIPT_READ_CHUNK, on_batch=name_speakers
+        uid, page, chunk=_REST_LIST_TRANSCRIPT_READ_CHUNK, on_batch=name_speakers, budget=budget
     )
     items: List[dict] = []
     used_chars = 0
+    last_returned = None
     for index, conv in enumerate(page):
         card = conversation_card(transcribing_hold.project(conv))
         card["apps_results"] = conv.get("apps_results") or []
-        full = transcripts.get(index)
-        if full is None:
-            card["transcript_error"] = "not_found"
-        elif full.get("is_locked", False):
-            card["transcript_error"] = "paid_plan_required"
+        # The card page may already have spent the shared budget. Its cards were
+        # admitted, so return them with an explicit transcript error and keep the
+        # page's post-card cursor instead of discarding them at the request cursor.
+        if budget.truncated:
+            card["transcript_error"] = "read_budget_exhausted"
         else:
-            segments, truncated = bounded_transcript_segments(
-                full.get("transcript_segments"),
-                max_segments=MCP_REST_CONVERSATION_MAX_SEGMENTS,
-                max_chars=MCP_REST_CONVERSATION_MAX_CHARS,
-                extra_keys=("speaker_name",),
-            )
-            chars = sum(len(str(s.get("text") or "")) + len(str(s.get("original_text") or "")) for s in segments)
-            if items and used_chars + chars > MCP_REST_CONVERSATION_LIST_TRANSCRIPT_MAX_CHARS:
-                next_cursor = mcp_conversation_handlers.conversation_list_cursor_after(
-                    uid,
-                    page[index - 1],
-                    cursor_kind="rest_get_conversations",
-                    start_dt=start_date,
-                    end_dt=end_date,
-                    categories=categories,
+            try:
+                full = transcripts.get(index)
+            except ListReadBudgetExhausted:
+                next_cursor = (
+                    mcp_conversation_handlers.conversation_list_cursor_after(
+                        uid,
+                        last_returned,
+                        cursor_kind='rest_get_conversations',
+                        start_dt=start_date,
+                        end_dt=end_date,
+                        categories=categories,
+                    )
+                    if last_returned is not None
+                    else None
                 )
+                if next_cursor is None:
+                    next_cursor = cursor or mcp_conversation_handlers.rest_conversation_retry_cursor(
+                        uid, offset, start_date, end_date, categories
+                    )
                 break
-            used_chars += chars
-            card["transcript_segments"] = segments
-            card["truncated"] = truncated
+            if full is None:
+                card["transcript_error"] = "not_found"
+            elif full.get("is_locked", False):
+                card["transcript_error"] = "paid_plan_required"
+            else:
+                segments, truncated = bounded_transcript_segments(
+                    full.get("transcript_segments"),
+                    max_segments=MCP_REST_CONVERSATION_MAX_SEGMENTS,
+                    max_chars=MCP_REST_CONVERSATION_MAX_CHARS,
+                    extra_keys=("speaker_name",),
+                )
+                chars = sum(len(str(s.get("text") or "")) + len(str(s.get("original_text") or "")) for s in segments)
+                if items and used_chars + chars > MCP_REST_CONVERSATION_LIST_TRANSCRIPT_MAX_CHARS:
+                    next_cursor = mcp_conversation_handlers.conversation_list_cursor_after(
+                        uid,
+                        page[index - 1],
+                        cursor_kind="rest_get_conversations",
+                        start_dt=start_date,
+                        end_dt=end_date,
+                        categories=categories,
+                    )
+                    break
+                used_chars += chars
+                card["transcript_segments"] = segments
+                card["truncated"] = truncated
         try:
             model = ListedConversationWithTranscript.model_validate(card)
         except Exception as e:  # noqa: BLE001 - one malformed record must not 500 the page
@@ -710,8 +761,11 @@ def _conversations_with_transcripts(
         # so timestamps serialize exactly as they do without include_transcript.
         localized = ListedConversationWithTranscript.model_validate(localize_timestamps(model.model_dump(), zone))
         items.append(localized.model_dump(mode="json"))
+        last_returned = conv
     headers = {"X-Next-Cursor": next_cursor} if next_cursor else None
-    return JSONResponse(content=items, headers=headers)
+    response = JSONResponse(content=items, headers=headers)
+    finish_list_budget(response, budget)
+    return response
 
 
 class DeletedConversation(BaseModel):

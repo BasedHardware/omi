@@ -869,6 +869,7 @@ def test_quiet_empty_exit_branch_matrix(store, monkeypatch, enabled, v2, active,
         assert result == {'status': 'done', 'reason': 'no_content'}
         assert _job(store) == {
             **before,
+            'expires_at': checks._now() + timedelta(days=90),
             'status': 'quiet_done',
             'reconcile_after_at': firestore.DELETE_FIELD,
             'updated_at': checks._now(),

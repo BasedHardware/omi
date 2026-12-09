@@ -806,13 +806,11 @@ WORKERD_HELM_FRAGMENTS = (
     "curl -fsS -m 5 http://127.0.0.1:18080/ready",
     "if: failure() && env.ACTION == 'install' && steps.install.outcome != 'skipped'",
     'helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m',
-    "refusing a rollback that would enable private intake.",
-    "refusing $ACTION while private intake is live.",
-    "not restoring it automatically.",
+    'check-intake-transition.sh "$ACTION" "$INTAKE_ROLLBACK_DISARMED" "$live_values" "$target_values"',
+    'check-intake-transition.sh restore "" "$install_values" "$prior_values"',
     'if [[ "$REVISION" == 0 ]]; then',
     'if [[ "$ACTION" == install && "$image" != "$REPOSITORY@$WORKERD_DIGEST" ]]; then',
     '[[ "${ready%/*}" == "${ready#*/}" ]]',
-    '--revision "$REVISION" --all -o json | jq -r \'.intake.enabled // false\')"',
     # Batchshadow-only install steps (SCA-6758).
     'if [[ -f "$CHART/templates/migration-serviceaccount.yaml" ]]; then',
     # The activation file reaches both the migration render and the install, step by step.

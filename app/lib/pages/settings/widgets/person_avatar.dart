@@ -5,7 +5,7 @@ import 'package:omi/ui/ui.dart';
 
 /// A person's initials on a muted speaker colour, stable for their id (list order and deletes do
 /// not recolour anyone). A small badge says whether Omi knows their voice: green when it is
-/// ready, amber while a saved sample is still processing, none when it has not been learned.
+/// ready, grey while a saved sample is still processing, none when it has not been learned.
 ///
 /// Decorative for accessibility: the row or header that holds it names the person and the voice
 /// status.
@@ -40,7 +40,7 @@ class PersonAvatar extends StatelessWidget {
         ? null
         : switch (person.voiceReadiness) {
             'ready' => OmiColors.success,
-            'saved_sample_awaiting_embedding' => OmiColors.warning,
+            'saved_sample_awaiting_embedding' => OmiColors.textTertiary,
             _ => null,
           };
     final badgeSize = size * 0.34;

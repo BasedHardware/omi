@@ -1,10 +1,11 @@
-// Activity's On this phone section (SCA-5226): recordings kept only on this phone, waiting to be
-// transcribed or that could not be sent. Home shows a recording only while it is being sent or the
-// server is processing it, so this section is where waiting audio lives, and the bell stays lit
-// while any is here.
+// The Activity log's On this phone section (SCA-5226): recordings kept only on this phone, waiting
+// to be transcribed or that could not be sent. Home shows a recording only while it is being sent or
+// the server is processing it, so this section is where waiting audio lives; Home's alert card
+// (phone_only_alert.dart) speaks up only when waiting has become a problem.
 
 import 'package:flutter/material.dart';
 
+import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/models/local_recording.dart';
@@ -24,16 +25,19 @@ List<LocalRecording> onThisPhoneRecordings(Iterable<LocalRecording> all) => [
     ];
 
 /// Whether Transcribe all sends [r]: one waiting (unless on-device transcription owns the waiting
-/// ones), or one that failed where sending again can help.
-bool sendableFromPhone(LocalRecording r, {required bool onDeviceActive}) => switch (r.state) {
+/// ones), or one that failed where sending again can help. Never one 60 days old or older: the
+/// server no longer takes it, so it can only be saved or deleted.
+bool sendableFromPhone(LocalRecording r, {required bool onDeviceActive, required DateTime now}) =>
+    !phoneOnlyTooOld(r, now) &&
+    switch (r.state) {
       LocalRecordingState.pending => !onDeviceActive,
       LocalRecordingState.failed => r.retryCanHelp,
       LocalRecordingState.uploading || LocalRecordingState.processing => false,
     };
 
 /// Recordings kept only on this phone, in the same rows Home uses (play, Try Again, swipe to
-/// delete with a confirm), under a header that counts them and offers Transcribe all. Nothing when
-/// there are none.
+/// delete with a confirm; one too old to transcribe offers Save and Delete), under a header that
+/// counts them and offers Transcribe all. Nothing when there are none.
 class OnThisPhoneSection extends StatefulWidget {
   const OnThisPhoneSection({super.key});
 
@@ -82,7 +86,7 @@ class _OnThisPhoneSectionState extends State<OnThisPhoneSection> {
     final onDevice = OnDeviceTranscriptionController.instance.isActive;
     final sendable = [
       for (final r in recordings)
-        if (sendableFromPhone(r, onDeviceActive: onDevice)) r,
+        if (sendableFromPhone(r, onDeviceActive: onDevice, now: clock.now())) r,
     ];
     final largeText = MediaQuery.textScalerOf(context).scale(1) >= 1.6;
     final header = Semantics(
@@ -92,7 +96,7 @@ class _OnThisPhoneSectionState extends State<OnThisPhoneSection> {
         children: [
           Text(
             l.activityOnThisPhone.toUpperCase(),
-            // The same header as Needs attention and Activity's day groups.
+            // The same header as the Activity log's sections.
             style: OmiType.footnote
                 .copyWith(fontWeight: FontWeight.w600, color: OmiColors.textSecondary, letterSpacing: 0.4),
           ),

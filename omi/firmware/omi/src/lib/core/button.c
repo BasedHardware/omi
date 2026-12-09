@@ -13,6 +13,7 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/poweroff.h>
 
+#include "dock_wake.h"
 #include "end_checkpoint.h"
 #include "haptic.h"
 #include "imu.h"
@@ -574,17 +575,7 @@ void turnoff_all()
     }
     LOG_INF("Entering system off; press usr_btn to restart");
     (void) gpio_remove_callback(usr_btn.port, &button_cb_data);
-    unsigned int key = irq_lock();
-    still_held = gpio_pin_get_dt(&usr_btn) > 0;
-    rc = gpio_pin_interrupt_configure_dt(&usr_btn, still_held ? GPIO_INT_LEVEL_HIGH : GPIO_INT_LEVEL_LOW);
-    if (rc < 0) {
-        irq_unlock(key);
-        LOG_ERR("Could not configure usr_btn GPIO interrupt (%d)", rc);
-        return;
-    }
-
-    // Power off the system using sys_poweroff
-    sys_poweroff();
+    (void) dock_wake_enter_system_off(still_held);
 }
 
 void force_button_state(FSM_STATE_T state)

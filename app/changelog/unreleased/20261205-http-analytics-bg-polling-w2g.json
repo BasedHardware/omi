@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Pause foreground-only conversation and episode polling and hold analytics delivery while the app is backgrounded."
+}

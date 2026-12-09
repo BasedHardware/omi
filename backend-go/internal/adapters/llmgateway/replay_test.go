@@ -288,7 +288,7 @@ func TestDispatchChecksTheGuardAfterRequestConstruction(t *testing.T) {
 		if req == nil {
 			return
 		}
-		if _, err := concrete.send(guard, req, req.Header.Get(idempotencyHeader), false); !errors.Is(err, queue.ErrLease) {
+		if _, err := concrete.send(guard, req, req.Header.Get(idempotencyHeader), false, false); !errors.Is(err, queue.ErrLease) {
 			t.Errorf("send = %v, want expired guard", err)
 		}
 	})

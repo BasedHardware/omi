@@ -185,11 +185,25 @@ def test_distance_boundary_remains_strict(original, monkeypatch):
     assert not FINALIZE.accepts(0.50)
 
 
-def test_embedding_attempt_cap_abstains_without_extra_sentence_or_final_pass(original):
+@pytest.mark.parametrize('positive', [True, False])
+def test_embedding_attempt_cap_abstains_without_extra_sentence_or_final_pass(original, monkeypatch, positive):
+    from utils.conversations.admission import owner_absence_conclusive
+
     lane, cache, calls = original
-    assert stage.resolve_speakers_for_processing(UID, lane.conversation, max_embedding_attempts=1)
+    if not positive:
+        monkeypatch.setattr(stage, 'load_voiceprints_for_resolution', lambda *a, **kw: {'user': np.eye(2, 256)[1]})
+    conversation = lane.conversation
+    sid = conversation.transcript_segments[-1].id
+    lane.receipts.update(segments={sid: dict(is_user=False, person_id='manual')})
+    assert stage.resolve_speakers_for_processing(UID, conversation, max_embedding_attempts=1)
     assert len(calls) == 1 and not lane.gpu
-    assert lane.conversation.speaker_resolution.status == 'unavailable'
+    assert conversation.speaker_resolution.status == 'unavailable'
+    assert not conversation.speaker_resolution.owner_profile_compared
+    assert not owner_absence_conclusive(conversation.transcript_segments, conversation.speaker_resolution)
+    assert conversation.transcript_segments[-1].person_id == 'manual'
+    diag = conversation.owner_recognition_diagnostics['current_resolver']
+    assert diag['effective_attempt_cap'] == 1 and diag['qualified_owner_matches'] == int(positive)
+    assert diag['owner_profile_available'] and diag['stop_reason'] == 'max_embeddings'
 
 
 def test_manual_excerpt_stays_authoritative(original):
@@ -259,7 +273,8 @@ def test_terminal_final_pass_snapshot_cannot_certify_late_membership(original):
     )
 
 
-def test_stale_membership_resets_only_typed_speaker_result_when_inference_is_skipped(original):
+@pytest.mark.parametrize('change', ['append', 'timing_only'])
+def test_stale_membership_resets_only_typed_speaker_result_when_inference_is_skipped(original, change):
     lane, cache, calls = original
     later = deepcopy(lane.conversation.transcript_segments[1:])
     lane.conversation.transcript_segments = lane.conversation.transcript_segments[:1]
@@ -267,8 +282,16 @@ def test_stale_membership_resets_only_typed_speaker_result_when_inference_is_ski
     conversation = lane.conversation
     conversation.speaker_resolution.version = 7
     lifecycle_status = conversation.status
-    conversation.transcript_segments.extend(later)
-    assert stage.resolve_speakers_for_processing(UID, conversation, skip_automatic=True)
+    if change == 'append':
+        conversation.transcript_segments.extend(later)
+    else:
+        conversation.transcript_segments[0].start += 1
+        conversation.transcript_segments[0].end += 1
+    assert stage.resolve_speakers_for_processing(UID, conversation, skip_automatic=True, claim_state='stale')
+    diagnostics = conversation.owner_recognition_diagnostics
+    assert diagnostics['current_resolver']['gate'] == 'skip_automatic_non_claimed'
+    assert diagnostics['current_resolver']['claim_state'] == 'stale'
+    assert diagnostics['first_resolver']['qualified_owner_matches'] == 1
     assert conversation.status == lifecycle_status
     assert conversation.speaker_resolution.status == 'unavailable'
     assert conversation.speaker_resolution.version == 7
@@ -277,3 +300,66 @@ def test_stale_membership_resets_only_typed_speaker_result_when_inference_is_ski
         conversation.transcript_segments
     )
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize('units', [22, 65])
+def test_stage_exhaustion_records_elapsed_time(original, monkeypatch, units):
+    from types import SimpleNamespace
+    from utils.conversations import batch_identity_evidence as evidence
+    from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
+
+    lane, cache, calls = original
+    tick = [0.0]
+    source = lane.conversation.transcript_segments[0]
+    segments = []
+    for i in range(units):
+        seg = deepcopy(source)
+        seg.id = f'seg-{i}'
+        seg.speaker_id_scope = f'final:batch:unit-{i}'
+        seg.provider_speaker = {**(seg.provider_speaker or {}), 'scope': seg.speaker_id_scope}
+        segments.append(seg)
+    lane.conversation.transcript_segments = segments
+    monkeypatch.setattr(evidence, 'time', SimpleNamespace(monotonic=lambda: tick[0]))
+
+    def read(store, uid, conversation, scopes, budget, diagnostics, failure):
+        assert len(scopes) == units
+        for scope in scopes:
+            tick[0] += 1
+            if tick[0] >= 45:
+                raise ArtifactReadLimit('deadline')
+        return {}
+
+    def decode(*args, **kwargs):
+        tick[0] = 45.0
+        raise ArtifactReadLimit('deadline')
+        yield  # Decoder does its reads while the caller advances it.
+
+    monkeypatch.setattr(batch, 'decode_unit_evidence', decode)
+    monkeypatch.setattr(batch, 'read_unit_references', read)
+    result = resolve(lane)
+    diag = result.owner_recognition_diagnostics['current_resolver']
+    assert diag['reference_read_s'] == min(units, 45)
+    assert diag['artifact_decode_s'] == max(0, 45 - units)
+    assert diag['stop_stage'] == ('reference_read_s' if units == 65 else 'artifact_decode_s')
+    assert diag['stop_reason'] == 'read_budget'
+    if units == 65:
+        assert diag['reason'] == 'read_budget'
+    assert diag['scopes_count'] == units
+    assert not calls and not cache and not result.speaker_resolution.owner_profile_compared
+
+
+def test_attempt_cap_embeds_the_label_with_the_most_speech_first(original):
+    from utils.batch_pipeline.projection_segments import projection_segments
+
+    lane, _, calls = original
+    # A short backchannel label precedes the long turn in word order.
+    lane.payload['words'] = [dict(word='Yeah.', timestamp=[0.2, 1.4]), dict(word='Long turn.', timestamp=[1.8, 7.8])]
+    lane.payload['diarization'] = {
+        'turns': [dict(start=0, end=1.6, speaker='SPEAKER_00'), dict(start=1.6, end=8, speaker='SPEAKER_01')]
+    }
+    lane.conversation.transcript_segments = [
+        s for item in lane.items.values() for s in projection_segments(item, lane.binding, lane.payload)
+    ]
+    assert stage.resolve_speakers_for_processing(UID, lane.conversation, max_embedding_attempts=1)
+    # One attempt: the 6s label, not the 1.2s backchannel listed first.
+    assert len(calls) == 1 and len(calls[0]) > 5 * 32000

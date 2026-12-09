@@ -5,9 +5,15 @@ import argparse
 import json
 import math
 import os
+from pathlib import Path
 import sys
 
 from google.cloud import firestore
+
+_BACKEND_ROOT = str(Path(__file__).resolve().parents[1])
+if _BACKEND_ROOT not in sys.path:
+    sys.path.insert(0, _BACKEND_ROOT)
+from database.operator_firestore import operator_firestore_database
 
 
 def count_cohort(client, stage, sample_time):
@@ -47,9 +53,13 @@ def main(argv=None, *, client_factory=None):
         print(f'Select {tier} before counting.', file=sys.stderr)
         return 2
     try:
-        if client_factory is None:
-            client_factory = firestore.Client
-        result = count_cohort(client_factory(project=args.project), args.stage, args.sample_time)
+        database = operator_firestore_database(args.project)
+        client = (
+            client_factory(project=args.project, database=database)
+            if client_factory is not None
+            else firestore.Client(project=args.project, database=database)
+        )
+        result = count_cohort(client, args.stage, args.sample_time)
     except Exception as error:
         # No SDK messages, document identifiers or customer content in output.
         print(json.dumps({'ratio': None, 'error_type': type(error).__name__}), file=sys.stderr)

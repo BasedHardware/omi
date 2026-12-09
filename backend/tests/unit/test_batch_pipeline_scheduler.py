@@ -53,11 +53,14 @@ class MemoryTransaction:
         ]
         return min(jobs, key=lambda v: (v['capture_at'], v['segment_id'])) if jobs else None
 
-    def pending_page(self, owner_key, limit):
+    def pending_page(self, owner_key, limit, *, after=None):
         jobs = [
             v
             for (table, _), v in self.rows.items()
-            if table == 'jobs' and v['owner_key'] == owner_key and v['merge_pending']
+            if table == 'jobs'
+            and v['owner_key'] == owner_key
+            and v['merge_pending']
+            and (after is None or (v['capture_at'], v['segment_id']) > after)
         ]
         return deepcopy(sorted(jobs, key=lambda v: (v['capture_at'], v['segment_id']))[:limit])
 
@@ -129,13 +132,14 @@ class MemoryStore:
         )
         return [key for _, key in rows[:limit]]
 
-    def allowance_page(self, owner_key, after, limit):
+    def allowance_page(self, owner_key, after, limit, *, before=None):
         rows = sorted(
             (v['capture_at'], key)
             for (table, key), v in self.rows.items()
             if table == 'jobs'
             and v['state'] == 'allowance_held'
             and (owner_key is None or v['owner_key'] == owner_key)
+            and (before is None or v['capture_at'] < before)
             and (after is None or (v['capture_at'], key) > tuple(after))
         )
         return [key for _, key in rows[:limit]]
@@ -1291,3 +1295,73 @@ def test_control_write_kill_switch_restores_the_unconditional_write(monkeypatch)
     queue.enqueue(item('a', capture=1), now=10)
     queue.enqueue(item('b', capture=2), now=11)
     assert len(puts) == 2
+
+
+def test_committed_queue_flow_counts_runnable_ownership_and_skips_blind_writes(monkeypatch):
+    from types import SimpleNamespace
+    from database import batch_pipeline_queue_flow as flow
+
+    events = []
+    monkeypatch.setattr(flow, 'record_queue_rows', lambda queue, event, count: events.append((queue, event, count)))
+    job, peer, blind = ('jobs', 'one'), ('jobs', 'two'), ('jobs', 'blind')
+    route = {'stt_route': {'stt_route': 'provider'}, 'fresh_capture': False}
+    view = SimpleNamespace(
+        cache={job: {'state': 'leased'}, peer: {'state': 'provider_running', **route}},
+        writes={job: {'state': 'allowance_held'}, blind: {'state': 'ready'}},
+        patches={peer: {'state': 'result_ready'}},
+        provider_admissions={'one'},
+    )
+    flow.observe_commit(view)
+    assert sorted(events) == sorted(
+        [
+            ('batch_jobs', 'parked', 1),
+            ('batch_allowance', 'parked', 1),
+            ('batch_backlog_release', 'in', 1),
+            ('provider_stt_outbox', 'in', 1),
+        ]
+    )
+    events.clear()
+    view.cache = {job: {'state': 'retry'}, peer: {'state': 'result_ready', **route}}
+    view.writes = {job: {'state': 'leased'}}
+    view.patches = {peer: {'state': 'committed'}}
+    view.provider_admissions.clear()
+    flow.observe_commit(view)
+    assert events == [('batch_backlog_release', 'done', 1)]
+
+
+def test_each_committed_row_measures_its_own_stage_admission(monkeypatch):
+    from types import SimpleNamespace
+    from database import batch_pipeline_queue_flow as flow
+
+    observations = []
+
+    def observe(queue, event, count=1, **age):
+        if event == 'done':
+            observations.append((queue, count, age))
+
+    monkeypatch.setattr(flow, 'record_queue_rows', observe)
+    cache = {
+        ('jobs', 'a'): {'state': 'leased', 'enqueued_at': 10, 'available_at': 90},
+        ('jobs', 'b'): {'state': 'retry', 'enqueued_at': 20, 'retry_started_at': 85},
+        ('jobs', 'c'): {'state': 'result_ready', 'ready_at': 55, 'enqueued_at': 3},
+        ('jobs', 'd'): {'state': 'result_ready', 'enqueued_at': 4},
+        ('results', 'e'): {'projection_state': 'persisted', 'committed_at': 60, 'projection_finish_due_at': 99},
+    }
+    view = SimpleNamespace(
+        cache=cache,
+        writes={},
+        provider_admissions=set(),
+        patches={
+            key: {'projection_state': 'erased'} if key[0] == 'results' else {'state': 'committed'} for key in cache
+        },
+    )
+    flow.observe_commit(view)
+    assert sorted(
+        (queue, count, age.get('accepted_at', 0), age.get('disposition', '')) for queue, count, age in observations
+    ) == [
+        ('batch_jobs', 1, 10, 'done'),
+        ('batch_jobs', 1, 20, 'done'),
+        ('batch_projection', 1, 60, 'deleted'),
+        ('batch_result_ready', 1, 0, ''),
+        ('batch_result_ready', 1, 55, 'released'),
+    ]

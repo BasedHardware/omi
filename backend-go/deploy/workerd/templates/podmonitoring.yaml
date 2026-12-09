@@ -7,6 +7,7 @@ spec:
   targetLabels:
     fromPod:
       - {from: service_name, to: service_name}
+      - {from: omi_image_revision, to: revision}
   selector:
     matchLabels:
       {{- include "workerd.labels" . | nindent 6 }}

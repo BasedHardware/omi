@@ -82,5 +82,5 @@ async def deliver(uid):
     if retry:
         # No cross-owner sweep owns this marker, so a wake that cannot be scheduled fails the current
         # task: Cloud Tasks retries it instead of the obligation waiting for the owner's next capture.
-        await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + RETRY)
+        await run_blocking(db_executor, enqueue, uid, source='created_retry', at=datetime.now(timezone.utc) + RETRY)
     return delivered

@@ -31,6 +31,7 @@ def inspect_files(paths):
         raise ValueError('bounded nonempty WAL bundle required')
     files = []
     total = 0
+    unstructured = False
     for path in paths:
         name = Path(path).name
         if len(name.encode()) > 255 or name in {'.', '..'}:
@@ -39,8 +40,10 @@ def inspect_files(paths):
         total += size
         if not 0 < size <= MAX_FILE_BYTES or total > MAX_BUNDLE_BYTES:
             raise ValueError('WAL byte budget exceeded')
-        raw = Path(path).read_bytes()
         info = filename_provenance(path)
+        if info['format'] == 'as-captured-file-v1':
+            unstructured = True
+            continue
         codec, rate, channels = info.get('codec'), info.get('sample_rate'), info.get('channels')
         if (
             codec not in {'opus', 'pcm16', 'pcm8'}
@@ -51,6 +54,7 @@ def inspect_files(paths):
             or info['capture_start'] <= 0
         ):
             raise ValueError('unsupported WAL header')
+        raw = Path(path).read_bytes()
         frames = 0
         samples = 0
         for packet in wal_packets(raw):
@@ -85,7 +89,9 @@ def inspect_files(paths):
         )
     if len({entry['name'] for entry in files}) != len(files):
         raise ValueError('duplicate WAL names')
-    return sorted(files, key=lambda entry: entry['name'])
+    # The handoff owns the whole upload or none of it. Other filename layouts
+    # can still use the strict decoder and its independent coverage proof.
+    return None if unstructured else sorted(files, key=lambda entry: entry['name'])
 
 
 def retain_original(uid, cid, entry, path, protection, client, namespace, fence):
@@ -107,6 +113,8 @@ async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=Fals
     # Even rollback must discover accepted receipts. Identity is server-derived
     # from every basename and original byte, never a caller-supplied content id.
     files = await run_blocking(sync_executor, inspect_files, paths)
+    if files is None:
+        return None
     job_id = await run_blocking(sync_executor, receipts.bundle_id, uid, cid, files)
     old = await run_blocking(db_executor, receipts.read_status, store.client, store.namespace, uid, job_id)
     if old is not None:
@@ -182,7 +190,7 @@ async def coverage(paths, jobs, store) -> tuple[str, float]:
 
 async def settle(*, store, uid, held, outcome, speech_seconds) -> bool:
     """Phase 2. True when this held bundle is settled (now or earlier), so the
-    phone may release its copy; False keeps the phase 1 answer.
+    phone may release its copy. False leaves phase 1 custody intact.
 
     Never raises: the originals are already durable, so a failed settlement
     only leaves them held.

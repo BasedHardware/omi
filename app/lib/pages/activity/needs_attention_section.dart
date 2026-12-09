@@ -12,6 +12,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/pages/chat/widgets/content_blocks/conversation_link_blocks.dart';
+import 'package:omi/pages/conversations/home_rows.dart' show isFailedConversation;
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/widgets/live_capture_card.dart';
 import 'package:omi/pages/held_audio/held_audio_cards.dart';
@@ -26,16 +27,16 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
 
-/// Work that could not finish, at the top of Activity: conversations the server gave up summarizing
-/// (with Try Again) and recordings that could not be processed (opening Offline Sync, which owns
-/// their retry). Home never shows these; the bell's warning dot points here.
+/// Work that could not finish, in the Activity log's Processing history: conversations the server
+/// gave up summarizing (with Try Again) and recordings that could not be processed (opening Offline
+/// Sync, which owns their retry). Rows are quiet history, with neutral glyphs and no warning colour.
 ///
-/// Capture problems live here too, read from the capture wedge monitor: a pendant that stopped
-/// sending audio (Home has no banner, so the bell's dot points here), a full phone disk pausing
-/// recordings, an upload stalled long enough to need attention, and a sync pipeline silent for a
-/// full day (the watchdog's stall, the one the local notification also speaks for, #15501). The
-/// storage, upload and sync-stall rows open Offline Sync, which owns storage management and retry;
-/// the link row reconnects in place.
+/// Capture problems are listed here too, read from the capture wedge monitor: a pendant that stopped
+/// sending audio, a full phone disk pausing recordings (Home's alert card also speaks for it), an
+/// upload stalled long enough to need attention, and a sync pipeline silent for a full day (the
+/// watchdog's stall, the one the local notification also speaks for, #15501). The storage, upload
+/// and sync-stall rows open Offline Sync, which owns storage management and retry; the link row
+/// reconnects in place.
 class NeedsAttentionSection extends StatefulWidget {
   const NeedsAttentionSection({
     super.key,
@@ -118,16 +119,6 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
         final retentionPlausible =
             acute != null && !ingressFailure && acute.trigger != CaptureWedgeMonitor.triggerConnectedNoBytes;
         final retryable = store.attention.where((i) => i.canRetry);
-        final largeText = MediaQuery.textScalerOf(context).scale(1) >= 1.6;
-        final header = Semantics(
-          header: true,
-          child: Text(
-            l.activityNeedsAttention.toUpperCase(),
-            // The same header as Activity's day groups: the row icons carry the warning.
-            style: OmiType.footnote
-                .copyWith(fontWeight: FontWeight.w600, color: OmiColors.textSecondary, letterSpacing: 0.4),
-          ),
-        );
         final retryAll = retryable.length > 1
             ? OmiButton.tertiary(
                 key: const Key('activity_retry_all'),
@@ -139,15 +130,7 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
           key: const Key('activity_needs_attention'),
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(OmiSpacing.xxs, OmiSpacing.md, 0, OmiSpacing.xxs),
-              child: largeText
-                  // At the accessibility text sizes Retry all moves under the header, as the rows'
-                  // Try Again does, so the header keeps whole words.
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.start, children: [header, if (retryAll != null) retryAll])
-                  : Row(children: [Expanded(child: header), if (retryAll != null) retryAll]),
-            ),
+            if (retryAll != null) Align(alignment: AlignmentDirectional.centerEnd, child: retryAll),
             Material(
               color: OmiColors.surface1,
               borderRadius: OmiRadius.xlAll,
@@ -305,6 +288,41 @@ bool _offersHeldRecordingUpgrade(ServerConversation conversation, UsageProvider?
       !heldFreeProcessingStarted(conversation.startedAt ?? conversation.createdAt, now);
 }
 
+/// Whether [c] failed in a way Try Again can change: not waiting on the plan's allowance, not
+/// already admitted for transcription, and not already sent back for transcription from this phone.
+bool canRetryFailedConversation(ServerConversation c) =>
+    (isFailedConversation(c) || c.showsSummaryRetry) &&
+    !c.isTranscriptionAllowanceHeld &&
+    !c.isAdmittedForTranscription &&
+    !TranscriptionPendingConversations.contains(c.id);
+
+/// Try Again for a failed conversation: the existing fenced reprocess endpoint, with its answer
+/// applied to Home's list (a finished conversation, or the server's waiting state). Shows the
+/// error toast itself when the retry does not take.
+Future<void> retryFailedConversation(
+  BuildContext context,
+  String conversationId, {
+  Future<ReprocessResult> Function(String)? reprocess,
+}) async {
+  try {
+    final result = await (reprocess ?? reProcessConversationServer)(conversationId);
+    if (!context.mounted) return;
+    switch (result) {
+      case ReprocessSuccess(:final conversation):
+        context.read<ConversationProvider?>()?.applyConversationReprocessResult(conversation);
+      // Not an error: the row shows the server's waiting state, or the not-transcribed status.
+      case ReprocessTranscriptionPending(conversation: final waiting?):
+        context.read<ConversationProvider?>()?.applyConversationReprocessResult(waiting);
+      case ReprocessTranscriptionPending():
+        TranscriptionPendingConversations.mark(conversationId);
+      default:
+        OmiFeedback.error(context, context.l10n.somethingWentWrong);
+    }
+  } catch (_) {
+    if (context.mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
+  }
+}
+
 /// These failures are read projections, so retry uses the existing fenced
 /// conversation reprocess endpoint. Ledger-backed failures retain keyed retries.
 class _FailedConversationRow extends StatefulWidget {
@@ -331,22 +349,7 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final retry = widget.reprocess ?? reProcessConversationServer;
-      final result = await retry(widget.conversation.id);
-      if (!mounted) return;
-      switch (result) {
-        case ReprocessSuccess(:final conversation):
-          context.read<ConversationProvider?>()?.applyConversationReprocessResult(conversation);
-        // Not an error: the row shows the server's waiting state, or the not-transcribed status.
-        case ReprocessTranscriptionPending(conversation: final waiting?):
-          context.read<ConversationProvider?>()?.applyConversationReprocessResult(waiting);
-        case ReprocessTranscriptionPending():
-          TranscriptionPendingConversations.mark(widget.conversation.id);
-        default:
-          OmiFeedback.error(context, context.l10n.somethingWentWrong);
-      }
-    } catch (_) {
-      if (mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
+      await retryFailedConversation(context, widget.conversation.id, reprocess: widget.reprocess);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -381,6 +384,7 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
       (true, _, _) => heldRecordingStatus(l, dates.localeName, at, now),
       (_, true, _) => l.homeStepTranscribing,
       (_, _, true) => l.summaryTranscriptionPendingTitle,
+      _ when c.showsSummaryRetry => l.conversationSummaryFailed,
       _ => l.processingFailed,
     };
     final row = _AttentionRow(
@@ -505,9 +509,9 @@ class _AttentionRow extends StatelessWidget {
               alignment: Alignment.center,
               child: ExcludeSemantics(
                 child: Icon(
-                  waiting ? Icons.hourglass_empty : Icons.warning_amber_rounded,
+                  waiting ? Icons.hourglass_empty : Icons.history_rounded,
                   size: 18,
-                  color: waiting ? OmiColors.textSecondary : OmiColors.warning,
+                  color: OmiColors.textSecondary,
                 ),
               ),
             ),
@@ -545,7 +549,7 @@ class _AttentionRow extends StatelessWidget {
 }
 
 /// A capture problem row, drawn like the summary-failure rows above (settings style, no button):
-/// a neutral badge whose amber glyph names the problem (a link, a disk, an upload), the title says
+/// a neutral badge whose glyph names the problem (a link, a disk, an upload), the title says
 /// what is wrong, and a chevron says the row opens Offline Sync. The one exception is an in-place
 /// fix ([actionLabel]): the trailing slot names it in plain text, since a chevron would promise a
 /// page that does not open.
@@ -581,7 +585,7 @@ class _CaptureAttentionRow extends StatelessWidget {
               height: 36,
               decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
               alignment: Alignment.center,
-              child: ExcludeSemantics(child: Icon(icon, size: 18, color: OmiColors.warning)),
+              child: ExcludeSemantics(child: Icon(icon, size: 18, color: OmiColors.textSecondary)),
             ),
             const SizedBox(width: 14),
             Expanded(

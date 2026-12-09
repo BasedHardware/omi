@@ -55,7 +55,7 @@ def _make_module(name, **attributes):
 # Construct doubles for external imports
 stubs = {
     "dotenv": _make_module("dotenv", load_dotenv=lambda: None),
-    "fastapi": _make_module("fastapi", FastAPI=Framework, Request=Framework, Query=lambda default=None, **k: default, HTTPException=Exception),
+    "fastapi": _make_module("fastapi", FastAPI=Framework, Request=Framework, Query=lambda default=None, **k: default, Depends=lambda *a, **k: None, HTTPException=Exception),
     "fastapi.responses": _make_module("fastapi.responses", HTMLResponse=Response, RedirectResponse=Response, JSONResponse=Response),
     "simple_storage": _make_module("simple_storage", SimpleUserStorage=Mock(), SimpleSessionStorage=Mock()),
     "slack_client": _make_module("slack_client", SlackClient=Mock),
@@ -66,6 +66,9 @@ spec = importlib.util.spec_from_file_location("slack_main_under_test", Path(__fi
 main = importlib.util.module_from_spec(spec)
 with patch.dict(sys.modules, stubs):
     spec.loader.exec_module(main)
+# Account binding is covered by plugins/test_omi_plugin_auth.py; let the page render here.
+main.page_account = lambda request, uid, omi_token=None: uid
+main.start_session = lambda response, uid: response
 
 
 class SlackSettingsPageEncodingTests(unittest.TestCase):
@@ -90,7 +93,7 @@ class SlackSettingsPageEncodingTests(unittest.TestCase):
             "available_channels": malicious_channels
         }
         with patch.object(main.SimpleUserStorage, "get_user", return_value=user):
-            res = asyncio.run(main.root(uid="u1"))
+            res = asyncio.run(main.root(None, uid="u1"))
             page = res.content
 
         # Script tags and unescaped quotes must NOT appear inside the HTML
@@ -113,7 +116,7 @@ class SlackSettingsPageEncodingTests(unittest.TestCase):
             "available_channels": []
         }
         with patch.object(main.SimpleUserStorage, "get_user", return_value=user):
-            res = asyncio.run(main.root(uid="u1"))
+            res = asyncio.run(main.root(None, uid="u1"))
             page = res.content
 
         self.assertNotIn(malicious_team, page)
@@ -155,7 +158,7 @@ class SlackSettingsPageEncodingTests(unittest.TestCase):
     def test_unauthenticated_uid_is_url_encoded(self):
         """Unauthenticated connect link must percent-encode uid to prevent attribute breakout."""
         with patch.object(main.SimpleUserStorage, "get_user", return_value=None):
-            res = asyncio.run(main.root(uid=BREAKOUT_SCRIPT))
+            res = asyncio.run(main.root(None, uid=BREAKOUT_SCRIPT))
             page = res.content
 
         # Raw breakout must not be in href
@@ -166,7 +169,7 @@ class SlackSettingsPageEncodingTests(unittest.TestCase):
     def test_uid_query_separators_do_not_corrupt_link(self):
         """Characters like & and # in uid must be percent-encoded so queries are not hijacked."""
         with patch.object(main.SimpleUserStorage, "get_user", return_value=None):
-            res = asyncio.run(main.root(uid=QUERY_BREAKER))
+            res = asyncio.run(main.root(None, uid=QUERY_BREAKER))
             page = res.content
 
         self.assertNotIn(f"uid={QUERY_BREAKER}", page)
@@ -185,7 +188,7 @@ class SlackSettingsPageEncodingTests(unittest.TestCase):
             "available_channels": normal_channels
         }
         with patch.object(main.SimpleUserStorage, "get_user", return_value=user):
-            res = asyncio.run(main.root(uid="usr_12345"))
+            res = asyncio.run(main.root(None, uid="usr_12345"))
             page = res.content
 
         self.assertIn("Acme Workspace", page)
@@ -204,7 +207,7 @@ class SlackSettingsPageEncodingTests(unittest.TestCase):
             "available_channels": []
         }
         with patch.object(main.SimpleUserStorage, "get_user", return_value=user):
-            res = asyncio.run(main.root(uid=malicious_uid))
+            res = asyncio.run(main.root(None, uid=malicious_uid))
             page = res.content
 
         # Raw single-quote JS injection string must not appear anywhere
@@ -249,7 +252,7 @@ class SlackSettingsPageEncodingTests(unittest.TestCase):
             "available_channels": []
         }
         with patch.object(main.SimpleUserStorage, "get_user", return_value=user):
-            res = asyncio.run(main.root(uid="u1"))
+            res = asyncio.run(main.root(None, uid="u1"))
             page = res.content
 
         self.assertIn("Connected to <span class=\"username\">Unknown</span>", page)
@@ -258,7 +261,7 @@ class SlackSettingsPageEncodingTests(unittest.TestCase):
     def test_html_responses_contain_meta_charset(self):
         """All HTML responses must declare utf-8 charset."""
         with patch.object(main.SimpleUserStorage, "get_user", return_value=None):
-            unauth_page = asyncio.run(main.root(uid="u1")).content
+            unauth_page = asyncio.run(main.root(None, uid="u1")).content
             self.assertIn('<meta charset="utf-8">', unauth_page)
 
         auth_user = {
@@ -268,7 +271,7 @@ class SlackSettingsPageEncodingTests(unittest.TestCase):
             "available_channels": []
         }
         with patch.object(main.SimpleUserStorage, "get_user", return_value=auth_user):
-            auth_page = asyncio.run(main.root(uid="u1")).content
+            auth_page = asyncio.run(main.root(None, uid="u1")).content
             self.assertIn('<meta charset="utf-8">', auth_page)
 
     def _req(self, cookies=None, scheme="https"):

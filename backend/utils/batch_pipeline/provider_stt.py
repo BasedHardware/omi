@@ -766,6 +766,7 @@ class UnitOutcome:
     reason: str  # ConsumerReason value, or a RetryReason value for 'retry'
     available_at: float | None = None
     provider_reason: str = 'none'  # ProviderSttReason value, for metrics only
+    defer_cause: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1096,15 +1097,15 @@ class ProviderSttStage:
             record_decision(DispatchPath.BATCH_PROVIDER, True, DispatchReason.LEGACY_PERIOD)
         else:
             funding_now = self.clock()
-            wait = funding_retry_seconds(
-                self.allowed(item.owner_id, item.duration_seconds, route.provider_service),
-                job=job,
-                now=funding_now,
-            )
+            decision = self.allowed(item.owner_id, item.duration_seconds, route.provider_service)
+            wait = funding_retry_seconds(decision, job=job, now=funding_now)
             if wait is not None:
                 retry_at = funding_now + wait
                 self.protocol.invalidate_eligibility(segment_id, eligible_at=retry_at)
-                return UnitOutcome('deferred', 'not_due', retry_at)
+                durable_hold = isinstance(decision, tuple) and decision[1] in _DURABLE_DENIALS
+                return UnitOutcome(
+                    'deferred', 'not_due', retry_at, defer_cause='funding_hold' if durable_hold else None
+                )
         attempts = attempts_of(job)
         candidates = self._candidates(route)
         open_services = [service for service in candidates if _can_attempt(attempts, service)]
@@ -1130,15 +1131,15 @@ class ProviderSttStage:
         # one durable provider intent; denial must leave it unspent.
         if route.provider_reason != 'byok' and legacy is None:
             funding_now = self.clock()
-            wait = funding_retry_seconds(
-                self.allowed(item.owner_id, item.duration_seconds, route.provider_service),
-                job=job,
-                now=funding_now,
-            )
+            decision = self.allowed(item.owner_id, item.duration_seconds, route.provider_service)
+            wait = funding_retry_seconds(decision, job=job, now=funding_now)
             if wait is not None:
                 retry_at = funding_now + wait
                 self.protocol.invalidate_eligibility(segment_id, eligible_at=retry_at)
-                return UnitOutcome('deferred', 'not_due', retry_at)
+                durable_hold = isinstance(decision, tuple) and decision[1] in _DURABLE_DENIALS
+                return UnitOutcome(
+                    'deferred', 'not_due', retry_at, defer_cause='funding_hold' if durable_hold else None
+                )
         if not open_services:
             # Only after a failover back to pending: every permitted vendor is spent or forbidden.
             reason = (job.get('provider_intent') or {}).get('failure') or {
@@ -1233,10 +1234,9 @@ class ProviderSttStage:
             if not settled:
                 vendor_metrics.late_result(plan.service, 'ignored')
                 return UnitOutcome('done', 'superseded')
-            vendor_metrics.attempt(plan.service, outcome, 0.0 if outcome in contracts.UNBILLED_OUTCOMES else audio)
-            vendor_metrics.overflow_attempt(
-                route, plan.service, 0.0 if outcome in contracts.UNBILLED_OUTCOMES else audio
-            )
+            billed = 0.0 if outcome in contracts.UNBILLED_OUTCOMES else audio
+            vendor_metrics.attempt(plan.service, outcome, billed, route=route)
+            vendor_metrics.overflow_attempt(route, plan.service, billed)
             if plan.failure is None:
                 self._record_attempt(plan.service, outcome, latency, duration)
             if settled == 'failover':
@@ -1268,7 +1268,7 @@ class ProviderSttStage:
             log_result_held('provider', stage, exception_type=type(error).__name__)
             return UnitOutcome('retry', 'dependency_warming', provider_reason=route.provider_reason)
         if settled:
-            vendor_metrics.attempt(plan.service, outcome, 0.0 if silence else duration)
+            vendor_metrics.attempt(plan.service, outcome, 0.0 if silence else duration, route=route)
             vendor_metrics.overflow_attempt(route, plan.service, 0.0 if silence else duration)
             if silence and plan.skip_vendor and plan.inspected and plan.inspected[2]:
                 vendor_metrics.short_speech_skip(plan.service, duration)
@@ -1346,7 +1346,7 @@ class ProviderSttStage:
             return UnitOutcome('done', 'superseded')
         vendor_metrics.hold_transition(VendorHoldOutcome.HELD)
         self._log('vendor_held', hold.reason.value)
-        return UnitOutcome('deferred', 'not_due', hold.redrive_at)
+        return UnitOutcome('deferred', 'not_due', hold.redrive_at, defer_cause='vendor_hold')
 
     def _held(self, segment_id: str, job: dict) -> UnitOutcome | None:
         """A held unit's delivery: redrive when due (or early when a waited-for vendor is back);
@@ -1360,10 +1360,12 @@ class ProviderSttStage:
             if not held_redrive_enabled():
                 # Parked: no redrive and no new redrive_at, so the hold goes stale after the grace
                 # and guards measure it as a wedge instead of excluding it.
-                return UnitOutcome('deferred', 'not_due', max(hold.redrive_at, now) + held_redrive_seconds())
+                return UnitOutcome(
+                    'deferred', 'not_due', max(hold.redrive_at, now) + held_redrive_seconds(), defer_cause='vendor_hold'
+                )
             early = any(self._allows_quietly(service) for service in hold.waiting_for)
             if now < hold.redrive_at and not early:
-                return UnitOutcome('deferred', 'not_due', hold.redrive_at)
+                return UnitOutcome('deferred', 'not_due', hold.redrive_at, defer_cause='vendor_hold')
         if self.protocol.redrive(segment_id, now) is None:
             return UnitOutcome('done', 'superseded')
         vendor_metrics.hold_transition(VendorHoldOutcome.REDRIVEN)
@@ -1420,9 +1422,10 @@ class ProviderSttStage:
 
     def _reconcile(self, segment_id: str, job: dict, item: WorkItem, route: SttRoute) -> UnitOutcome:
         intent = job['provider_intent']
-        uri = self.artifacts.find_recovery_result(item, intent['token'])
-        if uri:
-            outcome = result_outcome(self.artifacts.load_result(item, uri))
+        recovered = self.artifacts.recover_result(item, intent['token'])
+        if recovered is not None:
+            uri, payload = recovered
+            outcome = result_outcome(payload)
             silence = outcome == 'silence'
             settled = self.protocol.settle(
                 segment_id,
@@ -1465,7 +1468,7 @@ class ProviderSttStage:
             )
             if not settled:
                 return UnitOutcome('done', 'superseded')
-            vendor_metrics.attempt(intent['service'], VendorAttemptOutcome.ABANDONED, sent)
+            vendor_metrics.attempt(intent['service'], VendorAttemptOutcome.ABANDONED, sent, route=route)
             vendor_metrics.overflow_attempt(route, intent['service'], sent)
             self._record_attempt(intent['service'], VendorAttemptOutcome.ABANDONED, None)
             if settled == 'failover':
@@ -1503,7 +1506,7 @@ class ProviderSttStage:
             log_result_held('provider', stage, exception_type=type(error).__name__)
             return UnitOutcome('retry', 'dependency_warming', provider_reason=route.provider_reason)
         if settled:
-            vendor_metrics.attempt(intent['service'], VendorAttemptOutcome.SILENCE, 0.0)
+            vendor_metrics.attempt(intent['service'], VendorAttemptOutcome.SILENCE, 0.0, route=route)
             if (intent.get('measured_vad_speech_seconds') or 0) > 0:
                 # A short-speech skip (spans under the threshold), not true silence.
                 vendor_metrics.short_speech_skip(intent['service'], item.duration_seconds)
@@ -1582,7 +1585,7 @@ class ProviderSttConsumer:
         if unit.outcome == 'retry':
             return Result(Outcome.RETRY, RetryReason(unit.reason), self.clock() + RETRY_SECONDS)
         outcome = {'done': Outcome.DONE, 'deferred': Outcome.DEFERRED, 'discarded': Outcome.DISCARDED}[unit.outcome]
-        return Result(outcome, ConsumerReason(unit.reason), unit.available_at)
+        return Result(outcome, ConsumerReason(unit.reason), unit.available_at, defer_cause=unit.defer_cause)
 
     def process(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
         segment_id = self._segment(claim)

@@ -13,154 +13,30 @@ source .venv/bin/activate
 uvicorn main:app --host 0.0.0.0 --port 8080
 ```
 
-**Env stages** (`OMI_ENV_STAGE`): `local` (emulator harness, `.env.local-dev`), `offline` (fake providers, `.env.offline`), `dev` (remote dev GCP, `.env.dev`), `prod` (reference only, `.env.prod`). `load_backend_env()` loads the stage file then `backend/.env` overrides. Templates: `backend/.env.*.template`. Harness: `PROVIDER_MODE=offline make dev-up` or `OMI_ENV_STAGE=offline`; both modes use instance-scoped filesystem storage under the owned harness state root, so GCS-backed uploads work without cloud credentials. Dev skips the startup-only Stripe price validation; plan catalog and checkout calls still require mode-matched Stripe credentials.
+Dependency changes: edit the relevant `requirements*.txt`, then `./scripts/update-python-lock.sh` (keeps locked versions; `PYLOCK_UPGRADE=1` only for an intentional upgrade).
 
-When intentionally changing backend Python dependencies, edit the relevant `requirements*.txt` input file and refresh the lock:
+Env stages, key env vars, chat SSE deadlines, gateway routing and the runtime env contract: [runtime env reference](docs/runtime-env-reference.md). Rules that always apply:
 
-```bash
-./scripts/update-python-lock.sh
-```
+- Never commit `SERVICE_ACCOUNT_JSON` / `GOOGLE_APPLICATION_CREDENTIALS` or any key file.
+- Never restore a production `OMI_LLM_GATEWAY_URL` static IP: the deploy derives it after `verify-llm-gateway-serving.py` validates the serving workload.
+- `desktop-backend` is a **separate** Cloud Run release with env inline in `.github/workflows/desktop_backend_*.yml`; backend-wide rollouts do not reach it.
+- Keep `backend/deploy/runtime_env.yaml` aligned with Helm values and Cloud Run env; run `backend/scripts/pre-deploy-check.sh` after runtime env or deploy workflow changes.
 
-By default, the lock refresh preserves already-locked package versions so unrelated transitive upgrades do not sneak into infrastructure changes. Set `PYLOCK_UPGRADE=1` only when intentionally refreshing dependency versions.
+## Services
 
-Key env vars: `OPENAI_API_KEY` (LLM calls), `MODULATE_API_KEY` / `SONIOX_API_KEY` (STT; `HOSTED_PARAKEET_API_URL` only on fleet-off rollback), `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` (desktop chat), `ENCRYPTION_SECRET` (tests), and `REDIS_DB_HOST` (fail-open rate limiting). `SERVICE_ACCOUNT_JSON` / `GOOGLE_APPLICATION_CREDENTIALS` are default Firebase Admin credentials; never commit them. When `SERVICE_ACCOUNT_JSON` is set, Firestore (and GCS) pin that customer-data SA and its `project_id` so GKE Workload Identity / a compute-project `GOOGLE_CLOUD_PROJECT` cannot silently win user-doc reads. Dev desktop-backend keeps ADC on the compute project for GCE/`agentVm`; quota and `llm_usage` use `get_customer_firestore_client()` from the Auth SA file (`FIREBASE_AUTH_CREDENTIALS_PATH`) so Beta sees production `based-hardware` entitlements without writing `agentVm` there.
+Directory layout, the inter-service call map and per-service detail: [service map](docs/service-map.md); subservice internals: `docs/subservice-internals.md`. `backend` (`main.py`) calls `pusher/`, `diarizer/`, `parakeet/`, managed Modulate/Soniox STT, `nllb_translation/` and `llm_gateway/`; `backend-sync` (same image) serves sync, audio merge, account deletion and conversation finalization through Cloud Tasks. Helm charts: `backend/charts/`. STT policy: `config/stt_provider_policy.py`.
 
-Chat SSE deadlines: `AGENT_STREAM_SETUP_TIMEOUT_SECONDS` / `AGENT_STREAM_FIRST_EVENT_TIMEOUT_SECONDS` default `25`; heartbeat/max/cancel grace default `20`/`150`/`2`. Mobile opts into typed errors via `X-Omi-Chat-Failure-Protocol: 1`; missing/unknown headers keep legacy `done`. App/persona prompts add identity/style while preserving tools, safety, retrieval, memory and file guidance. Provider retries: `AGENT_STREAM_PROVIDER_MAX_ATTEMPTS` (3) with backoff/`MIN_RETRY_HEADROOM_SECONDS`. Managed agentic/desktop chat uses gateway Luna (`omi:auto:chat-agent`) only when **both** `OMI_LLM_GATEWAY_FEATURE_MODE=gateway` and `OMI_LLM_CHAT_AGENT_ROUTE=gateway` (aliases `luna`/`on`); `CHAT_AGENT_ROUTE=direct` is the chat-only kill switch. Authorized desktop public-web turns stay on the gateway `omi:auto:web-search` lane (Perplexity `sonar-pro`) instead of leaving the gateway for Anthropic server-side search; a tainted or unauthorized request stays on the chat-agent lane without search. Gateway silent-interval: `OMI_LLM_GATEWAY_FIRST_BYTE_TIMEOUT_SECONDS` (15) — no per-request `timeout=`. `desktop-backend` is a **separate** Cloud Run release with env declared inline in `.github/workflows/desktop_backend_*.yml`; backend-wide rollouts do not reach it, and an unset feature mode routes managed desktop chat direct to Anthropic. Public shared chat: `PUBLIC_SHARED_CONVERSATION_CHAT_MODE=off|gateway` (default off) + frontend OIDC. Detail: `backend/docs/runbooks/llm-gateway-fallback.md`.
+- **Deepgram** is retired: do not route to it or add `DEEPGRAM_*` keys.
+- In production, account deletion requires `ACCOUNT_DELETION_DISPATCH_MODE=cloud_tasks`; the OIDC handler is the sole wipe executor ([runbook](docs/runbooks/account-deletion-grace-period.md)).
+- Prod batch-worker `BATCH_PIPELINE_SHADOW_PERCENT` changes run only through Release's guarded writer: [runbook](../.github/agent-docs/worker-shadow-percent.md).
+- Remote flags move off PostHog per key to the Omi flag store: [runbook](docs/runbooks/omi-flags.md). `docs/feature-flag-registry.md` catalogs declarations; editing it enables nothing.
+- Meeting context and calendar capture must degrade to no context, never fail the conversation: `utils/conversations/meeting_context.py`, `.github/agent-docs/calendar-capture.md`.
+- Subscription plan contract: edit `config/plan_catalog.json`, then run `python scripts/generate_plan_catalog.py`; runtime code imports `config.plan_catalog`, never JSON or a copied plan set. Before review run `python scripts/generate_plan_catalog.py --check --base-ref origin/main`. Current Stripe amounts are import-blocked; follow `.github/agent-docs/plan-source-of-truth.md` and never publish or rebind a Price from an ordinary code-change workflow.
+- Dream agent: `docs/runbooks/dream-agent.md`. [Reset recovery](docs/locked-content-reset-recovery.md). Funded-STT dispatch: [contract](docs/stt-cap-dispatch.md). [Plugin transport](docs/plugin-transport.md).
 
-LLM gateway resilience: `OMI_LLM_GATEWAY_CONNECT_TIMEOUT_SECONDS` (default `3`), `OMI_LLM_GATEWAY_FIRST_BYTE_TIMEOUT_SECONDS` (default `15`), `OMI_LLM_GATEWAY_CIRCUIT_FAILURE_THRESHOLD` (default `2`), and `OMI_LLM_GATEWAY_CIRCUIT_COOLDOWN_SECONDS` (default `30`) bound the optional gateway hop. Gateway-first callers use the shared process-local circuit and may fall back only before stream output. Never restore a production `OMI_LLM_GATEWAY_URL` static IP: the backend deployment derives it after `verify-llm-gateway-serving.py` validates the ready Kubernetes workload, ingress/ILB attachment, and Cloud Run VPC smoke route.
+Update the service map for inter-service call changes. For audio, transcription, conversation lifecycle (including advisory cross-device overlap links), speakers, or listen/pusher WebSocket changes, add a note under `docs/listen_pusher_pipeline/changes/` in the same PR (see its README); edit `docs/listen_pusher_pipeline.mdx` only for env/wire/payload contract changes.
 
-## Directory Structure
-
-```
-backend/
-  main.py                 # FastAPI entry, middleware, 45+ router registrations
-  models/                 # Pydantic request/response schemas (22 files: conversation, memory, app, chat, user subscription, etc.)
-  database/               # All persistence — 25+ domain modules
-    _client.py            #   Firestore singleton + document_id_from_seed utility
-    redis_db.py           #   Cache, rate limiting (Lua scripts), pub/sub, locks, geolocation
-    helpers.py            #   Decorators: data protection levels, encryption/decryption on read/write
-    conversations.py      #   Conversations with encrypted segments, photos, processing status
-    memories.py           #   User facts/learnings with categories, visibility, encryption
-    users.py              #   Profiles, subscriptions, people/contacts, private cloud sync settings
-    apps.py               #   Custom apps/personas, reviews, payment (Stripe), usage history
-    action_items.py       #   Tasks with due dates, completion status
-    vector_db.py          #   Pinecone integration for semantic search
-    knowledge_graph.py    #   Neo4j entity relationships
-    fair_use.py           #   Usage limits and soft-cap tracking
-    ...                   #   + folders, goals, phone_calls, daily_summaries, trends, imports, etc.
-  routers/                # FastAPI route handlers — 42 files, one per feature domain
-    transcribe.py         #   /v4/listen WebSocket — core audio streaming + transcription pipeline (2900 LOC)
-    chat.py               #   /v2/messages — AI chat with tool use, voice messages, file uploads
-    conversations.py      #   /v1/conversations — CRUD, merge, search, action items, photos
-    memories.py           #   /v3/memories — CRUD, visibility, semantic search
-    apps.py               #   App marketplace, personas, reviews, payment (2000 LOC)
-    sync.py               #   /v1/sync — mobile client data sync (1500 LOC)
-    auth.py               #   Google/Apple OAuth callbacks, session management
-    users.py              #   Profile, subscription, settings (1200 LOC)
-    task_integrations.py  #   Todoist, Microsoft Tasks sync (1200 LOC)
-    mcp.py, mcp_sse.py    #   Model Context Protocol server endpoints
-    ...                   #   + action_items, goals, knowledge_graph, payment, integrations, etc.
-  utils/                  # Business logic — 60+ files (never import from routers/)
-    llm/                  #   LLM orchestration (14 files): chat processing, conversation post-processing,
-                          #   memory extraction, persona management, proactive notifications, goal tracking,
-                          #   app generation, fair-use classification, usage tracking
-      clients.py          #     Model instances: OpenAI (Luna/Nano), leftover Anthropic (desktop),
-                          #     OpenRouter (gemini-flash), with prompt caching and usage callbacks
-    stt/                  #   Speech-to-text: Parakeet/Modulate/Soniox streaming (no Deepgram), VAD gating, speech profiles,
-                          #   pre-recorded batch transcription, speaker embeddings
-    conversations/        #   Conversation lifecycle (6 files): ingestion, memory extraction, action items,
-                          #   merge, post-processing, search
-    retrieval/            #   RAG pipeline (25+ files): agentic RAG via gateway Luna (gpt-x-luna) with 18 tool types —
-                          #   action items, calendar, Gmail, Apple Health, conversations, memories,
-                          #   screen activity, files, Perplexity web search, notifications, etc.
-    other/                #   Storage (GCS), auth dependencies, timeout middleware
-    log_sanitizer.py      #   sanitize() / sanitize_pii() — required for all logging
-    encryption.py         #   AES-256-GCM per-user encryption (HKDF-SHA256 key derivation)
-    fair_use.py           #   Rolling speech-hour tracking via Redis minute buckets, soft-cap enforcement
-    prompts.py            #   LLM prompt templates for memory extraction, categorization, etc.
-    translation.py        #   Multi-language translation coordination
-    speaker_identification.py  # Speaker diarization + person matching against speech profiles
-  #   Per-subservice internals: backend/docs/subservice-internals.md
-  pusher/                 # Subservice: real-time data distribution hub (separate Docker)
-  llm_gateway/            # Subservice: internal Omi-managed LLM auto-lane gateway
-  diarizer/              # Subservice: speaker audio analysis (separate Docker, GPU/CUDA)
-  nllb_translation/      # Subservice: self-hosted NLLB translation (separate Docker, GPU/CUDA)
-  modal/                 # Serverless GPU services (deployed on Modal) + Cloud Run Jobs
-  tests/unit/            # 50+ unit tests (no external service deps)
-  tests/integration/     # Integration tests (need Redis, Firebase, API keys)
-  scripts/run-unit-ci.sh # Full CI unit-test contract
-  test.sh                # Selected-suite executor used by the shared contract
-  test-preflight.sh      # Env validator (Python, pytest, packages, Redis)
-```
-
-## Service Map
-
-[Plugin transport](docs/plugin-transport.md).
-
-```
-Shared: Firestore, Redis
-
-backend (main.py)
-  ├── ws ──► pusher (pusher/)
-  ├── ──────► diarizer (diarizer/)
-  ├── ──────► vad (modal/; prod: zero)
-  ├── ──────► parakeet (parakeet/)
-  ├── ──────► modulate / soniox (managed API)
-  ├── ──────► nllb-translation (nllb_translation/)
-  └── ──────► llm-gateway (llm_gateway/main.py)
-
-pusher
-  ├── ──────► diarizer (diarizer/)
-  └── ──────► parakeet / modulate / soniox (STT)
-
-backend-sync (main.py, Cloud Run)
-  ├── ──────► Cloud Tasks queue `sync-jobs` ──► POST /v2/sync-jobs/run (OIDC, same service; fresh lane)
-  ├── ──────► Cloud Tasks queue `sync-backfill` ──► backend-sync-backfill POST /v2/sync-jobs/run (OIDC; historical lane)
-  ├── ──────► Cloud Tasks queue `audio-merge` ──► POST /v2/audio-merge-jobs/run (OIDC, same service)
-  ├── ──────► Cloud Tasks queue `account-deletion` ──► POST /v1/users/account-deletion-wipes/run; `conversation-erasure` ──► POST /v1/conversations/deletion-batch-purges/run (OIDC, same service)
-  └── ──────► Cloud Tasks queue `conversation-finalization` ──► POST /v1/conversation-finalization-jobs/run (OIDC, same service)
-
-Cron jobs: notifications (`modal/job.py`), X sync (`modal/x_connector_sync_job.py`), and frame retention (`modal/frame_request_retention_job.py`).
-```
-
-Dream agent: `docs/runbooks/dream-agent.md`.
-
-Required intake: canonical capture normalizes inline; Dream retries. Ownership
-and bounds: `docs/runbooks/dream-agent.md`.
-
-Helm charts: `backend/charts/`.
-
-STT policy: `config/stt_provider_policy.py`. Windowed live rollout: `docs/operational/windowed-live-stt.md`.
-
-- **backend** (`main.py`) — REST API. Streams audio to pusher via WebSocket (`utils/pusher.py`). Calls diarizer for speaker embeddings (`utils/stt/speaker_embedding.py`). VAD is local ONNX under fleet-off (`utils/stt/vad.py`). Live STT serves Parakeet/Modulate/Soniox per `STT_SERVICE_MODELS` and `config/stt_provider_policy.py` (`utils/stt/streaming.py`). Deepgram retired 2026-08-27: no policy admission, `dg-*` slots refused, batch client raises. Translates through Luna per `TRANSLATION_SERVICE_MODELS` (`config/translation.py`, `utils/translation.py`).
-- **hosted MCP OAuth** (`routers/mcp_sse.py`) — Provider-neutral OAuth for `/v1/mcp/sse`. Configure public or confidential clients with `MCP_OAUTH_CLIENTS_JSON`; allowlist the exact connector callback URI from the provider. The temporary `MCP_OAUTH_CHATGPT_*` envs still define the legacy confidential ChatGPT test client, and `MCP_OAUTH_PUBLIC_*` can expose a no-secret PKCE public client. Also set `MCP_AUTHORIZATION_SERVER_URL`, optional `MCP_RESOURCE_URL`, and token TTL env vars.
-- **llm-gateway** (`llm_gateway/main.py`) — Internal FastAPI service for Omi-managed LLM auto lanes. Called by backend with service auth for `omi:auto:*` chat-completions routes; not exposed to clients. Public shared-conversation chat uses only the dedicated `omi:auto:public-shared-conversation-chat` lane and returns unavailable on every gateway fault. Also owns the `/v1/embeddings` surface and the company-paid desktop-Vertex lanes (see `docs/llm/model_endpoint_inventory.yaml`).
-- Conversation notes v2 is on for every processing host; the legacy branch still hosts the gateway shadow gates. Calendar/OCR context reads are dev-on/prod-off. Generated `docs/feature-flag-registry.md` catalogs declarations, not an enablement lever.
-- Remote flags move off PostHog per key to the Omi flag store (dedicated Firestore project, `utils/omi_flags.py`, `GET /v1/flags`, writer `scripts/omi_flags.py`): [runbook](docs/runbooks/omi-flags.md).
-- Meeting identity reaches the summarization prompt through `utils/conversations/meeting_context.resolve_meeting_context`, called before `_get_structured`. Sources, best first: stored calendar-backed meeting (exact `redis_db` conversation→meeting mapping, else a time-overlap query over `users/{uid}/meetings`) → `calendar_meeting_context` on the create request → overlapping Google Calendar event (read-only) → stored on-device screen-derived identity → server-side conferencing-window OCR. Every layer degrades to no context; none may fail the conversation. Defaults on: `CONVERSATION_STORED_MEETING_CONTEXT_ENABLED`, `WAKE_WORD_ADJUDICATION_ENABLED`.
-- `users/{uid}/meetings` is populated only through `POST /v1/calendar/meetings`. The macOS client writes flag-gated EventKit identity as `system_calendar` and minimum on-device OCR-derived identity as `screen_activity` before conversation processing; the resolver always ranks a real calendar event above `screen_activity`.
-- Calendar capture (SCA-381): overlap retains scraps; `GET /v1/calendar/capture-gaps` surfaces gaps. See `.github/agent-docs/calendar-capture.md`.
-- **pusher** (`pusher/main.py`) — Receives audio via binary WebSocket protocol. Calls diarizer and the configured Parakeet/Modulate STT provider for speaker sample extraction (`utils/speaker_identification.py` → `utils/speaker_sample.py`).
-- **diarizer** (`diarizer/main.py`) — `/v2/embedding`, `/v2/diarization`. Batch seam: `utils/stt/diarization.py`; naming: `utils/stt/speaker_match.py`. Backend/pusher use `HOSTED_SPEAKER_EMBEDDING_API_URL`.
-- **vad** (`modal/main.py`) — GPU `/v1/vad`; prod at zero, no HPA (2026-11-28); callers run local VAD. [Rollback](docs/operational/streaming-gpu-retirement.md#hosted-vad-retirement-2026-11-28).
-- **Deepgram** — Retired 2026-08-27. Absent from `config/stt_provider_policy.py`, no `DEEPGRAM_*` env in serving manifests, self-hosted chart deleted ([fleet retirement](docs/runbooks/audio-fleet.md#self-hosted-deepgram-retirement)). Do not route or add keys.
-- **parakeet** (`parakeet/`) — Shared GPU STT; prod fleet-off selects Modulate then Soniox live and Modulate prerecorded/PTT/proxy. Clients use `/v1/stt/transcribe`. Batch workers run Parakeet and VAD in-process; diarizers stay. [Retirement/LID](docs/operational/streaming-gpu-retirement.md).
-- **modulate / soniox** — Managed STT. Pre-recorded refusal failover and rollback: [transcription](docs/transcription.md).
-- **nllb-translation** (`nllb_translation/`) — GPU translation service, retired in prod (dev only). Called by backend when `HOSTED_TRANSLATION_API_URL` is set and NLLB is selected.
-- **backend-sync** (`main.py`, same image as backend) — Cloud Run `/v2/sync-local-files` admission: batches ≤6 hours old enter `sync-jobs`; older/untrusted batches enter `sync-backfill` → **backend-sync-backfill**. Fresh keeps its bounded inline fallback; backfill never falls into fresh/inline capacity. Backfill defaults to one in-flight job per UID, four processed speech hours per UID/day, 555 processed speech hours globally/day, a 30-day lookback, and thirty concurrent dispatches (30/second cap). Live fair-use reads only `realtime + sync_fresh`; `sync_backfill` is separately metered. A 45-day Firestore content ledger protects transcription and usage side effects across job expiry and re-upload. Audio playback merges (`/v1/sync/audio/*`) follow the same pattern via queue `audio-merge` building 30-day MP3 artifacts under `playback/` (`AUDIO_MERGE_DISPATCH_MODE`) — per-part files plus one dense per-conversation `conversation.mp3` whose spans manifest + audio_files fingerprint are stamped on the conversation doc (`conversation_audio`); a fingerprint mismatch after late chunks re-enqueues the build. In production, account deletion requires `ACCOUNT_DELETION_DISPATCH_MODE=cloud_tasks` and complete Cloud Tasks bindings to enqueue opaque job IDs to queue `account-deletion`; startup rejects inline or incomplete configuration, reconciliation only re-dispatches tasks so the OIDC handler is the sole wipe executor, and the post-deploy queue-drain window accepts the former sync OIDC audience only for legacy UID payloads. Only `?grace=true` requests with the kill switch on and a positive window persist a pending-deletion marker and complete immediate billing/session revocation before API success; requests without opt-in dispatch an immediate wipe. The reconciler dispatches grace wipes after `wipe_due_at`. See `docs/runbooks/account-deletion-grace-period.md`.
-- **notifications-job** (`modal/job.py`) — Every-15-minute cron job for local-hour delivery, reads Firestore/Redis, sends push notifications and emits the read-only Redis memory check. Automatic Chat materialization and its weekly decision review are retired. No canonical maintenance flags or Typesense secrets; its deploy removes only those bindings and keeps notification env. Recipient reads + run lock: `docs/runbooks/daily-summary-cutover.md`.
-- **monitoring** (`backend/charts/monitoring/`) — Prometheus/Grafana, Loki/Alloy, alerts and HPA adapters. Sync export flags, sizing and CPU audit: [runbook](docs/runbooks/sync-cloudrun-rightsizing.md).
-- **backend-secrets** (`backend/charts/backend-secrets/`) — ExternalSecret and SecretStore resources that sync backend runtime secrets into GKE namespaces.
-
-[Reset recovery](docs/locked-content-reset-recovery.md). Dark funded-STT admission and held-audio recovery: [dispatch contract](docs/stt-cap-dispatch.md).
-
-Runtime env contract: keep `backend/deploy/runtime_env.yaml` aligned with GKE Helm values and Cloud Run runtime env; run `backend/scripts/pre-deploy-check.sh` after backend runtime env or deploy workflow changes. The backend deploy must validate the exact JSON state emitted by `render_backend_runtime_env.py --state-output`, and any Cloud Run export/replace editor must preserve those literal values before apply. The `llm_gateway` manifest section owns the release, ingress, and static-address identity; a reserved address alone is never an endpoint contract. Gateway-mode promotion requires the control-plane gate plus `probe-llm-gateway-from-cloud-run.sh` before Cloud Run revisions are created.
-
-Subscription plan contract: edit `config/plan_catalog.json`, then run `python scripts/generate_plan_catalog.py`; runtime code imports `config.plan_catalog`, never JSON or a copied plan set. Before review run `python scripts/generate_plan_catalog.py --check --base-ref origin/main`. Current Stripe amounts are import-blocked; follow `.github/agent-docs/plan-source-of-truth.md` and never publish or rebind a Price from an ordinary code-change workflow.
-
-Firestore schema rollout, readiness, and change controls are documented in [Firestore queries and indexes](../.github/agent-docs/firestore-queries-and-indexes.md).
-
-Update this map for inter-service call changes. For audio, transcription, conversation lifecycle (including advisory cross-device overlap links), speakers, or listen/pusher WebSocket changes, add a note under `docs/listen_pusher_pipeline/changes/` in the same PR (see its README); edit `docs/listen_pusher_pipeline.mdx` only for env/wire/payload contract changes.
+**Go port.** Python files listed in `backend-go/docs/port-map.yaml` are mirrored in `backend-go/`. A PR touching one runs `Backend Go Checks` (`make check`). Port the behavior in the same PR or say in the PR body why Go needs no change. The ordinary-sync Python/Go replay harness is deleted, so that check no longer replays it.
 
 ## Import Rules
 
@@ -178,12 +54,8 @@ Runtime-selected providers must keep model-token parsing and required environmen
 
 **Firestore** (primary store): use `get_firestore_client()` from `database._client` at call time, and add optional keyword-only `firestore_client` parameters on converted database helpers so tests can inject fake clients. `db` remains a legacy lazy compatibility proxy only; do not use it in new code. Never construct Firestore clients at import time. Segments are encrypted at rest — direct Firestore reads return opaque blobs. Feature gating via user fields: e.g., translation requires `users/{uid}.language` non-empty — silently disabled if missing.
 
-### Firestore queries and indexes
-
 See [Firestore queries and indexes](../.github/agent-docs/firestore-queries-and-indexes.md) for query-driver, index-declaration, deployment, oracle, and alert-response workflow.
-Change checklist (driver registry, Dream drivers, `BODY_DIGEST` re-pin, index declaration, enforcing guard tests): [docs/firestore-query-checklist.md](docs/firestore-query-checklist.md).
-
-The changed-file backend unit selector runs the Firestore guard set for every serving-query inventory Python source change, including router/helper changes, and for manifest, registry, and guard-support changes. `Backend unit suite` is not a required branch-protection status check today; making it required is an owner decision. The readiness-gate workflow callsites are listed and discoverable in the linked Firestore guide.
+Change checklist (driver registry, Dream drivers, `BODY_DIGEST` re-pin, index declaration, enforcing guard tests): [docs/firestore-query-checklist.md](docs/firestore-query-checklist.md). The changed-file unit selector runs the Firestore guard set for every serving-query inventory source, manifest, registry and guard-support change.
 
 **Redis** (cache/rate-limiting/locks): `from database import redis_db` — **fail-open** (all errors caught and logged, requests proceed). Rate limiting via Lua scripts. `try_acquire_listen_lock(uid)` prevents duplicate WS connections.
 
@@ -220,29 +92,12 @@ bash test-preflight.sh             # Verify env
 npm run test:listen-lifecycle:emulator  # Real Firestore transaction contention for listen cleanup/content
 ```
 
-**Tests are selector-driven.** `scripts/run-unit-ci.sh` is the full GitHub Actions contract: it selects changed-file tests on PRs, runs preflight and type-checking, then invokes `test.sh`; main CI uses it with `--all`. Local pre-push caps runs at 40 files, affected contracts first, and reports deferred coverage. Do not make the hook call the CI runner: bounded push latency protects the normal development loop. The `Backend Unit Tests` workflow fans the same selection out to eight shard jobs (weighted LPT slices, union = the full selection), each under a 900 s wall budget; every file keeps its own pytest process because sharing sessions is blocked by `sys.modules` contamination. Tests that need live services (Redis, Firebase, real API keys) go in `tests/integration/`, which is not part of selector auto-discovery; note in the PR how you ran them.
+**Tests are selector-driven.** `scripts/run-unit-ci.sh` is the full CI contract; every test file keeps its own pytest process (`sys.modules` contamination). Tests that need live services go in `tests/integration/` (not auto-selected); note in the PR how you ran them. Shard layout, runtime image contracts, workflow contract mappings, the OpenAPI runner and app-client compatibility: [testing contracts](docs/testing-contracts.md).
 
-**Runtime image contracts.** `runtime_images.json` owns image, Dockerfile, context, entrypoint and deploy-workflow registration. `make runtime-image-source-closure` gates source closure and workflow Dockerfile smoke coverage locally and in CI. `make runtime-image-smoke SERVICE=pusher` builds one image, checks every reachable third-party module is installed offline, then imports the registered isolated entrypoint. PR CI builds every registry-selected CPU image; deployment workflows build, smoke, then publish. GPU builds use the same dependency probe but defer full import until model initialization is lazy. Do not add a hand-maintained image-layout test or workflow mapping; add the service to the registry instead.
-
-All selector modes require exact `testing/workflow_contracts.json` mappings to discovered tests; wildcards do not count. Use `--check-deployment-contracts`.
-
-**OpenAPI contract runner** — OpenAPI contract checks use `backend/scripts/openapi_runner.sh`, which syncs the pinned `backend/openapi-requirements.txt` runner env and prewarms `tiktoken`; CI and `scripts/pre-push` must use this same path.
-
-**Released app-client compatibility** — `scripts/check_app_client_openapi_compatibility.py` compares the exported app-client schema directionally: old requests stay accepted, new responses stay decodable. Optional request fields and additive response fields are allowed. Retain deprecated boundaries or version endpoints; never allowlist breaks. [C10](../scripts/dev-harness/CLIENT_COMPAT.md) defines actual released-consumer fixtures; capture/replay remains pending.
-
-**Test isolation / import purity** — never mutate `sys.modules` at module scope in tests; production modules must not construct clients or do IO at import time. Sanctioned seams: `monkeypatch.setattr` on a lazy-held singleton, FastAPI `app.dependency_overrides`. Enforced by `python scripts/check_module_stub_pollution.py` and `python scripts/scan_import_time_side_effects.py`. Full prescription: `backend/docs/test_isolation.md`.
-
-**Firestore transaction fakes** — a fake at this service boundary must enforce its ordering and constraint semantics. Use `tests.unit.fixtures.strict_firestore_transaction.StrictFirestore` for transaction tests that need document-reference reads plus `set`/`update`: it rejects reads after the first write, the production rule that #9739's lenient fake missed. If an incident requires queries, deletes, retry, or contention behavior, first cover it with the Firestore emulator; extend the fixture only for a proven hermetic guard.
-
-Pre-mock heavy deps before importing the module under test. Use `patch.object(target_module, "func")` not string-based `patch("module.func")` — the string form silently patches the wrong reference if the function was already imported. When modules construct objects at import time, use lazy getters to avoid triggering heavy init in tests.
-
-### Memory continuity gauntlet gates
-
-Do not confuse these gates — a green live gauntlet does **not** prove hermetic
-pipeline invariants, and hermetic tests do **not** prove deployed-backend continuity.
-Gate-by-gate coverage matrix: `backend/docs/memory-continuity-gates.md`.
-CI runs `python3 backend/scripts/memory-continuity-gauntlet.py --self-check` only.
-Live suites record `NOT_RUN` when credentials/backend are unavailable — never fake `GO`.
+- **Import purity** — never mutate `sys.modules` at module scope in tests; production modules must not construct clients or do IO at import time. Enforced by `scripts/check_module_stub_pollution.py` and `scripts/scan_import_time_side_effects.py`; prescription: `docs/test_isolation.md`.
+- **Firestore transaction fakes** must enforce ordering: use `tests.unit.fixtures.strict_firestore_transaction.StrictFirestore` (rejects reads after the first write).
+- Use `patch.object(target_module, "func")`, not string `patch("module.func")`, which silently patches the wrong reference after import.
+- **Memory continuity gates** — a green live gauntlet does not prove hermetic invariants and vice versa ([gates](docs/memory-continuity-gates.md)); live suites record `NOT_RUN` without credentials — never fake `GO`.
 
 ## Self-Testing a Change (run the real path)
 
@@ -264,38 +119,13 @@ black --line-length 120 --skip-string-normalization <files>
 
 ## Async I/O (3-Lane Architecture)
 
-Never block the event loop — it freezes health checks, HPA scaling, and all concurrent connections.
+Never block the event loop — it freezes health checks, HPA scaling, and all concurrent connections. Pool sizes, the deadlock rules in full, the `.result()` audit and pool observability: [async executors](docs/async-executors.md).
 
-- **Lane 1 — Async HTTP** (`utils/http_client.py`): Shared `httpx.AsyncClient` pools with semaphore-bounded concurrency. Never `requests.*` or sync `httpx.*` in async code.
-  - Clients: `get_webhook_client()`, `get_maps_client()`, `get_auth_client()`, `get_stt_client()`, `get_stt_proxy_client()`, `get_tts_client()`, `get_web_fetch_client()`
-  - Semaphores: always wrap calls — `async with get_webhook_semaphore(): await client.post(...)`
-  - Circuit breakers: `get_webhook_circuit_breaker(url)` for external targets — call `cb.record_success()`/`cb.record_failure()`
-  - Lifecycle: lazy singletons, closed at shutdown via `close_all_clients()`
-- **Lane 2 — Executors** (`utils/executors.py`): 7 purpose-specific thread pools. Never ad-hoc `Thread`/`ThreadPoolExecutor`.
-  - **Async dispatch rules** (choose the right primitive):
-    - `await run_blocking(executor, fn)` — sync/CPU-bound work where the caller needs the result before continuing.
-    - `start_background_task(coro, name=...)` — async fire-and-forget work (pipelines, post-processing). Tracks the task, logs exceptions, cleans up references. Never use bare `asyncio.create_task()` for production background work.
-    - `submit_with_context(executor, fn)` — short sync fire-and-forget only (precache, small cleanups). Never for pipelines that hold a slot >10s.
-  - **Long-running pipelines must be async coordinators.** Each blocking step uses `await run_blocking(pool, fn)`, borrowing a thread only for that step. Never hold a thread pool slot across await points or for >60s.
-  - **Pool assignment** (match work type to pool):
-    - `critical_executor` (8w) — auth gates only: `_verify_ws_auth`, `validate_byok_websocket`, `check_rate_limit`, `is_hard_restricted`, session/code Redis ops in `auth.py`
-    - `db_executor` (32w; `PUSHER_DB_EXECUTOR_WORKERS`) — Firestore/Redis CRUD, vector DB queries
-    - `record_barrier_executor` (16w; `PUSHER_RECORD_BARRIER_EXECUTOR_WORKERS`) — pusher custody transactions; 64 queued, async capacity wait
-    - `llm_executor` (6w) — LLM API calls (`get_llm().invoke()`, `get_app_result()`, persona generation, KG rebuild with cap 4)
-    - `stripe_executor` (4w) — Stripe API calls
-    - `sync_executor` (16w) — sync endpoint pipeline work, parent calls that fan out to storage_executor
-    - `postprocess_executor` (24w) — post-conversation processing, coordinator functions
-    - `storage_executor` (128w) — GCS uploads/downloads, audio chunk I/O (fan-out gated by semaphores: 32 global chunks, 8 per-call window, 4 concurrent precache files)
-  - **Deadlock prevention — 4 rules:**
-    1. **Worker threads are leaf operations only.** Never `.result()` on another pool from inside a worker thread. If pool A thread submits to pool B and calls `.result()`, and vice versa, both pools deadlock.
-    2. **Orchestration stays in async code.** The async handler coordinates via `await run_blocking(pool, fn)` — sequentially or with `asyncio.gather`. The event loop never blocks, pools stay independent.
-    3. **Coordinators must not share a pool with their children.** If a function fans out work to `storage_executor` and waits on `.result()`, that function must run on a different pool (e.g., `postprocess_executor`), never on `storage_executor` itself — otherwise all threads become coordinators and children can't run.
-    4. **Long-running coordinators need async orchestration or sized pools.** If a coordinator holds a thread pool slot for >10s, it must either use async coordination (`asyncio.create_task` + `await run_blocking(...)`) or run on a pool sized for `hold_time × peak_concurrency`. Prefer async coordination for any coordinator with hold time >60s — thread slots occupied by sleeping coordinators waste memory and starve other work.
-  - **Audit command:** `grep -rn '\.result()' --include="*.py" | grep -v tests/ | grep -v __pycache__` — every hit must be a leaf operation or a coordinator on a different pool from its children.
-  - **Pool observability:** `get_executor_metrics()` returns active count, queue depth, and utilization % for all pools. `log_executor_health()` runs every 60s, warns when any pool exceeds 70% utilization. Wired in `main.py` startup event.
-- **Lane 3 — Lint**: `python scripts/scan_async_blockers.py --dirs routers utils` catches blocking calls in async routes and helpers.
-  The scanner follows direct calls through module-local sync helpers transitively, so moving blocking I/O behind a wrapper is not an escape; offload the helper at the async boundary with `run_blocking`.
-  Run from `backend/` before committing. From the repository root, use `python backend/scripts/scan_async_blockers.py --dirs backend/routers backend/utils`.
+- **Lane 1 — Async HTTP** (`utils/http_client.py`): shared `httpx.AsyncClient` pools; always wrap calls in their semaphore; external targets use `get_webhook_circuit_breaker(url)`. Never `requests.*` or sync `httpx.*` in async code.
+- **Lane 2 — Executors** (`utils/executors.py`): named pools only, never ad-hoc `Thread`/`ThreadPoolExecutor`. `await run_blocking(executor, fn)` when the caller needs the result; `start_background_task(coro, name=...)` for async fire-and-forget (never bare `asyncio.create_task()`); `submit_with_context` only for short sync fire-and-forget.
+  - Worker threads are leaf operations: never `.result()` on another pool from inside a worker. Orchestration stays in async code, and a coordinator never shares a pool with its children.
+  - Long-running pipelines are async coordinators: never hold a pool slot across awaits or for >60s.
+- **Lane 3 — Lint**: `python scripts/scan_async_blockers.py --dirs routers utils` from `backend/` before committing; it follows module-local sync helpers transitively, so offload the helper at the async boundary with `run_blocking`.
 - **Shutdown**: `close_all_clients()` + `shutdown_executors()` wired in `main.py` and `pusher/main.py`.
 
 ## WebSocket Concurrency (Long-Lived Connections)
