@@ -11,9 +11,12 @@ import pytest
 from database import conversations_v3 as store
 from tests.unit.test_conversations_v3_review import builder, source  # noqa: F401  (fixture)
 from utils.conversations.v3 import context, outline, owner_language, service
+from utils.llm.output_language import NON_LANGUAGE_CODES
+from utils.user_language import ACCEPTED_BASE_LANGUAGES, LANGUAGE_NAME_TO_BASE, PRIMARY_LANGUAGE_OPTIONS
 
 AT = datetime(2026, 12, 9, tzinfo=timezone.utc)
 SPEECH = {
+    'af': 'Vandag bespreek ons die plan vir volgende week en wat teen Vrydag gedoen moet word.',
     'en': 'Today we are going over the plan for next week and what has to be done by Friday.',
     'ko': '오늘은 다음 주 계획과 금요일까지 해야 할 일에 대해 이야기하겠습니다 여러분 잘 들어주세요.',
     'ja': '今日は来週の計画と金曜日までにやらなければならないことについて話します。',
@@ -150,6 +153,25 @@ def test_every_named_language_is_a_plain_name():
     assert all(name and '(' not in name for name in outline.LANGUAGE_NAMES.values())
 
 
+def test_outline_language_names_cover_every_accepted_language():
+    accepted = ACCEPTED_BASE_LANGUAGES.union(LANGUAGE_NAME_TO_BASE.values()) - NON_LANGUAGE_CODES
+    for code in accepted:
+        assert outline._language_base(code) == code and outline.LANGUAGE_NAMES[code]
+
+
+@pytest.mark.parametrize('by', ['preference', 'capture'])
+def test_an_accepted_language_outside_the_picker_adds_the_outline_rule(by):
+    assert 'af' not in dict(PRIMARY_LANGUAGE_OPTIONS)
+    segments = [segment(0, 'af'), segment(5, 'af')]
+    group = (
+        stretch(recording('r', segments), preference='af-ZA')
+        if by == 'preference'
+        else stretch(recording('r', segments, language='af-ZA'))
+    )
+    system = outline.messages(group, timezone.utc)[0][1]
+    assert 'Afrikaans (language code af)' in system
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('preference,pinned', [('ko', True), ('', False)])
 async def test_the_builder_pass_pins_the_owners_language_into_the_model_call(builder, monkeypatch, preference, pinned):
@@ -160,6 +182,84 @@ async def test_the_builder_pass_pins_the_owners_language_into_the_model_call(bui
     assert prompts
     system = '\n'.join(text for role, text in prompts[-1] if role == 'system')
     assert (outline.language_rule('ko') in system) is pinned
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'unsettled',
+    [None, 'title_locked', 'overview', 'summary_coverage', 'outline_kind', 'owner_extent', 'stored_outline'],
+)
+async def test_language_fingerprint_miss_reuses_outline_only_for_settled_rows(builder, monkeypatch, unsettled):
+    committed, prompts = builder
+    raw = source()
+    monkeypatch.setattr(owner_language, 'cached_language_preference', lambda uid: 'en')
+    monkeypatch.setattr(store, 'load', lambda uid, **kw: ({'r': raw}, {}, []))
+    assert await service.reconcile('u') == 'committed'
+    [prior], [cached] = committed[-1][4:6]
+    prior.update(status='completed', title_locked=True, summary_covers_through=prior['finished_at'])
+    stored = {
+        'title': 'Saved title',
+        'emoji': '📌',
+        'overview': 'The plan and Friday deadline are recorded.',
+        'sections': [{'heading': 'Deadline', 'body_markdown': 'Friday.'}],
+        'participants': [{'name': 'Sam', 'source': 'transcript'}],
+    }
+    prior['structured'] = dict(stored)
+    if unsettled == 'title_locked':
+        prior['title_locked'] = False
+    elif unsettled == 'overview':
+        prior['structured']['overview'] = ''
+    elif unsettled == 'summary_coverage':
+        prior.pop('summary_covers_through')
+    elif unsettled == 'outline_kind':
+        prior.pop('outline_kind')
+    elif unsettled == 'owner_extent':
+        prior['finished_at'] -= timedelta(seconds=1)
+    prompts.clear()
+
+    def model(uid, prompt):
+        prompts.append(prompt)
+        return (
+            '{"conversations":[{"first_line":1,"title":"Vrydagplan","emoji":"📅","line":"Die plan is vir Vrydag.",'
+            '"kind":"conversation","sections":[{"first_line":1,"title":"Sperdatum"}],"people":["Sam"]}]}'
+        )
+
+    monkeypatch.setattr(owner_language, 'cached_language_preference', lambda uid: 'af')
+    monkeypatch.setattr(service.models, 'outline', model)
+    cached_rows = [] if unsettled == 'stored_outline' else [cached]
+    monkeypatch.setattr(store, 'load', lambda uid, **kw: ({'r': raw}, {prior['id']: prior}, cached_rows))
+    assert await service.reconcile('u') == 'committed'
+    [row], [rekeyed] = committed[-1][4:6]
+    assert row['id'] == prior['id']
+    assert rekeyed['fingerprint'] != cached['fingerprint']
+    if unsettled is None:
+        assert not prompts
+        assert rekeyed['entries'] == cached['entries']
+        assert row['structured'] == stored
+        cached_rows[:] = [rekeyed]
+        assert await service.reconcile('u') == 'committed'
+        assert not prompts
+        gap = timedelta(minutes=20)
+        later = source('later', started_at=raw['started_at'] + gap, finished_at=raw['finished_at'] + gap)
+        monkeypatch.setattr(
+            store, 'load', lambda uid, **kw: ({'r': raw, 'later': later}, {prior['id']: prior}, [cached])
+        )
+        assert await service.reconcile('u') == 'committed'
+        assert len(prompts) == 1
+        assert prompts[0][-1] == ('human', 'Preceding conversation: A plan\nYou made a plan.')
+    else:
+        assert len(prompts) == 1 and rekeyed['entries'] != cached['entries']
+        assert 'Afrikaans (language code af)' in prompts[0][0][1]
+    if unsettled == 'overview':
+        assert row['structured']['overview'] == 'Die plan is vir Vrydag.'
+    if unsettled == 'summary_coverage':
+        assert row['structured'] == {
+            'title': 'Saved title',
+            'emoji': '📌',
+            'overview': stored['overview'],
+            'sections': [{'heading': 'Sperdatum', 'body_markdown': ''}],
+            'participants': [{'name': 'Sam', 'source': 'transcript'}],
+        }
 
 
 def test_the_preference_is_read_once_per_process_window(monkeypatch):

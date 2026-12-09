@@ -644,6 +644,30 @@ def _exclude_unclaimed_backfill_donors(recordings, rows, *, rederive):
     return unclaimed
 
 
+def _can_reuse_unpinned_outline(group, ownership: planner.Ownership) -> bool:
+    lines = group['lines']
+    owner = ownership.owner_of(lines[0])
+    if owner is None or owner['id'] not in ownership.locked_ids or not group['finished']:
+        return False
+    # planner.preserve_finished_windows takes kind from the retained owner. Keep
+    # every line within that owner's existing window and leave new speech to the model.
+    if (
+        ownership.locked_run_end(lines, 0) != len(lines)
+        or lines[0]['start'] < owner['started_at']
+        or group['end'] > owner['finished_at']
+        or not owner.get('outline_kind')
+    ):
+        return False
+    structured = owner.get('structured') or {}
+    covered = owner.get('summary_covers_through')
+    return bool(
+        owner.get('title_locked')  # planner.build takes the prior title and emoji
+        and structured.get('overview')  # planner.build falls back to the outline line for an empty overview
+        and covered
+        and covered >= owner['finished_at']  # planner.build keeps the summary's sections and participants
+    )
+
+
 async def _reconcile_outlines(
     uid,
     key,
@@ -660,6 +684,7 @@ async def _reconcile_outlines(
     unlocked_page,
     retry_failed_outlines,
     flex_owner_deadline,
+    ownership: planner.Ownership | None = None,
     keep_stored=False,
     clock=None,
     end_watch=None,
@@ -703,6 +728,14 @@ async def _reconcile_outlines(
             messages = [*messages, ('human', context.outline_block(group, sources, titles)), *preceding]
             fingerprint = context.cache_key(group, messages)
             hit = saved.get(fingerprint)
+            language = group.get(outline.OUTLINE_LANGUAGE)
+            if hit is None and ownership is not None and language and _can_reuse_unpinned_outline(group, ownership):
+                role, prompt = messages[0]
+                unpinned = [(role, prompt.removesuffix('\n' + outline.language_rule(language))), *messages[1:]]
+                old = saved.get(context.cache_key(group, unpinned))
+                if old and not old.get('preview_key') and not any(e.get('_outline_failed') for e in old['entries']):
+                    # Keep the entries and preceding context intact, and cache under the current keys.
+                    hit = old
         preview = previews.get(preview_key) if preview_key else None
         if preview_key and preview is None and hit is None:
             matched_key = outline.matching_preview(group, unmatched_previews)
@@ -864,6 +897,7 @@ async def _plan_projection(
     lock_delay,
     run_id,
     first_open_gating,
+    ownership: planner.Ownership | None = None,
 ):
     preferred = conversation_id if on_open and custom_timing else None
     revoked_native_ids = {
@@ -873,7 +907,8 @@ async def _plan_projection(
     immutable = {cid: row for cid, row in existing.items() if cid not in revoked_native_ids and cid not in settled_ids}
     # One ownership index per plan (adoption can add rows before a replan), shared by the
     # two-hour cap and both projections below.
-    ownership = planner.Ownership(immutable, recordings, cuts=owner_cuts, silence_gap=silence_gap)
+    if ownership is None:
+        ownership = planner.Ownership(immutable, recordings, cuts=owner_cuts, silence_gap=silence_gap)
     multipart = (
         not derive
         and multipart_transcript_write_enabled(uid)
@@ -1624,6 +1659,24 @@ async def reconcile(
         if any(transcript_multipart.PRIOR_FIELD in row for row in existing.values()):
             await run_blocking(db_executor, store.hydrate_multipart_candidates, uid, existing, groups)
         pass_timing.mark('stretch')
+        ownership = None
+        # Custom timing can refine multiple published cards from the model's partitions.
+        # Without cohesion a model entry can resume the preceding stretch.
+        if (
+            cohesion
+            and not (derive or on_open or custom_timing)
+            and any(row.get('title_locked') for row in existing.values())
+        ):
+            ownership = planner.Ownership(
+                {
+                    cid: row
+                    for cid, row in existing.items()
+                    if not row.get(policy.NATIVE_MANUAL_SETTLED) and not _revoked_native_window(row, recordings)
+                },
+                recordings,
+                cuts=owner_cuts,
+                silence_gap=silence_gap,
+            )
         outlines, cache = await _reconcile_outlines(
             uid,
             key,
@@ -1639,6 +1692,7 @@ async def reconcile(
             unlocked_page=unlocked_page,
             retry_failed_outlines=retry_failed_outlines,
             flex_owner_deadline=flex_owner_deadline,
+            ownership=ownership,
             keep_stored=not derive and reliability_experiments.enabled('outline_keep_stored', uid),
             end_watch=end_watch,
             **({'clock': clock} if lean else {}),
@@ -1683,7 +1737,7 @@ async def reconcile(
             first_open_gating=first_open_gating,
         )
 
-        rows = await plan()
+        rows = await plan(ownership=ownership)
         # A planned id that already exists outside the loaded closure is adopted as the prior once,
         # never overwritten and never retried in a loop (each replan may cost outline work).
         # Backfill never adopts: its rows are stamped backfilled and must not move a live conversation.

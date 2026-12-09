@@ -23,7 +23,7 @@ from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_ST
 from utils.speakers.display import outline_speaker_labels
 from config.output_language import episode_output_language_pinned
 from utils.llm.output_language import capture_output_language, normalize_language
-from utils.user_language import PRIMARY_LANGUAGE_OPTIONS
+from utils.user_language import LANGUAGE_NAME_TO_BASE, PRIMARY_LANGUAGE_OPTIONS
 
 
 def utc(value):
@@ -198,7 +198,10 @@ LANGUAGE_RULE = (
     '"title" and every "line" in {name}, never in English, even though these instructions and examples are '
     'in English. Keep proper names as spoken.'
 )
-LANGUAGE_NAMES = {code: name.split(' (')[0] for code, name in PRIMARY_LANGUAGE_OPTIONS if '-' not in code}
+LANGUAGE_NAMES = {
+    **{code: name.title() for name, code in LANGUAGE_NAME_TO_BASE.items()},
+    **{code: name.split(' (')[0] for code, name in PRIMARY_LANGUAGE_OPTIONS if '-' not in code},
+}
 # Local detection costs about half a millisecond a line and runs on every pass, so it reads the longest lines only.
 LANGUAGE_SAMPLE_LINES = 40
 
