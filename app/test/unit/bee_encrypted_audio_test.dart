@@ -156,11 +156,29 @@ void main() {
       expect(BeeKeyMaterial.parse(b64)!.bytes, vToken);
     });
 
-    test('unusable lengths are refused', () {
+    test('only 16-byte keys and 108-byte tokens are accepted', () {
       expect(BeeKeyMaterial.fromBytes(List<int>.filled(15, 1)), isNull);
       expect(BeeKeyMaterial.fromBytes(List<int>.filled(20, 1)), isNull);
+      expect(BeeKeyMaterial.fromBytes(List<int>.filled(28, 1)), isNull);
+      expect(BeeKeyMaterial.fromBytes(List<int>.filled(64, 1)), isNull);
+      expect(BeeKeyMaterial.fromBytes(List<int>.filled(107, 1)), isNull);
+      expect(BeeKeyMaterial.fromBytes(List<int>.filled(109, 1)), isNull);
       expect(BeeKeyMaterial.parse(''), isNull);
       expect(BeeKeyMaterial.parse('abc'), isNull);
+    });
+  });
+
+  group('device match', () {
+    test('a token matches only the bracelet it names', () {
+      final m = BeeKeyMaterial.fromBytes(vToken)!;
+      expect(m.deviceIdHex, '0102030405060708');
+      expect(m.matchesDevice('0102030405060708'), isTrue);
+      expect(m.matchesDevice('0102030405060708'.toUpperCase()), isTrue);
+      expect(m.matchesDevice('0807060504030201'), isFalse);
+    });
+
+    test('a bare key names no bracelet, so it is not refused', () {
+      expect(BeeKeyMaterial.fromBytes(vKey)!.matchesDevice('0807060504030201'), isTrue);
     });
   });
 
@@ -201,6 +219,24 @@ void main() {
       }
       expect(frames, vStreamFrames);
     });
+
+    test('a false sync word does not stall the stream', () {
+      // A header-like 0xFFF1 whose length field runs to the 8191-byte maximum,
+      // then two real frames. The assembler skips the bad header at once
+      // instead of buffering kilobytes waiting for it.
+      final asm = BeeAdtsAssembler(warmup: 0);
+      final bogus = [0xFF, 0xF1, 0x60, 0x43, 0xFF, 0xFF, 0xFC, 0x00];
+      final out = asm.append([...bogus, ...vStreamFrames[0], ...vStreamFrames[1], ...vStreamFrames[0]]);
+      expect(out.take(2).toList(), vStreamFrames);
+    });
+
+    test('a header with an impossible length is skipped', () {
+      final asm = BeeAdtsAssembler(warmup: 0);
+      // Length 3, shorter than the header itself.
+      final tiny = [0xFF, 0xF1, 0x60, 0x40, 0x00, 0x7F, 0xFC];
+      final out = asm.append([...tiny, ...vStreamFrames[0], ...vStreamFrames[1]]);
+      expect(out.first, vStreamFrames[0]);
+    });
   });
 
   group('BeeDeviceConnection encrypted path', () {
@@ -219,15 +255,20 @@ void main() {
   });
 
   group('firmware gate', () {
-    test('0.6.1+ is unsupported only until a key is stored', () async {
+    test('0.6.1+ is unsupported only until that bracelet has a key', () async {
       final backend = InMemoryBeeSecureBackend();
       BeeKeyStore.backendForTesting = backend;
       final dev = BtDevice(id: 'x', name: 'Bee', type: DeviceType.bee, rssi: -40).copyWith(firmwareRevision: '0.6.19');
+      final other =
+          BtDevice(id: 'y', name: 'Bee', type: DeviceType.bee, rssi: -40).copyWith(firmwareRevision: '0.6.19');
       expect(dev.isBeeFirmwareUnsupported, isTrue);
-      await BeeKeyStore.save(BeeKeyMaterial.fromBytes(vToken)!);
+      await BeeKeyStore.save('x', BeeKeyMaterial.fromBytes(vToken)!);
       expect(dev.isBeeFirmwareUnsupported, isFalse);
-      expect((await BeeKeyStore.load())!.bytes, vToken);
-      await BeeKeyStore.clear();
+      // A key for one bracelet doesn't clear the warning for another.
+      expect(other.isBeeFirmwareUnsupported, isTrue);
+      expect((await BeeKeyStore.load('x'))!.bytes, vToken);
+      expect(await BeeKeyStore.load('y'), isNull);
+      await BeeKeyStore.clear('x');
       expect(dev.isBeeFirmwareUnsupported, isTrue);
     });
 

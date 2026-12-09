@@ -13,16 +13,63 @@ import 'package:omi/utils/logger.dart';
 
 const int beeCmdGetFirmwareVersion = 0xC005;
 
+/// Result of the last encrypted-audio setup for a bracelet. The key page turns
+/// each value into a localized message.
+enum BeeEncryptionStatus {
+  /// Key and session nonce are in place; audio decrypts.
+  ready,
+
+  /// Key and nonce are set, but the bracelet reports Opus, which isn't decoded.
+  opusNotSupported,
+
+  /// The bracelet didn't answer the secure ID request.
+  noSecureIds,
+
+  /// The bracelet already holds a key and no key is stored for it here.
+  sealedNoKey,
+
+  /// The bracelet has no key yet and the stored key isn't a full token.
+  needsFullToken,
+
+  /// The stored token was issued for a different bracelet.
+  wrongDevice,
+
+  /// The bracelet didn't answer the key install.
+  installNoReply,
+
+  /// The bracelet refused the key token.
+  installRejected,
+
+  /// The bracelet didn't send a session nonce.
+  noSessionNonce,
+
+  /// Audio arrives but doesn't decrypt to AAC: the key isn't this bracelet's.
+  keyDoesNotDecrypt,
+
+  /// The setup failed for another reason.
+  setupFailed,
+
+  /// A key was just fetched or saved; it is used on the next connection.
+  keySaved,
+}
+
 class BeeDeviceConnection extends CustomDeviceConnection {
   final _audioBuffer = <int>[];
   String? _cachedFirmwareVersion;
 
-  /// Plain-language result of the last encrypted-audio setup, for the key page.
-  static final ValueNotifier<String?> encryptionStatus = ValueNotifier<String?>(null);
+  /// Result of the last encrypted-audio setup per bracelet (keyed by the Omi
+  /// device id), for the key page.
+  static final ValueNotifier<Map<String, BeeEncryptionStatus>> encryptionStatus =
+      ValueNotifier<Map<String, BeeEncryptionStatus>>(const {});
 
-  /// The bracelet's secure-id device id (hex) from the last handshake, needed as
-  /// the `deviceId` in Bee's /ble/secure-key request. The key page reads it.
-  static final ValueNotifier<String?> secureDeviceIdHex = ValueNotifier<String?>(null);
+  /// Each bracelet's secure-id device id (hex) from its last handshake, keyed by
+  /// the Omi device id. Needed as the `deviceId` in Bee's /ble/secure-key request
+  /// and to check that a stored token belongs to the bracelet.
+  static final ValueNotifier<Map<String, String>> secureDeviceIds = ValueNotifier<Map<String, String>>(const {});
+
+  /// How long the handshake waits for each control reply. The bracelet answers
+  /// within a few hundred milliseconds when it is connected.
+  static const Duration handshakeReplyTimeout = Duration(seconds: 2);
 
   // Encrypted firmware (0.6.1 and later).
   bool _encrypted = false;
@@ -214,9 +261,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
       final adts = beeLooksLikeAdts(plaintext);
       Logger.debug(
           '[Bee] first decrypted packet: ${plaintext.length} bytes, ${adts ? "ADTS ok" : "not ADTS (wrong key?)"}');
-      if (!adts) {
-        _report('Audio is arriving but does not decrypt to AAC. The stored key is probably not this bracelet\'s key.');
-      }
+      if (!adts) _report(device.id, BeeEncryptionStatus.keyDoesNotDecrypt);
     }
     return _adts.append(plaintext);
   }
@@ -227,10 +272,18 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     Logger.debug('[Bee] encrypted audio not decoding: $why');
   }
 
-  static void _report(String status) {
-    Logger.debug('[Bee] $status');
-    encryptionStatus.value = status;
+  static void _report(String deviceId, BeeEncryptionStatus status) {
+    Logger.debug('[Bee] encryption status: ${status.name}');
+    encryptionStatus.value = {...encryptionStatus.value, deviceId: status};
   }
+
+  static void _clearStatus(String deviceId) {
+    if (!encryptionStatus.value.containsKey(deviceId)) return;
+    encryptionStatus.value = Map.of(encryptionStatus.value)..remove(deviceId);
+  }
+
+  /// Whether this connection is still the live link it was when [epoch] was read.
+  bool _stillConnected(int epoch) => status == DeviceConnectionState.connected && connectionEpoch == epoch;
 
   /// Test hook: install a key and nonce as if the handshake had finished.
   @visibleForTesting
@@ -245,30 +298,40 @@ class BeeDeviceConnection extends CustomDeviceConnection {
 
   @override
   Future<void> connect({Function(String deviceId, DeviceConnectionState state)? onConnectionStateChanged}) async {
-    await BeeKeyStore.warmUp();
+    await BeeKeyStore.warmUp(device.id);
     await super.connect(onConnectionStateChanged: onConnectionStateChanged);
+    final epoch = connectionEpoch;
     await _queryFirmwareVersion();
     if (_cachedFirmwareVersion != null) {
       device = device.copyWith(firmwareRevision: _cachedFirmwareVersion);
     }
     try {
-      await _setUpEncryptionIfNeeded();
+      await _setUpEncryptionIfNeeded(epoch);
     } catch (e) {
-      _report('Encrypted audio setup failed: $e');
+      Logger.debug('[Bee] encrypted audio setup failed: $e');
+      _report(device.id, BeeEncryptionStatus.setupFailed);
     }
-    startAudioSubscription();
+    // Always subscribe once setup has finished or failed (pendant audio
+    // retention), but never on a link that dropped while the handshake ran.
+    if (_stillConnected(epoch)) {
+      startAudioSubscription();
+    } else {
+      Logger.debug('[Bee] link dropped during setup; not subscribing to audio');
+    }
   }
 
   /// The encrypted-audio handshake: GetSecureIds, then either reuse the
   /// key a sealed bracelet already has, or install the Bee-signed token on an
   /// unsealed one (0xC018), then GetSessionNonce. Firmware older than 0.6.1
   /// skips all of this and keeps the plain AAC path.
-  Future<void> _setUpEncryptionIfNeeded() async {
+  Future<void> _setUpEncryptionIfNeeded(int epoch) async {
+    final id = device.id;
     final usesEncryption = beeFirmwareUsesEncryption(_cachedFirmwareVersion);
     if (usesEncryption == false) {
-      encryptionStatus.value = null;
+      _clearStatus(id);
       return;
     }
+    if (!_stillConnected(epoch)) return;
 
     final idsReply = await _request(beeCmdGetSecureIds, const []);
     final ids =
@@ -276,32 +339,37 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     if (ids == null) {
       if (usesEncryption == true) {
         _encrypted = true;
-        _report('The bracelet did not answer the secure ID request, so encrypted audio is not set up.');
+        _report(id, BeeEncryptionStatus.noSecureIds);
       }
       return;
     }
     _encrypted = true;
-    secureDeviceIdHex.value = ids.deviceIdHex;
+    secureDeviceIds.value = {...secureDeviceIds.value, id: ids.deviceIdHex};
     Logger.debug('[Bee] secure IDs read, sealed=${ids.isSealed}');
 
-    final material = await BeeKeyStore.load();
+    final material = await BeeKeyStore.load(id);
+    if (material != null && !material.matchesDevice(ids.deviceIdHex)) {
+      // A token only works on the bracelet it was issued for. Don't install it
+      // or decrypt with it.
+      _report(id, BeeEncryptionStatus.wrongDevice);
+      return;
+    }
     if (ids.isSealed) {
       if (material == null) {
-        _report(
-            'This bracelet already has a key. Fetch it with your Bee login, or paste it, under Bee audio key, then reconnect.');
+        _report(id, BeeEncryptionStatus.sealedNoKey);
         return;
       }
     } else {
       // The firmware only takes Bee's full signed token on 0xC018. A bare 16-byte
       // key can decrypt a bracelet already sealed with it, but can't be installed.
       if (material == null || !material.isInstallable) {
-        _report(
-            'This bracelet has no key yet. It needs the full Bee key token (108 bytes), which you can fetch with your Bee login under Bee audio key. A bare 16-byte key is not enough to install.');
+        _report(id, BeeEncryptionStatus.needsFullToken);
         return;
       }
+      if (!_stillConnected(epoch)) return;
       final reply = await _request(beeCmdSetEncryptionKey, material.bytes);
       if (reply == null) {
-        _report('The bracelet did not answer the key install (0xC018).');
+        _report(id, BeeEncryptionStatus.installNoReply);
         return;
       }
       if (reply.isKeyAlreadySet) {
@@ -309,20 +377,23 @@ class BeeDeviceConnection extends CustomDeviceConnection {
         // ADTS and the key page says so.
         Logger.debug('[Bee] key already set on the bracelet; continuing with the stored key');
       } else if (reply.answers != beeCmdSetEncryptionKey) {
-        _report('The bracelet rejected the key token (status 0x${reply.status.toRadixString(16)}).');
+        Logger.debug('[Bee] key install refused, status 0x${reply.status.toRadixString(16)}');
+        _report(id, BeeEncryptionStatus.installRejected);
         return;
       }
     }
 
+    if (!_stillConnected(epoch)) return;
     final nonceReply = await _request(beeCmdGetSessionNonce, const []);
     final nonce = (nonceReply != null && nonceReply.answers == beeCmdGetSessionNonce)
         ? beeParseSessionNonce(nonceReply.payload)
         : null;
     if (nonce == null) {
-      _report('The bracelet did not send a session nonce (0xC019).');
+      _report(id, BeeEncryptionStatus.noSessionNonce);
       return;
     }
 
+    if (!_stillConnected(epoch)) return;
     final stateReply = await _request(beeCmdGetDeviceState, const []);
     final codec = (stateReply != null && stateReply.answers == beeCmdGetDeviceState)
         ? beeParseDeviceStateCodec(stateReply.payload)
@@ -333,11 +404,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     _adts.reset();
     _firstPacketLogged = false;
     _dropLogged = false;
-    if (codec == BeeCodec.opus) {
-      _report('Key and nonce are set, but the bracelet reports Opus audio. This build only decodes AAC from Bee.');
-    } else {
-      _report('Encrypted audio ready (${material.description}).');
-    }
+    _report(id, codec == BeeCodec.opus ? BeeEncryptionStatus.opusNotSupported : BeeEncryptionStatus.ready);
   }
 
   /// Sends one control command and waits for the reply that answers it. Error
@@ -345,7 +412,7 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   /// id, so they count as the answer to whatever is pending; the handshake sends
   /// one command at a time.
   Future<BeeControlMessage?> _request(int command, List<int> payload,
-      {Duration timeout = const Duration(seconds: 5)}) async {
+      {Duration timeout = handshakeReplyTimeout}) async {
     final completer = Completer<BeeControlMessage>();
     final sub = transport.getCharacteristicStream(serviceUuid, controlCharacteristicUuid).listen((data) {
       if (completer.isCompleted) return;
@@ -415,73 +482,54 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   // MARK: - Fetch the key from Bee's server
   //
   // Each path reproduces the Bee app's request for this bracelet's signed key
-  // token (see bee_cloud_api.dart for the full flow), stores the result in secure
-  // storage, and leaves it for the next connection's handshake to install (0xC018)
-  // or decrypt with. The device id comes from the last handshake's secure IDs.
+  // token (see bee_cloud_api.dart for the full flow), checks it was issued for
+  // this bracelet, stores it in secure storage under the bracelet's Omi device
+  // id, and leaves it for the next connection's handshake to install (0xC018) or
+  // decrypt with. The secure device id comes from the bracelet's last handshake.
 
-  /// The main path: a durable session token plus the account recovery
-  /// passphrase. Derives proof/secret itself, verifies them with Bee, and
-  /// fetches the key. Only the session token has to be captured (once).
+  /// The main path: a session token plus the account recovery passphrase.
+  /// Derives proof/secret itself, verifies them with Bee, and fetches the key.
   static Future<BeeKeyMaterial> fetchKeyFromBeeAccountWithPassphrase({
+    required String deviceId,
     required String sessionToken,
     required String passphrase,
   }) async {
+    final secureId = _requireSecureId(deviceId);
     final result = await BeeAccountAuth.fetchBraceletKeyWithPassphrase(
       sessionToken: sessionToken,
       passphrase: passphrase,
-      deviceIdHex: _requireDeviceId(),
+      deviceIdHex: secureId,
     );
-    return _store(result);
+    return _store(deviceId, secureId, result);
   }
 
-  /// Session token plus captured proof/secret, no
-  /// recovery passphrase. Mints a fresh ephemeral from the durable session token.
+  /// Session token plus captured proof/secret, no recovery passphrase.
   static Future<BeeKeyMaterial> fetchKeyFromBeeAccountWithProofSecret({
+    required String deviceId,
     required String sessionToken,
     required String proof,
     required String secret,
   }) async {
+    final secureId = _requireSecureId(deviceId);
     final result = await BeeAccountAuth.fetchBraceletKeyWithProofSecret(
       sessionToken: sessionToken,
       proof: proof,
       secret: secret,
-      deviceIdHex: _requireDeviceId(),
+      deviceIdHex: secureId,
     );
-    return _store(result);
+    return _store(deviceId, secureId, result);
   }
 
-  /// Calls /ble/secure-key directly with captured
-  /// account headers (proof, secret, and an ephemeral or Bearer session token).
-  static Future<BeeKeyMaterial> fetchKeyFromBeeServer({
-    required String host,
-    required String proof,
-    required String secret,
-    required String sessionToken,
-    String? amazonToken,
-  }) async {
-    final token = await BeeCloudApi.fetchBraceletToken(
-      host: host,
-      deviceIdHex: _requireDeviceId(),
-      proof: proof,
-      secret: secret,
-      sessionToken: sessionToken,
-      amazonToken: amazonToken,
-    );
-    return _store(BeeKeyFetchResult(token, host));
-  }
-
-  static String _requireDeviceId() {
-    final id = secureDeviceIdHex.value;
-    if (id == null || id.isEmpty) {
-      throw const BeeCloudException('Connect the bracelet first so Omi knows its device id, then fetch the key.');
-    }
+  static String _requireSecureId(String deviceId) {
+    final id = secureDeviceIds.value[deviceId];
+    if (id == null || id.isEmpty) throw const BeeCloudException(BeeFetchFailure.notConnected);
     return id;
   }
 
-  static Future<BeeKeyMaterial> _store(BeeKeyFetchResult result) async {
-    final material = result.material; // throws BeeCloudException on a bad size
-    await BeeKeyStore.save(material);
-    encryptionStatus.value = 'Fetched ${material.description} from Bee. Reconnect the bracelet to use it.';
+  static Future<BeeKeyMaterial> _store(String deviceId, String secureId, BeeKeyFetchResult result) async {
+    final material = result.materialFor(secureId); // throws on a bad size or another bracelet's token
+    await BeeKeyStore.save(deviceId, material);
+    _report(deviceId, BeeEncryptionStatus.keySaved);
     Logger.debug('[Bee] fetched a ${result.keyToken.length}-byte key token via ${result.apiHost}; stored.');
     return material;
   }

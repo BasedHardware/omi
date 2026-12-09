@@ -3,7 +3,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:omi/services/devices/connectors/bee_protocol.dart';
 import 'package:omi/utils/logger.dart';
 
-/// Where the key store keeps its one value. Swappable so tests need no plugin.
+/// Where the key store keeps its values. Swappable so tests need no plugin.
 abstract class BeeSecureBackend {
   Future<String?> read(String key);
   Future<void> write(String key, String value);
@@ -45,34 +45,37 @@ class InMemoryBeeSecureBackend implements BeeSecureBackend {
   }
 }
 
-/// Holds the Bee bracelet's audio key (or full Bee key token) in secure storage.
+/// Holds each Bee bracelet's audio key (or full Bee key token) in secure
+/// storage, one slot per bracelet, keyed by the bracelet's Omi device id.
 ///
-/// One slot: the stored value is used for whichever Bee connects. A Bee token is
-/// bound to one bracelet, so a second bracelet needs its own key fetched or pasted.
+/// A Bee token is bound to one bracelet, so keys are never shared between
+/// bracelets: each one gets its own key fetched or pasted on its own key page.
 class BeeKeyStore {
-  static const String storageKey = 'bee_audio_key_material_v1';
+  static const String storageKeyPrefix = 'bee_audio_key_material_v2:';
 
   static BeeSecureBackend _backend = _FlutterSecureBackend();
-  static bool _hasKeyCached = false;
+  static final Map<String, bool> _hasKeyCached = {};
 
-  /// Sync view for UI gates (the firmware warning). Kept fresh by [warmUp],
-  /// [load], [save] and [clear].
-  static bool get hasKeyCached => _hasKeyCached;
+  static String storageKeyFor(String deviceId) => '$storageKeyPrefix$deviceId';
+
+  /// Sync view for UI gates (the firmware warning), per bracelet. Kept fresh by
+  /// [warmUp], [load], [save] and [clear].
+  static bool hasKeyCached(String deviceId) => _hasKeyCached[deviceId] ?? false;
 
   static set backendForTesting(BeeSecureBackend backend) {
     _backend = backend;
-    _hasKeyCached = false;
+    _hasKeyCached.clear();
   }
 
-  static Future<void> warmUp() async {
-    await load();
+  static Future<void> warmUp(String deviceId) async {
+    await load(deviceId);
   }
 
-  static Future<BeeKeyMaterial?> load() async {
+  static Future<BeeKeyMaterial?> load(String deviceId) async {
     try {
-      final hex = await _backend.read(storageKey);
+      final hex = await _backend.read(storageKeyFor(deviceId));
       final material = hex == null ? null : BeeKeyMaterial.parse(hex);
-      _hasKeyCached = material != null;
+      _hasKeyCached[deviceId] = material != null;
       return material;
     } catch (e) {
       Logger.debug('[Bee] could not read the stored key: $e');
@@ -80,13 +83,13 @@ class BeeKeyStore {
     }
   }
 
-  static Future<void> save(BeeKeyMaterial material) async {
-    await _backend.write(storageKey, material.hex);
-    _hasKeyCached = true;
+  static Future<void> save(String deviceId, BeeKeyMaterial material) async {
+    await _backend.write(storageKeyFor(deviceId), material.hex);
+    _hasKeyCached[deviceId] = true;
   }
 
-  static Future<void> clear() async {
-    await _backend.delete(storageKey);
-    _hasKeyCached = false;
+  static Future<void> clear(String deviceId) async {
+    await _backend.delete(storageKeyFor(deviceId));
+    _hasKeyCached[deviceId] = false;
   }
 }
