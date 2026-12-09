@@ -158,8 +158,10 @@ jobs:
                   mkdir retry-cap-source
                   git archive "$SOURCE_SHA" backend/charts/monitoring/alert-rules.json backend/charts/monitoring/alerts |
                     tar -xf - -C retry-cap-source
+                  # The pinned definition must still be the one the dispatch commit carries.
                   python3 backend/scripts/provision_retry_cap_alert.py dry-run \
-                    --rules-file retry-cap-source/backend/charts/monitoring/alert-rules.json
+                    --rules-file retry-cap-source/backend/charts/monitoring/alert-rules.json \
+                    --dispatch-rules-file backend/charts/monitoring/alert-rules.json
                   ;;
                 restore)
                   [[ "$SOURCE_RUN_ID" =~ ^[1-9][0-9]*$ ]] || { echo 'restore requires a positive source_run_id' >&2; exit 1; }
