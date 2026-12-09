@@ -14411,6 +14411,11 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearRow(String price, String yearly) {
+    return '初年度$price、以降は年額$yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => '同じプランを年1回のお支払いで';
 
   @override
@@ -14420,6 +14425,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String yearlySwitchPlanValue(String plan, String price) {
     return '$plan、年額$price';
   }
+
+  @override
+  String get yearlySwitchFirstYearLabel => '初年度';
 
   @override
   String get yearlySwitchDueToday => '本日のお支払い';

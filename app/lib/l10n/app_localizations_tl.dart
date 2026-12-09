@@ -14737,6 +14737,11 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearRow(String price, String yearly) {
+    return 'Unang taon $price, pagkatapos $yearly kada taon';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Parehong plan, isang bayad bawat taon';
 
   @override
@@ -14746,6 +14751,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String yearlySwitchPlanValue(String plan, String price) {
     return '$plan, $price bawat taon';
   }
+
+  @override
+  String get yearlySwitchFirstYearLabel => 'Unang taon';
 
   @override
   String get yearlySwitchDueToday => 'Babayaran ngayon';

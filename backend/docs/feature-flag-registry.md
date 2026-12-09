@@ -119,6 +119,7 @@ entries are exempt: they are queued for removal, not running.
 | --- | --- | --- | --- | --- |
 | `onboarding-trial-paywall-after-connect` | undecided | Goal: Conversion | [product/experiments/onboarding-trial-paywall-after-connect.md](../../product/experiments/onboarding-trial-paywall-after-connect.md) | 2026-12-16 |
 | `paywall-variant` | on | uicleanup | [product/experiments/paywall-variant.md](../../product/experiments/paywall-variant.md) | 2026-11-12 |
+| `yearly-switch-price-test` | undecided | Goal: Conversion | [product/experiments/yearly-switch-price-test.md](../../product/experiments/yearly-switch-price-test.md) | 2027-03-09 |
 
 ## Overdue for a decision
 
@@ -141,6 +142,7 @@ and an explicit empty literal renders as `''`.
 | `DAY3_REENGAGEMENT_EMAIL_ENABLED` | Send randomized day-three re-engagement email | backend | env | closed | declared | false | true | — | kill | off | 2026-11-07 | auditfix |
 | `onboarding-trial-paywall-after-connect` | Mobile first-run onboarding experiment, dormant and not ready to enable: the app ignores this rule until a build turns on OnboardingTrialPaywallPlacement.enrollmentBuilt (false today). In a build with it, an account this rule enrolls is split 50/50 on the phone; one half gets the trial paywall and its 30-day downsell when the reader leaves the Connect step, paired or not, the other half keeps them right after sign-up as the measured control. Same page, prices and onboarding source. Default off; absent, inactive or false enrolls nobody and keeps the sign-up order | mobile | posthog | closed | — | — | — | absent (enable) | pending | undecided | 2026-12-16 | Goal: Conversion |
 | `paywall-variant` | Mobile paywall A/B test: control (current PlansSheet) / outline (PR #21412 soft paywall, native) / web (webview paywall whose page is the variant) / trial (native free-trial paywall shown once right after sign-up, Stripe checkout with trial_days). Client-evaluated multivariate flag; control collapses to the shipped sheet, paid readers and App Review builds never see a variant | mobile | posthog | closed | — | — | — | expected (exposure) | graduate | on | 2026-11-12 | uicleanup |
+| `yearly-switch-price-test` | Server-assigned three-way test of the monthly to yearly switch offer for an eligible Omi Pro monthly payer, in Home, Settings and Plans & Billing at once: full_price (today's yearly at US$269.91), first_year_199 (the first year at US$199, then US$269.91) or holdout (no switch offer). Absent, inactive or 0% enrolls nobody and keeps today's offer | backend | posthog | closed | — | — | — | absent (enable) | pending | undecided | 2027-03-09 | Goal: Conversion |
 
 ### rollout
 

@@ -14640,6 +14640,11 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearRow(String price, String yearly) {
+    return 'Pirmieji metai $price, vėliau $yearly per metus';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Tas pats planas, mokama kartą per metus';
 
   @override
@@ -14649,6 +14654,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String yearlySwitchPlanValue(String plan, String price) {
     return '$plan, $price per metus';
   }
+
+  @override
+  String get yearlySwitchFirstYearLabel => 'Pirmieji metai';
 
   @override
   String get yearlySwitchDueToday => 'Mokėti šiandien';

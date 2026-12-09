@@ -14619,6 +14619,11 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearRow(String price, String yearly) {
+    return 'První rok $price, pak $yearly ročně';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Stejný plán, platba jednou ročně';
 
   @override
@@ -14628,6 +14633,9 @@ class AppLocalizationsCs extends AppLocalizations {
   String yearlySwitchPlanValue(String plan, String price) {
     return '$plan, $price ročně';
   }
+
+  @override
+  String get yearlySwitchFirstYearLabel => 'První rok';
 
   @override
   String get yearlySwitchDueToday => 'K úhradě dnes';

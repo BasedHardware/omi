@@ -6649,6 +6649,7 @@ export interface UpdateSummaryRequest {
 
 export interface UpgradeSubscriptionRequest {
   expected_amount_due?: number | null;
+  first_year_offer?: boolean;
   price_id: string;
   promotion_code?: string | null;
   proration_date?: number | null;
@@ -6950,7 +6951,9 @@ export interface YearlySwitchResponse {
   amount_due_today?: number | null;
   currency?: string | null;
   eligible: boolean;
+  experiment_arm?: string | null;
   first_billing_period?: boolean | null;
+  first_year_amount?: number | null;
   monthly_amount?: number | null;
   plan_id?: string | null;
   price_id?: string | null;
@@ -20195,7 +20198,7 @@ export async function upgrade_subscription_endpoint_v1_payments_upgrade_subscrip
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function get_yearly_switch_endpoint_v1_payments_yearly_switch_get(query: { preview?: boolean }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<YearlySwitchResponse> {
+export async function get_yearly_switch_endpoint_v1_payments_yearly_switch_get(query: { preview?: boolean, first_year_offer?: boolean }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<YearlySwitchResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/yearly-switch`;
   const _params = query ? Object.entries(query)

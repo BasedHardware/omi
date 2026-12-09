@@ -14675,6 +14675,11 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearRow(String price, String yearly) {
+    return 'Első év $price, utána évi $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Ugyanaz a csomag, évente egyszer fizetve';
 
   @override
@@ -14684,6 +14689,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String yearlySwitchPlanValue(String plan, String price) {
     return '$plan, évi $price';
   }
+
+  @override
+  String get yearlySwitchFirstYearLabel => 'Első év';
 
   @override
   String get yearlySwitchDueToday => 'Ma fizetendő';

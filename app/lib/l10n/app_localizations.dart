@@ -25941,6 +25941,12 @@ abstract class AppLocalizations {
   /// **'Save {amount} a year with yearly'**
   String yearlySwitchHomeTitle(String amount);
 
+  /// Subtitle of the switch-to-yearly row (Plans & Billing, Settings, Home) for a monthly subscriber offered the first year at a lower price; price is the first-year price and yearly the regular yearly price it renews at, each with its currency, like US$199.00 and US$269.91
+  ///
+  /// In en, this message translates to:
+  /// **'First year {price}, then {yearly} a year'**
+  String yearlySwitchFirstYearRow(String price, String yearly);
+
   /// Second line of the Home row: nothing about the plan changes except billing once a year
   ///
   /// In en, this message translates to:
@@ -25958,6 +25964,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{plan}, {price} a year'**
   String yearlySwitchPlanValue(String plan, String price);
+
+  /// Label of the row in the switch-to-yearly preview that shows the lower price of the first year; the Plan row above shows the yearly price it renews at
+  ///
+  /// In en, this message translates to:
+  /// **'First year'**
+  String get yearlySwitchFirstYearLabel;
 
   /// Label of the amount charged today when switching to yearly
   ///

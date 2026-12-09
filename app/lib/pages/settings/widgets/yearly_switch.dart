@@ -18,14 +18,18 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/experiments/yearly_switch_prompt_gate.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
-import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/billing_price.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 /// Monthly to yearly on the same plan, at the plan's yearly price (backend `utils/yearly_switch.py`).
 /// Offered in Plans & Billing and, behind [YearlySwitchPromptGate], in Settings and in Home's prompt
 /// slot. The confirm sheet shows Stripe's preview: what is charged today, the plan and the renewal date.
+///
+/// The server's switch price test (`utils/yearly_switch_price_test.py`) may offer the first year at a
+/// lower price (`first_year_amount`) or no offer at all (holdout); every read that names an arm records
+/// the PostHog exposure, so all three arms are counted at the same moments.
 
 enum YearlySwitchSurface { home, settings, plans }
 
@@ -36,19 +40,48 @@ typedef YearlySwitchApplier = Future<Map<String, dynamic>?> Function({
   required String priceId,
   required int prorationDate,
   required int expectedAmountDue,
+  required bool firstYearOffer,
 });
 
 Future<Map<String, dynamic>?> _applyYearlySwitch({
   required String priceId,
   required int prorationDate,
   required int expectedAmountDue,
+  required bool firstYearOffer,
 }) =>
     payment_api.upgradeSubscription(
       priceId: priceId,
       switchNow: true,
       prorationDate: prorationDate,
       expectedAmountDue: expectedAmountDue,
+      firstYearOffer: firstYearOffer,
     );
+
+/// Server-assigned arms of the switch price test; registered in `config/feature-flags.yaml`.
+const yearlySwitchPriceTestFlag = 'yearly-switch-price-test';
+
+/// Records the PostHog exposure (once per arm per identity). Test seam.
+@visibleForTesting
+void Function(String key, String arm) yearlySwitchRecordExposure = AnalyticsManager().recordFeatureFlagExposure;
+
+/// Every offer read that names an arm is an exposure, in all three arms alike.
+void _exposed(wire.GeneratedYearlySwitchResponse? offer) {
+  final arm = offer?.experimentArm;
+  if (arm != null && arm.isNotEmpty) yearlySwitchRecordExposure(yearlySwitchPriceTestFlag, arm);
+}
+
+/// The offer's one line: the first-year price and what it renews at, or the yearly saving.
+String yearlySwitchOfferLine(BuildContext context, wire.GeneratedYearlySwitchResponse offer) {
+  final l10n = context.l10n;
+  final firstYear = offer.firstYearAmount;
+  if (firstYear != null && offer.yearlyAmount != null) {
+    return l10n.yearlySwitchFirstYearRow(
+      yearlySwitchMoney(firstYear, offer.currency),
+      yearlySwitchMoney(offer.yearlyAmount!, offer.currency),
+    );
+  }
+  return l10n.yearlySwitchRowSavings(yearlySwitchMoney(offer.savingsAmount!, offer.currency));
+}
 
 bool _usablePreview(wire.GeneratedYearlySwitchResponse? offer) =>
     offer != null &&
@@ -100,6 +133,7 @@ abstract final class YearlySwitchOffers {
     final generation = _generation;
     return _reads.putIfAbsent(key, () async {
       final offer = await (load ?? payment_api.getYearlySwitch)(preview: false);
+      _exposed(offer);
       // A read that began before a switch must not bring the old answer back.
       if (generation != _generation) return offer;
       if (offer != null) _answers[key] = offer;
@@ -225,7 +259,7 @@ class _YearlySwitchSheetState extends State<YearlySwitchSheet> {
         });
         return;
       }
-      final moved = fresh!.amountDueToday != offer.amountDueToday;
+      final moved = fresh!.amountDueToday != offer.amountDueToday || fresh.firstYearAmount != offer.firstYearAmount;
       setState(() {
         _offer = fresh;
         _stale = false;
@@ -240,6 +274,7 @@ class _YearlySwitchSheetState extends State<YearlySwitchSheet> {
         priceId: offer.priceId!,
         prorationDate: offer.prorationDate!,
         expectedAmountDue: offer.amountDueToday!,
+        firstYearOffer: offer.firstYearAmount != null,
       );
     } catch (_) {
       result = null;
@@ -368,6 +403,14 @@ class _YearlySwitchSheetState extends State<YearlySwitchSheet> {
           value: l10n.yearlySwitchPlanValue(plan, yearlySwitchMoney(offer.yearlyAmount!, currency)),
         ),
         Divider(height: 1, thickness: 1, color: OmiColors.border),
+        if (offer.firstYearAmount != null) ...[
+          PlanSwitchFactRow(
+            label: l10n.yearlySwitchFirstYearLabel,
+            value: yearlySwitchMoney(offer.firstYearAmount!, currency),
+            valueKey: const Key('yearly_switch_first_year'),
+          ),
+          Divider(height: 1, thickness: 1, color: OmiColors.border),
+        ],
         PlanSwitchFactRow(
           label: l10n.yearlySwitchDueToday,
           value: dueToday,
@@ -555,6 +598,7 @@ class _YearlySwitchPlansRowState extends State<YearlySwitchPlansRow> {
 
   Future<void> _load(String candidate) async {
     final offer = await (widget.load ?? payment_api.getYearlySwitch)(preview: false);
+    _exposed(offer);
     if (!mounted || _loadedFor != candidate || offer == null || !offer.eligible || offer.savingsAmount == null) return;
     setState(() => _offer = offer);
     _emitShown(YearlySwitchSurface.plans);
@@ -591,7 +635,7 @@ class _YearlySwitchPlansRowState extends State<YearlySwitchPlansRow> {
       child: YearlySwitchRow(
         key: const Key('yearly_switch_plans_row'),
         title: l10n.yearlySwitchTitle,
-        subtitle: l10n.yearlySwitchRowSavings(yearlySwitchMoney(offer.savingsAmount!, offer.currency)),
+        subtitle: yearlySwitchOfferLine(context, offer),
         color: OmiColors.surface2,
         tileColor: OmiColors.surface3,
         onTap: _open,
@@ -776,7 +820,7 @@ class _YearlySwitchHomeRowState extends State<YearlySwitchHomeRow> {
     return HomePromptCardRow(
       key: const ValueKey('yearly_switch_home_row'),
       icon: Icons.event_repeat_outlined,
-      label: l10n.yearlySwitchRowSavings(yearlySwitchMoney(offer.savingsAmount!, offer.currency)),
+      label: yearlySwitchOfferLine(context, offer),
       subtitle: l10n.yearlySwitchHomeSubtitle,
       onTap: _open,
       onDismiss: _dismiss,
@@ -840,7 +884,7 @@ class YearlySwitchSettingsOffer {
       key: const ValueKey('settings_row_yearlySwitch'),
       leading: const FaIcon(FontAwesomeIcons.solidCalendarDays),
       title: l10n.yearlySwitchTitle,
-      subtitle: l10n.yearlySwitchRowSavings(yearlySwitchMoney(offer.savingsAmount!, offer.currency)),
+      subtitle: yearlySwitchOfferLine(context, offer),
       showChevron: true,
       onTap: () async {
         final switched = await showYearlySwitchSheet(

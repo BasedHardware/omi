@@ -14618,6 +14618,11 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearRow(String price, String yearly) {
+    return 'Năm đầu $price, sau đó $yearly mỗi năm';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Cùng gói, thanh toán mỗi năm một lần';
 
   @override
@@ -14627,6 +14632,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String yearlySwitchPlanValue(String plan, String price) {
     return '$plan, $price mỗi năm';
   }
+
+  @override
+  String get yearlySwitchFirstYearLabel => 'Năm đầu';
 
   @override
   String get yearlySwitchDueToday => 'Thanh toán hôm nay';
