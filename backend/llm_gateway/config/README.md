@@ -185,3 +185,25 @@ API references: [create](https://docs.cloud.google.com/vertex-ai/generative-ai/d
 [refresh](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-update).
 The 3.8 minimums follow the ratified 2026-10-15 launch brief; no live cache or
 production-account calls are part of local verification.
+
+## Cache policy and service tier
+
+Every configured lane, including generated lanes, needs exact entries in both
+`lanes` and `service_tiers` in `cache_policies.yaml`. Production config loading
+and Backend Unit Tests reject missing entries. Use `off` for Luna prompts
+without a reusable prefix. When enabling `explicit`, register a probe against
+the static prefix produced by the caller in `check_gateway_cache_contract.py`.
+The check counts source text with the OpenAI tokenizer and requires 1,024
+tokens before transcript, owner context, or other variable input. Existing
+`legacy_explicit` exceptions preserve current cache behavior while those callers
+are migrated. Only the checked-in exceptions may use that mode.
+
+Use `flex` for new Omi-paid background Luna work and send the authenticated
+deadline through the existing background Flex budget path. The executor applies
+the budget, preserves time for Standard, and keeps streaming, tools, BYOK and
+foreground requests out of that path. `flex_first` and `caller_flex` describe
+existing Flex admission paths. The V3 summary retains its separate budget header
+and outline rollout switch. The default for interactive lanes is `standard`.
+
+Run `python -m scripts.check_gateway_cache_contract` from `backend/` with the
+backend environment active.

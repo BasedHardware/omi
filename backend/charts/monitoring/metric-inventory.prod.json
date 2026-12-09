@@ -885,6 +885,8 @@
     "listen_finalization_stale_processing_reconciliations_total",
     "listen_finalization_summary_last_success_timestamp_seconds",
     "listen_quiet_check_arm_total",
+    "llm_gateway_accounted_attempts_total",
+    "llm_gateway_accounted_tokens_total",
     "llm_gateway_accounting_events_total",
     "llm_gateway_cache_attempts_total",
     "llm_gateway_cache_eligible_attempts_total",
