@@ -71,10 +71,12 @@ def wake(source, result):
     safe_metric(lambda: WAKES.labels(source if source in WAKE_SOURCES else 'invalid', result).inc())
 
 
-# Task-name shapes from triggers.enqueue / enqueue_summary. Cloud Tasks sends the short task id in
-# X-CloudTasks-TaskName. The order matters: a wake_key or a late follow-up is appended to a base name.
+# Task-name shapes from triggers.enqueue / enqueue_summary. Cloud Tasks usually sends the short task id in
+# X-CloudTasks-TaskName, though some callers/harnesses pass the full task resource name; accept both.
+# The order matters: a wake_key or a late follow-up is appended to a base name.
 _OWNER = r'conversations-v3-[0-9a-f]{32}'
 _HEX = r'[0-9a-f]{32}'
+_TASK_RESOURCE_PREFIX = re.compile(r'projects/[^/]+/locations/[^/]+/queues/[^/]+/tasks/([^/]+)')
 NAME_CLASSES = (
     ('late', re.compile(rf'{_OWNER}-\d+-late-\d+')),
     ('wake', re.compile(rf'{_OWNER}-.+-wake-{_HEX}')),
@@ -89,11 +91,13 @@ DELIVERY_NAME_CLASSES = tuple(name for name, _ in NAME_CLASSES) + ('unknown',)
 
 
 def name_class(task_name):
-    """The closed class of a reconcile task's short name; ``unknown`` when missing or unrecognized."""
+    """The closed class of a reconcile task's name (short id or Cloud Tasks resource name); ``unknown`` otherwise."""
     if not isinstance(task_name, str) or len(task_name) > 500:
         return 'unknown'
+    resource_match = _TASK_RESOURCE_PREFIX.fullmatch(task_name)
+    short_name = resource_match.group(1) if resource_match else task_name
     for name, pattern in NAME_CLASSES:
-        if pattern.fullmatch(task_name):
+        if pattern.fullmatch(short_name):
             return name
     return 'unknown'
 

@@ -247,8 +247,8 @@ def test_already_pending_wake_racing_active_minute_keeps_durable_work(owner, con
 
     original_enqueue = triggers.enqueue
 
-    def enqueue(uid, *, manual_end_id=None):
-        return original_enqueue(uid, at=now, manual_end_id=manual_end_id)
+    def enqueue(uid, *, manual_end_id=None, source):
+        return original_enqueue(uid, at=now, manual_end_id=manual_end_id, source=source)
 
     with (
         patch.object(store, 'get_firestore_client', return_value=client),

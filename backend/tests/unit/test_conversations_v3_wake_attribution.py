@@ -10,6 +10,7 @@
 
 import ast
 import hashlib
+import os
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -35,61 +36,85 @@ NOW = datetime(2026, 12, 9, 12, 0, 20, tzinfo=timezone.utc)
 # ---- every production call site names its source -------------------------------------------------
 
 
+_IMPORT_TRIGGERS_RE = re.compile(rb'conversations\.v3\s+import\s*(?:\([^)]*\btriggers\b|[^\n]*\btriggers\b)')
+
+
 def _production_files():
-    skip = {'tests', 'testing', '.venv', 'scripts', 'node_modules'}
-    for path in sorted(BACKEND.rglob('*.py')):
-        parts = path.relative_to(BACKEND).parts
-        if parts[0] in skip or any(part.startswith('.') for part in parts):
-            continue
-        text = path.read_text(errors='ignore')
-        if 'v3.triggers' in text or 'v3 import' in text or path.name == 'triggers.py':
-            yield path, text
+    skip = {'tests', 'testing', '.venv', 'scripts', 'node_modules', '__pycache__'}
+    stack = [(str(BACKEND), True)]
+    while stack:
+        current, is_root = stack.pop()
+        with os.scandir(current) as entries:
+            for entry in entries:
+                name = entry.name
+                if name.startswith('.'):
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    if name == '__pycache__' or (is_root and name in skip):
+                        continue
+                    stack.append((entry.path, False))
+                elif name.endswith('.py'):
+                    with open(entry.path, 'rb') as handle:
+                        raw = handle.read()
+                    if (
+                        name == 'triggers.py'
+                        or b'v3.triggers' in raw
+                        or (b'triggers' in raw and _IMPORT_TRIGGERS_RE.search(raw) is not None)
+                    ):
+                        yield Path(entry.path), raw.decode('utf-8', 'ignore')
 
 
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
 
-def _scopes(tree):
-    """Parent map, and each node's chain of enclosing functions (innermost first; None is the module)."""
-    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
-
-    def chain(node):
-        out = []
-        while node in parents:
-            node = parents[node]
-            if isinstance(node, _FUNCTIONS):
-                out.append(node)
-        return out + [None]
-
-    return parents, chain
+def _has_triggers_text(node, lines):
+    start = getattr(node, 'lineno', None)
+    end = getattr(node, 'end_lineno', None)
+    if start is None or end is None:
+        return True
+    return any('triggers' in line for line in lines[start - 1 : end])
 
 
-def _bindings(tree, is_triggers, chain):
-    """Per scope: names imported as a target function, names imported as the triggers module, and names
-    bound locally some other way (an assignment or parameter shadows an outer import)."""
+def _collect_scope_bindings(root_node, is_triggers, lines):
+    """Per function/module scope: imported target names, imported triggers module aliases, and local shadows."""
     imported, modules, local = {}, {}, {}
     if is_triggers:
         imported[None] = {name: name for name in TARGETS}
-    for node in ast.walk(tree):
-        scope = chain(node)[0]
-        if isinstance(node, ast.ImportFrom) and node.module == TRIGGERS_MODULE:
-            for alias in node.names:
-                if alias.name in TARGETS:
-                    imported.setdefault(scope, {})[alias.asname or alias.name] = alias.name
-        elif isinstance(node, ast.ImportFrom) and node.module == 'utils.conversations.v3':
-            for alias in node.names:
-                if alias.name == 'triggers':
-                    modules.setdefault(scope, set()).add(alias.asname or alias.name)
-        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+
+    def collect(node, scope, outer_bound):
+        if isinstance(node, ast.ImportFrom):
+            if node.module == TRIGGERS_MODULE:
+                for alias in node.names:
+                    if alias.name in TARGETS:
+                        imported.setdefault(scope, {})[alias.asname or alias.name] = alias.name
+            elif node.module == 'utils.conversations.v3':
+                for alias in node.names:
+                    if alias.name == 'triggers':
+                        modules.setdefault(scope, set()).add(alias.asname or alias.name)
+            return
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
             local.setdefault(scope, set()).add(node.id)
-        elif isinstance(node, ast.arg):
-            local.setdefault(chain(node)[0], set()).add(node.arg)
+            return
+        if isinstance(node, ast.arg):
+            local.setdefault(scope, set()).add(node.arg)
+            return
+        if isinstance(node, _FUNCTIONS):
+            if not outer_bound and not _has_triggers_text(node, lines):
+                return
+            for child in ast.iter_child_nodes(node):
+                collect(child, node, outer_bound or scope in imported or scope in modules)
+            return
+        now_bound = outer_bound or scope in imported or scope in modules
+        for child in ast.iter_child_nodes(node):
+            collect(child, scope, now_bound)
+
+    collect(root_node, None, is_triggers)
     return imported, modules, local
 
 
 def _resolve(name, scopes, imported, modules, local):
     """('function', target) | ('module', None) | None, by the innermost scope that binds ``name``."""
-    for scope in scopes:
+    for scope in reversed(scopes):
         if name in imported.get(scope, {}):
             return 'function', imported[scope][name]
         if name in modules.get(scope, set()):
@@ -104,28 +129,51 @@ def _call_sites():
     found = []
     for path, text in _production_files():
         tree = ast.parse(text)
-        is_triggers = path.relative_to(BACKEND).as_posix() == 'utils/conversations/v3/triggers.py'
-        parents, chain = _scopes(tree)
-        imported, modules, local = _bindings(tree, is_triggers, chain)
+        rel = path.relative_to(BACKEND)
+        is_triggers = rel.as_posix() == 'utils/conversations/v3/triggers.py'
+        lines = text.splitlines()
+        imported, modules, local = _collect_scope_bindings(tree, is_triggers, lines)
         if not imported and not modules:
             continue
-        for node in ast.walk(tree):
+        func_names = {name for scope_map in imported.values() for name in scope_map}
+        mod_names = {name for scope_set in modules.values() for name in scope_set}
+        bound_scopes = set(imported) | set(modules)
+        scopes = [None]
+
+        def scan(node, parent, active):
             target = None
-            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-                bound = _resolve(node.id, chain(node), imported, modules, local)
-                target = bound[1] if bound and bound[0] == 'function' else None
-            elif isinstance(node, ast.Attribute) and node.attr in TARGETS and isinstance(node.value, ast.Name):
-                bound = _resolve(node.value.id, chain(node), imported, modules, local)
-                target = node.attr if bound and bound[0] == 'module' else None
-            if target is None:
-                continue
-            call = parents.get(node)
-            where = f'{path.relative_to(BACKEND)}:{node.lineno}'
-            if not isinstance(call, ast.Call) or not (call.func is node or node in call.args):
-                found.append((where, target, 'not_called', None))
-                continue
-            keyword = next((kw for kw in call.keywords if kw.arg == 'source'), None)
-            found.append((where, target, keyword.value if keyword else None, chain(call)[0]))
+            if active:
+                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in func_names:
+                    bound = _resolve(node.id, scopes, imported, modules, local)
+                    target = bound[1] if bound and bound[0] == 'function' else None
+                elif (
+                    isinstance(node, ast.Attribute)
+                    and node.attr in TARGETS
+                    and isinstance(node.value, ast.Name)
+                    and node.value.id in mod_names
+                ):
+                    bound = _resolve(node.value.id, scopes, imported, modules, local)
+                    target = node.attr if bound and bound[0] == 'module' else None
+                if target is not None:
+                    where = f'{rel}:{node.lineno}'
+                    if not isinstance(parent, ast.Call) or not (parent.func is node or node in parent.args):
+                        found.append((where, target, 'not_called', None))
+                    else:
+                        keyword = next((kw for kw in parent.keywords if kw.arg == 'source'), None)
+                        found.append((where, target, keyword.value if keyword else None, scopes[-1]))
+            if isinstance(node, _FUNCTIONS):
+                child_active = active or node in bound_scopes
+                if not child_active and not _has_triggers_text(node, lines):
+                    return
+                scopes.append(node)
+                for child in ast.iter_child_nodes(node):
+                    scan(child, node, child_active)
+                scopes.pop()
+            else:
+                for child in ast.iter_child_nodes(node):
+                    scan(child, node, active)
+
+        scan(tree, None, None in bound_scopes)
     return found
 
 
@@ -306,12 +354,26 @@ def test_every_name_triggers_creates_has_its_class(tasks, monkeypatch):
     for kwargs, _ in cases:
         triggers.enqueue('u', **kwargs)
     triggers.enqueue_summary('u', {'id': 'c'}, source='summary_handoff')
+    expected = [expected for _, expected in cases] + ['stage']
     classes = [wake_attribution.name_class(name) for name in tasks.created]
-    assert classes == [expected for _, expected in cases] + ['stage']
+    assert classes == expected
+    resource_classes = [
+        wake_attribution.name_class(f'projects/p/locations/us-central1/queues/q/tasks/{name}') for name in tasks.created
+    ]
+    assert resource_classes == expected
 
 
 @pytest.mark.parametrize(
-    'name', [None, '', '12345678901234567890', 'conversations-v3-sweep', 'conversations-v3-abc-1', 'x' * 600]
+    'name',
+    [
+        None,
+        '',
+        '12345678901234567890',
+        'conversations-v3-sweep',
+        'conversations-v3-abc-1',
+        'bogus/prefix/conversations-v3-0123456789abcdef0123456789abcdef-12345',
+        'x' * 600,
+    ],
 )
 def test_missing_or_unrecognized_names_are_unknown(name):
     assert wake_attribution.name_class(name) == 'unknown'
