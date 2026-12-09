@@ -782,7 +782,9 @@ def _finish_shaped_notes(
     for event in structured.events:
         event.duration = min(event.duration, 180)
         event.created = False
-    followups_section.enforce(structured, (inputs or {}).get('quality_rules'))
+    followups_section.enforce(
+        structured, (inputs or {}).get('quality_rules'), transcript=(inputs or {}).get('transcript')
+    )
     structured.overview = render_sections_markdown(structured.sections) or structured.overview
     # Provisional meeting identities ride the parsed structure to the save seam
     # as server-only context (outside the client/model schema): roster entries,

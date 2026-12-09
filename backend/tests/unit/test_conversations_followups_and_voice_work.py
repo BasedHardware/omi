@@ -254,3 +254,30 @@ def test_notes_carry_the_rule_and_produce_no_task_rows(monkeypatch, packet_mode)
     _, structured = _notes(monkeypatch, reply, **quality_levers.notes_inputs(card(kind='background')))
     assert [s.heading for s in structured.sections] == ['Supplier review']
     assert structured.action_items == []
+
+
+def test_followups_drop_named_subjects_and_ungrounded_proper_nouns():
+    structured = SimpleNamespace(
+        sections=[
+            SimpleNamespace(
+                heading='Follow-ups mentioned',
+                body_markdown='\n'.join(
+                    [
+                        '- Follow up on the Acme invoice before Monday',
+                        '- Alice agreed to send the updated draft',
+                        '- Check the pricing sheet with PhantomCorp',
+                        '- Someone agreed to share the timeline',
+                    ]
+                ),
+            )
+        ]
+    )
+    followups_section.enforce(
+        structured,
+        followups_section.FOLLOWUPS_RULE,
+        transcript='We reviewed the Acme invoice and timeline today.',
+    )
+    assert structured.sections[0].body_markdown.splitlines() == [
+        '- Follow up on the Acme invoice before Monday',
+        '- Someone agreed to share the timeline',
+    ]

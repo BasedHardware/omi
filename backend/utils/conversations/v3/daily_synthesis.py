@@ -60,12 +60,14 @@ Rules:
 - Merge episodes only when they share the same actual subject, never because they happened close together in time.
   Keep unrelated subjects (for example a database migration and app visuals, or personal taxes and a company
   wind-down) in separate threads.
-- "duration" is each episode's length. Never omit a major conversation (30 minutes or longer), a cluster of 3 or
-  more episodes on one theme or event, or any concrete decision or discussion about money, spend, pricing,
-  contracts, or hiring. When the thread limit is tight, at minimum name such a cluster in "day_narrative".
+- "duration" is each episode's length. Never omit a major real conversation (30 minutes or longer), a cluster of 3 or
+  more real conversation episodes on one theme or event, or any concrete decision or discussion about money, spend,
+  pricing, budgets, contracts, or hiring. Every money/spend/budget decision MUST appear in a thread or explicitly in
+  "day_narrative". When the thread limit is tight, at minimum name any omitted cluster in "day_narrative".
 - Deduplicate themes that recur across multiple episodes into one coherent thread.
 - Keep owner vs other people's facts strictly distinct; omit uncertain identity guesses rather than inventing names.
-- Never include media, bystander, or noise artifacts (they are already excluded upstream)."""
+- Media exclusion overrides the cluster rule: NEVER include media, film, TV, movie, podcast, bystander, or noise
+  clips — even when 3 or more media clips appear in a row."""
 
 
 def _field(row: Any, name: str, default: Any = None) -> Any:

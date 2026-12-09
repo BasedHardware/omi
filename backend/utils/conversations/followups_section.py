@@ -36,6 +36,56 @@ VOICE_WORK_FOLLOWUPS_RULE = (
 
 SECOND_PERSON = re.compile(r"\b(?:you|your|yours|yourself|yourselves|you're|you'll|you've|you'd)\b", re.IGNORECASE)
 _BULLET = re.compile(r'^\s*(?:[-*•]|\d+[.)])\s+')
+_NAMED_SUBJECT = re.compile(
+    r'^\s*(?:[-*•]|\d+[.)])\s+([A-Z][a-z]{2,})(?:\s+[A-Z][a-z]{2,})?\s+'
+    r'(?:will|agreed|promised|needs|should|plans|offered|committed|is\s+going)\b'
+)
+_GENERIC_SUBJECTS = frozenset(
+    {
+        'someone',
+        'somebody',
+        'anyone',
+        'everyone',
+        'they',
+        'team',
+        'staff',
+        'support',
+        'engineering',
+        'design',
+        'sales',
+        'legal',
+        'finance',
+        'ops',
+        'management',
+        'leadership',
+        'product',
+        'marketing',
+    }
+)
+_PROPER_NOUN = re.compile(r'\b([A-Z][A-Za-z]{2,})\b')
+_CALENDAR_WORDS = frozenset(
+    {
+        'monday',
+        'tuesday',
+        'wednesday',
+        'thursday',
+        'friday',
+        'saturday',
+        'sunday',
+        'january',
+        'february',
+        'march',
+        'april',
+        'may',
+        'june',
+        'july',
+        'august',
+        'september',
+        'october',
+        'november',
+        'december',
+    }
+)
 
 
 def eligible(conversation: Any) -> bool:
@@ -65,13 +115,43 @@ def _is_followups(section: Any) -> bool:
     )
 
 
-def _bullets(body: str) -> list[str]:
+def _has_named_subject(line: str) -> bool:
+    match = _NAMED_SUBJECT.match(line)
+    return bool(match and match.group(1).casefold() not in _GENERIC_SUBJECTS)
+
+
+def _has_ungrounded_proper_noun(line: str, transcript_lower: str | None) -> bool:
+    if not transcript_lower:
+        return False
+    body = _BULLET.sub('', line, count=1).strip()
+    parts = body.split(None, 1)
+    tail = parts[1] if len(parts) > 1 else ''
+    for token in _PROPER_NOUN.findall(tail):
+        if token.isupper():
+            continue
+        low = token.casefold()
+        if low in _CALENDAR_WORDS or low in _GENERIC_SUBJECTS:
+            continue
+        if low not in transcript_lower:
+            return True
+    return False
+
+
+def _bullets(body: str, transcript: str | None = None) -> list[str]:
     lines = [line.strip() for line in str(body or '').splitlines() if line.strip()]
-    kept = [line for line in lines if _BULLET.match(line) and not SECOND_PERSON.search(line)]
+    transcript_lower = transcript.casefold() if isinstance(transcript, str) and transcript.strip() else None
+    kept = [
+        line
+        for line in lines
+        if _BULLET.match(line)
+        and not SECOND_PERSON.search(line)
+        and not _has_named_subject(line)
+        and not _has_ungrounded_proper_noun(line, transcript_lower)
+    ]
     return kept[:MAX_FOLLOWUPS]
 
 
-def enforce(structured: Any, quality_rules: Any) -> Any:
+def enforce(structured: Any, quality_rules: Any, *, transcript: str | None = None) -> Any:
     """Apply the follow-ups contract to the notes in place; other sections are untouched."""
     sections = list(getattr(structured, 'sections', None) or ())
     if not any(_is_followups(section) for section in sections):
@@ -82,7 +162,7 @@ def enforce(structured: Any, quality_rules: Any) -> Any:
         if not _is_followups(section):
             kept.append(section)
             continue
-        bullets = _bullets(section.body_markdown) if allowed else []
+        bullets = _bullets(section.body_markdown, transcript=transcript) if allowed else []
         if bullets:
             section.body_markdown = '\n'.join(bullets)
             kept.append(section)

@@ -760,11 +760,12 @@ def test_synthesis_asks_for_up_to_ten_merged_threads_with_recall_and_subject_rul
     assert '"threads": [{"ids"' in prompt
     assert 'up to 8-10' in prompt and 'targeting about 8' in prompt
     assert '"episodes": [{"id"' not in prompt
-    assert '30 minutes or longer' in prompt and '3 or\n  more episodes' in prompt
-    assert 'money, spend, pricing,\n  contracts, or hiring' in prompt
+    assert '30 minutes or longer' in prompt and '3 or\n  more real conversation episodes' in prompt
+    assert 'Media exclusion overrides the cluster rule' in prompt
+    assert 'money, spend,\n  pricing, budgets, contracts, or hiring' in prompt
     assert 'share the same actual subject, never because they happened close together' in prompt
     assert 'Each episode id belongs to at most one thread' in prompt
-    assert 'Never include media, bystander, or noise artifacts' in prompt
+    assert 'NEVER include media, film, TV, movie, podcast, bystander, or noise' in prompt
 
 
 def test_synthesis_episodes_carry_rounded_duration():
