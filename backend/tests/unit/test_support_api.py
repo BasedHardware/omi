@@ -836,8 +836,9 @@ def test_held_upload_cancel_happy_path_runs_the_owner_cancel_under_the_gate(api,
     response = _post(api, f'/v1/support/held-uploads/{UID}/cancel', body)
     assert response.status_code == 200, response.text
     result = response.json()
-    assert [row['job_id'] for row in result['cancelled']] == ['job-a', 'job-b']
-    assert {row['outcome'] for row in result['cancelled']} == {'cancelled'}
+    assert [row['job_id'] for row in result['results']] == ['job-a', 'job-b']
+    assert {row['outcome'] for row in result['results']} == {'cancelled'}
+    assert result['cancelled'] == 2 and result['erasure_pending'] == 0
     assert held.gate == [(UID, 'audio_conversation_deletion')]
     assert held.cancelled == [(UID, 'job-a', 'eraser', 1000.0), (UID, 'job-b', 'eraser', 1000.0)]
     [record] = api.audit.records()

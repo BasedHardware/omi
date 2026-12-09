@@ -211,4 +211,4 @@ def cancel(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
         erasure_pending=sum(1 for row in results if row['erasure'] == 'pending'),
         not_cancelled=sum(1 for outcome in outcomes if outcome != owner_cancel.Outcome.CANCELLED.value),
     )
-    return {'uid': args.uid, 'cancelled': results, **record.summary}
+    return {'uid': args.uid, **record.summary, 'results': results}
