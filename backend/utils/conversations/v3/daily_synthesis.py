@@ -6,7 +6,11 @@ summary window ends), feeds voice work as compact titles only, and runs ``DAILY_
 the existing ``daily_summary`` model: no extra hop. ``summary_fields`` maps the reply onto the stored DailySummary
 shape and validates it against ``DailySummaryResponse``; None (off, nothing admitted, an unusable reply or a
 provider error) sends the caller to the legacy generator, and a failure is counted as a fallback. Over
-``MAX_EPISODES``, the newest episodes are kept.
+``MAX_EPISODES``, the newest episodes are kept. A card under the Home word minimum stays out unless it carries an
+action item, and the reply names at most ``MAX_THREADS`` threads (each one or more episodes) as highlights.
+
+Rows from before the local day are not a window bug here: the caller reads the since-last-recap window
+(``utils.other.recap_window``), which starts where the previous stored recap ended.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from config.conversations_v3 import daily_synthesis_enabled
 from models.daily_summary import DailySummaryResponse
 from utils.conversations import admission
 from utils.conversations.summary_selection import select_primary_summary
+from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS
 from utils.llm.clients import get_llm
 from utils.llm.usage_tracker import Features, track_usage
 from utils.observability.fallback import record_fallback
@@ -30,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 CLOCK_ANOMALY = timedelta(hours=4)
 MAX_EPISODES = 80
+MAX_THREADS = 8
 # ``database.auth.get_user_name``'s default for an account with no name.
 UNNAMED_OWNER = 'the user'
 
@@ -43,10 +49,12 @@ Return strictly valid JSON:
   "key_decisions_and_facts": ["deduplicated durable facts/decisions about the owner from today"],
   "open_action_items": ["deduplicated owner-committed action items across today's episodes"],
   "voice_work_summary": "optional 1-2 sentence footnote summarizing coding/AI dictation if any voice_work episodes were provided, else null",
-  "episodes": [{"id": "episode_id", "local_time": "HH:MM", "title": "short title", "one_liner": "<= 20 words"}]
+  "threads": [{"ids": ["episode_id", "..."], "local_time": "HH:MM", "title": "short title", "one_liner": "<= 20 words"}]
 }
 
 Rules:
+- "threads": at most 8, the day's most consequential threads, in time order. Merge the episodes of one thread into one
+  entry listing all their ids; never list every episode, and leave out passing fragments.
 - Deduplicate themes that recur across multiple episodes into one coherent thread.
 - Keep owner vs other people's facts strictly distinct; omit uncertain identity guesses rather than inventing names.
 - Never include media, bystander, or noise artifacts (they are already excluded upstream)."""
@@ -83,6 +91,10 @@ def select(conversations: Sequence[Any], start: datetime | None, end: datetime |
             continue
         if clock_anomaly(conversation, start, end):
             continue
+        if _field(conversation, 'home_hidden_reason') in BELOW_MINIMUM_REASONS and not _structured(
+            conversation, 'action_items'
+        ):
+            continue  # a fragment under the Home word minimum, unless it carries an action item
         (voice_work if _field(conversation, 'kind') == 'voice_work' else episodes).append(conversation)
     order = lambda row: _utc(_field(row, 'started_at')) or datetime.min.replace(tzinfo=timezone.utc)
     # The newest MAX_EPISODES, still in time order (as ``daily_summary_budget`` keeps them).
@@ -150,14 +162,17 @@ def parse(content: str) -> dict[str, Any]:
     if not isinstance(data, dict) or not str(data.get('headline') or '').strip():
         raise ValueError('daily_synthesis_invalid')
     strings = lambda key: [' '.join(str(item).split()) for item in data.get(key) or [] if str(item).strip()]
-    episodes = [
+    # "threads" (ids lists); an "episodes" reply (one id each) is read the same way.
+    rows = data.get('threads') if isinstance(data.get('threads'), list) else data.get('episodes')
+    ids_of = lambda item: item['ids'] if isinstance(item.get('ids'), list) else [item.get('id')]
+    threads = [
         {
-            'id': str(item.get('id') or ''),
+            'ids': [str(i) for i in ids_of(item) if i],
             'local_time': str(item.get('local_time') or ''),
             'title': str(item.get('title') or ''),
             'one_liner': ' '.join(str(item.get('one_liner') or '').split()[:20]),
         }
-        for item in data.get('episodes') or []
+        for item in (rows if isinstance(rows, list) else [])
         if isinstance(item, Mapping)
     ]
     voice = data.get('voice_work_summary')
@@ -167,7 +182,7 @@ def parse(content: str) -> dict[str, Any]:
         'key_decisions_and_facts': list(dict.fromkeys(strings('key_decisions_and_facts'))),
         'open_action_items': list(dict.fromkeys(strings('open_action_items'))),
         'voice_work_summary': str(voice).strip() if isinstance(voice, str) and voice.strip() else None,
-        'episodes': episodes,
+        'threads': threads,
     }
 
 
@@ -182,8 +197,10 @@ def default_invoke(prompt: Sequence[tuple[str, str]], uid: str | None = None) ->
 def to_summary_fields(synthesis: Mapping[str, Any], episodes: Sequence[Any]) -> dict[str, Any]:
     """The DailySummary fields this synthesis fills (headline, overview, highlights, decisions).
 
-    An episode whose id is not one of the supplied positional ids is omitted: it names nothing that happened."""
+    An id that is not one of the supplied positional ids is dropped, and a thread left with none is omitted: it
+    names nothing that happened. At most ``MAX_THREADS`` highlights."""
     ids = {str(number): str(_field(row, 'id') or '') for number, row in enumerate(episodes, 1)}
+    linked = [(item, list(dict.fromkeys(ids[i] for i in item['ids'] if ids.get(i)))) for item in synthesis['threads']]
     overview = synthesis['day_narrative']
     if synthesis.get('voice_work_summary'):
         overview = (overview + '\n\n' + synthesis['voice_work_summary']).strip()
@@ -196,11 +213,11 @@ def to_summary_fields(synthesis: Mapping[str, Any], episodes: Sequence[Any]) -> 
                 'topic': item['title'] or item['local_time'],
                 'emoji': '💡',
                 'summary': item['one_liner'],
-                'conversation_ids': [ids[item['id']]],
+                'conversation_ids': conversation_ids,
             }
-            for item in synthesis['episodes']
-            if ids.get(item['id'])
-        ],
+            for item, conversation_ids in linked
+            if conversation_ids
+        ][:MAX_THREADS],
         'decisions_made': [
             {'decision': fact, 'conversation_id': None} for fact in synthesis['key_decisions_and_facts']
         ],

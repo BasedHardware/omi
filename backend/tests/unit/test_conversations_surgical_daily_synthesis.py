@@ -744,6 +744,56 @@ def test_synthesis_keeps_carried_conversations_and_drops_only_future_skew():
     assert [row.id for row in episodes] == ['synthetic-1']
 
 
+def test_synthesis_leaves_out_sub_minimum_fragments_unless_they_carry_an_action_item():
+    end = START + timedelta(hours=12)
+    full, tasked, fragment = (_episode(number, minutes=10 * number) for number in (1, 2, 3))
+    full.home_hidden_reason = 'conversation'
+    tasked.home_hidden_reason = 'below_word_minimum'  # keeps its synthetic follow-up
+    fragment.home_hidden_reason = 'uncertain_background_below_word_minimum'
+    fragment.structured.action_items = []
+    episodes, _ = daily_synthesis.select([full, tasked, fragment], START, end)
+    assert [row.id for row in episodes] == ['synthetic-1', 'synthetic-2']
+
+
+def test_synthesis_asks_for_at_most_eight_merged_threads():
+    assert '"threads": [{"ids"' in daily_synthesis.DAILY_SYNTHESIS_SYSTEM_PROMPT
+    assert 'at most 8' in daily_synthesis.DAILY_SYNTHESIS_SYSTEM_PROMPT
+    assert '"episodes": [{"id"' not in daily_synthesis.DAILY_SYNTHESIS_SYSTEM_PROMPT
+
+
+def test_synthesis_threads_map_validated_ids_and_cap_at_eight():
+    day = [_episode(number, minutes=number) for number in range(1, 13)]
+    end = START + timedelta(hours=12)
+    threads = [{'ids': ['1', '2', '2', '99'], 'local_time': '09:01', 'title': 'Merged', 'one_liner': 'One thread.'}]
+    threads.append({'ids': ['77'], 'local_time': '09:02', 'title': 'Invented', 'one_liner': 'Nothing.'})
+    threads += [{'ids': [str(n)], 'local_time': '10:00', 'title': f'T{n}', 'one_liner': 'x'} for n in range(3, 13)]
+    reply = {**REPLY, 'threads': threads}
+    reply.pop('episodes')
+    fields = daily_synthesis.summary_fields(
+        'u', day, tz=timezone.utc, start=START, end=end, invoke=lambda p: json.dumps(reply)
+    )
+    assert fields is not None
+    highlights = fields['highlights']
+    assert len(highlights) == daily_synthesis.MAX_THREADS == 8
+    assert highlights[0]['conversation_ids'] == ['synthetic-1', 'synthetic-2']
+    assert 'Invented' not in json.dumps(fields)
+    supplied = {row.id for row in day}
+    assert all(cid in supplied for h in highlights for cid in h['conversation_ids'])
+
+
+def test_synthesis_with_no_usable_threads_still_serves_and_unknown_shapes_fall_back():
+    end = START + timedelta(hours=12)
+    reply = {**REPLY, 'threads': 'not a list'}
+    reply.pop('episodes')
+    fields = daily_synthesis.summary_fields(
+        'u', _day(), tz=timezone.utc, start=START, end=end, invoke=lambda p: json.dumps(reply)
+    )
+    assert fields is not None and fields['highlights'] == []
+    assert (
+        daily_synthesis.summary_fields('u', _day(), tz=timezone.utc, start=START, end=end, invoke=lambda p: '') is None
+    )
+
+
 def test_synthesis_passes_the_depth_rule_as_its_own_system_message():
     prompts = []
     end = START + timedelta(hours=12)
