@@ -616,7 +616,9 @@ def _envelope_settlement_allowed(position_proof: bool, duplicate_mode: str, clai
     return not any(outcome == 'conflict' and seconds > 0 for (_, outcome), seconds in measured.items())
 
 
-async def _settlement_outcome(uid, conversation_id, content_id, paths, jobs, store) -> tuple[str, float, str]:
+async def _settlement_outcome(
+    uid, conversation_id, content_id, paths, jobs, store
+) -> tuple[str, float, str, str | None, tuple[int, int] | None]:
     """v2 proof for a committed hold. Uncovered outcomes are memoized under the
     coverage-wait key (same bytes, same record units); never raises."""
     try:
@@ -625,14 +627,14 @@ async def _settlement_outcome(uid, conversation_id, content_id, paths, jobs, sto
         if identity is not None:
             key = 'envelope_v2:' + _coverage_wait_key(uid, conversation_id, content_id, jobs, identity)
         if key is not None and await run_blocking(db_executor, cached_coverage_wait, key):
-            return 'memo_uncovered', 0.0, 'hit'
+            return 'memo_uncovered', 0.0, 'hit', key, identity
         outcome, speech = await record_wal_handoff.coverage(paths, jobs, store)
         if key is not None and outcome in record_wal_settle.UNCOVERED:
             await run_blocking(db_executor, remember_coverage_wait, key)
-        return outcome, speech, 'miss' if key is not None else 'off'
+        return outcome, speech, 'miss' if key is not None else 'off', key, identity
     except Exception as error:
         logger.warning('event=record_wal_settle outcome=check_failed exception_type=%s', type(error).__name__)
-        return 'check_failed', 0.0, 'off'
+        return 'check_failed', 0.0, 'off', None, None
 
 
 def _coverage_pending(uid, conversation_id, content, key, identity, *, memo):
@@ -705,15 +707,20 @@ async def _answer_registered_upload(
                 # The record is closed with every unit committed (checked above).
                 # Contract B29: the exact originals are committed before any
                 # decode, so a failed check below only leaves them held and pending.
-                outcome, speech, memo = await _settlement_outcome(uid, conversation_id, content_id, paths, jobs, store)
+                outcome, speech, memo, key, identity = await _settlement_outcome(
+                    uid, conversation_id, content_id, paths, jobs, store
+                )
                 if await record_wal_handoff.settle(
                     store=store, uid=uid, held=held, outcome=outcome, speech_seconds=speech
                 ):
                     return covered_response()
-                if outcome in record_wal_settle.UNCOVERED or outcome == 'memo_uncovered':
-                    # A polling receipt cannot recheck coverage. Keep the
-                    # originals and their reservation, and let the phone retry.
-                    response = _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content, path='coverage', memo=memo)
+                if held.get('reason_code') == record_wal_handoff.receipts.PENDING_REASON or (
+                    outcome in record_wal_settle.UNCOVERED or outcome == 'memo_uncovered'
+                ):
+                    # A polling receipt cannot recheck coverage or retry a failed
+                    # check/settlement write. Keep the originals and their
+                    # reservation, and let the phone retry.
+                    response = _coverage_pending(uid, conversation_id, content, key, identity, memo=memo)
                     response.handoff_held = True
                     return response
             return start_response(held)

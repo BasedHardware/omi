@@ -501,7 +501,8 @@ async def test_privacy_change_before_settlement_keeps_files_held(covered, monkey
 
     monkeypatch.setattr(database, 'settle', blocked)
     response = await covered.upload()
-    assert response.status_code == 202
+    assert response.status_code == 503
+    assert json.loads(response.body)['code'] == 'record_capture_pending'
     assert all(row['state'] == 'pending' for row in covered.rows('wal_obligations').values())
     monkeypatch.setattr(database, 'settle', real)
 
@@ -548,7 +549,8 @@ async def test_originals_are_committed_before_the_settle_proof_decodes(covered):
 async def test_a_decode_failure_after_commit_keeps_the_original_and_obligation_then_a_retry_settles(covered):
     covered.check.side_effect = RuntimeError('synthetic decode failure')
     response = await covered.upload()
-    assert response.status_code == 202 and json.loads(response.body)['status'] == 'processing'
+    assert response.status_code == 503 and json.loads(response.body)['code'] == 'record_capture_pending'
+    assert getattr(response, 'handoff_held', False) is True
     assert len(covered.bucket.rows) == 2
     assert all(row['state'] == 'pending' for row in covered.rows('wal_obligations').values())
     assert capacity.sample(covered.client)['files'] == 2
@@ -556,6 +558,17 @@ async def test_a_decode_failure_after_commit_keeps_the_original_and_obligation_t
     assert (await covered.upload()).status_code == 200
     assert len(covered.bucket.rows) == 2  # retained; nothing written twice
     assert capacity.sample(covered.client) == {'bytes': 0, 'files': 0}
+
+
+async def test_uncovered_handoff_503_carries_retry_coverage_for_precheck(covered, monkeypatch):
+    monkeypatch.setenv('SYNC_RECORD_COVERAGE_WAIT_MEMO', 'true')
+    covered.outcome['value'] = (settle.OUTSIDE, 1.5)
+    response = await covered.upload()
+    assert response.status_code == 503
+    assert getattr(response, 'handoff_held', False) is True
+    assert response.retry_coverage is not None
+    owner, key, total_bytes = response.retry_coverage
+    assert owner and key.startswith('envelope_v2:') and total_bytes > 0
 
 
 # --- read-only shadow (RECORD_WAL_SETTLE_SHADOW_PERCENT) --------------------------------
