@@ -1,8 +1,9 @@
 """Golden behavior of payment.py at origin/main e52113704226, before extraction.
 
 These assertions intentionally preserve uncomfortable behavior (trialing grants
-paid access, past_due loses it, and old same-subscription events overwrite newer
-ones). Changing those is a separate product/bug-fix review, not a refactor.
+paid access, past_due loses it). Changing those is a separate product/bug-fix
+review, not a refactor. Old same-subscription events still overwrite newer ones
+unless Stripe's live state proves the event late (#27851, tests below).
 """
 
 import asyncio
@@ -194,6 +195,86 @@ def test_out_of_order_same_subscription_is_currently_last_delivery_wins(lane):
     lane.event = event(EVENTS[0], 'incomplete', created=NOW - 50)
     run(lane)
     assert lane.current.plan == PlanType.basic
+
+
+def _live_paid(sub_id='sub-current'):
+    return Subscription(
+        plan=PlanType.plus,
+        stripe_subscription_id=sub_id,
+        current_price_id='price_plus',
+        current_period_end=NOW + 100,
+        limits=PlanLimits(transcription_seconds=123),
+    )
+
+
+@pytest.mark.parametrize('status', ['past_due', 'unpaid', 'incomplete', 'canceled'])
+def test_late_downgrade_of_a_subscription_stripe_lists_active_keeps_the_live_state(lane, monkeypatch, status):
+    """#27851: Stripe retries and reorders deliveries. A past_due event that arrives after the owner
+    paid must not write the paying owner back to Basic, nor send a declined-payment push."""
+    pushes = []
+
+    async def push(*args, **kwargs):
+        pushes.append(args)
+
+    monkeypatch.setattr(payment, '_schedule_payment_recovery_notification', push)
+    lane.current = _live_paid()
+    lane.replacement = _live_paid()
+    lane.event = event(EVENTS[1], status, created=NOW - 50)
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.model_dump_json() == _live_paid().model_dump_json()
+    assert [name for name, _ in lane.calls] == ['conversations', 'memories', 'actions', 'write', 'credits', 'fair_use']
+    assert pushes == []
+
+
+def test_late_downgrade_kill_switch_restores_last_delivery_wins(lane, monkeypatch):
+    monkeypatch.setenv(payment.late_subscription_event.GUARD, 'false')
+    lane.current = _live_paid()
+    lane.replacement = _live_paid()
+    lane.event = event(EVENTS[1], 'past_due', created=NOW - 50)
+    run(lane)
+    assert lane.current.plan == PlanType.basic
+
+
+@pytest.mark.parametrize('live_status', ['canceled', 'past_due', 'unpaid', 'incomplete_expired', 'paused'])
+@pytest.mark.parametrize('status', ['active', 'trialing'])
+def test_late_paid_event_for_a_subscription_stripe_reports_lapsed_is_ignored(lane, status, live_status):
+    """#27851 in the other direction: an old active event delivered after the cancel or the
+    declined renewal must not grant the plan again."""
+    lane.current = Subscription(plan=PlanType.basic, stripe_subscription_id='sub-current')
+    before = lane.current.model_dump_json()
+    lane.stripe_obj = {'id': 'sub-current', 'status': live_status}
+    lane.event = event(EVENTS[1], status, created=NOW - 50)
+    assert run(lane) == {'status': 'success', 'message': 'Late subscription event ignored.'}
+    assert lane.current.model_dump_json() == before
+    assert lane.calls == []
+
+
+@pytest.mark.parametrize('live_status', ['active', 'trialing'])
+def test_paid_event_for_a_live_subscription_is_applied(lane, live_status):
+    lane.stripe_obj = {'id': 'sub-current', 'status': live_status}
+    lane.event = event(EVENTS[1], 'active')
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.plus
+
+
+@pytest.mark.parametrize('kill_switch', [False, True])
+def test_paid_event_is_applied_when_the_live_read_fails_or_the_guard_is_off(lane, monkeypatch, kill_switch):
+    if kill_switch:
+        monkeypatch.setenv(payment.late_subscription_event.GUARD, 'false')
+        lane.stripe_obj = {'id': 'sub-current', 'status': 'canceled'}
+    else:
+
+        def unavailable(*args, **kwargs):
+            raise stripe.error.APIConnectionError('down')
+
+        monkeypatch.setattr(payment.late_subscription_event.stripe.Subscription, 'retrieve', unavailable)
+    fallbacks = []
+    monkeypatch.setattr(payment.late_subscription_event, 'record_fallback', lambda **kwargs: fallbacks.append(kwargs))
+    lane.event = event(EVENTS[1], 'active')
+    assert run(lane) == {'status': 'success'}
+    assert lane.current.plan == PlanType.plus
+    # A skipped guard is visible to ops, never silent.
+    assert [f['from_mode'] for f in fallbacks] == ([] if kill_switch else ['late_subscription_event_guard'])
 
 
 def test_retry_currently_repeats_writes_and_unlocks(lane):
