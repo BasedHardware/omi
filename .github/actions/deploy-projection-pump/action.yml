@@ -405,9 +405,26 @@ runs:
             ]
         ' "$RUNNER_TEMP/backend-runtime-env-state.json" > /dev/null
 
-    # Fixed size (min == max == 4) with CPU always allocated; internal ingress and no
-    # public invoker. Scaling literals live here only: ops/prod.yaml takes no entry until
-    # the service exists, because the config-train blocks on an unreadable service.
+    - name: Resolve projection pump min-instances from rendered manifest
+      id: pump-min-instances
+      shell: bash
+      run: |
+        set -euo pipefail
+        enabled="$(jq -r '
+          .services["backend-projection-pump"].env
+          | map(select(.name == "BATCH_PIPELINE_PROJECTION_PUMP_ENABLED"))
+          | .[0].value // "false"
+        ' "$RUNNER_TEMP/backend-runtime-env-state.json")"
+        if [[ "$enabled" == "true" ]]; then
+          echo "value=4" >> "$GITHUB_OUTPUT"
+        else
+          echo "value=0" >> "$GITHUB_OUTPUT"
+        fi
+
+    # Dark pump scales to 0 (0/4); activation (BATCH_PIPELINE_PROJECTION_PUMP_ENABLED=true)
+    # restores fixed 4/4 automatically so verify_projection_pump_shape.py passes on both paths.
+    # Scaling literals live here only: ops/prod.yaml takes no entry until the service exists,
+    # because the config-train blocks on an unreadable service.
     - name: Deploy backend-projection-pump to Cloud Run
       id: deploy-backend-projection-pump
       uses: google-github-actions/deploy-cloudrun@v3
@@ -426,7 +443,7 @@ runs:
           --cpu=2
           --memory=4Gi
           --concurrency=80
-          --min-instances=4
+          --min-instances=${{ steps.pump-min-instances.outputs.value }}
           --max-instances=4
           --no-cpu-throttling
           --ingress=internal

@@ -149,6 +149,139 @@ void main() {
       expect(AccessoryPick.fromNative({'error': 'free form details'}).analyticsProperties['error'], 'unknown_error');
     });
 
+    test('a sheet iOS refuses (550) keeps its stage, app state, launch, retry and native error, bounded', () {
+      final pick = AccessoryPick.fromNative({
+        'outcome': 'unavailable',
+        'error': 'ASErrorDomain:550',
+        'stage': 'show_picker',
+        'invalidated': false,
+        'appState': 'active',
+        'sessionLaunch': 'background_launch',
+        'retry': 'failed',
+        'nativeDomain': 'ASErrorDomain',
+        'nativeCode': 550,
+        'name': 'private',
+      });
+      expect(pick.outcome, AccessoryPickOutcome.unavailable);
+      expect(pick.analyticsProperties, {
+        'outcome': 'unavailable',
+        'known': false,
+        'error': 'ASErrorDomain:550',
+        'stage': 'show_picker',
+        'invalidated': false,
+        'native_domain': 'ASErrorDomain',
+        'native_code': 550,
+        'picker_app_state': 'active',
+        'session_launch': 'background_launch',
+        'picker_retry': 'failed',
+      });
+      final odd = AccessoryPick.fromNative({
+        'outcome': 'failed',
+        'error': 'native_error',
+        'stage': 'some new stage',
+        'invalidated': 'yes',
+        'appState': 'foregroundish',
+        'sessionLaunch': 'woken_by_bluetooth',
+        'retry': 'maybe',
+        'nativeDomain': 'com.example.private',
+        'nativeCode': 7.0,
+      });
+      expect(odd.analyticsProperties, {
+        'outcome': 'failed',
+        'known': false,
+        'error': 'native_error',
+        'stage': 'unknown_stage',
+        'native_domain': 'other',
+        'native_code': 7,
+        'picker_app_state': 'unknown',
+        'session_launch': 'unknown',
+        'picker_retry': 'unknown',
+      });
+    });
+
+    test('picked and cancelled outcomes carry how the app launched, to compare with refused picks', () {
+      final picked = AccessoryPick.fromNative({
+        'outcome': 'picked',
+        'bluetoothId': 'aa-bb',
+        'serviceUuid': '19B10000-E8F2-537E-4F6C-D104768A1214',
+        'sessionLaunch': 'user_launch',
+      });
+      expect(picked.analyticsProperties['session_launch'], 'user_launch');
+      final cancelled = AccessoryPick.fromNative(
+          {'outcome': 'cancelled', 'error': 'ASErrorDomain:700', 'sessionLaunch': 'background_launch'});
+      expect(cancelled.analyticsProperties, {
+        'outcome': 'cancelled',
+        'known': false,
+        'error': 'ASErrorDomain:700',
+        'session_launch': 'background_launch',
+      });
+    });
+
+    test('a pick the 550 retry recovered says so on picked and cancelled outcomes', () {
+      final picked = AccessoryPick.fromNative({
+        'outcome': 'picked',
+        'bluetoothId': 'aa-bb',
+        'serviceUuid': '19B10000-E8F2-537E-4F6C-D104768A1214',
+        'retry': 'shown',
+      });
+      expect(picked.outcome, AccessoryPickOutcome.picked);
+      expect(picked.analyticsProperties['picker_retry'], 'shown');
+      expect(
+        AccessoryPick.fromNative({'outcome': 'cancelled', 'retry': 'shown'}).analyticsProperties['picker_retry'],
+        'shown',
+      );
+      expect(
+          AccessoryPick.fromNative({'outcome': 'cancelled'}).analyticsProperties.containsKey('picker_retry'), isFalse);
+    });
+
+    test('a pick says which 550 refused it, the Bluetooth permission it met and what its central did', () {
+      final refused = AccessoryPick.fromNative({
+        'outcome': 'unavailable',
+        'error': 'ASErrorDomain:550',
+        'stage': 'show_picker',
+        'nativeDomain': 'ASErrorDomain',
+        'nativeCode': 550,
+        'central': 'busy',
+        'bluetooth': 'allowed',
+        'refusal': 'central_alive',
+      });
+      expect(refused.analyticsProperties['picker_refusal'], 'central_alive');
+      expect(refused.analyticsProperties['picker_central'], 'busy');
+      expect(refused.analyticsProperties['bluetooth_permission'], 'allowed');
+
+      final picked = AccessoryPick.fromNative({
+        'outcome': 'picked',
+        'bluetoothId': 'aa-bb',
+        'serviceUuid': '19B10000-E8F2-537E-4F6C-D104768A1214',
+        'central': 'released',
+        'bluetooth': 'denied',
+      });
+      expect(picked.outcome, AccessoryPickOutcome.picked);
+      expect(picked.analyticsProperties['picker_central'], 'released');
+      expect(picked.analyticsProperties['bluetooth_permission'], 'denied');
+      expect(picked.analyticsProperties.containsKey('picker_refusal'), isFalse);
+
+      final cancelled =
+          AccessoryPick.fromNative({'outcome': 'cancelled', 'central': 'kept', 'bluetooth': 'not_determined'});
+      expect(cancelled.analyticsProperties['picker_central'], 'kept');
+      expect(cancelled.analyticsProperties['bluetooth_permission'], 'not_determined');
+
+      // Only known values reach analytics.
+      final odd = AccessoryPick.fromNative({
+        'outcome': 'unavailable',
+        'central': 'AA-BB-private',
+        'bluetooth': 'some new state',
+        'refusal': 'CBManagers active with global permissions',
+      });
+      expect(odd.analyticsProperties['picker_central'], 'unknown');
+      expect(odd.analyticsProperties['bluetooth_permission'], 'unknown');
+      expect(odd.analyticsProperties['picker_refusal'], 'other');
+      final plain = AccessoryPick.fromNative({'outcome': 'unavailable', 'error': 'session_inactive'});
+      for (final key in ['picker_central', 'bluetooth_permission', 'picker_refusal']) {
+        expect(plain.analyticsProperties.containsKey(key), isFalse);
+      }
+    });
+
     test('other outcomes', () {
       expect(AccessoryPick.fromNative({'outcome': 'cancelled'}).outcome, AccessoryPickOutcome.cancelled);
       expect(AccessoryPick.fromNative({'outcome': 'failed', 'error': 'ASErrorDomain:150'}).error, 'ASErrorDomain:150');
@@ -246,6 +379,74 @@ void main() {
     expect(device.locator?.bluetoothId, device.id);
   });
 
+  group('a saved pendant from before AccessorySetupKit (SCA-6563)', () {
+    const savedId = 'A1B2C3D4-0000-4000-8000-000000000001';
+    BtDevice saved({String id = savedId, DeviceLocator? locator}) => BtDevice(
+          name: 'Omi',
+          id: id,
+          type: DeviceType.omi,
+          rssi: 0,
+          locator: locator ?? DeviceLocator.bluetooth(deviceId: id),
+        );
+    AccessorySetup session(List<String> held, List<String> calls,
+            {bool supported = true, String state = 'authorized'}) =>
+        AccessorySetup(
+          isIOS: true,
+          invoke: (method, [args]) async {
+            calls.add(method);
+            return switch (method) {
+              'isSupported' => supported,
+              'status' => {
+                  'accessories': [
+                    for (final id in held) {'bluetoothId': id.toLowerCase(), 'state': state},
+                  ],
+                },
+              'pick' => {'outcome': 'picked', 'bluetoothId': savedId, 'serviceUuid': omiServiceUuid},
+              _ => null,
+            };
+          },
+        );
+
+    test('one the session does not hold needs the picker; one it holds does not', () async {
+      final calls = <String>[];
+      expect(await session(const [], calls).needsAuthorization(savedId), isTrue);
+      expect(await session(const [savedId], calls).needsAuthorization(savedId), isFalse, reason: 'case-insensitive');
+      expect(await session(const [savedId], calls, supported: false).needsAuthorization(savedId), isFalse);
+      expect(await session(const [], calls).needsAuthorization(''), isFalse);
+      expect(await session(const [savedId], calls, state: 'unauthorized').needsAuthorization(savedId), isTrue,
+          reason: 'an entry iOS reports unauthorized is still unreachable');
+      expect(
+          await session(const [savedId], calls, state: 'awaitingAuthorization').needsAuthorization(savedId), isFalse);
+    });
+
+    test('a status the channel cannot answer never opens the picker', () async {
+      final setup = AccessorySetup(
+        isIOS: true,
+        invoke: (method, [args]) async => method == 'isSupported' ? true : throw StateError('channel'),
+      );
+      expect(await setup.needsAuthorization(savedId), isFalse);
+    });
+
+    test('Connect on an unheld saved pendant opens the picker; a held one reconnects directly', () async {
+      final calls = <String>[];
+      final pick = await session(const [], calls).authorizeSaved(saved());
+      expect(pick?.outcome, AccessoryPickOutcome.picked);
+      expect(pick?.bluetoothId, savedId);
+      expect(calls, ['isSupported', 'status', 'pick']);
+
+      calls.clear();
+      expect(await session(const [savedId], calls).authorizeSaved(saved()), isNull);
+      expect(calls, isNot(contains('pick')));
+    });
+
+    test('devices outside the BLE stack are never offered to the picker', () async {
+      final calls = <String>[];
+      final watch = saved(locator: DeviceLocator.watchConnectivity());
+      expect(await session(const [], calls).authorizeSaved(watch), isNull);
+      expect(calls, isEmpty);
+    });
+  });
+
   group('set-up devices for the Connect list', () {
     test('authorizedDevices lists authorized, known device types once each', () async {
       final setup = AccessorySetup(
@@ -304,5 +505,15 @@ void main() {
       expect(seen, {'AAAA-1': -61, 'BBBB-2': 0});
       expect(await setup.nearby(const []), isEmpty);
     });
+  });
+
+  test('a closed picker counts its closes this session; other outcomes carry no count', () {
+    resetAccessoryPickerClosedCount();
+    const closed = AccessoryPick(AccessoryPickOutcome.cancelled);
+    expect(accessoryPickAnalytics(closed), {'outcome': 'cancelled', 'known': false, 'closed_count': 1});
+    expect(accessoryPickAnalytics(const AccessoryPick(AccessoryPickOutcome.unavailable, error: 'unsupported')),
+        {'outcome': 'unavailable', 'known': false, 'error': 'unsupported'});
+    expect(accessoryPickAnalytics(closed)['closed_count'], 2);
+    expect(accessoryPickAnalytics(closed)['closed_count'], 3);
   });
 }

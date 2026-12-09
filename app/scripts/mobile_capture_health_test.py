@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _SPEC = importlib.util.spec_from_file_location("mobile_capture_health", Path(__file__).with_name("mobile_capture_health.py"))
 health = importlib.util.module_from_spec(_SPEC)
@@ -90,6 +92,19 @@ class JudgeTests(unittest.TestCase):
         self.assertTrue(health.judge({}, "iOS", "1417").hold)
         self.assertTrue(health.judge({("iOS", "1417"): S(3, 0, None)}, "iOS", "1417").hold)
 
+    def test_single_2pct_sampled_user_stays_thin_sample_proceed(self):
+        # 5-column rows carry (os, build, version, weighted_users, observed_users).
+        # 1 observed user at 2% sampling weights to 50, which must NOT satisfy
+        # the 20-user sample floor or trigger a HOLD.
+        posthog = FakePostHog(
+            pendant=[["Android", "1700", "1.0.606", 50.0, 1], ["Android", "1500", "1.0.573", 1000.0, 20]],
+            wedges=[["Android", "1700", 50.0, 1]],
+        )
+        stats = health.build_stats(posthog)
+        verdict = health.judge(stats, "Android", "1700")
+        self.assertFalse(verdict.hold)
+        self.assertIn("thin sample", verdict.reason)
+
 
 class StatsTests(unittest.TestCase):
     PENDANT = [["iOS", "1417", "1.0.566", 600], ["iOS", "1416", "1.0.566", 3], ["iOS", "1409", "1.0.565", 1200],
@@ -107,9 +122,49 @@ class StatsTests(unittest.TestCase):
         self.assertIn("'connected_no_bytes', 'connected_not_capturing'", wedge_sql)
         self.assertIn("omi_sample_pct", wedge_sql)
 
+    def test_stats_count_sampled_events_from_both_queries(self):
+        posthog = FakePostHog(
+            pendant=[["iOS", "1417", "1.0.566", 600, 14, 3], ["iOS", "1409", "1.0.565", 100, 100, 0]],
+            wedges=[["iOS", "1417", 50.0, 1, 2], ["Android", "1461", 50.0, 1, 1]],
+        )
+        stats = health.build_stats(posthog)
+        self.assertEqual(stats[("iOS", "1417")], S(50.0, 600, "1.0.566", 14, 1, 5))
+        self.assertEqual(stats[("iOS", "1409")].sampled_events, 0)
+        self.assertEqual(stats[("Android", "1461")].sampled_events, 1)
+        for sql in posthog.queries:
+            self.assertIn("countIf(toFloatOrNull(toString(properties['omi_sample_pct'])) < 100)", sql)
+            self.assertIn("sum(sampled) AS sampled_events", sql)
+
     def test_identifiers_are_validated_before_they_reach_hogql(self):
         with self.assertRaises(health.CaptureHealthError):
             health._identifier("x' OR 1=1 --")
+
+
+class PostHogRunnerTests(unittest.TestCase):
+    def test_requests_fresh_async_results_and_polls(self):
+        def response(payload):
+            return mock.mock_open(read_data=json.dumps(payload).encode())()
+
+        with (
+            mock.patch.object(
+                health.urllib.request,
+                "urlopen",
+                side_effect=[
+                    response({"query_status": {"id": "pending"}}),
+                    response({"query_status": {"complete": False}}),
+                    response({"query_status": {"complete": True, "results": {"results": [[7]]}}}),
+                ],
+            ) as urlopen,
+            mock.patch.object(health.time, "sleep"),
+        ):
+            self.assertEqual(health.posthog_runner("fixture")("SELECT 7"), [[7]])
+
+        start, first_poll, second_poll = (call.args[0] for call in urlopen.call_args_list)
+        self.assertEqual(start.get_method(), "POST")
+        self.assertEqual(json.loads(start.data), {"query": {"kind": "HogQLQuery", "query": "SELECT 7"}, "refresh": "force_async"})
+        for poll in (first_poll, second_poll):
+            self.assertEqual(poll.get_method(), "GET")
+            self.assertEqual(poll.full_url, start.full_url + "pending/")
 
 
 class CheckRolloutTests(unittest.TestCase):

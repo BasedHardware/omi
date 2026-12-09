@@ -257,6 +257,7 @@ class ProjectionFollowups:
             outbox_coverage=getattr(projector, 'has_outbox_coverage', None),
         )
         self.recent_pending: deque[str] = deque()
+        self.recent_reading = False
 
     def seed_offset(self):
         """Start this process's first pass at a hashed point between the oldest receipt and now.
@@ -546,8 +547,9 @@ class ProjectionFollowups:
             # completion refills only the targeted queue: start what a free slot allows.
             self.launch()
             return
-        if self.closed or not periodic or not self.recent.due():
+        if self.closed or not periodic or self.recent_reading or not self.recent.due():
             return
+        self.recent_reading = True
         try:
             rows = await self.recent.read(lambda step, *args: run_blocking(db_executor, step, *args))
         except Exception as error:
@@ -557,6 +559,8 @@ class ProjectionFollowups:
                 'event=batch_projection_followup action=recent_read outcome=error exception_type=%s', error_type(error)
             )
             return
+        finally:
+            self.recent_reading = False
         if self.closed:
             return
         held = set(self.pending) | set(self.targeted_pending) | set(self.owed)
@@ -939,8 +943,8 @@ class ProjectionFollowups:
             logger.warning('event=batch_projection_closing_retry outcome=error exception_type=%s', error_type(error))
         if label in RETRY_SOURCES:
             self.owner_hints.forget(segment)
-        if label == RECENT:
-            self.recent.settle(segment, outcome)
+        # Whatever queue ran the attempt: the read may have met this row while another queue held it.
+        self.recent.settle(segment, outcome)
         # Rule batch_followup_push: a source row a duplicate waits on is ready, or an upload closed.
         followup_push.attempt_ended(
             self.projector, segment, outcome, ready=ready, owner=seen[0] if seen is not None else None

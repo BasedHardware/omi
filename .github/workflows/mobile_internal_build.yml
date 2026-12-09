@@ -1,6 +1,6 @@
 name: Mobile internal builds
 
-# App changes land on main in bursts, so a Codemagic build per merge is mostly superseded minutes
+# App changes land on main in bursts, so an internal build per merge is mostly superseded minutes
 # later. Codemagic's own triggering has no rate limit, so the push trigger is replaced by this:
 # a three-hourly batch that builds only when app code changed, plus an immediate build for an
 # allowlisted author who needs their own change on a device now. Anyone else can still start a
@@ -33,11 +33,15 @@ jobs:
     # CODEMAGIC_API_TOKEN lives in the release environment, not at repo level.
     environment: release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@v5
         with:
           # The schedule run compares main against the last commit Codemagic built.
           fetch-depth: 0
+          persist-credentials: false
           # Keep the checkout bound to the event's immutable source while main may advance.
           ref: ${{ github.sha }}
 
@@ -55,6 +59,8 @@ jobs:
 
       - name: Decide and dispatch
         env:
+          ANDROID_INTERNAL_BUILD_DIRECT_GHA: ${{ vars.ANDROID_INTERNAL_BUILD_DIRECT_GHA || 'false' }}
+          GITHUB_TOKEN: ${{ github.ref == 'refs/heads/main' && vars.ANDROID_INTERNAL_BUILD_DIRECT_GHA == 'true' && github.token || '' }}
           CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
           CODEMAGIC_APP_ID: ${{ vars.CODEMAGIC_APP_ID || '66c95e6ec76853c447b8bcbb' }}
           MOBILE_INSTANT_BUILD_ACTORS: ${{ vars.MOBILE_INSTANT_BUILD_ACTORS || 'mdmohsin7' }}

@@ -226,6 +226,7 @@ dependencies {
     implementation 'androidx.constraintlayout:constraintlayout:2.0.0-alpha3'
     implementation 'io.intercom.android:intercom-sdk:latest.release'
     implementation 'com.twilio:voice-android:6.10.2'
+    implementation 'com.google.firebase:firebase-messaging:24.1.0'
 }
 
 // Local dev uses the non-production Firebase emulator project. Do not try to

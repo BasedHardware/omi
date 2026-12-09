@@ -22,7 +22,7 @@ from utils.mcp_server.constants import (
     MCP_MEMORY_LIST_MAX_LIMIT,
 )
 from utils.mcp_server.errors import ToolExecutionError
-from utils.mcp_server.helpers import CONVERSATION_KINDS
+from utils.mcp_server.helpers import CONVERSATION_KINDS, MCP_RECORDED_CLOCKS
 from utils.mcp_server import detail_views, search_views
 from utils.mcp_server.handlers import action_items, conversations, memories, other, profile, sync, transcripts
 
@@ -60,7 +60,15 @@ _DATETIME_OR_NULL = {"type": ["string", "null"], "format": "date-time"}
 
 _CONVERSATION_TIMESTAMPS: Dict[str, Any] = {
     "created_at": _DATETIME_OR_NULL,
-    "started_at": _DATETIME_OR_NULL,
+    "started_at": {
+        **_DATETIME_OR_NULL,
+        "description": "Capture time, estimated when clock is estimated_device.",
+    },
+    "arrival_at": {
+        **_DATETIME_OR_NULL,
+        "description": "When the server first stored the card, or a later reprocess for cards recorded before 2026-10-29.",
+    },
+    "updated_at": {**_DATETIME_OR_NULL, "description": "Firestore document revision at read time."},
     "finished_at": _DATETIME_OR_NULL,
 }
 
@@ -91,6 +99,7 @@ _CONVERSATION_CARD_FIELDS: Dict[str, Any] = {
         'description': "media and background are not the user's own conversation (TV, other people nearby)",
     },
     'shown_on_home': {'type': 'boolean'},
+    'clock': {'type': 'string', 'enum': list(MCP_RECORDED_CLOCKS)},
     'summary_covers_through': {**_DATETIME_OR_NULL, 'description': 'Last speech the stored summary covers'},
     'duration_seconds': {
         'type': ['integer', 'null'],
@@ -334,6 +343,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         input_schema={
             "type": "object",
             "properties": {
+                "timezone": _TIMEZONE_INPUT,
                 "categories": {
                     "type": "array",
                     "items": {"type": "string", "enum": _MEMORY_CATEGORY_ENUM},
@@ -554,7 +564,13 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
             "transcript_truncated is true with get_conversation_by_id(cursor=transcript_next_cursor), and remove "
             "deletions listed by get_deleted_conversations. Conversations are listed only once complete, ordered by "
             "created_at, so a long or late-synced one can appear behind cards you hold: each pass, re-read a few days "
-            "back from your newest card and dedupe by id. A page may hold fewer cards than limit. Follow next_cursor."
+            "back from your newest card and dedupe by id. A page may hold fewer cards than limit. Follow next_cursor. "
+            "For new cards, pass ingested_since and follow next_cursor with the same ingested_since until "
+            "next_ingested_since appears. Pass that UTC watermark as the next ingested_since, and dedupe by id "
+            "because the feed overlaps. It lists new cards rather than edits; cards processing more than 24 hours "
+            "can be missed, so reconcile with a date-window list. started_at is capture time and is estimated "
+            "when clock is estimated_device. arrival_at is first server storage, or a later reprocess for "
+            "conversations recorded before 2026-10-29."
         ),
         annotations=_read_annotations("Get conversations"),
         input_schema={
@@ -562,6 +578,12 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
             "properties": {
                 "fields": _FIELDS_INPUT,
                 "timezone": _TIMEZONE_INPUT,
+                "ingested_since": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Inclusive server arrival timestamp with an offset. Orders completed cards by "
+                    "ascending arrival. Mutually exclusive with start_date, end_date, categories and offset.",
+                },
                 "start_date": {
                     "type": "string",
                     "description": "created_at on/after midnight in timezone (YYYY-MM-DD), inclusive",
@@ -610,6 +632,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                 has_more={"type": "boolean"},
                 effective_limit={"type": "integer"},
                 next_cursor=_NEXT_CURSOR_OUTPUT,
+                next_ingested_since={"type": "string", "format": "date-time"},
             )
         ),
         scope="conversations.read",
@@ -659,6 +682,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         input_schema={
             "type": "object",
             "properties": {
+                "timezone": _TIMEZONE_INPUT,
                 "include_participants": {
                     "type": "boolean",
                     "default": True,
@@ -705,7 +729,8 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
             "get_conversations or search_conversations returns several relevant ids. Each item returns the "
             "same bounded card and transcript as get_conversation_by_id with its own truncated flag; ids "
             "that resolve to nothing are listed in not_found. When the response budget is hit, later items "
-            "are listed in omitted_ids/next_ids with next_cursor. Per-item limits are never reduced to fit a batch. "
+            "are listed in omitted_ids/next_ids with next_cursor. If the first item alone exceeds the response "
+            "budget, it returns a shorter transcript page with a cursor. "
             "For a truncated item, call get_conversation_by_id with that item's next_cursor as cursor, its id as "
             "conversation_id and the same options to continue its transcript. The top-level cursor pages ids only. "
             "Each successful item has id and one nested conversation; locked items return id and an error. "
@@ -716,6 +741,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         input_schema={
             "type": "object",
             "properties": {
+                "timezone": _TIMEZONE_INPUT,
                 "include_participants": {
                     "type": "boolean",
                     "default": True,
@@ -786,6 +812,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         input_schema={
             "type": "object",
             "properties": {
+                "timezone": _TIMEZONE_INPUT,
                 "query": {"type": "string", "description": "Natural language search query"},
                 "limit": {
                     "type": "integer",
@@ -924,6 +951,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         input_schema={
             "type": "object",
             "properties": {
+                "timezone": _TIMEZONE_INPUT,
                 "query": {"type": "string", "description": "Natural language search query"},
                 "limit": {
                     "type": "integer",
@@ -965,6 +993,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                     "minimum": 1,
                     "maximum": 200,
                 },
+                "timezone": _TIMEZONE_INPUT,
             },
         },
         output_schema=_output_schema(_object_schema(["posts"], posts=_object_array_with(created_at=_DATETIME_OR_NULL))),
@@ -980,12 +1009,13 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         description=(
             "Retrieve the user's action items (tasks/to-dos extracted from conversations), newest due first. "
             "Each item has a description, completion status, and optional due date. Use this to know what the "
-            "user needs to do or has committed to."
+            "user needs to do or has committed to. timezone formats due_at. due.instant keeps its stored wire form."
         ),
         annotations=_read_annotations("Get action items"),
         input_schema={
             "type": "object",
             "properties": {
+                "timezone": _TIMEZONE_INPUT,
                 "completed": {"type": "boolean", "description": "Filter by completion status (omit for all)"},
                 "due_start_date": {"type": "string", "description": "Only items due on/after this date (yyyy-mm-dd)"},
                 "due_end_date": {"type": "string", "description": "Only items due on/before this date (yyyy-mm-dd)"},
@@ -1032,12 +1062,14 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         title="Search action items",
         description=(
             "Semantic search across the user's action items (tasks/to-dos). Returns tasks ranked by relevance to "
-            "the query — use this to find a specific task by what it is about before completing or updating it."
+            "the query — use this to find a specific task by what it is about before completing or updating it. "
+            "timezone formats due_at. due.instant keeps its stored wire form."
         ),
         annotations=_read_annotations("Search action items"),
         input_schema={
             "type": "object",
             "properties": {
+                "timezone": _TIMEZONE_INPUT,
                 "query": {"type": "string", "description": "What to search the user's tasks for"},
                 "limit": {
                     "type": "integer",
@@ -1398,7 +1430,9 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         title="Get daily summaries",
         description=(
             "Retrieve Omi's per-day summaries of the user's life, newest first. A concise digest of what happened "
-            "each day. Use for temporal context — 'what has the user been up to lately'."
+            "each day. A recap can cover several days: compare stats.total_conversations for its window "
+            "with stats.conversations_started_in_local_day for its date. A date without a recap may be "
+            "covered_by_later_recap (see covered_by_date), pending_next_recap, or not_generated."
         ),
         annotations=_read_annotations("Get daily summaries"),
         input_schema={

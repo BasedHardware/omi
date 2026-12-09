@@ -38,8 +38,8 @@ from database.batch_pipeline_policy import load_stage_policy
 from database.batch_pipeline_delivered_share import delivery_stamp
 from database.batch_pipeline_shadow_hook import mirror_refresh
 from config.policy import ProjectionPolicy
-from database.fsr_read_cache import writing
 from database.monthly_usage_totals import queue_increment
+from database.fsr_read_cache import writing
 from database.batch_pipeline_store import FirestoreStore
 from database import batch_pipeline_coalescing_completion as coalescing_completion
 from database import batch_pipeline_projection_outbox as outbox
@@ -71,8 +71,14 @@ from utils.sync.processing_hold import MAX_HOLD_SECONDS
 from utils.sync import capture_end, processing_hold
 from database import batch_pipeline_native_finish as native_finish
 from database import native_finish_transcript
-from database.batch_pipeline_projection_usage import charge_chain, extend_chain, usage_stamp
-from database.batch_pipeline_legacy_period import split_charge, unit_period
+from database.batch_pipeline_projection_usage import (
+    charge_chain,
+    commit_usage,
+    extend_chain,
+    usage_stamp,
+    billing_parts,
+)
+from database.batch_pipeline_legacy_period import stamped_period, legacy_period
 from database.batch_pipeline_projection_protocol import (
     PROJECTION_HEAD_BLOCK_TYPE,
     PROJECTION_HEAD_BLOCKED_SINCE,
@@ -729,10 +735,12 @@ class ProjectionStore:
         import math
 
         seconds = 0.0
+        idle_seconds: dict[str, float] = {}
         source = 'sync_backfill'
         source_deleted = False
         sibling_jobs = []
-        bound_jobs = []
+        nonidle_seconds: dict[str, float] = {}
+        idle_execution_seconds = 0.0
         for sid in binding.segment_ids:
             entry = (
                 result_entries[sid] if result_entries is not None else self.ref('results', sid).get().to_dict() or {}
@@ -758,7 +766,19 @@ class ProjectionStore:
                 raise ProjectionBlocked('validated speech accounting receipt required')
             seconds += value
             job = self.ref('jobs', sid).get().to_dict() or {}
-            bound_jobs.append((unit_period(job), value))
+            marker = job.get('idle_backlog')
+            period = stamped_period(job)
+            if marker:
+                idle_execution_seconds += value
+            if marker and period is None:
+                period = marker['period']
+                if usage_stamp(datetime.fromtimestamp(now, timezone.utc), period).timestamp() >= now:
+                    raise ProjectionBlocked('idle billing requires a closed capture month')
+                idle_seconds[period] = idle_seconds.get(period, 0.0) + value
+            else:
+                # Older unmarked admissions may predate legacy stamps. The empty key uses intake attribution.
+                period = period or legacy_period(job) or 'intake'
+                nonidle_seconds[period] = nonidle_seconds.get(period, 0.0) + value
             if len(binding.segment_ids) > 1:
                 sibling_jobs.append(job)
             if job.get('admitted_priority', job.get('priority')) == 0:
@@ -802,39 +822,56 @@ class ProjectionStore:
                 ),
             }
         stamp = datetime.fromtimestamp(now, timezone.utc)
-        updates, extra_usage = {}, []
-        if int(seconds) - int(charged) > 0 and ledger.get('status') != 'completed':
-            # Lane 6 ruling B(a): bill a cap-hold unit to its funded month across a rollover.
-            # SCA-6157: pre-rollover stock bills its own capture month, split per unit (panel F1).
+        previous_idle = (
+            ledger.get('usage_committed_seconds_idle', {}) if ledger.get('status') == BATCH_PARTIAL_STATUS else {}
+        )
+        previous_nonidle = ledger.get('usage_committed_nonidle_periods') if charged else None
+        deltas = billing_parts(
+            stamp,
+            intake.get('usage_period'),
+            idle_seconds,
+            nonidle_seconds,
+            previous_idle,
+            previous_nonidle,
+            seconds,
+            charged,
+        )
+        by_hour = {}
+        billing_delta = 0
+        idle_billed = {}
+        if ledger.get('status') != 'completed' and deltas:
             from database.llm_usage import resolve_usage_plan_id
             from database.hourly_usage_updates import prepare_hourly_usage_updates
 
-            weights: dict[datetime, float] = {}
-            for period, value in bound_jobs:
-                at = usage_stamp(stamp, period or intake.get('usage_period'))
-                weights[at] = weights.get(at, 0.0) + value
             plan = resolve_usage_plan_id(binding.owner_id, firestore_client=self.client)
-            charges = [
-                (
-                    at,
-                    prepare_hourly_usage_updates(
-                        at,
-                        {'transcription_seconds': part, 'speech_seconds': part},
-                        plan,
-                        usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': 'sync_v2'},
-                    ),
+            for hour, (delta, idle_delta) in deltas.items():
+                key = hour.strftime('%Y-%m-%d-%H')
+                updates = prepare_hourly_usage_updates(
+                    hour,
+                    {'transcription_seconds': delta, 'speech_seconds': delta},
+                    plan,
+                    usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': 'sync_v2'},
                 )
-                for at, part in split_charge(weights, int(seconds) - int(charged)).items()
-            ]
-            (stamp, updates), *rest = charges
-            extra_usage = [{'hour': at.strftime('%Y-%m-%d-%H'), 'updates': more} for at, more in rest]
+                if updates:
+                    by_hour[key] = updates
+                    billing_delta += delta
+                    if idle_delta:
+                        idle_billed[key[:7]] = idle_delta
+        hour_key = next(iter(by_hour), stamp.strftime('%Y-%m-%d-%H'))
         return {
             'seconds': seconds,
             'source': source,
             'tail_sibling_order': tail_priority_metrics.sibling_order(sibling_jobs),
-            'updates': updates,
-            'hour': f'{stamp.year}-{stamp.month:02d}-{stamp.day:02d}-{stamp.hour:02d}',
-            'extra_usage': extra_usage,
+            'updates': by_hour.get(hour_key, {}),
+            'hour': hour_key,
+            'billing_hours': by_hour,
+            'billing_delta': billing_delta,
+            'idle_billed': idle_billed,
+            'idle_seconds': idle_seconds,
+            'previous_idle': previous_idle,
+            'extra_usage': [{'hour': key, 'updates': updates} for key, updates in by_hour.items() if key != hour_key],
+            **({'nonidle_periods': nonidle_seconds} if held else {}),
+            'fair_use_seconds': seconds - idle_execution_seconds,
             'completed': ledger.get('status') == 'completed',
             'charged': charged,
             'steps': steps,
@@ -1397,6 +1434,10 @@ class ProjectionStore:
             else writing('usage_month_cache', binding.owner_id)
         ):
             result, changed, seconds = self.run(commit, policy=policy)
+        if changed and completion_accounting.get('idle_seconds'):
+            from utils.batch_pipeline.idle_metrics import observe_billing
+
+            observe_billing(completion_accounting, now)
         native_finish_transcript.observe(finish_receipt, committed_transaction)
         if completion_upload.get('end_checkpoint') and is_valid_completed_sync_content_result(result):
             from utils.conversations.end_checkpoint_receipt import batch_completed
@@ -1429,7 +1470,7 @@ class ProjectionStore:
             recording_id, outcome = finish_resolution[0]
             v3_metrics.FINISH_NO_POINTER.labels(outcome).inc()
             if outcome == 'whole_record_consumed':
-                v3_triggers.enqueue_pending(binding.owner_id, manual_end_id=recording_id)
+                v3_triggers.enqueue_pending(binding.owner_id, source='manual_end', manual_end_id=recording_id)
         if changed:
             # Before any notes wake: the woken callback's seal proof reads this stage.
             self._observe_transcription(binding, now, completion_accounting, result)
@@ -1499,42 +1540,7 @@ class ProjectionStore:
         return new, updated
 
     def _commit_usage(self, transaction, ledger_ref, ledger, binding, accounting, seconds, now) -> None:
-        """Charge projected speech once; a partial's later completion charges only the rest."""
-        partial = ledger.get('status') == BATCH_PARTIAL_STATUS
-        charged = ledger.get('usage_committed_seconds', 0.0) if partial else 0.0
-        if charged != accounting.get('charged', 0.0):
-            raise ProjectionBlocked('usage accounting changed during completion')
-        if ledger.get('usage_committed_at') is not None and not partial:
-            return
-        # One hourly doc per billing month; a binding mixing months is split (SCA-6157 F1).
-        slices = [accounting, *accounting.get('extra_usage', ())] if accounting['updates'] else []
-        for usage in slices:
-            user_ref = self.client.collection('users').document(binding.owner_id)
-            transaction.set(user_ref.collection('hourly_usage').document(usage['hour']), usage['updates'], merge=True)
-            queue_increment(transaction, user_ref, datetime.strptime(usage['hour'], '%Y-%m-%d-%H'), usage['updates'])
-        # Every charge boundary and when it committed, so fair use can re-issue
-        # each recent step's once-key: a write lost after any earlier commit
-        # still lands on a later attempt while that key is live.
-        steps, times = extend_chain(*(charge_chain(ledger) if partial else ([0.0], [])), seconds, now)
-        # Observer provenance only: the existing hourly write above remains the
-        # billing authority. Unknown pre-rollout partials remain unobserved.
-        previous_billed = ledger.get('allowance_billed_seconds') if partial else 0
-        billed = None
-        if type(previous_billed) is int and 0 <= previous_billed <= int(charged):
-            billed = previous_billed + (int(seconds) - int(charged) if accounting['updates'] else 0)
-        transaction.update(
-            ledger_ref,
-            {
-                'usage_committed_at': datetime.fromtimestamp(now, timezone.utc),
-                'usage_committed_seconds': seconds,
-                'usage_steps': steps,
-                'usage_step_times': times,
-                'allowance_billed_seconds': billed,
-                'allowance_billing_started_at': (
-                    ledger.get('allowance_billing_started_at') if partial else datetime.fromtimestamp(now, timezone.utc)
-                ),
-            },
-        )
+        commit_usage(self.client, transaction, ledger_ref, ledger, binding, accounting, seconds, now, queue_increment)
 
     def complete_partial(
         self, binding: ProjectionBinding, now: float, accounting: dict
@@ -1680,7 +1686,9 @@ class ProjectionStore:
                 run_token=binding.run_token,
                 run_epoch=binding.run_epoch,
             )
-            return (result, ([0.0], []) if source_deleted else extend_chain(*chain, seconds, now)), True, settled_ids
+            fair_use = accounting.get('fair_use_seconds', seconds)
+            steps = ([0.0], []) if source_deleted else extend_chain(*chain, fair_use, now)
+            return (result, steps), True, settled_ids
 
         with nullcontext() if accounting.get('source_deleted') else writing('usage_month_cache', binding.owner_id):
             outcome, changed, settled_ids = self.run(commit)
@@ -1688,6 +1696,9 @@ class ProjectionStore:
         if outcome is not None and outcome[0].get('reason_code') != 'source_deleted':
             self._settle_allowance(binding, now, accounting, settled_ids)
         if changed:
+            from utils.batch_pipeline.idle_metrics import observe_billing
+
+            observe_billing(accounting, now)
             logger.info('event=batch_held_partial outcome=completed held=%d', outcome[0]['held_segments'])
         return outcome
 

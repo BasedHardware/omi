@@ -98,6 +98,8 @@ _Decoded _decode(Uint8List bytes, String kind, String name, {int? indexMixAt, vo
     ], null,
         invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length,
         indexMix: indexMixAt == null ? null : _IndexMix.tryOf(rows, indexMixAt, checkpoint));
+  } on RecordingCensusCancelled {
+    rethrow;
   } catch (_) {
     return _Decoded([], 'unreadable');
   }

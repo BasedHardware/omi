@@ -23,6 +23,7 @@ import time
 from dataclasses import fields
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from database.operator_firestore import operator_firestore_database
 from config.batch_paid_attempt import retryable
 from utils.rollout_cohorts import configure_rollout_runtime
 import batch_pipeline_held_disposition as held
@@ -394,7 +395,7 @@ def attestation_dry_run(args, uid, after, cutoff, ids, scope_spec):
     window = checked_proof(proof, scope_spec)
     proof_sha = scope.digest(proof)
     sealed_scope = {**scope_spec, 'zero_vendor_files_proof_sha256': proof_sha}
-    client = firestore.Client(project='based-hardware')
+    client = firestore.Client(project='based-hardware', database=operator_firestore_database('based-hardware'))
     store = FirestoreStore('batch_pipeline_prod', firestore_client=client)
     units = []
     for sid in ids:
@@ -573,7 +574,7 @@ def main():
     os.environ['OMI_ENV_STAGE'] = args.stage
     configure_rollout_runtime()
 
-    client = firestore.Client(project='based-hardware')
+    client = firestore.Client(project='based-hardware', database=operator_firestore_database('based-hardware'))
     store = FirestoreStore('batch_pipeline_prod', firestore_client=client)
 
     class ReadOnlyStore:

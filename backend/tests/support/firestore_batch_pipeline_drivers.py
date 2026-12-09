@@ -193,7 +193,7 @@ def entries():
         DriverEntry(
             'database.batch_pipeline_store.ready_for_capacity',
             # cap=None is the kill-switch-off (uncapped) shape; an int adds only a limit (SCA-6363).
-            domains={'namespace': namespaces, 'priority': [0, 1, 2], 'cap': [None, 1968]},
+            domains={'namespace': namespaces, 'priority': [0, 1, 2, 3], 'cap': [None, 1968]},
             neutrals={'now': (1.0, 'availability cutoff only')},
         ),
         DriverEntry(
@@ -211,7 +211,7 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_store.oldest_admissible_ready',
-            domains={'namespace': namespaces, 'priority': [0, 1, 2]},
+            domains={'namespace': namespaces, 'priority': [0, 1, 2, 3]},
             neutrals={'now': (1.0, 'admissibility cutoff applied in memory only')},
         ),
         CoveredByEntry(
@@ -295,7 +295,7 @@ def entries():
         DriverEntry(
             'database.batch_pipeline_store.ready_predecessor',
             base={'owner_key': 'owner-hash', 'segment_id': 'segment-head'},
-            domains={'namespace': namespaces, 'priority': [0, 1, 2]},
+            domains={'namespace': namespaces, 'priority': [0, 1, 2, 3]},
             neutrals={'transaction': (None, 'transaction binding only')},
         ),
         CoveredByEntry(
@@ -511,7 +511,7 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_store.service_frontier',
-            domains={'namespace': namespaces, 'priority': [0, 1, 2]},
+            domains={'namespace': namespaces, 'priority': [0, 1, 2, 3]},
             neutrals={'transaction': (None, 'transaction binding only'), 'timeout': (None, 'RPC deadline only')},
         ),
         CoveredByEntry(
@@ -525,7 +525,7 @@ def entries():
             'database.batch_pipeline_store.control_candidates',
             domains={
                 'namespace': namespaces,
-                'priority': [0, 1, 2],
+                'priority': [0, 1, 2, 3],
                 'pool': ['batch', 'live'],
                 'worker_id': ['', 'worker-a'],
                 'fanout': [None, 16, 64],
@@ -536,7 +536,7 @@ def entries():
             'database.batch_pipeline_store.control_candidate',
             domains={
                 'namespace': namespaces,
-                'priority': [0, 1, 2],
+                'priority': [0, 1, 2, 3],
                 'pool': ['batch', 'live'],
                 'worker_id': ['', 'worker-a'],
             },
@@ -547,7 +547,7 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_store.oldest_retry',
-            domains={'namespace': namespaces, 'priority': [0, 1, 2]},
+            domains={'namespace': namespaces, 'priority': [0, 1, 2, 3]},
         ),
         DriverEntry(
             'database.batch_pipeline_store.timeliness_sample',
@@ -576,14 +576,14 @@ def entries():
             covered_by=('database.batch_pipeline_store.pending_page',),
             reason='thin store adapter delegates unchanged query arguments to the named query builder',
             expect_observed=False,
-            body_digest='b7bcced82f592d8f14f8cdae8f7bde59e27b63c90e165ec175b762e30876cb5c',
+            body_digest='3db149e26c3623c3c53e21d91df9cd241926dc225f270e7cfb417be615a4ce00',
         ),
         DriverEntry(
             'database.batch_pipeline_store.pending_page',
             base={'owner_key': 'owner-hash'},
-            domains={'namespace': namespaces},
+            domains={'namespace': namespaces, 'after': [None, (0.0, 'synthetic-cursor')]},
             neutrals={
-                'limit': (129, 'first_pending shape; only the bounded stale-head page size differs'),
+                'limit': (160, 'bounded pending prefix or continuation'),
                 'transaction': (None, 'transaction binding only, no shape change'),
             },
         ),
@@ -716,7 +716,7 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_store.oldest',
-            domains={'namespace': namespaces, 'priority': [0, 1, 2], 'ready_only': [False, True]},
+            domains={'namespace': namespaces, 'priority': [0, 1, 2, 3], 'ready_only': [False, True]},
         ),
         DriverEntry(
             'database.batch_pipeline_projection_release.expired_page_ids',

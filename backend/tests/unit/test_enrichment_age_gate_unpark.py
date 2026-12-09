@@ -396,7 +396,7 @@ def test_cli_dry_run_outputs_only_counts_digest_and_checkpoint(source, monkeypat
         'serving_max_age_hours',
     }
     assert all(value not in output.out + output.err for value in (UID, CID, KEY, next_file, 'a' * 32))
-    client.assert_called_once_with(project='based-hardware')
+    client.assert_called_once_with(project='based-hardware', database='omi-uc1')
     write.assert_called_once_with(next_file, cursor, scratch_root=None)
     assert no_writes(source)
 

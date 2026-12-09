@@ -60,6 +60,7 @@ from utils.observability import log_langsmith_status
 from utils.subscription import validate_stripe_price_ids
 from services.monthly_usage_shadow import install_month_shadow
 from utils.http_client import close_all_clients
+from utils.device_signal_metrics import register_device_signal_metrics
 from utils.metrics import start_metrics_sidecar_server, stop_metrics_sidecar_server
 from utils.observability.sync_phases import shutdown_sync_metrics
 from utils.sync.cap_hold_lifecycle import flush_active
@@ -185,9 +186,9 @@ paths_timeout = {
     "/v2/sync-jobs/run": os.environ.get('HTTP_SYNC_JOBS_RUN_TIMEOUT', 1500),
     "/v2/dream-agent/sweep": 150,  # Enabled Dream routes use the 1710s cap in TimeoutMiddleware.
     "/v2/candidate-integrations/sweep": 90,  # Sweep stops at 50s; Scheduler allows 120s.
+    "/v2/summary-auto-retry/sweep": 600,  # Two waves of 165 s reprocess budgets; Scheduler allows 600s.
     "/v2/dream-agent/canary": 90,
     "/v1/dream/runs": 90,
-    "/v2/sync-backfill-sequencer/sweep": 150,  # Below Scheduler's 180s deadline.
     "/v2/audio-merge-jobs/run": os.environ.get('HTTP_AUDIO_MERGE_RUN_TIMEOUT', 600),
     "/v1/users/account-deletion-wipes/run": os.environ.get('HTTP_ACCOUNT_DELETION_WIPE_RUN_TIMEOUT', 1500),
     # Same queue and dispatch deadline; a heavy owner's batch scan runs for minutes.
@@ -281,6 +282,7 @@ async def startup_event():
         start_mutations()
         app.state.pinecone_restore_signal = install_shutdown_drain(drain_mutations)
         app.state.messaging_runtime = await start_adapters(messaging.register_adapter)
+    register_device_signal_metrics()
     install_month_shadow()
     if directory:
         # Keep the optional worker runtime out of the default app's import closure.
@@ -419,9 +421,15 @@ async def _periodic_deletion_wipe_reconcile(interval_seconds: int | None = None)
 
 
 def _reconcile_batch_erasure():
+    from database.go_conversation_purge import reconcile
+
     result = reconcile_conversation_batch_purges()
     if is_conversation_batch_purge_dispatch_configured():
         reconcile_batch_privacy_late_sweeps()
+    try:
+        reconcile()
+    except Exception as error:
+        logger.warning("Go conversation purge reconciliation failed (%s)", type(error).__name__)
     return result
 
 

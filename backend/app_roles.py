@@ -36,6 +36,7 @@ from routers import (
     dream_report,
     dream_sweep,
     error_class_sweep,
+    summary_auto_retry,
     app_review_config_sweep,
     review,
     proactivity,
@@ -55,7 +56,6 @@ from routers import (
     support,
     trends,
     sync,
-    sync_worker,
     batch_pipeline,
     batch_provider_stt,
     pipeline_ledger,
@@ -193,6 +193,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(dream_sweep, roles=API_WORKERS),  # Scheduler: /v2/dream-agent/sweep, canary
     Mount(candidate_integration_sweep, roles=API_WORKERS),  # Scheduler: /v2/candidate-integrations/sweep
     Mount(error_class_sweep, roles=API_WORKERS),  # Scheduler: /v2/error-class-alerts/sweep
+    Mount(summary_auto_retry, roles=API_WORKERS),  # Scheduler: /v2/summary-auto-retry/sweep
     Mount(app_review_config_sweep, roles=API_WORKERS),  # Scheduler: /v2/app-review-config/sweep
     Mount(transcribe, roles=API_REALTIME),  # /v4/listen websocket
     Mount(static_map),
@@ -242,7 +243,6 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(firmware),
     Mount(updates),
     Mount(sync, roles=API_WORKERS),  # uploads (api) and Cloud Tasks /v2/sync-jobs/run (workers)
-    Mount(sync_worker, roles=API_WORKERS),  # OIDC backfill pull-worker control plane
     Mount(batch_pipeline, roles=API_WORKERS),  # GPU worker RPC pull and recovery tasks
     Mount(pipeline_ledger, roles=API),  # operator census and explain reads
     Mount(enrichment, roles=API_WORKERS),  # Cloud Tasks /v2/enrichment/run (lane 9; contract (a) phase 1)

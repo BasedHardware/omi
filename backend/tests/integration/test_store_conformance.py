@@ -330,6 +330,7 @@ def test_control_candidate_picks_lowest_service_then_availability(h):
             ('control', 'idle', control(p1_service=0.0, p1_active=False)),
             ('control', 'later', control(p1_service=1.0, p1_batch_available_at=50.0)),
             ('control', 'neg', control(p1_service=-1.0)),
+            ('control', 'backlog', {'p3_active': True, 'p3_service': 2.0, 'p3_batch_available_at': 1.0}),
         ],
     )
     assert h.store.control_candidate(1, 'batch', 10.0) == 'low'
@@ -343,8 +344,9 @@ def test_control_candidate_picks_lowest_service_then_availability(h):
     choices = h.store.control_candidates(1, 'batch', 60.0, worker_id='worker')
     assert set(choices[:2]) == {'low', 'later'} and choices[-1] == 'high'
     assert h.store.control_candidate(1, 'batch', 60.0, worker_id='worker', exclude=choices[:2]) == 'high'
+    assert h.store.control_candidate(Priority.BACKLOG, 'batch', 1.0) == 'backlog'
     with pytest.raises(ValueError):
-        h.store.control_candidate(3, 'batch', 1.0)
+        h.store.control_candidate(4, 'batch', 1.0)
     with pytest.raises(ValueError):
         h.store.control_candidate(1, 'gpu', 1.0)
 
@@ -481,13 +483,14 @@ def test_service_frontier_is_the_maximum_virtual_time_or_zero(h):
         [
             ('control', 'a', {'p1_service': 2.5}),
             ('control', 'b', {'p1_service': 7.5}),
-            ('control', 'c', {'p2_service': 99.0}),
+            ('control', 'c', {'p2_service': 99.0, 'p3_service': 3.5}),
         ],
     )
     assert h.store.run(lambda tx: tx.service_frontier(1)) == 7.5
     assert h.store.run(lambda tx: tx.service_frontier(2)) == 99.0
+    assert h.store.run(lambda tx: tx.service_frontier(Priority.BACKLOG)) == 3.5
     with pytest.raises(ValueError):
-        h.store.run(lambda tx: tx.service_frontier(3))
+        h.store.run(lambda tx: tx.service_frontier(4))
 
 
 # -- privacy fence ---------------------------------------------------------------------------------------
@@ -1354,6 +1357,158 @@ def test_pl945_only_eligible_recent_unit_ends_promote_an_old_upload(h, monkeypat
         'provider': [],
     }
     assert [lease.item.segment_id for lease in queue.pull(now, limit=2)] == expected[mode]
+
+
+@pytest.mark.parametrize('first,second', [('live', 'receipt'), ('receipt', 'live')])
+@pytest.mark.parametrize(
+    'case', ['completed', 'incomplete', 'missing_result', 'changed', 'different_device', 'different_audio']
+)
+def test_pl972_cross_path_pcm_mask_requires_durable_transcription(h, monkeypatch, first, second, case):
+    from random import Random
+    from struct import pack
+
+    from config.policy import BatchUnitPolicy
+    from database.batch_pipeline_intake import admit
+    from diarizer.batch_pipeline_models import StagedAudio
+    from utils.batch_pipeline import live_receipt_overlap as overlap
+    from utils.batch_pipeline.audio import RATE, audio_unit
+    from utils.batch_pipeline.contracts import ProjectionBinding
+    from utils.batch_pipeline.recovery_disposition import inspect_audio
+
+    now = 1_800_000_000.0
+    uid = h.uid('o')
+    switch = 'BATCH_IOS_LIVE_RECEIPT_OVERLAP_ENABLED'
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
+    monkeypatch.setenv(switch, 'true')
+    if h.name != 'emulator':
+        # The production bounded snapshot currently speaks Firestore. Exercise
+        # the same proof and commit over the replacement Store read interface.
+        monkeypatch.setattr(overlap, '_snapshot', lambda store, read, budget: store.run(read))
+
+    def pcm(seed, samples):
+        rng = Random(seed)
+        return pack(f'<{samples}h', *(rng.randrange(1, 30_000) for _ in range(samples)))
+
+    shared_samples = 2 * RATE + 113
+    shared = pcm(1, shared_samples)
+    left, right = pcm(2, RATE // 3), pcm(3, RATE // 2)
+    receipt_samples = pcm(4, shared_samples) if case == 'different_audio' else shared
+    source = {'live': left + shared, 'receipt': receipt_samples + right}
+    items, bindings, originals = {}, {}, {}
+    for kind, samples in source.items():
+        live = kind == 'live'
+        device = 'second-phone' if kind == 'receipt' and case == 'different_device' else 'first-phone'
+        conversation = 'native-capture' if live else None
+        start = now - (60 if live or case == 'different_audio' else 29)
+        uri = f'gs://synthetic-audio/{kind}#1'
+        audio = audio_unit(start, samples)
+        originals[uri] = audio.wav
+        items[kind] = WorkItem(
+            kind,
+            uid,
+            start,
+            uri,
+            audio.duration_seconds,
+            Priority.FRESH,
+            conversation_id=conversation,
+            privacy_generation=0,
+            capture_time_trust=None if live else 'untrusted',
+        )
+        bindings[kind] = ProjectionBinding(
+            uid,
+            f'upload-{kind}',
+            f'content-{kind}',
+            (kind,),
+            client_device_id=device,
+            client_platform='ios',
+            private_cloud_sync_enabled=True,
+            target_conversation_id=conversation,
+            record_origin=live,
+            native_record=live,
+        )
+    h.seed_admission_conversation(
+        uid,
+        'native-capture',
+        {
+            'status': 'completed',
+            'record_lane_owner': 'batch_live_v1',
+            'record_audio_closed': True,
+            'private_cloud_sync_enabled': True,
+            'server_batch_only': True,
+            'client_device_id': 'first-phone',
+            'client_platform': 'ios',
+        },
+    )
+    native_reservation = {
+        'state': 'record_pending',
+        'owner_id': uid,
+        'conversation_id': 'native-capture',
+        'record_content_id': 'content-live',
+        'privacy_generation': 0,
+    }
+    put_all(h, [('jobs', 'live', native_reservation)])
+
+    def fetch_audio(item, **kwargs):
+        return originals[item.audio_uri]
+
+    def prepare(kind):
+        return overlap.prepare(
+            h.store, SimpleNamespace(fetch_audio=fetch_audio), [items[kind]], bindings[kind], now, kind=kind
+        )
+
+    def accept(kind, proposed):
+        units, proof = proposed
+        return admit(
+            h.store,
+            units,
+            bindings[kind],
+            now,
+            namespace=h.namespace,
+            live_receipt_proof=proof,
+            policy=BatchUnitPolicy(batch_enabled=True),
+        )
+
+    assert accept(first, prepare(first)) == {'outcome': 'batch', 'job_id': bindings[first].job_id}
+    queue = Scheduler(h.store)
+    (lease,) = queue.pull(now, limit=1)
+    assert lease.item.segment_id == first
+    if case == 'missing_result':
+        h.store.run(lambda tx: tx.put('jobs', first, {**tx.get('jobs', first), 'state': 'result_ready'}))
+    elif case != 'incomplete':
+        assert queue.complete(WorkResult(first, f'gs://synthetic-results/{first}'), lease.token, now)
+
+    proposed = prepare(second)
+    mask_start = len(left) // 2 if second == 'live' else 0
+    expected_range = (mask_start, mask_start + shared_samples)
+    assert proposed[0][0].live_receipt_overlap_samples == (expected_range if case in {'completed', 'changed'} else ())
+    if case == 'changed':
+        before = h.store.run(lambda tx: tx.get('jobs', second))
+        h.store.run(lambda tx: tx.put('jobs', first, {**tx.get('jobs', first), 'state': 'allowance_held'}))
+        with pytest.raises(overlap.OverlapChanged):
+            accept(second, proposed)
+        assert h.store.run(lambda tx: tx.get('jobs', second)) == before
+        proposed = prepare(second)
+        assert proposed[0][0].live_receipt_overlap_samples == ()
+
+    receipt = accept(second, proposed)
+    assert receipt == {'outcome': 'batch', 'job_id': bindings[second].job_id}
+    monkeypatch.delenv(switch)
+    assert accept(second, prepare(second)) == receipt  # Lost ACK after rollback of the writer switch.
+
+    expected = source.copy()
+    if case == 'completed':
+        start_byte, end_byte = (sample * 2 for sample in expected_range)
+        expected[second] = source[second][:start_byte] + bytes(end_byte - start_byte) + source[second][end_byte:]
+    for kind in (first, second):
+        row = h.store.run(lambda tx: tx.get('jobs', kind))
+        item = WorkItem.from_dict(row)
+        assert item.audio_uri == items[kind].audio_uri
+        assert item.capture_at == items[kind].capture_at
+        assert item.duration_seconds == items[kind].duration_seconds
+        gpu = (StagedAudio(fetch_audio).decode(item) * 32_768).astype('<i2').tobytes()
+        provider, _, _ = inspect_audio(item, fetch_audio(item), vad=lambda _: [])
+        assert gpu == provider == expected[kind]
 
 
 def test_oldest_uncommitted_age_skips_allowance_holds(h):

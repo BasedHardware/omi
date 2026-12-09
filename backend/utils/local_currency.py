@@ -268,31 +268,44 @@ def offer_amount(price: Any, currency: str, customer_currency: Any) -> Optional[
 def retrieve_with_options(price_id: str) -> Any:
     """A Stripe Price with its ``currency_options`` (not returned unless expanded)."""
     import stripe
+    from utils.billing_reads import stripe_read
 
-    return stripe.Price.retrieve(price_id, expand=['currency_options'])
+    return stripe_read(stripe.Price.retrieve, 'prices', 'retrieve', price_id, expand=['currency_options'])
 
 
 PRICE_CACHE_SECONDS = 300
 
 
-def cached_price_with_options(price_id: str) -> dict[str, Any]:
-    """``retrieve_with_options`` as a dict, cached briefly. Options of a live Price are not
-    edited in place (scripts/local_currency_options.py refuses), and Checkout re-reads live."""
+def _read_cached_options(price_id: str) -> dict[str, Any] | None:
     from database import redis_db
 
-    key = f'stripe_price_currency_options:{price_id}'
     try:
-        cached = redis_db.get_generic_cache(key)
+        cached = redis_db.get_generic_cache(f'stripe_price_currency_options:{price_id}')
     except Exception:  # noqa: BLE001 - cache is optional
-        cached = None
-    if isinstance(cached, dict) and cached.get('id') == price_id:
-        return cached
-    price = retrieve_with_options(price_id)
-    row = price.to_dict_recursive() if hasattr(price, 'to_dict_recursive') else dict(price)
+        return None
+    return cached if isinstance(cached, dict) and cached.get('id') == price_id else None
+
+
+def _write_cached_options(price_id: str, row: dict[str, Any]) -> None:
+    from database import redis_db
+
     try:
-        redis_db.set_generic_cache(key, row, ttl=PRICE_CACHE_SECONDS)
+        redis_db.set_generic_cache(f'stripe_price_currency_options:{price_id}', row, ttl=PRICE_CACHE_SECONDS)
     except Exception:  # noqa: BLE001 - cache is optional
         pass
+
+
+def _options_row(price: Any) -> dict[str, Any]:
+    return price.to_dict_recursive() if hasattr(price, 'to_dict_recursive') else dict(price)
+
+
+def cached_price_with_options(price_id: str) -> dict[str, Any]:
+    """Cache the expanded Price briefly. Checkout re-reads the live Price."""
+    cached = _read_cached_options(price_id)
+    if cached is not None:
+        return cached
+    row = _options_row(retrieve_with_options(price_id))
+    _write_cached_options(price_id, row)
     return row
 
 
@@ -311,7 +324,10 @@ def customer_currency(customer_id: Optional[str]) -> Optional[str]:
         return None
     import stripe
 
-    currency = getattr(stripe.Customer.retrieve(customer_id), 'currency', None)
+    from utils.billing_reads import stripe_read
+
+    customer = stripe_read(stripe.Customer.retrieve, 'customers', 'retrieve', customer_id)
+    currency = getattr(customer, 'currency', None)
     return currency.lower() if isinstance(currency, str) and currency else None
 
 
@@ -348,6 +364,51 @@ def new_buyer_offer(
     else:
         rows = {price_id: retrieve(price_id) for price_id in price_ids}
         fixed = customer_currency(customer_id()) if any(foreign_options(row) for row in rows.values()) else None
+    return _buyer_offer_from_prices(platform, region, fixed, rows)
+
+
+async def billing_buyer_offer(
+    platform: Any,
+    region: Any,
+    customer_id: Callable[[], Optional[str]],
+    price_ids: list[str],
+) -> BuyerOffer:
+    """Resolve a GET offer with database and provider work on separate executors."""
+    from utils.billing_reads import read_billing_db, read_billing_stripe
+
+    if not price_ids:
+        return BuyerOffer()
+    local = offer_for(platform, region).kind == 'local'
+    customer = None if local else await read_billing_db(customer_id)
+    if not local and not customer:
+        return BuyerOffer()
+    try:
+        rows = {}
+        for price_id in price_ids:
+            row = await read_billing_db(_read_cached_options, price_id)
+            if row is None:
+                row = _options_row(await read_billing_stripe(retrieve_with_options, price_id))
+                await read_billing_db(_write_cached_options, price_id, row)
+            rows[price_id] = row
+        fixed = None
+        if any(foreign_options(row) for row in rows.values()):
+            if local:
+                customer = await read_billing_db(customer_id)
+            if customer:
+                fixed = await read_billing_stripe(customer_currency, customer)
+        elif not local:
+            return BuyerOffer()
+    except Exception as exc:  # noqa: BLE001 - the strings stay as today
+        if local:
+            raise
+        logger.warning('customer currency lookup failed: %s', type(exc).__name__)
+        return BuyerOffer()
+    return _buyer_offer_from_prices(platform, region, fixed, rows)
+
+
+def _buyer_offer_from_prices(
+    platform: Any, region: Any, fixed: Optional[str], rows: dict[str, dict[str, Any]]
+) -> BuyerOffer:
     currency = buyer_currency(platform, region, fixed, list(rows.values()))
     if currency is None:
         return BuyerOffer()

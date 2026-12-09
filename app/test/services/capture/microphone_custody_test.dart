@@ -8,14 +8,17 @@ import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/services/audio_sources/microphone_input.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
 import '../../support/capture/capture_replay_world.dart';
+import '../../support/recording_analytics.dart';
 
 class _Input implements MicrophoneInput {
   _Input({this.onStart});
@@ -164,15 +167,26 @@ void main() {
       await world.dispose();
       await directory.delete(recursive: true);
     });
+    AnalyticsManager.resetForTesting();
+    addTearDown(AnalyticsManager.resetForTesting);
+    final analytics = RecordingAnalytics();
+    AnalyticsManager.configure(analytics.adapter);
+    await AnalyticsManager.init();
     await world.controller.startPhoneMic();
     final recording = world.controller.activeRecordingId;
     expect(world.sockets, isEmpty);
     inputs.single.frame(0);
-    await world.controller.pauseCapture();
+    await world.controller.pauseCapture(source: CaptureMuteSource.livePage);
     expect(inputs.single.stopped, isTrue);
     world.setConnected(true);
     await world.settle();
-    await world.controller.resumeCapture();
+    await world.controller.resumeCapture(source: CaptureMuteSource.livePage);
+    // A paused phone recording is not a muted pendant: the event says which one it was.
+    await AnalyticsManager.flushPending(force: true);
+    expect(analytics.propertiesOf('Recording Mute Toggled').map((e) => (e['is_muted'], e['recording_type'])), [
+      (true, 'phone'),
+      (false, 'phone'),
+    ]);
     expect(inputs, hasLength(2));
     expect(world.controller.activeRecordingId, recording);
     expect(world.sockets.last.source, 'phone');

@@ -498,3 +498,41 @@ async def test_dark_deploy_is_legacy_until_enable_and_rollback_does_not_steal_li
         == 'queued'
     )
     assert batch.rows[ROW]['status'] == 'processing'
+
+
+@pytest.mark.parametrize(
+    'elapsed, current_docs, updated_docs',
+    [
+        (0, (), ()),
+        (30, (), (ROW, SESSION)),
+        (30, (ROW,), (SESSION,)),
+        (30, (SESSION,), (ROW,)),
+    ],
+)
+def test_renew_writes_only_documents_with_changed_timestamps(batch, elapsed, current_docs, updated_docs):
+    assert claim(batch, 'producer') == 'claimed'
+    now = NOW + timedelta(seconds=elapsed)
+    lease = now + timedelta(seconds=config.LEASE_SECONDS)
+    if ROW in current_docs:
+        batch.rows[ROW][config.FIELD]['lease_expires_at'] = lease
+    if SESSION in current_docs:
+        batch.rows[SESSION].update(lease_expires_at=lease, updated_at=now)
+
+    assert reconnect.renew(
+        'synthetic', 'old', 'recording-old', 'producer', now=now.replace(tzinfo=None), firestore_client=batch
+    )
+
+    assert tuple(path for path, _ in batch.transactions[-1].updates) == updated_docs
+    assert config.utc(batch.rows[ROW][config.FIELD]['lease_expires_at']) == lease
+    assert config.utc(batch.rows[SESSION]['lease_expires_at']) == lease
+    assert config.utc(batch.rows[SESSION]['updated_at']) == now
+
+
+def test_renew_updates_session_when_only_updated_at_differs(batch):
+    assert claim(batch, 'producer') == 'claimed'
+    batch.rows[SESSION]['updated_at'] = NOW - timedelta(seconds=1)
+
+    assert reconnect.renew('synthetic', 'old', 'recording-old', 'producer', now=NOW, firestore_client=batch)
+
+    assert [path for path, _ in batch.transactions[-1].updates] == [SESSION]
+    assert batch.rows[SESSION]['updated_at'] == NOW

@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from contextlib import nullcontext
+from itertools import islice
 
 from config.refactor_modes import default_on
 from database.speaker_evidence_verification import record_checked_sweep
@@ -16,6 +17,12 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
+from database.enrichment_outbox_schema import (
+    ENRICHMENT_OUTBOX_COLLECTION,
+    RECEIPT_OWNER_FIELD,
+    key as enrichment_key,
+    receipt_owner_key,
+)
 from database._client import get_data_plane_firestore_client, run_transactional
 from database.batch_account_authority import account_authority_writer_enabled, mutate_account_authority
 from database.llm_gateway_accounting import ATTEMPTS_COLLECTION
@@ -58,6 +65,34 @@ def purge_finalization_jobs(uid: str, client: Any) -> None:
         deleted += len(page)
 
 
+def _purge_outbox_matches(collection, client: Any, field: str, value: str) -> None:
+    query = collection.where(filter=FieldFilter(field, '==', value)).select([]).limit(450)
+    while page := list(query.stream()):
+        batch = client.batch()
+        for row in page:
+            batch.delete(row.reference)
+        batch.commit()
+
+
+def _purge_legacy_enrichment_receipts(owner, collection, client: Any) -> None:
+    # Older receipts have no owner field. Commit their removal before deleting
+    # the conversation IDs, so an interrupted wipe never loses its lookup keys.
+    for name in ('conversations', 'deleted_conversations'):
+        refs = owner.collection(name).list_documents()
+        while page := list(islice(refs, 225)):
+            candidates = [
+                collection.document(enrichment_key(owner.id, ref.id + suffix))
+                for ref in page
+                for suffix in ('', '\0effects')
+            ]
+            existing = [row.reference for row in client.get_all(candidates, field_paths=[]) if row.exists]
+            if existing:
+                batch = client.batch()
+                for ref in existing:
+                    batch.delete(ref)
+                batch.commit()
+
+
 def purge_keyed_notes_attempts(uid: str, firestore_client: Any) -> None:
     """Erase root-level v2 receipts and claims, including on a retry after root deletion."""
     query = (
@@ -86,6 +121,11 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
     # client's project). A failed delete must propagate so the account wipe
     # retries it.
     data_plane = get_data_plane_firestore_client()
+    user_ref = client.collection('users').document(uid)
+    enrichment_outbox = data_plane.collection(ENRICHMENT_OUTBOX_COLLECTION)
+    _purge_outbox_matches(enrichment_outbox, data_plane, 'uid', uid)
+    _purge_legacy_enrichment_receipts(user_ref, enrichment_outbox, data_plane)
+
     cohort_ref = data_plane.collection('rollout_cohorts').document(uid)
     # Child audit rows (go_finalization_audit) survive a parent delete, so erase them first.
     for sub in cohort_ref.collections():
@@ -103,7 +143,6 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
             delete_collection(subcollection, client=client)
         app_ref.delete()
         delete_app_cache_by_id(app_id)
-    user_ref = client.collection('users').document(uid)
     atomic_root = account_authority_writer_enabled()
     root_exists = user_ref.get().exists
 
@@ -149,6 +188,10 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
         user_ref.delete()
     _sweep_speaker_evidence(uid, data_plane, delete_collection)
     purge_finalization_jobs(uid, client)
+    # Sweep again after the subtree. A receipt settled after the first UID
+    # scan is still findable by its owner handle, even on a rootless retry.
+    _purge_outbox_matches(enrichment_outbox, data_plane, 'uid', uid)
+    _purge_outbox_matches(enrichment_outbox, data_plane, RECEIPT_OWNER_FIELD, receipt_owner_key(uid))
     purge_keyed_notes_attempts(uid, data_plane)
     return {'status': 'ok', 'message': 'Account deleted successfully'}
 

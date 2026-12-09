@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from types import SimpleNamespace
 import pytest
 
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from routers import batch_pipeline as module
 from routers import enrichment as enrichment_adapter
 from utils.enrichment import retry_reason
@@ -142,6 +143,21 @@ async def test_serving_outbox_recovers_without_legacy_projection_discovery(monke
     finally:
         await serving.stop_serving(runtime)
     reconcile.assert_awaited_once()
+
+
+def test_privacy_fenced_held_owner_is_not_retried_on_next_reconcile(monkeypatch, caplog):
+    service = Serving(MemoryStore())
+    service.merge.held_owners.add('synthetic-owner')
+    drain = Mock(side_effect=BatchPrivacyBlocked('synthetic-private-detail'))
+    monkeypatch.setattr(service, 'drain_owner_in_maintenance', drain)
+    monkeypatch.setattr(service, '_leads', lambda *args, **kwargs: False)
+    with caplog.at_level(logging.INFO):
+        service.reconcile()
+        service.reconcile()
+    drain.assert_called_once_with('synthetic-owner')
+    assert not service.merge.held_owners
+    assert 'outcome=privacy_fenced reason=unknown' in caplog.text
+    assert 'synthetic-owner' not in caplog.text and 'synthetic-private-detail' not in caplog.text
 
 
 def test_rollback_reconcile_runs_cleanup_and_projection_without_cohort_check(monkeypatch):
@@ -1249,7 +1265,8 @@ def test_allowance_hold_tick_uses_maintenance_lease_and_full_batch(monkeypatch):
     assert service.tick_allowance_holds() == controller.tick.return_value
     assert service.tick_allowance_holds() == 0
 
-    factory.assert_called_once_with(service.store, serving.entitlement)
+    # Idle backlog is off here, so no idle window is open (SCA-6157 D).
+    factory.assert_called_once_with(service.store, serving.entitlement, idle_until=0.0)
     assert service._maintenance_leader.call_count == 2
     assert service._leads.call_count == 2
     controller.tick.assert_called_once()

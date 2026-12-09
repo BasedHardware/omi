@@ -235,12 +235,27 @@ spec:
                 fieldRef: {fieldPath: metadata.namespace}
             - {name: BATCH_PIPELINE_API_URL, value: {{ .Values.worker.apiUrl | quote }}}
             - {name: BATCH_PIPELINE_WORKER_AUDIENCE, value: {{ .Values.worker.audience | quote }}}
+            {{- $goComputeRaw := printf "%v" (.Values.worker.goComputeEnabled | default "0") }}
+            {{- if or (eq $goComputeRaw "1") (eq $goComputeRaw "true") }}
+            - {name: BATCH_PIPELINE_GO_COMPUTE_ENABLED, value: "1"}
+            - {name: BATCH_PIPELINE_GO_COMPUTE_URL, value: {{ required "worker.goComputeUrl is required when worker.goComputeEnabled is enabled" .Values.worker.goComputeUrl | quote }}}
+            - {name: BATCH_PIPELINE_GO_COMPUTE_AUDIENCE, value: {{ required "worker.goComputeAudience is required when worker.goComputeEnabled is enabled" .Values.worker.goComputeAudience | quote }}}
+            {{- end }}
             - {name: BATCH_PIPELINE_WORKER_SILENCE_DISPOSITION_ENABLED, value: {{ .Values.worker.workerSilenceDispositionEnabled | quote }}}
             - {name: BATCH_PIPELINE_WORKER_VALIDATION_DISPOSITION_ENABLED, value: {{ .Values.worker.workerValidationDispositionEnabled | quote }}}
             - {name: BATCH_PIPELINE_DIARIZE_SPEECH_ONLY_ENABLED, value: {{ .Values.worker.diarizeSpeechOnlyEnabled | quote }}}
             - {name: BATCH_HELD_DEAD_LETTER_ENABLED, value: {{ .Values.worker.heldDeadLetterEnabled | quote }}}
             {{- if not (has "RECORD_SEAL_REPAIR_FRESH_ENABLED" $preserveLiveEnv) }}
             - {name: RECORD_SEAL_REPAIR_FRESH_ENABLED, value: {{ if hasKey .Values.recordSealRepair "freshEnabled" }}{{ .Values.recordSealRepair.freshEnabled | quote }}{{ else }}"true"{{ end }}}
+            {{- end }}
+            {{- with .Values.worker.BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED }}
+            - {name: BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.worker.BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED }}
+            - {name: BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.worker.BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED }}
+            - {name: BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED, value: {{ . | quote }}}
             {{- end }}
             - {name: BATCH_INPUT_EXPIRING_ENABLED, value: {{ .Values.worker.inputExpiringEnabled | quote }}}
             - {name: BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED, value: {{ .Values.worker.emptyAsrDispositionEnabled | quote }}}

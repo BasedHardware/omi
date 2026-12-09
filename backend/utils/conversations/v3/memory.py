@@ -31,6 +31,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from database import conversations_v3_processing as writers
 from database.conversation_effect_fence import ConversationEffectFenced, ConversationEffectSource
+from database.conversation_revisions import firestore_revision_datetime
 from models.conversation import Conversation
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from utils import funded_processing
@@ -180,11 +181,17 @@ async def redrive_pending(client, now):
     scanned = 0
     dispatched = set()
     while True:
-        rows = await run_blocking(db_executor, lambda: list(page.stream()))
+        rows = await run_blocking(
+            db_executor,
+            lambda: [
+                (snapshot, firestore_revision_datetime(getattr(snapshot, 'update_time', None)))
+                for snapshot in page.stream()
+            ],
+        )
         scanned += len(rows)
-        for snapshot in rows:
+        for snapshot, updated_at in rows:
             # A fresh marker or recent attempt belongs to the normal task and its retries.
-            if snapshot.update_time > stale_before:
+            if updated_at is not None and updated_at > stale_before:
                 continue
             row = snapshot.to_dict() or {}
             claim_until = row.get('v3_memory_claim_until')
@@ -221,4 +228,4 @@ async def redrive_pending(client, now):
         if len(rows) < page_size:
             logger.info('event=v3_memory_redrive rows_scanned=%d', scanned)
             return
-        page = query.start_after(rows[-1])
+        page = query.start_after(rows[-1][0])

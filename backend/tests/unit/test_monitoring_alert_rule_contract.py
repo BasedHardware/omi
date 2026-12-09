@@ -1365,7 +1365,7 @@ EXTERNAL_ALERT_METRICS = {
 # counters are now declared by utils/observability/reasons.py (#22422), so none pend.
 PENDING_BACKEND_ALERT_METRICS = {}
 
-_METRIC_DECLARATION = re.compile(r"(?:Counter|Gauge|Histogram)\(\s*['\"]([a-zA-Z0-9_:]+)['\"]")
+_METRIC_DECLARATION = re.compile(r"(?:Counter|Gauge|Histogram|GaugeMetricFamily)\(\s*['\"]([a-zA-Z0-9_:]+)['\"]")
 _PROMQL_KEYWORDS = frozenset(
     {
         "sum",

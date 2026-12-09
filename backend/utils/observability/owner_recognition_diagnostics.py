@@ -245,6 +245,41 @@ def resolver_counts(**counts):
         row.update(contract.summary(counts))
 
 
+def resolver_gate(skip_automatic, batch_authoritative, final_record, enabled):
+    if skip_automatic:
+        gate = 'skip_automatic_non_claimed'
+    elif batch_authoritative:
+        gate = 'batch_authoritative'
+    elif final_record:
+        gate = 'final_record_bypass'
+    elif not enabled:
+        gate = 'global_disabled'
+    else:
+        return None
+    resolver_counts(gate=gate)
+    return gate
+
+
+def owner_matches(resolution):
+    resolver_counts(
+        coverage=resolution.coverage if resolution else 0,
+        qualified_owner_matches=(
+            sum(identity.is_user for identity in resolution.voice_identities.values()) if resolution else 0
+        ),
+    )
+
+
+def inventory_counts(conversation_id, files, expected_count, actual_count):
+    from collections.abc import Mapping
+
+    ids = (f.get('recording_id') if isinstance(f, Mapping) else getattr(f, 'recording_id', None) for f in files)
+    resolver_counts(
+        expected_count=expected_count,
+        actual_count=actual_count,
+        recording_id_mismatch=sum(bool(rid and rid != conversation_id) for rid in ids),
+    )
+
+
 def observe_resolver(fn):
     @wraps(fn)
     def observed(uid, conversation, **kwargs):
@@ -257,6 +292,8 @@ def observe_resolver(fn):
         try:
             segments = getattr(conversation, 'transcript_segments', None) or []
             row['segments'] = len(segments)
+            row['claim_state'] = kwargs.get('claim_state')
+            row['scopes_count'] = len({s.speaker_id_scope for s in segments if s.speaker_id_scope})
             row['scopes'] = []
             for segment in segments:
                 scope = contract.identifier(getattr(segment, 'speaker_id_scope', ''))

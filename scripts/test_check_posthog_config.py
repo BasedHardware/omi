@@ -81,6 +81,10 @@ class CheckPostHogConfig(unittest.TestCase):
         found = errors(doc, today=dt.date(2027, 2, 1))  # after expiry the $500 budget applies
         self.assertTrue(found and all('budget' in e for e in found), found)
 
+    def test_diagnostic_screen_counts_have_full_coverage(self):
+        doc = json.loads((check.ROOT / check.SOURCE).read_text())
+        self.assertEqual(check.effective(doc, 'Diagnostics Opened')[0], 100)
+
     def test_managed_sampler_declares_boolean_enablement(self):
         doc = passing()
         del doc['functions'][1]['enabled']

@@ -23,6 +23,35 @@ from utils.omi_flag_metrics import OMI_FLAG_DUAL_READ_TOTAL
 from utils.other.endpoints import get_current_user_uid
 
 
+@pytest.mark.parametrize('database', [None, ' ', ' (default) '])
+def test_production_flag_store_requires_a_named_database(monkeypatch, database):
+    monkeypatch.setenv('OMI_FLAGS_FIRESTORE_PROJECT', 'based-hardware')
+    monkeypatch.delenv('OMI_FLAGS_FIRESTORE_DATABASE', raising=False)
+    if database is not None:
+        monkeypatch.setenv('OMI_FLAGS_FIRESTORE_DATABASE', database)
+    client = Mock()
+    monkeypatch.setattr(omi_flags_store.firestore, 'Client', client)
+
+    assert omi_flags_store.store_target() == ('based-hardware', '(default)')
+    with pytest.raises(RuntimeError, match='OMI_FLAGS_FIRESTORE_DATABASE'):
+        omi_flags_store.flags_client()
+    client.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'project, database, expected',
+    [('based-hardware', 'omi-flags', 'omi-flags'), ('flags-dev', '', '(default)')],
+)
+def test_flag_store_connects_to_its_configured_target(monkeypatch, project, database, expected):
+    monkeypatch.setenv('OMI_FLAGS_FIRESTORE_PROJECT', project)
+    monkeypatch.setenv('OMI_FLAGS_FIRESTORE_DATABASE', database)
+    client = Mock()
+    monkeypatch.setattr(omi_flags_store, '_client_for', client)
+
+    assert omi_flags_store.flags_client() is client.return_value
+    client.assert_called_once_with(project, expected)
+
+
 def rule(key='k', **doc):
     return omi_flags.FlagRule.from_doc(key, {'active': True, 'rollout_percentage': 100, **doc})
 
