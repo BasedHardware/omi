@@ -1637,10 +1637,16 @@ def test_gcp_diarizer_batch_deploys_dedicated_release_like_the_runbook():
     assert '-f "./$TARGET_VALUES" -f "./$TARGET_VALUES_OVERLAY"' in helm_script
     assert "--set-string image.tag= --set-string" in helm_script
     assert '--atomic --wait --timeout 15m' in helm_script
+    assert 'if [[ "$DEPLOY_ENV" == "prod" ]]; then' in helm_script
+    assert ".github/scripts/deploy_diarizer_batch.py" in helm_script
+    assert '--drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml' in helm_script
+    assert helm_step["timeout-minutes"] >= 45
 
     verify_step = next(step for step in steps if step.get("name") == "Verify rollout")
     assert '"$SERVICE" == "diarizer-batch"' in verify_step["run"]
     assert "rollout_timeout=900s" in verify_step["run"]
+    assert "production steady release still contains" in verify_step["run"]
+    assert "expected the one-replica floor" in verify_step["run"]
 
 
 def test_gcp_diarizer_verify_rollout_asserts_the_digest_helm_deploys():

@@ -569,25 +569,36 @@ jobs:
 
       - name: Deploy Diarizer to GKE cluster using Helm
         if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.preserve_live_worker != true && inputs.worker_dry_run != true
+        timeout-minutes: 95
         env:
           DEPLOY_NAMESPACE: ${{ vars.ENV }}-omi-backend
+          DEPLOY_ENV: ${{ vars.ENV }}
           TARGET_CHART: ${{ steps.target.outputs.chart }}
           TARGET_VALUES: ${{ steps.target.outputs.values_file }}
           TARGET_VALUES_OVERLAY: ${{ steps.target.outputs.values_overlay }}
           TARGET_RELEASE: ${{ steps.target.outputs.release_name }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.image_digest }}
         run: |
           if [[ "$SERVICE" == "batch-pipeline-worker" ]]; then
             helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
               -f "./$TARGET_VALUES" --set-string "image.digest=${{ steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}"
           elif [[ "$SERVICE" == "diarizer-batch" ]]; then
-            # Same invocation as the lead-only install (backend/scripts/diarization_eval/
-            # batch_install.md): base values with the batch overlay stacked on top, the
-            # published digest pinned and the tag explicitly emptied (the chart prefers
-            # a validated digest), atomic so a failed upgrade rolls the release back.
-            helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
-              -f "./$TARGET_VALUES" -f "./$TARGET_VALUES_OVERLAY" \
-              --set-string image.tag= --set-string "image.digest=${{ steps.build.outputs.image_digest }}" \
-              --atomic --wait --timeout 15m
+            if [[ "$DEPLOY_ENV" == "prod" ]]; then
+              # The helper leaves the live fallback image and pod template untouched
+              # through the Service detach and 900-second Gateway drain. Only then
+              # does it apply this run's new digest and remove the fallback.
+              python3 .github/scripts/deploy_diarizer_batch.py \
+                --release "$TARGET_RELEASE" --namespace "$DEPLOY_NAMESPACE" \
+                --chart "./$TARGET_CHART" --base-values "./$TARGET_VALUES" \
+                --steady-values "./$TARGET_VALUES_OVERLAY" \
+                --drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml \
+                --image-digest "$IMAGE_DIGEST"
+            else
+              helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
+                -f "./$TARGET_VALUES" -f "./$TARGET_VALUES_OVERLAY" \
+                --set-string image.tag= --set-string "image.digest=$IMAGE_DIGEST" \
+                --atomic --wait --timeout 15m
+            fi
           else
             helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
               -f "./$TARGET_VALUES" --set-string "image.tag=${{ steps.vars.outputs.short_sha }}"
@@ -695,6 +706,20 @@ jobs:
               exit 1
             fi
             echo "deploy/$TARGET_RELEASE is ready on $EXPECTED_DIGEST"
+          fi
+          if [[ "$SERVICE" == "diarizer-batch" && "$DEPLOY_ENV" == "prod" ]]; then
+            fallback="$(kubectl -n "$DEPLOY_NAMESPACE" get "deploy/$TARGET_RELEASE-fallback" \
+              --request-timeout=30s --ignore-not-found -o name)"
+            if [[ -n "$fallback" ]]; then
+              echo "::error::production steady release still contains $fallback after the completed drain"
+              exit 1
+            fi
+            min_replicas="$(kubectl -n "$DEPLOY_NAMESPACE" get "hpa/$TARGET_RELEASE" \
+              --request-timeout=30s -o jsonpath='{.spec.minReplicas}')"
+            if [[ "$min_replicas" != "1" ]]; then
+              echo "::error::production batch HPA minimum is $min_replicas, expected the one-replica floor"
+              exit 1
+            fi
           fi
           # The T4 stockout fallback keeps its operator-set replicas across upgrades;
           # when it is serving, it must roll out the same digest too.

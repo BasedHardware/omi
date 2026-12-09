@@ -103,19 +103,24 @@ diarization request. Retire it in stages:
    the `prod-omi-diarizer-batch-gw` GCPBackendPolicy is accepted and has no
    reconciliation errors. This programs connection draining while the existing
    Services and fallback remain unchanged.
-2. With the new image digest, upgrade using `prod_omi_diarizer_values.yaml`,
-   `prod_omi_diarizer_batch_values.yaml`, and
-   `prod_omi_diarizer_batch_drain_values.yaml`. Both the legacy ClusterIP
-   Service and Gateway Service now select only the primary Deployment; the
-   fallback stays running but receives no new requests while the new HPA/image
-   become ready.
-3. Wait for `omi_diarization_v2_queue_depth_max` to reach zero, then allow the
-   900-second Gateway connection-draining window to elapse after the Service
-   selector change. Confirm the fallback has no remaining queue work or active
-   connections before proceeding.
-4. Apply the steady production values below, without the drain overlay.
-   They remove the fallback Deployment while preserving the one-replica HPA
-   floor and primary-only Service selectors.
+2. Before detaching Services, record the primary and fallback container images
+   and confirm they match. Upgrade with `--reuse-values` and the new production
+   base, batch, and drain values, without setting an image tag or digest. The
+   transition keeps the existing image and fallback pod template while both
+   Services switch to the primary Deployment. The standard workflow checks
+   those images and the fallback pod template after this stage.
+3. Wait until `omi_diarization_v2_queue_depth_max` is zero and at least
+   900 seconds have elapsed since the Service selector change. The standard
+   workflow polls for both conditions and keeps the fallback running on timeout.
+4. Only after the drain is complete, apply the steady production values below
+   with the new image digest. They remove the fallback Deployment while
+   preserving the one-replica HPA floor and primary-only Service selectors.
+
+The standard production workflow runs these stages automatically for an active
+fallback: it applies the policy-only upgrade, waits for Accepted, keeps the
+current image and pod template through Service detachment, waits for zero queue
+depth and the full drain window, then deploys the new digest. The manual commands
+below use the currently deployed chart for the first policy-only step.
 
 For step 1, use the current main chart before the PR's chart changes are applied:
 
@@ -125,22 +130,56 @@ helm --kube-context gke_based-hardware_us-central1_prod-omi-gke \
   --reuse-values --set gateway.connectionDrainingSeconds=900 \
   --atomic --wait --timeout 15m
 kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
+  wait --for=condition=Accepted gcpbackendpolicy/prod-omi-diarizer-batch-gw --timeout=5m
+kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
   get gcpbackendpolicy prod-omi-diarizer-batch-gw -o yaml
 ```
 
-Apply the routed-but-drained transition overlay with the exact image digest:
+Capture the currently serving images, then apply the routed-but-drained
+transition with `--reuse-values` and no image override. This keeps the fallback
+pod template unchanged while the Services detach it:
 
 ```bash
 : "${BATCH_IMAGE_DIGEST:?required published sha256 digest}"
+primary_image="$(kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
+  get deployment/prod-omi-diarizer-batch -o jsonpath='{.spec.template.spec.containers[0].image}')"
+fallback_image="$(kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
+  get deployment/prod-omi-diarizer-batch-fallback -o jsonpath='{.spec.template.spec.containers[0].image}')"
+test -n "$primary_image" && test "$primary_image" = "$fallback_image"
+fallback_template="$(kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
+  get deployment/prod-omi-diarizer-batch-fallback -o json | jq -cS '.spec.template' | shasum -a 256 | awk '{print $1}')"
+helm --kube-context gke_based-hardware_us-central1_prod-omi-gke \
+  -n prod-omi-backend upgrade prod-omi-diarizer-batch backend/charts/diarizer \
+  --reuse-values \
+  -f backend/charts/diarizer/prod_omi_diarizer_values.yaml \
+  -f backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml \
+  -f backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml \
+  --atomic --wait --timeout 15m
+test "$(kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
+  get deployment/prod-omi-diarizer-batch-fallback -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$fallback_image"
+test "$(kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
+  get deployment/prod-omi-diarizer-batch-fallback -o json | jq -cS '.spec.template' | shasum -a 256 | awk '{print $1}')" = "$fallback_template"
+
+drain_deadline=$((SECONDS + 900))
+queue_deadline=$((SECONDS + 1800))
+while (( SECONDS < queue_deadline )); do
+  queue="$(kubectl --context gke_based-hardware_us-central1_prod-omi-gke get --raw \
+    '/apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/omi_diarization_v2_queue_depth_max' \
+    | jq -er '[.items[].value | tonumber] | if length > 0 then max else error end')"
+  if [[ "$queue" == "0" ]] && (( SECONDS >= drain_deadline )); then
+    break
+  fi
+  sleep 30
+done
+test "$queue" = "0"
+
+# Retire the fallback and roll the new image only after the drain above.
 helm --kube-context gke_based-hardware_us-central1_prod-omi-gke \
   -n prod-omi-backend upgrade prod-omi-diarizer-batch backend/charts/diarizer \
   -f backend/charts/diarizer/prod_omi_diarizer_values.yaml \
   -f backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml \
-  -f backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml \
   --set-string image.tag= --set-string image.digest="$BATCH_IMAGE_DIGEST" \
   --atomic --wait --timeout 15m
-kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
-  rollout status deployment/prod-omi-diarizer-batch-fallback --timeout=900s
 ```
 
 Do not skip the connection-drain readiness check or the queue-empty wait when

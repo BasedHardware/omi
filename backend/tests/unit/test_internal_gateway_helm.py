@@ -295,6 +295,74 @@ def test_batch_drain_overlay_detaches_warm_fallback_before_deletion():
     assert policy['spec']['default']['connectionDraining']['drainingTimeoutSec'] == 900
 
 
+def test_batch_drain_overlay_preserves_the_live_fallback_pod_template(tmp_path):
+    directory = CHARTS / 'diarizer'
+    release = 'prod-omi-diarizer-batch'
+    base_args = [
+        'helm',
+        'template',
+        release,
+        str(directory),
+        '--namespace',
+        'prod-omi-backend',
+        '-f',
+        str(directory / 'prod_omi_diarizer_values.yaml'),
+        '--set-string',
+        'image.tag=existing-live-image',
+    ]
+    live_values = tmp_path / 'live-warm-values.yaml'
+    previous_batch_values = yaml.safe_load(
+        (directory / 'prod_omi_diarizer_batch_values.yaml').read_text(encoding='utf-8')
+    )
+    previous_batch_values['warmFallback'] = {
+        'enabled': True,
+        'routeThroughService': True,
+        'maxTotalReplicas': 6,
+        'nodeSelector': {
+            'service': 'diarizer-batch',
+            'env': 'prod',
+            'cloud.google.com/gke-nodepool': 'diarizer-batch-pool',
+            'cloud.google.com/gke-provisioning': 'standard',
+        },
+    }
+    previous_batch_values['service']['selectorLabels'] = {
+        'app.kubernetes.io/name': 'diarizer',
+        'omi.ai/diarizer-batch-route': 'prod',
+    }
+    live_values.write_text(
+        yaml.safe_dump(previous_batch_values),
+        encoding='utf-8',
+    )
+    live_objects = [
+        obj
+        for obj in yaml.safe_load_all(subprocess.check_output(base_args + ['-f', str(live_values)], text=True))
+        if obj
+    ]
+    drain_objects = [
+        obj
+        for obj in yaml.safe_load_all(
+            subprocess.check_output(
+                base_args
+                + [
+                    '-f',
+                    str(directory / 'prod_omi_diarizer_batch_values.yaml'),
+                    '-f',
+                    str(directory / 'prod_omi_diarizer_batch_drain_values.yaml'),
+                ],
+                text=True,
+            )
+        )
+        if obj
+    ]
+    live_fallback = next(
+        obj for obj in live_objects if obj['kind'] == 'Deployment' and obj['metadata']['name'].endswith('-fallback')
+    )
+    drain_fallback = next(
+        obj for obj in drain_objects if obj['kind'] == 'Deployment' and obj['metadata']['name'].endswith('-fallback')
+    )
+    assert live_fallback['spec']['template'] == drain_fallback['spec']['template']
+
+
 def test_batch_bootstrap_keeps_old_service_selectors_until_warm_floor_is_ready():
     directory = CHARTS / 'diarizer'
     args = ['helm', 'template', 'prod-omi-diarizer-batch', str(directory)]
