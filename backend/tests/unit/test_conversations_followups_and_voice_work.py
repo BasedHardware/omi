@@ -337,3 +337,31 @@ def test_end_to_end_notes_pass_prefix_transcript_and_clear_overview_if_only_foll
     )
     assert structured.sections == []
     assert structured.overview == ''
+
+
+def test_followups_drop_named_reporting_verbs_and_keep_generic_and_imperatives():
+    structured = SimpleNamespace(
+        sections=[
+            SimpleNamespace(
+                heading='Follow-ups mentioned',
+                body_markdown='\n'.join(
+                    [
+                        '- Jordan said they would send the revised quote',
+                        '- Sam asked about the shipping schedule',
+                        '- Taylor mentioned following up next week',
+                        '- Someone said they would share the revised quote',
+                        '- Send the revised quote',
+                    ]
+                ),
+            )
+        ]
+    )
+    followups_section.enforce(
+        structured,
+        followups_section.FOLLOWUPS_RULE,
+        transcript='Jordan, Sam, and Taylor talked about the revised quote and shipping schedule.',
+    )
+    assert structured.sections[0].body_markdown.splitlines() == [
+        '- Someone said they would share the revised quote',
+        '- Send the revised quote',
+    ]

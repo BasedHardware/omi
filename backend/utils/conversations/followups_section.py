@@ -54,7 +54,8 @@ SECOND_PERSON = re.compile(r"\b(?:you|your|yours|yourself|yourselves|you're|you'
 _BULLET = re.compile(r'^\s*(?:[-*•]|\d+[.)])\s+')
 _NAMED_SUBJECT = re.compile(
     r'^\s*(?:[-*•]|\d+[.)])\s+([A-Z][a-z]{2,})(?:\s+[A-Z][a-z]{2,})?\s+'
-    r'(?:will|agreed|promised|needs|should|plans|offered|committed|is\s+going)\b'
+    r'(?:will|agreed|promised|needs|should|plans|offered|committed|is\s+going|'
+    r'said|mentioned|noted|told|asked|confirmed|suggested|proposed|requested|wants|intends|expects)\b'
 )
 _GENERIC_SUBJECTS = frozenset(
     {

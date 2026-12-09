@@ -1029,3 +1029,67 @@ def test_sparse_script_placeholder_hides_velma_25s_spans_and_keeps_real_cjk_rate
         )
         is None
     )
+
+
+def _timed_episode(number: int, start_min: int, dur_min: int, title: str, overview: str = 'Details.'):
+    row = _episode(number, minutes=start_min)
+    row.finished_at = row.started_at + timedelta(minutes=dur_min)
+    row.structured.title = title
+    row.structured.overview = overview
+    return row
+
+
+def test_synthesis_recall_guard_rescues_omitted_major_episode_and_cluster_in_order():
+    end = START + timedelta(hours=12)
+    day = [
+        _timed_episode(1, 0, 15, 'Morning sync', 'Short morning check-in.'),
+        _timed_episode(2, 60, 44, 'Design deep dive', 'Reviewed the full architecture roadmap.'),
+        _timed_episode(3, 180, 10, 'Passing chat', 'Quick hallway hello.'),
+        _timed_episode(4, 300, 12, 'Evening event part 1', 'Opening talk.'),
+        _timed_episode(5, 318, 25, 'Evening event main', 'Main panel on platform strategy.'),
+        _timed_episode(6, 350, 10, 'Evening event wrap', 'Wrap-up Q&A.'),
+        _timed_episode(7, 480, 15, 'Late wrap', 'Final check-in.'),
+    ]
+    reply = {
+        **REPLY,
+        'threads': [
+            {'ids': ['1'], 'local_time': '09:00', 'title': 'Morning sync', 'one_liner': 'Checked in.'},
+            {'ids': ['7'], 'local_time': '17:00', 'title': 'Late wrap', 'one_liner': 'Wrapped up.'},
+        ],
+    }
+    reply.pop('episodes')
+    fields = daily_synthesis.summary_fields(
+        'u', day, tz=timezone.utc, start=START, end=end, invoke=lambda p: json.dumps(reply)
+    )
+    assert fields is not None
+    # Episode 2 (44m) and cluster 4+5+6 (3 episodes, 47m) are rescued in chronological order; 10m episode 3 stays omitted.
+    assert [h['conversation_ids'] for h in fields['highlights']] == [
+        ['synthetic-1'],
+        ['synthetic-2'],
+        ['synthetic-4', 'synthetic-5', 'synthetic-6'],
+        ['synthetic-7'],
+    ]
+    assert fields['highlights'][1]['topic'] == 'Design deep dive'
+    assert fields['highlights'][2]['topic'] == 'Evening event main'
+
+
+def test_synthesis_recall_guard_notes_omitted_major_event_in_overview_when_slots_full():
+    end = START + timedelta(hours=14)
+    day = [_timed_episode(n, n * 35, 10, f'Topic {n}') for n in range(1, 11)] + [
+        _timed_episode(11, 400, 45, 'Founder dinner', 'Long evening founder session.')
+    ]
+    reply = {
+        **REPLY,
+        'threads': [
+            {'ids': [str(n)], 'local_time': '10:00', 'title': f'Topic {n}', 'one_liner': 'Covered.'}
+            for n in range(1, 11)
+        ],
+    }
+    reply.pop('episodes')
+    fields = daily_synthesis.summary_fields(
+        'u', day, tz=timezone.utc, start=START, end=end, invoke=lambda p: json.dumps(reply)
+    )
+    assert fields is not None
+    assert len(fields['highlights']) == daily_synthesis.MAX_THREADS == 10
+    assert '- Founder dinner (45m)' in fields['overview']
+    assert fields['overview'].endswith('Dictated two synthetic notes.')
