@@ -870,7 +870,10 @@ def start_serving_from_env():
         while not stop.is_set():
             try:
                 service = await run_blocking(sync_executor, serving_for_stage, current_stage())
-                await service.reconcile_async(recover_quarantine=True, periodic=True, run_held_expiry=False)
+                # The dedicated loop owns periodic quarantine discovery. Keep
+                # the inline fallback when an operator turns dispatch off.
+                recover_inline = recovery_dispatch_interval_seconds() == 0
+                await service.reconcile_async(recover_quarantine=recover_inline, periodic=True, run_held_expiry=False)
             except Exception as error:
                 logging.getLogger(__name__).error(
                     'event=batch_serving outcome=retry exception_type=%s', type(error).__name__

@@ -1098,7 +1098,7 @@ def test_recovery_dispatch_tick_runs_only_recovery_on_the_maintenance_leader():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('interval,dispatches', [('1', True), ('off', False)])
-async def test_serving_runtime_dispatches_recovery_beside_the_serving_pass(monkeypatch, interval, dispatches):
+async def test_serving_runtime_uses_inline_recovery_only_when_dispatcher_is_off(monkeypatch, interval, dispatches):
     from utils.batch_pipeline import serving
 
     monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'true')
@@ -1106,6 +1106,7 @@ async def test_serving_runtime_dispatches_recovery_beside_the_serving_pass(monke
     passes = asyncio.Event()
 
     async def reconcile_async(**kwargs):
+        assert kwargs == {'recover_quarantine': not dispatches, 'periodic': True, 'run_held_expiry': False}
         passes.set()
 
     service = SimpleNamespace(
