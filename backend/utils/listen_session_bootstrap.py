@@ -5,8 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+import logging
+
 import database.users as user_db
+from config.server_batch import first_run_live_words_build
 from utils.executors import db_executor, run_blocking
+from utils.observability.fallback import record_fallback
 from utils.fair_use import (
     FAIR_USE_ENABLED,
     FAIR_USE_RESTRICT_DAILY_DG_MS,
@@ -20,6 +24,8 @@ from utils.transcribe_decisions import (
     should_force_single_language,
 )
 from utils.transcribe_store import get_user_transcription_preferences
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -152,4 +158,25 @@ async def load_listen_connect_context(
         language=language,
         onboarding_mode=onboarding_mode,
         stt_language=stt_language,
+    )
+
+
+async def load_first_run_live_words(request: Any, client_device_context: Any) -> bool:
+    """An old app build in first run, whose voice step only finishes on live words (config/server_batch.py)."""
+    if getattr(request, 'onboarding_mode', False) or not first_run_live_words_build(
+        getattr(client_device_context, 'platform', None), getattr(client_device_context, 'app_version', None)
+    ):
+        return False
+    try:
+        # Typed as object: a malformed stored 'onboarding' value must not read as first run or raise.
+        onboarding: Any = await run_blocking(db_executor, user_db.get_user_onboarding_state, request.uid)
+    except Exception as error:
+        # Fail to today's behavior: an unreadable account stays on the normal batch path.
+        logger.warning('First-run onboarding state read failed type=%s', type(error).__name__)
+        record_fallback(
+            component='stt_live_session', from_mode='none', to_mode='none', reason='other', outcome='degraded'
+        )
+        return False
+    return isinstance(onboarding, dict) and not (
+        onboarding.get('completed') is True or onboarding.get('device_onboarding_completed') is True
     )
