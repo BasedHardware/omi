@@ -491,7 +491,8 @@ class PurePollingSocket implements IPureSocket {
   Future<void> retryLocalTranscription() async {
     _nextRecoveryProbe = null;
     if (localFailure?.canProbeRecovery == false) localFailure = null;
-    await _flushBuffer(force: true);
+    // The kept request first, as it was sent, then what was captured while transcription was paused.
+    while (await _flushBuffer(force: true)) {}
   }
 
   Future<void> flushNow() async {
