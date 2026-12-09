@@ -1403,6 +1403,11 @@ async def accept_upload(
             input_language=input_language,
             language=language,
         )
+        wal_overlap_repair = (
+            {'cuts': overlap.cuts, 'ceiling': max_unit_seconds, 'per_file': per_file}
+            if overlap is not None and overlap.cuts
+            else None
+        )
         outcome = await run_blocking(
             db_executor,
             fresh_class.admit_served,
@@ -1427,11 +1432,7 @@ async def accept_upload(
                 **_end_checkpoint_metadata(intake_context),
                 'repair_lineage': lineage_record(intake_context),
                 'repair_languages': repair_languages,
-                **(
-                    {'wal_overlap_repair': {'cuts': overlap.cuts, 'ceiling': max_unit_seconds, 'per_file': per_file}}
-                    if overlap is not None and overlap.cuts
-                    else {}
-                ),
+                **({'wal_overlap_repair': wal_overlap_repair} if wal_overlap_repair is not None else {}),
                 **context_fields(intake_context),
                 # Funded period the owner's choice was made in (cap-hold re-entry); projection
                 # attributes usage to it across a month rollover (lane 6, Subscription ruling B).
