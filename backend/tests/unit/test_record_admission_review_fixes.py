@@ -78,15 +78,22 @@ async def test_owned_byok_refusal_is_terminal_without_source_reads(monkeypatch):
 async def test_serving_tick_drains_admitted_recordings_after_admission_rollback(monkeypatch, enabled):
     monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', str(enabled).lower())
-    service = SimpleNamespace(store=object())
+    monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS', 'off')
+    reconciled = asyncio.Event()
+    drained = asyncio.Event()
+    reconcile = AsyncMock(side_effect=lambda **kwargs: reconciled.set())
+    service = SimpleNamespace(store=object(), reconcile_async=reconcile)
     monkeypatch.setattr(serving, 'serving_for_stage', lambda *_: service)
     monkeypatch.setattr(serving, 'start_background_task', lambda coro, **kwargs: coro)
-    drain = AsyncMock()
+    drain = AsyncMock(side_effect=lambda *args, **kwargs: drained.set())
     monkeypatch.setattr(serving, 'drain_recordings', drain)
     stop, coro = serving.start_serving_from_env()
-    reconcile = AsyncMock(side_effect=lambda **kwargs: stop.set())
-    service.reconcile_async = reconcile
-    await asyncio.wait_for(coro, timeout=1)
+    supervisor = asyncio.create_task(coro)
+    try:
+        await asyncio.wait_for(asyncio.gather(reconciled.wait(), drained.wait()), timeout=5)
+    finally:
+        stop.set()
+        await asyncio.wait_for(supervisor, timeout=5)
     reconcile.assert_awaited_once_with(recover_quarantine=True, periodic=True, run_held_expiry=False)
     assert drain.await_count == 1  # Discovery must retain already-admitted work after rollback.
 
