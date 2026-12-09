@@ -32,12 +32,14 @@ func testStore(t *testing.T) (*Store, *queue.Store) {
 	if err := s.Ready(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	privacySchema, err := os.ReadFile("../sessionprivacy/migrations/002_privacy.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(t.Context(), string(privacySchema)); err != nil {
-		t.Fatal(err)
+	for _, file := range []string{"002_privacy.sql", "004_purge.sql"} {
+		raw, err := os.ReadFile("../sessionprivacy/migrations/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(t.Context(), string(raw)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return s, h.Store
 }
@@ -131,11 +133,11 @@ func TestSealRejectsLateAppendAtPriorEpoch(t *testing.T) {
 	}
 }
 
-func TestSealRequiresFullExternalManifestAndPagesOriginalReceipt(t *testing.T) {
+func TestSealBetweenExternalPartsNeverCommitsPartialCustody(t *testing.T) {
 	for _, full := range []bool{true, false} {
-		name := "partial"
+		name := "seal_between_parts"
 		if full {
-			name = "complete"
+			name = "committed_manifest_survives_seal"
 		}
 		t.Run(name, func(t *testing.T) {
 			s, q := testStore(t)
@@ -145,27 +147,48 @@ func TestSealRequiresFullExternalManifestAndPagesOriginalReceipt(t *testing.T) {
 			content := session.Key(uid, 123, sha256.Sum256([]byte("original")))
 			details := session.UploadDetails{Files: 1, Lane: "fresh", EngineEpoch: 3, ContentID: string(content),
 				Keys: []session.IdempotencyKey{key, other}}
-			chunks := []session.Chunk{{UID: uid, Key: key, CaptureStart: 100, CaptureEnd: 101, State: session.Silent}}
-			if full {
-				chunks = append(chunks, session.Chunk{UID: uid, Key: other, CaptureStart: 101, CaptureEnd: 102, State: session.Silent})
+			first := session.Chunk{UID: uid, Key: key, CaptureStart: 100, CaptureEnd: 101, State: session.Silent}
+			second := session.Chunk{UID: uid, Key: other, CaptureStart: 101, CaptureEnd: 102, State: session.Silent}
+			appendParts := func(epoch int64, chunks ...session.Chunk) (int, error) {
+				var count int
+				input := details
+				input.EngineEpoch = epoch
+				err := q.Tenant(t.Context(), uid, func(sc *queue.Scope) error {
+					rows, _, err := s.AdmitUpload(t.Context(), sc.Admitting(), key.UploadID(), chunks, input)
+					count = len(rows)
+					return err
+				})
+				return count, err
 			}
-			err := q.Tenant(t.Context(), uid, func(sc *queue.Scope) error {
-				_, _, err := s.AdmitUpload(t.Context(), sc.Admitting(), key.UploadID(), chunks, details)
-				return err
-			})
+			if count, err := appendParts(3, first); count != 0 || err != nil {
+				t.Fatalf("partial acquired custody: count=%d err=%v", count, err)
+			}
+			if full {
+				if count, err := appendParts(3, second); count != 2 || err != nil {
+					t.Fatalf("full manifest failed: count=%d err=%v", count, err)
+				}
+			}
+			if drained, err := s.SealEpoch(t.Context(), uid, 3); err != nil || !drained {
+				t.Fatalf("drained=%t err=%v", drained, err)
+			}
+			receipts, err := s.SealedReceipts(t.Context(), uid, 3, "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			drained, err := s.SealEpoch(t.Context(), uid, 3)
-			if err != nil || drained != full {
-				t.Fatalf("drained=%t err=%v, expected %t", drained, err, full)
-			}
 			if full {
-				receipts, err := s.SealedReceipts(t.Context(), uid, 3, "")
-				if err != nil || len(receipts) != 1 || receipts[0].ContentID != string(content) ||
-					receipts[0].Handle != key.UploadID() || receipts[0].Cancelled {
-					t.Fatalf("receipts=%+v err=%v", receipts, err)
+				if len(receipts) != 1 || receipts[0].Handle != key.UploadID() || receipts[0].Cancelled {
+					t.Fatalf("receipt lost: %+v", receipts)
 				}
+				return
+			}
+			if len(receipts) != 0 {
+				t.Fatalf("partial manifest gained a receipt: %+v", receipts)
+			}
+			if _, err := appendParts(3, second); !errors.Is(err, queue.ErrState) {
+				t.Fatalf("late part was not rejected: %v", err)
+			}
+			if count, err := appendParts(5, first, second); count != 2 || err != nil {
+				t.Fatalf("retry with fresh custody failed: count=%d err=%v", count, err)
 			}
 		})
 	}

@@ -16,8 +16,15 @@ ownership fence to start handback. Workerd serializes the seal against incoming
 appends and rejects the sealed epoch. It waits for accepted session work to
 settle and for publication and summary dispatch to finish. It then pages the
 original sync-content-to-Go-handle receipts into the Python ledger. Until that
-copy finishes, the pin stays parked. A partial multipart upload stays fenced
-for reconciliation. The Step 0 UID is excluded from these transitions.
+copy finishes, the pin stays parked. An already parked owner can finish
+handback even after the ramp increases again. The Step 0 UID is excluded
+from these transitions.
+
+Multipart uploads acquire Go custody atomically when the final part completes
+the manifest. A seal between parts leaves the phone responsible for retrying
+its original upload. Uncommitted staged objects are collected through the
+existing workerd privacy purge loop. Privacy projections and notices follow
+the durable Go custody marker even if the account authority writer is off.
 
 Enable the control only after the protected Step 0 and erase-barrier gates,
 serving reader adoption, and workerd schema migration. The guard reports

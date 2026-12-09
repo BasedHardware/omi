@@ -53,13 +53,18 @@ GO_HANDBACK.labels('complete')
 GO_HANDBACK.labels('pending')
 
 
-def owner_pin(uid, store=None):
-    from database.batch_engine_pin import owner_reference, read_pin
+def _default_pin_store():
     from database.batch_pipeline_store import FirestoreStore
     from utils.sync.stage import current_stage
 
+    return FirestoreStore(f'batch_pipeline_{current_stage()}')
+
+
+def owner_pin(uid, store=None):
+    from database.batch_engine_pin import owner_reference, read_pin
+
     if store is None:
-        store = FirestoreStore(f'batch_pipeline_{current_stage()}')
+        store = _default_pin_store()
     snapshot = owner_reference(store, uid).get(timeout=2, retry=None)
     return read_pin(snapshot.to_dict() or {})
 
@@ -85,17 +90,25 @@ def _limited_owner_pin(uid, store):
     # Charge Step 0 before Firestore, including retries and failed pin reads.
     if production_session_cohort() and step0_session_cohort_contains(uid):
         _reserve_step0_attempt(uid)
-    pin = owner_pin(uid, store)
-    if pin.engine == 'to_python':
-        raise GoAdmissionUnavailable('Go Batch owner is draining')
-    return pin
+    return owner_pin(uid, store)
 
 
 async def admission_pin(uid, store=None):
     """Use one non-retrying point read for cohort uploads and none for other owners."""
     if not session_cohort_contains(uid):
         return PYTHON_PIN
-    return await run_blocking(db_executor, _limited_owner_pin, uid, store)
+    pin = await run_blocking(db_executor, _limited_owner_pin, uid, store)
+    if pin.engine != 'to_python':
+        return pin
+    if store is None:
+        store = await run_blocking(db_executor, _default_pin_store)
+    try:
+        pin = await _continue_handback(uid, store, pin)
+    except GoCohortRefused as error:
+        raise GoAdmissionUnavailable('Go Batch owner is draining') from error
+    if pin.engine == 'to_python':
+        raise GoAdmissionUnavailable('Go Batch owner is draining')
+    return pin
 
 
 async def prior_go_response(uid, previous):
@@ -125,13 +138,19 @@ async def enroll_external_owner(uid, store, content_id, pin, previous, mode, pol
         return pin
 
 
-async def resume_external_handback(uid, store):
-    if step0_session_cohort_contains(uid) or not external_batch_rollback_active():
-        return
+async def _continue_handback(uid, store, pin):
+    current = await run_blocking(sync_executor, finish_external_go_handback, store, uid, pin.epoch)
+    GO_HANDBACK.labels('complete' if current.engine == 'python' else 'pending').inc()
+    return current
+
+
+async def resume_external_handback(uid, store, pin):
     try:
-        parked = await run_blocking(db_executor, park_external_go_owner, store, uid)
-        returned = await run_blocking(sync_executor, finish_external_go_handback, store, uid, parked.epoch)
-        GO_HANDBACK.labels('complete' if returned.engine == 'python' else 'pending').inc()
+        if pin.engine != 'to_python':
+            if step0_session_cohort_contains(uid) or not external_batch_rollback_active():
+                return
+            pin = await run_blocking(db_executor, park_external_go_owner, store, uid)
+        await _continue_handback(uid, store, pin)
     except (GoCohortRefused, GoAdmissionUnavailable):
         return  # The owner still has custody; the client can retry.
 

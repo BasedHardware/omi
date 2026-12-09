@@ -44,6 +44,15 @@ FIELD_SITES = {
     'utils/batch_pipeline/frame_outcomes.py': [
         ('completed_ranges', 'status', 'status', ('capture_root', 'clock_epoch', 'end', 'start', 'status')),
     ],
+    # External Batch projects the sealed workerd handle into the replay ledger.
+    'database/batch_engine_pin.py': [
+        (
+            '_project_external_receipts.project',
+            'status',
+            "'owner_cancelled' if cancelled else 'go_session_receipt'",
+            ('engine', 'engine_epoch', 'expires_at', 'job_id', 'status'),
+        ),
+    ],
     # Go admission returns the released sync receipt after the workerd accepts the upload.
     'utils/batch_pipeline/go_session_intake.py': [
         (

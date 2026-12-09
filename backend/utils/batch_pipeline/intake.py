@@ -1419,7 +1419,7 @@ async def accept_upload(
             ),
         )
         if isinstance(outcome, EnginePin):
-            await go_session_intake.resume_external_handback(uid, store)
+            await go_session_intake.resume_external_handback(uid, store, outcome)
             # The pin changed after route selection. Retry with the new owner;
             # the Python admission transaction rolled back before any receipt.
             return sync_unavailable_response()

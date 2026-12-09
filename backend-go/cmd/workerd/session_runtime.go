@@ -79,27 +79,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	codec := crypt.New(cfg.encryptionSecret)
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: bucket, Namespace: namespace, Codec: codec}
-	ops := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_firestore_operations_total",
-		Help: "Firestore document operation attempts made by the Go session log."}, []string{"path", "operation"})
-	intakes := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_intake_total",
-		Help: "Go Batch workerd admission RPCs with a success or service error."}, []string{"outcome"})
-	units := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_completed_units_total",
-		Help: "Go Batch units newly settled successfully or admitted as silent."}, []string{"outcome"})
-	for _, outcome := range []string{"ok", "error"} {
-		intakes.WithLabelValues(outcome)
-	}
-	for _, outcome := range []string{"complete", "silent"} {
-		units.WithLabelValues(outcome)
-	}
-	store.ObserveCompleted = func(outcome string, count int) { units.WithLabelValues(outcome).Add(float64(count)) }
-	steps := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_session_steps_total",
-		Help: "Go Batch session publication and summary dispatch attempts by result."}, []string{"phase", "outcome"})
-	for _, phase := range []string{"publish", "summarize"} {
-		for _, outcome := range []string{"ok", "error"} {
-			steps.WithLabelValues(phase, outcome)
-		}
-	}
-	registry.MustRegister(ops, intakes, units, steps)
+	ops, intakes, steps := registerSessionMetrics(registry, store)
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts}
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
 		Count: func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
@@ -135,6 +115,31 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		return nil, err
 	}
 	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
+}
+
+func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.Store) (operations, intakes, steps *prometheus.CounterVec) {
+	operations = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_firestore_operations_total",
+		Help: "Firestore document operation attempts made by the Go session log."}, []string{"path", "operation"})
+	intakes = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_intake_total",
+		Help: "Go Batch workerd admission RPCs with a success or service error."}, []string{"outcome"})
+	units := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_completed_units_total",
+		Help: "Go Batch units newly settled successfully or admitted as silent."}, []string{"outcome"})
+	for _, outcome := range []string{"ok", "error"} {
+		intakes.WithLabelValues(outcome)
+	}
+	for _, outcome := range []string{"complete", "silent"} {
+		units.WithLabelValues(outcome)
+	}
+	store.ObserveCompleted = func(outcome string, count int) { units.WithLabelValues(outcome).Add(float64(count)) }
+	steps = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_session_steps_total",
+		Help: "Go Batch session publication and summary dispatch attempts by result."}, []string{"phase", "outcome"})
+	for _, phase := range []string{"publish", "summarize"} {
+		for _, outcome := range []string{"ok", "error"} {
+			steps.WithLabelValues(phase, outcome)
+		}
+	}
+	registry.MustRegister(operations, intakes, units, steps)
+	return operations, intakes, steps
 }
 
 func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store, logger *slog.Logger) (*sessionstore.Store, sessionprivacy.Store, *docstore.Store, func(), error) {

@@ -86,7 +86,9 @@ class Upload:
         accepted = False
         for _, length in self._chunks:
             if length + bool(part) > remaining:
-                accepted = _submit(self.uid, b''.join([head, b','.join(part), tail]), handle) or accepted
+                accepted = (
+                    _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, allow_staged=True) or accepted
+                )
                 part.clear()
                 remaining = budget
             part.append(self._file.read(length))
@@ -154,12 +156,13 @@ def require_ready_transport(uid):
         raise GoCohortRefused('Go session readiness probe failed')
 
 
-def _submit(uid, body, handle):
+def _submit(uid, body, handle, *, allow_staged=False):
     reply = _call('POST', ADMISSION_PATH, uid, body, byok=False)
+    dispositions = {'accepted', 'cache_hit', 'staged'} if allow_staged else {'accepted', 'cache_hit'}
     if (
         reply is None
         or reply.get('version') != 1
-        or reply.get('disposition') not in {'accepted', 'cache_hit'}
+        or reply.get('disposition') not in dispositions
         or reply.get('upload_id') != handle
     ):
         raise GoAdmissionUnavailable('session admission has no accepted receipt')
@@ -189,7 +192,7 @@ def sealed_receipts(uid, epoch, after):
     ):
         raise GoAdmissionUnavailable('session seal receipt mismatch')
     if not reply['drained']:
-        raise GoAdmissionUnavailable('Go Batch custody still draining or contains a partial upload')
+        raise GoAdmissionUnavailable('Go Batch custody still draining')
     receipts = []
     for row in reply['receipts']:
         if (

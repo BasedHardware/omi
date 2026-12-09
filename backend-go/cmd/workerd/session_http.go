@@ -159,7 +159,9 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, uid string) {
 		batchComputeError(w, http.StatusServiceUnavailable)
 	default:
 		disposition := "cache_hit"
-		if receipt.Inserted {
+		if len(receipt.Chunks) == 0 {
+			disposition = "staged"
+		} else if receipt.Inserted {
 			disposition = "accepted"
 		}
 		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "disposition": disposition, "upload_id": receipt.Handle})

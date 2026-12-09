@@ -24,11 +24,7 @@ func (s *Store) SealEpoch(ctx context.Context, uid string, epoch int64) (bool, e
 		return tx.QueryRow(ctx, `SELECT NOT (
 			EXISTS (SELECT FROM session_chunks WHERE uid=$1 AND state IN ('pending','reserved')) OR
 			EXISTS (SELECT FROM sessions WHERE uid=$1 AND deleted_at IS NULL AND empty_at IS NULL
-			    AND (revision<>flushed OR summary_at IS NULL)) OR
-			EXISTS (SELECT FROM session_external_receipts r CROSS JOIN LATERAL unnest(r.keys) k(chunk)
-			    WHERE r.uid=$1 AND r.epoch=$2 AND NOT r.cancelled AND NOT EXISTS (
-			        SELECT FROM session_chunks c WHERE c.uid=r.uid AND c.chunk_key=k.chunk
-			            AND c.upload_ids @> ARRAY[r.handle])))`, uid, epoch).Scan(&drained)
+			    AND (revision<>flushed OR summary_at IS NULL)))`, uid).Scan(&drained)
 	})
 	if err != nil {
 		return false, err
@@ -59,18 +55,17 @@ func registerReceipt(ctx context.Context, tx pgx.Tx, uid, handle string, details
 	}
 	var bound bool
 	err := tx.QueryRow(ctx, `SELECT epoch=$3 AND handle=$4 AND keys=$5 FROM session_external_receipts
-		WHERE uid=$1 AND content_id=$2`, uid, details.ContentID, details.EngineEpoch, handle, keys).Scan(&bound)
+		WHERE uid=$1 AND content_id=$2 AND epoch=$3`, uid, details.ContentID, details.EngineEpoch, handle, keys).Scan(&bound)
 	if err == nil && !bound {
 		return session.ErrInvalid
 	}
 	return err
 }
 
-// SealedReceipts pages full manifests after all acknowledged work has settled.
-// A partly committed multipart upload needs reconciliation before handback.
+// SealedReceipts pages committed manifests after all acknowledged work has settled.
 func (s *Store) SealedReceipts(ctx context.Context, uid string, epoch int64, after string) ([]ExternalReceipt, error) {
 	rows, err := s.pool.Query(ctx, `SELECT content_id,handle,cancelled FROM session_external_receipts
-		WHERE uid=$1 AND epoch=$2 AND content_id>$3 ORDER BY content_id LIMIT $4`, uid, epoch, after, sealReceiptPageSize)
+		WHERE uid=$1 AND epoch=$2 AND committed AND content_id>$3 ORDER BY content_id LIMIT $4`, uid, epoch, after, sealReceiptPageSize)
 	if err != nil {
 		return nil, err
 	}

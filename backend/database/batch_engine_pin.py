@@ -108,7 +108,7 @@ def begin_go_handoff(store, uid: str, *, content_id: str | None = None) -> Engin
     from google.cloud import firestore
 
     from database.batch_pipeline_privacy import assert_batch_write_allowed, privacy_owner_key
-    from database.sync_ledger import sync_content_reference
+    from database.sync_content_documents import sync_content_document
     from utils.batch_pipeline.go_session import require_ready_transport
 
     if not session_cohort_contains(uid) or not session_log_configured():
@@ -123,7 +123,7 @@ def begin_go_handoff(store, uid: str, *, content_id: str | None = None) -> Engin
         owner = owner_ref.get(transaction=tx).to_dict() or {}
         pin = read_pin(owner)
         if content_id is not None:
-            if sync_content_reference(client, uid, content_id).get(transaction=tx).exists:
+            if sync_content_document(client, uid, content_id).get(transaction=tx).exists:
                 raise GoCohortRefused('upload already has durable custody')
             if pin.admits_go:
                 return pin
@@ -171,8 +171,6 @@ def finish_external_go_handback(store, uid: str, sealed_epoch: int) -> EnginePin
     """Restore original upload handles before an owner can admit Python work."""
     from utils.batch_pipeline.go_session import sealed_receipts
 
-    if step0_session_cohort_contains(uid) or not external_batch_rollback_active():
-        raise GoCohortRefused('external Go Batch rollback was not observed')
     owner = owner_reference(store, uid).get(timeout=2, retry=None).to_dict() or {}
     pin = read_pin(owner)
     if pin == EnginePin('python', sealed_epoch + 1):
@@ -191,7 +189,7 @@ def _project_external_receipts(store, uid, expected, after, receipts):
     from google.cloud import firestore
 
     from database.batch_pipeline_privacy import assert_batch_write_allowed
-    from database.sync_ledger import LEDGER_RETENTION_DAYS, sync_content_reference
+    from database.sync_content_documents import LEDGER_RETENTION_DAYS, sync_content_document
 
     client = store.client
     ref = owner_reference(store, uid)
@@ -207,7 +205,7 @@ def _project_external_receipts(store, uid, expected, after, receipts):
         assert_batch_write_allowed(client, tx, uid)
         writes = []
         for content_id, handle, cancelled in receipts:
-            target = sync_content_reference(client, uid, content_id)
+            target = sync_content_document(client, uid, content_id)
             current = target.get(transaction=tx)
             if not current.exists:
                 writes.append((target, handle, cancelled))

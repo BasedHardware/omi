@@ -91,44 +91,58 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 			return nil, false, session.ErrInvalid
 		}
 	}
-	out := make([]session.Chunk, 0, len(chunks))
-	var inserted bool
-	var silent int
+	var out admittedUpload
 	uid := a.Tenant()
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if lockErr := s.lockAdmission(ctx, tx, uid); lockErr != nil {
-			return lockErr
-		}
-		var sealed int64
-		if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT sealed_through
-			FROM session_engine_seals WHERE uid=$1),0)`, uid).Scan(&sealed); err != nil {
-			return err
-		}
-		if sealed > 0 && details.EngineEpoch <= sealed {
-			return queue.ErrState
-		}
-		if details.ContentID != "" {
-			if err := registerReceipt(ctx, tx, uid, handle, details); err != nil {
-				return err
-			}
-		}
-		for _, c := range chunks {
-			row, fresh, err := admitChunk(ctx, tx, handle, c, details)
-			if err != nil {
-				return err
-			}
-			out = append(out, row)
-			inserted = inserted || fresh
-			if fresh && row.State == session.Silent {
-				silent++
-			}
-		}
-		return nil
+		var err error
+		out, err = s.recordUpload(ctx, tx, uid, handle, chunks, details)
+		return err
 	})
-	if err == nil && silent > 0 && s.ObserveCompleted != nil {
-		s.ObserveCompleted("silent", silent)
+	if err == nil && out.silent > 0 && s.ObserveCompleted != nil {
+		s.ObserveCompleted("silent", out.silent)
 	}
-	return out, inserted && err == nil, err
+	return out.chunks, out.inserted && err == nil, err
+}
+
+type admittedUpload struct {
+	chunks   []session.Chunk
+	inserted bool
+	silent   int
+}
+
+func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails) (admittedUpload, error) {
+	var out admittedUpload
+	if err := s.lockAdmission(ctx, tx, uid); err != nil {
+		return out, err
+	}
+	var sealed bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_engine_seals
+		WHERE uid=$1 AND sealed_through>=$2)`, uid, details.EngineEpoch).Scan(&sealed); err != nil {
+		return out, err
+	}
+	if sealed {
+		return out, queue.ErrState
+	}
+	if details.ContentID != "" {
+		var err error
+		chunks, err = completeExternalManifest(ctx, tx, uid, handle, chunks, details)
+		if err != nil || len(chunks) == 0 {
+			return out, err
+		}
+	}
+	out.chunks = make([]session.Chunk, 0, len(chunks))
+	for _, c := range chunks {
+		row, fresh, err := admitChunk(ctx, tx, handle, c, details)
+		if err != nil {
+			return out, err
+		}
+		out.chunks = append(out.chunks, row)
+		out.inserted = out.inserted || fresh
+		if fresh && row.State == session.Silent {
+			out.silent++
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) lockAdmission(ctx context.Context, tx pgx.Tx, uid string) error {

@@ -138,11 +138,13 @@ def test_protection_purge_keeps_engine_authority_and_drops_fairness(plane, monke
     assert owner.get().to_dict() == pin
 
 
-def test_external_handback_projects_sealed_receipts_before_python_admission(plane, monkeypatch):
+@pytest.mark.asyncio
+@pytest.mark.parametrize('in_next_bucket', [True, False])
+async def test_external_handback_projects_sealed_receipts_before_python_admission(plane, monkeypatch, in_next_bucket):
     from config import go_batch
     from database import batch_engine_pin as fence
     from database.sync_ledger import sync_content_reference
-    from utils.batch_pipeline import go_session
+    from utils.batch_pipeline import go_session, go_session_intake
 
     client, store, uid = plane
     _configured(monkeypatch, 'step0')
@@ -175,7 +177,13 @@ def test_external_handback_projects_sealed_receipts_before_python_admission(plan
     with pytest.raises(fence.GoAdmissionRequired):
         fence.require_python_admission(owner.get().to_dict())
     assert sync_content_reference(client, uid, content).get().get('job_id') == handle
-    assert fence.finish_external_go_handback(store, uid, 1) == fence.EnginePin('python', 2)
+    percent[0] = 100 if in_next_bucket else 1  # the next ramp can start before this parked owner retries
+    monkeypatch.setattr(go_batch, 'cohort_bucket', lambda uid, salt: 50)
+    if in_next_bucket:
+        assert await go_session_intake.admission_pin(uid, store) == fence.EnginePin('python', 2)
+    else:
+        # Owners outside the new bucket use the existing Python transaction fence.
+        await go_session_intake.resume_external_handback(uid, store, fence.EnginePin('to_python', 1))
     fence.require_python_admission(owner.get().to_dict())
 
 
@@ -196,3 +204,23 @@ def test_external_zero_cannot_park_a_step0_pin_after_allowlist_change(plane, mon
         fence.park_external_go_owner(store, uid)
     pin = fence.read_pin(fence.owner_reference(store, uid).get().to_dict())
     assert pin == fence.EnginePin('to_go', 1)
+
+
+def test_external_privacy_projection_survives_account_writer_rollback(plane, monkeypatch):
+    from database import batch_account_authority, batch_go_privacy
+    from database.batch_pipeline_privacy import privacy_owner_key
+
+    client, _, uid = plane
+    _configured(monkeypatch, 'step0')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(batch_account_authority, 'account_authority_writer_enabled', lambda: False)
+    notices = []
+    monkeypatch.setattr(batch_go_privacy, '_send', lambda target, notice: notices.append(notice))
+    owner = client.collection(batch_go_privacy.PRIVACY_COLLECTION).document(privacy_owner_key(uid))
+    owner.set({batch_go_privacy.GO_BATCH_CUSTODY: True}, merge=True)
+
+    user = client.collection('users').document(uid)
+    batch_account_authority.merge_account_authority(client, user, {'data_protection_level': 'e2ee'})
+    assert user.get().get('data_protection_level') == 'e2ee'
+    assert owner.get().get('go_user_refused') is True
+    assert len(notices) == 1 and notices[0]['purge_staging'] is True
