@@ -215,3 +215,78 @@ async def test_retitle_leaves_outline_calls_and_cache_keys_byte_identical(builde
     (control_calls, control_cache, control_lock), (calls_made, cache, lock) = seen
     assert (calls_made, cache) == (control_calls, control_cache)
     assert control_lock is True and lock is False
+
+
+@pytest.mark.parametrize(
+    'title,compound',
+    [
+        ('Grocery Plans and Car Repair Quote', True),
+        ('Dinner with Sam & Budget Review', True),
+        ('Garden Layout / Tax Filing Deadline', True),
+        ('Weekend Hike, Quarterly Sales Numbers', True),
+        ('Budget and Timeline Review', False),
+        ('Pros and Cons of Remote Work', False),
+        ('Paris, Rome, and Berlin Trip', False),
+        ('Q&A Session Prep', False),
+        ('24/7 Support Plan', False),
+        ('Release plan', False),
+        ('', False),
+    ],
+)
+def test_compound_title_flags_only_two_multiword_subjects(title, compound):
+    assert retitle.compound_title(title) is compound
+
+
+def settling(**extra):
+    return {'v3_derived': True, 'title_locked': True, 'tile_state': 'writing', **extra}
+
+
+@pytest.mark.parametrize(
+    'current,proposed,expected',
+    [
+        ('Grocery Plans and Car Repair Quote', 'Car repair quote', 'Car repair quote'),
+        ('Unclear speech', 'Garden plan', 'Garden plan'),
+        ('Recording · 9:41', 'Garden plan', 'Garden plan'),
+        # A compound outline title takes only a single-subject notes title; a stale one takes either.
+        (
+            'Grocery Plans and Car Repair Quote',
+            'Grocery Lists and Car Repair Notes',
+            'Grocery Plans and Car Repair Quote',
+        ),
+        ('Unclear speech', 'Grocery Lists and Car Repair Notes', 'Grocery Lists and Car Repair Notes'),
+        ('Grocery Plans and Car Repair Quote', 'Unclear speech', 'Grocery Plans and Car Repair Quote'),
+        ('Grocery Plans and Car Repair Quote', '', 'Grocery Plans and Car Repair Quote'),
+        # A single-subject outline title never changes, so Home never flickers.
+        ('Release plan', 'Garden plan', 'Release plan'),
+        ('Budget and Timeline Review', 'Garden plan', 'Budget and Timeline Review'),
+    ],
+)
+def test_first_settling_notes_polish_a_locked_stale_or_compound_title(current, proposed, expected):
+    assert quality_levers.synthesized_title(settling(), current, proposed) == expected
+
+
+@pytest.mark.parametrize(
+    'extra',
+    [
+        {'tile_state': 'done'},
+        {'tile_state': 'live'},
+        {'tile_state': None},
+        {'v3_rewrites': 1},
+        {'user_title': 'Grocery Plans and Car Repair Quote'},
+        {'starred': True},
+        {'v3_derived': None},
+    ],
+)
+def test_locked_title_polish_needs_a_first_settling_pass_with_no_user_authority(extra):
+    current = 'Grocery Plans and Car Repair Quote'
+    assert quality_levers.synthesized_title(settling(**extra), current, 'Car repair quote') == current
+
+
+def test_title_polish_follows_the_owner_perspective_kill_switch(monkeypatch):
+    monkeypatch.setenv(v3_config.OWNER_PERSPECTIVE_GUARD_ENV, 'off')
+    assert quality_levers.synthesized_title(settling(), 'Unclear speech', 'Garden plan') == 'Unclear speech'
+
+
+def test_title_polish_reads_a_conversation_model_too():
+    model = SimpleNamespace(v3_derived=True, title_locked=True, tile_state='writing', v3_rewrites=0, user_title=None)
+    assert quality_levers.synthesized_title(model, 'Unclear speech', 'Garden plan') == 'Garden plan'

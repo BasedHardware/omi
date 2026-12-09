@@ -10,13 +10,19 @@ locks the title again. Only ``title_locked`` changes: the outline input, prompt 
 
 The rewrite is a counted late rewrite (``late_absorb.count_rewrite``), so ``late_absorb.MAX_REWRITES`` bounds it; a
 card that has spent both, a user title, a user-curated card and a card with a real title are never unlocked.
+
+``polishes`` is the narrower first-notes case: the notes pass that settles a card (``writing`` -> ``done``, before any
+late rewrite) may replace its locked outline title when that title is stale or ``compound_title``. Home shows the
+outline title at once either way; a single-subject outline title never changes.
 """
 
+import re
 from typing import Any
 
 from utils.conversations import quality_text
 from utils.conversations.admission import fragment_title, user_curated
 from utils.conversations.v3 import late_absorb
+from utils.conversations.v3.policy import field
 from utils.conversations.v3.word_floor import MIN_HOME_WORDS
 
 GROWTH = 3
@@ -26,6 +32,34 @@ def stale_title(title: Any) -> bool:
     """An empty, placeholder (``quality_text.placeholder_title``) or fragment (``admission.fragment_title``) title."""
     text = str(title or '').strip()
     return not text or quality_text.placeholder_title(text) or fragment_title(text)
+
+
+# A top-level join between subjects: "and", "&" or "+" between spaces, or a slash, semicolon or comma.
+_JOIN = re.compile(r'\s+(?:and|&|\+)\s+|\s*[/;,]\s*', re.IGNORECASE)
+
+
+def compound_title(title: Any) -> bool:
+    """A title gluing two subjects: at least two of its joined parts hold two or more words each.
+
+    Conservative so single-subject titles keep their name: "Budget and Timeline Review", "Pros and Cons of Remote
+    Work" and "Paris, Rome, and Berlin Trip" are not compound; "Grocery Plans and Car Repair Quote" is.
+    """
+    return sum(len(part.split()) >= 2 for part in _JOIN.split(str(title or '').strip())) >= 2
+
+
+def polishes(card: Any, current: Any) -> bool:
+    """The first notes pass that settles ``card`` may replace its locked outline title ``current``.
+
+    Only while the card is ``writing`` its first notes (no late rewrite counted), with no user title, not
+    user-curated, and only a stale or compound title.
+    """
+    return bool(
+        field(card, 'tile_state') == 'writing'
+        and not field(card, 'v3_rewrites')
+        and not str(field(card, 'user_title') or '').strip()
+        and not user_curated(card)
+        and (stale_title(current) or compound_title(current))
+    )
 
 
 def unlock_stale(prior, row, before, words, now) -> bool:
