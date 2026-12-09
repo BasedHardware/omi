@@ -6,6 +6,7 @@ import math
 import re
 
 import pytest
+from prometheus_client import REGISTRY
 
 from config.stt_provider_policy import (
     MODULATE_SUPPORTED_LANGUAGES,
@@ -388,13 +389,69 @@ def test_metric_names_are_frozen_kept_and_backed_by_collectors():
     names = {value for key, value in vars(c).items() if key.startswith('METRIC_')}
     # 15 frozen by slice A + 2 GPU-overflow gauges (slice B follow-up) + the overflow-spend counter
     # (#24637, read by the omi-batch-vendor-overflow-spend alert) + the short-speech skip counter
-    # + the overflow-pump diversion and slot-wait counters (SCA-5986).
-    assert len(names) == 21
+    # + the overflow-pump diversion and slot-wait counters (SCA-5986) + bucketed attempt audio.
+    assert len(names) == 22
     assert c.METRIC_OVERFLOW_AUDIO in names
     assert {c.METRIC_OVERFLOW_DIVERTED, c.METRIC_SLOT_WAITS} <= names
     assert all(name.startswith('omi_batch_pipeline_vendor_') for name in names)
     collected = {collector._name for collector in m.COLLECTORS}
     assert {name.removesuffix('_total') for name in names} == collected
+
+
+@pytest.mark.parametrize(
+    'language,bucket',
+    [
+        ('en', 'en'),
+        (' EN_us ', 'en'),
+        ('fr-CA', 'gpu_supported'),
+        ('zh-Hant', 'eval_unsupported'),
+        ('ja', 'eval_unsupported'),
+        ('ko', 'eval_unsupported'),
+        ('hi', 'eval_unsupported'),
+        ('ar', 'eval_unsupported'),
+        ('he', 'eval_unsupported'),
+        ('tr', 'modulate_tail'),
+        ('multi', 'other'),
+        ('', 'other'),
+        ('und', 'other'),
+        ('unrecognized-secret-language', 'other'),
+    ],
+)
+@pytest.mark.parametrize(
+    'reason,label',
+    [('none', 'none'), ('byok', 'byok'), ('unsupported_language', 'unsupported_language'), ('unknown:detail', 'other')],
+)
+def test_attempt_audio_uses_only_closed_buckets_and_reasons(language, bucket, reason, label):
+    name = 'omi_batch_pipeline_vendor_attempt_audio_seconds_by_bucket_total'
+    labels = {'provider': 'soniox', 'language_bucket': bucket, 'provider_reason': label}
+    before = REGISTRY.get_sample_value(name, labels) or 0.0
+    m.attempt('soniox', Outcome.OK, 12.0, language=language, provider_reason=reason)
+    assert REGISTRY.get_sample_value(name, labels) == before + 12.0
+    emitted = [sample.labels for family in m.ATTEMPT_AUDIO_BY_BUCKET.collect() for sample in family.samples]
+    assert {labels['language_bucket'] for labels in emitted} <= {
+        'en',
+        'gpu_supported',
+        'eval_unsupported',
+        'modulate_tail',
+        'other',
+    }
+    assert {labels['provider_reason'] for labels in emitted} <= {'none', 'byok', 'unsupported_language', 'other'}
+
+
+def test_attempt_audio_keeps_legacy_labels_and_increments_only_for_positive_seconds():
+    legacy = 'omi_batch_pipeline_vendor_attempt_audio_seconds_total'
+    legacy_labels = {'provider': 'modulate', 'outcome': 'ok'}
+    bucketed = 'omi_batch_pipeline_vendor_attempt_audio_seconds_by_bucket_total'
+    bucket_labels = {'provider': 'modulate', 'language_bucket': 'other', 'provider_reason': 'none'}
+    before_legacy = REGISTRY.get_sample_value(legacy, legacy_labels) or 0.0
+    before_bucketed = REGISTRY.get_sample_value(bucketed, bucket_labels) or 0.0
+    m.attempt('modulate', Outcome.OK, 3.0)
+    m.attempt('modulate', Outcome.OK, 0.0)
+    m.attempt('modulate', Outcome.OK, -4.0)
+    assert m.ATTEMPT_AUDIO._labelnames == ('provider', 'outcome')
+    assert m.ATTEMPT_AUDIO_BY_BUCKET._labelnames == ('provider', 'language_bucket', 'provider_reason')
+    assert REGISTRY.get_sample_value(legacy, legacy_labels) == before_legacy + 3.0
+    assert REGISTRY.get_sample_value(bucketed, bucket_labels) == before_bucketed + 3.0
 
 
 def test_metric_helpers_fold_open_values_and_never_raise():
