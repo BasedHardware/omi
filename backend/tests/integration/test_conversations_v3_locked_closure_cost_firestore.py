@@ -450,6 +450,36 @@ async def test_kill_switch_keeps_the_heavy_owner_parked(owner, monkeypatch, swit
     assert user.collection('conversations').document('heavy').get().to_dict()['v3_pending'] is True
 
 
+@pytest.mark.asyncio
+async def test_first_contact_lists_at_most_one_fragment_per_chain(owner, monkeypatch):
+    """Admission restamps every fragment, and prod lists short cards (CONVERSATIONS_V3_HOME_LIST_SHORT=on since 12-02).
+
+    Parked owners store their fragments hidden under the word minimum (2026-12-09, three parked owners: every
+    below-minimum row hidden, none listed). Restamped under short listing, a fragment under the fragment floor stays
+    hidden and a chain of shorts keeps one listed card (visibility.hide_short_chains), so the first allowance pass
+    lists at most one card per chain, never hundreds of one-line cards."""
+    client, user = owner
+    monkeypatch.setenv('CONVERSATIONS_V3_HOME_LIST_SHORT', 'on')
+    recordings = ['heavy', *(f'n{k:02d}' for k in range(SHAPES['rows_1156_sources_20']['neighbours']))]
+    seed(user, tail=3, eligible=False, **SHAPES['rows_1156_sources_20'])
+    coll = user.collection('conversations')
+    fragments = [d.id for d in coll.where('v3_derived', '==', True).stream()]
+    for start in range(0, len(fragments), 400):
+        batch = client.batch()
+        for cid in fragments[start : start + 400]:
+            batch.update(coll.document(cid), {'home_hidden': True, 'home_hidden_reason': 'below_word_minimum'})
+        batch.commit()
+
+    first = await one_pass(client, user, outline_every=0)
+    _report('rows_1156_sources_20', 'serving_timing', 'home_first_contact', first)
+    assert first['result'] == 'committed'
+    _, live, _, owners, segments, _ = custody(user, recordings=recordings)
+    assert {sid: owners[sid] for sid in segments if owners[sid] != 1} == {}
+    listed = sorted(cid for cid in fragments if cid in live and live[cid].get('home_hidden') is False)
+    # The fixture's fragments sit within reach of one another: one chain, so at most one listed card.
+    assert len(listed) <= 1, f'{len(listed)} of {len(fragments)} hidden fragments listed on Home: {listed[:5]}'
+
+
 class _Clock(datetime):
     """The commit's clock: a fixed base (taken when the commit starts) plus an offset the fixture advances after
     every projection batch. Real elapsed time is ignored, so a slow read or a contention retry cannot move it."""
