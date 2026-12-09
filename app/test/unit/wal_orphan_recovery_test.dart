@@ -3558,6 +3558,19 @@ void main() {
         corruptLegacyJobs: source == 'quarantined jobs' ? jsonEncode({name(now - 1): 'old-job'}) : '',
       );
 
+  // The same legacy references, seeded where the production census reads them.
+  Future<void> seedLegacy(String source, String file) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (source == 'pending files') {
+      await prefs.setStringList('flash_page_pending_uploads', ['${dir.path}/$file']);
+    } else {
+      await prefs.setString(
+        source == 'jobs' ? 'localRecordingJobs' : 'localRecordingJobsCorrupt',
+        jsonEncode({file: 'old-job'}),
+      );
+    }
+  }
+
   for (final source in ['pending files', 'jobs', 'quarantined jobs']) {
     test(
       'ownerless legacy $source does not block adoption beside a current-owner row',
@@ -3568,12 +3581,18 @@ void main() {
         expect(snapshot.complete, isTrue);
         expect(snapshot.orphans.length, 1, reason: 'the legacy reference still reserves its own file');
         expect(snapshot.orphans.single.classification, 'recoverable');
+        // The ledger imports pending-file preferences as rows when it starts, so only the
+        // job preferences, which it leaves in place, can be exercised through admission.
+        if (source == 'pending files') return;
         final bytes = await orphan.readAsBytes();
-        final sync = await ledger(scan: () async => snapshot);
+        await seedLegacy(source, name(now - 1));
+        final events = <Map<String, Object?>>[];
+        final sync = await ledger(realCensus: true, events: events);
         await sync.recoverOrphanAudio();
         // setUp's current-owner row is on-device-only history, so the adopted row is held.
-        final adopted = sync.testWals.singleWhere((w) => w.status == WalStatus.miss);
-        expect(adopted.holdForUser, isTrue);
+        final adopted = sync.testWals.where((w) => w.status == WalStatus.miss).toList();
+        expect(adopted.map((w) => w.filePath?.split('/').last), [name(now)], reason: '$events');
+        expect(adopted.single.holdForUser, isTrue);
         expect(await orphan.readAsBytes(), bytes);
       },
     );
@@ -3616,26 +3635,25 @@ void main() {
     });
   }
 
-  test('thousands of orphans beside one ownerless legacy preference row become recoverable', () async {
-    const orphans = 2000;
-    await audio(name(now - orphans));
-    for (var i = 0; i < orphans; i++) {
-      await audio(name(now - i));
-    }
-    final snapshot = await captureRecordingCensus(
-      documents: dir.path,
-      memoryBuckets: {'active': []},
-      phoneSeconds: now,
-      currentOwner: 'owner-a',
-      legacyFiles: ['${dir.path}/${name(now - orphans)}'],
-    );
-    expect(snapshot.complete, isTrue);
-    expect(snapshot.orphans.length, orphans);
-    expect(snapshot.orphans.map((f) => f.classification).toSet(), {'recoverable'});
-    final sync = await ledger(scan: () async => snapshot);
-    await sync.recoverOrphanAudio();
-    expect(sync.testWals.where((w) => w.status == WalStatus.miss).length, orphanRecoveryPassCap);
-  });
+  test(
+    'thousands of orphans beside one ownerless legacy preference row become recoverable',
+    () async {
+      const orphans = 2000;
+      await audio(name(now - orphans));
+      for (var i = 0; i < orphans; i++) {
+        await audio(name(now - i));
+      }
+      await seedLegacy('jobs', name(now - orphans));
+      final events = <Map<String, Object?>>[];
+      final sync = await ledger(realCensus: true, events: events);
+      await sync.recoverOrphanAudio();
+      final classes = (events.single['classification'] as Map)['classes'] as Map;
+      expect((classes['recoverable'] as Map)['count'], orphans, reason: '$events');
+      expect((classes['owner_unknown'] as Map)['count'], 0);
+      expect(sync.testWals.where((w) => w.status == WalStatus.miss).length, orphanRecoveryPassCap);
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
 
   test(
     'adoption is batched, oldest first, capped, durable, idempotent and never changes audio',
