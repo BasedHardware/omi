@@ -277,7 +277,7 @@ def test_resolved_prod_env_is_unchanged(runtime_manifest, monkeypatch):
 def test_expired_backfill_retirement_is_disabled_for_prod_sync_hosts(runtime_manifest):
     services = runtime_manifest['environments']['prod']['cloud_run']['services']
     for name in ('backend-sync', 'backend-sync-backfill'):
-        assert services[name]['env']['SYNC_BACKFILL_RETIRE_EXPIRED_AT_CLAIM']['value'] == 'false'
+        assert 'SYNC_BACKFILL_RETIRE_EXPIRED_AT_CLAIM' not in services[name]['env']
 
 
 @pytest.fixture(scope='module')

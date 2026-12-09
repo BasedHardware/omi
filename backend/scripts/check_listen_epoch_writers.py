@@ -547,10 +547,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'The transaction writes only manual_speaker_assignments on the row (database/voice_profiles.py:449) plus the voice-profile state doc.',
     ),
-    'backend/routers/sync.py::run_sync_job': _writer(
-        NOT_LIVE,
-        "Writes sync_job docs (sync.py:2807 dispatch_mode) and sequencer leases. 'status' is only in job reads and JSONResponse bodies.",
-    ),
     'backend/utils/batch_pipeline/intake.py::durable_status': _writer(
         NOT_LIVE,
         'Reads intake/ledger/jobs, re-drives batch job docs (intake.py:384) and returns status dicts. No conversation row is written.',
