@@ -2730,6 +2730,7 @@ def purge_audio(uid, rid):
 async def measure_legacy_users():
     client = await run_blocking(db_executor, store.get_firestore_client)
     since = datetime.now(timezone.utc) - timedelta(days=1)
+    page_size = 10000
     snapshots = await run_blocking(
         db_executor,
         lambda: list(
@@ -2737,14 +2738,15 @@ async def measure_legacy_users():
             .where(filter=FieldFilter('source', 'in', ['omi', 'phone']))
             .where(filter=FieldFilter('created_at', '>=', since))
             .select(['source', 'created_at', 'recording', 'v3_derived'])
-            .limit(10001)
+            .limit(page_size + 1)
             .stream()
         ),
     )
-    if len(snapshots) > 10000:
-        raise RuntimeError('legacy_user_measurement_truncated')
+    truncated = len(snapshots) > page_size
+    if truncated:
+        logger.warning('legacy_user_measurement_truncated')
     latest = {}
-    for snapshot in snapshots:
+    for snapshot in snapshots[:page_size]:
         row = snapshot.to_dict() or {}
         parts = snapshot.reference.path.split('/')
         if len(parts) != 4 or parts[0] != 'users' or row.get('v3_derived'):
@@ -2754,7 +2756,10 @@ async def measure_legacy_users():
             latest[uid] = row
     count = sum(not r.get('recording') for r in latest.values())
     metrics.NON_V3.set(count)
-    return {'active_legacy_users': count, 'measured_at': datetime.now(timezone.utc).isoformat()}
+    result = {'active_legacy_users': count, 'measured_at': datetime.now(timezone.utc).isoformat()}
+    if truncated:
+        result.update(truncated=True, lower_bound=True)
+    return result
 
 
 def has_pending(uid: str, deferred: Collection[str] = (), now: datetime | None = None) -> bool:

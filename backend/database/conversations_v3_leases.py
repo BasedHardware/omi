@@ -109,7 +109,7 @@ def mark_llm_preemptible(uid, key, token, preemptible, *, firestore_client=None)
             raise Conflict('lease_lost')
         tx.update(ref, {'llm_preemptible': preemptible})
 
-    finish(client.transaction())
+    run_preloaded_transaction_with_contention_retry(client, finish)
 
 
 def renew(uid, key, token, *, firestore_client=None):

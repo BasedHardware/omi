@@ -98,6 +98,7 @@ from utils.conversations.home_titles import (
 from utils.conversations import transcribing_hold
 from database.mcp_read_queries import MCP_CONVERSATION_CARD_FIELD_PATHS, MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS
 from database.quiet_check_retirement import restore_quiet_check_in_transaction, stop_quiet_check_for_conversation
+from database import firestore_write_equality
 from database import transcript_multipart, transcript_part_retirement, transcript_pointer
 from utils.home_feed import list_transcript
 from utils.home_feed.projection import DISPLAY_FIELDS, stamp as stamp_home_display
@@ -3685,6 +3686,12 @@ def _update_conversation_once(uid, conversation_id, doc_ref, update_data, *, rec
     )
     if changes_visibility:
         home_visibility_index.stamp(prepared_data, doc_snapshot.to_dict())
+    try:
+        unchanged = bool(prepared_data) and firestore_write_equality.same_patch(current, prepared_data)
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        unchanged = False  # Transforms and other uncomparable values still use Firestore's write path.
+    if unchanged:
+        return doc_snapshot
     try:
         if expected_audio_files is None and not changes_visibility and not changes_transcript:
             doc_ref.update(prepared_data)
