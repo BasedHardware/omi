@@ -36,18 +36,43 @@ with `action_id` and `apply` added.
 | `GET /trace/{uid}?from=&to=` | trace projection | Window at most 7 days, at most 50 rows |
 | `GET /conversation/{uid}/{conversation_id}?customer_consent=true` | `database.conversations.get_conversation` | Refused with 403 without `customer_consent=true`. Reads and decrypts one conversation; returns metadata, the structured summary and up to 2000 transcript segments. The audit records `conversation show` with the conversation id and `customer_consent: true` |
 | `GET /holds[?all=true]`, `GET /holds/{uid}` | `hold list`, `hold status` | |
-| `POST /holds/{uid}/place` | `hold place` | Body `{"review_by": "YYYY-MM-DD", "apply": false}`; adds protection, so no approval is required |
-| `POST /holds/{uid}/release` | `hold release` | Body `{"apply": true, "approval_id": "..."}` |
+| `POST /holds/{uid}/place` | `hold place` | Body `{"review_by": "YYYY-MM-DD", "apply": false}`; adds protection, so no approval is required. Also sets a GCS temporary hold on the account's batch staging objects (see below) |
+| `POST /holds/{uid}/release` | `hold release` | Body `{"apply": true, "approval_id": "..."}`; clears only the staging holds this hold set |
 | `GET /retention/{uid}?conversation=&month=` | `retention check` | One of the two filters is required |
 | `GET /credits/{uid}` | `transcription-credit status` | Needs `OMI_ENV_STAGE=prod` for the parked-batch scan |
 | `POST /credits/{uid}/grant` | `transcription-credit grant` | Body `{"hours"\|"seconds", "expires_days", "allow_partial", "apply", "approval_id"}` |
 | `POST /credits/{uid}/revoke` | `transcription-credit revoke` | Body `{"grant_id", "apply", "approval_id"}` |
-| `POST /dsar/{uid}/export` | `dsar export` | Body `{"approval_note_id", "audio", "url_days", "apply", "approval_id"}`; applied, it returns the object, `zip_sha256` and a V4 signed URL valid for `url_days` (at most 7). The bot wraps that URL in a self-expiring secret link |
+| `GET /held-uploads/{uid}` | `held_uploads.status` | The account's legacy (cap-hold) held uploads: job id, holds, remaining held seconds; at most 200 ledger rows |
+| `POST /held-uploads/{uid}/cancel` | `held_uploads.cancel` | Body `{"job_ids": [...]}` or `{"all_legacy": true, "expected_count": N}`, plus `apply`, `approval_id`. Approver-gated exception (David Zhang, 2026-12-09): support admins approve; refused while the account has an active legal hold; runs the owner's own cancel (`owner_cancel.cancel_owner_upload`, legacy store) under the account destructive-operation gate and the `SYNC_JOB_OWNER_CANCEL_ENABLED` kill switch |
+| `POST /dsar/{uid}/export` | `dsar export` | Body `{"approval_note_id", "audio", "url_days", "apply", "approval_id"}`; applied, it returns the object, `zip_sha256` and a V4 signed URL valid for `url_days` (at most 7). The bot wraps that URL in a self-expiring secret link. Refused (409) unless the default, customer and data-plane Firestore clients all target `based-hardware` / `omi-uc1` |
 
 Errors: 401 bad token, 403 caller not allowed or no consent, 422 missing operator
 context, approval or bad input, 409 the shared handler refused (its message is
 content-free), 503 audit or configuration unavailable, 500 anything else (detail
 carries only `action_id`; the audit document has the error type).
+
+## Legal holds and the staging bucket
+
+`gs://based-hardware-batch-pipeline-staging` deletes every object at day 60 by
+lifecycle rule (`deploy/storage-lifecycle/retention_contract.json`); a Firestore
+hold alone does not stop that. `hold place` therefore sets `temporary_hold` and
+`legal_hold_owner=support_legal_hold`, `legal_hold_uid`, `legal_hold_ticket`,
+`legal_hold_placed_at`, `legal_hold_prior_temporary_hold` on every live object
+under the account's owner prefixes (`batch-pipeline/<ns>/owners/<sha256(uid)>/`
+and `.../session-staging/owners/<sha256(uid)>/`, both namespaces), at most 50,000
+objects. The account-wipe path already treats those markers as a protected
+legal hold. `hold release` clears only objects carrying this marker for this uid
+and restores an operational temporary hold that was there before.
+
+- **Backfill existing holds after the first deploy:** run `POST /holds/{uid}/place`
+  with `apply: true` for each uid that `GET /holds` lists as active. It is
+  idempotent: objects already held are skipped and the Firestore hold only gets
+  its audit fields refreshed.
+- **New objects:** objects staged after a placement are not covered until `place`
+  runs again. Re-run it for each active hold before day 60 of any new staging.
+- A partial failure or a capped scan answers 409 after the account hold is
+  written; re-run the same call. `release` can be re-run after the account hold
+  is already released, to finish clearing staging markers.
 
 ## Runtime identity and environment
 
@@ -59,6 +84,9 @@ operator CLI needs and nothing more:
 - Firebase Auth user lookup by email (`roles/firebaseauth.viewer`).
 - Storage read on the private-cloud-sync and recordings buckets, and object
   create on `based-hardware-privacy-exports` (DSAR export, retention check).
+- Object metadata update (`storage.objects.update`) on
+  `based-hardware-batch-pipeline-staging` (legal-hold temporary holds), and the
+  object delete rights the owner cancel's eraser already uses (held-upload cancel).
 - `roles/iam.serviceAccountTokenCreator` on itself, so DSAR export can sign the
   V4 URL through IAM `signBlob`. No JSON key is ever created.
 - `roles/secretmanager.secretAccessor` on the `ENCRYPTION_SECRET` secret only.
@@ -70,6 +98,8 @@ operator CLI needs and nothing more:
 | `OMI_FIRESTORE_DATA_PLANE_PROJECT` | `based-hardware` |
 | `FIRESTORE_DATABASE_ID` | `omi-uc1` |
 | `OMI_ENV_STAGE` | `prod` |
+| `BUCKET_BATCH_PIPELINE` | `based-hardware-batch-pipeline-staging` |
+| `SYNC_JOB_OWNER_CANCEL_ENABLED` | as on `backend` (the owner-cancel kill switch; off refuses held-upload cancels) |
 | `SUPPORT_API_AUDIENCE` | the service URL (`https://omi-support-api-<hash>-uc.a.run.app`), read after the first deploy |
 | `SUPPORT_API_ALLOWED_CALLERS` | `support-operator@based-hardware.iam.gserviceaccount.com` |
 | `OMI_BACKEND_RELEASE_SHA` | the source commit of the image |
@@ -94,7 +124,7 @@ gcloud run deploy omi-support-api \
   --command python --args=-m,uvicorn,support_api:app,--host,0.0.0.0,--port,8080 \
   --cpu 1 --memory 2Gi --concurrency 4 --timeout 3600 \
   --min-instances 0 --max-instances 2 \
-  --set-env-vars "GOOGLE_CLOUD_PROJECT=based-hardware,OMI_CUSTOMER_DATA_PROJECT=based-hardware,OMI_FIRESTORE_DATA_PLANE_PROJECT=based-hardware,FIRESTORE_DATABASE_ID=omi-uc1,OMI_ENV_STAGE=prod,SUPPORT_API_ALLOWED_CALLERS=support-operator@based-hardware.iam.gserviceaccount.com,OMI_BACKEND_RELEASE_SHA=<sha>" \
+  --set-env-vars "GOOGLE_CLOUD_PROJECT=based-hardware,OMI_CUSTOMER_DATA_PROJECT=based-hardware,OMI_FIRESTORE_DATA_PLANE_PROJECT=based-hardware,FIRESTORE_DATABASE_ID=omi-uc1,OMI_ENV_STAGE=prod,BUCKET_BATCH_PIPELINE=based-hardware-batch-pipeline-staging,SUPPORT_API_ALLOWED_CALLERS=support-operator@based-hardware.iam.gserviceaccount.com,OMI_BACKEND_RELEASE_SHA=<sha>" \
   --set-secrets "ENCRYPTION_SECRET=ENCRYPTION_SECRET:latest"
 
 URL=$(gcloud run services describe omi-support-api --region "$REGION" --project based-hardware --format='value(status.url)')

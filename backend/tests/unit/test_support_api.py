@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import zlib
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,7 +19,8 @@ from database import support_actions
 from routers import support_ops
 from utils import encryption
 from utils import support_api_auth
-from utils.support import account, dsar_export, holds, transcription_credit
+from utils.batch_pipeline.owner_cancel import CancelResult, Outcome
+from utils.support import account, dsar_export, held_uploads, holds, transcription_credit
 
 AUDIENCE = 'https://omi-support-api.example.run.app'
 CALLER = 'support-operator@based-hardware.iam.gserviceaccount.com'
@@ -495,6 +497,7 @@ def test_hold_release_dry_run_through_the_real_handler_writes_nothing(api, monke
     }
     place = Mock()
     monkeypatch.setattr(holds, '_firestore_client', lambda: object())
+    monkeypatch.setattr(holds, '_storage_client', lambda: SimpleNamespace(list_blobs=lambda *args, **kwargs: iter(())))
     monkeypatch.setattr(holds, '_state', lambda client, uid: state)
     monkeypatch.setattr(holds.legal_holds, 'place_legal_hold', place)
     response = _post(api, f'/v1/support/holds/{UID}/release', {})
@@ -684,3 +687,168 @@ def test_grants_summary_counts_only_live_grants(monkeypatch):
     assert summary['grants'] == 2
     assert summary['active_grants'] == 1
     assert summary['active_granted_seconds'] == 3600
+
+
+# --- DSAR data plane -----------------------------------------------------------------
+
+
+def test_dsar_export_outside_the_customer_data_plane_is_refused(api, monkeypatch):
+    dev = SimpleNamespace(project='based-hardware-dev', _database='(default)')
+    monkeypatch.setattr(dsar_export, '_export_firestore_clients', lambda: {'default': dev})
+    export_chunks = Mock()
+    monkeypatch.setattr(dsar_export, '_export_chunks', export_chunks)
+    response = _post(api, f'/v1/support/dsar/{UID}/export', {'approval_note_id': 'note-1'})
+    assert response.status_code == 409
+    assert 'customer data plane' in response.json()['detail']['error']
+    export_chunks.assert_not_called()
+    [record] = api.audit.records()
+    assert record['outcome'] == 'failed' and record['error_type'] == 'DsarExportError'
+
+
+# --- approver-gated held-upload cancellation -----------------------------------------
+
+
+class _LedgerRow:
+    def __init__(self, data):
+        self.data = data
+
+    def to_dict(self):
+        return self.data
+
+
+@pytest.fixture
+def held(monkeypatch):
+    ledger = [
+        _LedgerRow(
+            {'job_id': 'job-a', 'dispatch_protocol': 'stt_cap_hold_v1', 'status': 'held', 'cap_hold_ids': ['h1', 'h2']}
+        ),
+        _LedgerRow(
+            {'job_id': 'job-b', 'dispatch_protocol': 'stt_cap_hold_v1', 'status': 'held', 'cap_hold_ids': ['h3']}
+        ),
+        _LedgerRow({'job_id': 'bp_batch', 'dispatch_protocol': 'batch_v1', 'status': 'held'}),
+    ]
+    holds_by_id = {
+        'h1': {'state': 'held', 'seconds': 60.0},
+        'h2': {'state': 'held', 'seconds': 30.0},
+        'h3': {'state': 'retained', 'seconds': 90.0},
+    }
+    state = SimpleNamespace(legal_hold=None, gate=[], cancelled=[], ledger=ledger, enabled=True)
+    monkeypatch.setattr(held_uploads, '_legacy_store', lambda: SimpleNamespace(client=object()))
+    monkeypatch.setattr(held_uploads, '_eraser', lambda: 'eraser')
+    monkeypatch.setattr(held_uploads, '_now', lambda: 1000.0)
+    monkeypatch.setattr(held_uploads, '_held_ledger_rows', lambda client, uid, limit: state.ledger[:limit])
+    monkeypatch.setattr(held_uploads, '_hold_rows', lambda client, uid, ids: [holds_by_id.get(i, {}) for i in ids])
+    monkeypatch.setattr(held_uploads.legal_holds, 'read_legal_hold', lambda uid: state.legal_hold)
+    monkeypatch.setattr(held_uploads.sync_owner_cancel, 'enabled', lambda: state.enabled)
+
+    @contextmanager
+    def gate(uid, **kwargs):
+        state.gate.append((uid, kwargs['kind']))
+        yield 'token'
+
+    def cancel_owner_upload(uid, job_id, *, store, eraser, legacy, now):
+        state.cancelled.append((uid, job_id, eraser, now))
+        return CancelResult(Outcome.CANCELLED, erasure='complete')
+
+    monkeypatch.setattr(held_uploads.legal_holds, 'destructive_operation_gate', gate)
+    monkeypatch.setattr(held_uploads.owner_cancel, 'cancel_owner_upload', cancel_owner_upload)
+    return state
+
+
+def test_held_upload_listing_is_audited_and_legacy_only(api, held):
+    response = _get(api, f'/v1/support/held-uploads/{UID}')
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [upload['job_id'] for upload in body['uploads']] == ['job-a', 'job-b']
+    # Retained holds no longer count as waiting audio (cap_hold.remaining_seconds).
+    assert [upload['held_seconds'] for upload in body['uploads']] == [90, 0]
+    assert body['truncated'] is False
+    assert api.audit.records()[0]['command'] == 'held-uploads status'
+
+
+def test_held_upload_cancel_is_a_dry_run_by_default(api, held):
+    response = _post(api, f'/v1/support/held-uploads/{UID}/cancel', {'job_ids': ['job-a']})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body['dry_run'] is True and body['apply'] is False
+    assert body['would_cancel'] == [{'job_id': 'job-a', 'holds': 2, 'held_seconds': 90}]
+    assert held.cancelled == [] and held.gate == []
+
+
+def test_held_upload_cancel_apply_needs_an_approval_id(api, held):
+    response = _post(api, f'/v1/support/held-uploads/{UID}/cancel', {'job_ids': ['job-a'], 'apply': True})
+    assert response.status_code == 422
+    assert held.cancelled == []
+    assert api.audit.records() == []
+
+
+def test_held_upload_handler_also_refuses_apply_without_approval(held):
+    args = SimpleNamespace(uid=UID, job_ids=['job-a'], all_legacy=False, expected_count=None, approval_id=' ')
+    ctx = support_actions.ActionContext(ticket='t', actor='a', reason='r', agent='g', apply=True)
+    with pytest.raises(held_uploads.HeldUploadError, match='approval_id'):
+        held_uploads.cancel(args, ctx, support_actions.ActionRecord(action_id='x'))
+    assert held.cancelled == []
+
+
+@pytest.mark.parametrize('apply', [False, True])
+def test_held_upload_cancel_is_refused_under_an_active_legal_hold(api, held, apply):
+    held.legal_hold = {'active': True}
+    body = {'job_ids': ['job-a'], 'apply': apply, 'approval_id': 'APR-1'}
+    response = _post(api, f'/v1/support/held-uploads/{UID}/cancel', body)
+    assert response.status_code == 409
+    assert 'legal hold' in response.json()['detail']['error']
+    assert held.cancelled == [] and held.gate == []
+
+
+def test_held_upload_cancel_refuses_an_expected_count_mismatch(api, held):
+    body = {'all_legacy': True, 'expected_count': 3, 'apply': True, 'approval_id': 'APR-1'}
+    response = _post(api, f'/v1/support/held-uploads/{UID}/cancel', body)
+    assert response.status_code == 409
+    assert 'expected 3' in response.json()['detail']['error']
+    assert held.cancelled == []
+
+
+def test_held_upload_cancel_all_legacy_needs_expected_count(api, held):
+    body = {'all_legacy': True, 'apply': True, 'approval_id': 'APR-1'}
+    assert _post(api, f'/v1/support/held-uploads/{UID}/cancel', body).status_code == 422
+    both = {'all_legacy': True, 'expected_count': 2, 'job_ids': ['job-a']}
+    assert _post(api, f'/v1/support/held-uploads/{UID}/cancel', both).status_code == 422
+    assert held.cancelled == []
+
+
+def test_held_upload_cancel_refuses_jobs_that_are_not_legacy_held_uploads(api, held):
+    body = {'job_ids': ['bp_batch'], 'apply': True, 'approval_id': 'APR-1'}
+    response = _post(api, f'/v1/support/held-uploads/{UID}/cancel', body)
+    assert response.status_code == 409
+    assert held.cancelled == []
+
+
+def test_held_upload_cancel_refuses_a_truncated_listing_for_all_legacy(api, held, monkeypatch):
+    monkeypatch.setattr(held_uploads, 'LEDGER_SCAN_LIMIT', 1)
+    body = {'all_legacy': True, 'expected_count': 1, 'apply': True, 'approval_id': 'APR-1'}
+    response = _post(api, f'/v1/support/held-uploads/{UID}/cancel', body)
+    assert response.status_code == 409
+    assert held.cancelled == []
+
+
+def test_held_upload_cancel_happy_path_runs_the_owner_cancel_under_the_gate(api, held):
+    body = {'all_legacy': True, 'expected_count': 2, 'apply': True, 'approval_id': 'APR-9'}
+    response = _post(api, f'/v1/support/held-uploads/{UID}/cancel', body)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert [row['job_id'] for row in result['cancelled']] == ['job-a', 'job-b']
+    assert {row['outcome'] for row in result['cancelled']} == {'cancelled'}
+    assert held.gate == [(UID, 'audio_conversation_deletion')]
+    assert held.cancelled == [(UID, 'job-a', 'eraser', 1000.0), (UID, 'job-b', 'eraser', 1000.0)]
+    [record] = api.audit.records()
+    assert record['command'] == 'held-uploads cancel'
+    assert record['attributes']['approval_id'] == 'APR-9'
+    assert record['summary']['cancelled'] == 2 and record['outcome'] == 'succeeded'
+
+
+def test_held_upload_cancel_respects_the_owner_cancel_kill_switch(api, held):
+    held.enabled = False
+    body = {'job_ids': ['job-a'], 'apply': True, 'approval_id': 'APR-1'}
+    response = _post(api, f'/v1/support/held-uploads/{UID}/cancel', body)
+    assert response.status_code == 409
+    assert held.cancelled == []

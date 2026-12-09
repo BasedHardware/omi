@@ -28,7 +28,8 @@ from config.plan_catalog import allocation_limit
 from database import conversations, fair_use, legal_holds, support_actions, user_usage, users
 from database.support_actions import ActionContext, ActionRecord
 from models.conversation_enums import ConversationStatus
-from utils.support import account, dsar_export, holds, retention, transcription_credit
+from utils.batch_pipeline.owner_cancel import CancelDisabled
+from utils.support import account, dsar_export, held_uploads, holds, retention, transcription_credit
 from utils.support_api_auth import OperatorContext, SupportCaller, get_operator_context, get_support_caller
 from utils.support_trace import project_support_trace
 
@@ -71,7 +72,10 @@ _COMMAND_ERRORS = (
     transcription_credit.CreditCommandError,
     dsar_export.DsarExportError,
     retention.RetentionCheckError,
+    held_uploads.HeldUploadError,
     legal_holds.DestructiveOperationInProgress,
+    legal_holds.LegalHoldActive,
+    CancelDisabled,
 )
 
 Handler = Callable[[argparse.Namespace, ActionContext, ActionRecord], dict[str, Any]]
@@ -118,6 +122,12 @@ class CreditGrantBody(_Body):
 
 class CreditRevokeBody(_Body):
     grant_id: str = Field(min_length=1, max_length=200)
+
+
+class HeldUploadCancelBody(_Body):
+    job_ids: list[str] = Field(default_factory=list, max_length=held_uploads.MAX_JOBS_PER_CANCEL)
+    all_legacy: bool = False
+    expected_count: int | None = Field(default=None, ge=0)
 
 
 class DsarExportBody(_Body):
@@ -226,19 +236,25 @@ def transcription_usage(uid: str) -> dict[str, Any]:
     }
 
 
+def metadata_rows(uid: str, start: datetime, end: datetime, limit: int) -> list[dict[str, Any]]:
+    """The support trace query: field-masked lifecycle fields by ``started_at``, newest first, bounded."""
+
+    return conversations.get_conversations(
+        uid,
+        limit=limit,
+        include_discarded=True,
+        start_date=start,
+        end_date=end,
+        date_field='started_at',
+        metadata_only=True,
+    )
+
+
 def conversation_health(uid: str) -> dict[str, Any]:
     """Lifecycle counts from one field-masked query of at most ``HEALTH_SCAN_LIMIT`` + 1 documents."""
 
     now = _now()
-    rows = conversations.get_conversations(
-        uid,
-        limit=HEALTH_SCAN_LIMIT + 1,
-        include_discarded=True,
-        start_date=now - HEALTH_WINDOW,
-        end_date=now,
-        date_field='started_at',
-        metadata_only=True,
-    )
+    rows = metadata_rows(uid, now - HEALTH_WINDOW, now, HEALTH_SCAN_LIMIT + 1)
     truncated = len(rows) > HEALTH_SCAN_LIMIT
     rows = rows[:HEALTH_SCAN_LIMIT]
     recent_from = now - HEALTH_RECENT_WINDOW
@@ -411,15 +427,7 @@ def trace_account(
     window_from, window_to = _parse_window(input_from, input_to)
 
     def handler(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
-        documents = conversations.get_conversations(
-            args.uid,
-            limit=TRACE_ROW_LIMIT + 1,
-            include_discarded=True,
-            start_date=args.window_from,
-            end_date=args.window_to,
-            date_field='started_at',
-            metadata_only=True,
-        )
+        documents = metadata_rows(args.uid, args.window_from, args.window_to, TRACE_ROW_LIMIT + 1)
         rows = [project_support_trace(document).model_dump(mode='json') for document in documents[:TRACE_ROW_LIMIT]]
         record.summary = {
             'rows': len(rows),
@@ -649,4 +657,44 @@ def dsar_export_account(
         dsar_export.export,
         apply=body.apply,
         attributes={'approval_id': approval_id, 'approval_note_id': approval_note_id},
+    )
+
+
+@router.get('/held-uploads/{uid}')
+def held_upload_status(
+    uid: str,
+    caller: SupportCaller = Depends(get_support_caller),
+    operator: OperatorContext = Depends(get_operator_context),
+) -> dict[str, Any]:
+    return run_action(caller, operator, 'held-uploads status', {'uid': _uid(uid)}, held_uploads.status)
+
+
+@router.post('/held-uploads/{uid}/cancel')
+def held_upload_cancel(
+    uid: str,
+    body: HeldUploadCancelBody,
+    caller: SupportCaller = Depends(get_support_caller),
+    operator: OperatorContext = Depends(get_operator_context),
+) -> dict[str, Any]:
+    """Cancel legacy held uploads for the owner; refused while the account has an active legal hold."""
+
+    approval_id = _approval(body, required=True)
+    if body.all_legacy == bool(body.job_ids):
+        raise HTTPException(status_code=422, detail='pass job_ids or all_legacy, exactly one')
+    if body.all_legacy and body.expected_count is None:
+        raise HTTPException(status_code=422, detail='all_legacy needs expected_count from the reviewed listing')
+    return run_action(
+        caller,
+        operator,
+        'held-uploads cancel',
+        {
+            'uid': _uid(uid),
+            'job_ids': sorted({job_id.strip() for job_id in body.job_ids if job_id.strip()}),
+            'all_legacy': body.all_legacy,
+            'expected_count': body.expected_count,
+            'approval_id': approval_id,
+        },
+        held_uploads.cancel,
+        apply=body.apply,
+        attributes={'approval_id': approval_id},
     )
