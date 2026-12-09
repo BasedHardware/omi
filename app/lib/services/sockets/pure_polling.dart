@@ -23,6 +23,9 @@ class AudioPollingConfig {
   // mono PCM (32000 B/s); oldest frames are dropped past this to keep memory
   // bounded during a long outage instead of buffering forever.
   final int maxBufferBytes;
+  // Most audio one request carries. A backlog kept through an outage drains oldest first in
+  // requests of this size, instead of as one upload past the provider's size limit.
+  final Duration maxRequestAudio;
 
   const AudioPollingConfig({
     this.bufferDuration = const Duration(seconds: 3),
@@ -30,7 +33,48 @@ class AudioPollingConfig {
     this.serviceId,
     this.transcoder,
     this.maxBufferBytes = 19200000,
+    this.maxRequestAudio = const Duration(seconds: 60),
   });
+}
+
+/// What polling does with the audio of a failed provider call.
+enum SttFailureKind {
+  /// Send the same audio again later: a server error, a rate limit, a phone too hot to decode.
+  retryable,
+
+  /// The endpoint or its credentials are wrong (401, 402, 403, 404). The audio is kept and the
+  /// endpoint is asked again only once per [PurePollingSocket.maxRetryBackoff].
+  needsAttention,
+
+  /// The provider refused this audio, or answered 200 with a body the schema cannot read. The
+  /// audio is never sent again: a second copy of a billed or malformed request helps nobody.
+  rejected,
+}
+
+/// A provider failure polling can act on. Carries no response body and no transcript text.
+class SttProviderFailure implements Exception {
+  const SttProviderFailure(this.kind, this.reason, {this.statusCode, this.retryAfter});
+
+  /// Classifies an HTTP status that is not a success. [retryAfterHeader] is the Retry-After value.
+  factory SttProviderFailure.fromStatus(int statusCode, {String? retryAfterHeader}) {
+    final seconds = int.tryParse(retryAfterHeader?.trim() ?? '');
+    final retryAfter = seconds != null && seconds > 0 ? Duration(seconds: seconds) : null;
+    final kind = switch (statusCode) {
+      401 || 402 || 403 || 404 => SttFailureKind.needsAttention,
+      408 || 425 || 429 => SttFailureKind.retryable,
+      >= 500 => SttFailureKind.retryable,
+      _ => SttFailureKind.rejected,
+    };
+    return SttProviderFailure(kind, 'http_$statusCode', statusCode: statusCode, retryAfter: retryAfter);
+  }
+
+  final SttFailureKind kind;
+  final String reason;
+  final int? statusCode;
+  final Duration? retryAfter;
+
+  @override
+  String toString() => 'Transcription request failed ($reason, ${kind.name})';
 }
 
 abstract class ISttProvider {
@@ -84,12 +128,20 @@ class PurePollingSocket implements IPureSocket {
   DateTime? _bufferingSince;
   int _consecutiveFailures = 0;
 
+  /// Longest wait between two attempts while the provider keeps failing.
+  static const maxRetryBackoff = Duration(seconds: 60);
+
+  // Timer flushes wait until this passes after a failure. flushNow() and disconnect() do not.
+  DateTime? _nextAttemptAt;
+  final DateTime Function() _now;
+
   DateTime? get bufferingSince => _bufferingSince;
   int get consecutiveFailures => _consecutiveFailures;
   bool get isBuffering => _bufferingSince != null;
   int get bufferedBytes => _totalBufferBytes;
 
-  PurePollingSocket({required this.config, required this.sttProvider, this.onDeviceUsage});
+  PurePollingSocket({required this.config, required this.sttProvider, this.onDeviceUsage, DateTime Function()? now})
+      : _now = now ?? DateTime.now;
 
   @override
   Future<bool> connect() async {
@@ -100,6 +152,7 @@ class PurePollingSocket implements IPureSocket {
     final serviceId = config.serviceId ?? 'Polling';
     CustomSttLogService.instance.info(serviceId, 'Connecting...');
     _status = PurePollingStatus.connecting;
+    _nextAttemptAt = null; // A reconnect is a fresh start for the provider too.
 
     try {
       _status = PurePollingStatus.connected;
@@ -136,28 +189,33 @@ class PurePollingSocket implements IPureSocket {
 
   int get _totalBufferBytes => _audioFrames.fold<int>(0, (sum, frame) => sum + frame.length);
 
-  Future<void> _flushBuffer() async {
+  /// Sends the oldest buffered audio once. Returns true only when the provider accepted it.
+  /// [force] skips the wait a failure set; the timer never forces.
+  Future<bool> _flushBuffer({bool force = false}) async {
     if (_audioFrames.isEmpty || _status != PurePollingStatus.connected) {
-      return;
+      return false;
     }
 
     if (_totalBufferBytes < config.minBufferSizeBytes || _isProcessing) {
-      return;
+      return false;
     }
 
+    final nextAttemptAt = _nextAttemptAt;
+    if (!force && nextAttemptAt != null && _now().isBefore(nextAttemptAt)) return false;
+
     if (localFailure != null) {
-      if (!localFailure!.canProbeRecovery || sttProvider is! RecoverableLocalSttProvider) return;
-      if (_nextRecoveryProbe != null && DateTime.now().isBefore(_nextRecoveryProbe!)) return;
+      if (!localFailure!.canProbeRecovery || sttProvider is! RecoverableLocalSttProvider) return false;
+      if (_nextRecoveryProbe != null && DateTime.now().isBefore(_nextRecoveryProbe!)) return false;
       _isProcessing = true;
       final recoveryGeneration = _connectionGeneration;
       try {
         _nextRecoveryProbe = DateTime.now().add(const Duration(seconds: 30));
-        if (!await (sttProvider as RecoverableLocalSttProvider).isReadyToRetry()) return;
-        if (recoveryGeneration != _connectionGeneration || _status != PurePollingStatus.connected) return;
+        if (!await (sttProvider as RecoverableLocalSttProvider).isReadyToRetry()) return false;
+        if (recoveryGeneration != _connectionGeneration || _status != PurePollingStatus.connected) return false;
         localFailure = null;
         onConnected();
       } catch (_) {
-        return;
+        return false;
       } finally {
         _isProcessing = false;
       }
@@ -165,8 +223,7 @@ class PurePollingSocket implements IPureSocket {
     _isProcessing = true;
     final generation = _connectionGeneration;
 
-    final frames = List<Uint8List>.from(_audioFrames);
-    _audioFrames.clear();
+    final frames = _takeRequestFrames();
 
     Uint8List audioData;
 
@@ -177,7 +234,7 @@ class PurePollingSocket implements IPureSocket {
         Logger.debug("[Polling] Transcoding error: $e");
         _isProcessing = false;
         onError(e, trace);
-        return;
+        return false;
       }
     } else {
       final totalLength = frames.fold<int>(0, (sum, frame) => sum + frame.length);
@@ -196,9 +253,10 @@ class PurePollingSocket implements IPureSocket {
       // running, allowing the next flush to submit the same audio again.
       final audioStartSeconds = _audioOffsetSeconds;
       final result = await sttProvider.transcribe(audioData, audioOffsetSeconds: audioStartSeconds);
-      if (generation != _connectionGeneration) return;
+      if (generation != _connectionGeneration) return false;
       _bufferingSince = null;
       _consecutiveFailures = 0;
+      _nextAttemptAt = null;
       if (result?.audioEndSeconds != null) _audioOffsetSeconds = result!.audioEndSeconds!;
       if (result != null && result.isNotEmpty) {
         if (result.segments.isNotEmpty) {
@@ -212,17 +270,25 @@ class PurePollingSocket implements IPureSocket {
           onDeviceUsage?.record(audioMs: audioMs, segmentCount: segmentsJson.length);
         }
       }
+      return true;
     } catch (e, trace) {
-      if (generation != _connectionGeneration) return;
+      if (generation != _connectionGeneration) return false;
       CustomSttLogService.instance.error(serviceId, 'Transcription error: $e');
       DebugLogManager.logError(e, trace, 'polling_socket_transcription_error', {'service_id': serviceId});
       _consecutiveFailures++;
-      _bufferingSince ??= DateTime.now();
-      _requeueFrames(frames);
+      _bufferingSince ??= _now();
+      final failure = e is SttProviderFailure ? e : null;
+      if (failure?.kind == SttFailureKind.rejected) {
+        _dropRejectedFrames(frames, failure!);
+      } else {
+        _requeueFrames(frames);
+      }
       if (e is LocalSttFailure) {
         localFailure = e;
         _nextRecoveryProbe = DateTime.now().add(const Duration(seconds: 30));
         onError(e, trace); // Local setup is actionable, not a disconnect.
+      } else {
+        _nextAttemptAt = _now().add(_retryDelay(failure));
       }
       // Do NOT call onError()/propagate this as a fatal
       // socket error here. sttProvider.transcribe() already retries
@@ -235,9 +301,59 @@ class PurePollingSocket implements IPureSocket {
       // (capped by maxBufferBytes) and let the next timer tick retry, so a
       // transient outage is invisible and a real one just keeps buffering
       // until the endpoint comes back.
+      return false;
     } finally {
       _isProcessing = false;
     }
+  }
+
+  /// Removes the oldest frames, up to [AudioPollingConfig.maxRequestAudio], for one request.
+  /// Formats without a source clock report zero seconds and go out whole, as before.
+  List<Uint8List> _takeRequestFrames() {
+    final transcoder = config.transcoder ?? PassThroughTranscoder();
+    final limit = config.maxRequestAudio.inMicroseconds / Duration.microsecondsPerSecond;
+    var seconds = 0.0;
+    var count = 0;
+    while (count < _audioFrames.length && (count == 0 || seconds < limit)) {
+      seconds += transcoder.sourceSeconds(_audioFrames[count]);
+      count++;
+    }
+    final frames = _audioFrames.sublist(0, count);
+    _audioFrames.removeRange(0, count);
+    return frames;
+  }
+
+  /// Wait before the next timer attempt: one flush interval after the first failure, doubling to
+  /// [maxRetryBackoff]. A wrong endpoint or key waits the maximum at once. A Retry-After is
+  /// honoured up to the same maximum.
+  Duration _retryDelay(SttProviderFailure? failure) {
+    if (failure?.kind == SttFailureKind.needsAttention) return maxRetryBackoff;
+    final doublings = (_consecutiveFailures - 1).clamp(0, 6);
+    var delay = config.bufferDuration * (1 << doublings);
+    final retryAfter = failure?.retryAfter;
+    if (retryAfter != null && retryAfter > delay) delay = retryAfter;
+    return delay > maxRetryBackoff ? maxRetryBackoff : delay;
+  }
+
+  /// Audio the provider refused is not sent again. The timeline still moves past it so the next
+  /// chunk keeps its true start time.
+  void _dropRejectedFrames(List<Uint8List> frames, SttProviderFailure failure) {
+    final transcoder = config.transcoder ?? PassThroughTranscoder();
+    var droppedBytes = 0;
+    for (final frame in frames) {
+      droppedBytes += frame.length;
+      _audioOffsetSeconds += transcoder.sourceSeconds(frame);
+    }
+    final serviceId = config.serviceId ?? 'Polling';
+    CustomSttLogService.instance.warning(
+      serviceId,
+      'Provider refused this audio (${failure.reason}); dropped $droppedBytes bytes without sending them again',
+    );
+    DebugLogManager.logWarning('polling_socket_rejected_audio', {
+      'service_id': serviceId,
+      'reason': failure.reason,
+      'dropped_bytes': droppedBytes,
+    });
   }
 
   /// Puts frames that failed to transcribe back at the front of the buffer
@@ -269,8 +385,9 @@ class PurePollingSocket implements IPureSocket {
   Future disconnect() async {
     _bufferFlushTimer?.cancel();
 
-    if (_audioFrames.isNotEmpty && !_isProcessing) {
-      await _flushBuffer();
+    // One last attempt for what is buffered, a bounded request at a time, stopping at a failure.
+    while (_audioFrames.isNotEmpty && !_isProcessing) {
+      if (!await _flushBuffer(force: true)) break;
     }
     onDeviceUsage?.flush();
 
@@ -334,10 +451,10 @@ class PurePollingSocket implements IPureSocket {
   Future<void> retryLocalTranscription() async {
     _nextRecoveryProbe = null;
     if (localFailure?.canProbeRecovery == false) localFailure = null;
-    await _flushBuffer();
+    await _flushBuffer(force: true);
   }
 
   Future<void> flushNow() async {
-    await _flushBuffer();
+    await _flushBuffer(force: true);
   }
 }

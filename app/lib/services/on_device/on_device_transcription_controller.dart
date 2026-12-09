@@ -252,6 +252,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
       now: _clock(),
       transcribeNowRequested: transcribeNow,
       isForeground: foreground,
+      isHot: power.isHot,
     ));
     if (decision != _decision) {
       _decision = decision;
@@ -259,6 +260,10 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     }
     return decision;
   }
+
+  /// Whether the phone reports serious thermal pressure right now. A run asks between recordings
+  /// so a long queue stops once the phone gets hot, not only before it starts.
+  Future<bool> phoneIsHot() async => (await _power.read()).isHot;
 
   void _onModelChanged() => unawaited(_syncPhoneFirstCapability());
 

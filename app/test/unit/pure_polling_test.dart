@@ -9,6 +9,7 @@ import 'package:omi/models/stt_result.dart';
 import 'package:omi/services/on_device/on_device_usage.dart';
 import 'package:omi/services/sockets/pure_polling.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
+import 'package:omi/utils/audio/audio_transcoder.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 
 void main() {
@@ -125,6 +126,188 @@ void main() {
       [1, 2, 3],
     ]);
     expect(socket.bufferedBytes, 3);
+  });
+
+  // 200 bytes of 100 Hz mono 16-bit PCM is one second of source audio.
+  Uint8List second(int fill) => Uint8List(200)..fillRange(0, 200, fill);
+  AudioPollingConfig clocked({Duration maxRequestAudio = const Duration(seconds: 60)}) => AudioPollingConfig(
+        bufferDuration: const Duration(seconds: 5),
+        minBufferSizeBytes: 1,
+        transcoder: RawPcmTranscoder(sampleRate: 100),
+        maxRequestAudio: maxRequestAudio,
+      );
+  final hi = SttTranscriptionResult(segments: [SttSegment(text: 'hi', start: 0, end: 1)]);
+
+  test('refused audio is dropped once, never sent again, and the timeline moves past it', () async {
+    final provider = _FakeSttProvider()
+      ..enqueueError(const SttProviderFailure(SttFailureKind.rejected, 'http_400', statusCode: 400))
+      ..enqueueSuccess(hi);
+    final socket = PurePollingSocket(config: clocked(), sttProvider: provider);
+    final listener = _FakeListener();
+    socket.setListener(listener);
+    await socket.connect();
+
+    socket.send(second(1));
+    await socket.flushNow();
+
+    expect(socket.bufferedBytes, 0);
+    expect(socket.audioOffset, 1.0, reason: 'the next chunk starts after the refused second');
+    expect(socket.isBuffering, isTrue, reason: 'a refusal must not look like a healthy "Listening"');
+    expect(listener.errors, isEmpty);
+
+    socket.send(second(2));
+    await socket.flushNow();
+
+    expect(provider.receivedCalls.last, second(2), reason: 'the refused audio is not sent a second time');
+    expect(socket.isBuffering, isFalse);
+  });
+
+  test('a retryable provider failure keeps the audio and the buffering signal', () async {
+    final provider = _FakeSttProvider()
+      ..enqueueError(const SttProviderFailure(SttFailureKind.retryable, 'http_503', statusCode: 503))
+      ..enqueueSuccess(hi);
+    final socket = PurePollingSocket(config: clocked(), sttProvider: provider);
+    final listener = _FakeListener();
+    socket.setListener(listener);
+    await socket.connect();
+
+    socket.send(second(1));
+    await socket.flushNow();
+    expect(socket.bufferedBytes, 200);
+    expect(socket.isBuffering, isTrue);
+    expect(socket.audioOffset, 0);
+
+    await socket.flushNow();
+    expect(provider.receivedCalls, [second(1), second(1)]);
+    expect(listener.messages, hasLength(1));
+    expect(socket.isBuffering, isFalse);
+  });
+
+  test('timer retries back off to one a minute while the provider keeps failing', () {
+    fakeAsync((async) {
+      final clock = async.getClock(DateTime(2026, 12, 9));
+      final provider = _FakeSttProvider()
+        ..alwaysThrow(const SttProviderFailure(SttFailureKind.retryable, 'http_503', statusCode: 503));
+      final socket = PurePollingSocket(config: clocked(), sttProvider: provider, now: clock.now);
+      socket.setListener(_FakeListener());
+      socket.connect();
+      socket.send(second(1));
+
+      // Attempts land at 5 s, 10 s, 20 s, 40 s, 80 s and 140 s: 5 s doubling to the 60 s ceiling.
+      async.elapse(const Duration(seconds: 140));
+      expect(provider.receivedCalls, hasLength(6), reason: 'a flush every 5 s would have been 28 requests');
+      async.elapse(const Duration(seconds: 59));
+      expect(provider.receivedCalls, hasLength(6));
+      async.elapse(const Duration(seconds: 1));
+      expect(provider.receivedCalls, hasLength(7));
+      expect(socket.bufferedBytes, 200, reason: 'the audio is still waiting for the provider');
+      socket.stop();
+      async.flushMicrotasks();
+    });
+  });
+
+  test('a wrong key is asked again only once a minute and the audio is kept', () {
+    fakeAsync((async) {
+      final clock = async.getClock(DateTime(2026, 12, 9));
+      final provider = _FakeSttProvider()
+        ..alwaysThrow(const SttProviderFailure(SttFailureKind.needsAttention, 'http_401', statusCode: 401));
+      final socket = PurePollingSocket(config: clocked(), sttProvider: provider, now: clock.now);
+      socket.setListener(_FakeListener());
+      socket.connect();
+      socket.send(second(1));
+
+      async.elapse(const Duration(seconds: 5));
+      expect(provider.receivedCalls, hasLength(1));
+      async.elapse(const Duration(seconds: 55));
+      expect(provider.receivedCalls, hasLength(1));
+      async.elapse(const Duration(seconds: 5));
+      expect(provider.receivedCalls, hasLength(2));
+      expect(socket.bufferedBytes, 200);
+      socket.stop();
+      async.flushMicrotasks();
+    });
+  });
+
+  test('Retry-After is honoured, up to the one-minute ceiling', () {
+    fakeAsync((async) {
+      final clock = async.getClock(DateTime(2026, 12, 9));
+      final provider = _FakeSttProvider()
+        ..enqueueError(
+          const SttProviderFailure(
+            SttFailureKind.retryable,
+            'http_429',
+            statusCode: 429,
+            retryAfter: Duration(seconds: 30),
+          ),
+        )
+        ..enqueueError(
+          const SttProviderFailure(
+            SttFailureKind.retryable,
+            'http_429',
+            statusCode: 429,
+            retryAfter: Duration(minutes: 10),
+          ),
+        )
+        ..enqueueSuccess(hi);
+      final socket = PurePollingSocket(config: clocked(), sttProvider: provider, now: clock.now);
+      final listener = _FakeListener();
+      socket.setListener(listener);
+      socket.connect();
+      socket.send(second(1));
+
+      async.elapse(const Duration(seconds: 5)); // first attempt at 5 s, told to wait 30 s
+      async.elapse(const Duration(seconds: 25));
+      expect(provider.receivedCalls, hasLength(1));
+      async.elapse(const Duration(seconds: 5)); // second attempt at 35 s, told to wait 10 min
+      expect(provider.receivedCalls, hasLength(2));
+      async.elapse(const Duration(seconds: 55));
+      expect(provider.receivedCalls, hasLength(2));
+      async.elapse(const Duration(seconds: 5)); // third attempt at 95 s: the ceiling, not 10 min
+      expect(provider.receivedCalls, hasLength(3));
+      expect(listener.messages, hasLength(1));
+      socket.stop();
+      async.flushMicrotasks();
+    });
+  });
+
+  test('a backlog goes out oldest first in bounded requests, and disconnect drains it', () async {
+    final provider = _FakeSttProvider();
+    final socket = PurePollingSocket(
+      config: clocked(maxRequestAudio: const Duration(seconds: 2)),
+      sttProvider: provider,
+    );
+    socket.setListener(_FakeListener());
+    await socket.connect();
+
+    for (var i = 1; i <= 5; i++) {
+      socket.send(second(i));
+    }
+    await socket.flushNow();
+    expect(provider.receivedCalls.single, [...second(1), ...second(2)]);
+    expect(socket.bufferedBytes, 600);
+
+    await socket.disconnect();
+    expect(provider.receivedCalls, [
+      [...second(1), ...second(2)],
+      [...second(3), ...second(4)],
+      second(5),
+    ]);
+    expect(socket.bufferedBytes, 0);
+  });
+
+  test('disconnect stops draining at the first failure instead of looping', () async {
+    final provider = _FakeSttProvider()..alwaysThrow(Exception('still down'));
+    final socket = PurePollingSocket(
+      config: clocked(maxRequestAudio: const Duration(seconds: 1)),
+      sttProvider: provider,
+    );
+    socket.setListener(_FakeListener());
+    await socket.connect();
+    socket.send(second(1));
+    socket.send(second(2));
+
+    await socket.disconnect();
+    expect(provider.receivedCalls, hasLength(1));
   });
 
   test('aggregates on-device usage once per completed live session', () async {

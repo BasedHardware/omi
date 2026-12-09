@@ -261,6 +261,8 @@ class OnDeviceRunner with WidgetsBindingObserver {
       String? groupError;
       for (final group in groupOnDeviceWork(work)) {
         if (_cancelled || generation != sync.sessionGeneration) return;
+        // The rest of the queue waits for a cooler phone; its audio stays where it is.
+        if (!transcribeNow && await controller.phoneIsHot()) break;
         final key = group.first.id;
         final retryAt = _groupRetryAt[key];
         if (retryAt != null && now().isBefore(retryAt)) continue;
