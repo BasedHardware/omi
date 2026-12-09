@@ -2316,6 +2316,16 @@ overlay:
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
+          # Provider backlog release authority (#27639; David Zhang 2026-12-09):
+          # single fenced heartbeat writer on backend-integration, allowlist_only for priority
+          # affected accounts (private sha256 owner digests carried via live_only.yaml
+          # BATCH_PIPELINE_BACKLOG_RELEASE_OWNER_KEYS). Reach 0 is unlimited.
+          # Close: STATE closed (or WRITER disabled; the gate expires in 180s).
+          BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: open, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '120', category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: allowlist_only, category: config}
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),
           # so its batch final pass can only fall back. Keep the URL absent here or re-enable the pass.
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
