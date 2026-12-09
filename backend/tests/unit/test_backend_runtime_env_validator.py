@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import functools
 from datetime import date, timedelta
 import importlib.util
 import json
@@ -161,6 +162,17 @@ def fast_safe_yaml_for_contract_fixtures(monkeypatch):
     # Keep the same safe YAML schema and every validator assertion, without
     # spending the call-phase budget on Python tokenization of large manifests.
     monkeypatch.setattr(yaml, 'safe_load', lambda stream: yaml.load(stream, Loader=yaml.CSafeLoader))
+
+
+@functools.lru_cache(maxsize=1)
+def _parsed_repo_manifest() -> dict:
+    with (ROOT / 'deploy/runtime_env.yaml').open(encoding='utf-8') as handle:
+        return yaml.load(handle, Loader=yaml.CSafeLoader)
+
+
+def _repo_manifest() -> dict:
+    """The committed runtime manifest, parsed once per session (~0.1 s CPU); each caller gets its own copy."""
+    return copy.deepcopy(_parsed_repo_manifest())
 
 
 def load_validator():
@@ -440,7 +452,7 @@ FIRESTORE_READ_RUNTIME_ENV_NAMES = (
 
 def with_firestore_read_runtime_env(payload: str) -> str:
     """Add the manifest's new Firestore read settings to hand-authored service snapshots."""
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     services = manifest['environments']['dev']['cloud_run']['services']
     for service in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
         env = services[service]['env']
@@ -558,7 +570,7 @@ def with_conversations_v3_env(payload: str) -> str:
 
 def with_object_lake_env(payload: str) -> str:
     """Complete synthetic revisions with the six inert C1 lake bindings."""
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     services = manifest['environments']['dev']['cloud_run']['services']
     names = (
         'BUCKET_OBJECT_LAKE',
@@ -750,7 +762,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
     )
     # These fixtures exercise unrelated gateway/secret failures. Carry explicit
     # Dream and demand defaults from the manifest, including empty allowlists.
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     services = manifest['environments']['dev']['cloud_run']['services']
     for service in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
         bindings = services[service]['env']
@@ -875,7 +887,7 @@ def test_repo_prod_gke_values_match_manifest():
 @pytest.mark.parametrize('enabled,percent', [('true', '0'), ('false', '1'), ('true', '100')])
 def test_runtime_manifest_lake_writes_allow_dev_but_require_c4_for_prod(tmp_path, stage, enabled, percent):
     validator = load_validator()
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     bindings = manifest['environments'][stage]['gke']['pusher']['env']
     for name, value in {
         'BUCKET_OBJECT_LAKE': 'bound-lake',
@@ -911,7 +923,7 @@ def test_runtime_manifest_lake_writes_allow_dev_but_require_c4_for_prod(tmp_path
 @pytest.mark.parametrize('missing', ['BUCKET_OBJECT_LAKE', 'OBJECT_LAKE_KMS_KEY'])
 def test_dev_lake_writes_require_real_bindings(tmp_path, missing):
     validator = load_validator()
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     bindings = manifest['environments']['dev']['gke']['pusher']['env']
     for name, value in {
         'BUCKET_OBJECT_LAKE': 'bound-lake',
@@ -927,7 +939,7 @@ def test_dev_lake_writes_require_real_bindings(tmp_path, missing):
 
 
 def test_translation_cache_ttls_are_set_on_cloud_run_backend_services_in_both_envs():
-    manifest = yaml.safe_load((ROOT / 'deploy' / 'runtime_env.yaml').read_text(encoding='utf-8'))
+    manifest = _repo_manifest()
     for environment in ('dev', 'prod'):
         services = manifest['environments'][environment]['cloud_run']['services']
         for service in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
@@ -1772,7 +1784,7 @@ def test_parakeet_cloud_run_surface_requires_hosted_endpoint():
 
 
 def test_soniox_live_retirement_bindings_keep_recovery_gate_integration_only():
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     for stage in ('dev', 'prod'):
         services = manifest['environments'][stage]['cloud_run']['services']
         holders = {name for name, service in services.items() if 'SONIOX_API_KEY' in service.get('secrets', {})}
@@ -3103,7 +3115,7 @@ def test_x_connector_sync_job_workflow_is_listed_and_targets_job():
         'flags: ${{ steps.runtime-env.outputs.cloud_run_flags }} '
         '${{ steps.runtime-env.outputs.x_connector_sync_job_flags }}'
     ) in text
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text(encoding='utf-8'))
+    manifest = _repo_manifest()
     for env_name in ('dev', 'prod'):
         assert (
             '.github/workflows/gcp_x_connector_sync_job.yml'
@@ -3815,7 +3827,7 @@ def test_proactivity_v2_posthog_token_is_required_only_off_the_omi_flag_store():
 
 
 def test_guarded_long_recovery_stays_disabled_and_hours_are_inert():
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     for stage in ('dev', 'prod'):
         services = manifest['environments'][stage]['cloud_run']['services']
         cap = 'BATCH_PIPELINE_GUARDED_LONG_RECOVERY_MAX_SECONDS'
@@ -3852,7 +3864,7 @@ def test_prod_sync_backfill_lookback_is_sixty_days_and_no_release_reach_undercut
     # hold back what admission accepted, on any prod surface (Cloud Run services and
     # jobs, GKE). This covers the env seed only: the effective reach lives on the
     # Firestore gate row, whose code floor is MIN_REACH_SECONDS (30 days).
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     prod = manifest['environments']['prod']
     services = prod['cloud_run']['services']
     lookback = 60 * 86400
@@ -3870,7 +3882,7 @@ def test_prod_unlimited_backfill_day_cap_is_on_at_24_hours_on_every_declaring_su
     # image's behaviour (44d0a4f runs it 'false', and listen also admits sync backfill uploads, so listen
     # admission stays uncapped as it is today). Turning listen on is its own config
     # change after that roll (Shipping ruling 2026-11-21 13:25Z). Remove this exception then.
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     listen = manifest['environments']['prod']['gke']['backend-listen']['env']
     assert listen['UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED']['value'] == 'false'
     assert listen['UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS']['value'] == '24'
@@ -4189,7 +4201,7 @@ def test_read_lever_unknown_declaration_is_rejected_from_actual_source_files(tmp
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])
 def test_allowance_intake_parking_is_bound_only_to_upload_roles(environment, monkeypatch):
-    config = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())['environments'][environment]
+    config = _repo_manifest()['environments'][environment]
     state = render_cloud_run_state(config, monkeypatch)
     rendered = {
         service: [entry['value'] for entry in target['env'] if entry['name'] == 'BATCH_ALLOWANCE_INTAKE_PARK_ENABLED']
@@ -4210,7 +4222,7 @@ def test_legacy_period_billing_is_declared_off_on_every_reader(environment, monk
     the allowance-hold release and projection; the pump derives integration's env. backend and
     backend-sync-backfill mount the same routers, so they are pinned too.
     """
-    config = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())['environments'][environment]
+    config = _repo_manifest()['environments'][environment]
     state = render_cloud_run_state(config, monkeypatch)
     rendered = {
         service: [entry['value'] for entry in target['env'] if entry['name'] == 'BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED']
@@ -4224,7 +4236,7 @@ def test_legacy_period_billing_is_declared_off_on_every_reader(environment, monk
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])
 def test_post_seal_controls_are_rendered_on_every_cpu_reader(environment):
-    config = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())['environments'][environment]
+    config = _repo_manifest()['environments'][environment]
     renderer = runpy.run_path(str(RENDERER_SCRIPT), run_name='record_latency_renderer')
     flags = [
         'RECORD_FRESH_MERGE_ENABLED',
@@ -4244,7 +4256,7 @@ def test_post_seal_controls_are_rendered_on_every_cpu_reader(environment):
 
 @pytest.mark.parametrize('env', ['dev', 'prod'])
 def test_home_transcription_queue_hold_is_pinned_on_every_existing_host(env):
-    manifest = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())
+    manifest = _repo_manifest()
     config = manifest['environments'][env]
     targets = [
         config['gke']['backend-listen'],
@@ -4266,7 +4278,7 @@ def test_home_transcription_queue_hold_is_pinned_on_every_existing_host(env):
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])
 def test_quality_push_switches_are_bound_on_every_owning_backend_host(environment):
-    config = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())['environments'][environment]
+    config = _repo_manifest()['environments'][environment]
     expected = {'value': 'true', 'category': 'ops_kill'}
     assert config['gke']['pusher']['env']['PUSHER_RECORD_SEAL_PENDING_RETRY_BOUND_ENABLED'] == expected
     renderer = runpy.run_path(str(RENDERER_SCRIPT), run_name='quality_push_switch_renderer')
@@ -4313,7 +4325,7 @@ def _assert_record_close_listener_bindings(config):
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])
 def test_record_close_notify_bound_on_all_listener_hosts(environment):
-    config = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())['environments'][environment]
+    config = _repo_manifest()['environments'][environment]
     _assert_record_close_listener_bindings(config)
     classification = json.loads((ROOT.parent / 'config/deployment-setting-classification.json').read_text())
     assert 'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED' in classification['kinds']['config']
@@ -4366,7 +4378,7 @@ def test_cloud_run_runtime_rejects_missing_listener_close_binding(
 
 @pytest.mark.parametrize(('environment', 'enabled'), [('dev', 'false'), ('prod', 'true')])
 def test_future_capture_clamp_respects_backend_and_backfill_preservation_pins(environment, enabled):
-    config = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())['environments'][environment]
+    config = _repo_manifest()['environments'][environment]
     hosts = {'backend-listen': config['gke']['backend-listen'], **config['cloud_run']['services']}
     # SCA-3120: prod adds the derived projection pump as a sixth reader.
     assert len(hosts) == (6 if environment == 'prod' else 5)
