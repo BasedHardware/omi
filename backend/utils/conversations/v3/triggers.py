@@ -14,6 +14,8 @@ from config import reliability_experiments
 from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     conversations_v3_enabled,
+    late_follow_up_presence_read_enabled,
+    late_follow_up_presence_skip_enabled,
     settle_older_enabled,
     v3_intake_held_out,
 )
@@ -22,6 +24,7 @@ from database.helpers import set_data_protection_level
 from utils.cloud_tasks import enqueue_named_task
 from utils.conversations.v3 import card_trace, finish_landing, handoff, metrics, wake_attribution
 from utils.observability.fallback import record_fallback
+from utils.stt.demand_presence import owner_presence
 
 logger = logging.getLogger(__name__)
 
@@ -202,6 +205,18 @@ def enqueue(
         # so the write would wait for the owner's next scheduled wake. One task at the end of the
         # current slot starts after every write of that slot; further writes of the slot share its name.
         # Only write-driven wakes do this: the builder's own scheduled wakes (at=) never chain.
+        # SCA-6050: count whether anyone could see the text (the owner's listen presence). Measurement only
+        # unless suppression is switched on; any doubt (no session, stale, unread, error) is not hidden.
+        if not late_follow_up_presence_read_enabled():
+            wake_attribution.presence('disabled')
+        else:
+            seen = owner_presence(uid)
+            if seen == 'hidden' and late_follow_up_presence_skip_enabled():
+                # The write is already marked pending; it is grouped at the owner's next wake, as with the
+                # experiment off.
+                wake_attribution.presence('skipped')
+                return created
+            wake_attribution.presence('would_skip' if seen == 'hidden' else seen)
         slot_end = (scheduled // FOLLOW_UP_SLOT_SECONDS + 1) * FOLLOW_UP_SLOT_SECONDS
         try:
             late = enqueue_named_task(

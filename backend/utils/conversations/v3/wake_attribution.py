@@ -7,6 +7,12 @@ that asked for it. The ``instant_live_text`` follow-up (``-late-``) is its own a
 refused the name: a same-minute or same-name task exists or ran recently) or ``error`` (the create
 raised; the caller's existing handling applies).
 
+``omi_conversations_v3_late_follow_up_presence_total{decision}`` counts, once per follow-up block entered, what
+the owner's listen presence said (``utils.stt.demand_presence.owner_presence``): ``would_skip`` (every live
+session hides the transcript; the follow-up is still enqueued), ``skipped`` (the same, with suppression on: no
+follow-up), ``visible``, ``unknown``, ``no_entry``, ``stale``, ``error``, ``unconfigured`` (each: enqueued) or
+``disabled`` (measurement switched off: enqueued, nothing read).
+
 ``omi_conversations_v3_deliveries_total{name_class, outcome, writes}`` counts every delivery of the
 reconcile route by the shape of its task name, how the route answered, and which Firestore writes the
 delivery committed: ``0``, ``lease_only`` (only the builder or summary lease claim, renewal or release,
@@ -69,6 +75,31 @@ WAKES = Counter(
 def wake(source, result):
     """Count one create attempt. Never raises; an unlisted source is counted as ``invalid``."""
     safe_metric(lambda: WAKES.labels(source if source in WAKE_SOURCES else 'invalid', result).inc())
+
+
+PRESENCE_DECISIONS = (
+    'would_skip',
+    'skipped',
+    'visible',
+    'unknown',
+    'no_entry',
+    'stale',
+    'error',
+    'unconfigured',
+    'disabled',
+)
+
+LATE_FOLLOW_UP_PRESENCE = Counter(
+    'omi_conversations_v3_late_follow_up_presence_total',
+    'instant_live_text follow-ups of refused write-driven wakes by the owner\'s listen presence: would_skip '
+    '(every live session hides the transcript, still enqueued), skipped (suppressed), or why it was not hidden',
+    ['decision'],
+)
+
+
+def presence(decision):
+    """Count one follow-up's presence decision. Never raises; an unlisted decision is counted as ``invalid``."""
+    safe_metric(lambda: LATE_FOLLOW_UP_PRESENCE.labels(decision if decision in PRESENCE_DECISIONS else 'invalid').inc())
 
 
 # Task-name shapes from triggers.enqueue / enqueue_summary. Cloud Tasks usually sends the short task id in
