@@ -48,6 +48,7 @@ from database import batch_privacy_write_audit as write_audit
 from database.batch_privacy_write_authority import authorize_buffered_writes, check_cached_write
 from database.batch_pipeline_transaction_attempt import note_direct_reads as _note_direct_reads, prepare_transaction
 from database.batch_pipeline_recovery import defer_privacy_blocked_record, quarantine_fenced
+from database.batch_pipeline_recovery import defer_privacy_blocked_overflow
 from database.firestore_transaction_retry import (
     FirestoreContentionExhausted,
     run_with_transaction_contention_retry,
@@ -109,8 +110,8 @@ class Store(Protocol):
     def acquire_pull_claim(self, shard: str, token: str, now: float, ttl: float) -> bool: ...
     def quarantine_fenced(self, segment_id: str, now: float) -> bool: ...
     def cancel_fenced_recovery(self, segment_id: str) -> bool: ...
-
     def defer_privacy_blocked_record(self, segment_id: str, until: float, now: float) -> bool: ...
+    def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool: ...
     def longest_ready_pending(self, owner_key: str) -> dict | None: ...
     def packing_candidates(self, owner_key: str) -> list[dict]: ...
     def fresh_pending(self, owner_key: str, limit: int) -> list[dict]: ...
@@ -535,6 +536,9 @@ class FirestoreStore:
 
     def defer_privacy_blocked_record(self, segment_id: str, until: float, now: float) -> bool:
         return defer_privacy_blocked_record(self.client, self.namespace, segment_id, until, now)
+
+    def defer_privacy_blocked_overflow(self, segment_id: str, until: float, now: float) -> bool:
+        return defer_privacy_blocked_overflow(self.client, self.namespace, segment_id, until, now)
 
     def longest_ready_pending(self, owner_key: str) -> dict | None:
         # A hint read outside any transaction; the bypass transaction re-verifies it.

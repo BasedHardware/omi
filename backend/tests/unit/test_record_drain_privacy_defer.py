@@ -80,7 +80,7 @@ def test_an_allowed_row_is_left_to_the_normal_claim(recovery, monkeypatch):
 
 
 def test_any_other_field_in_the_defer_write_is_refused(recovery, monkeypatch):
-    assert recovery.PRIVACY_DEFER_FIELDS == frozenset({'available_at'})
+    assert recovery.PRIVACY_DEFER_FIELDS == frozenset({'available_at', 'overflow_due_at'})
     original = recovery.privacy_defer_update
 
     def widened(until):
