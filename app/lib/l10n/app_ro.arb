@@ -5137,5 +5137,11 @@
     "homeSampleConversationTask": "Sună la cabinetul stomatologic până miercuri ca să confirmi vineri la 10",
     "homeSampleConversationLine1": "Bună ziua, vă sunăm de la cabinetul stomatologic. Trebuie să vă mutăm detartrajul de joi.",
     "homeSampleConversationLine2": "Vinerea ar putea merge. Verific și vă sun înapoi.",
-    "homeSampleConversationLine3": "Sigur. Vineri la 10 e liber. Sunați-ne până miercuri și vi-l păstrăm."
+    "homeSampleConversationLine3": "Sigur. Vineri la 10 e liber. Sunați-ne până miercuri și vi-l păstrăm.",
+    "deviceCalendarTitle": "Calendarul dispozitivului",
+    "deviceCalendarConnectBody": "Sincronizează calendarele de pe acest dispozitiv pentru note de ședință și chat.",
+    "deviceCalendarAccessOff": "Accesul la calendar este dezactivat. Activează-l în Setări.",
+    "deviceCalendarNoCalendars": "Nu există calendare pe acest dispozitiv.",
+    "deviceCalendarOnThisDevice": "Pe acest dispozitiv",
+    "deviceCalendarSynced": "Calendar sincronizat"
 }

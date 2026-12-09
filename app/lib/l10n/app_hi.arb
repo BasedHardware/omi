@@ -5137,5 +5137,11 @@
     "homeSampleConversationTask": "शुक्रवार 10 बजे पक्का करने के लिए बुधवार तक डेंटल क्लिनिक को कॉल करें",
     "homeSampleConversationLine1": "नमस्ते, डेंटल क्लिनिक से बोल रहे हैं। हमें आपकी गुरुवार की सफाई का समय बदलना होगा।",
     "homeSampleConversationLine2": "शुक्रवार चल सकता है। मैं देखकर आपको वापस कॉल करता हूं।",
-    "homeSampleConversationLine3": "ठीक है। शुक्रवार 10 बजे खाली है। बुधवार तक कॉल करें, हम इसे रख लेंगे।"
+    "homeSampleConversationLine3": "ठीक है। शुक्रवार 10 बजे खाली है। बुधवार तक कॉल करें, हम इसे रख लेंगे।",
+    "deviceCalendarTitle": "डिवाइस कैलेंडर",
+    "deviceCalendarConnectBody": "मीटिंग नोट्स और चैट के लिए इस डिवाइस के कैलेंडर सिंक करें।",
+    "deviceCalendarAccessOff": "कैलेंडर एक्सेस बंद है। इसे सेटिंग्स में चालू करें।",
+    "deviceCalendarNoCalendars": "इस डिवाइस पर कोई कैलेंडर नहीं है।",
+    "deviceCalendarOnThisDevice": "इस डिवाइस पर",
+    "deviceCalendarSynced": "कैलेंडर सिंक हो गया"
 }

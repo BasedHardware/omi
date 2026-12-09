@@ -17040,4 +17040,22 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'حسنًا. الجمعة الساعة 10 متاح. اتصل بنا قبل الأربعاء وسنحجزه لك.';
+
+  @override
+  String get deviceCalendarTitle => 'تقويم الجهاز';
+
+  @override
+  String get deviceCalendarConnectBody => 'مزامنة التقويمات من هذا الجهاز لملاحظات الاجتماعات والمحادثات.';
+
+  @override
+  String get deviceCalendarAccessOff => 'الوصول إلى التقويم متوقف. فعّله من الإعدادات.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'لا توجد تقويمات على هذا الجهاز.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'على هذا الجهاز';
+
+  @override
+  String get deviceCalendarSynced => 'تمت مزامنة التقويم';
 }

@@ -21253,5 +21253,29 @@
     "homeSampleConversationLine3": "Sure. Friday at 10 is open. Call us by Wednesday and we'll hold it.",
     "@homeSampleConversationLine3": {
         "description": "Third line of the sample transcript, said by the dental office."
+    },
+    "deviceCalendarTitle": "Device Calendar",
+    "@deviceCalendarTitle": {
+        "description": "Name of the integration that reads calendars stored on this Android phone. Title on its settings page."
+    },
+    "deviceCalendarConnectBody": "Sync calendars from this device for meeting notes and chat.",
+    "@deviceCalendarConnectBody": {
+        "description": "One-line explanation under the title on the phone calendar connect screen, above the Connect button."
+    },
+    "deviceCalendarAccessOff": "Calendar access is off. Turn it on in Settings.",
+    "@deviceCalendarAccessOff": {
+        "description": "Shown when the user denied the phone's calendar permission; Settings means the phone's system settings app."
+    },
+    "deviceCalendarNoCalendars": "No calendars on this device.",
+    "@deviceCalendarNoCalendars": {
+        "description": "Shown on the phone calendar settings page when the phone has no calendars to choose from."
+    },
+    "deviceCalendarOnThisDevice": "On this device",
+    "@deviceCalendarOnThisDevice": {
+        "description": "Section header for phone calendars that belong to no named account (local calendars)."
+    },
+    "deviceCalendarSynced": "Calendar synced",
+    "@deviceCalendarSynced": {
+        "description": "Short confirmation toast after the user taps Sync Now and the phone calendar events were uploaded."
     }
 }

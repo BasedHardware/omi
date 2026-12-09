@@ -5137,5 +5137,11 @@
     "homeSampleConversationTask": "โทรหาคลินิกทันตกรรมภายในวันพุธเพื่อยืนยันวันศุกร์ 10 โมง",
     "homeSampleConversationLine1": "สวัสดีค่ะ โทรจากคลินิกทันตกรรมนะคะ เราต้องขอเลื่อนนัดขูดหินปูนวันพฤหัสของคุณค่ะ",
     "homeSampleConversationLine2": "วันศุกร์น่าจะได้ ขอเช็กก่อนแล้วจะโทรกลับครับ",
-    "homeSampleConversationLine3": "ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ"
+    "homeSampleConversationLine3": "ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ",
+    "deviceCalendarTitle": "ปฏิทินอุปกรณ์",
+    "deviceCalendarConnectBody": "ซิงค์ปฏิทินจากอุปกรณ์นี้เพื่อใช้สำหรับโน้ตการประชุมและแชท",
+    "deviceCalendarAccessOff": "การเข้าถึงปฏิทินปิดอยู่ เปิดได้ในการตั้งค่า",
+    "deviceCalendarNoCalendars": "ไม่มีปฏิทินในอุปกรณ์นี้",
+    "deviceCalendarOnThisDevice": "ในอุปกรณ์นี้",
+    "deviceCalendarSynced": "ซิงค์ปฏิทินแล้ว"
 }

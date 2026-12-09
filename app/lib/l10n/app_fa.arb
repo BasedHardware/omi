@@ -12643,5 +12643,11 @@
     "homeSampleConversationTask": "تا چهارشنبه با مطب دندانپزشکی تماس بگیر و جمعه ساعت ۱۰ را تأیید کن",
     "homeSampleConversationLine1": "سلام، از مطب دندانپزشکی تماس می‌گیریم. باید وقت جرم‌گیری پنجشنبه شما را جابه‌جا کنیم.",
     "homeSampleConversationLine2": "شاید جمعه بشود. بررسی می‌کنم و دوباره تماس می‌گیرم.",
-    "homeSampleConversationLine3": "حتماً. جمعه ساعت ۱۰ خالی است. تا چهارشنبه تماس بگیرید تا نگهش داریم."
+    "homeSampleConversationLine3": "حتماً. جمعه ساعت ۱۰ خالی است. تا چهارشنبه تماس بگیرید تا نگهش داریم.",
+    "deviceCalendarTitle": "تقویم دستگاه",
+    "deviceCalendarConnectBody": "تقویم‌های این دستگاه را برای یادداشت‌های جلسات و گفتگو همگام‌سازی کنید.",
+    "deviceCalendarAccessOff": "دسترسی به تقویم خاموش است. آن را در تنظیمات روشن کنید.",
+    "deviceCalendarNoCalendars": "هیچ تقویمی در این دستگاه وجود ندارد.",
+    "deviceCalendarOnThisDevice": "در این دستگاه",
+    "deviceCalendarSynced": "تقویم همگام‌سازی شد"
 }

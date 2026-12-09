@@ -17217,4 +17217,22 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Во ред. Петок во 10 е слободно. Јавете се до среда и ќе го чуваме.';
+
+  @override
+  String get deviceCalendarTitle => 'Календар на уредот';
+
+  @override
+  String get deviceCalendarConnectBody => 'Синхронизирајте календари од овој уред за белешки од состаноци и разговори.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Пристапот до календарот е исклучен. Вклучете го во Поставки.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Нема календари на овој уред.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'На овој уред';
+
+  @override
+  String get deviceCalendarSynced => 'Календарот е синхронизиран';
 }

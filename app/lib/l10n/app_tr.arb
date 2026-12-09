@@ -5172,5 +5172,11 @@
     "homeSampleConversationTask": "Cuma saat 10'u onaylamak için çarşambaya kadar diş kliniğini arayın",
     "homeSampleConversationLine1": "Merhaba, diş kliniğinden arıyoruz. Perşembe günkü diş temizliğinizi ertelememiz gerekiyor.",
     "homeSampleConversationLine2": "Cuma olabilir. Bakıp sizi geri ararım.",
-    "homeSampleConversationLine3": "Tabii. Cuma saat 10 boş. Çarşambaya kadar ararsanız sizin için tutarız."
+    "homeSampleConversationLine3": "Tabii. Cuma saat 10 boş. Çarşambaya kadar ararsanız sizin için tutarız.",
+    "deviceCalendarTitle": "Cihaz Takvimi",
+    "deviceCalendarConnectBody": "Toplantı notları ve sohbet için bu cihazdaki takvimleri senkronize edin.",
+    "deviceCalendarAccessOff": "Takvim erişimi kapalı. Ayarlar'dan açın.",
+    "deviceCalendarNoCalendars": "Bu cihazda takvim yok.",
+    "deviceCalendarOnThisDevice": "Bu cihazda",
+    "deviceCalendarSynced": "Takvim senkronize edildi"
 }

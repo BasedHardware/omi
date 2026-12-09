@@ -17206,4 +17206,23 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Claro. El viernes a las 10 está libre. Llámanos antes del miércoles y te lo guardamos.';
+
+  @override
+  String get deviceCalendarTitle => 'Calendario del dispositivo';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Sincroniza los calendarios de este dispositivo para las notas de reuniones y el chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'El acceso al calendario está desactivado. Actívalo en Configuración.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'No hay calendarios en este dispositivo.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'En este dispositivo';
+
+  @override
+  String get deviceCalendarSynced => 'Calendario sincronizado';
 }

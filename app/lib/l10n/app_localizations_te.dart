@@ -17210,4 +17210,23 @@ class AppLocalizationsTe extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం.';
+
+  @override
+  String get deviceCalendarTitle => 'డివైస్ క్యాలెండర్';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'సమావేశ గమనికలు మరియు చాట్ కోసం ఈ డివైస్ నుండి క్యాలెండర్‌లను సమకాలీకరించండి.';
+
+  @override
+  String get deviceCalendarAccessOff => 'క్యాలెండర్ యాక్సెస్ ఆఫ్ చేయబడింది. సెట్టింగ్‌లలో దీన్ని ఆన్ చేయండి.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'ఈ డివైస్‌లో క్యాలెండర్‌లు లేవు.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'ఈ డివైస్‌లో';
+
+  @override
+  String get deviceCalendarSynced => 'క్యాలెండర్ సమకాలీకరించబడింది';
 }

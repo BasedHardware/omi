@@ -17149,4 +17149,22 @@ class AppLocalizationsMr extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'ठीक आहे. शुक्रवारी 10 वाजता वेळ मोकळी आहे. बुधवारपर्यंत फोन करा, आम्ही ती राखून ठेवू.';
+
+  @override
+  String get deviceCalendarTitle => 'डिव्हाइस कॅलेंडर';
+
+  @override
+  String get deviceCalendarConnectBody => 'मीटिंग नोट्स आणि चॅटसाठी या डिव्हाइसवरील कॅलेंडर सिंक करा.';
+
+  @override
+  String get deviceCalendarAccessOff => 'कॅलेंडर अ‍ॅक्सेस बंद आहे. सेटिंग्जमध्ये तो चालू करा.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'या डिव्हाइसवर कॅलेंडर नाहीत.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'या डिव्हाइसवर';
+
+  @override
+  String get deviceCalendarSynced => 'कॅलेंडर सिंक झाला';
 }

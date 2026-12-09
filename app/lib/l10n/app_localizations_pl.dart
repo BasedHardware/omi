@@ -17199,4 +17199,23 @@ class AppLocalizationsPl extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.';
+
+  @override
+  String get deviceCalendarTitle => 'Kalendarz urządzenia';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Synchronizuj kalendarze z tego urządzenia na potrzeby notatek ze spotkań i czatu.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Dostęp do kalendarza jest wyłączony. Włącz go w Ustawieniach.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Brak kalendarzy na tym urządzeniu.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Na tym urządzeniu';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendarz został zsynchronizowany';
 }

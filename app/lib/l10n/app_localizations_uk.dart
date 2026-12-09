@@ -17185,4 +17185,22 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Добре. У пʼятницю о 10 вільно. Зателефонуйте до середи, і ми його залишимо.';
+
+  @override
+  String get deviceCalendarTitle => 'Календар пристрою';
+
+  @override
+  String get deviceCalendarConnectBody => 'Синхронізуйте календарі з цього пристрою для нотаток із зустрічей та чату.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Доступ до календаря вимкнено. Увімкніть його в Налаштуваннях.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'На цьому пристрої немає календарів.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'На цьому пристрої';
+
+  @override
+  String get deviceCalendarSynced => 'Календар синхронізовано';
 }

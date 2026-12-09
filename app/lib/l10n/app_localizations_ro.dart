@@ -17221,4 +17221,23 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Sigur. Vineri la 10 e liber. Sunați-ne până miercuri și vi-l păstrăm.';
+
+  @override
+  String get deviceCalendarTitle => 'Calendarul dispozitivului';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Sincronizează calendarele de pe acest dispozitiv pentru note de ședință și chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Accesul la calendar este dezactivat. Activează-l în Setări.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Nu există calendare pe acest dispozitiv.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Pe acest dispozitiv';
+
+  @override
+  String get deviceCalendarSynced => 'Calendar sincronizat';
 }

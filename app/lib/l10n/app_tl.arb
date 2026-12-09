@@ -12643,5 +12643,11 @@
     "homeSampleConversationTask": "Tawagan ang dental clinic bago mag-Miyerkules para kumpirmahin ang Biyernes ng 10",
     "homeSampleConversationLine1": "Hello, taga-dental clinic po ito. Kailangan po naming ilipat ang paglilinis ninyo sa Huwebes.",
     "homeSampleConversationLine2": "Puwede siguro sa Biyernes. Titingnan ko at tatawag ako ulit.",
-    "homeSampleConversationLine3": "Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin."
+    "homeSampleConversationLine3": "Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin.",
+    "deviceCalendarTitle": "Calendar sa Device",
+    "deviceCalendarConnectBody": "I-sync ang mga calendar mula sa device na ito para sa meeting notes at chat.",
+    "deviceCalendarAccessOff": "Naka-off ang access sa calendar. I-on ito sa Mga Setting.",
+    "deviceCalendarNoCalendars": "Walang mga calendar sa device na ito.",
+    "deviceCalendarOnThisDevice": "Sa device na ito",
+    "deviceCalendarSynced": "Na-sync na ang calendar"
 }

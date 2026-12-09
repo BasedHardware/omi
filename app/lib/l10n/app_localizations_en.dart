@@ -17119,4 +17119,22 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Sure. Friday at 10 is open. Call us by Wednesday and we\'ll hold it.';
+
+  @override
+  String get deviceCalendarTitle => 'Device Calendar';
+
+  @override
+  String get deviceCalendarConnectBody => 'Sync calendars from this device for meeting notes and chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Calendar access is off. Turn it on in Settings.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'No calendars on this device.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'On this device';
+
+  @override
+  String get deviceCalendarSynced => 'Calendar synced';
 }

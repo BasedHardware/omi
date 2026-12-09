@@ -12643,5 +12643,11 @@
     "homeSampleConversationTask": "Nazvati stomatološku ordinaciju do srijede i potvrditi petak u 10",
     "homeSampleConversationLine1": "Zdravo, ovdje stomatološka ordinacija. Moramo pomjeriti vaše čišćenje u četvrtak.",
     "homeSampleConversationLine2": "Petak bi mogao odgovarati. Provjerit ću i nazvati vas.",
-    "homeSampleConversationLine3": "Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga."
+    "homeSampleConversationLine3": "Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.",
+    "deviceCalendarTitle": "Kalendar uređaja",
+    "deviceCalendarConnectBody": "Sinhronizujte kalendare sa ovog uređaja za bilješke sa sastanaka i chat.",
+    "deviceCalendarAccessOff": "Pristup kalendaru je isključen. Uključite ga u Postavkama.",
+    "deviceCalendarNoCalendars": "Nema kalendara na ovom uređaju.",
+    "deviceCalendarOnThisDevice": "Na ovom uređaju",
+    "deviceCalendarSynced": "Kalendar je sinhronizovan"
 }

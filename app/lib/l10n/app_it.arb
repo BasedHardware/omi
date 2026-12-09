@@ -5137,5 +5137,11 @@
     "homeSampleConversationTask": "Chiamare lo studio dentistico entro mercoledì per confermare venerdì alle 10",
     "homeSampleConversationLine1": "Buongiorno, chiamiamo dallo studio dentistico. Dobbiamo spostare la sua pulizia di giovedì.",
     "homeSampleConversationLine2": "Venerdì potrebbe andare. Controllo e vi richiamo.",
-    "homeSampleConversationLine3": "Certo. Venerdì alle 10 è libero. Ci chiami entro mercoledì e glielo teniamo."
+    "homeSampleConversationLine3": "Certo. Venerdì alle 10 è libero. Ci chiami entro mercoledì e glielo teniamo.",
+    "deviceCalendarTitle": "Calendario del dispositivo",
+    "deviceCalendarConnectBody": "Sincronizza i calendari di questo dispositivo per note di riunione e chat.",
+    "deviceCalendarAccessOff": "L'accesso al calendario è disattivato. Attivalo in Impostazioni.",
+    "deviceCalendarNoCalendars": "Nessun calendario su questo dispositivo.",
+    "deviceCalendarOnThisDevice": "Su questo dispositivo",
+    "deviceCalendarSynced": "Calendario sincronizzato"
 }

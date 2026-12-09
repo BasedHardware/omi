@@ -17189,4 +17189,22 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan.';
+
+  @override
+  String get deviceCalendarTitle => 'Kalendar Peranti';
+
+  @override
+  String get deviceCalendarConnectBody => 'Segerakkan kalendar dari peranti ini untuk nota mesyuarat dan sembang.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Akses kalendar dimatikan. Hidupkannya dalam Tetapan.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Tiada kalendar pada peranti ini.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Pada peranti ini';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendar disegerakkan';
 }

@@ -5137,5 +5137,11 @@
     "homeSampleConversationTask": "Telefon klinik pergigian sebelum Rabu untuk sahkan Jumaat pukul 10",
     "homeSampleConversationLine1": "Helo, ini klinik pergigian. Kami perlu menukar sesi cuci gigi anda pada hari Khamis.",
     "homeSampleConversationLine2": "Jumaat mungkin boleh. Saya semak dan telefon semula.",
-    "homeSampleConversationLine3": "Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan."
+    "homeSampleConversationLine3": "Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan.",
+    "deviceCalendarTitle": "Kalendar Peranti",
+    "deviceCalendarConnectBody": "Segerakkan kalendar dari peranti ini untuk nota mesyuarat dan sembang.",
+    "deviceCalendarAccessOff": "Akses kalendar dimatikan. Hidupkannya dalam Tetapan.",
+    "deviceCalendarNoCalendars": "Tiada kalendar pada peranti ini.",
+    "deviceCalendarOnThisDevice": "Pada peranti ini",
+    "deviceCalendarSynced": "Kalendar disegerakkan"
 }

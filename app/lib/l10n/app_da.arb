@@ -5179,5 +5179,11 @@
     "homeSampleConversationTask": "Ring til tandlægen inden onsdag og bekræft fredag kl. 10",
     "homeSampleConversationLine1": "Hej, det er fra tandlægen. Vi bliver nødt til at flytte din tandrensning torsdag.",
     "homeSampleConversationLine2": "Fredag kunne passe. Jeg tjekker og ringer tilbage.",
-    "homeSampleConversationLine3": "Fint. Fredag kl. 10 er ledig. Ring inden onsdag, så holder vi den."
+    "homeSampleConversationLine3": "Fint. Fredag kl. 10 er ledig. Ring inden onsdag, så holder vi den.",
+    "deviceCalendarTitle": "Enhedskalender",
+    "deviceCalendarConnectBody": "Synkroniser kalendere fra denne enhed til mødenoter og chat.",
+    "deviceCalendarAccessOff": "Kalenderadgang er slået fra. Slå den til i Indstillinger.",
+    "deviceCalendarNoCalendars": "Ingen kalendere på denne enhed.",
+    "deviceCalendarOnThisDevice": "På denne enhed",
+    "deviceCalendarSynced": "Kalenderen er synkroniseret"
 }

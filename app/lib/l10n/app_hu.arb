@@ -5233,5 +5233,11 @@
     "homeSampleConversationTask": "Szerdáig hívd fel a fogorvosi rendelőt, és erősítsd meg a péntek 10 órát",
     "homeSampleConversationLine1": "Jó napot, a fogorvosi rendelőből hívom. Át kell tennünk a csütörtöki fogkőeltávolítását.",
     "homeSampleConversationLine2": "A péntek jó lehet. Megnézem, és visszahívom.",
-    "homeSampleConversationLine3": "Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk."
+    "homeSampleConversationLine3": "Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.",
+    "deviceCalendarTitle": "Eszköznaptár",
+    "deviceCalendarConnectBody": "Szinkronizáld az eszköz naptárait a megbeszélés-jegyzetekhez és a csevegéshez.",
+    "deviceCalendarAccessOff": "A naptárhoz való hozzáférés ki van kapcsolva. Kapcsold be a Beállításokban.",
+    "deviceCalendarNoCalendars": "Nincs naptár ezen az eszközön.",
+    "deviceCalendarOnThisDevice": "Ezen az eszközön",
+    "deviceCalendarSynced": "Naptár szinkronizálva"
 }

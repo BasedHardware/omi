@@ -5137,5 +5137,11 @@
     "homeSampleConversationTask": "Обадете се в зъболекарския кабинет до сряда, за да потвърдите петък в 10",
     "homeSampleConversationLine1": "Здравейте, от зъболекарския кабинет сме. Трябва да преместим почистването ви в четвъртък.",
     "homeSampleConversationLine2": "Петък може да ми е удобно. Ще проверя и ще ви се обадя.",
-    "homeSampleConversationLine3": "Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим."
+    "homeSampleConversationLine3": "Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим.",
+    "deviceCalendarTitle": "Календар на устройството",
+    "deviceCalendarConnectBody": "Синхронизирайте календарите от това устройство за бележки от срещи и чат.",
+    "deviceCalendarAccessOff": "Достъпът до календара е изключен. Включете го в Настройки.",
+    "deviceCalendarNoCalendars": "Няма календари на това устройство.",
+    "deviceCalendarOnThisDevice": "На това устройство",
+    "deviceCalendarSynced": "Календарът е синхронизиран"
 }
