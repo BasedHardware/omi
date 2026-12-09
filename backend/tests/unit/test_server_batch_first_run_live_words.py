@@ -8,6 +8,15 @@ def anyio_backend():
     return "asyncio"
 
 
+@pytest.fixture(autouse=True)
+def fresh_onboarded_cache():
+    from utils import listen_session_bootstrap
+
+    listen_session_bootstrap._onboarded_uids.clear()
+    yield
+    listen_session_bootstrap._onboarded_uids.clear()
+
+
 from config import server_batch
 from tests.unit.test_server_batch_auto_language import admission_env, mobile  # noqa: F401  (autouse env)
 
@@ -81,7 +90,7 @@ async def test_runtime_reads_first_run_only_for_old_builds(monkeypatch, state, e
     import utils.listen_session_bootstrap as runtime_module
 
     reads = []
-    monkeypatch.setattr(runtime_module.user_db, 'get_user_onboarding_state', lambda uid: reads.append(uid) or state)
+    monkeypatch.setattr(runtime_module.user_db, 'get_user_onboarding_field', lambda uid: reads.append(uid) or state)
     assert await _first_run() is expected
     assert reads == ['new-owner']
 
@@ -96,7 +105,7 @@ async def test_runtime_skips_the_read_for_fixed_builds_and_onboarding_sockets(mo
     def fail(_uid):
         raise AssertionError('no Firestore read for a fixed build')
 
-    monkeypatch.setattr(runtime_module.user_db, 'get_user_onboarding_state', fail)
+    monkeypatch.setattr(runtime_module.user_db, 'get_user_onboarding_field', fail)
     assert await _first_run(**kwargs) is False
 
 
@@ -108,7 +117,71 @@ async def test_runtime_read_failure_keeps_batch(monkeypatch):
         raise RuntimeError('firestore down')
 
     recorded = []
-    monkeypatch.setattr(runtime_module.user_db, 'get_user_onboarding_state', boom)
+    monkeypatch.setattr(runtime_module.user_db, 'get_user_onboarding_field', boom)
     monkeypatch.setattr(runtime_module, 'record_fallback', lambda **kwargs: recorded.append(kwargs))
     assert await _first_run() is False
     assert recorded and recorded[0]['outcome'] == 'degraded'
+
+
+@pytest.mark.anyio
+async def test_completed_account_is_read_once_per_process(monkeypatch):
+    import utils.listen_session_bootstrap as runtime_module
+
+    reads = []
+    monkeypatch.setattr(
+        runtime_module.user_db, 'get_user_onboarding_field', lambda uid: reads.append(uid) or {'completed': True}
+    )
+    assert await _first_run() is False
+    assert await _first_run() is False
+    assert reads == ['new-owner']
+
+
+@pytest.mark.anyio
+async def test_first_run_account_is_read_on_every_connect(monkeypatch):
+    import utils.listen_session_bootstrap as runtime_module
+
+    reads = []
+    monkeypatch.setattr(runtime_module.user_db, 'get_user_onboarding_field', lambda uid: reads.append(uid) or {})
+    assert await _first_run() is True
+    assert await _first_run() is True
+    assert reads == ['new-owner', 'new-owner']  # Finishing onboarding must take effect on the next connect.
+
+
+@pytest.mark.anyio
+async def test_slow_read_keeps_batch(monkeypatch):
+    import time
+
+    import utils.listen_session_bootstrap as runtime_module
+
+    recorded = []
+    monkeypatch.setattr(runtime_module, 'FIRST_RUN_READ_TIMEOUT_SECONDS', 0.05)
+    monkeypatch.setattr(runtime_module.user_db, 'get_user_onboarding_field', lambda uid: time.sleep(0.3) or {})
+    monkeypatch.setattr(runtime_module, 'record_fallback', lambda **kwargs: recorded.append(kwargs))
+    assert await _first_run() is False
+    assert recorded and recorded[0]['outcome'] == 'degraded'
+
+
+def test_onboarding_field_read_is_projected():
+    from types import SimpleNamespace
+
+    from database import users
+
+    calls = []
+
+    class Doc:
+        def __init__(self, uid):
+            self.uid = uid
+
+        def get(self, field_paths=None):
+            calls.append((self.uid, field_paths))
+            return SimpleNamespace(exists=True, to_dict=lambda: {'onboarding': {'completed': True}})
+
+    client = SimpleNamespace(collection=lambda name: SimpleNamespace(document=Doc))
+    assert users.get_user_onboarding_field('u1', firestore_client=client) == {'completed': True}
+    assert calls == [('u1', ['onboarding'])]
+    missing = SimpleNamespace(
+        collection=lambda name: SimpleNamespace(
+            document=lambda uid: SimpleNamespace(get=lambda field_paths=None: SimpleNamespace(exists=False))
+        )
+    )
+    assert users.get_user_onboarding_field('u2', firestore_client=missing) == {}
