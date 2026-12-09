@@ -53,7 +53,7 @@ def test_prod_deploy_flags_match_the_margin20_target():
     ops = yaml.safe_load((REPO_ROOT / OPS_FILES[0]).read_text())['cloud_run']
 
     backend = model['backend'].scale
-    assert (backend['memory'], backend['cpu'], backend['concurrency']) == (ops['backend']['memory'], '2', 60)
+    assert (backend['memory'], backend['cpu'], backend['concurrency']) == (ops['backend']['memory'], '2', 40)
     assert (backend['revision_min'], backend['revision_max']) == (3, 100)
 
     sync = model['backend-sync'].scale

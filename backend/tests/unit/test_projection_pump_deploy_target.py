@@ -435,13 +435,18 @@ def test_deploy_step_fixes_size_and_keeps_the_service_internal():
     for flag in (
         '--cpu=2',
         '--memory=4Gi',
-        '--min-instances=0',
         '--max-instances=4',
         '--no-cpu-throttling',
         '--ingress=internal',
         '--no-allow-unauthenticated',
     ):
         assert flag in flags, flag
+    assert '--min-instances=${{ steps.pump-min-instances.outputs.value }}' in step['with']['flags']
+    steps_by_id = [s.get('id') for s in PUMP_ACTION['runs']['steps']]
+    assert steps_by_id.index('pump-min-instances') < steps_by_id.index('deploy-backend-projection-pump')
+    min_step = next(s for s in PUMP_ACTION['runs']['steps'] if s.get('id') == 'pump-min-instances')
+    assert 'BATCH_PIPELINE_PROJECTION_PUMP_ENABLED' in min_step['run']
+    assert 'value=4' in min_step['run'] and 'value=0' in min_step['run']
     assert '--allow-unauthenticated' not in flags
     assert '${{ steps.runtime-env.outputs.backend_projection_pump_identity_flags }}' in step['with']['flags']
     assert '${{ steps.runtime-env.outputs.backend_projection_pump_env_vars }}' in step['with']['env_vars']

@@ -64,7 +64,7 @@ shape_flags() {
     backend|backend-sync)
       memory="$("$PY" "$REPO_ROOT/backend/scripts/ops_train.py" render-memory --env staging --service "$1-staging")" || return 1
       sync_timeout=3600
-      concurrency=60
+      concurrency=40
       if [[ "$1" == backend-sync ]]; then
         concurrency=20
         sync_timeout="$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["backend-sync"])' "$REPO_ROOT/backend/config/cloud_run_request_timeouts.json")" || return 1
