@@ -1292,11 +1292,12 @@ class OrderedMerge:
             and strict_held_backlog
             and wait > 0
             and fresh_query
+            and fresh_probe_succeeded
             and reliability_experiments.enabled(reliability_experiments.GPU_PAST_HELD_HEAD_FLAG_KEY, owner_id)
         ):
             # Rule gpu_past_held_head: a ready head held as provider backlog lets a GPU result that
             # has waited the head wait pass it, through the same in-transaction prefix check as a
-            # dead head. The fresh gate ran first; depth, siblings and privacy still decide.
+            # dead head. Fresh discovery must clear the way; depth, siblings and privacy still decide.
             try:
                 gpu = next((row for row in _held_gpu_rows(self.store.ready_pending, key) if _ready_gpu(row)), None)
             except GoogleAPICallError as error:
