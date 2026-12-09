@@ -317,9 +317,9 @@ class ListenReceiver(ReplayFilterMixin):
         self.stt_socket: Any = None
         self.background_stt = (
             BackgroundSTT(self)
-            if not host.use_custom_stt
-            and not host.is_multi_channel
-            and background_stt_enabled()
+            if background_stt_enabled()
+            and not getattr(host, 'use_custom_stt', False)
+            and not getattr(host, 'is_multi_channel', False)
             and not getattr(getattr(host, 'request', None), 'onboarding_mode', False)
             and background_stt_selected(getattr(getattr(host, 'request', None), 'uid', ''))
             else None

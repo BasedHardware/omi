@@ -1321,22 +1321,40 @@ async def connect_to_deepgram_with_backoff(
                         rejection.status,
                     )
                     raise rejection
-            dial_cancelled = threading.Event()
-
-            def _connect_deepgram_checked():
-                conn = connect_to_deepgram(on_message, on_error, language, sample_rate, channels, model, keywords)
-                if conn is not None and dial_cancelled.is_set():
-                    try:
-                        conn.finish()
-                    except Exception:
-                        pass
-                    return None
-                return conn
-
+            dial_task = asyncio.ensure_future(
+                run_blocking(
+                    sync_executor,
+                    connect_to_deepgram,
+                    on_message,
+                    on_error,
+                    language,
+                    sample_rate,
+                    channels,
+                    model,
+                    keywords,
+                )
+            )
             try:
-                result = await run_blocking(sync_executor, _connect_deepgram_checked)
+                result = await asyncio.shield(dial_task)
             except asyncio.CancelledError:
-                dial_cancelled.set()
+
+                def _close_late_deepgram(done_task: asyncio.Future[Any]) -> None:
+                    if done_task.cancelled():
+                        return
+                    try:
+                        conn = done_task.result()
+                    except Exception:
+                        return
+                    if conn is not None:
+                        try:
+                            sync_executor.submit(conn.finish)
+                        except Exception:
+                            try:
+                                conn.finish()
+                            except Exception:
+                                pass
+
+                dial_task.add_done_callback(_close_late_deepgram)
                 raise
             if result is not None:
                 return result
