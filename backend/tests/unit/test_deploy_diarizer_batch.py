@@ -4,7 +4,6 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
-import sys
 
 import pytest
 
@@ -13,7 +12,6 @@ SCRIPT = ROOT / ".github/scripts/deploy_diarizer_batch.py"
 SPEC = importlib.util.spec_from_file_location("deploy_diarizer_batch", SCRIPT)
 deploy_batch = importlib.util.module_from_spec(SPEC)
 assert SPEC and SPEC.loader
-sys.modules[SPEC.name] = deploy_batch
 SPEC.loader.exec_module(deploy_batch)
 
 DIGEST = "sha256:" + "a" * 64
