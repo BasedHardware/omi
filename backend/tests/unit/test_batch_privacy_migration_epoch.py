@@ -93,7 +93,7 @@ def test_epoch_not_yet_reached_is_inert(monkeypatch):
 
 def test_account_wipe_runs_without_metadata(monkeypatch):
     monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, EPOCH.isoformat())
-    monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda name: False)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
     event = _event('account_deleted', execute_at=COPIED)
     assert late_sweeps._run(MagicMock(), event, COPIED) == 'paused'
 
@@ -119,7 +119,7 @@ def test_reconcile_dead_letters_a_copied_intent(monkeypatch):
     monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, EPOCH.isoformat())
     monkeypatch.setattr(late_sweeps, '_now', lambda: COPIED)
     monkeypatch.setattr(late_sweeps, 'observe_post_window_pending', lambda *args: None)
-    monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda name: True)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_late_erasure_execute":100}')
     copied = _event(due_at=COPIED)
     monkeypatch.setattr(
         late_sweeps,

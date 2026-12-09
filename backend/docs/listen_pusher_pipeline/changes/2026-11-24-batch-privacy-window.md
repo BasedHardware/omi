@@ -209,8 +209,15 @@ scenario assumes much wider proven sink coverage and GPU connectivity.
    cache enforcement. Apply the SCA-3891 guard and require completed audits
    at both sites before expanding.
 
-Only `100` opens execution. It drains up to four delayed conversation
-dispatches per tick in addition to the artifact execution and proof budgets. Set
+A value between `0` and `100` opens artifact execution for that share of
+owners, selected by a stable hash of the intent's `uid`; the same owners stay
+selected as the share grows (SCA-6348). Rows outside the share or the reason
+restriction stay due without a new date and use no execution slot; a filtered
+pass still scans at most 500 due rows per tick. Only `100`
+opens the delayed conversation purge and the migration-epoch repair script,
+which check the lever without an owner. At `100` it drains up to four delayed
+conversation dispatches per tick in addition to the artifact execution and
+proof budgets. Set
 `0` on the dispatcher and task consumer to pause work. New proofs keep
 queueing and an already-started destructive unit may finish. Resume from
 the saved schedules and cursors after Release confirms the rollout conditions.
