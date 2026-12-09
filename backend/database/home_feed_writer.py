@@ -11,14 +11,22 @@ from contextlib import contextmanager
 import inspect
 from functools import wraps
 from threading import Lock
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping
 import weakref
 
 from config.home import home_receipt_known_dirty_skip_enabled
 from database.batch_account_authority_schema import USER_POLICY_FIELDS
 
 from database.home_feed_fields import LIST_TRANSCRIPT, LIST_TRANSCRIPT_SOURCE_VERSION as LIST_SOURCE_VERSION
-from google.cloud.firestore_v1.types import Document, DocumentMask, Value, Write
+if TYPE_CHECKING:
+    from google.cloud.firestore_v1.types import Document, DocumentMask, Value, Write
+else:
+    try:
+        from google.cloud.firestore_v1.types import Document, DocumentMask, Value, Write
+    except ImportError:
+        # Unit tests that replace google.cloud.firestore_v1 with a non-package stub still import
+        # note_stored_conversation via conversations_v3; real Commit hooks always have the SDK.
+        Document = DocumentMask = Value = Write = None  # type: ignore[assignment]
 from models.finalization_owner import CUSTODY_FIELD
 
 _ERASING_ROOTS: ContextVar[frozenset[str]] = ContextVar("home_feed_erasing_roots", default=frozenset())
