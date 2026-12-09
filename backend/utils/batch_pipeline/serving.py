@@ -9,6 +9,7 @@ import os
 from threading import Lock
 import time
 
+from config import batch_idle_backlog
 from config import batch_pipeline_protected_share as protected_share
 from config.batch_pipeline import (
     batch_held_dead_letter_enabled,
@@ -130,6 +131,9 @@ class Serving:
         self.release_held_due = 0.0
         # Share one cadence across the dedicated loop and skipped-expiry maintenance.
         self.allowance_hold_due = 0.0
+        self.idle_sample_due = 0.0
+        self.idle_until = 0.0
+        self.idle_promote_due = 0.0
         self.allowance_hold_lock = Lock()
         # (monotonic instant, reads charged) pairs: the hourly read governor.
         # Per serving instance; the maintenance lease usually pins one leader.
@@ -282,7 +286,37 @@ class Serving:
             if now < self.allowance_hold_due:
                 return 0
             self.allowance_hold_due = now + ALLOWANCE_HOLD_TICK_SECONDS
-        return AllowanceHolds(self.store, entitlement).tick(time.time(), owners=OWNER_BATCH_SIZE)
+        clock = time.time()
+        from config.policy.kill_switches import kill_switch
+        from utils.batch_pipeline.idle_promote import promote_page
+
+        if (
+            batch_idle_backlog.rollover_enabled()
+            and clock >= self.idle_promote_due
+            and kill_switch('BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED', log=False)
+        ):
+            self.idle_promote_due = clock + 600
+            try:
+                promote_page(self.store, clock, self.metrics)
+            except Exception as error:
+                # A missing age index must never interrupt normal upgrade releases.
+                logging.getLogger(__name__).warning('event=idle_backlog_promote error=%s', type(error).__name__)
+        if batch_idle_backlog.enabled() and clock >= self.idle_sample_due:
+            self.idle_sample_due = clock + 30
+            self.idle_until = 0.0
+            try:
+                from config.backlog_release import IDLE_MAX_FRESH_RECENT_READY, IDLE_MAX_DEEP_READY
+
+                count = self.store.ready_for_capacity
+                if (
+                    count(0, clock) + count(1, clock) < IDLE_MAX_FRESH_RECENT_READY
+                    and count(2, clock) < IDLE_MAX_DEEP_READY
+                    and count(3, clock) < batch_idle_backlog.READY_TARGET
+                ):
+                    self.idle_until = self.idle_sample_due
+            except Exception as error:
+                logging.getLogger(__name__).warning('event=batch_idle_sample error=%s', type(error).__name__)
+        return AllowanceHolds(self.store, entitlement, idle_until=self.idle_until).tick(clock, owners=OWNER_BATCH_SIZE)
 
     def refresh_serving_fresh_guard(self) -> bool:
         """Use the same lease as the serving loop, which leaves expiry to its supervisor."""

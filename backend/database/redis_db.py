@@ -22,11 +22,13 @@ logger = logging.getLogger(__name__)
 
 from database.redis_connection import (
     redis_connection_kwargs as _redis_connection_kwargs,
+    create_async_redis_client,
     create_bounded_redis_client as create_bounded_redis_client,
+    create_shared_redis_client,
 )
 from utils.other.request_deadline import request_deadline_remaining_seconds
 
-r: Any = redis.Redis(**_redis_connection_kwargs())
+r: Any = create_shared_redis_client(**_redis_connection_kwargs())
 # Deadline-bound request dependencies use bounded connect/read waits so an
 # abandoned executor future cannot strand a worker on Redis.
 _REQUEST_DEADLINE_REDIS_CLIENT: Any = create_bounded_redis_client(1.0)
@@ -163,7 +165,7 @@ def get_generic_cache(path: str) -> Any:
     key = base64.b64encode(f'{path}'.encode('utf-8'))
     key = key.decode('utf-8')
 
-    data = r.get(f'cache:{key}')
+    data = request_deadline_redis_client().get(f'cache:{key}')
     return json.loads(data) if data else None
 
 
@@ -473,7 +475,7 @@ def _cache_write_fail_open_reason(exc: BaseException) -> Optional[str]:
 def _cache_set_fail_open(key: str, value: Any, ttl: Optional[int]) -> None:
     """Best-effort cache write. Redis maxmemory and connection-class faults must not 500 product requests."""
     try:
-        r.set(key, value, ex=ttl)
+        request_deadline_redis_client().set(key, value, ex=ttl)
     except Exception as exc:
         reason = _cache_write_fail_open_reason(exc)
         if reason is None:
@@ -737,11 +739,9 @@ _async_redis_client: Optional[Any] = None
 async def get_async_redis_client() -> Any:
     global _async_redis_client
     if _async_redis_client is None:
-        import redis.asyncio as _asyncio_redis
-
         # Keep the async client's historical health-check default (disabled)
         # while sharing the same endpoint and credentials as the sync client.
-        _async_redis_client = _asyncio_redis.Redis(
+        _async_redis_client = create_async_redis_client(
             **_redis_connection_kwargs(health_check_interval=0),
             decode_responses=True,
         )

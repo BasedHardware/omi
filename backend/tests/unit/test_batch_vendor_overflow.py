@@ -164,6 +164,7 @@ def test_cohort_is_rechecked_at_the_current_percent(monkeypatch):
         (' FRESH, Deep ', {Priority.FRESH, Priority.DEEP}),
         ('fresh,recent,', {Priority.FRESH}),
         ('recent,unknown', {Priority.FRESH}),
+        ('recent,backlog', {Priority.FRESH}),
     ],
 )
 def test_predecessor_priority_parser(monkeypatch, raw, expected):
@@ -522,12 +523,16 @@ def test_priority_samplers_have_independent_refresh_hysteresis_and_failures(monk
 
 
 @pytest.mark.parametrize('priority', [-1, 3, 'unknown', None])
-def test_invalid_priority_never_samples_or_creates_metrics(monkeypatch, priority):
+def test_unsupported_overflow_priority_never_samples_or_creates_metrics(monkeypatch, priority):
     monkeypatch.setattr(gpu_overflow, '_submit', lambda fn: pytest.fail('invalid priority sampled'))
-    assert gpu_overflow.saturated(SimpleNamespace(), priority) is False
+    store = SimpleNamespace(oldest_admissible_ready=int, ready_for_capacity=int)
+    assert gpu_overflow.saturated(store, priority) is False
     assert gpu_overflow._overflows == {}
     before = set(m.GPU_OVERFLOW_ACTIVE._metrics)
     m.gpu_overflow(True, 1500.0, priority)
+    diverted = set(m.OVERFLOW_DIVERTED._metrics)
+    m.overflow_diverted('modulate', priority)
+    assert set(m.OVERFLOW_DIVERTED._metrics) == diverted
     assert set(m.GPU_OVERFLOW_ACTIVE._metrics) == before
     assert before <= {('fresh',), ('recent',), ('deep',)}
 

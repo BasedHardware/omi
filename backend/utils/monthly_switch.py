@@ -29,6 +29,8 @@ from typing import Any, Mapping, Optional
 
 import stripe
 
+from utils.billing_reads import stripe_read
+
 from models.users import PaymentIssueMonthlySwitch
 from utils.billing_flags import payment_issue_monthly_switch_enabled
 from utils.observability.fallback import record_fallback
@@ -184,7 +186,7 @@ def offer(sub: Any, invoice: Any, now: Optional[int] = None) -> Optional[Payment
         target = target_for(_price_id(sub))
         if target is None:
             return None
-        amount = monthly_amount(stripe.Price.retrieve(target.price_id), target)
+        amount = monthly_amount(stripe_read(stripe.Price.retrieve, 'prices', 'retrieve', target.price_id), target)
         if amount is None:
             return None
         return PaymentIssueMonthlySwitch(

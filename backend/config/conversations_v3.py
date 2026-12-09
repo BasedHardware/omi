@@ -248,6 +248,18 @@ def daily_synthesis_enabled() -> bool:
     return default_on(DAILY_SYNTHESIS_ENV)
 
 
+OWNER_PERSPECTIVE_GUARD_ENV = 'CONVERSATIONS_V3_OWNER_PERSPECTIVE_GUARD'
+MEMORY_HYGIENE_ENV = 'CONVERSATIONS_V3_MEMORY_HYGIENE'
+
+
+def owner_perspective_guard_enabled() -> bool:
+    return default_on(OWNER_PERSPECTIVE_GUARD_ENV)
+
+
+def memory_hygiene_enabled() -> bool:
+    return default_on(MEMORY_HYGIENE_ENV)
+
+
 def settle_older_owner(uid) -> bool:
     """Whether an older stretch of this owner's device-sync files settles on landing too (#26771): the hold, its
     off-page sibling lookup and its settlement wakes. On for every owner while

@@ -119,8 +119,14 @@ INTENTIONAL_BUDGET_CHANGES = {
     # checkout + 90s toolchain + 420s apt, leaving 318s for cache save and
     # post-actions. The weighted eight-shard rebalance (#23767) later kept
     # the 720s step line and scaled the p50 forecast to 6; the 900s budget
-    # still bounds every shard with headroom.
-    ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "30",
+    # still bounds every shard with headroom. 2026-12-08: the budget rose
+    # 900s -> 1200s because the gate sat inside the wall distribution — run
+    # 48172584347 started eight shards for the same 3254-file selection in one
+    # minute and measured 505-909s, and shard 4's identical re-run passed at
+    # 623s (see the workflow's env comment). The ceiling rises with it: 35m
+    # holds 1200s tests + 72s checkout + 90s toolchain + 420s apt, leaving the
+    # same 318s for cache save and post-actions.
+    ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "35",
     # SCA-3508: job 142419256104 hit the 20m ceiling after 18m57s of proofs.
     # Give the shared PR/nightly job five more minutes with the same proof list.
     # SCA-4852 (#27077): the proofs were cancelled twice at 25m; raised to 45m.
@@ -129,7 +135,7 @@ INTENTIONAL_BUDGET_CHANGES = {
     # fetch exceeded 300s without tripping Git's low-speed retry. Increase the
     # four test jobs' checkout caps 5->10 minutes and preserve test headroom
     # with exactly five extra job minutes; unit shard hang caps are pinned
-    # above at 30.
+    # above at 35.
     ("backend-hermetic-e2e.yml", "hermetic-e2e", "timeout-minutes"): "20",
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet", "timeout-minutes"): "25",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet", "timeout-minutes"): "25",

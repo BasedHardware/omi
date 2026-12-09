@@ -13,6 +13,7 @@ from google.cloud import firestore
 import httpx
 
 from database import users as users_db
+from database.firestore_workload import Workload, classify_python_sync_workload, firestore_workload
 from database._client import get_data_plane_firestore_client
 from database.batch_account_authority_schema import PRIVACY_COLLECTION, data_protection_denies
 from database.conversation_effect_fence import require_active_account
@@ -22,10 +23,11 @@ from models.finalization_owner import (
     EPOCH_FIELD,
     PIN_AUTHORITY_FIELD,
     completed_go_handback,
+    eligible_new_source,
     python_owns_finalization,
 )
 from utils.byok import has_byok_keys
-from utils.rollout.go_finalization_admission import go_finalization_decision, record_admission
+from utils.rollout.go_finalization_admission import Engine, Reason, go_finalization_decision, record_admission
 from utils.sync import processing_hold
 from utils.sync.worker_client import identity_token
 
@@ -56,8 +58,15 @@ def _control_endpoint() -> tuple[str, str] | None:
     return None
 
 
+def new_source_decision(uid: str) -> tuple[Engine, Reason] | None:
+    if _control_endpoint() is None or has_byok_keys():
+        return None
+    return go_finalization_decision(uid)
+
+
 def select_new_source(uid: str) -> bool:
-    return _control_endpoint() is not None and not has_byok_keys() and go_finalization_decision(uid)[0] == 'go'
+    decision = new_source_decision(uid)
+    return decision is not None and decision[0] == 'go'
 
 
 def new_source_byok_check(uid: str) -> Callable[[], bool]:
@@ -117,34 +126,6 @@ def pin_authority(
     }
 
 
-def eligible_new_source(row: dict) -> bool:
-    return (
-        row.get('source') in ('omi', 'phone')
-        and row.get('data_protection_level') in ('standard', 'enhanced')
-        and row.get('status') == 'completed'
-        and not any(
-            row.get(field)
-            for field in (
-                'recording',
-                'v3_derived',
-                'sync_live_target',
-                'sync_bridge_pending',
-                'sync_merged_into',
-                'capture_group',
-                'deleted',
-                'discarded',
-                'deferred',
-                'is_locked',
-                'is_call',
-                'calendar_event',
-                'calendar_event_id',
-                'photos',
-            )
-        )
-        and row.get('record_lane_owner') not in ('batch_live_v1', 'batch_sync_v1')
-    )
-
-
 def eligible_held_source(row: dict) -> bool:
     hold = row.get(processing_hold.FIELD)
     return (
@@ -169,6 +150,7 @@ def eligible_held_source(row: dict) -> bool:
     )
 
 
+@firestore_workload(Workload.OTHER)
 def admit_ready_hold(uid: str, conversation_id: str, row: dict) -> None:
     """Handoff an eligible hold after the callback's existing readiness check."""
     from utils.conversations.summary_delivery import PROCESS_CONTEXT
@@ -312,11 +294,13 @@ def hold_source(
 ) -> tuple[dict[str, Any] | None, bool, Callable[[dict[str, Any]], dict[str, Any]]]:
     """Read the callback source and defer its display title during scheduling."""
     from utils.conversations.home_titles import neutralize_minimum_title, user_zone_provider
-    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT, python_ordinary_sync_source
 
     context = PROCESS_CONTEXT.get()
     defer_title = not force and bool(context and context.get('sync_hold'))
     row, completed = callback_source(uid, conversation_id, force=force, defer_home_title=defer_title)
+    if not force and not completed and row and python_ordinary_sync_source(row, status='completed'):
+        classify_python_sync_workload()
 
     def render_title(current: dict[str, Any]) -> dict[str, Any]:
         # A redirected or bridged source is hydrated by its own reader.

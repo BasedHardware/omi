@@ -75,6 +75,7 @@ from prometheus_client import Counter
 
 from database.firestore_tier_context import current_tier
 from database.firestore_read_origin import current_read_origin
+from database.firestore_workload import current_workload
 from database.plane_leak_probe import record_plane_leak
 from database.privacy_check_metrics import current_read_caller as current_privacy_read_caller
 from utils.observability.firestore_request_reads import trace_request_reads
@@ -137,7 +138,7 @@ FIRESTORE_BILLED_READS_BY_CALLER = Counter(
     'Billed-equivalent Firestore reads by collection, kind, and bounded call site. '
     'caller is module:function or other. Distinct caller values are capped; '
     'overflow increments omi_firestore_caller_label_overflow_total.',
-    ['collection', 'kind', 'caller'],
+    ['collection', 'kind', 'caller', 'engine', 'population'],
 )
 
 
@@ -686,7 +687,7 @@ def _record(
     except Exception:
         pass  # Attribution must never affect a read or the existing counters.
     try:
-        FIRESTORE_BILLED_READS_BY_CALLER.labels(collection=pattern, kind=kind, caller=caller).inc(amount)
+        FIRESTORE_BILLED_READS_BY_CALLER.labels(pattern, kind, caller, *current_workload().value).inc(amount)
     except Exception:
         logger.warning('firestore document read probe failed to record', exc_info=True)
 
@@ -812,6 +813,10 @@ def _patch(cls: Any, name: str, factory: Callable[[Any], Any]) -> None:
 
 
 def _wrap_lookup_get(original: Any) -> Any:
+    from database.firestore_read_scope import budget_firestore_rpc
+
+    original = budget_firestore_rpc(original)
+
     def get(self: Any, *args: Any, **kwargs: Any) -> Any:
         caller = call_site()
         snapshot = original(self, *args, **kwargs)
@@ -832,6 +837,10 @@ def _wrap_async_lookup_get(original: Any) -> Any:
 
 
 def _wrap_get_all(original: Any) -> Any:
+    from database.firestore_read_scope import budget_firestore_rpc
+
+    original = budget_firestore_rpc(original, stream=True, batch=True)
+
     def get_all(self: Any, references: Any, *args: Any, **kwargs: Any) -> Any:
         caller = call_site()
         for snapshot in original(self, references, *args, **kwargs):
@@ -975,6 +984,10 @@ def observe_query_stream(query: Any, inner: Any, *, caller: str) -> Any:
 
 
 def _wrap_query_stream(original: Any) -> Any:
+    from database.firestore_read_scope import budget_firestore_rpc
+
+    original = budget_firestore_rpc(original, stream=True)
+
     def stream(self: Any, *args: Any, **kwargs: Any) -> Any:
         caller = call_site()
         return observe_query_stream(self, original(self, *args, **kwargs), caller=caller)
@@ -1005,6 +1018,10 @@ def _wrap_async_query_stream(original: Any) -> Any:
 
 
 def _wrap_aggregation_stream(original: Any) -> Any:
+    from database.firestore_read_scope import budget_firestore_rpc
+
+    original = budget_firestore_rpc(original, stream=True)
+
     def stream(self: Any, *args: Any, **kwargs: Any) -> Any:
         caller = call_site()
         path = _parent_path(self)

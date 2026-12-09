@@ -530,7 +530,7 @@ async def test_shadow_staging_keeps_an_unsupported_declaration_in_step_with_serv
                 user={
                     'language': user_language,
                     'transcription_preferences': {'single_language_mode': False},
-                    'live_stt_language_sessions': [{'en': 4, 'ja': 21}, {'ja': 33}, {'en': 17, 'ja': 30}],
+                    'live_stt_language_sessions_v2': [{'en': 4, 'ja': 21}, {'ja': 33}, {'en': 17, 'ja': 30}],
                 },
                 conversations={conversation_id: {'language': conversation_language}} if conversation_id else {},
             )

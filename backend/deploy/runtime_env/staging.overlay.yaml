@@ -60,6 +60,9 @@ cloud_run:
   # Set on every staging Cloud Run service (added or overriding prod).
   env_all:
     OMI_DEPLOYMENT: staging
+    # The production Batch intake is private to prod. Staging has no edge or cohort secret binding.
+    GO_BATCH_WORKERD_URL: ''
+    GO_BATCH_WORKERD_AUDIENCE: ''
     OMI_ENV_STAGE: prod
     GOOGLE_CLOUD_PROJECT: based-hardware-dev
     OMI_CUSTOMER_DATA_PROJECT: based-hardware-dev

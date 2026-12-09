@@ -197,8 +197,13 @@ jobs:
           UNIT_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
           UNIT_ROTATION: ${{ steps.unit-plan.outputs.rotation }}
           BACKEND_UNIT_GRAPH_SELECTION: ${{ vars.BACKEND_UNIT_GRAPH_SELECTION }}
-          BACKEND_UNIT_STEP_BUDGET_SECONDS: "900"
-          BACKEND_UNIT_SHARD_TARGET_FRACTION: "0.8"
+          # The shard count is chosen against budget x fraction, so these move
+          # together: 1200 x 0.6 keeps the 720s planning wall the current
+          # counts were sized for (900 x 0.8). Only the gate above that wall
+          # widened, so PR shard counts and latency are unchanged. See the
+          # budget comment in the shard job for the measurement.
+          BACKEND_UNIT_STEP_BUDGET_SECONDS: "1200"
+          BACKEND_UNIT_SHARD_TARGET_FRACTION: "0.6"
         run: bash backend/scripts/prepare_backend_unit_shards.sh
       - name: Upload backend unit changed-file list
         if: steps.unit-shards.outputs.has_changed_files == 'true'
@@ -216,13 +221,14 @@ jobs:
   # BACKEND_PYTEST_PARALLEL_SESSION measurement in backend/test.sh). Each
   # shard uses weighted LPT dealing and per-file isolation; the union remains
   # exactly the selection. Unlabeled fork PRs use the smallest 1..8 count
-  # whose estimated shard load is at most 80% of the 900s wall gate. Main,
-  # nightly, ci:full, and full-CI tiers keep eight shards.
+  # whose estimated shard load is at most 60% of the 1200s wall gate (the
+  # same 720s planning wall the 0.8 x 900 pairing encoded). Main, nightly,
+  # ci:full, and full-CI tiers keep eight shards.
   # By 2026-11-03 the suite grew to ~2,540 files (+47% since the six-shard
   # sizing), and otherwise-green shard walls reached 729s against the 720s
   # regression gate (run 41672443401). Eight shards project ~555s at the
   # measured 740s six-shard upper wall, leaving ~165s of headroom without
-  # changing the gate or the 25-minute job hang bound. Standard runners on
+  # changing the gate or the 35-minute job hang bound. Standard runners on
   # this public repository are free; selection-sized PR matrices avoid paying
   # setup for empty shards while full-CI tiers retain all eight.
   backend-unit-shard:
@@ -240,14 +246,14 @@ jobs:
     # cancelled shards mid-run while their test step was still inside budget
     # (conclusion 'cancelled' → gate "backend unit shards result was
     # 'cancelled'"; four such 917-920s walls in the week to 2026-10-22:
-    # 39741901310, 39739120103, 39676205452, 39668020536). 30m holds the
-    # 900s step budget (2026-10-26 recalibration, see the env comment) plus
-    # worst-plausible setup with the apt step capped at 10m (72s worst
-    # checkout + ~90s toolchain + ~570s apt cold allowance) and teardown —
-    # 72+90+570+900 = 1632s, leaving 168s inside the line; slow TEST steps
-    # still fail loudly through the step's own budget check, so this ceiling
-    # stays a hang bound, not the gate.
-    timeout-minutes: 30
+    # 39741901310, 39739120103, 39676205452, 39668020536). 35m holds the
+    # 1200s step budget (2026-12-08 recalibration, see the env comment) plus
+    # worst-plausible setup with the apt step capped at 7m (72s worst checkout
+    # + ~90s toolchain + 420s apt) and teardown — 72+90+420+1200 = 1782s,
+    # leaving the same 318s reserve inside the line that 30m held for the 900s
+    # budget; slow TEST steps still fail loudly through the step's own budget
+    # check, so this ceiling stays a hang bound, not the gate.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       # The planner emits at most eight indexes; this bound also keeps the
@@ -337,8 +343,8 @@ jobs:
         # azure.archive.ubuntu.com. Cold downloads use Ubuntu's official
         # HTTPS archives via step-local sources, never the runner mirrorlist.
         # Slice downloads only: killing an install can interrupt dpkg.
-        # 7m + 72s checkout + 90s toolchain + 900s test budget leaves 318s
-        # inside the 30m job for cache save and post-job cleanup.
+        # 7m + 72s checkout + 90s toolchain + 1200s test budget leaves 318s
+        # inside the 35m job for cache save and post-job cleanup.
         timeout-minutes: 7
         run: |
           COLD_BUDGET=300
@@ -428,7 +434,26 @@ jobs:
           # without assuming which files grew. No single file regressed —
           # the per-file session cost is unchanged and the drift tracks
           # selection growth. Raise only again with measured evidence.
-          BACKEND_UNIT_STEP_BUDGET_SECONDS: "900"
+          #
+          # 2026-12-08 recalibration, 900 -> 1200, because that evidence
+          # arrived: the gate sat inside the wall distribution, not above it,
+          # and the spread came from worker speed rather than selection. Run
+          # 48172584347 (full tier, the full 3254-file selection, eight
+          # shards) started all eight shards in the same minute and measured
+          # walls of 505/541/645/722/728/779/788/909s over an LPT-balanced
+          # deal — a 1.8x spread no shard deal controls. Shard 4 broke the
+          # 900s line at 909s, and its re-run of the identical commit and
+          # identical 409-file selection passed at 623s (per-file walls summed
+          # 3488s there against 2368s here, so every file was ~1.47x slower,
+          # not one file). Main agrees: full-selection shards in
+          # 48155151509/48162645496/48165732754/48173284891 reached 873s
+          # against this same 900s line. 1200s clears 1.3x of both the breach
+          # and the worst measured fleet wall, and the 720s
+          # planning target is unchanged (see the ci-tier budget x fraction),
+          # so the regression signal this gate carries is still selection
+          # growth, not runner luck. Per-file walls remain in the log as
+          # BACKEND-UNIT-FILE-WALL for the diagnosis a breach needs.
+          BACKEND_UNIT_STEP_BUDGET_SECONDS: "1200"
           # Kill switch for import-graph selection (on unless set to 0/false/off).
           BACKEND_UNIT_GRAPH_SELECTION: ${{ vars.BACKEND_UNIT_GRAPH_SELECTION }}
           UNIT_MODE: ${{ needs.ci-tier.outputs.unit_mode }}

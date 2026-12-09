@@ -12,6 +12,7 @@ from typing import Any
 from prometheus_client import Counter, Gauge
 
 from config.batch_pipeline import Priority
+from config.batch_pipeline_vendor_overflow import VENDOR_PRIORITIES
 
 from utils.batch_pipeline import vendor_route_contracts as contracts
 from utils.observability.reasons import (
@@ -153,7 +154,9 @@ def table_load(outcome: VendorRouteTableOutcome | str) -> None:
 
 def gpu_overflow(active: bool, backlog_age_seconds: float, priority: int = Priority.FRESH) -> None:
     try:
-        label = Priority(priority).name.lower()  # exactly fresh, recent, deep; reject unknown priorities
+        if priority not in VENDOR_PRIORITIES:
+            return
+        label = Priority(priority).name.lower()
         GPU_OVERFLOW_ACTIVE.labels(priority=label).set(1 if active else 0)
         GPU_BACKLOG_AGE.labels(priority=label).set(max(0.0, backlog_age_seconds))
     except Exception:
@@ -162,6 +165,8 @@ def gpu_overflow(active: bool, backlog_age_seconds: float, priority: int = Prior
 
 def overflow_diverted(provider: str, priority: int) -> None:
     try:
+        if priority not in VENDOR_PRIORITIES:
+            return
         OVERFLOW_DIVERTED.labels(provider=_vendor(provider), priority=Priority(priority).name.lower()).inc()
     except Exception:
         pass

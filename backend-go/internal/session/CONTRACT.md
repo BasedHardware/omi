@@ -15,11 +15,12 @@ issues a short-lived owner assertion for the UID authenticated by the phone
 endpoint. A pin is written only after an authenticated request to the session
 readiness route succeeds. The sync edge looks up a pin once for a UID listed
 in GO_BATCH_SESSION_UID_ALLOWLIST. Other uploads have zero extra pin reads.
-The example deployment leaves the list empty. The first cohort may add at
-most one owner-document read per upload attempt, so its incremental daily
-read ceiling equals the maximum daily attempts for the cohort, including
-retries. Establish that ceiling before enabling the cohort. The separate
-500-read daily allowance covers operator handoffs only.
+Production Step 0 accepts exactly one configured UID. Before a cohort upload
+reads the pin, the sync edge reserves one of 500 per-owner slots in shared
+Redis for the UTC date. Retries consume slots and a failed pin read keeps its
+slot. Exhaustion or a Redis error returns the retryable sync response before
+reading the pin. The separate operator handoff allowance covers operator reads
+outside upload admission.
 
 Keep Go-owned UIDs listed while transport is paused. Existing pins still
 fence Python admission, and retries receive the retryable sync response until

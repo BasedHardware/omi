@@ -26,6 +26,7 @@ from config.rollout_cohorts import warm_rollout_cohorts
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.sync.processing_hold import ProcessingDeferred
+from database.firestore_workload import Workload, firestore_workload
 from database import conversations as conversations_db
 from database import conversation_finalization_jobs as finalization_jobs_db
 from database.firestore_read_metrics import FirestoreReadSite
@@ -60,7 +61,7 @@ from utils.conversations.process_conversation import (
 )
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.lifecycle_clocks import overlap_snapshot
-from utils.conversations.summary_delivery import finalization_pending
+from utils.conversations.summary_delivery import finalization_pending, python_ordinary_sync_source
 from utils.executors import db_executor, lifecycle_executor, run_blocking
 from utils.metrics import OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL
 from utils.llm.gateway_error_contract import (
@@ -217,6 +218,41 @@ async def finalize_persisted_conversation(
     )
     if fenced is not None:
         return fenced
+    workload = (
+        Workload.PYTHON_ORDINARY_SYNC
+        if trigger is ProcessingTrigger.SYNC_UPDATE
+        and python_ordinary_sync_source(conversation_data, status='completed')
+        else Workload.OTHER
+    )
+    with firestore_workload(workload):
+        return await _finalize_admitted_conversation(
+            uid,
+            conversation_id,
+            language,
+            finalization_job_id,
+            dispatch_generation,
+            lease_epoch,
+            trigger,
+            final_attempt,
+            background_flex_eligible,
+            conversation_data,
+            conversation,
+        )
+
+
+async def _finalize_admitted_conversation(
+    uid,
+    conversation_id,
+    language,
+    finalization_job_id,
+    dispatch_generation,
+    lease_epoch,
+    trigger,
+    final_attempt,
+    background_flex_eligible,
+    conversation_data,
+    conversation,
+) -> ConversationFinalizationDisposition:
     if (
         server_batch_owned(conversation_data)
         and not conversation.transcript_segments

@@ -539,7 +539,7 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     test time, and sharing processes across files is blocked by dense
     sys.modules contamination (see the BACKEND_PYTEST_PARALLEL_SESSION
     measurement in backend/test.sh). Eligible PRs use weighted LPT to choose
-    the smallest shard count with a 20% cushion under the existing wall budget;
+    the smallest shard count with a 40% cushion under the existing wall budget;
     full-CI paths keep eight. The weighted partitions still cover the selected
     file list exactly, and the literal-named gate preserves the required check.
     """
@@ -563,8 +563,8 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     assert "if: needs.ci-tier.outputs.unit_history_required != 'true'" in workflow
     assert "actions/upload-artifact@v7" in workflow
     assert "actions/download-artifact@v8" in workflow
-    assert "BACKEND_UNIT_SHARD_TARGET_FRACTION: \"0.8\"" in workflow
-    assert 'BACKEND_UNIT_STEP_BUDGET_SECONDS: "900"' in workflow
+    assert "BACKEND_UNIT_SHARD_TARGET_FRACTION: \"0.6\"" in workflow
+    assert 'BACKEND_UNIT_STEP_BUDGET_SECONDS: "1200"' in workflow
     assert "backend unit shard wall: ${elapsed}s" in workflow
     # The gate keeps the exact check name and fails closed on any shard or
     # guardrail result that is not a plain success.
@@ -1637,10 +1637,25 @@ def test_gcp_diarizer_batch_deploys_dedicated_release_like_the_runbook():
     assert '-f "./$TARGET_VALUES" -f "./$TARGET_VALUES_OVERLAY"' in helm_script
     assert "--set-string image.tag= --set-string" in helm_script
     assert '--atomic --wait --timeout 15m' in helm_script
+    assert 'if [[ "$DEPLOY_ENV" == "prod" ]]; then' in helm_script
+    assert ".github/scripts/deploy_diarizer_batch.py" in helm_script
+    assert '--drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml' in helm_script
+    assert helm_step["timeout-minutes"] >= 45
 
     verify_step = next(step for step in steps if step.get("name") == "Verify rollout")
     assert '"$SERVICE" == "diarizer-batch"' in verify_step["run"]
     assert "rollout_timeout=900s" in verify_step["run"]
+    assert "hpa/$TARGET_RELEASE" not in verify_step["run"]
+    assert "/apis/external.metrics.k8s.io/" not in verify_step["run"]
+    deploy_helper = (BACKEND_DIR.parent / ".github/scripts/deploy_diarizer_batch.py").read_text(encoding="utf-8")
+    assert "def _wait_for_steady_release(" in deploy_helper
+    assert "_wait_for_steady_release(" in deploy_helper[deploy_helper.index("def deploy(") :]
+    assert "production steady release still contains" in deploy_helper
+    runbook = (BACKEND_DIR / "scripts/diarization_eval/batch_install.md").read_text(encoding="utf-8")
+    manual_helper_index = runbook.index("python3 .github/scripts/deploy_diarizer_batch.py")
+    manual_diagnostics = runbook[manual_helper_index : runbook.index("```", manual_helper_index)]
+    assert "|| true" in manual_diagnostics
+    assert "jq -e" not in manual_diagnostics
 
 
 def test_gcp_diarizer_verify_rollout_asserts_the_digest_helm_deploys():

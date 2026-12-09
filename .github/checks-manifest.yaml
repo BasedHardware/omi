@@ -21,9 +21,9 @@ checks:
     reason: "SCA-2149: image.digest-only Helm overrides would activate 28 levers over the approved live empty map; execute the guarded image-only primitive against private-runtime and drift fixtures"
   - id: worker-env-only-tests
     command: ["python3", ".github/scripts/test_worker_env_only.py"]
-    triggers: [".github/scripts/worker_env_only.py", ".github/scripts/test_worker_env_only.py", ".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml"]
+    triggers: [".github/scripts/worker_env_only.py", ".github/scripts/worker_env_fixture_inverse.py", ".github/scripts/test_worker_env_only.py", ".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "SCA-6559: prove the five workload env patches are server-dry-run only, round-trip exactly, and refuse drift"
+    reason: "SCA-6559: prove the production env rehearsals and isolated fixture inverses are server-dry-run only and refuse drift"
   - id: batch-pipeline-tuning-disclosure
     command: ["python3", ".github/scripts/check_batch_tuning_disclosure.py", "--base", "{base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}", "--run-tests"]
     triggers: ["backend/config/batch_pipeline.py", "backend/utils/batch_pipeline/**", "backend/charts/batch-pipeline-worker/**", "backend/charts/pusher/**", "backend/utils/pusher_*.py", ".github/scripts/*check_batch_tuning_disclosure.py", ".github/checks-manifest.yaml"]
@@ -570,7 +570,7 @@ checks:
     reason: "agents cannot tell a stale pointer from a live one; CLAUDE.md and the desktop/app guides had shipped dead paths"
   - id: agent-doc-claims
     command: ["python3", ".github/scripts/check_agent_doc_claims.py"]
-    triggers: [".cursor/cloud-agent-environment.md", "backend/test.sh", "backend/docs/test_isolation.md", ".github/scripts/check_agent_doc_claims.py", ".github/checks-manifest.yaml"]
+    triggers: [".cursor/cloud-agent-environment.md", "backend/test.sh", "backend/docs/test_isolation.md", "backend/AGENTS.md", "backend/utils/http_client.py", "backend/utils/sync/files.py", "backend/.python-version", ".github/scripts/go_port_tasks.py", "desktop/macos/AGENTS.md", "desktop/macos/Desktop/Package.swift", ".github/scripts/check_agent_doc_claims.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "a valid pointer proves nothing about the claim around it; .cursor/cloud-agent-environment.md described test.sh halting at the first failure long after it became an aggregating worker pool, and an agent read that and proposed replacing the per-file isolation the suite depends on"
   - id: diff-hygiene
@@ -791,6 +791,11 @@ checks:
     triggers: ["desktop/macos/Desktop/Sources/**/*.swift", "desktop/macos/scripts/check-grdb-insert-idiom.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#11204: a mutating didInsert never witnesses PersistableRecord's non-mutating insert, so a direct record.insert(db) drops the rowid silently onto an optional field; two shipped instances went undetected until unrelated work tripped over them"
+  - id: desktop-sources-root-layout
+    command: ["python3", "desktop/macos/scripts/check-sources-root-layout.py"]
+    triggers: ["desktop/macos/Desktop/Sources/**/*.swift", "desktop/macos/scripts/check-sources-root-layout.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#8848: desktop/macos/AGENTS.md says CI keeps new Swift files out of Desktop/Sources/ root, but nothing ran this ratchet and the count drifted from 77 to 93"
   - id: desktop-single-chat-shell-self-test
     command: ["python3", "desktop/macos/scripts/check-single-chat-shell.py", "--self-test"]
     triggers: ["desktop/macos/scripts/check-single-chat-shell.py", ".github/checks-manifest.yaml"]

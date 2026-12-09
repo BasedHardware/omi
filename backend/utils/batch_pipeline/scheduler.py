@@ -3,6 +3,8 @@
 import hashlib
 from dataclasses import dataclass
 import math
+from config import batch_idle_backlog
+
 import logging
 import random
 from threading import Lock
@@ -32,6 +34,10 @@ from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_en
 from database.batch_pipeline_policy import stage_in_transaction, record_policy_observations, check_unit_privacy
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
 from utils.batch_pipeline.contracts import LeasedWork, Priority, WorkItem, WorkResult, PoolCapacity, attach_held_vad
+from utils.batch_pipeline.queue_transaction import (
+    PullTransaction as _OwnWrites,
+    unlink_ready_in_transaction as unlink_ready_in_transaction,
+)
 from utils.batch_pipeline.capacity import within_unit_ceiling
 from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.packing_counterfactual import job_observation, sampled as packing_sampled
@@ -41,7 +47,7 @@ from utils.batch_pipeline.held_terminal import retained_digest_changed_held
 from utils.batch_pipeline.retry_policy import quarantine_job, expire_lease, observe_recovery
 from config.backlog_state_machine import MAX_HELD_REDRIVES, held_redrive_budget_enabled, held_redrive_counter_enabled
 from database import batch_pipeline_allowance_hold as allowance_hold
-from database.batch_pipeline_legacy_period import legacy_period
+from database.batch_pipeline_legacy_period import legacy_period, stamped_period
 from database.batch_pipeline_recovery_discovery import RecoveryCaller, RecoveryQuery
 
 QUANTUM_SECONDS = 30.0
@@ -52,6 +58,7 @@ MAX_VISITS = 128
 # The walk visits another queue only below this many buffered writes (flush
 # refuses 450); a stop commits the rotations so far and the next pull resumes.
 PULL_WRITE_HEADROOM = 300
+BACKLOG_PULL_LIMIT = 8
 HEAD_OWNER_BUDGET = 64
 CONTENTION_BACKOFF_CAP_SECONDS = 30.0
 PULL_CLAIM_SECONDS = 30.0
@@ -112,117 +119,8 @@ def _append(tx: Transaction, control: dict, job: dict, *, admitting: bool = Fals
         tx.put('control', control_key, control)
 
 
-def unlink_ready_in_transaction(tx: Transaction, job: dict) -> bool:
-    """Take a ready ``job`` out of its owner's GPU FIFO; False (nothing written) if it is not linked.
-
-    A head leaves as a lease takes it in ``_pull_shard`` (the next unit becomes the head; an emptied
-    queue leaves its shard's ring), without DRR service: nothing ran on a GPU. A unit further back is
-    spliced out after its one ready predecessor, as ``_prefer_merge_head`` splices a promoted head.
-    For a caller that moves the unit to another stage in the same transaction (vendor overflow).
-    """
-    priority = int(job['priority'])
-    queue_key = f"{priority}_{job['owner_key']}"
-    queue = tx.get('queues', queue_key)
-    if not queue or not queue.get('head'):
-        return False
-    if queue['head'] != job['segment_id']:
-        previous = tx.ready_predecessor(job['owner_key'], priority, job['segment_id'])
-        if not previous or previous.get('state') != 'ready' or previous.get('next') != job['segment_id']:
-            return False
-        previous['next'] = job.get('next', '')
-        tx.put('jobs', previous['segment_id'], previous)
-        if queue.get('tail') == job['segment_id']:
-            queue['tail'] = previous['segment_id']
-        tx.put('queues', queue_key, queue)
-        return True
-    control_key = scheduler_control_key(job['owner_key'])
-    control = read_control(tx, control_key)
-    ring = control['rings'][str(priority)]
-    queue['head'] = job.get('next', '')
-    if not queue['head']:
-        queue.update(tail='', deficit=0.0, continuing=False)
-        while queue_key in ring:
-            ring.remove(queue_key)
-        control[field(priority, 'active')] = bool(ring)
-        tx.put('control', control_key, control)
-    tx.put('queues', queue_key, queue)
-    return True
-
-
 def _pool_allows(job: dict, max_seconds: float) -> bool:
     return within_unit_ceiling(job['duration_seconds'], max_seconds)
-
-
-class _OwnWrites:
-    """A pull transaction whose index queries see the jobs it already wrote.
-
-    Firestore and Postgres transactions buffer writes until commit, and their
-    index queries read the snapshot. Once one transaction leases or splices
-    several units, a later query must not return those units as still ready.
-    """
-
-    def __init__(self, tx: Transaction):
-        self._tx, self._jobs, self._written = tx, set(), set()
-
-    def __getattr__(self, name):
-        return getattr(self._tx, name)  # Store-specific helpers pass through unchanged.
-
-    def get(self, table: str, key: str) -> dict:
-        return self._tx.get(table, key)
-
-    def get_existing(self, table: str, key: str) -> dict | None:
-        return self._tx.get_existing(table, key)
-
-    def put(self, table: str, key: str, value: dict) -> None:
-        if table == 'jobs':
-            self._jobs.add(key)
-        self._written.add((table, key))
-        self._tx.put(table, key, value)
-
-    def buffered_writes(self) -> int:
-        return len(self._written)
-
-    def patch(self, table: str, key: str, fields: dict) -> None:
-        self._tx.patch(table, key, fields)
-
-    def _own(self, job: dict | None) -> dict | None:
-        return self._tx.get('jobs', job['segment_id']) if job and job['segment_id'] in self._jobs else job
-
-    def first_pending(self, owner_key: str) -> dict | None:
-        return self._own(self._tx.first_pending(owner_key))
-
-    def pending_page(self, owner_key: str, limit: int) -> list[dict]:
-        return [own for job in self._tx.pending_page(owner_key, limit) if (own := self._own(job)) is not None]
-
-    def first_ready_pending(self, owner_key: str) -> dict | None:
-        return self._own(self._tx.first_ready_pending(owner_key))
-
-    def fresh_first_pending(self, owner_key: str) -> dict | None:
-        return self._own(self._tx.fresh_first_pending(owner_key))
-
-    def fresh_first_ready_pending(self, owner_key: str) -> dict | None:
-        return self._own(self._tx.fresh_first_ready_pending(owner_key))
-
-    def ready_predecessor(self, owner_key: str, priority: int, segment_id: str) -> dict | None:
-        return self._own(self._tx.ready_predecessor(owner_key, priority, segment_id))
-
-    def protected_ready(self, owner_key: str, priority: int, now: float, *, after=None) -> list[dict]:
-        rows = []
-        for job in self._tx.protected_ready(owner_key, priority, now, after=after):
-            current = self._own(job)
-            if current is not None:
-                rows.append(current)
-        return rows
-
-    def service_frontier(self, priority: int) -> float:
-        return self._tx.service_frontier(priority)
-
-    def check_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
-        return self._tx.check_privacy(uid, conversation_ids, expected_generation)
-
-    def probe_write_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
-        probe = getattr(self._tx, '_probe_write_privacy', self._tx.check_privacy)
-        return probe(uid, conversation_ids, expected_generation)
 
 
 def _prefer_merge_head(
@@ -424,6 +322,8 @@ class Scheduler:
     def enqueue_in_transaction(
         tx: Transaction, item: WorkItem, now: float, *, policy=None, park_allowance: bool = False, service_priority=None
     ) -> bool:
+        if item.priority == Priority.BACKLOG or service_priority == Priority.BACKLOG:
+            raise ValueError('only held audio may enter the idle backlog')
         if getattr(item, 'source_alias_of', None):
             raise ValueError('source aliases cannot enter paid queues')
         if item.shadow:
@@ -538,6 +438,7 @@ class Scheduler:
                     protected=protected,
                     discovery_budget=discovery_budget,
                     service_plan=service_plan,
+                    backlog_ok=not result and batch_idle_backlog.enabled(),
                     service_slots=min(backfill_budget, limit - len(result)),
                 )
             except Exception as error:
@@ -580,6 +481,8 @@ class Scheduler:
             if not leases:
                 break
             result.extend(leases)
+            if leases[0].item.priority == Priority.BACKLOG:
+                break
             backfill_budget -= sum(lease.item.priority != Priority.FRESH for lease in leases)
         if not contention_deferred:
             with self._contention_lock:
@@ -655,17 +558,26 @@ class Scheduler:
         discovery_budget: list[int] | None = None,
         service_plan: dict | None = None,
         service_slots=0,
+        backlog_ok=False,
     ) -> list[LeasedWork]:
         if discovery_budget is None:
             discovery_budget = [0, 0, 0]
         if service_plan is None:
             service_plan = {}
-        for priority, protected_phase in self._service_phases(protected, service_plan, service_slots or max_backfill):
+        from itertools import chain
+
+        phases = self._service_phases(protected, service_plan, service_slots or max_backfill)
+        higher_busy = False
+        for priority, protected_phase in chain(phases, [(Priority.BACKLOG, False)] if backlog_ok else []):
+            if priority == Priority.BACKLOG and higher_busy:
+                return []
             if priority != Priority.FRESH and not allow_backfill:
                 break
             max_leases = max_fresh if priority == Priority.FRESH else max_backfill
             service_key = 'protected' if protected_phase else priority
-            if protected and priority != Priority.FRESH:
+            if priority == Priority.BACKLOG:
+                max_leases = min(max_leases, BACKLOG_PULL_LIMIT)
+            if protected and priority in (Priority.RECENT, Priority.DEEP):
                 max_leases = min(max_leases, service_plan['quota'][service_key])
             if max_leases < 1:
                 break
@@ -722,7 +634,7 @@ class Scheduler:
                 else:
                     receipts, eligible = self._pull_shard(now, shard, priority, max_seconds, max_leases)
                 if receipts:
-                    if protected and priority != Priority.FRESH:
+                    if protected and priority in (Priority.RECENT, Priority.DEEP):
                         service_plan['quota'][service_key] -= len(receipts)
                     for _, enqueued_at, relet in receipts:
                         if self.metrics:
@@ -737,6 +649,7 @@ class Scheduler:
                                 pass  # Metrics cannot turn an issued lease into a failed pull.
                     return [lease for lease, _, _ in receipts]
                 if eligible == 'busy':
+                    higher_busy = True
                     excluded.add(shard)
                     busy = True
                     continue
@@ -1283,21 +1196,87 @@ class Scheduler:
         return recovered
 
     @staticmethod
-    def release_allowance_in_transaction(tx: Transaction, job: dict, now: float) -> None:
-        """Capture-ordered owner release rejoins DRR; current admission is still mandatory.
-
-        Pre-rollover stock (SCA-6157) rejoins at DEEP at most, so released backlog never
-        outranks new or incident-window work. Like ``requeue_due_retry``, this only lowers
-        the service class; ``admitted_priority`` stays the row's identity.
-        """
+    def release_allowance_in_transaction(tx: Transaction, job: dict, now: float, *, idle=False) -> None:
+        """Capture-ordered owner release rejoins DRR; current admission is still mandatory."""
+        if not idle and job.pop('idle_backlog', None):
+            job['priority'] = job['admitted_priority']
         allowance_hold.restore_retry(job, now)
-        if legacy_period(job) is not None and job['priority'] < Priority.DEEP:
+        if not idle and job['priority'] < Priority.DEEP and (stamped_period(job) or legacy_period(job)):
             job.setdefault('admitted_priority', job['priority'])
             job['priority'] = int(Priority.DEEP)
         job.update(state='ready', compute_decision={'outcome': 'unattempted'})
         control = read_control(tx, scheduler_control_key(job['owner_key']))
         _append(tx, control, job)
         tx.put('jobs', job['segment_id'], job)
+
+    @staticmethod
+    def release_backlog_in_transaction(tx, job, now, *, promote=False):
+        if job.get('state') != allowance_hold.STATE:
+            return False
+        marker = job.get('idle_backlog') or {}
+        capture = batch_idle_backlog.trustworthy_capture(job, now)
+        if capture is None:
+            if not promote:
+                return False
+            # Preserve the corrupt original for diagnosis; WorkItem requires a
+            # finite clock. Mark receipt-clock geometry as untrusted for projection.
+            if batch_idle_backlog.promotion_reason(job, now) == 'invalid_clocks':
+                marker['invalid_clocks'] = True
+            if 'invalid_capture_at' not in job:
+                job['invalid_capture_at'] = job.get('capture_at')
+                job.update(capture_at=now, capture_time_trust='untrusted')
+            period = batch_idle_backlog.capture_period(batch_idle_backlog.capture_cutoff(now + 600) - 1)
+        elif capture < batch_idle_backlog.capture_cutoff(now):
+            period = batch_idle_backlog.capture_period(capture)
+        else:
+            return False
+        releases = marker.get('releases', 0)
+        if releases >= 3 and not promote:
+            return False
+        key = job['owner_key']
+        row = tx.get(allowance_hold.OWNERS, key)
+        if not row.get('held_count'):
+            return False
+        enqueued_at = job.get('enqueued_at')
+        if type(enqueued_at) not in (float, int) or not math.isfinite(enqueued_at) or enqueued_at <= 0:
+            job['enqueued_at'] = capture or now
+        job.setdefault('admitted_priority', job['priority'])
+        job.update(
+            priority=int(Priority.DEEP if promote else Priority.BACKLOG),
+            idle_backlog=dict(marker, period=marker.get('period', period), released_at=now, releases=releases + 1),
+        )
+        row['held_count'] -= 1
+        row['active'] = row['held_count'] > 0
+        Scheduler.release_allowance_in_transaction(tx, job, now, idle=True)
+        tx.put(allowance_hold.OWNERS, key, row)
+        return True
+
+    @staticmethod
+    def reclaim_backlog_in_transaction(tx, job, now):
+        if not (job.get('state') == 'ready' and job.get('priority') == Priority.BACKLOG and job.get('idle_backlog')):
+            return False
+        if not unlink_ready_in_transaction(tx, job):
+            return False
+        job.pop('idle_backlog')
+        job.update(priority=job['admitted_priority'], available_at=now)
+        control = read_control(tx, scheduler_control_key(job['owner_key']))
+        _append(tx, control, job)
+        tx.put('jobs', job['segment_id'], job)
+        return True
+
+    @staticmethod
+    def promote_backlog_in_transaction(tx, job, now):
+        if job.get('state') == allowance_hold.STATE:
+            return Scheduler.release_backlog_in_transaction(tx, job, now, promote=True)
+        if not (job.get('state') == 'ready' and job.get('priority') == Priority.BACKLOG and job.get('idle_backlog')):
+            return False
+        if not unlink_ready_in_transaction(tx, job):
+            return False
+        job.update(priority=int(Priority.DEEP), available_at=now)
+        control = read_control(tx, scheduler_control_key(job['owner_key']))
+        _append(tx, control, job)
+        tx.put('jobs', job['segment_id'], job)
+        return True
 
     @staticmethod
     def restore_audio_in_transaction(tx: Transaction, job: dict, now: float) -> None:

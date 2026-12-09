@@ -25,7 +25,7 @@ defines fan-out, scope fencing, legacy behavior and trailing regeneration.
 Fixture evidence lives in
 [backend regressions](../../../tests/unit/test_recording_speakers.py),
 [mobile selection tests](../../../../app/test/widgets/recording_speaker_selection_test.dart)
-and the [before/after render manifest](../../../../.agent-artifacts/ui-evidence/lane-speakerrename/evidence.json).
+and the before/after render manifest (archived in git history at `.agent-artifacts/ui-evidence/lane-speakerrename/evidence.json`).
 
 Review fixes: live selection, optimistic labels and future live defaults use the exact
 scope/provider-label pair, including through reconnects. Discovery excludes discarded

@@ -61,6 +61,7 @@ from database.firestore_index_registry import (
 )
 from database.people_stats_cache import invalidate_people_stats_cache
 from models.client_processing import PROJECTION_FAMILY_FIELDS
+from database.conversation_idle_policy import deferred_reacquirable, idle_open_available, idle_open_claim_at
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from models.conversation_continuity import continuation_timeout
 from config.finalization_notes import admit_v2_notes
@@ -3019,14 +3020,15 @@ def get_stale_processing_orphan_candidates(
                 job = _job_ref(client, job_id).get().to_dict() or {}
                 if job.get('status') not in TERMINAL_JOB_STATUSES:
                     continue
-            if admitted_at is not None:
-                collected.append(
-                    {'uid': uid, 'conversation_id': snapshot.id, 'processing_admitted_at': admitted_at, 'legacy': False}
-                )
-            else:
-                collected.append(
-                    {'uid': uid, 'conversation_id': snapshot.id, 'processing_admitted_at': None, 'legacy': True}
-                )
+            collected.append(
+                {
+                    'uid': uid,
+                    'conversation_id': snapshot.id,
+                    'processing_admitted_at': admitted_at,
+                    'legacy': admitted_at is None,
+                    'idle_open_claim_at': idle_open_claim_at(data, snapshot.id),
+                }
+            )
             if len(collected) >= safe_limit:
                 break
         if scanned > safe_max_scan:
@@ -3380,51 +3382,57 @@ def renew_processing_lease(uid: str, conversation_id: str, *, firestore_client: 
     return transactional(transaction, _conversation_ref(client, uid, conversation_id), _now())
 
 
-def _reacquire_deferred_processing_txn(transaction: Any, conversation_ref: Any, now: datetime) -> bool:
-    """Atomically claim a deferred row and renew its admission lease.
-
-    ``deferred=True`` is the compare-and-swap ownership token: concurrent
-    first opens may both observe it before this transaction, but only one can
-    clear it and launch enrichment. A completed deferred row represents an
-    earlier enrichment failure and is reopened for an explicit retry.
+def _reacquire_deferred_processing_txn(
+    transaction: Any, conversation_ref: Any, now: datetime, idle_first_open=False
+) -> bool:
+    """Only the opener that clears deferred can renew the lease and stamp the first-open receipt.
+    A completed deferred row can be reacquired after an earlier enrichment failure.
     """
     snapshot = conversation_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
         return False
     data = snapshot.to_dict() or {}
-    if (
-        not python_owns_finalization(data)
-        or data.get('status') not in {'processing', 'completed'}
-        or data.get('discarded')
-        or data.get('deleted')
-        or data.get('deferred') is not True
-    ):
+    if not deferred_reacquirable(data):
         return False
-    transaction.update(
-        conversation_ref,
-        {'status': 'processing', 'deferred': False, 'processing_admitted_at': now},
-    )
+    updates = {'status': 'processing', 'deferred': False, 'processing_admitted_at': now}
+    if idle_first_open != idle_open_available(data, conversation_ref.id):
+        return False
+    if idle_first_open:
+        updates['idle_backlog.opened_at'] = now
+    transaction.update(conversation_ref, updates)
     return True
 
 
 def reacquire_deferred_processing(
-    uid: str, conversation_id: str, *, admitted_at: datetime | None = None, firestore_client: Any = None
+    uid: str,
+    conversation_id: str,
+    *,
+    admitted_at: datetime | None = None,
+    idle_first_open: bool = False,
+    firestore_client: Any = None,
 ) -> bool:
     """Atomically claim deferred ownership and renew the lease in one transaction."""
     client = _client(firestore_client)
-    transaction = client.transaction()
-    transactional = firestore.transactional(_reacquire_deferred_processing_txn)
-    return transactional(transaction, _conversation_ref(client, uid, conversation_id), admitted_at or _now())
+    ref = _conversation_ref(client, uid, conversation_id)
+    claim = firestore.transactional(_reacquire_deferred_processing_txn)
+    return claim(client.transaction(), ref, admitted_at or _now(), idle_first_open)
 
 
 def recover_deferred_processing_failure(
-    uid: str, conversation_id: str, *, expected_admitted_at: datetime | None = None, firestore_client: Any = None
+    uid: str,
+    conversation_id: str,
+    *,
+    expected_admitted_at: datetime | None = None,
+    expected_idle_open_at: datetime | None = None,
+    firestore_client: Any = None,
 ) -> bool:
     """Atomically re-arm deferred enrichment without exposing a stuck processing row."""
     client = _client(firestore_client)
     transaction = client.transaction()
     transactional = firestore.transactional(recover_deferred_processing_failure_txn)
-    completed = transactional(transaction, _conversation_ref(client, uid, conversation_id), expected_admitted_at)
+    completed = transactional(
+        transaction, _conversation_ref(client, uid, conversation_id), expected_admitted_at, expected_idle_open_at
+    )
     if completed:
         stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)
     return completed

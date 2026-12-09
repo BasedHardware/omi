@@ -19,6 +19,7 @@ import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
+import 'package:omi/services/wals/ring_dropped_baseline.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/legacy_ring_read_guard.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
@@ -200,6 +201,8 @@ class RingStorageSyncImpl implements RingStorageSync {
         codec.getFramesPerSecond();
     _backlog = (seconds: seconds, bytes: packets * RingProtocol.recordSize);
     _backlogObservedAt = _clock();
+    final droppedDelta = _droppedBaselines.peekDelta('$deviceId:${info.ringId}', info.droppedPackets,
+        prefs: SharedPreferencesUtil.rawPreferences);
     DebugLogManager.logEvent('pendant_custody', {
       'action': 'ring_backlog_observed',
       'device': deviceId,
@@ -211,6 +214,7 @@ class RingStorageSyncImpl implements RingStorageSync {
       'unread_packets': info.unreadPackets,
       'capacity_packets': info.capacityPackets,
       'dropped_packets': info.droppedPackets,
+      if (droppedDelta != null) 'dropped_delta': droppedDelta,
       'reader_active': reading,
     });
   }
@@ -240,7 +244,7 @@ class RingStorageSyncImpl implements RingStorageSync {
   @override
   bool get isSyncing => _isSyncing;
 
-  final Map<String, int> _droppedBaseline = {};
+  final RingDroppedBaselineStore _droppedBaselines = RingDroppedBaselineStore();
 
   int _totalBytesDownloaded = 0;
   DateTime? _downloadStartTime;
@@ -750,13 +754,10 @@ class RingStorageSyncImpl implements RingStorageSync {
     }
     var ringInfo = initialInfo;
     if (ringInfo.unreadPackets <= 0) {
+      _droppedBaselines.observeAndLog('$deviceId:${ringInfo.ringId}', ringInfo.droppedPackets,
+          ringInfoSummary: ringInfo.toString(), prefs: SharedPreferencesUtil.rawPreferences);
       Logger.debug('RingStorageSync._syncRing: nothing to read');
       return true;
-    }
-    if (ringInfo.droppedPackets > 0) {
-      DebugLogManager.logWarning('RingStorageSync: ring overwrote ${ringInfo.droppedPackets} packets before sync', {
-        'ringInfo': ringInfo.toString(),
-      });
     }
     final status = await connection.getRingStatus();
     if (!stillEpoch()) return false;
@@ -813,10 +814,8 @@ class RingStorageSyncImpl implements RingStorageSync {
       if (fresh.unreadPackets <= 0) return true;
     }
     if (!stillEpoch()) return false;
-    final droppedKey = '$custodyDeviceId:${ringInfo.ringId}';
-    final lastDropped = _droppedBaseline[droppedKey];
-    final droppedDelta = lastDropped == null ? null : (ringInfo.droppedPackets - lastDropped).clamp(0, 1 << 62);
-    _droppedBaseline[droppedKey] = ringInfo.droppedPackets;
+    final droppedDelta = _droppedBaselines.observeAndLog('$custodyDeviceId:${ringInfo.ringId}', ringInfo.droppedPackets,
+        ringInfoSummary: ringInfo.toString(), prefs: SharedPreferencesUtil.rawPreferences);
 
     final firmware = _device?.firmwareRevision;
     final usesLegacyFraming = (firmware == '3.0.20' || firmware == '3.0.21') &&

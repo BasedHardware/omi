@@ -16,7 +16,8 @@ The cohort and its kill switch are runtime data, never a code merge or a rebuild
 
 Call `go_finalization_decision` before entering the transaction that creates the canonical
 document with the `pending` marker; that transaction pins the engine and replays honour the
-committed pin. Call `record_admission` once, after that creation commits.
+committed pin. Call `record_admission` once, after the commit that assigns the
+engine or settles a Go candidate's hold on Python.
 """
 
 from __future__ import annotations
@@ -45,15 +46,25 @@ ERROR_BACKOFF_SECONDS = 5.0
 assert ERROR_BACKOFF_SECONDS < TTL_SECONDS, 'the error backoff is encoded as an aged successful read'
 
 Engine = Literal['python', 'go']
-Reason = Literal['closed', 'not_member', 'admitted', 'bucket']
+Reason = Literal['closed', 'not_member', 'admitted', 'bucket', 'pin_declined']
 
 logger = logging.getLogger(__name__)
 
 ADMISSIONS = Counter(
     'omi_finalization_admission_total',
-    'Ordinary-sync finalization admissions by engine and reason, counted once after the creating commit.',
+    'Ordinary-sync finalization admissions by engine and reason, counted once after the ownership decision commits.',
     ['engine', 'reason'],
 )
+# Labeled counters have no samples until a child is created.
+for _engine, _reason in (
+    ('python', 'closed'),
+    ('python', 'not_member'),
+    ('python', 'pin_declined'),
+    ('go', 'admitted'),
+    ('go', 'bucket'),
+):
+    ADMISSIONS.labels(_engine, _reason)
+
 SWITCH_READS = Counter(
     'omi_go_finalization_switch_reads_total',
     'Go finalization switch refresh reads by result (open, closed, absent, error, event_loop).',
@@ -181,5 +192,5 @@ def go_finalization_decision(uid: str) -> tuple[Engine, Reason]:
 
 
 def record_admission(engine: Engine, reason: Reason) -> None:
-    """Call once after the creating transaction commits, so retries and replays do not count."""
+    """Call after the commit that resolves admission, so retries and replays do not count."""
     ADMISSIONS.labels(engine, reason).inc()

@@ -3390,11 +3390,8 @@ The Reminders sync is last-writer-wins on Omi `updated_at` vs the reminder's
 `lastModifiedDate`, and the replaced row has no edit timestamp, so a kept link
 would let the extraction overwrite a title or due date the user edited in
 Reminders; the duplicate keeps that edited copy. With prior rows, delivery is
-queued only after the task vectors are written. An unexpected planner error
-falls back to the kill-switch plan (`outcome=planner_error`).
-`ACTION_ITEM_IDENTITY_PRESERVE_ENABLED` (unset = on, any unrecognized value =
-off) restores recreate-under-fresh-ids; `event=action_item_identity` logs the
-per-replace counts and the processing `trigger`. The measurement-only anchor shadow
+queued only after the task vectors are written. Always on (graduated); planner errors fall back to fresh ids.
+`event=action_item_identity` logs the per-replace counts and the processing `trigger`. The measurement-only anchor shadow
 and its extra prior-task provenance read were removed per DEC-PRD-005 on
 2026-10-20; exact task identity, reminders and deliveries are unchanged.
 
@@ -7683,7 +7680,7 @@ Known-unsupported languages are never sampled. False restores the full exclusion
 
 A supported conversation pin is not capability proof for a multi-language user
 (`single_language_mode` false) whose own live speech shows a language Parakeet
-cannot transcribe: at least 2 of the rolling `users/{uid}.live_stt_language_sessions`
+cannot transcribe: at least 2 of the rolling `users/{uid}.live_stt_language_sessions_v2`
 rows with 10 or more segments in batch-unsupported codes, making up 20% or more of the session's
 classified segments (`und` counts in neither; an ambiguous canonical code such
 as `sr`, which also stands for Croatian, counts as unsupported and is checked on audio). Such an
@@ -9888,6 +9885,13 @@ upload. It is the oldest included file's age at send time, as an ASCII decimal
 integer in `0..86400000` milliseconds. Leading zeroes are accepted. An absent
 or malformed age produces no sample. The phone-age histogram uses the
 bounded `gate` from the upload trace, with `other` for an absent or malformed trace.
+When the selected WAL was released in this process, the client also sends
+`X-Omi-Upload-Hold-Duration-Ms` (seal to release) and
+`X-Omi-Upload-Post-Release-Wait-Ms` (release to send). Both use the WAL selected
+for the hold label, in the same millisecond range as hold age. An auth replay
+resamples release-to-send wait. A restarted client may omit both headers.
+The trace's `in_flight` label applies to a WAL that became ready during an active
+transfer pass.
 The optional `X-Omi-Upload-Recovered: 1` header labels a held file recovered
 from the phone journal. Both latency histograms expose `recovered="true"`
 for this exact value and `recovered="false"` for all other values, including

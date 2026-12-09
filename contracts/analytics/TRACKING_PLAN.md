@@ -267,6 +267,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | homeSampleConversationShown | Home Sample Conversation Shown | none | active | home-sample-conversation |
 | homeSampleConversationOpened | Home Sample Conversation Opened | none | active | home-sample-conversation |
 | homeSampleConversationDismissed | Home Sample Conversation Dismissed | none | active | home-sample-conversation |
+| accessorySetupMigration | Accessory Setup Migration | reason, migrated_count, remaining_count, attempts, picker_started, error, bluetooth_permission, authorized_count | active | ios-accessory-setup |
+| connectAccessorySavedDevice | Connect Accessory Saved Device | saved_device_authorized | active | ios-accessory-setup |
+| connectAccessoryListedDevice | Connect Accessory Listed Device | outcome | active | ios-accessory-setup |
 
 ## App Review Opportunity decisions
 

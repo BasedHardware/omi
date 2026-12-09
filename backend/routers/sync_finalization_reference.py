@@ -21,6 +21,7 @@ from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
+from database.firestore_workload import Workload, firestore_workload
 from database._client import get_firestore_client
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from utils.cloud_tasks import verify_configured_cloud_tasks_oidc
@@ -516,11 +517,6 @@ def _notes_actions(req, row) -> dict:
 
 @spelling_context_run
 def _adapt(client, req: ReferenceRequest):
-    from database.conversation_effect_fence import GoConversationEffectSource
-    from database.conversations import encode_conversation_for_write, prepare_conversation_for_read
-    from utils.conversations import terminal_settled
-    from utils.conversations.factory import deserialize_conversation
-
     if req.operation != req.expected_operation():
         return JSONResponse(status_code=400, content={'error': 'invalid_operation'})
     if req.step.startswith('relevance-'):
@@ -530,6 +526,18 @@ def _adapt(client, req: ReferenceRequest):
         # A Python lazy worker cannot execute a Go-owned obligation. Until a
         # Go lazy worker owns that protocol, this mode cannot join the cohort.
         return JSONResponse(status_code=409, content={'error': 'unsupported_row'})
+    # Authenticated, well-formed worker attempts own the cost of the fence,
+    # including attempts that discover a moved owner or source revision.
+    with firestore_workload(Workload.GO_ORDINARY_SYNC):
+        return _adapt_owned_attempt(client, req)
+
+
+def _adapt_owned_attempt(client, req: ReferenceRequest):
+    from database.conversation_effect_fence import GoConversationEffectSource
+    from database.conversations import encode_conversation_for_write, prepare_conversation_for_read
+    from utils.conversations import terminal_settled
+    from utils.conversations.factory import deserialize_conversation
+
     mutating = req.step == 'effects'
     job_version = _JobVersion() if req.step == 'notes' else None
     status, row = _read_or_reserve(client, req, reserve=mutating, job_version=job_version)
