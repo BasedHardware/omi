@@ -15,6 +15,7 @@ from utils import new_owner_offer, play_stripe_guard
 from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
+from utils import late_subscription_event
 import os
 from datetime import datetime, timezone
 
@@ -2070,6 +2071,18 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
             new_subscription = _build_subscription_from_stripe_object(
                 subscription_obj, grant_cancel_grace=True, now=now, period_paid=period_paid
             )
+            stale_guard = late_subscription_event.guard_enabled()
+            if (
+                new_subscription
+                and stale_guard
+                and is_paid_plan(new_subscription.plan)
+                and await run_blocking(stripe_executor, late_subscription_event.paid_snapshot_is_late, subscription_obj)
+            ):
+                logger.info(
+                    f"Ignoring late {event['type']} (sub {subscription_obj.get('id')}) for user {uid}: "
+                    "Stripe no longer reports the subscription as active."
+                )
+                return {"status": "success", "message": "Late subscription event ignored."}
             if new_subscription:
                 if (
                     is_paid_plan(new_subscription.plan)
@@ -2159,13 +2172,19 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         active_paid,
                         billing_owner_confirmed,
                         grace_paid=grace_candidate,
+                        adopt_live_same_subscription=stale_guard,
                     ),
                 )
                 if decision.next_state is None:
                     raise ValueError('Subscription transition requires a projected state')
                 new_subscription = decision.next_state
                 adopted_active_paid = decision.adopted_active_paid
-                if adopted_active_paid:
+                if adopted_active_paid and new_subscription.stripe_subscription_id == subscription_obj.get('id'):
+                    logger.info(
+                        f"Ignoring late downgrade from {event['type']} (sub {subscription_obj.get('id')}) for user "
+                        f"{uid}: Stripe lists the subscription as active paid; keeping the live state."
+                    )
+                elif adopted_active_paid:
                     logger.info(
                         f"Early-cancel paid-through grace for user {uid}: adopted replacement paid sub "
                         f"{new_subscription.stripe_subscription_id} over canceled event sub "
@@ -2212,15 +2231,18 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             event_subscription_id,
                         )
                     await _record_trial_decline_owner_state(uid, subscription_obj, event.get('created'))
-                    await _schedule_payment_recovery_notification(
-                        background_tasks,
-                        uid,
-                        subscription_obj,
-                        event.get('data', {}).get('previous_attributes'),
-                        new_subscription,
-                        billing_owner_confirmed,
-                        event.get('created'),
-                    )
+                    # An adopted live state means this event is late or belongs to a replaced
+                    # subscription: never send a declined-payment push for it.
+                    if not adopted_active_paid:
+                        await _schedule_payment_recovery_notification(
+                            background_tasks,
+                            uid,
+                            subscription_obj,
+                            event.get('data', {}).get('previous_attributes'),
+                            new_subscription,
+                            billing_owner_confirmed,
+                            event.get('created'),
+                        )
                     # Emit after the durable write; replacement adoption is
                     # reconciliation, not an incoming-event start or churn.
                     if 'billing_telemetry' in decision.effects:

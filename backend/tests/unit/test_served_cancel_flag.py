@@ -36,11 +36,11 @@ def _pending_paid(period_end=NOW + 86400):
 
 @pytest.fixture
 def fix_on(monkeypatch):
-    monkeypatch.setenv('BILLING_SERVED_CANCEL_FLAG_FIX', 'true')
+    monkeypatch.delenv('BILLING_SERVED_CANCEL_FLAG_FIX', raising=False)  # on by default
 
 
-def test_flag_off_serves_the_stored_flag_unchanged(monkeypatch):
-    monkeypatch.delenv('BILLING_SERVED_CANCEL_FLAG_FIX', raising=False)
+def test_kill_switch_serves_the_stored_flag_unchanged(monkeypatch):
+    monkeypatch.setenv('BILLING_SERVED_CANCEL_FLAG_FIX', 'false')
     stale = _expired_basic()
     assert with_served_cancel_flag(stale, NOW) is stale
     assert stale.cancel_at_period_end is True
