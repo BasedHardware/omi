@@ -149,15 +149,19 @@ async def test_first_run_account_is_read_on_every_connect(monkeypatch):
 
 @pytest.mark.anyio
 async def test_slow_read_keeps_batch(monkeypatch):
-    import time
+    import threading
 
     import utils.listen_session_bootstrap as runtime_module
 
     recorded = []
-    monkeypatch.setattr(runtime_module, 'FIRST_RUN_READ_TIMEOUT_SECONDS', 0.05)
-    monkeypatch.setattr(runtime_module.user_db, 'get_user_onboarding_field', lambda uid: time.sleep(0.3) or {})
+    release = threading.Event()  # the read never answers before the budget; released after the assert
+    monkeypatch.setattr(runtime_module, 'FIRST_RUN_READ_TIMEOUT_SECONDS', 0.5)
+    monkeypatch.setattr(runtime_module.user_db, 'get_user_onboarding_field', lambda uid: release.wait(10) and {})
     monkeypatch.setattr(runtime_module, 'record_fallback', lambda **kwargs: recorded.append(kwargs))
-    assert await _first_run() is False
+    try:
+        assert await _first_run() is False
+    finally:
+        release.set()
     assert recorded and recorded[0]['outcome'] == 'degraded'
 
 
