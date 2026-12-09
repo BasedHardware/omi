@@ -339,7 +339,11 @@ def test_fresh_usage_aggregates_hourly_totals_with_rpc_bound(env, monkeypatch, s
     recorded = Mock()
     monkeypatch.setattr(user_usage, 'record_firestore_read', recorded)
     caller_counter = probe.FIRESTORE_BILLED_READS_BY_CALLER.labels(
-        collection='users/hourly_usage', kind='query', caller='database.user_usage:read_hourly_usage_for_shadow'
+        collection='users/hourly_usage',
+        kind='query',
+        caller='database.user_usage:read_hourly_usage_for_shadow',
+        engine='other',
+        population='other',
     )
     origin_counter = probe.FIRESTORE_BILLED_READS_BY_ORIGIN.labels(
         collection='users/hourly_usage', kind='query', origin='job:usage_month_total_shadow'

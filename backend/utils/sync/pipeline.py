@@ -20,6 +20,7 @@ from utils.enrichment.admission import run_created_webhook as _run_conversation_
 
 from utils.conversations.silent_redrive import is_silent_redrive
 from utils.observability.sync_phases import sync_phase, sync_attempt
+from database.firestore_workload import Workload, firestore_workload
 from database.sync_snapshot_resolve_cache import sync_snapshot_resolve_job
 from database.batch_privacy_attempt import with_batch_privacy_attempt
 from utils.sync.vad_segments import MAX_VAD_SEGMENT_SECONDS
@@ -62,6 +63,7 @@ from database import conversations as conversations_db
 from database import capture_end as capture_end_db
 from database.summary_processing import claim_from_snapshot
 from utils.conversations.summary_delivery import (
+    python_ordinary_sync_source,
     repair_fenced,
     refusal as summary_repair_refusal,
     REPAIR_CONTEXT,
@@ -1071,11 +1073,9 @@ def _reprocess_conversation_after_update(
     uid: str, conversation_id: str, language: str, *, user_selected: bool = False, first_week_forced: bool = False
 ):
     """Reassess relevance and regenerate notes after sync appends."""
-    from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
-    from models.finalization_owner import FinalizationOwnedElsewhere, NotesHandbackUnavailable, python_owns_finalization
-    from database.conversation_effect_fence import ConversationEffectFenced
+    from models.finalization_owner import python_owns_finalization
     from utils.sync import go_finalization
-    from utils.conversations.processing_trigger import REPROCESS_TRIGGERS, reprocess_trigger
+    from utils.conversations.processing_trigger import reprocess_trigger
 
     force = user_selected or first_week_forced
     conversation_data, go_completed, render_title = go_finalization.hold_source(uid, conversation_id, force=force)
@@ -1143,6 +1143,34 @@ def _reprocess_conversation_after_update(
     if go_finalization.completed_notes_for_current_revision(uid, conversation_id, conversation_data, force=force):
         return sync_result('no_op', deserialize_conversation(render_title(conversation_data)))
 
+    trigger = reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced)
+    workload = (
+        Workload.PYTHON_ORDINARY_SYNC
+        if trigger is ProcessingTrigger.SYNC_UPDATE
+        and python_ordinary_sync_source(conversation_data, status='completed')
+        else Workload.OTHER
+    )
+    with firestore_workload(workload):
+        return _finalize_sync_update(uid, conversation_id, language, conversation_data, render_title, trigger)
+
+
+def _finalize_sync_update(
+    uid: str,
+    conversation_id: str,
+    language: str,
+    conversation_data: dict,
+    render_title: Callable[[dict], dict],
+    trigger: ProcessingTrigger,
+):
+    from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
+    from models.finalization_owner import FinalizationOwnedElsewhere, NotesHandbackUnavailable, python_owns_finalization
+    from database.conversation_effect_fence import ConversationEffectFenced
+    from utils.sync import go_finalization
+    from utils.conversations.processing_trigger import REPROCESS_TRIGGERS
+
+    context = PROCESS_CONTEXT.get()
+    first_week_forced = trigger is ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE
+    force = trigger is not ProcessingTrigger.SYNC_UPDATE
     if context is not None and (context.get('sync_hold') or processing_hold.FIELD in conversation_data):
         context['sync_hold'] = True
         hold_enabled = processing_hold.enabled_for(context)
@@ -1274,7 +1302,7 @@ def _reprocess_conversation_after_update(
                 uid=uid,
                 language_code=language or 'en',
                 conversation=conversation,
-                trigger=reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced),
+                trigger=trigger,
                 defer_derived_effects=silent_redrive or first_week_forced,
                 first_party_only=first_week_forced,
                 user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,

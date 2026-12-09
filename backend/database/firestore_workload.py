@@ -1,0 +1,27 @@
+"""Bounded workload labels shared by the Firestore caller probes."""
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+from enum import Enum
+
+
+class Workload(Enum):
+    OTHER = ('other', 'other')
+    PYTHON_ORDINARY_SYNC = ('python', 'ordinary_sync')
+    GO_ORDINARY_SYNC = ('go', 'ordinary_sync')
+
+
+_current = ContextVar('firestore_workload', default=Workload.OTHER)
+
+
+def current_workload() -> Workload:
+    return _current.get()
+
+
+@contextmanager
+def firestore_workload(workload: Workload):
+    token = _current.set(workload)
+    try:
+        yield
+    finally:
+        _current.reset(token)

@@ -98,7 +98,7 @@ type Live interface {
 type Store struct{ client *firestore.Client }
 
 // Open connects to the database.
-func Open(ctx context.Context, cfg Config) (*Store, error) {
+func Open(ctx context.Context, cfg Config, accounting ...Accounting) (*Store, error) {
 	if cfg.Project == "" {
 		return nil, errors.New("docstore: a project is required")
 	}
@@ -113,6 +113,11 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 		}
 		opts = append(opts, option.WithEndpoint(cfg.Emulator), option.WithoutAuthentication(),
 			option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
+	}
+	for _, probe := range accounting {
+		opts = append(opts,
+			option.WithGRPCDialOption(grpc.WithChainUnaryInterceptor(probe.unary)),
+			option.WithGRPCDialOption(grpc.WithChainStreamInterceptor(probe.stream)))
 	}
 	client, err := firestore.NewClientWithDatabase(ctx, cfg.Project, database, opts...)
 	if err != nil {

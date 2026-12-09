@@ -622,9 +622,9 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Creates a fixed synthetic completed row for the canary owner (dream_canary.py:55-60). The deletes target review docs.',
     ),
-    'backend/utils/enrichment/callback.py::enrich_conversation': _writer(
+    'backend/utils/enrichment/callback.py::_finalize_sync_update': _writer(
         NOT_LIVE,
-        "'discarded' is stored only in the in-memory PROCESS_CONTEXT (callback.py:97,188). Rule-discard requires status=='completed' (:166). The process_conversation write is covered by persist_processing_result_with_lifecycle.",
+        "The discard marker here is an in-memory PROCESS_CONTEXT field. Rule-discard requires a completed row. The processing write is covered by persist_processing_result_with_lifecycle.",
     ),
     'backend/utils/enrichment/outbox.py::sweep': _writer(
         NOT_LIVE,
@@ -704,9 +704,9 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Builds the hold and custody patch in memory. The held source and its wake are written by the caller.',
     ),
-    'backend/utils/sync/pipeline.py::_reprocess_conversation_after_update': _writer(
+    'backend/utils/sync/pipeline.py::_finalize_sync_update': _writer(
         NOT_LIVE,
-        "Duplicate of enrich_conversation. 'discarded' goes only into PROCESS_CONTEXT (pipeline.py:1110,1200). Rule-discard requires status=='completed' (:1178). The process_conversation call at :1256 is covered by persist_processing_result_with_lifecycle.",
+        "Inline counterpart of the queued enrichment callback. The discard marker is in-memory and rule-discard requires a completed row. The processing write is covered by persist_processing_result_with_lifecycle.",
     ),
     'backend/utils/sync/pipeline.py::run_full_pipeline_background_async': _writer(
         NOT_LIVE,

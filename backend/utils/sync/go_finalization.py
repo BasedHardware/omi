@@ -13,6 +13,7 @@ from google.cloud import firestore
 import httpx
 
 from database import users as users_db
+from database.firestore_workload import Workload, firestore_workload
 from database._client import get_data_plane_firestore_client
 from database.batch_account_authority_schema import PRIVACY_COLLECTION, data_protection_denies
 from database.conversation_effect_fence import require_active_account
@@ -149,6 +150,7 @@ def eligible_held_source(row: dict) -> bool:
     )
 
 
+@firestore_workload(Workload.OTHER)
 def admit_ready_hold(uid: str, conversation_id: str, row: dict) -> None:
     """Handoff an eligible hold after the callback's existing readiness check."""
     from utils.conversations.summary_delivery import PROCESS_CONTEXT

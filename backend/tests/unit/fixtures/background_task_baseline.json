@@ -366,7 +366,7 @@
     },
     {
       "path": "utils/sync/pipeline.py",
-      "function": "_reprocess_conversation_after_update",
+      "function": "_finalize_sync_update",
       "kind": "submit_with_context",
       "count": 1,
       "why": "pre-existing; unreviewed"
