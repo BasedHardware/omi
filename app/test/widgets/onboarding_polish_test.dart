@@ -100,6 +100,12 @@ class PairingProvider extends BaseProvider with MessageNotifierMixin implements 
   Future<bool> recheckPermissionBlock() async => false;
 }
 
+class ScanCountingPairingProvider extends PairingProvider {
+  int scans = 0;
+  @override
+  Future<void> scanDevices({required VoidCallback onShowDialog, VoidCallback? onShowLocationDialog}) async => scans++;
+}
+
 class PairingHomeProvider extends HomeProvider {
   @override
   Future<void> setupHasSpeakerProfile() async {}
@@ -467,6 +473,47 @@ void main() {
     await tester.ensureVisible(find.byType(TextField));
     expect(find.byType(TextField).hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Android: Bluetooth turning on while the Bluetooth-off card shows closes it and searches once',
+      (tester) async {
+    viewport(tester);
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final readiness = BluetoothReadiness.instance;
+    readiness.onNativeStateChangedForTesting('off');
+    final pairing = ScanCountingPairingProvider()..pairingFailureReason = Reason.bluetoothOff;
+    await tester.pumpWidget(host(connect(pairing), platform: TargetPlatform.android));
+    await tester.pump();
+    final scansAtStart = pairing.scans;
+    expect(find.byType(PairingFailureCard), findsOneWidget);
+    expect(find.byKey(const Key('pairing_failure_turn_on_bluetooth')), findsOneWidget);
+
+    // Shared dialog accepted or Quick Settings flipped: the card's instruction is now wrong.
+    readiness.onNativeStateChangedForTesting('on');
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(PairingFailureCard), findsNothing);
+    expect(pairing.scans - scansAtStart, 1);
+
+    // Repeated "on" broadcasts start nothing more.
+    readiness.onNativeStateChangedForTesting('on');
+    await tester.pump();
+    expect(pairing.scans - scansAtStart, 1);
+
+    // Another failure reason is left alone when Bluetooth turns on.
+    readiness.onNativeStateChangedForTesting('off');
+    pairing
+      ..pairingFailureReason = Reason.staleBond
+      ..notifyListeners();
+    await tester.pump();
+    readiness.onNativeStateChangedForTesting('on');
+    await tester.pump();
+    expect(find.byType(PairingFailureCard), findsOneWidget);
+    expect(pairing.scans - scansAtStart, 1);
+    await tester.pumpWidget(const SizedBox());
+    pairing.dispose();
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('connection card is in the connect flow and dismisses without leaving it', (tester) async {

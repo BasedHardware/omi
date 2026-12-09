@@ -24,6 +24,7 @@ import 'package:omi/widgets/rayban_meta_setup_sheet.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/utils/device.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/widgets/apple_watch_setup_bottom_sheet.dart';
@@ -54,10 +55,14 @@ class FoundDevices extends StatefulWidget {
 }
 
 class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver {
+  BluetoothAdapterState _adapter = BluetoothReadiness.instance.state;
+  Future<void>? _rescanInFlight;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    BluetoothReadiness.instance.addListener(_onAdapterChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (mounted) {
         context.read<DeviceProvider>().initiateConnection('FoundDevices');
@@ -67,8 +72,31 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
 
   @override
   void dispose() {
+    BluetoothReadiness.instance.removeListener(_onAdapterChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  /// One search at a time: the card's own retry and an adapter turning on can land together.
+  Future<void> _rescan() => _rescanInFlight ??= () async {
+        try {
+          await widget.onRescan?.call();
+        } finally {
+          _rescanInFlight = null;
+        }
+      }();
+
+  /// Android: Bluetooth turned on (card button, shared dialog or Quick Settings) while the
+  /// Bluetooth-off card shows. The card no longer applies, so close it and search again once.
+  void _onAdapterChanged() {
+    final was = _adapter;
+    _adapter = BluetoothReadiness.instance.state;
+    if (!mounted || defaultTargetPlatform != TargetPlatform.android) return;
+    if (_adapter != BluetoothAdapterState.on || was == BluetoothAdapterState.on) return;
+    final provider = context.read<OnboardingProvider>();
+    if (provider.pairingFailureReason != DeviceConnectFailureShownFailureReason.bluetoothOff) return;
+    provider.dismissPairingFailure();
+    if (widget.onRescan != null) unawaited(_rescan());
   }
 
   /// Back from Settings with Bluetooth now allowed: search again without another tap.
@@ -373,7 +401,7 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
                       key: ValueKey(provider.pairingFailureVersion),
                       reason: provider.pairingFailureReason!,
                       onDismiss: provider.dismissPairingFailure,
-                      onRetry: widget.onRescan,
+                      onRetry: widget.onRescan == null ? null : _rescan,
                       onOpenSettings: provider.pairingBlockNeedsSettings ? openAppSettings : null,
                       onTurnOnBluetooth: offerBluetoothTurnOn(defaultTargetPlatform, BluetoothReadiness.instance.state)
                           ? () => turnOnBluetoothForPairing(BluetoothReadiness.instance)
