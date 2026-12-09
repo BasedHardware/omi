@@ -4808,7 +4808,7 @@
     "firstMemoryListeningPhone": "Kuunnellaan puhelimesi kautta",
     "pairingClosedCheckLight": "Ei valoa? Paina painiketta kerran, niin se käynnistyy.",
     "pairingClosedCheckCharge": "Ei vieläkään valoa? Lataa sitä muutaman minuutin.",
-    "pairingClosedCheckNear": "Pidä Omia puhelimen vieressä ja yritä uudelleen.",
+    "pairingClosedCheckNear": "Pidä laitetta puhelimesi vieressä ja yritä uudelleen.",
     "pairingPickerClosed": "Laiteparin muodostusikkuna suljettiin.",
     "syncCardNoNewRecordings": "Ei uusia tallenteita synkronoitavaksi",
     "permissionPrimingLocationTitle": "Muista, missä asiat tapahtuivat",

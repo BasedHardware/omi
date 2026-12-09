@@ -15835,7 +15835,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get pairingClosedCheckCharge => 'এখনও আলো নেই? কয়েক মিনিট চার্জ করুন।';
 
   @override
-  String get pairingClosedCheckNear => 'Omi ফোনের পাশে ধরে রাখুন, তারপর আবার চেষ্টা করুন।';
+  String get pairingClosedCheckNear => 'ডিভাইসটি আপনার ফোনের পাশে রেখে আবার চেষ্টা করুন।';
 
   @override
   String get pairingPickerClosed => 'পেয়ারিং উইন্ডো বন্ধ করা হয়েছে।';

@@ -18,7 +18,7 @@ from typing import Any
 
 from config.conversations_v3 import quality_guards_enabled, r20261026_02_gate_enabled
 from utils.conversations.user_authority import protected_from_stored_media
-from utils.conversations.v3.word_floor import has_unspaced_script, text_word_count
+from utils.conversations.v3.word_floor import MIN_HOME_WORDS, has_unspaced_script, text_word_count
 
 PASSIVE_KINDS = frozenset({'media', 'background', 'bystander', 'noise'})
 PASSIVE_CONTENT_KINDS = frozenset({'media', 'noise'})
@@ -143,12 +143,16 @@ def _sparse_script_placeholder(segments, words, seconds):
     return duration <= seconds * 0.6 and len(text.split()) < FRAGMENT_MAX_WORDS and has_unspaced_script(text)
 
 
-def home_hide_reason(*, title: Any, words: int, seconds: float | None, manual_end: bool, segments=()) -> str | None:
+def home_hide_reason(
+    *, title: Any, words: int, seconds: float | None, manual_end: bool, segments=(), outline_kind: Any = None
+) -> str | None:
     """The write-time Home hide of an automatic card with nothing to show, or None.
 
     A hollow envelope (at least ten minutes, fewer than fifty words) or a generic placeholder title over fewer
-    than sixty words. A manual Finish always stays on Home. Callers decide at write time only, so Home list reads
-    never decode a transcript to judge a row.
+    than sixty words. Sparse short script utterances with no owner speech are hidden whatever the title: under
+    sixty words, or under the Home minimum when the outline already called the card background (real speech in
+    that script is several times denser). A manual Finish always stays on Home. Callers decide at write time
+    only, so Home list reads never decode a transcript to judge a row.
     """
     if manual_end or not quality_guards_enabled():
         return None
@@ -156,7 +160,21 @@ def home_hide_reason(*, title: Any, words: int, seconds: float | None, manual_en
         return HOLLOW_REASON
     if fragment_title(title) and (words < FRAGMENT_MAX_WORDS or _sparse_script_placeholder(segments, words, seconds)):
         return FRAGMENT_TITLE_REASON
+    if (
+        (words < FRAGMENT_MAX_WORDS or (outline_kind == 'background' and words < MIN_HOME_WORDS))
+        and not any(_owner_speech(segment) for segment in segments)
+        and _sparse_script_placeholder(segments, words, seconds)
+    ):
+        return FRAGMENT_TITLE_REASON
     return None
+
+
+def _owner_speech(segment: Any) -> bool:
+    return (
+        _field(segment, 'is_user') is True
+        or _field(segment, 'speaker_identity_status') == 'user'
+        or _field(segment, 'speaker_label_source') == 'manual'
+    )
 
 
 def _judgeable(conversation: Any) -> bool:

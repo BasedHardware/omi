@@ -12292,7 +12292,7 @@
     "firstMemoryKeepTalking": "Наставите да говорите…",
     "pairingClosedCheckLight": "Нема светла? Притисните дугме једном да га укључите.",
     "pairingClosedCheckCharge": "И даље нема светла? Пуните га неколико минута.",
-    "pairingClosedCheckNear": "Држите Omi поред телефона, па покушајте поново.",
+    "pairingClosedCheckNear": "Приближите уређај телефону и покушајте поново.",
     "pairingPickerClosed": "Прозор за упаривање је затворен.",
     "syncCardNoNewRecordings": "Нема нових снимака за синхронизацију",
     "localAudioKeepRecentConfirmTitle": "Задржати само последњих 7 дана?",

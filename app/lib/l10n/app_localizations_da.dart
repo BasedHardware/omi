@@ -15833,7 +15833,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Stadig intet lys? Oplad den i et par minutter.';
 
   @override
-  String get pairingClosedCheckNear => 'Hold Omi tæt ved din telefon, og prøv igen.';
+  String get pairingClosedCheckNear => 'Hold enheden tæt på telefonen, og prøv igen.';
 
   @override
   String get pairingPickerClosed => 'Parringsvinduet blev lukket.';

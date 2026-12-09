@@ -15919,7 +15919,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Encara no hi ha llum? Carrega\'l uns minuts.';
 
   @override
-  String get pairingClosedCheckNear => 'Posa l\'Omi al costat del telèfon i torna-ho a provar.';
+  String get pairingClosedCheckNear => 'Acosta el dispositiu al telèfon i torna-ho a provar.';
 
   @override
   String get pairingPickerClosed => 'S\'ha tancat la finestra d\'aparellament.';

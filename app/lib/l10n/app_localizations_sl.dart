@@ -15866,7 +15866,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Še vedno ni lučke? Polnite ga nekaj minut.';
 
   @override
-  String get pairingClosedCheckNear => 'Držite Omi ob telefonu in poskusite znova.';
+  String get pairingClosedCheckNear => 'Pridržite napravo ob telefonu in poskusite znova.';
 
   @override
   String get pairingPickerClosed => 'Okno za povezovanje je bilo zaprto.';

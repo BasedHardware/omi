@@ -233,6 +233,71 @@ def test_units_outside_the_rule_never_move(store, case):
         assert 'overflow_due_at' not in job and 'overflow_language' not in job
 
 
+# --- the merge class of a moved unit -------------------------------------------------------------------
+
+HOUR = 3600.0
+# The suite's clock starts at 10,000 s, so the vendor route's bar (a day by default) is set to an hour.
+PROVIDER_BAR = 'BATCH_PIPELINE_PROVIDER_FRESH_CAPTURE_LAG_SECONDS'
+
+
+def late_unit(store, segment_id, lag):
+    # Admitted ``lag`` after its capture ended, then waited for the GPU past the threshold.
+    enqueued_at = NOW - ENTER - 100
+    return gpu_unit(
+        store,
+        segment_id,
+        OWNERS[0],
+        enqueued_at=enqueued_at,
+        priority=Priority.RECENT,
+        capture_at=enqueued_at - 30.0 - lag,
+    )
+
+
+def test_a_moved_unit_carries_the_vendor_routes_merge_class(store):
+    """2026-12-06: every sampled moved unit uploaded over ten minutes after capture (6,864) kept the
+    GPU class, was transcribed by the vendor and held with the provider backlog; none merged."""
+    from utils.batch_pipeline.merge import _backlog_held
+
+    assert late_unit(store, 'hour-late', HOUR)['fresh_capture'] is False  # the GPU lane's ten-minute bar
+    gpu_unit(store, 'on-time', OWNERS[1], enqueued_at=NOW - ENTER - 50)
+    assert run(store, Outbox(), health()).moved == 2
+    late, on_time = store.get('jobs', 'hour-late'), store.get('jobs', 'on-time')
+    # What provider admission stamps for the same upload: fresh for the merge, backfill for conflicts.
+    assert late['state'] == PENDING and late['fresh_capture'] is True and late['late_upload'] is True
+    assert on_time['fresh_capture'] is True and 'late_upload' not in on_time
+    assert not _backlog_held(late) and not _backlog_held(on_time)
+
+
+def test_a_unit_the_merge_would_hold_stays_on_the_gpu(store, monkeypatch):
+    monkeypatch.setenv(PROVIDER_BAR, '3600')
+    late_unit(store, 'past-the-bar', 2 * HOUR)
+    h, outbox = health(), Outbox()
+    result = run(store, outbox, h)
+    assert (result.moved, result.settled) == (0, 1) and outbox.enqueued == []
+    job = store.get('jobs', 'past-the-bar')
+    # Out of the scan and still the GPU's, where its result is not held.
+    assert job['state'] == 'ready' and 'overflow_language' not in job and job['fresh_capture'] is False
+    assert h.free_slots('modulate') == health_config.DEFAULT_MAX_IN_FLIGHT['modulate']  # no slot leaked
+    assert [lease.item.segment_id for lease in Scheduler(store).pull(NOW, limit=1)] == ['past-the-bar']
+
+
+def test_without_merge_membership_the_gpu_class_decides(store, monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED', 'false')
+    late_unit(store, 'hour-late', HOUR)
+    assert run(store, Outbox(), health()).moved == 0
+    assert store.get('jobs', 'hour-late')['fresh_capture'] is False
+
+
+def test_with_the_backlog_released_a_late_unit_moves_as_catch_up(store, monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'false')
+    monkeypatch.setenv(PROVIDER_BAR, '3600')
+    late_unit(store, 'past-the-bar', 2 * HOUR)
+    assert run(store, Outbox(), health()).moved == 1
+    job = store.get('jobs', 'past-the-bar')
+    assert job['state'] == PENDING and job['fresh_capture'] is False and 'late_upload' not in job
+
+
 def test_rows_that_cannot_move_never_hold_the_scan_prefix(store):
     # After a ramp-down, a prefix of stamped rows now outside the cohort must not starve the
     # included row behind it: each pass takes the rows it could not move out of the scan.

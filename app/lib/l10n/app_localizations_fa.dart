@@ -15838,7 +15838,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get pairingClosedCheckCharge => 'هنوز چراغ روشن نیست؟ چند دقیقه شارژش کنید.';
 
   @override
-  String get pairingClosedCheckNear => 'Omi را کنار گوشی نگه دارید و دوباره امتحان کنید.';
+  String get pairingClosedCheckNear => 'دستگاهتان را کنار تلفن خود نگه دارید و دوباره امتحان کنید.';
 
   @override
   String get pairingPickerClosed => 'پنجره جفت‌سازی بسته شد.';

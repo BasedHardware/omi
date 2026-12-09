@@ -15975,7 +15975,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Toujours pas de voyant ? Rechargez-le quelques minutes.';
 
   @override
-  String get pairingClosedCheckNear => 'Tenez Omi près de votre téléphone, puis réessayez.';
+  String get pairingClosedCheckNear => 'Tenez votre appareil près de votre téléphone, puis réessayez.';
 
   @override
   String get pairingPickerClosed => 'La fenêtre de jumelage a été fermée.';

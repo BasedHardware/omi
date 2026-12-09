@@ -1,0 +1,12 @@
+id: battery/charge-termination
+summary: A docked CV cell reaches 100 after /CHG releases without reboot.
+initial: {vin: true, charging: true, battery_mv: 4200}
+timeline:
+  - {t: 20000, charger: off}
+  - {t: 45000, vin: off}
+  - {t: 45000, battery_mv: 3800}
+end: 70000
+expect:
+  boot_count: 1
+  boots:
+    - {exit: stop, log: ["4200 mV charging=1", "4200 mV charging=0 SOC=100", "3800 mV charging=0 SOC=45"]}

@@ -15823,7 +15823,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Still no light? Charge it for a few minutes.';
 
   @override
-  String get pairingClosedCheckNear => 'Hold Omi next to your phone, then try again.';
+  String get pairingClosedCheckNear => 'Hold your device next to your phone, then try again.';
 
   @override
   String get pairingPickerClosed => 'The pairing window was closed.';

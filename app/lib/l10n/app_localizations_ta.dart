@@ -15954,7 +15954,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String get pairingClosedCheckCharge => 'இன்னும் விளக்கு இல்லையா? சில நிமிடங்கள் சார்ஜ் செய்யுங்கள்.';
 
   @override
-  String get pairingClosedCheckNear => 'Omi-ஐ ஃபோன் அருகில் வைத்து மீண்டும் முயலுங்கள்.';
+  String get pairingClosedCheckNear => 'உங்கள் சாதனத்தை ஃபோனுக்கு அருகில் வைத்து மீண்டும் முயலுங்கள்.';
 
   @override
   String get pairingPickerClosed => 'இணைத்தல் சாளரம் மூடப்பட்டது.';

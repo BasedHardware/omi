@@ -15581,7 +15581,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingClosedCheckCharge => '还是没有灯？充电几分钟。';
 
   @override
-  String get pairingClosedCheckNear => '把 Omi 放在手机旁边，然后重试。';
+  String get pairingClosedCheckNear => '将设备放在手机旁边，然后重试。';
 
   @override
   String get pairingPickerClosed => '配对窗口已关闭。';
