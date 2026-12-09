@@ -16181,16 +16181,16 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get heldAudioWaitingTitle => 'Waiting to process';
+  String get heldAudioWaitingTitle => '処理待ち';
 
   @override
-  String get heldAudioWaitingStatus => 'Waiting to process';
+  String get heldAudioWaitingStatus => '処理待ち';
 
   @override
-  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+  String get heldAudioKeptNotice => 'お使いの端末に保存されています。サーバーでは60日間保管されます。';
 
   @override
-  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
+  String get heldAudioUpgradeToProcess => 'アップグレードして今すぐ処理';
 
   @override
   String get cloudHeldAudioBody => '今すぐ処理すると今月分を使い、新しい録音から順に処理します。';

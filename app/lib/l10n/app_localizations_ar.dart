@@ -16331,16 +16331,16 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get heldAudioWaitingTitle => 'Waiting to process';
+  String get heldAudioWaitingTitle => 'في انتظار المعالجة';
 
   @override
-  String get heldAudioWaitingStatus => 'Waiting to process';
+  String get heldAudioWaitingStatus => 'في انتظار المعالجة';
 
   @override
-  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+  String get heldAudioKeptNotice => 'محفوظ على هاتفك. تحتفظ به خوادمنا لمدة 60 يومًا.';
 
   @override
-  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
+  String get heldAudioUpgradeToProcess => 'الترقية للمعالجة الآن';
 
   @override
   String get cloudHeldAudioBody => 'تستخدم المعالجة الآن دقائق هذا الشهر، بدءًا بالأحدث.';

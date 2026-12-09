@@ -16438,16 +16438,16 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String get heldAudioWaitingTitle => 'Waiting to process';
+  String get heldAudioWaitingTitle => 'Väntar på bearbetning';
 
   @override
-  String get heldAudioWaitingStatus => 'Waiting to process';
+  String get heldAudioWaitingStatus => 'Väntar på bearbetning';
 
   @override
-  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+  String get heldAudioKeptNotice => 'Sparad på din telefon. Våra servrar behåller den i 60 dagar.';
 
   @override
-  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
+  String get heldAudioUpgradeToProcess => 'Uppgradera för att bearbeta nu';
 
   @override
   String get cloudHeldAudioBody => 'Bearbeta nu använder månadens minuter, med de senaste inspelningarna först.';

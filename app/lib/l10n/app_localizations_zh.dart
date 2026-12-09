@@ -16155,16 +16155,16 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get heldAudioWaitingTitle => 'Waiting to process';
+  String get heldAudioWaitingTitle => '等待处理';
 
   @override
-  String get heldAudioWaitingStatus => 'Waiting to process';
+  String get heldAudioWaitingStatus => '等待处理';
 
   @override
-  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+  String get heldAudioKeptNotice => '已保存在您的手机上。我们的服务器会保留 60 天。';
 
   @override
-  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
+  String get heldAudioUpgradeToProcess => '升级以立即处理';
 
   @override
   String get cloudHeldAudioBody => '立即处理将使用本月分钟数，并优先处理最新录音。';

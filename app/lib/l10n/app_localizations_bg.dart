@@ -16485,16 +16485,16 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
-  String get heldAudioWaitingTitle => 'Waiting to process';
+  String get heldAudioWaitingTitle => 'Изчаква обработка';
 
   @override
-  String get heldAudioWaitingStatus => 'Waiting to process';
+  String get heldAudioWaitingStatus => 'Изчаква обработка';
 
   @override
-  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+  String get heldAudioKeptNotice => 'Запазено на телефона ви. Сървърите ни го пазят 60 дни.';
 
   @override
-  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
+  String get heldAudioUpgradeToProcess => 'Надградете, за да се обработи сега';
 
   @override
   String get cloudHeldAudioBody =>

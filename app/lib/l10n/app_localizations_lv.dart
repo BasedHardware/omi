@@ -16463,16 +16463,16 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get heldAudioWaitingTitle => 'Waiting to process';
+  String get heldAudioWaitingTitle => 'Gaida apstrādi';
 
   @override
-  String get heldAudioWaitingStatus => 'Waiting to process';
+  String get heldAudioWaitingStatus => 'Gaida apstrādi';
 
   @override
-  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+  String get heldAudioKeptNotice => 'Saglabāts jūsu tālrunī. Mūsu serveri to glabā 60 dienas.';
 
   @override
-  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
+  String get heldAudioUpgradeToProcess => 'Jauniniet, lai apstrādātu tūlīt';
 
   @override
   String get cloudHeldAudioBody =>

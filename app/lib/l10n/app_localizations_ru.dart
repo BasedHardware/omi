@@ -16482,16 +16482,16 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get heldAudioWaitingTitle => 'Waiting to process';
+  String get heldAudioWaitingTitle => 'Ожидает обработки';
 
   @override
-  String get heldAudioWaitingStatus => 'Waiting to process';
+  String get heldAudioWaitingStatus => 'Ожидает обработки';
 
   @override
-  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+  String get heldAudioKeptNotice => 'Сохранено на вашем телефоне. Наши серверы хранят его 60 дней.';
 
   @override
-  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
+  String get heldAudioUpgradeToProcess => 'Улучшите план, чтобы обработать сейчас';
 
   @override
   String get cloudHeldAudioBody => 'Обработка сейчас расходует минуты этого месяца, начиная с самых новых записей.';

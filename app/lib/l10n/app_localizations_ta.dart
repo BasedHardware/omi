@@ -16554,16 +16554,17 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String get heldAudioWaitingTitle => 'Waiting to process';
+  String get heldAudioWaitingTitle => 'செயலாக்கம் நிலுவையில் உள்ளது';
 
   @override
-  String get heldAudioWaitingStatus => 'Waiting to process';
+  String get heldAudioWaitingStatus => 'செயலாக்கம் நிலுவையில் உள்ளது';
 
   @override
-  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+  String get heldAudioKeptNotice =>
+      'உங்கள் போனில் சேமிக்கப்பட்டுள்ளது. எங்கள் சேவையகங்கள் அதை 60 நாட்கள் வைத்திருக்கும்.';
 
   @override
-  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
+  String get heldAudioUpgradeToProcess => 'இப்போதே செயலாக்க மேம்படுத்தவும்';
 
   @override
   String get cloudHeldAudioBody =>

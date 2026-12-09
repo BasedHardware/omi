@@ -4941,8 +4941,6 @@
     "useThisMonthsMinutes": "Izmantot šī mēneša minūtes",
     "phoneKeptUploadStarted": "Augšupielāde, izmantojot šī mēneša minūtes",
     "cloudHeldAudioTitle": "Gaida {duration}",
-    "cloudHeldAudioRetention": "Audio, kuru neesi lūdzis apstrādāt, mūsu serveros tiek glabāts 60 dienas. Tālrunī paliek lokāla kopija.",
-    "cloudHeldAudioUpgradeNow": "Jauniniet plānu, lai apstrādi sāktu uzreiz.",
     "cloudHeldAudioBody": "Apstrādājot tagad, tiek izmantotas šī mēneša minūtes, sākot ar jaunākajiem ierakstiem.",
     "cloudHeldAudioProcessing": "Apstrāde",
     "heldProcessStarted": "Apstrādā {duration}",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Līdz trešdienai piezvanīt uz zobārstniecību un apstiprināt piektdienu plkst. 10",
     "homeSampleConversationLine1": "Labdien, zvanām no zobārstniecības. Mums jāpārceļ jūsu ceturtdienas zobu tīrīšana.",
     "homeSampleConversationLine2": "Piektdiena varētu derēt. Pārbaudīšu un atzvanīšu.",
-    "homeSampleConversationLine3": "Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim."
+    "homeSampleConversationLine3": "Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.",
+    "heldAudioWaitingTitle": "Gaida apstrādi",
+    "heldAudioWaitingStatus": "Gaida apstrādi",
+    "heldAudioKeptNotice": "Saglabāts jūsu tālrunī. Mūsu serveri to glabā 60 dienas.",
+    "heldAudioUpgradeToProcess": "Jauniniet, lai apstrādātu tūlīt"
 }

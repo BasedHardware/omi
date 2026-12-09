@@ -16467,16 +16467,16 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
-  String get heldAudioWaitingTitle => 'Waiting to process';
+  String get heldAudioWaitingTitle => 'Čeka obradu';
 
   @override
-  String get heldAudioWaitingStatus => 'Waiting to process';
+  String get heldAudioWaitingStatus => 'Čeka obradu';
 
   @override
-  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+  String get heldAudioKeptNotice => 'Spremljeno na tvom telefonu. Na našim serverima se čuva 60 dana.';
 
   @override
-  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
+  String get heldAudioUpgradeToProcess => 'Nadogradi za trenutačnu obradu';
 
   @override
   String get cloudHeldAudioBody => 'Obrada odmah koristi minute ovog mjeseca, prvo najnovije snimke.';

@@ -16488,16 +16488,16 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String get heldAudioWaitingTitle => 'Waiting to process';
+  String get heldAudioWaitingTitle => 'Feldolgozásra vár';
 
   @override
-  String get heldAudioWaitingStatus => 'Waiting to process';
+  String get heldAudioWaitingStatus => 'Feldolgozásra vár';
 
   @override
-  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+  String get heldAudioKeptNotice => 'Elmentve a telefonodon. A szervereinken 60 napig tárolva marad.';
 
   @override
-  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
+  String get heldAudioUpgradeToProcess => 'Frissíts az azonnali feldolgozásért';
 
   @override
   String get cloudHeldAudioBody => 'Az azonnali feldolgozás e havi perceket használ, a legújabb felvételekkel kezdve.';

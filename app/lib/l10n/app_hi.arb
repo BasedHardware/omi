@@ -4941,8 +4941,6 @@
     "useThisMonthsMinutes": "इस महीने के मिनट इस्तेमाल करें",
     "phoneKeptUploadStarted": "इस महीने के मिनटों से अपलोड हो रहा है",
     "cloudHeldAudioTitle": "{duration} इंतज़ार में",
-    "cloudHeldAudioRetention": "जिस ऑडियो को प्रोसेस करने का अनुरोध आपने नहीं किया है, वह हमारे सर्वर पर 60 दिनों तक रहता है। आपके फ़ोन पर उसकी एक स्थानीय कॉपी रहती है।",
-    "cloudHeldAudioUpgradeNow": "तुरंत प्रोसेसिंग शुरू करने के लिए अपना प्लान अपग्रेड करें।",
     "cloudHeldAudioBody": "अभी प्रोसेस करने पर इस महीने के मिनट इस्तेमाल होंगे, सबसे नई रिकॉर्डिंग पहले।",
     "cloudHeldAudioProcessing": "प्रोसेस हो रहा है",
     "heldProcessStarted": "{duration} प्रोसेस हो रहा है",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "शुक्रवार 10 बजे पक्का करने के लिए बुधवार तक डेंटल क्लिनिक को कॉल करें",
     "homeSampleConversationLine1": "नमस्ते, डेंटल क्लिनिक से बोल रहे हैं। हमें आपकी गुरुवार की सफाई का समय बदलना होगा।",
     "homeSampleConversationLine2": "शुक्रवार चल सकता है। मैं देखकर आपको वापस कॉल करता हूं।",
-    "homeSampleConversationLine3": "ठीक है। शुक्रवार 10 बजे खाली है। बुधवार तक कॉल करें, हम इसे रख लेंगे।"
+    "homeSampleConversationLine3": "ठीक है। शुक्रवार 10 बजे खाली है। बुधवार तक कॉल करें, हम इसे रख लेंगे।",
+    "heldAudioWaitingTitle": "प्रोसेसिंग की प्रतीक्षा में",
+    "heldAudioWaitingStatus": "प्रोसेसिंग की प्रतीक्षा में",
+    "heldAudioKeptNotice": "आपके फ़ोन पर सहेजा गया। हमारे सर्वर इसे 60 दिनों तक रखते हैं।",
+    "heldAudioUpgradeToProcess": "अभी प्रोसेस करने के लिए अपग्रेड करें"
 }

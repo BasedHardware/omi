@@ -4941,8 +4941,6 @@
     "useThisMonthsMinutes": "Bruk månedens minutter",
     "phoneKeptUploadStarted": "Laster opp med månedens minutter",
     "cloudHeldAudioTitle": "{duration} venter",
-    "cloudHeldAudioRetention": "Lyd du ikke har bedt om å få behandlet, lagres på serverne våre i 60 dager. Telefonen beholder en lokal kopi.",
-    "cloudHeldAudioUpgradeNow": "Oppgrader for å starte behandlingen med én gang.",
     "cloudHeldAudioBody": "Behandle nå bruker månedens minutter, med de nyeste opptakene først.",
     "cloudHeldAudioProcessing": "Behandler",
     "heldProcessStarted": "Behandler {duration}",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Ring tannlegen innen onsdag og bekreft fredag kl. 10",
     "homeSampleConversationLine1": "Hei, det er fra tannlegen. Vi må flytte tannrensen din på torsdag.",
     "homeSampleConversationLine2": "Fredag kan passe. Jeg sjekker og ringer tilbake.",
-    "homeSampleConversationLine3": "Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av."
+    "homeSampleConversationLine3": "Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av.",
+    "heldAudioWaitingTitle": "Venter på behandling",
+    "heldAudioWaitingStatus": "Venter på behandling",
+    "heldAudioKeptNotice": "Lagret på telefonen din. Serverne våre beholder det i 60 dager.",
+    "heldAudioUpgradeToProcess": "Oppgrader for å behandle nå"
 }

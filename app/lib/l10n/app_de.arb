@@ -4941,8 +4941,6 @@
     "useThisMonthsMinutes": "Minuten dieses Monats nutzen",
     "phoneKeptUploadStarted": "Wird mit den Minuten dieses Monats hochgeladen",
     "cloudHeldAudioTitle": "{duration} wartet",
-    "cloudHeldAudioRetention": "Audio, für das du keine Verarbeitung angefordert hast, bleibt 60 Tage auf unseren Servern. Dein Handy behält eine lokale Kopie.",
-    "cloudHeldAudioUpgradeNow": "Wechsle zu einem höheren Tarif, um die Verarbeitung sofort zu starten.",
     "cloudHeldAudioBody": "„Jetzt verarbeiten“ nutzt die Minuten dieses Monats, beginnend mit den neuesten Aufnahmen.",
     "cloudHeldAudioProcessing": "Wird verarbeitet",
     "heldProcessStarted": "{duration} wird verarbeitet",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Bis Mittwoch die Zahnarztpraxis anrufen und Freitag um 10 bestätigen",
     "homeSampleConversationLine1": "Hallo, hier ist die Zahnarztpraxis. Wir müssen Ihre Zahnreinigung am Donnerstag verschieben.",
     "homeSampleConversationLine2": "Freitag könnte passen. Ich schaue nach und rufe zurück.",
-    "homeSampleConversationLine3": "Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir den Termin für Sie frei."
+    "homeSampleConversationLine3": "Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir den Termin für Sie frei.",
+    "heldAudioWaitingTitle": "Wartet auf Verarbeitung",
+    "heldAudioWaitingStatus": "Wartet auf Verarbeitung",
+    "heldAudioKeptNotice": "Auf Ihrem Telefon gespeichert. Unsere Server behalten sie 60 Tage.",
+    "heldAudioUpgradeToProcess": "Zum sofortigen Verarbeiten upgraden"
 }

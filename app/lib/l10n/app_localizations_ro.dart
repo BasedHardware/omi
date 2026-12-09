@@ -16500,16 +16500,16 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String get heldAudioWaitingTitle => 'Waiting to process';
+  String get heldAudioWaitingTitle => 'În așteptarea procesării';
 
   @override
-  String get heldAudioWaitingStatus => 'Waiting to process';
+  String get heldAudioWaitingStatus => 'În așteptarea procesării';
 
   @override
-  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+  String get heldAudioKeptNotice => 'Salvat pe telefonul tău. Serverele noastre îl păstrează 60 de zile.';
 
   @override
-  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
+  String get heldAudioUpgradeToProcess => 'Fă upgrade pentru a procesa acum';
 
   @override
   String get cloudHeldAudioBody =>

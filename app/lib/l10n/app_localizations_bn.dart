@@ -16421,16 +16421,16 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
-  String get heldAudioWaitingTitle => 'Waiting to process';
+  String get heldAudioWaitingTitle => 'প্রসেস হওয়ার অপেক্ষায়';
 
   @override
-  String get heldAudioWaitingStatus => 'Waiting to process';
+  String get heldAudioWaitingStatus => 'প্রসেস হওয়ার অপেক্ষায়';
 
   @override
-  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+  String get heldAudioKeptNotice => 'আপনার ফোনে সংরক্ষিত। আমাদের সার্ভার এটিকে ৬০ দিন রাখে।';
 
   @override
-  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
+  String get heldAudioUpgradeToProcess => 'এখনই প্রসেস করতে আপগ্রেড করুন';
 
   @override
   String get cloudHeldAudioBody => 'এখন প্রসেস করলে এই মাসের মিনিট খরচ হবে, সবচেয়ে নতুন রেকর্ডিং আগে।';

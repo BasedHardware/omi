@@ -5037,8 +5037,6 @@
     "useThisMonthsMinutes": "E havi percek felhasználása",
     "phoneKeptUploadStarted": "Feltöltés e havi percekkel",
     "cloudHeldAudioTitle": "{duration} várakozik",
-    "cloudHeldAudioRetention": "Azok a hangfelvételek, amelyek feldolgozását nem kérted, 60 napig maradnak a szervereinken. A telefonod megőrzi a helyi másolatot.",
-    "cloudHeldAudioUpgradeNow": "Válts magasabb csomagra az azonnali feldolgozáshoz.",
     "cloudHeldAudioBody": "Az azonnali feldolgozás e havi perceket használ, a legújabb felvételekkel kezdve.",
     "cloudHeldAudioProcessing": "Feldolgozás",
     "heldProcessStarted": "{duration} feldolgozása",
@@ -5233,5 +5231,9 @@
     "homeSampleConversationTask": "Szerdáig hívd fel a fogorvosi rendelőt, és erősítsd meg a péntek 10 órát",
     "homeSampleConversationLine1": "Jó napot, a fogorvosi rendelőből hívom. Át kell tennünk a csütörtöki fogkőeltávolítását.",
     "homeSampleConversationLine2": "A péntek jó lehet. Megnézem, és visszahívom.",
-    "homeSampleConversationLine3": "Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk."
+    "homeSampleConversationLine3": "Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.",
+    "heldAudioWaitingTitle": "Feldolgozásra vár",
+    "heldAudioWaitingStatus": "Feldolgozásra vár",
+    "heldAudioKeptNotice": "Elmentve a telefonodon. A szervereinken 60 napig tárolva marad.",
+    "heldAudioUpgradeToProcess": "Frissíts az azonnali feldolgozásért"
 }

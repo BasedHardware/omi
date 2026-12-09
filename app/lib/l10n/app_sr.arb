@@ -12447,8 +12447,6 @@
     "useThisMonthsMinutes": "Искористи минуте за овај месец",
     "phoneKeptUploadStarted": "Отпремање уз коришћење минута за овај месец",
     "cloudHeldAudioTitle": "{duration} на чекању",
-    "cloudHeldAudioRetention": "Аудио за који нисте затражили обраду остаје на нашим серверима 60 дана. Телефон чува локалну копију.",
-    "cloudHeldAudioUpgradeNow": "Надоградите пакет да обрада почне одмах.",
     "cloudHeldAudioBody": "Обрада сада користи минуте за овај месец, почевши од најновијих снимака.",
     "cloudHeldAudioProcessing": "Обрада",
     "heldProcessStarted": "Обрађује се {duration}",
@@ -12643,5 +12641,9 @@
     "homeSampleConversationTask": "Позвати стоматолошку ординацију до среде и потврдити петак у 10",
     "homeSampleConversationLine1": "Добар дан, овде стоматолошка ординација. Морамо да померимо ваше чишћење у четвртак.",
     "homeSampleConversationLine2": "Петак би могао да одговара. Проверићу и позвати вас.",
-    "homeSampleConversationLine3": "Може. Петак у 10 је слободан. Позовите до среде и задржаћемо га."
+    "homeSampleConversationLine3": "Може. Петак у 10 је слободан. Позовите до среде и задржаћемо га.",
+    "heldAudioWaitingTitle": "Чека на обраду",
+    "heldAudioWaitingStatus": "Чека на обраду",
+    "heldAudioKeptNotice": "Сачувано на вашем телефону. Наши сервери га чувају 60 дана.",
+    "heldAudioUpgradeToProcess": "Надоградите за тренутну обраду"
 }

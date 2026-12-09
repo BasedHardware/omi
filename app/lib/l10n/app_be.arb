@@ -12447,8 +12447,6 @@
     "useThisMonthsMinutes": "Выкарыстаць хвіліны гэтага месяца",
     "phoneKeptUploadStarted": "Загрузка з выкарыстаннем хвілін гэтага месяца",
     "cloudHeldAudioTitle": "{duration} чакае",
-    "cloudHeldAudioRetention": "Аўдыя, апрацоўку якога вы не запусцілі, захоўваецца на нашых серверах 60 дзён. Ваш тэлефон захоўвае лакальную копію.",
-    "cloudHeldAudioUpgradeNow": "Перайдзіце на вышэйшы тарыф, каб адразу пачаць апрацоўку.",
     "cloudHeldAudioBody": "Апрацоўка зараз выкарыстоўвае хвіліны гэтага месяца, пачынаючы з самых новых запісаў.",
     "cloudHeldAudioProcessing": "Апрацоўваецца",
     "heldProcessStarted": "Апрацоўваецца {duration}",
@@ -12643,5 +12641,9 @@
     "homeSampleConversationTask": "Патэлефанаваць у стаматалогію да серады і пацвердзіць пятніцу а 10",
     "homeSampleConversationLine1": "Добры дзень, гэта стаматалогія. Нам трэба перанесці вашу чыстку ў чацвер.",
     "homeSampleConversationLine2": "Пятніца можа падысці. Я праверу і ператэлефаную.",
-    "homeSampleConversationLine3": "Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем."
+    "homeSampleConversationLine3": "Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.",
+    "heldAudioWaitingTitle": "Чакае апрацоўкі",
+    "heldAudioWaitingStatus": "Чакае апрацоўкі",
+    "heldAudioKeptNotice": "Захавана на вашым тэлефоне. Нашы серверы трымаюць яго 60 дзён.",
+    "heldAudioUpgradeToProcess": "Абнавіце, каб апрацаваць зараз"
 }

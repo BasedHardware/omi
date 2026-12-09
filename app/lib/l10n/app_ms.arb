@@ -4941,8 +4941,6 @@
     "useThisMonthsMinutes": "Gunakan Minit Bulan Ini",
     "phoneKeptUploadStarted": "Memuat naik menggunakan minit bulan ini",
     "cloudHeldAudioTitle": "{duration} menunggu",
-    "cloudHeldAudioRetention": "Audio yang belum anda minta untuk diproses disimpan pada pelayan kami selama 60 hari. Telefon anda menyimpan salinan setempat.",
-    "cloudHeldAudioUpgradeNow": "Naik taraf pelan anda untuk memulakan pemprosesan dengan segera.",
     "cloudHeldAudioBody": "Proses sekarang menggunakan minit bulan ini, bermula dengan rakaman terkini.",
     "cloudHeldAudioProcessing": "Sedang diproses",
     "heldProcessStarted": "Memproses {duration}",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Telefon klinik pergigian sebelum Rabu untuk sahkan Jumaat pukul 10",
     "homeSampleConversationLine1": "Helo, ini klinik pergigian. Kami perlu menukar sesi cuci gigi anda pada hari Khamis.",
     "homeSampleConversationLine2": "Jumaat mungkin boleh. Saya semak dan telefon semula.",
-    "homeSampleConversationLine3": "Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan."
+    "homeSampleConversationLine3": "Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan.",
+    "heldAudioWaitingTitle": "Menunggu untuk diproses",
+    "heldAudioWaitingStatus": "Menunggu untuk diproses",
+    "heldAudioKeptNotice": "Disimpan dalam telefon anda. Pelayan kami menyimpannya selama 60 hari.",
+    "heldAudioUpgradeToProcess": "Naik taraf untuk memproses sekarang"
 }

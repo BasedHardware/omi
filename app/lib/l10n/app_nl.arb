@@ -4941,8 +4941,6 @@
     "useThisMonthsMinutes": "Minuten van deze maand gebruiken",
     "phoneKeptUploadStarted": "Uploaden met de minuten van deze maand",
     "cloudHeldAudioTitle": "{duration} in de wachtrij",
-    "cloudHeldAudioRetention": "Audio waarvoor je geen verwerking hebt aangevraagd, blijft 60 dagen op onze servers staan. Je telefoon bewaart een lokale kopie.",
-    "cloudHeldAudioUpgradeNow": "Upgrade je abonnement om de verwerking meteen te starten.",
     "cloudHeldAudioBody": "Nu verwerken gebruikt de minuten van deze maand, te beginnen met de nieuwste opnames.",
     "cloudHeldAudioProcessing": "Wordt verwerkt",
     "heldProcessStarted": "{duration} wordt verwerkt",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Bel de tandartspraktijk voor woensdag om vrijdag 10 uur te bevestigen",
     "homeSampleConversationLine1": "Hallo, u spreekt met de tandartspraktijk. We moeten uw gebitsreiniging van donderdag verzetten.",
     "homeSampleConversationLine2": "Vrijdag zou kunnen. Ik kijk het na en bel u terug.",
-    "homeSampleConversationLine3": "Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij."
+    "homeSampleConversationLine3": "Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij.",
+    "heldAudioWaitingTitle": "Wacht op verwerking",
+    "heldAudioWaitingStatus": "Wacht op verwerking",
+    "heldAudioKeptNotice": "Opgeslagen op je telefoon. Onze servers bewaren hem 60 dagen.",
+    "heldAudioUpgradeToProcess": "Upgrade om nu te verwerken"
 }

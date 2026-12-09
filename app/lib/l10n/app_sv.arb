@@ -4941,8 +4941,6 @@
     "useThisMonthsMinutes": "Använd månadens minuter",
     "phoneKeptUploadStarted": "Laddar upp med månadens minuter",
     "cloudHeldAudioTitle": "{duration} väntar",
-    "cloudHeldAudioRetention": "Ljud som du inte har begärt att få bearbetat sparas på våra servrar i 60 dagar. Telefonen behåller en lokal kopia.",
-    "cloudHeldAudioUpgradeNow": "Uppgradera för att starta bearbetningen direkt.",
     "cloudHeldAudioBody": "Bearbeta nu använder månadens minuter, med de senaste inspelningarna först.",
     "cloudHeldAudioProcessing": "Bearbetar",
     "heldProcessStarted": "Bearbetar {duration}",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Ring tandläkaren senast onsdag och bekräfta fredag kl. 10",
     "homeSampleConversationLine1": "Hej, det är från tandläkarmottagningen. Vi behöver flytta din tandrengöring på torsdag.",
     "homeSampleConversationLine2": "Fredag skulle kunna funka. Jag kollar och ringer tillbaka.",
-    "homeSampleConversationLine3": "Visst. Fredag kl. 10 är ledig. Ring senast onsdag så håller vi den."
+    "homeSampleConversationLine3": "Visst. Fredag kl. 10 är ledig. Ring senast onsdag så håller vi den.",
+    "heldAudioWaitingTitle": "Väntar på bearbetning",
+    "heldAudioWaitingStatus": "Väntar på bearbetning",
+    "heldAudioKeptNotice": "Sparad på din telefon. Våra servrar behåller den i 60 dagar.",
+    "heldAudioUpgradeToProcess": "Uppgradera för att bearbeta nu"
 }

@@ -4941,8 +4941,6 @@
     "useThisMonthsMinutes": "Usa i minuti di questo mese",
     "phoneKeptUploadStarted": "Caricamento con i minuti di questo mese",
     "cloudHeldAudioTitle": "{duration} in attesa",
-    "cloudHeldAudioRetention": "L’audio per cui non hai richiesto l’elaborazione resta sui nostri server per 60 giorni. Il telefono ne conserva una copia locale.",
-    "cloudHeldAudioUpgradeNow": "Passa a un piano superiore per avviare subito l’elaborazione.",
     "cloudHeldAudioBody": "Elabora ora usando i minuti di questo mese, a partire dalle registrazioni più recenti.",
     "cloudHeldAudioProcessing": "Elaborazione in corso",
     "heldProcessStarted": "Elaborazione di {duration}",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Chiamare lo studio dentistico entro mercoledì per confermare venerdì alle 10",
     "homeSampleConversationLine1": "Buongiorno, chiamiamo dallo studio dentistico. Dobbiamo spostare la sua pulizia di giovedì.",
     "homeSampleConversationLine2": "Venerdì potrebbe andare. Controllo e vi richiamo.",
-    "homeSampleConversationLine3": "Certo. Venerdì alle 10 è libero. Ci chiami entro mercoledì e glielo teniamo."
+    "homeSampleConversationLine3": "Certo. Venerdì alle 10 è libero. Ci chiami entro mercoledì e glielo teniamo.",
+    "heldAudioWaitingTitle": "In attesa di elaborazione",
+    "heldAudioWaitingStatus": "In attesa di elaborazione",
+    "heldAudioKeptNotice": "Salvata sul tuo telefono. I nostri server la conservano per 60 giorni.",
+    "heldAudioUpgradeToProcess": "Esegui l'upgrade per elaborare ora"
 }

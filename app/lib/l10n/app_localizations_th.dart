@@ -16349,16 +16349,16 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String get heldAudioWaitingTitle => 'Waiting to process';
+  String get heldAudioWaitingTitle => 'รอการประมวลผล';
 
   @override
-  String get heldAudioWaitingStatus => 'Waiting to process';
+  String get heldAudioWaitingStatus => 'รอการประมวลผล';
 
   @override
-  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+  String get heldAudioKeptNotice => 'เก็บไว้ในโทรศัพท์ของคุณแล้ว เซิร์ฟเวอร์ของเราจะเก็บไว้ 60 วัน';
 
   @override
-  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
+  String get heldAudioUpgradeToProcess => 'อัปเกรดเพื่อประมวลผลทันที';
 
   @override
   String get cloudHeldAudioBody => 'ประมวลผลตอนนี้จะใช้นาทีของเดือนนี้ โดยเริ่มจากรายการใหม่ที่สุด';

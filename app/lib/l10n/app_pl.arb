@@ -4976,8 +4976,6 @@
     "useThisMonthsMinutes": "Wykorzystaj minuty z tego miesiąca",
     "phoneKeptUploadStarted": "Przesyłanie z użyciem minut z tego miesiąca",
     "cloudHeldAudioTitle": "{duration} oczekuje",
-    "cloudHeldAudioRetention": "Nagrania, których przetworzenia nie zlecono, są przechowywane na naszych serwerach przez 60 dni. Telefon zachowuje lokalną kopię.",
-    "cloudHeldAudioUpgradeNow": "Przejdź na wyższy plan, aby przetwarzanie rozpoczęło się od razu.",
     "cloudHeldAudioBody": "Przetwarzanie teraz zużyje minuty z tego miesiąca, zaczynając od najnowszych nagrań.",
     "cloudHeldAudioProcessing": "Przetwarzanie",
     "heldProcessStarted": "Przetwarzanie {duration}",
@@ -5172,5 +5170,9 @@
     "homeSampleConversationTask": "Zadzwonić do gabinetu stomatologicznego do środy i potwierdzić piątek o 10",
     "homeSampleConversationLine1": "Dzień dobry, tu gabinet stomatologiczny. Musimy przełożyć pana czyszczenie zębów z czwartku.",
     "homeSampleConversationLine2": "Piątek może pasować. Sprawdzę i oddzwonię.",
-    "homeSampleConversationLine3": "Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin."
+    "homeSampleConversationLine3": "Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.",
+    "heldAudioWaitingTitle": "Oczekuje na przetworzenie",
+    "heldAudioWaitingStatus": "Oczekuje na przetworzenie",
+    "heldAudioKeptNotice": "Zapisane na Twoim telefonie. Nasze serwery przechowują je przez 60 dni.",
+    "heldAudioUpgradeToProcess": "Ulepsz, aby przetworzyć teraz"
 }

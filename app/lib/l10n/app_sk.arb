@@ -4941,8 +4941,6 @@
     "useThisMonthsMinutes": "Použiť minúty na tento mesiac",
     "phoneKeptUploadStarted": "Nahrávanie s použitím minút na tento mesiac",
     "cloudHeldAudioTitle": "Čaká sa: {duration}",
-    "cloudHeldAudioRetention": "Zvuk, o ktorého spracovanie ste nepožiadali, zostáva na našich serveroch 60 dní. V telefóne zostáva miestna kópia.",
-    "cloudHeldAudioUpgradeNow": "Prejdite na vyšší program a spracovanie sa začne okamžite.",
     "cloudHeldAudioBody": "Spracovanie teraz použije minúty na tento mesiac, najnovšie nahrávky ako prvé.",
     "cloudHeldAudioProcessing": "Spracováva sa",
     "heldProcessStarted": "Spracúva sa {duration}",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Zavolať do zubnej ambulancie do stredy a potvrdiť piatok o 10",
     "homeSampleConversationLine1": "Dobrý deň, tu zubná ambulancia. Musíme presunúť vaše čistenie zubov vo štvrtok.",
     "homeSampleConversationLine2": "Piatok by mohol ísť. Pozriem sa a zavolám vám späť.",
-    "homeSampleConversationLine3": "Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho."
+    "homeSampleConversationLine3": "Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho.",
+    "heldAudioWaitingTitle": "Čaká na spracovanie",
+    "heldAudioWaitingStatus": "Čaká na spracovanie",
+    "heldAudioKeptNotice": "Uložené vo vašom telefóne. Naše servery ju uchovávajú 60 dní.",
+    "heldAudioUpgradeToProcess": "Inovujte pre okamžité spracovanie"
 }

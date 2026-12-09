@@ -4941,8 +4941,6 @@
     "useThisMonthsMinutes": "Използвай минутите за този месец",
     "phoneKeptUploadStarted": "Качване с минутите за този месец",
     "cloudHeldAudioTitle": "{duration} в изчакване",
-    "cloudHeldAudioRetention": "Аудиото, за което не сте поискали обработка, остава на нашите сървъри 60 дни. Телефонът ви пази локално копие.",
-    "cloudHeldAudioUpgradeNow": "Надстройте плана си, за да започне обработката веднага.",
     "cloudHeldAudioBody": "Обработката сега използва минутите за този месец, като започва с най-новите записи.",
     "cloudHeldAudioProcessing": "Обработва се",
     "heldProcessStarted": "Обработват се {duration}",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Обадете се в зъболекарския кабинет до сряда, за да потвърдите петък в 10",
     "homeSampleConversationLine1": "Здравейте, от зъболекарския кабинет сме. Трябва да преместим почистването ви в четвъртък.",
     "homeSampleConversationLine2": "Петък може да ми е удобно. Ще проверя и ще ви се обадя.",
-    "homeSampleConversationLine3": "Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим."
+    "homeSampleConversationLine3": "Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим.",
+    "heldAudioWaitingTitle": "Изчаква обработка",
+    "heldAudioWaitingStatus": "Изчаква обработка",
+    "heldAudioKeptNotice": "Запазено на телефона ви. Сървърите ни го пазят 60 дни.",
+    "heldAudioUpgradeToProcess": "Надградете, за да се обработи сега"
 }

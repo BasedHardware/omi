@@ -4941,8 +4941,6 @@
     "useThisMonthsMinutes": "Dùng số phút của tháng này",
     "phoneKeptUploadStarted": "Đang tải lên bằng số phút của tháng này",
     "cloudHeldAudioTitle": "{duration} đang chờ",
-    "cloudHeldAudioRetention": "Âm thanh bạn chưa yêu cầu xử lý được lưu trên máy chủ của chúng tôi trong 60 ngày. Điện thoại của bạn giữ một bản sao cục bộ.",
-    "cloudHeldAudioUpgradeNow": "Nâng cấp gói để bắt đầu xử lý ngay.",
     "cloudHeldAudioBody": "Xử lý ngay sẽ dùng số phút của tháng này, bắt đầu từ bản ghi mới nhất.",
     "cloudHeldAudioProcessing": "Đang xử lý",
     "heldProcessStarted": "Đang xử lý {duration}",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Gọi phòng khám nha khoa trước thứ Tư để xác nhận thứ Sáu lúc 10 giờ",
     "homeSampleConversationLine1": "Xin chào, đây là phòng khám nha khoa. Chúng tôi cần dời lịch cạo vôi răng thứ Năm của bạn.",
     "homeSampleConversationLine2": "Thứ Sáu có thể được. Để tôi xem rồi gọi lại.",
-    "homeSampleConversationLine3": "Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ."
+    "homeSampleConversationLine3": "Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.",
+    "heldAudioWaitingTitle": "Đang chờ xử lý",
+    "heldAudioWaitingStatus": "Đang chờ xử lý",
+    "heldAudioKeptNotice": "Đã lưu trên điện thoại của bạn. Máy chủ của chúng tôi giữ nó trong 60 ngày.",
+    "heldAudioUpgradeToProcess": "Nâng cấp để xử lý ngay"
 }

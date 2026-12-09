@@ -4941,8 +4941,6 @@
     "useThisMonthsMinutes": "ใช้นาทีของเดือนนี้",
     "phoneKeptUploadStarted": "กำลังอัปโหลดโดยใช้นาทีของเดือนนี้",
     "cloudHeldAudioTitle": "{duration} รอประมวลผล",
-    "cloudHeldAudioRetention": "เสียงที่คุณยังไม่ได้ขอให้ประมวลผลจะเก็บไว้บนเซิร์ฟเวอร์ของเราเป็นเวลา 60 วัน โทรศัพท์ของคุณจะเก็บสำเนาไว้ในเครื่อง",
-    "cloudHeldAudioUpgradeNow": "อัปเกรดแพ็กเกจเพื่อเริ่มประมวลผลทันที",
     "cloudHeldAudioBody": "ประมวลผลตอนนี้จะใช้นาทีของเดือนนี้ โดยเริ่มจากรายการใหม่ที่สุด",
     "cloudHeldAudioProcessing": "กำลังประมวลผล",
     "heldProcessStarted": "กำลังประมวลผล {duration}",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "โทรหาคลินิกทันตกรรมภายในวันพุธเพื่อยืนยันวันศุกร์ 10 โมง",
     "homeSampleConversationLine1": "สวัสดีค่ะ โทรจากคลินิกทันตกรรมนะคะ เราต้องขอเลื่อนนัดขูดหินปูนวันพฤหัสของคุณค่ะ",
     "homeSampleConversationLine2": "วันศุกร์น่าจะได้ ขอเช็กก่อนแล้วจะโทรกลับครับ",
-    "homeSampleConversationLine3": "ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ"
+    "homeSampleConversationLine3": "ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ",
+    "heldAudioWaitingTitle": "รอการประมวลผล",
+    "heldAudioWaitingStatus": "รอการประมวลผล",
+    "heldAudioKeptNotice": "เก็บไว้ในโทรศัพท์ของคุณแล้ว เซิร์ฟเวอร์ของเราจะเก็บไว้ 60 วัน",
+    "heldAudioUpgradeToProcess": "อัปเกรดเพื่อประมวลผลทันที"
 }

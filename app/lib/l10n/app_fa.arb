@@ -12447,8 +12447,6 @@
     "useThisMonthsMinutes": "استفاده از دقایق این ماه",
     "phoneKeptUploadStarted": "در حال بارگذاری با دقایق این ماه",
     "cloudHeldAudioTitle": "{duration} در انتظار",
-    "cloudHeldAudioRetention": "صدایی که درخواست پردازش آن را نداده‌اید، ۶۰ روز روی سرورهای ما می‌ماند. گوشی شما یک نسخهٔ محلی را نگه می‌دارد.",
-    "cloudHeldAudioUpgradeNow": "برای شروع فوری پردازش، طرح خود را ارتقا دهید.",
     "cloudHeldAudioBody": "پردازش همین حالا از دقایق این ماه استفاده می‌کند؛ ابتدا جدیدترین‌ها.",
     "cloudHeldAudioProcessing": "در حال پردازش",
     "heldProcessStarted": "در حال پردازش {duration}",
@@ -12643,5 +12641,9 @@
     "homeSampleConversationTask": "تا چهارشنبه با مطب دندانپزشکی تماس بگیر و جمعه ساعت ۱۰ را تأیید کن",
     "homeSampleConversationLine1": "سلام، از مطب دندانپزشکی تماس می‌گیریم. باید وقت جرم‌گیری پنجشنبه شما را جابه‌جا کنیم.",
     "homeSampleConversationLine2": "شاید جمعه بشود. بررسی می‌کنم و دوباره تماس می‌گیرم.",
-    "homeSampleConversationLine3": "حتماً. جمعه ساعت ۱۰ خالی است. تا چهارشنبه تماس بگیرید تا نگهش داریم."
+    "homeSampleConversationLine3": "حتماً. جمعه ساعت ۱۰ خالی است. تا چهارشنبه تماس بگیرید تا نگهش داریم.",
+    "heldAudioWaitingTitle": "در انتظار پردازش",
+    "heldAudioWaitingStatus": "در انتظار پردازش",
+    "heldAudioKeptNotice": "روی گوشی شما ذخیره شده است. سرورهای ما آن را ۶۰ روز نگه می‌دارند.",
+    "heldAudioUpgradeToProcess": "برای پردازش فوری ارتقا دهید"
 }

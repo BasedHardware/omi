@@ -4976,8 +4976,6 @@
     "useThisMonthsMinutes": "Использовать минуты этого месяца",
     "phoneKeptUploadStarted": "Загрузка с использованием минут этого месяца",
     "cloudHeldAudioTitle": "Ожидает: {duration}",
-    "cloudHeldAudioRetention": "Аудио, для которого вы не запрашивали обработку, хранится на наших серверах 60 дней. На телефоне остаётся локальная копия.",
-    "cloudHeldAudioUpgradeNow": "Повысьте тариф, чтобы обработка началась сразу.",
     "cloudHeldAudioBody": "Обработка сейчас расходует минуты этого месяца, начиная с самых новых записей.",
     "cloudHeldAudioProcessing": "Обработка",
     "heldProcessStarted": "Обрабатывается {duration}",
@@ -5172,5 +5170,9 @@
     "homeSampleConversationTask": "Позвонить в стоматологию до среды и подтвердить пятницу в 10",
     "homeSampleConversationLine1": "Здравствуйте, это стоматология. Нам нужно перенести вашу чистку в четверг.",
     "homeSampleConversationLine2": "Пятница может подойти. Я проверю и перезвоню.",
-    "homeSampleConversationLine3": "Хорошо. В пятницу в 10 свободно. Перезвоните до среды, и мы оставим это время за вами."
+    "homeSampleConversationLine3": "Хорошо. В пятницу в 10 свободно. Перезвоните до среды, и мы оставим это время за вами.",
+    "heldAudioWaitingTitle": "Ожидает обработки",
+    "heldAudioWaitingStatus": "Ожидает обработки",
+    "heldAudioKeptNotice": "Сохранено на вашем телефоне. Наши серверы хранят его 60 дней.",
+    "heldAudioUpgradeToProcess": "Улучшите план, чтобы обработать сейчас"
 }

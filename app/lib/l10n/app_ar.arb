@@ -4941,8 +4941,6 @@
     "useThisMonthsMinutes": "استخدم دقائق هذا الشهر",
     "phoneKeptUploadStarted": "جارٍ الرفع باستخدام دقائق هذا الشهر",
     "cloudHeldAudioTitle": "{duration} قيد الانتظار",
-    "cloudHeldAudioRetention": "يبقى الصوت الذي لم تطلب معالجته على خوادمنا لمدة 60 يومًا. يحتفظ هاتفك بنسخة محلية.",
-    "cloudHeldAudioUpgradeNow": "رقِّ خطتك لبدء المعالجة فورًا.",
     "cloudHeldAudioBody": "تستخدم المعالجة الآن دقائق هذا الشهر، بدءًا بالأحدث.",
     "cloudHeldAudioProcessing": "جارٍ المعالجة",
     "heldProcessStarted": "جارٍ معالجة {duration}",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "اتصل بعيادة الأسنان قبل الأربعاء لتأكيد الجمعة الساعة 10",
     "homeSampleConversationLine1": "مرحبًا، معك عيادة الأسنان. نحتاج إلى تغيير موعد تنظيف أسنانك يوم الخميس.",
     "homeSampleConversationLine2": "قد يناسبني يوم الجمعة. سأتحقق وأعاود الاتصال بك.",
-    "homeSampleConversationLine3": "حسنًا. الجمعة الساعة 10 متاح. اتصل بنا قبل الأربعاء وسنحجزه لك."
+    "homeSampleConversationLine3": "حسنًا. الجمعة الساعة 10 متاح. اتصل بنا قبل الأربعاء وسنحجزه لك.",
+    "heldAudioWaitingTitle": "في انتظار المعالجة",
+    "heldAudioWaitingStatus": "في انتظار المعالجة",
+    "heldAudioKeptNotice": "محفوظ على هاتفك. تحتفظ به خوادمنا لمدة 60 يومًا.",
+    "heldAudioUpgradeToProcess": "الترقية للمعالجة الآن"
 }
