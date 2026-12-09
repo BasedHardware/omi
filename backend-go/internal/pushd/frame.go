@@ -109,6 +109,8 @@ func ParseFrame(data []byte) (Frame, error) {
 	case OpSpeakerSample:
 		s, err := parseSpeakerSample(body)
 		return Frame{Op: op, SpeakerSample: s}, err
+	case OpFinalizationResult, OpAudioTimelineAck, OpRecordCloseResult:
+		// Outbound opcodes are never valid from listen.
 	}
 	return Frame{}, protocolError("unknown frame type")
 }

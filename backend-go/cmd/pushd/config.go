@@ -77,8 +77,8 @@ func readConfig(lookup lookupEnv) (config, error) {
 		{"PUSHD_RECEIVE_TIMEOUT", &cfg.receiveTimeout}, {"PUSHD_DRAIN_TIMEOUT", &cfg.drainTimeout},
 		{"PUSHD_SHUTDOWN_GRACE", &cfg.shutdownGrace}, {"PUSHD_FINALIZE_TIMEOUT", &cfg.finalizeTimeout},
 	} {
-		if err := durationEnv(lookup, d.key, d.dst); err != nil {
-			return config{}, err
+		if durationErr := durationEnv(lookup, d.key, d.dst); durationErr != nil {
+			return config{}, durationErr
 		}
 	}
 	cfg.shadowSettings, err = readShadowSettings(lookup)

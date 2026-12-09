@@ -31,8 +31,6 @@ func handle(t *testing.T, s *Session, data []byte) Action {
 	return s.Handle(f, time.Unix(1000, 0))
 }
 
-func seconds(n int) *int { return &n }
-
 func TestParamsAndAdmissionFollowFastAPIAndPythonOrder(t *testing.T) {
 	t.Parallel()
 	if _, err := ParseParams(map[string][]string{"sample_rate": {"16000"}}); !errors.Is(err, ErrParams) {
@@ -88,7 +86,7 @@ func TestTranscriptsRouteByOwnMemoryIDWithoutRebindingAndDropOldest(t *testing.T
 func TestOptionalAudioBatchesAtPythonThresholdsAndNeverBlocksCapture(t *testing.T) {
 	t.Parallel()
 	obs := newDrops()
-	s := NewSession(Params{SampleRate: 16000}, false, Settings{AudioApps: true, WebhookSeconds: seconds(1)}, obs)
+	s := NewSession(Params{SampleRate: 16000}, false, Settings{AudioApps: true, WebhookSeconds: new(1)}, obs)
 	second := make([]byte, 32000)
 	handle(t, s, audioFrame(0, second))
 	items := s.Audio.Take()
@@ -123,7 +121,7 @@ func TestOptionalAudioBatchesAtPythonThresholdsAndNeverBlocksCapture(t *testing.
 func TestOptionalAudioDropsNewBytesOnlyWhenNothingIsQueued(t *testing.T) {
 	t.Parallel()
 	obs := newDrops()
-	s := NewSession(Params{SampleRate: 48000}, false, Settings{WebhookSeconds: seconds(120)}, obs)
+	s := NewSession(Params{SampleRate: 48000}, false, Settings{WebhookSeconds: new(120)}, obs)
 	huge := make([]byte, OptionalAudioMaxBytes+2)
 	handle(t, s, audioFrame(0, huge))
 	if obs.bytes[QueueWebhookBuffer] != len(huge) || s.Audio.Used() != 0 {
@@ -153,7 +151,7 @@ func TestUsersWithoutAudioConsumersBufferNothing(t *testing.T) {
 
 func TestTimelineV2IgnoresReplaysAndTrimsOverlapToTheNewTail(t *testing.T) {
 	t.Parallel()
-	s := NewSession(Params{SampleRate: 8000}, true, Settings{WebhookSeconds: seconds(100)}, newDrops())
+	s := NewSession(Params{SampleRate: 8000}, true, Settings{WebhookSeconds: new(100)}, newDrops())
 	pcm := func(n int, b byte) []byte {
 		out := make([]byte, n)
 		for i := range out {

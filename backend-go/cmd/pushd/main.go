@@ -16,18 +16,24 @@ import (
 )
 
 func main() {
+	os.Exit(serve())
+}
+
+// serve returns the process exit code, so every deferred cleanup runs before os.Exit.
+func serve() int {
 	cfg, err := readConfig(os.LookupEnv)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+		return 2
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, cfg, shadowSinks(cfg.shadowSettings), newMetrics(), log); err != nil {
 		log.Error("pushd exited", "error", err.Error())
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 // run serves until ctx ends, then drains. Sockets and finalizations live under their own

@@ -55,27 +55,37 @@ func parseProcess(body []byte) (Process, error) {
 			return Process{}, err
 		}
 	}
+	if err := parseFinalizationFields(&p, fields); err != nil {
+		return Process{}, err
+	}
+	if p.ConversationID == "" || !bytes.Equal(bytes.TrimSpace(fields["record_close_only"]), []byte("true")) {
+		return p, nil
+	}
+	return parseCloseControl(p, fields)
+}
+
+// parseFinalizationFields reads the durable job id, dispatch generation and result
+// protocol, which every opcode-104 frame validates before its conversation id is checked.
+func parseFinalizationFields(p *Process, fields map[string]json.RawMessage) error {
+	var ok bool
 	if p.FinalizationJobID, ok = optionalString(fields["finalization_job_id"]); !ok {
-		return Process{}, protocolError("finalization_job_id must be a string")
+		return protocolError("finalization_job_id must be a string")
 	}
 	if raw := fields["dispatch_generation"]; raw != nil && !isNull(raw) {
 		generation, isInt := pyInt(raw)
 		if !isInt {
-			return Process{}, protocolError("dispatch_generation must be an integer")
+			return protocolError("dispatch_generation must be an integer")
 		}
 		p.DispatchGeneration = &generation
 	}
 	if raw := fields["finalization_result_protocol"]; raw != nil && !isNull(raw) {
 		version, isInt := pyInt(raw)
 		if !isInt || version < LegacyResultProtocol {
-			return Process{}, protocolError("finalization_result_protocol must be a positive integer")
+			return protocolError("finalization_result_protocol must be a positive integer")
 		}
 		p.ResultProtocol = version
 	}
-	if p.ConversationID == "" || !bytes.Equal(bytes.TrimSpace(fields["record_close_only"]), []byte("true")) {
-		return p, nil
-	}
-	return parseCloseControl(p, fields)
+	return nil
 }
 
 func parseCloseControl(p Process, fields map[string]json.RawMessage) (Process, error) {

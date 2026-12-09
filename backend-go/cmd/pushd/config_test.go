@@ -19,14 +19,14 @@ func TestConfigDefaultsToShadowAndRefusesServeWithoutAdapters(t *testing.T) {
 		cfg.drainTimeout != 30*time.Second || cfg.maxSessions != 1000 {
 		t.Fatalf("defaults = %+v, %v", cfg, err)
 	}
-	if _, err := readConfig(env(map[string]string{"PUSHD_MODE": "serve"})); err == nil {
+	if _, serveErr := readConfig(env(map[string]string{"PUSHD_MODE": "serve"})); serveErr == nil {
 		t.Fatal("serve mode must be refused until its adapters exist")
 	}
 	for key, value := range map[string]string{
 		"PUSHD_MODE": "other", "PUSHD_MAX_SESSIONS": "0", "PUSHD_RECEIVE_TIMEOUT": "-1s",
 		"PUSHD_MAX_FRAME_BYTES": "10", "PUSHD_SHADOW_WEBHOOK_SECONDS": "x",
 	} {
-		if _, err := readConfig(env(map[string]string{key: value})); err == nil {
+		if _, badErr := readConfig(env(map[string]string{key: value})); badErr == nil {
 			t.Errorf("%s=%s must be refused", key, value)
 		}
 	}
