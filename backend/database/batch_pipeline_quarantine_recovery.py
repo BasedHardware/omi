@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from google.api_core.exceptions import FailedPrecondition
 
+from database.batch_privacy_cert import post_intake_scope
 from database.firestore_read_origin import read_origin
 from database.batch_pipeline_recovery_fence import RecoveryFence
 from database.batch_pipeline_legacy_period import record_period
@@ -192,6 +193,13 @@ class RecoveryStore(RecoveryFence):
     # subclasses replace this with explicit server settings or None (refuse).
     server_flags: Any = PROCESS_ENVIRONMENT
 
+    def _run(self, body):
+        # Recovery operates on admitted work. Scope both the explicit fence
+        # and the buffered-write fence to the existing post-intake certificate.
+        # A miss still walks live and uses the store's bounded contention retry.
+        with post_intake_scope():
+            return self.store.run(body)
+
     def expire_held(self, segment_id, now):
         if not batch_held_dead_letter_enabled():
             return 'disabled'
@@ -223,7 +231,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def requeue_quarantined(self, segment_id, now, *, dead_before=None, expected_job=None):
         """Operator and nightly entry: retain the content/privacy ownership CAS.
@@ -331,7 +339,7 @@ class RecoveryStore(RecoveryFence):
                 tx.put('jobs', segment_id, job)
             return job if job.get('recovery_state') in {'prepared', 'running'} else None
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def claim_wake(self, segment_id, token, now, lease_seconds, *, queue='', expected_seq=0):
         """Reserve the next delivery wake for a prepared intent.
@@ -363,7 +371,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return current + 1
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def extend_wake(self, segment_id, token, seq, now, lease_seconds, *, probe_error=False):
         """Keep wake ``seq`` leased because its task still exists (or custody is unknown)."""
@@ -386,7 +394,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def shorten_wake(self, segment_id, seq, now, rewake_seconds):
         """Re-arm sooner after wake ``seq`` was delivered (or failed to enqueue)
@@ -412,7 +420,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def start(
         self,
@@ -497,7 +505,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def observe_vad(self, segment_id, token, seconds):
         """A prepared intent can retain measured evidence without authorizing STT."""
@@ -517,7 +525,7 @@ class RecoveryStore(RecoveryFence):
                 tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def retry_missing_result(self, segment_id, token, now):
         """Requeue a paid words or no-vendor floor intent once; fence every old writer.
@@ -569,7 +577,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return 'requeued'
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def hold_duration_limit(self, segment_id, token, now, *, audio_uri, audio_seconds):
         """Retain an impossible independent recovery without starting a paid intent."""
@@ -611,7 +619,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def hold_invalid_manifest(self, segment_id, token, now, *, audio_uri):
         return self._hold_unrecoverable_input(
@@ -656,7 +664,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def start_duration_limited(
         self,
@@ -719,7 +727,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def retry_paid_takeover(self, segment_id, token, now, *, legacy_usage_period=None):
         """One explicit operator retry, with a new token fencing late writers."""
@@ -754,7 +762,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return next_token
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def settle(
         self,
@@ -870,7 +878,7 @@ class RecoveryStore(RecoveryFence):
             return True, job['duration_seconds'] if result_uri is not None else 0
 
         settled: list = []
-        changed, seconds = self.store.run(commit)
+        changed, seconds = self._run(commit)
         if changed and settled:
             recognizers, census, guarded = settled[0]
             record_recovery_settlement(

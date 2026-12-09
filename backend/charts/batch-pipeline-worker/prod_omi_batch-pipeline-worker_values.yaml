@@ -9,7 +9,7 @@ image:
 serviceAccountName: batch-pipeline-worker
 gcpServiceAccount: batch-pipeline-worker@based-hardware.iam.gserviceaccount.com
 bucket: based-hardware-batch-pipeline-staging
-audioDerivedBucket: null
+audioDerivedBucket: "omi-audio-derived-uc1"
 audioCanonicalRegionalBucket: omi-audio-canonical-uc1
 dataPlaneProject: based-hardware
 # SCA-6184 cutover: the region-moved database. Rollback: "" ((default) nam5).
@@ -185,6 +185,13 @@ worker:
   strictVadShadowPercent: 10
   apiUrl: https://backend-sync-hhibjajaja-uc.a.run.app
   audience: https://backend-sync-hhibjajaja-uc.a.run.app
+  # Go Batch compute lease client (SCA-4373): drains GPU-routed Go Batch chunks alongside Python.
+  # Chart values govern fresh installs and cpuCanary; existing prod Deployments with
+  # BATCH_PIPELINE_UID_ALLOWLIST in preserveLiveEnv apply/roll back via
+  # .github/scripts/worker_go_compute_only.py (preview/forward/inverse-preview/inverse).
+  goComputeEnabled: "1"
+  goComputeUrl: https://workerd-intake.internal.omi.me
+  goComputeAudience: https://workerd-intake.internal.omi.me
   emptyAsrRecoveryEnabled: true
   emptyAsrDispositionEnabled: true
   headPriorityEnabled: true

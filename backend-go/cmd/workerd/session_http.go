@@ -27,13 +27,14 @@ const (
 )
 
 type sessionHTTP struct {
-	intake      session.Intake
-	store       *sessionstore.Store
-	queue       *queue.Store
-	secret      []byte
-	clock       session.Clock
-	vendor      map[session.Route]sessionVendor
-	admitUpload func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error
+	intake        session.Intake
+	store         *sessionstore.Store
+	queue         *queue.Store
+	secret        []byte
+	clock         session.Clock
+	vendor        map[session.Route]sessionVendor
+	observeIntake func(outcome string)
+	admitUpload   func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error
 }
 
 type sessionAudioWire struct {
@@ -44,11 +45,12 @@ type sessionAudioWire struct {
 }
 
 type sessionAdmissionWire struct {
-	Version int                      `json:"version"`
-	Files   int                      `json:"total_files"`
-	Lane    string                   `json:"lane"`
-	Keys    []session.IdempotencyKey `json:"chunk_keys"`
-	Chunks  []sessionAudioWire       `json:"chunks"`
+	Version   int                      `json:"version"`
+	Files     int                      `json:"total_files"`
+	Lane      string                   `json:"lane"`
+	ContentID string                   `json:"content_id,omitempty"`
+	Keys      []session.IdempotencyKey `json:"chunk_keys"`
+	Chunks    []sessionAudioWire       `json:"chunks"`
 }
 
 type sessionOwnerProof struct {
@@ -114,6 +116,10 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, uid string) {
 		batchComputeError(w, http.StatusUnprocessableEntity)
 		return
 	}
+	if wire.ContentID != "" && (!sessionstore.ValidKey(session.IdempotencyKey(wire.ContentID)) || len(wire.Keys) == 0) {
+		batchComputeError(w, http.StatusUnprocessableEntity)
+		return
+	}
 	for _, key := range wire.Keys {
 		if !sessionstore.ValidKey(key) {
 			batchComputeError(w, http.StatusUnprocessableEntity)
@@ -130,10 +136,20 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, uid string) {
 	var receipt session.UploadReceipt
 	upload := func() error {
 		var err error
-		receipt, err = s.intake.AdmitUpload(ctx, uid, input, session.UploadDetails{Files: wire.Files, Lane: wire.Lane, Keys: wire.Keys})
+		receipt, err = s.intake.AdmitUpload(ctx, uid, input, session.UploadDetails{Files: wire.Files, Lane: wire.Lane, Keys: wire.Keys, EngineEpoch: wire.Chunks[0].Meta.EngineEpoch, ContentID: wire.ContentID})
 		return err
 	}
 	err := s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload)
+	if s.observeIntake != nil {
+		switch {
+		case err == nil:
+			s.observeIntake("ok")
+		case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrInvalid):
+			// Policy refusals and bad input are neither successful work nor service failures.
+		default:
+			s.observeIntake("error")
+		}
+	}
 	switch {
 	case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased):
 		batchComputeError(w, http.StatusGone)
@@ -143,7 +159,9 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, uid string) {
 		batchComputeError(w, http.StatusServiceUnavailable)
 	default:
 		disposition := "cache_hit"
-		if receipt.Inserted {
+		if len(receipt.Chunks) == 0 {
+			disposition = "staged"
+		} else if receipt.Inserted {
 			disposition = "accepted"
 		}
 		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "disposition": disposition, "upload_id": receipt.Handle})
@@ -155,7 +173,7 @@ func (s sessionHTTP) admissionChunks(chunks []sessionAudioWire) ([]session.Audio
 	spans := make([]sessionprivacy.Capture, len(chunks))
 	for i, c := range chunks {
 		duration, silent, err := inspectSessionWAV(c.Bytes)
-		if err != nil || c.Meta.EngineEpoch <= 0 || c.Meta.PrivacyGeneration < 0 ||
+		if err != nil || c.Meta.EngineEpoch <= 0 || c.Meta.EngineEpoch != chunks[0].Meta.EngineEpoch || c.Meta.PrivacyGeneration < 0 ||
 			(c.Route != session.GPU && s.vendor[c.Route] == nil) {
 			return nil, nil, session.ErrInvalid
 		}
@@ -248,4 +266,37 @@ func (s sessionHTTP) status(w http.ResponseWriter, r *http.Request, uid string) 
 	default:
 		writeBatchCompute(w, http.StatusOK, status)
 	}
+}
+
+func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
+	var request struct {
+		Epoch int64  `json:"epoch"`
+		After string `json:"after"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&request) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) || request.Epoch <= 0 ||
+		(request.After != "" && !sessionstore.ValidKey(session.IdempotencyKey(request.After))) {
+		batchComputeError(w, http.StatusUnprocessableEntity)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	drained, err := s.store.SealEpoch(ctx, uid, request.Epoch)
+	if err != nil {
+		batchComputeError(w, http.StatusServiceUnavailable)
+		return
+	}
+	receipts := []sessionstore.ExternalReceipt{}
+	if drained {
+		page, err := s.store.SealedReceipts(ctx, uid, request.Epoch, request.After)
+		if err != nil {
+			batchComputeError(w, http.StatusServiceUnavailable)
+			return
+		}
+		receipts = append(receipts, page...)
+	}
+	writeBatchCompute(w, http.StatusOK, map[string]any{
+		"version": 1, "epoch": request.Epoch, "drained": drained, "receipts": receipts,
+	})
 }

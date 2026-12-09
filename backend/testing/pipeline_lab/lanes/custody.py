@@ -401,9 +401,9 @@ class _Artifacts:
         self.objects[uri], self.stage_of[uri] = payload, 'worker'
         return uri
 
-    def find_recovery_result(self, item, token):
+    def recover_result(self, item, token):
         uri = f'lab://recovery/{item.segment_id}/{token}'
-        return uri if uri in self.objects else None
+        return (uri, self.load_result(item, uri)) if uri in self.objects else None
 
     def persist_recovery_result(self, item, payload, token) -> str:
         uri = f'lab://recovery/{item.segment_id}/{token}'

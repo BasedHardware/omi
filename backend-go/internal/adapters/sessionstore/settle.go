@@ -28,6 +28,9 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 		changed = updated
 		return err
 	})
+	if changed && err == nil && !result.Failed && s.ObserveCompleted != nil {
+		s.ObserveCompleted("complete", 1)
+	}
 	return changed && err == nil, err
 }
 
