@@ -252,9 +252,74 @@ def _current_release_revision(runner: Runner, release: str, namespace: str) -> i
     return revision
 
 
-def _pending_upgrade_previous_revision(
+def _routed_revision_checkpoint_name(release: str) -> str:
+    return f"{release}-drain-checkpoint"
+
+
+def _read_routed_revision_checkpoint(
     runner: Runner, release: str, namespace: str
 ) -> int | None:
+    result = _run(
+        runner,
+        [
+            "kubectl",
+            "get",
+            "configmap",
+            _routed_revision_checkpoint_name(release),
+            "-n",
+            namespace,
+            "--ignore-not-found",
+            "-o",
+            "json",
+        ],
+        capture=True,
+    )
+    if not result.stdout.strip():
+        return None
+    config_map = json.loads(result.stdout)
+    try:
+        revision = int(config_map["data"]["routedRevision"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise RuntimeError("routed-revision checkpoint is malformed; refusing rollout recovery") from error
+    if revision < 1:
+        raise RuntimeError("routed-revision checkpoint is invalid; refusing rollout recovery")
+    return revision
+
+
+def _write_routed_revision_checkpoint(
+    runner: Runner, release: str, namespace: str, revision: int
+) -> None:
+    checkpoint = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": _routed_revision_checkpoint_name(release)},
+        "data": {"routedRevision": str(revision)},
+    }
+    _run(
+        runner,
+        ["kubectl", "apply", "-n", namespace, "-f", "-"],
+        input_text=json.dumps(checkpoint),
+    )
+
+
+def _delete_routed_revision_checkpoint(runner: Runner, release: str, namespace: str) -> None:
+    _run(
+        runner,
+        [
+            "kubectl",
+            "delete",
+            "configmap",
+            _routed_revision_checkpoint_name(release),
+            "-n",
+            namespace,
+            "--ignore-not-found",
+        ],
+    )
+
+
+def _pending_helm_operation(
+    runner: Runner, release: str, namespace: str
+) -> tuple[bool, int | None]:
     result = _run(
         runner,
         [
@@ -275,7 +340,7 @@ def _pending_upgrade_previous_revision(
         raise RuntimeError("could not inspect Helm history before fallback route recovery")
     latest = max(history, key=lambda item: int(item.get("revision", 0)))
     if latest.get("status") not in {"pending-install", "pending-upgrade", "pending-rollback"}:
-        return None
+        return False, None
     latest_revision = int(latest["revision"])
     previous = [
         item
@@ -284,10 +349,8 @@ def _pending_upgrade_previous_revision(
         and item.get("status") in {"deployed", "superseded"}
     ]
     if not previous:
-        raise RuntimeError(
-            "Helm has a pending operation and no previously deployed revision to restore the fallback route"
-        )
-    return int(max(previous, key=lambda item: int(item["revision"]))["revision"])
+        return True, None
+    return True, int(max(previous, key=lambda item: int(item["revision"]))["revision"])
 
 
 def _rollback_to_revision(runner: Runner, release: str, namespace: str, revision: int) -> None:
@@ -503,7 +566,7 @@ def _restore_fallback_routing(
     *,
     monotonic: Callable[[], float],
     sleep: Callable[[float], None],
-) -> None:
+) -> dict:
     primary_now = _deployment(runner, namespace, release)
     fallback_now = _deployment(runner, namespace, f"{release}-fallback")
     if not primary_now or not fallback_now:
@@ -522,10 +585,11 @@ def _restore_fallback_routing(
         runner,
         namespace,
         release,
-        fallback,
+        fallback_now,
         monotonic=monotonic,
         sleep=sleep,
     )
+    return fallback_now
 
 
 def _restore_routed_revision(
@@ -533,20 +597,26 @@ def _restore_routed_revision(
     namespace: str,
     release: str,
     revision: int,
-    fallback: dict,
     *,
     monotonic: Callable[[], float],
     sleep: Callable[[float], None],
-) -> None:
+) -> dict:
     _rollback_to_revision(runner, release, namespace, revision)
+    primary_now = _deployment(runner, namespace, release)
+    fallback_now = _deployment(runner, namespace, f"{release}-fallback")
+    if not primary_now or not fallback_now:
+        raise RuntimeError("routed Helm revision did not restore both diarizer deployments")
+    if not _images(primary_now) or _images(primary_now) != _images(fallback_now):
+        raise RuntimeError("routed Helm revision restored mismatched primary and fallback images")
     _wait_for_fallback_routed(
         runner,
         namespace,
         release,
-        fallback,
+        fallback_now,
         monotonic=monotonic,
         sleep=sleep,
     )
+    return fallback_now
 
 
 def _wait_for_steady_release(
@@ -876,9 +946,22 @@ def deploy(
         raise ValueError("image digest must be sha256:<64 lowercase hex>")
 
     fallback_name = f"{release}-fallback"
+    routed_revision_checkpoint = _read_routed_revision_checkpoint(runner, release, namespace)
     fallback = _deployment(runner, namespace, fallback_name)
     routed_revision: int | None = None
-    if fallback and int(fallback.get("spec", {}).get("replicas") or 0) > 0:
+    fallback_is_live = bool(fallback and int(fallback.get("spec", {}).get("replicas") or 0) > 0)
+
+    # Check the durable checkpoint and Helm's operation state before deciding
+    # that the fallback Deployment is absent or already routed. Final retirement
+    # removes the Deployment before the post-upgrade HPA gate can complete.
+    pending_operation = False
+    pending_previous_revision: int | None = None
+    if routed_revision_checkpoint is not None or fallback_is_live:
+        pending_operation, pending_previous_revision = _pending_helm_operation(
+            runner, release, namespace
+        )
+
+    if fallback_is_live:
         primary = _deployment(runner, namespace, release)
         if not primary:
             raise RuntimeError("fallback exists without the primary deployment; refusing production rollout")
@@ -886,25 +969,38 @@ def deploy(
         old_fallback_images = _images(fallback)
         if not old_images or old_images != old_fallback_images:
             raise RuntimeError("primary and serving fallback images differ; refusing to change live routing")
-        pending_previous_revision = _pending_upgrade_previous_revision(
-            runner, release, namespace
-        )
-        if pending_previous_revision is not None:
-            print(
-                "Found an interrupted Helm detach; rolling back to the previous revision and verifying shared routing."
+
+    if routed_revision_checkpoint is not None:
+        if not fallback_is_live or pending_operation or not _fallback_route_is_ready(
+            runner, namespace, release, fallback
+        ):
+            print("Recovering the interrupted diarizer retirement from its routed Helm checkpoint.")
+            fallback = _restore_routed_revision(
+                runner,
+                namespace,
+                release,
+                routed_revision_checkpoint,
+                monotonic=monotonic,
+                sleep=sleep,
             )
-            _restore_routed_revision(
+    elif fallback_is_live:
+        if pending_operation:
+            if pending_previous_revision is None:
+                raise RuntimeError(
+                    "Helm has a pending operation and no prior revision to restore the fallback route"
+                )
+            print("Found an interrupted Helm detach; rolling back and verifying the fallback route.")
+            fallback = _restore_routed_revision(
                 runner,
                 namespace,
                 release,
                 pending_previous_revision,
-                fallback,
                 monotonic=monotonic,
                 sleep=sleep,
             )
         elif not _fallback_route_is_ready(runner, namespace, release, fallback):
             print("Found an interrupted detach; restoring the shared route before restarting the drain.")
-            _restore_fallback_routing(
+            fallback = _restore_fallback_routing(
                 runner,
                 namespace,
                 release,
@@ -914,6 +1010,16 @@ def deploy(
                 monotonic=monotonic,
                 sleep=sleep,
             )
+
+    fallback_is_live = bool(fallback and int(fallback.get("spec", {}).get("replicas") or 0) > 0)
+    if fallback_is_live:
+        primary = _deployment(runner, namespace, release)
+        if not primary:
+            raise RuntimeError("fallback exists without the primary deployment; refusing production rollout")
+        old_images = _images(primary)
+        old_fallback_images = _images(fallback)
+        if not old_images or old_images != old_fallback_images:
+            raise RuntimeError("primary and serving fallback images differ; refusing to change live routing")
         if not _external_hpa_metric_available(runner, namespace):
             raise RuntimeError(
                 f"external HPA metric {EXTERNAL_HPA_METRIC} is empty or unavailable; keeping the fallback"
@@ -964,6 +1070,7 @@ def deploy(
             sleep=sleep,
         )
         routed_revision = _current_release_revision(runner, release, namespace)
+        _write_routed_revision_checkpoint(runner, release, namespace, routed_revision)
 
         # Render the routing-only overlay against the effective live Helm values
         # and reject any pod-template delta before it reaches the API server.
@@ -1059,7 +1166,6 @@ def deploy(
                     namespace,
                     release,
                     routed_revision,
-                    fallback,
                     monotonic=monotonic,
                     sleep=sleep,
                 )
@@ -1068,6 +1174,7 @@ def deploy(
                     f"steady rollout failed ({rollout_error}); rollback to routed revision failed ({restore_error})"
                 ) from rollout_error
         raise
+    _delete_routed_revision_checkpoint(runner, release, namespace)
 
 
 def main() -> int:

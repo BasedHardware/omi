@@ -148,10 +148,13 @@ done
 The helper returns success only after the HPA reports the one-replica floor and
 external metric in `status.currentMetrics`, the external sample is available,
 `ScalingActive` is true, and the fallback is retired. It detects and recovers an
-interrupted Helm detach before a fresh drain. A timeout, missing metric sample,
-unattached Gateway policy, or unavailable NEG/backend-service read fails the
-command and restores the shared fallback route if detach had begun and live image
-parity still holds. If the images differ, it refuses to reattach the fallback.
+interrupted retirement before a fresh drain. Before detachment it persists the
+routed Helm revision in a namespaced checkpoint ConfigMap, which it removes only
+after final HPA qualification and fallback retirement succeed. A timeout,
+missing metric sample, unattached Gateway policy, or unavailable NEG/backend-service
+read fails the command and restores the shared fallback route if detach had
+begun and live image parity still holds. If the images differ, it refuses to
+reattach the fallback.
 The steady install command below is the direct install path only when no serving
 fallback Deployment exists.
 
