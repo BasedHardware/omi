@@ -151,9 +151,9 @@ def apply_one(store, artifacts, sid, uid, key, decision, digest, attestation, pa
             gpu_padded_retry_empty=attestation,
         )
     item = WorkItem(**{f.name: job[f.name] for f in fields(WorkItem) if f.name in job})
-    uri = artifacts.find_recovery_result(item, marker['token'])
-    if uri:
-        payload = artifacts.load_result(item, uri)
+    recovered = artifacts.recover_result(item, marker['token'])
+    if recovered is not None:
+        uri, payload = recovered
         require(result_outcome(payload) == decision, 'artifact_outcome_changed')
     else:
         _, duration, spans = inspect_audio(item, artifacts.fetch_audio(item))

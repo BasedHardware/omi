@@ -1,21 +1,46 @@
-"""Count Firestore RPCs from the Go replay process and forward them to the emulator."""
+"""Count Firestore RPCs through a loopback forwarder and send them to the emulator.
+
+The batch replay meter owns this proxy. It used to live in the ordinary-sync
+replay harness.
+"""
 
 from __future__ import annotations
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
 import grpc
 from google.cloud.firestore_v1.types import firestore
 
-from testing.finalization_replay.metrics import (
+from testing.firestore_operation_meter import (
     batch_privacy_read_count,
     direct_write_document_name,
     query_document_name,
 )
 
-from testing.finalization_replay.read_sources import ReadSources
-from testing.finalization_replay.r7_privacy_trace import PrivacySources
+
+class ReadSources:
+    def __init__(self):
+        self._counts = Counter()
+        self._lock = Lock()
+
+    def record(self, resource, call_site):
+        _, separator, path = (resource or '').partition('/documents/')
+        with self._lock:
+            self._counts[path if separator else '', call_site] += 1
+
+
+class PrivacySources:
+    def __init__(self):
+        self.counts = Counter()
+        self.lock = Lock()
+
+    def record(self, operation, site, count=1):
+        if count:
+            with self.lock:
+                self.counts[operation, site] += count
+
 
 # Bound loopback calls to less than the worker subprocess timeout. grpcio
 # 1.66 returns a finite-looking seconds value (~9e18) when the incoming RPC

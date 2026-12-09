@@ -1,6 +1,8 @@
 """Rollback-read guard for the dormant claim-attempt rule (R-20261203-08)."""
 
+import base64
 import json
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -8,11 +10,25 @@ import pytest
 
 from database.outbox import Outcome
 from database.outbox_firestore import FirestoreEnrichmentOutbox
-from testing.finalization_replay.corpus import unpack
 from tests.integration.test_sync_reprocess_emulator import loopback_only_network, store  # noqa: F401
 from utils.enrichment.consumer import EnrichmentConsumer
 from utils.sync import reprocess
 from utils.workers.consumer import run_push
+
+
+def unpack(value):
+    if isinstance(value, list):
+        return [unpack(item) for item in value]
+    if isinstance(value, dict):
+        if value.keys() == {'$timestamp'}:
+            stamp = datetime.fromisoformat(value['$timestamp'])
+            if stamp.utcoffset() is None:
+                raise ValueError('fixture timestamp requires a timezone')
+            return stamp
+        if value.keys() == {'$bytes'}:
+            return base64.b64decode(value['$bytes'], validate=True)
+        return {name: unpack(item) for name, item in value.items()}
+    return value
 
 
 @pytest.mark.integration

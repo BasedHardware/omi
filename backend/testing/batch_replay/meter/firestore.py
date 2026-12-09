@@ -1,10 +1,10 @@
-"""Caller-attributed measured Firestore windows, using the finalization replay proxy."""
+"""Caller-attributed measured Firestore windows."""
 
 from contextlib import ExitStack, contextmanager
 from threading import Event
 import re
 
-from testing.finalization_replay.firestore_proxy import FirestoreProxy
+from testing.batch_replay.meter.firestore_proxy import FirestoreProxy
 
 
 def _require_emulator(target: str):

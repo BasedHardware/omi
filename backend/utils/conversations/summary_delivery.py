@@ -681,8 +681,13 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
         closed_latency = None
         if server_accepted is not None and isinstance(finished, datetime) and finished.timestamp() <= current:
             closed_latency = max(0, current - max(server_accepted, finished.timestamp()))
+        go_batch_latency = None
+        go_accepted = _timestamp(existing.get('go_batch_last_accepted_at'))
+        if go_accepted is not None and isinstance(finished, datetime) and finished.timestamp() <= current:
+            go_batch_latency = max(0, current - max(go_accepted, finished.timestamp()))
         ordinary_sync = (
             closed_latency is not None
+            and not existing.get('sync_batch_session_id')
             and field(write.get('relevance_decision'), 'trigger') == 'sync_update'
             and python_ordinary_sync_source(existing, status=write['status'])
         )
@@ -692,6 +697,7 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
             present=rich,
             latency=max(0, current - accepted) if accepted is not None else None,
             closed_latency=closed_latency,
+            go_batch_latency=go_batch_latency,
             population='ordinary_sync' if ordinary_sync else 'other',
             # v3 rows publish a preview first; their notes commit owns the observation.
             processed=(
@@ -758,6 +764,8 @@ def emit(receipt: Row | None) -> None:
         LATENCY.labels(receipt['lane']).observe(receipt['latency'])
     if receipt['present'] and receipt.get('closed_latency') is not None:
         CLOSED_LATENCY.labels(receipt['lane'], 'python', receipt['population']).observe(receipt['closed_latency'])
+    if receipt['present'] and receipt.get('go_batch_latency') is not None:
+        CLOSED_LATENCY.labels(receipt['lane'], 'go', 'batch_session').observe(receipt['go_batch_latency'])
     if receipt['present']:
         observe_processed(receipt['lane'], receipt.get('processed'))
     elif receipt.get('unsummarized'):

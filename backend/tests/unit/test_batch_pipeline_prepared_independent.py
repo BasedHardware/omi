@@ -377,8 +377,10 @@ def test_uncertain_takeover_reconciles_only_the_artifact(setup, monkeypatch, leg
         == 'running_held'
     )
     artifacts.persist_recovery_result.side_effect = None
-    artifacts.find_recovery_result.return_value = 'gs://synthetic/reconciled'
-    artifacts.load_result.return_value = artifacts.persist_recovery_result.call_args.args[1]
+    artifacts.recover_result.return_value = (
+        'gs://synthetic/reconciled',
+        artifacts.persist_recovery_result.call_args.args[1],
+    )
     assert (
         prepared_independent_one(
             store, artifacts, 'bad', binding.owner_id, 190.0, server_flags=SERVING_ENV, clock=lambda: 102
