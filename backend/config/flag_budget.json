@@ -24,7 +24,7 @@
     "config/batch_language_recovery.py": "planscost"
   },
   "seed_review_by": "2026-11-15",
-  "budget": 148,
+  "budget": 147,
   "names": {
     "ENRICHMENT_AGE_GATE_UNPARK_ENABLED": {
       "owner": "refactor-lead",
@@ -1235,9 +1235,6 @@
       "review_by": "2026-12-06",
       "reason": "capture-clamp graduation or permanent budget decision pending on SCA-3850"
     },
-    "SYNC_INLINE_BACKFILL_CONCURRENCY": {
-      "seeded": "2026-10-25"
-    },
     "SYNC_LIVE_OVERLAP_ENABLED": {
       "seeded": "2026-10-25"
     },
@@ -1513,6 +1510,10 @@
       "replaced_by": null
     },
     "SYNC_LEGACY_COMPLETION_CONVERGENCE": {
+      "on": "2026-12-09",
+      "replaced_by": null
+    },
+    "SYNC_INLINE_BACKFILL_CONCURRENCY": {
       "on": "2026-12-09",
       "replaced_by": null
     }

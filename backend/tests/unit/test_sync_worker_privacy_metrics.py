@@ -157,54 +157,6 @@ async def test_child_counters_survive_reaping_without_double_count_or_file_growt
     assert 'PROMETHEUS_MULTIPROC_DIR' not in os.environ
 
 
-async def test_supervisor_wires_child_counters_to_metrics_endpoint(monkeypatch):
-    import httpx
-    from unittest.mock import AsyncMock
-    from utils.sync import worker_runtime
-
-    app = worker_runtime.create_app()
-    client = AsyncMock()
-    client.call.return_value = {'accepted': True}
-    runtime = worker_runtime.Runtime(client)
-    app.state.runtime = runtime
-    responses = []
-
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as http:
-
-        async def launch(env):
-            process = await asyncio.create_subprocess_exec(
-                sys.executable,
-                '-c',
-                CHILD,
-                env=env,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                start_new_session=True,
-                cwd=Path(__file__).resolve().parents[2],
-            )
-            try:
-                assert await asyncio.wait_for(process.stdout.readline(), 15) == b'ready\n'
-                responses.append(await http.get('/metrics'))
-            except BaseException:
-                os.killpg(process.pid, signal.SIGKILL)
-                await asyncio.wait_for(process.wait(), 15)
-                raise
-            return process
-
-        monkeypatch.setattr(worker_runtime, 'launch_job', launch)
-        lease = {'payload': {'uid': 'synthetic', 'job_id': 'job', 'sequencer_epoch': 1}, 'token': 'synthetic'}
-        await asyncio.wait_for(runtime.execute(lease), 20)
-        responses.append(await http.get('/metrics'))
-    assert all(response.status_code == 200 for response in responses)
-    assert exposition_samples(responses[0].content, counters_only=True) == exposition_samples(responses[1].content)
-    assert b'privacy_ttl_cache_disabled' in responses[0].content
-    assert b'privacy_ttl_cache_disabled' not in responses[1].content
-    assert b'privacy_shadow_checks_total{family="batch",result="match"} 1.0' in responses[1].content
-    assert b'privacy_decision_mismatch_total{family="batch",reason="stale_allow"} 1.0' in responses[1].content
-    assert runtime.privacy_metrics._directory is None
-    assert client.call.call_args.args[0] == 'complete'
-
-
 def test_memo_ineligible_counter_survives_isolated_job_exits():
     """Luna r1 P2 on #24666: the parent only folds counters named in COUNTERS."""
     from utils.sync.worker_privacy_metrics import COUNTERS

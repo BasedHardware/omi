@@ -215,9 +215,7 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
 
     gate = workflow.split('  merge-gate:\n', 1)[1]
     assert 'name: Backend Hermetic Merge Gate' in gate
-    pipeline_lab = workflow.split('  pipeline-lab-scenarios:\n', 1)[1].split(
-        '\n  replay-harness-phase0a-gauntlet:\n', 1
-    )[0]
+    pipeline_lab = workflow.split('  pipeline-lab-scenarios:\n', 1)[1].split('\n  hermetic-e2e-merge-group:\n', 1)[0]
     assert "github.event_name != 'pull_request'" in pipeline_lab
     assert "github.event_name != 'push'" in pipeline_lab
     merge_gate = gate.split('\n  post-merge-failure-issues:\n', 1)[0]
@@ -295,9 +293,9 @@ def test_hermetic_e2e_tokenizer_warmup_is_cached_and_bounded() -> None:
 def test_hermetic_gauntlet_redis_apt_installs_are_bounded() -> None:
     workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
 
-    assert workflow.count(_REDIS_APT_UPDATE) == 3
-    assert workflow.count(_REDIS_APT_INSTALL) == 3
-    assert workflow.count('Dir::Etc::sourceparts "-"') == 3
+    assert workflow.count(_REDIS_APT_UPDATE) == 2
+    assert workflow.count(_REDIS_APT_INSTALL) == 2
+    assert workflow.count('Dir::Etc::sourceparts "-"') == 2
     assert 'sudo apt-get install --yes redis-server' not in workflow
 
 
