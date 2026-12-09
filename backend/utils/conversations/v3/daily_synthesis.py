@@ -7,7 +7,8 @@ the existing ``daily_summary`` model: no extra hop. ``summary_fields`` maps the 
 shape and validates it against ``DailySummaryResponse``; None (off, nothing admitted, an unusable reply or a
 provider error) sends the caller to the legacy generator, and a failure is counted as a fallback. Over
 ``MAX_EPISODES``, the newest episodes are kept. A card under the Home word minimum stays out unless it carries an
-action item, and the reply names at most ``MAX_THREADS`` threads (each one or more episodes) as highlights.
+action item, and the reply names at most ``MAX_THREADS`` threads (each one or more episodes) as highlights. Each
+episode carries its rounded duration, and a conversation id is kept only in the first thread that names it.
 
 Rows from before the local day are not a window bug here: the caller reads the since-last-recap window
 (``utils.other.recap_window``), which starts where the previous stored recap ended.
@@ -35,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 CLOCK_ANOMALY = timedelta(hours=4)
 MAX_EPISODES = 80
-MAX_THREADS = 8
+MAX_THREADS = 10
 # ``database.auth.get_user_name``'s default for an account with no name.
 UNNAMED_OWNER = 'the user'
 
@@ -53,8 +54,15 @@ Return strictly valid JSON:
 }
 
 Rules:
-- "threads": at most 8, the day's most consequential threads, in time order. Merge the episodes of one thread into one
-  entry listing all their ids; never list every episode, and leave out passing fragments.
+- "threads": up to 8-10 of the day's most consequential threads, targeting about 8, in time order. Merge the episodes
+  of one thread into one entry listing all their ids; never list every episode, and leave out passing fragments.
+  Each episode id belongs to at most one thread.
+- Merge episodes only when they share the same actual subject, never because they happened close together in time.
+  Keep unrelated subjects (for example a database migration and app visuals, or personal taxes and a company
+  wind-down) in separate threads.
+- "duration" is each episode's length. Never omit a major conversation (30 minutes or longer), a cluster of 3 or
+  more episodes on one theme or event, or any concrete decision or discussion about money, spend, pricing,
+  contracts, or hiring. When the thread limit is tight, at minimum name such a cluster in "day_narrative".
 - Deduplicate themes that recur across multiple episodes into one coherent thread.
 - Keep owner vs other people's facts strictly distinct; omit uncertain identity guesses rather than inventing names.
 - Never include media, bystander, or noise artifacts (they are already excluded upstream)."""
@@ -130,6 +138,12 @@ def messages(
 ) -> list[tuple[str, str]]:
     """The prompt. Episodes carry short positional ids ("1", "2", ...) that ``summary_fields`` maps back."""
 
+    def minutes(row: Any) -> str:
+        began, ended = _utc(_field(row, 'started_at')), _utc(_field(row, 'finished_at'))
+        if began is None or ended is None or ended < began:
+            return ''
+        return f'{round((ended - began).total_seconds() / 60)}m'
+
     def local(row: Any) -> str:
         began = _utc(_field(row, 'started_at'))
         return f'{began.astimezone(tz):%H:%M}' if began else '--:--'
@@ -141,6 +155,7 @@ def messages(
             {
                 'id': str(number),
                 'local_time': local(row),
+                'duration': minutes(row),
                 'title': str(_structured(row, 'title') or ''),
                 # The canonical body (app result, overview or sections), as ``conversations_to_string`` reads it.
                 'overview': select_primary_summary(row).content,
@@ -165,16 +180,22 @@ def parse(content: str) -> dict[str, Any]:
     # "threads" (ids lists); an "episodes" reply (one id each) is read the same way.
     rows = data.get('threads') if isinstance(data.get('threads'), list) else data.get('episodes')
     ids_of = lambda item: item['ids'] if isinstance(item.get('ids'), list) else [item.get('id')]
-    threads = [
-        {
-            'ids': [str(i) for i in ids_of(item) if i],
-            'local_time': str(item.get('local_time') or ''),
-            'title': str(item.get('title') or ''),
-            'one_liner': ' '.join(str(item.get('one_liner') or '').split()[:20]),
-        }
-        for item in (rows if isinstance(rows, list) else [])
-        if isinstance(item, Mapping)
-    ]
+    seen: set[str] = set()
+    threads = []
+    for item in rows if isinstance(rows, list) else []:
+        if not isinstance(item, Mapping):
+            continue
+        # One id, one thread: the first thread that names an episode keeps it; a later thread drops it.
+        ids = [i for i in dict.fromkeys(str(i) for i in ids_of(item) if i) if i not in seen]
+        seen.update(ids)
+        threads.append(
+            {
+                'ids': ids,
+                'local_time': str(item.get('local_time') or ''),
+                'title': str(item.get('title') or ''),
+                'one_liner': ' '.join(str(item.get('one_liner') or '').split()[:20]),
+            }
+        )
     voice = data.get('voice_work_summary')
     return {
         'headline': ' '.join(str(data['headline']).split()),

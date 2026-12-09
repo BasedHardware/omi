@@ -755,18 +755,61 @@ def test_synthesis_leaves_out_sub_minimum_fragments_unless_they_carry_an_action_
     assert [row.id for row in episodes] == ['synthetic-1', 'synthetic-2']
 
 
-def test_synthesis_asks_for_at_most_eight_merged_threads():
-    assert '"threads": [{"ids"' in daily_synthesis.DAILY_SYNTHESIS_SYSTEM_PROMPT
-    assert 'at most 8' in daily_synthesis.DAILY_SYNTHESIS_SYSTEM_PROMPT
-    assert '"episodes": [{"id"' not in daily_synthesis.DAILY_SYNTHESIS_SYSTEM_PROMPT
+def test_synthesis_asks_for_up_to_ten_merged_threads_with_recall_and_subject_rules():
+    prompt = daily_synthesis.DAILY_SYNTHESIS_SYSTEM_PROMPT
+    assert '"threads": [{"ids"' in prompt
+    assert 'up to 8-10' in prompt and 'targeting about 8' in prompt
+    assert '"episodes": [{"id"' not in prompt
+    assert '30 minutes or longer' in prompt and '3 or\n  more episodes' in prompt
+    assert 'money, spend, pricing,\n  contracts, or hiring' in prompt
+    assert 'share the same actual subject, never because they happened close together' in prompt
+    assert 'Each episode id belongs to at most one thread' in prompt
+    assert 'Never include media, bystander, or noise artifacts' in prompt
 
 
-def test_synthesis_threads_map_validated_ids_and_cap_at_eight():
-    day = [_episode(number, minutes=number) for number in range(1, 13)]
+def test_synthesis_episodes_carry_rounded_duration():
+    flagship = _episode(1, minutes=0)
+    flagship.finished_at = flagship.started_at + timedelta(minutes=43, seconds=40)
+    fragment = _episode(2, minutes=60)
+    fragment.finished_at = fragment.started_at + timedelta(seconds=100)
+    unknown = _episode(3, minutes=90)  # no finished_at
+    skewed = _episode(4, minutes=120)
+    skewed.finished_at = skewed.started_at - timedelta(minutes=1)
+    body = json.loads(daily_synthesis.messages([flagship, fragment, unknown, skewed], [], timezone.utc)[-1][1])
+    assert [row['duration'] for row in body['episodes']] == ['44m', '2m', '', '']
+
+
+def test_synthesis_keeps_each_conversation_id_in_its_first_thread_only():
+    day = [_episode(number, minutes=number) for number in range(1, 5)]
+    end = START + timedelta(hours=12)
+    threads = [
+        {'ids': ['1', '2'], 'local_time': '09:01', 'title': 'Devices', 'one_liner': 'x'},
+        {'ids': ['2', '3'], 'local_time': '09:03', 'title': 'Finances', 'one_liner': 'y'},
+        {'ids': ['1', '2'], 'local_time': '09:04', 'title': 'Repeat', 'one_liner': 'z'},
+        {'ids': ['4'], 'local_time': '09:04', 'title': 'Other', 'one_liner': 'w'},
+    ]
+    reply = {**REPLY, 'threads': threads}
+    reply.pop('episodes')
+    parsed = daily_synthesis.parse(json.dumps(reply))
+    assert [t['ids'] for t in parsed['threads']] == [['1', '2'], ['3'], [], ['4']]
+    fields = daily_synthesis.summary_fields(
+        'u', day, tz=timezone.utc, start=START, end=end, invoke=lambda p: json.dumps(reply)
+    )
+    assert fields is not None
+    assert [h['topic'] for h in fields['highlights']] == ['Devices', 'Finances', 'Other']
+    assert [h['conversation_ids'] for h in fields['highlights']] == [
+        ['synthetic-1', 'synthetic-2'],
+        ['synthetic-3'],
+        ['synthetic-4'],
+    ]
+
+
+def test_synthesis_threads_map_validated_ids_and_cap_at_ten():
+    day = [_episode(number, minutes=number) for number in range(1, 15)]
     end = START + timedelta(hours=12)
     threads = [{'ids': ['1', '2', '2', '99'], 'local_time': '09:01', 'title': 'Merged', 'one_liner': 'One thread.'}]
     threads.append({'ids': ['77'], 'local_time': '09:02', 'title': 'Invented', 'one_liner': 'Nothing.'})
-    threads += [{'ids': [str(n)], 'local_time': '10:00', 'title': f'T{n}', 'one_liner': 'x'} for n in range(3, 13)]
+    threads += [{'ids': [str(n)], 'local_time': '10:00', 'title': f'T{n}', 'one_liner': 'x'} for n in range(3, 15)]
     reply = {**REPLY, 'threads': threads}
     reply.pop('episodes')
     fields = daily_synthesis.summary_fields(
@@ -774,7 +817,7 @@ def test_synthesis_threads_map_validated_ids_and_cap_at_eight():
     )
     assert fields is not None
     highlights = fields['highlights']
-    assert len(highlights) == daily_synthesis.MAX_THREADS == 8
+    assert len(highlights) == daily_synthesis.MAX_THREADS == 10
     assert highlights[0]['conversation_ids'] == ['synthetic-1', 'synthetic-2']
     assert 'Invented' not in json.dumps(fields)
     supplied = {row.id for row in day}
