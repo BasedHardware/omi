@@ -314,8 +314,10 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   }
 
   /// Called by the on-device runner around a batch.
-  void markRun({required bool running}) {
-    if (!running) _lastRunAt = _clock();
+  /// [completed] is false for a run cut short by heat: it must not start the "Every few hours"
+  /// interval, or the rest of the queue would wait hours after the phone cools.
+  void markRun({required bool running, bool completed = true}) {
+    if (!running && completed) _lastRunAt = _clock();
     if (_isTranscribing == running) return;
     _isTranscribing = running;
     notifyListeners();

@@ -257,10 +257,19 @@ class PurePollingSocket implements IPureSocket {
       _bufferingSince = null;
       _consecutiveFailures = 0;
       _nextAttemptAt = null;
-      if (result?.audioEndSeconds != null) _audioOffsetSeconds = result!.audioEndSeconds!;
+      // The next request starts where this one's audio ended, silence included. Providers that
+      // report no end time are moved by the source duration actually sent: the last segment's end
+      // would place everything after a quiet stretch too early, more so now that a backlog is
+      // split into several requests. Formats with no source clock keep the segment-end fallback.
+      final sentSeconds = _sourceSeconds(frames);
+      if (result?.audioEndSeconds != null) {
+        _audioOffsetSeconds = result!.audioEndSeconds!;
+      } else if (sentSeconds > 0) {
+        _audioOffsetSeconds = audioStartSeconds + sentSeconds;
+      }
       if (result != null && result.isNotEmpty) {
-        if (result.segments.isNotEmpty) {
-          _audioOffsetSeconds = result.audioEndSeconds ?? result.segments.last.end;
+        if (result.segments.isNotEmpty && result.audioEndSeconds == null && sentSeconds == 0) {
+          _audioOffsetSeconds = result.segments.last.end;
         }
         final segmentsJson =
             result.segments.where((s) => s.text.trim().isNotEmpty).map((s) => s.toTranscriptSegmentJson()).toList();
@@ -318,9 +327,25 @@ class PurePollingSocket implements IPureSocket {
       seconds += transcoder.sourceSeconds(_audioFrames[count]);
       count++;
     }
+    // A remainder too small to be sent on its own rides with this request. Left behind, the last
+    // flush of a disconnect would skip it and stop() would discard it.
+    var restBytes = 0;
+    for (var i = count; i < _audioFrames.length && restBytes < config.minBufferSizeBytes; i++) {
+      restBytes += _audioFrames[i].length;
+    }
+    if (restBytes < config.minBufferSizeBytes) count = _audioFrames.length;
     final frames = _audioFrames.sublist(0, count);
     _audioFrames.removeRange(0, count);
     return frames;
+  }
+
+  double _sourceSeconds(List<Uint8List> frames) {
+    final transcoder = config.transcoder ?? PassThroughTranscoder();
+    var seconds = 0.0;
+    for (final frame in frames) {
+      seconds += transcoder.sourceSeconds(frame);
+    }
+    return seconds;
   }
 
   /// Wait before the next timer attempt: one flush interval after the first failure, doubling to
@@ -338,12 +363,8 @@ class PurePollingSocket implements IPureSocket {
   /// Audio the provider refused is not sent again. The timeline still moves past it so the next
   /// chunk keeps its true start time.
   void _dropRejectedFrames(List<Uint8List> frames, SttProviderFailure failure) {
-    final transcoder = config.transcoder ?? PassThroughTranscoder();
-    var droppedBytes = 0;
-    for (final frame in frames) {
-      droppedBytes += frame.length;
-      _audioOffsetSeconds += transcoder.sourceSeconds(frame);
-    }
+    final droppedBytes = frames.fold<int>(0, (sum, frame) => sum + frame.length);
+    _audioOffsetSeconds += _sourceSeconds(frames);
     final serviceId = config.serviceId ?? 'Polling';
     CustomSttLogService.instance.warning(
       serviceId,

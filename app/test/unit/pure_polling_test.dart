@@ -295,6 +295,56 @@ void main() {
     expect(socket.bufferedBytes, 0);
   });
 
+  test('a tail too small to send alone rides with the last bounded request', () async {
+    final provider = _FakeSttProvider();
+    final socket = PurePollingSocket(
+      config: AudioPollingConfig(
+        bufferDuration: const Duration(seconds: 5),
+        minBufferSizeBytes: 250,
+        transcoder: RawPcmTranscoder(sampleRate: 100),
+        maxRequestAudio: const Duration(seconds: 2),
+      ),
+      sttProvider: provider,
+    );
+    socket.setListener(_FakeListener());
+    await socket.connect();
+    for (var i = 1; i <= 5; i++) {
+      socket.send(second(i));
+    }
+
+    await socket.disconnect();
+    expect(provider.receivedCalls, [
+      [...second(1), ...second(2)],
+      [...second(3), ...second(4), ...second(5)],
+    ]);
+    expect(socket.bufferedBytes, 0, reason: 'stop() would discard anything left here');
+  });
+
+  test('the timeline moves by the audio sent, not by where the last words ended', () async {
+    // Speech in the first second of a three-second request, then quiet. No end time from the provider.
+    final provider = _FakeSttProvider()
+      ..enqueueSuccess(hi)
+      ..enqueueSuccess(SttTranscriptionResult(segments: []))
+      ..enqueueSuccess(hi);
+    final socket = PurePollingSocket(config: clocked(), sttProvider: provider);
+    socket.setListener(_FakeListener());
+    await socket.connect();
+
+    for (var i = 1; i <= 3; i++) {
+      socket.send(second(i));
+    }
+    await socket.flushNow();
+    expect(socket.audioOffset, 3.0, reason: 'two quiet seconds after the words still passed');
+
+    socket.send(second(4));
+    await socket.flushNow();
+    expect(socket.audioOffset, 4.0, reason: 'a silent request moves the timeline too');
+
+    socket.send(second(5));
+    await socket.flushNow();
+    expect(socket.audioOffset, 5.0);
+  });
+
   test('disconnect stops draining at the first failure instead of looping', () async {
     final provider = _FakeSttProvider()..alwaysThrow(Exception('still down'));
     final socket = PurePollingSocket(
