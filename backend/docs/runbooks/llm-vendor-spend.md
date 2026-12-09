@@ -125,3 +125,32 @@ External OpenAI cash does not appear in that export; retain vendor costs as its
 billing proof and check GCP for offsetting costs. For Vertex embeddings compare
 net cost of `Large Text Embedding Model - Predictions`. Verify export freshness;
 partial dates and lagging vendor tables cannot confirm realized savings.
+
+## Daily OpenAI cache-write and Flex alert
+
+`omi-openai-cache-flex-daily` evaluates the rolling 24-hour spend population in
+the production Grafana OpenAI Spend group. Margin owns the warning, which uses
+the Services Alerting Telegram contact and repeats every 24 hours while firing.
+Each alert identifies the affected lane, model, and reason. A major lane has at
+least 1M prompt tokens per day for the cache-write test. The Flex test uses
+1,000 provider-confirmed attempts per day and 7,000 in the preceding week. It
+fires when today's Flex share falls at least 5 percentage points and below half
+the preceding week's share. An active lane with known standard-tier observations
+and zero Flex observations has zero Flex share. Missing usage or an unreported
+service tier is excluded.
+
+After the production gateway release, apply the committed rule through the
+production Grafana provisioning workflow. Read back UID
+`omi-openai-cache-flex-daily` to confirm that it is unpaused and that the
+receiver routes to the Margin desk. Replay the checked-in instant expression
+against the in-cluster Prometheus datasource before counting the alert as
+verified. For the release readback, anchor a complete post-rollout 24-hour
+window. Report cache-write tokens divided by prompt tokens, and billed Flex
+attempts divided by all attempts with a provider-confirmed tier. Include the
+counts, the gateway build identity and the window in SCA-7487.
+
+The 2026-12-09 01:06 UTC synthetic replay evaluated the committed expression
+with synthetic input totals on the production Prometheus engine. A 96.6%
+write share and a Flex drop from 20% to 0% triggered both reasons. A 50%
+write share with steady Flex, 999 known-tier attempts, and a zero Flex
+baseline each stayed quiet. This receipt covers query evaluation.

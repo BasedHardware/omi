@@ -316,6 +316,11 @@ jobs:
           uv pip sync pylock.toml --python .venv/bin/python
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
+      - name: Verify production LLM cache policies and prefix floors
+        if: matrix.shard == 1
+        working-directory: backend
+        run: python -m scripts.check_gateway_cache_contract
+
       - name: Identify native audio package cache
         id: native-audio-image
         run: echo "imageos=${ImageOS:?}" >> "$GITHUB_OUTPUT"

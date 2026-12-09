@@ -1,0 +1,113 @@
+[
+  {
+    "uid": "omi-openai-cache-flex-daily",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "OpenAI Spend",
+    "title": "OpenAI daily cache writes or Flex regression",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "label_replace((((sum by (lane_id, model) (increase(llm_gateway_accounted_tokens_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",token_type=\"cache_write\"}[24h])) / sum by (lane_id, model) (increase(llm_gateway_accounted_tokens_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",token_type=\"prompt\"}[24h]))) > 0.50) and (sum by (lane_id, model) (increase(llm_gateway_accounted_tokens_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",token_type=\"prompt\"}[24h])) >= 1000000)), \"reason\", \"cache_write\", \"lane_id\", \".+\") or label_replace((((((sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=\"flex\"}[168h] offset 24h)) or (0 * sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[168h] offset 24h)))) / sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[168h] offset 24h))) - ((sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=\"flex\"}[24h])) or (0 * sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[24h])))) / sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[24h])))) >= 0.05) and (((sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=\"flex\"}[24h])) or (0 * sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[24h])))) / sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[24h]))) < (0.5 * ((sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=\"flex\"}[168h] offset 24h)) or (0 * sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[168h] offset 24h)))) / sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[168h] offset 24h))))) and (sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[24h])) >= 1000) and (sum by (lane_id, model) (increase(llm_gateway_accounted_attempts_total{provider=\"openai\",payer=\"omi\",lane_id!=\"unknown\",api_surface=\"openai_chat_completions\",usage_status=\"confirmed\",traffic_type=~\"default|standard|flex|priority\"}[168h] offset 24h)) >= 7000)), \"reason\", \"flex_drop\", \"lane_id\", \".+\")",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "B"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "B",
+          "type": "threshold"
+        }
+      }
+    ],
+    "updated": "2026-12-08T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "10m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "A major OpenAI lane exceeded the cache-write threshold or lost Flex share in the last 24 hours.",
+      "threshold": "Cache writes above 50% with at least 1M daily prompt tokens, or a drop in Flex share of at least 5 percentage points and below half its previous seven-day level.",
+      "scope": "Omi-paid OpenAI chat attempts with persisted gateway accounting. Flex compares provider-reported tiers among confirmed attempts with at least 1,000 this day and 7,000 in the preceding seven days. Missing observations do not count as zero attempts.",
+      "verification": "Replay the exact PromQL against the production Prometheus source with the date and thresholds in the LLM vendor spend runbook.",
+      "user_impact": "Sustained excess cache writes and loss of Flex raise the cost of serving the affected lane.",
+      "safe_next_action": "Margin desk should confirm usage and release timing, then check the lane cache breakpoint, background intent and Standard fallback rate.",
+      "runbook": "backend/docs/runbooks/llm-vendor-spend.md"
+    },
+    "labels": {
+      "severity": "warning",
+      "component": "llm-gateway",
+      "alert_identity": "omi-openai-cache-flex-daily",
+      "impact": "infrastructure",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "margin",
+      "owner_issue": "SCA-7487"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname",
+        "lane_id",
+        "model",
+        "reason"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h"
+    },
+    "record": null
+  }
+]
