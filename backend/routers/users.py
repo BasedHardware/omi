@@ -19,7 +19,7 @@ import asyncio
 import pytz
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import Aborted, NotFound
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from database import (
@@ -823,6 +823,12 @@ def delete_person_endpoint(person_id: str, uid: str = Depends(auth.get_current_u
         delete_person(uid, person_id)
     except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as error:
         raise account_gate_busy_http_exception() from error
+    except Aborted as error:
+        raise account_gate_busy_http_exception() from error
+    except ValueError as error:
+        if re.fullmatch(r"Failed to commit transaction in \d+ attempts\.?", str(error)):
+            raise account_gate_busy_http_exception() from error
+        raise
     delete_user_person_speech_samples(uid, person_id)
 
 
