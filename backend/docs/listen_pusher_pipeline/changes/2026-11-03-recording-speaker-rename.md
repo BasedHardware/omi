@@ -23,9 +23,9 @@ Only the rollout lead deploys.
 The [receipt and ordering contract](../../listen_pusher_pipeline.mdx#transactional-manual-speaker-boundaries)
 defines fan-out, scope fencing, legacy behavior and trailing regeneration.
 Fixture evidence lives in
-[backend regressions](../../../tests/unit/test_recording_speakers.py)
-and [mobile selection tests](../../../../app/test/widgets/recording_speaker_selection_test.dart).
-The before/after render manifest was pruned from the tree; recover it from git history.
+[backend regressions](../../../tests/unit/test_recording_speakers.py),
+[mobile selection tests](../../../../app/test/widgets/recording_speaker_selection_test.dart)
+and the [before/after render manifest](../../../../.agent-artifacts/ui-evidence/lane-speakerrename/evidence.json).
 
 Review fixes: live selection, optimistic labels and future live defaults use the exact
 scope/provider-label pair, including through reconnects. Discovery excludes discarded

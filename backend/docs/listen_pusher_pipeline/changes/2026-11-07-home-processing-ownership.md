@@ -2,8 +2,8 @@
 
 Hide all members before skipping an episode owned by active Listening. When
 capture stops, its server snapshot retains one episode row. The local processing
-insertion path uses the same complete membership. Render evidence was pruned
-from the tree; recover the home-overlap screenshots from git history.
+insertion path uses the same complete membership. Render evidence is in
+`.agent-artifacts/ui-evidence/home-overlap/` at the repository root.
 
 The backend ownership/dedupe and live-member notes switches default on, with independent false env kill switches.
 Admission metadata is additive Redis JSON with unchanged TTL. Session-only

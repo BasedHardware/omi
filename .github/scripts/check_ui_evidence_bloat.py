@@ -20,9 +20,9 @@ def main() -> int:
     # --no-renames keeps records as status/path pairs. Rename records are three
     # fields, which this parser does not read. NUL delimiters preserve filenames
     # with newlines or other special characters.
-    # Pure deletions are outside both caps, same as the file-count limit below.
-    # A cross-directory move is a deletion plus an addition, so only the
-    # destination directory counts toward the one-directory limit.
+    # Pure deletion-only diffs (changed_files == 0) may prune multiple archived
+    # directories; any PR that adds, modifies, or moves evidence stays under the
+    # single-directory cap across all touched slugs (including deletions).
     diff = subprocess.check_output(
         ["git", "diff", "--name-status", "-z", "--no-renames", "--end-of-options", f"{args.base}...HEAD", "--", EVIDENCE_ROOT]
     )
@@ -30,16 +30,15 @@ def main() -> int:
     slugs = set()
     changed_files = 0
     for status, path in zip(fields[::2], fields[1::2], strict=True):
-        if status == b"D":
-            continue
         relative = os.fsdecode(path).removeprefix(EVIDENCE_ROOT)
         slug, separator, _ = relative.partition("/")
         if separator:
             slugs.add(slug)
-        changed_files += 1
+        if status != b"D":
+            changed_files += 1
 
     problems = []
-    if len(slugs) > 1:
+    if changed_files > 0 and len(slugs) > 1:
         directories = ", ".join(repr(slug) for slug in sorted(slugs))
         problems.append(f"touches {len(slugs)} top-level evidence directories (limit 1): {directories}")
     if changed_files > MAX_CHANGED_FILES:

@@ -157,9 +157,9 @@ class UIEvidenceTests(unittest.TestCase):
         self.assertIn("touches 2 top-level evidence directories (limit 1)", result.stderr)
         self.assertIn("'slug-a', 'slug-b'", result.stderr)
 
-    def test_bloat_counts_only_non_delete_paths_toward_the_directory_cap(self) -> None:
-        # Deleting slug-b while editing slug-a is one directory: status D is
-        # excluded from `slugs`, matching the file-count cap.
+    def test_bloat_rejects_mixed_delete_and_edit_across_directories(self) -> None:
+        # Deleting slug-b while editing slug-a still triggers the 1-directory cap
+        # because changed_files > 0.
         self.write(".agent-artifacts/ui-evidence/slug-a/shot.png", "old")
         self.write(".agent-artifacts/ui-evidence/slug-b/shot.png", "old")
         self.commit()
@@ -169,11 +169,10 @@ class UIEvidenceTests(unittest.TestCase):
         self.write(".agent-artifacts/ui-evidence/slug-a/added.png", "new")
         self.commit()
         result = self.run_bloat_check()
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("touches 2 top-level evidence directories (limit 1)", result.stderr)
 
-    def test_bloat_move_counts_only_the_destination_directory_and_fails_on_missing_base(self) -> None:
-        # --no-renames reports a move as a deletion plus an addition. The deleted
-        # source directory does not count; only the destination does.
+    def test_bloat_checks_both_directories_of_a_move_and_fails_on_missing_base(self) -> None:
         self.write(IMAGE, "screenshot")
         self.commit()
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
@@ -181,7 +180,8 @@ class UIEvidenceTests(unittest.TestCase):
         self.git("mv", IMAGE, ".agent-artifacts/ui-evidence/another-pr/moved.png")
         self.commit()
         result = self.run_bloat_check()
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("touches 2 top-level evidence directories (limit 1)", result.stderr)
         self.assertNotEqual(self.run_bloat_check("missing-base").returncode, 0)
 
     def test_no_ui_passes_without_body(self) -> None:

@@ -26,7 +26,7 @@ cited user-owned actions; nothing is ever sent.
 |---|---|
 | Matching, omission, citation focus, rendering, owner fencing, draft safety | Unit/rendering tests |
 | Calendar entitlement in development and release signing inputs | `tests/test-prepare-local-dev-entitlements.sh`, `plutil` |
-| Live card + source jump for a real calendar event against production | Verified once, controlled: a scripted meeting during a real call (screenshots pruned; recover the 20824 UI evidence from git history) |
+| Live card + source jump for a real calendar event against production | Verified once, controlled: a scripted meeting during a real call (`.agent-artifacts/ui-evidence/20824/003`, `004`) |
 | Live "You owe" line from a production user-owned action item | Not verified live; the controlled run produced no user-owned action item |
 | Usefulness on organic meetings (helpful / not / annoying) | Not measured; no pilot data yet |
 
