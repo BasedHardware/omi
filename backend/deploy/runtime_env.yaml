@@ -6582,6 +6582,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+            RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
               category: service_discovery
@@ -7188,6 +7190,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+            RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
             OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
             LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:

@@ -2214,6 +2214,9 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # Same image and main:app as backend, so it serves the same upload handler (SCA-7232).
+          RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+          RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}

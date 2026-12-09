@@ -11,7 +11,8 @@ import yaml
 
 RUNTIME_ENV = Path(__file__).resolve().parents[2] / 'deploy' / 'runtime_env.yaml'
 SWITCHES = ('RECORD_WAL_HANDOFF_ENABLED', 'RECORD_WAL_HANDOFF_SETTLE_ENABLED')
-UPLOAD_HOSTS = ('backend', 'backend-sync', 'backend-sync-backfill')
+# backend-integration runs the same image and main:app, so it serves the handler too.
+UPLOAD_HOSTS = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration')
 
 
 def test_prod_upload_hosts_pin_the_same_handoff_switches():

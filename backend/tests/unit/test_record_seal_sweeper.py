@@ -387,7 +387,7 @@ def test_parked_rows_keep_age_and_disposition_out_of_the_alert_backlog(source, p
     before = {**client.rows[PATH], 'record_upload_sessions': LIVE_TOKEN, **fields}
     client.rows[PATH] = dict(before)
     client.rows[PATH]['finished_at'] = datetime.fromtimestamp(1000 - 40 * 86400, timezone.utc)
-    report = run(source, proof([pod('old', 800)]))
+    report = run(source, proof())  # producer proven stopped, as seal_refusal requires
     assert report['outcome'] == 'ok'
     assert report['backlog'] == 0 and report['candidates'] == 0
     assert report['oldest_unsealed_seconds'] == 0 and report['oldest_unsealed_over_four_hours'] is False
@@ -401,15 +401,31 @@ def test_parked_rows_keep_age_and_disposition_out_of_the_alert_backlog(source, p
 
 def test_refused_rows_do_not_take_seal_slots_from_sealable_rows(proof, monkeypatch):
     jobs = {
-        f'job-{n}': {'state': 'record_pending', 'owner_id': 'synthetic', 'conversation_id': f'c{n}'} for n in range(4)
+        f'job-{n}': {
+            'state': 'record_pending',
+            'owner_id': 'synthetic',
+            'conversation_id': f'c{n}',
+            'record_content_id': 'x',
+        }
+        for n in range(4)
     }
-    rows = {f'c{n}': {'record_upload_sessions': LIVE_TOKEN, 'private_cloud_sync_enabled': n >= 2} for n in range(4)}
+    rows = {
+        f'c{n}': {
+            'record_upload_sessions': LIVE_TOKEN,
+            'private_cloud_sync_enabled': n >= 2,
+            'record_lane_owner': 'batch_live_v1',
+            'status': 'completed',
+        }
+        for n in range(4)
+    }
     tx = SimpleNamespace(get=lambda table, key: jobs[key] if table == 'jobs' else rows[key.split('/')[1]])
     store = SimpleNamespace(run=lambda body: body(tx), client=object(), namespace='batch_pipeline_prod')
     plan = Mock(return_value={'entries': [], 'plan_sha256': 'digest'})
     monkeypatch.setattr(repair, 'plan_seals', plan)
     monkeypatch.setattr(repair, 'apply_seals', Mock(return_value={}))
-    report = sweeper.sweep(store, object(), object(), inventory=proof, discover=lambda *_: list(jobs), seal_limit=2)
+    report = sweeper.sweep(
+        store, object(), object(), inventory=lambda: proof(), discover=lambda *_: list(jobs), seal_limit=2
+    )
     assert plan.call_args.args[1] == ['job-2', 'job-3']
     assert report['dispositions'] == {'privacy_refused': 2}
     assert (report['backlog'], report['parked']) == (2, 2)
@@ -446,3 +462,12 @@ def test_sealable_old_row_still_alerts(source, proof):
     assert report['dispositions'] == {'upload_pending': 1}
     assert report['backlog'] == 1 and report['parked'] == 0
     assert report['oldest_unsealed_seconds'] == 20000 and report['oldest_unsealed_over_four_hours'] is True
+
+
+def test_privacy_fast_path_follows_seal_refusal_precedence(source, proof):
+    """A live producer outranks the privacy refusal in seal_refusal, so the row stays actionable."""
+    client = source[1]
+    client.rows[PATH].update(record_upload_sessions=LIVE_TOKEN, deleted=True)
+    report = run(source, proof([pod('old', 800)]))
+    assert report['dispositions'] == {'upload_pending': 1}
+    assert (report['backlog'], report['parked']) == (1, 0)

@@ -42,7 +42,12 @@ producer to prove dead) and `privacy_refused` (deleted, discarded or private syn
 off, at classification or by the seal's own privacy check). Parked rows keep their
 disposition counts and are never cleared or written; they no longer hold the
 backlog alert open on a healthy sweeper, and a row-level privacy refusal no longer
-takes a seal-cap slot from a sealable row. All of these are lower bounds, not global gauges, when
+takes a seal-cap slot from a sealable row. A row is parked as `privacy_refused` only
+when `seal_refusal` itself returns that verdict with the same producer proof, so the
+disposition and precedence match the seal; restore-origin discarded rows still emit
+the orphan-parked signal. `parked` and `oldest_parked_seconds` are log fields only (no
+log metric or alert): a growing parked population shows up in the hourly disposition
+counts, not in the backlog alert. All of these are lower bounds, not global gauges, when
 `discovery_saturated=true`; an unseen older row is possible because available_at
 is a retry schedule, not a finish-time index. The ordinary drainer rotates retries.
 No-job rows are outside this monitor's scope.

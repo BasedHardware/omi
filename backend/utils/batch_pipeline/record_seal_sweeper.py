@@ -257,8 +257,14 @@ def sweep(
                 counts['no_tokens'] += 1
                 park(age)
                 continue
-            elif record_seal_repair.privacy_refused_row(row):
+            elif (
+                record_seal_repair.privacy_refused_row(row)
+                and record_seal_repair.seal_refusal(job, row, producer_proof=proof) == 'privacy_refused'
+            ):
+                # Same verdict and precedence the seal itself reaches, so the
+                # disposition matches plan_seals; keep its orphan signal too.
                 counts['privacy_refused'] += 1
+                record_seal_repair.observe_orphan_parked(job, row, 'privacy_refused', seal_path='repair')
                 park(age)
                 continue
             elif len(candidates) >= seal_limit:
