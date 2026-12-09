@@ -3,6 +3,9 @@ package docstore_test
 import (
 	"context"
 	"errors"
+	"maps"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -302,5 +305,64 @@ func TestReadDeletionMarkerClassifiesFailedRead(t *testing.T) {
 	failure, ok := errors.AsType[*docstore.CallError](err)
 	if got != nil || !ok || failure.Kind != docstore.KindTransient || failure.Code != "Canceled" {
 		t.Fatalf("canceled read: got %v, err %v", got, err)
+	}
+}
+
+func TestAccountingObservesScopedFirestoreRPCs(t *testing.T) {
+	b := open(t)
+	const owner = "accounting-owner"
+	doc := ref(t, "users", owner, "conversations", "note")
+	parent := ref(t, "users", owner)
+	host := os.Getenv(docstoretest.HostEnv)
+	// The SDK's implicit emulator connection ignores dial options. Use the
+	// Store's explicit endpoint to exercise the same interceptors as production.
+	t.Setenv(docstoretest.HostEnv, "")
+	project := strings.Split(b.Raw.Doc("users/"+owner).Path, "/")[1]
+	type scoped struct{}
+	reads, writes := map[string]int{}, map[string]int{}
+	store, err := docstore.Open(t.Context(), docstore.Config{Project: project, Emulator: host}, docstore.Accounting{
+		Enabled: func(ctx context.Context) bool { return ctx.Value(scoped{}) != nil },
+		Read:    func(collection, kind, _ string, count int) { reads[collection+":"+kind] += count },
+		Write:   func(collection, op, _ string) { writes[collection+":"+op]++ },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := store.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	ctx := context.WithValue(t.Context(), scoped{}, true)
+	live := &alive{tenant: owner}
+	if _, err = store.ReadDeletionMarker(t.Context(), owner); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Fenced(ctx, live, owner, func(tx *docstore.Tx) error {
+		found, scanErr := tx.HasChildren(parent, "conversations")
+		if scanErr != nil || found {
+			t.Fatalf("empty query: found=%v err=%v", found, scanErr)
+		}
+		return tx.Create(doc, note{Text: "ok"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Fenced(ctx, live, owner, func(tx *docstore.Tx) error {
+		found, scanErr := tx.HasChildren(parent, "conversations")
+		if scanErr != nil || !found {
+			t.Fatalf("nonempty query: found=%v err=%v", found, scanErr)
+		}
+		return tx.Create(doc, note{Text: "conflict"})
+	}); !errors.Is(err, docstore.ErrExists) {
+		t.Fatalf("duplicate create: %v", err)
+	}
+	var saved note
+	if found, err := store.ReadGuarded(ctx, live, owner, "conversations", "note", &saved); err != nil || !found {
+		t.Fatalf("lookup: found=%v err=%v", found, err)
+	}
+	wantReads := map[string]int{"account_deletions:not_found": 2, "users/conversations:lookup": 1, "users/conversations:query": 2}
+	wantWrites := map[string]int{"users/conversations:create": 1, "batch_pipeline_privacy:set": 1}
+	if !maps.Equal(reads, wantReads) || !maps.Equal(writes, wantWrites) {
+		t.Fatalf("reads=%v writes=%v", reads, writes)
 	}
 }

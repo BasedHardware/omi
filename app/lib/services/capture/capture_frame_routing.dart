@@ -47,7 +47,7 @@ extension _CaptureFrameRouting on CaptureController {
         if (homeRowTelemetry case final telemetry?) {
           if (_homeCaptureKey case final key?) telemetry.batchFrame(key);
         }
-        _reportCaptureEnd(_captureEnd.packet(activeRecordingId, DateTime.now()));
+        _reportCaptureEnd(_captureEnd.packet(activeRecordingId, _batchSilenceNow()));
       }
       // The End's closing packet went into the batch file: seal it there and upload it now.
       if (batched && packetIndex != null && _pendingEnd?.closedBy(packetIndex) == true) _closeEndInBatch(_pendingEnd!);
@@ -85,6 +85,14 @@ extension _CaptureFrameRouting on CaptureController {
       }
     }
 
+    if (_lockedPark.parked && frames.isNotEmpty) {
+      _checkParkedCustody(walAccepted, payload);
+    } else if (!walAccepted &&
+        _lockedPark.awaitingReconnect &&
+        frames.isNotEmpty &&
+        _socket?.state != SocketServiceState.connected) {
+      _lockedPark.holdRefusedFrame(payload);
+    }
     if (microphone && !walAccepted) throw StateError('Microphone audio could not be journaled');
 
     // Send WS. A local-preview socket may hold the frame until its verdict.

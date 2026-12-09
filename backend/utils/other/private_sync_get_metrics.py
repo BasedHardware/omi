@@ -28,6 +28,12 @@ OBJECT_GETS = Counter(
     'Authenticated HTTP attempts to read one object from the configured private-sync bucket',
     ('reader', 'kind'),
 )
+GCS_READ_HTTP = Counter(
+    'omi_gcs_read_http_total',
+    'GCS read HTTP requests, successful LIST pages and SDK retries',
+    ('bucket_role', 'method', 'event'),
+)
+
 # SCA-6215: the reader label is shared by about 15 call paths, so a cost model
 # cannot tell which one makes the reads. This counter adds the first
 # first-party caller outside the storage plumbing, and also counts LISTs.
@@ -44,6 +50,8 @@ _PLUMBING_MODULES = frozenset(
         'utils.other.raw_audio_read',
         'utils.other.storage',
         'utils.other.local_storage',
+        'utils.other.gcs_audio_discovery',
+        'utils.other.gcs_read_reuse',
         'utils.other.audio_chunks',
         'utils.other.audio_frame_table',
         # Shared batch readers and their timing wrapper: without these, every retained-audio
@@ -76,7 +84,16 @@ def _first_party_caller(frame) -> str:
 
 
 _reader = ContextVar('private_sync_get_reader', default=Reader.OTHER)
+_retry_state: ContextVar[list[str] | None] = ContextVar('gcs_read_retry_state', default=None)
 _GCS_URL_PREFIXES = ('https://storage.googleapis.com/', 'https://storage.mtls.googleapis.com/')
+
+
+def observed_read(call, *args, state=None, **kwargs):
+    token = _retry_state.set(state)
+    try:
+        return call(*args, **kwargs)
+    finally:
+        _retry_state.reset(token)
 
 
 @contextmanager
@@ -91,26 +108,65 @@ def object_get_reader(reader: Reader) -> Iterator[None]:
 def instrument_storage_session(session, bucket_name: str) -> None:
     """Observe prepared requests after auth without changing the SDK transport."""
     send = session.send
-    object_prefix = f'/storage/v1/b/{bucket_name}/o/'
-    download_prefix = f'/download{object_prefix}'
+    bucket_roles = {
+        name: role
+        for name, role in (
+            (os.getenv('BUCKET_BATCH_PIPELINE', '').strip(), 'batch_staging'),
+            (os.getenv('BUCKET_AUDIO_DERIVED', '').strip(), 'derived'),
+            (bucket_name, 'private_sync'),
+        )
+        if name
+    }
+
+    def observe(request):
+        if request.method != 'GET' or not request.url.startswith(_GCS_URL_PREFIXES):
+            return None
+        target = urlsplit(request.url)
+        path = target.path.removeprefix('/download')
+        if not path.startswith('/storage/v1/b/'):
+            return None
+        bucket, _, resource = path.removeprefix('/storage/v1/b/').partition('/')
+        role = bucket_roles.get(bucket)
+        if role is None:
+            return None
+        if resource == 'o':
+            return role, 'list'
+        if resource.startswith('o/') and resource[2:] and '/' not in resource[2:]:
+            kind = 'payload' if parse_qs(target.query).get('alt') == ['media'] else 'metadata'
+            if role == 'private_sync':
+                OBJECT_GETS.labels(_reader.get().value, kind).inc()
+            return role, kind
+        return None
 
     def send_with_metric(request, **kwargs):
+        state = _retry_state.get()
         try:
-            if request.method == 'GET' and request.url.startswith(_GCS_URL_PREFIXES):
-                target = urlsplit(request.url)
-                prefix = download_prefix if target.path.startswith(download_prefix) else object_prefix
-                object_part = target.path[len(prefix) :]
-                kind = None
-                if target.path.startswith(prefix) and object_part and '/' not in object_part:
-                    alt = parse_qs(target.query).get('alt')
-                    kind = 'payload' if alt == ['media'] else 'metadata'
-                    OBJECT_GETS.labels(_reader.get().value, kind).inc()
-                elif target.path == object_prefix[:-1]:
-                    kind = 'list'
-                if kind is not None:
-                    CALLS.labels(_reader.get().value, _first_party_caller(inspect.currentframe()), kind).inc()
+            read = observe(request)
+            if read is not None:
+                role, method = read
+                GCS_READ_HTTP.labels(role, method, 'attempt').inc()
+                if state is not None:
+                    if state and state[0] == request.url:
+                        GCS_READ_HTTP.labels(role, method, 'retry').inc()
+                    state[:] = [request.url]
         except Exception:
-            pass  # An observation failure must never change the storage operation.
-        return send(request, **kwargs)
+            # Observability never changes the storage operation.
+            read = None
+        if read is not None and role == 'private_sync':
+            try:
+                CALLS.labels(_reader.get().value, _first_party_caller(inspect.currentframe()), method).inc()
+            except Exception:
+                pass  # Caller attribution must not interfere with transport metrics.
+        response = send(request, **kwargs)
+        try:
+            if read is not None and 200 <= response.status_code < 300:
+                role, method = read
+                if state is not None:
+                    state.clear()
+                if method == 'list':
+                    GCS_READ_HTTP.labels(role, method, 'page').inc()
+        except Exception:
+            pass
+        return response
 
     session.send = send_with_metric

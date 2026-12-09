@@ -87,8 +87,8 @@ When creating/updating the Omi app, use these URLs:
 | `/` | Home page / setup UI |
 | `/auth/twitter?uid=<uid>` | Start OAuth flow |
 | `/auth/twitter/callback` | OAuth callback |
-| `/setup/twitter?uid=<uid>` | Check setup status |
-| `/disconnect?uid=<uid>` | Disconnect account |
+| `/setup/twitter?uid=<uid>&omi_token=<grant>` | Check setup status (needs the status grant Omi sends) |
+| `/disconnect?uid=<uid>` (POST) | Disconnect account (needs the settings session opened from Omi) |
 | `/health` | Health check |
 | `/.well-known/omi-tools.json` | Chat tools manifest |
 
@@ -107,7 +107,8 @@ When creating/updating the Omi app, use these URLs:
 |----------|-------------|----------|
 | `TWITTER_CLIENT_ID` | Twitter OAuth2 Client ID | Yes |
 | `TWITTER_CLIENT_SECRET` | Twitter OAuth2 Client Secret | Yes |
-| `TWITTER_TOOLS_SECRET` | HMAC secret for the disconnect link. Unset, disconnect fails closed | Yes |
+| `OMI_PLUGIN_APP_ID` | This app's Omi app ID, as registered in the backend's `OMI_PLUGIN_TRANSPORT_JSON` | Yes |
+| `OMI_PLUGIN_VERIFY_KEYS` | Environment-specific Ed25519 public keyring from Omi backend Release | Yes |
 | `TWITTER_REDIRECT_URI` | OAuth callback URL | Yes |
 | `PORT` | Server port (default: 8080) | No |
 | `REDIS_URL` | Redis connection URL | No (uses file storage if not set) |
@@ -139,3 +140,6 @@ This integration requires Twitter API v2 access. Depending on your Twitter Devel
 - **Pro tier**: Higher limits, more features
 
 Some features (like viewing timeline) may require elevated access.
+
+Deployment requires a stable `OMI_PLUGIN_COOKIE_SECRET` and one replay store.
+See [Plugin Transport v2](../../backend/docs/plugin-transport.md) for configuration.

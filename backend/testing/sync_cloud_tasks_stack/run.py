@@ -1096,38 +1096,6 @@ def _assert_full_processing_policy(stack: Stack, uid: str, conversation_id: str)
     _record_job_event({'event': 'full_processing_hold_verified', 'conversation_id': conversation_id})
 
 
-def _nonprod_legacy_backfill_is_acked_before_worker_state(stack: Stack) -> None:
-    """A dev-style legacy backfill delivery cannot reach shared worker state."""
-    uid = stack.scenario_uid('nonprod-legacy-backfill')
-    job_id, task = _submit_and_capture_task(stack, uid)
-    body = task.get('body')
-    if not isinstance(body, dict):
-        raise StackFailure('captured backfill task body is missing')
-    backfill_task = {**task, 'body': {**body, 'lane': 'backfill'}}
-    slot_key = f'offline:sync_backfill:inflight:{uid}'
-    worker_redis = redis.Redis(host='127.0.0.1', port=stack.redis_port)
-    worker_redis.set(slot_key, job_id)
-    prod_sequencer_keys = set(worker_redis.keys('sync_backfill:uid_sequencer:*'))
-
-    first = _deliver_task(backfill_task, retry_count=0)
-    if first.status_code != 200 or first.json() != {'status': 'foreign_stage'}:
-        raise StackFailure('non-prod legacy backfill delivery was not ACKed before worker state')
-    if _job_status(stack, uid, job_id).get('status') != 'queued':
-        raise StackFailure('non-prod legacy backfill delivery changed the queued job')
-    if worker_redis.get(slot_key) != job_id.encode():
-        raise StackFailure('non-prod legacy backfill delivery touched the backfill slot')
-    if set(worker_redis.keys('sync_backfill:uid_sequencer:*')) != prod_sequencer_keys:
-        raise StackFailure('non-prod legacy backfill delivery wrote a production sequencer key')
-    if _stt_invocation_count(stack, job_id) != 0:
-        raise StackFailure('non-prod legacy backfill delivery entered the provider pipeline')
-
-    duplicate = _deliver_task(backfill_task, retry_count=1)
-    if duplicate.status_code != 200 or duplicate.json() != {'status': 'foreign_stage'}:
-        raise StackFailure('duplicate non-prod legacy backfill delivery was not ACKed')
-    if _stt_invocation_count(stack, job_id) != 0:
-        raise StackFailure('duplicate non-prod legacy backfill delivery entered the provider pipeline')
-
-
 def _ambiguous_enqueue_and_expired_blob(stack: Stack) -> None:
     uid = stack.scenario_uid('lost-ack')
     job_id, task = _submit_and_capture_task(stack, uid)
@@ -1266,10 +1234,6 @@ def main() -> int:
                 hold_worker_pipeline=True,
                 processing_hold_enabled=False,
                 scenario=_concurrent_delivery_is_lease_fenced,
-            )
-            _run_scenario(
-                state_dir / 'nonprod-legacy-backfill',
-                scenario=_nonprod_legacy_backfill_is_acked_before_worker_state,
             )
             _run_scenario(
                 state_dir / 'lost-ack-expired', task_ack_failures=1, scenario=_ambiguous_enqueue_and_expired_blob

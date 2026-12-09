@@ -115,6 +115,9 @@ envFrom:
 runtimeConfigMapName: prod-omi-backend-config
 
 env:
+  # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
+  - name: FIRESTORE_DATABASE_ID
+    value: "omi-uc1"
   # SCA-2304: preserve the rollback after the pusher latency breaches.
   # Compression stays off until requalified (2026-11-15 pusher codec latency budget).
   - name: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED
@@ -343,6 +346,21 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: POSTHOG_PROJECT_API_KEY
+  - name: OMI_PLUGIN_SIGNER_JSON
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_SIGNER_JSON
+  - name: OMI_PLUGIN_VERIFY_KEYS
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_VERIFY_KEYS
+  - name: OMI_PLUGIN_TRANSPORT_JSON
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_TRANSPORT_JSON
   - name: ACTION_ITEM_REFRESH_PRESERVE_ENABLED
     value: "true"
   - name: BATCH_FINAL_PASS_ENABLED

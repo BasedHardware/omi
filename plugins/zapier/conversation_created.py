@@ -1,13 +1,15 @@
+import secrets
 from typing import Annotated, Any, List
 
 from fastapi import HTTPException, Request, APIRouter, Depends, Form
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
+from redis.exceptions import RedisError
 from requests.exceptions import RequestException
 
 from db import (
     get_zapier_user_status,
-    store_zapier_user_status,
+    store_zapier_connection,
     store_zapier_subscribes,
     get_zapier_subscribes,
     remove_zapier_subscribes,
@@ -17,11 +19,19 @@ from models import Conversation, ExternalIntegrationCreateConversation, Endpoint
 try:
     from .client import get_zapier, get_omi
     from .models import ZapierSubcribeModel, ZapierCreateConversation, ZapierActionCreateConversation
-    from .security import connection_claims, delivery_uid, launch_uid, transport_health, zapier_api_uid
+    from .security import (
+        CONNECTION_PREFIX, CSRF_COOKIE, connection_digest, connection_slot, connection_uid,
+        consume_setup_nonce, delivery_uid, launch_uid, setup_form_binding, setup_form_claims,
+        transport_health, zapier_api_uid,
+    )
 except (ImportError, ValueError):
     from zapier.client import get_zapier, get_omi
     from zapier.models import ZapierSubcribeModel, ZapierCreateConversation, ZapierActionCreateConversation
-    from zapier.security import connection_claims, delivery_uid, launch_uid, transport_health, zapier_api_uid
+    from zapier.security import (
+        CONNECTION_PREFIX, CSRF_COOKIE, connection_digest, connection_slot, connection_uid,
+        consume_setup_nonce, delivery_uid, launch_uid, setup_form_binding, setup_form_claims,
+        transport_health, zapier_api_uid,
+    )
 
 router = APIRouter()
 # noinspection PyRedeclaration
@@ -35,6 +45,7 @@ def response_setup_page(
     omi_token: str,
     connection_token: str = '',
     *,
+    csrf: str = '',
     error_message: str = '',
     status_code: int = 200,
 ):
@@ -46,6 +57,7 @@ def response_setup_page(
             "status": status or "",
             "omi_token": omi_token,
             "connection_token": connection_token,
+            "csrf": csrf,
             "error_message": error_message,
         },
         status_code=status_code,
@@ -68,56 +80,63 @@ router.add_api_route('/zapier/health', transport_health, include_in_schema=False
 
 
 @router.get('/setup-zapier', response_class=HTMLResponse, tags=['zapier'])
-async def setup_zapier_workflow(request: Request, uid: str = '', omi_token: str = ''):
-    """
-    Simple setup page Form page for Zapier Workflow plugin.
-    """
+def setup_zapier_workflow(request: Request, uid: str = '', omi_token: str = ''):
     try:
-        uid = launch_uid(uid, omi_token)
+        uid = launch_uid(request, uid, omi_token)
     except HTTPException as exc:
         return _setup_link_error(request, exc)
     status = get_zapier_user_status(uid)
-    return response_setup_page(request, uid, status, omi_token)
+    csrf = secrets.token_urlsafe(32)
+    response = response_setup_page(request, uid, status, omi_token, csrf=csrf)
+    response.set_cookie(
+        CSRF_COOKIE, setup_form_binding(omi_token, csrf), max_age=600,
+        path='/', secure=True, httponly=True, samesite='strict',
+    )
+    return response
+
+
+def _change_connection(request: Request, uid: str, omi_token: str, csrf: str, *, enable: bool):
+    try:
+        claims = setup_form_claims(request, uid, omi_token, csrf)
+        uid = claims['sub']
+    except HTTPException as exc:
+        return _setup_link_error(request, exc)
+    current = connection_slot(uid)
+    token = ''
+    if enable:
+        try:
+            token = get_omi().issue_zapier_connection(omi_token)
+            if connection_uid(token) != uid:
+                raise ValueError('Exchange returned the wrong account')
+        except (ValueError, RequestException, HTTPException):
+            raise HTTPException(status_code=503, detail='Zapier credential issuance is unavailable') from None
+    try:
+        consume_setup_nonce(claims)
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            return _setup_link_error(request, exc)
+        raise
+    status = 'enabled' if enable else 'disabled'
+    slot = connection_digest(token) if enable else CONNECTION_PREFIX + 'revoked:' + secrets.token_urlsafe(16)
+    try:
+        saved = store_zapier_connection(uid, status, slot, current)
+    except RedisError:
+        raise HTTPException(status_code=503, detail='Zapier connection storage is unavailable') from None
+    if not saved:
+        raise HTTPException(status_code=409, detail='Connection changed. Reopen setup from Omi.')
+    response = response_setup_page(request, uid, status, '', token if enable else '')
+    response.delete_cookie(CSRF_COOKIE, path='/', secure=True, httponly=True, samesite='strict')
+    return response
 
 
 @router.post('/zapier/connect', tags=['zapier'], response_model=EndpointResponse)
-def connect(request: Request, uid: str = Form(''), omi_token: str = Form('')):
-    """
-    Enable Zapier App
-    """
-
-    try:
-        uid = launch_uid(uid, omi_token)
-    except HTTPException as exc:
-        return _setup_link_error(request, exc)
-    status = "enabled"
-    if not omi_token:
-        store_zapier_user_status(uid, status)
-        return response_setup_page(request, uid, status, omi_token)
-
-    try:
-        token = get_omi().issue_zapier_connection(omi_token)
-        claims = connection_claims(token)
-    except (ValueError, RequestException, HTTPException):
-        raise HTTPException(status_code=503, detail='Zapier credential issuance is unavailable') from None
-    store_zapier_user_status(uid, status, claims['jti'])
-    return response_setup_page(request, uid, status, omi_token, token)
+def connect(request: Request, uid: str = Form(''), omi_token: str = Form(''), csrf: str = Form('')):
+    return _change_connection(request, uid, omi_token, csrf, enable=True)
 
 
 @router.post('/zapier/disconnect', tags=['zapier'], response_model=EndpointResponse)
-def disconnect(request: Request, uid: str = Form(''), omi_token: str = Form('')):
-    """
-    Disable Zapier App
-    """
-
-    try:
-        uid = launch_uid(uid, omi_token)
-    except HTTPException as exc:
-        return _setup_link_error(request, exc)
-    status = "disabled"
-    store_zapier_user_status(uid, status)
-
-    return response_setup_page(request, uid, status, omi_token)
+def disconnect(request: Request, uid: str = Form(''), omi_token: str = Form(''), csrf: str = Form('')):
+    return _change_connection(request, uid, omi_token, csrf, enable=False)
 
 
 @router.post('/zapier/trigger/subscribe', tags=['zapier'], response_model=EndpointResponse)
@@ -295,11 +314,11 @@ async def auth_zapier_me(uid: Annotated[str, Depends(zapier_api_uid)]):
 
 
 @router.get('/setup/zapier', tags=['zapier'])
-def is_setup_completed(uid: str = '', omi_token: str = ''):
+def is_setup_completed(request: Request, uid: str = '', omi_token: str = ''):
     """
     Check if the user has setup the Zapier plugin.
     """
-    status = get_zapier_user_status(launch_uid(uid, omi_token, 'status'))
+    status = get_zapier_user_status(launch_uid(request, uid, omi_token, 'status'))
     return {'is_setup_completed': status == "enabled"}
 
 

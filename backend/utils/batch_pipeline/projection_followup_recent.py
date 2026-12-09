@@ -31,8 +31,15 @@ final for this read. The sibling whose result arrives later starts the closing a
 the old-row cursor remains the backstop. An attempt that broke (``retry``, ``timeout``) is offered
 again on the next lap. ``claim_busy`` says another process holds the row's claim: that process is
 either at work, and the row leaves the log, or was killed with the claim, which then outlives it by
-up to the claim's lease. Such a row is offered again half a lease later, so the last of
-``RECENT_OFFERS_PER_ROW`` offers falls after the claim of a dead process has expired.
+up to the claim's lease. Such a row is offered again half a lease later, so the third offer falls
+after the claim of a dead process has expired; ``RECENT_OFFERS_PER_ROW`` leaves one more after it.
+
+The outcome that decides this is the outcome of the row's attempt, whichever queue of this process
+ran it. A row the read meets while a wake, a walk, a retry or the old-row cursor holds it is not
+queued a second time, and that attempt's end is settled here like one of the read's own: if it broke
+or met a claim, the row is offered again. (Before, only the read's own attempts were settled, and a
+row a pushed attempt held when the read met it was never offered again once that attempt had met a
+dead process's claim.)
 
 Offered rows start ahead of the rows the old-row cursor found, and only while no row a wake, a walk
 or a retry of this process named is queued: a page of old rows mostly answers ``incomplete``, a lost
@@ -74,8 +81,9 @@ RECENT_PAGES_PER_PASS = 2
 RECENT_READ_SPACING_SECONDS = 10.0
 # How long a pass's "this process leads" stays good for the read that follows it.
 LEAD_FRESH_SECONDS = 60.0
-# Offers of one row in all: the first, and two more for a row whose attempt broke or met a claim.
-RECENT_OFFERS_PER_ROW = 3
+# Offers of one row in all: the first, two more that carry a row whose attempt broke or met a claim
+# past a dead holder's lease, and one spare in case the offer that falls after the lease breaks.
+RECENT_OFFERS_PER_ROW = 4
 REOFFER_OUTCOMES = frozenset({'retry', 'timeout'})
 # A row whose attempt met another process's claim waits this long for its next offer: half the
 # claim's lease, so the third offer comes a whole lease after the first.
@@ -346,7 +354,9 @@ class RecentRead:
             self.forget(row)
 
     def settle(self, row: str, outcome: str) -> None:
-        """An attempt this read offered ended. A broken one, or one that met a claim, earns another offer."""
+        """An attempt on a row this read knows ended, from whichever queue of this process.
+
+        A broken one, or one that met a claim, earns another offer; any other outcome is final here."""
         if row not in self.offered:
             return
         if outcome in REOFFER_OUTCOMES:

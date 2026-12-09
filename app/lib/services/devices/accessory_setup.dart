@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/models.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/logger.dart';
 
 /// One discovery descriptor Apple's accessory picker offers, and the device type it maps back to.
@@ -35,7 +36,10 @@ abstract final class AccessoryCatalog {
   static const entries = <AccessoryCatalogEntry>[
     AccessoryCatalogEntry(deviceType: DeviceType.omi, name: 'Omi', serviceUuid: omiServiceUuid),
     AccessoryCatalogEntry(
-        deviceType: DeviceType.limitless, name: 'Limitless Pendant', serviceUuid: limitlessServiceUuid),
+      deviceType: DeviceType.limitless,
+      name: 'Limitless Pendant',
+      serviceUuid: limitlessServiceUuid,
+    ),
     AccessoryCatalogEntry(deviceType: DeviceType.plaud, name: 'PLAUD', serviceUuid: plaudServiceUuid),
     AccessoryCatalogEntry(deviceType: DeviceType.plaud, name: 'PLAUD NotePin', companyId: plaudCompanyId),
     AccessoryCatalogEntry(deviceType: DeviceType.bee, name: 'Bee', serviceUuid: beeServiceUuid),
@@ -89,7 +93,22 @@ enum AccessoryPickOutcome {
 
 @immutable
 class AccessoryPick {
-  const AccessoryPick(this.outcome, {this.device, this.known = false, this.error});
+  const AccessoryPick(
+    this.outcome, {
+    this.device,
+    this.known = false,
+    this.error,
+    this.stage,
+    this.invalidated,
+    this.nativeDomain,
+    this.nativeCode,
+    this.appState,
+    this.sessionLaunch,
+    this.retry,
+    this.central,
+    this.bluetooth,
+    this.refusal,
+  });
 
   final AccessoryPickOutcome outcome;
 
@@ -99,6 +118,40 @@ class AccessoryPick {
   /// Handed back without showing the picker: already set up for this app.
   final bool known;
   final String? error;
+
+  /// Where a pick that showed no picker stopped: `show_picker` when iOS refused the sheet (550, see
+  /// [refusal]), `pick_inactive` when the session was not active.
+  final String? stage;
+
+  /// Whether iOS had invalidated the accessory session when the pick failed.
+  final bool? invalidated;
+
+  /// The native error behind the failure, when iOS supplied one (domain and code only).
+  final String? nativeDomain;
+  final int? nativeCode;
+
+  /// iOS's `UIApplication` state when the pick asked for the sheet (`active`, `inactive`, `background`).
+  final String? appState;
+
+  /// How the process started: `user_launch` (active within 10 s of starting), `background_launch`
+  /// (iOS started it and it became active later, or not yet) or `unknown`.
+  final String? sessionLaunch;
+
+  /// The second request after iOS refused the sheet with 550: `asked`, `shown` or `failed`.
+  final String? retry;
+
+  /// What the pick did with the app's Bluetooth central: `released` for the sheet (iOS refuses the
+  /// sheet over a live one while the old app-wide Bluetooth permission is answered), `kept` (never
+  /// answered, nothing to do), `busy` (a device uses it, so it stayed) or `none`.
+  final String? central;
+
+  /// The app-wide Bluetooth permission from before the picker, at the pick: `not_determined`,
+  /// `allowed`, `denied` or `restricted`.
+  final String? bluetooth;
+
+  /// Which 550 iOS answered: `central_alive` (a live central with that permission answered) or
+  /// `not_active` (the app was not active).
+  final String? refusal;
 
   // Keep channel exception descriptions and any future free-form reasons out of analytics.
   static final _askError = RegExp(r'^ASErrorDomain:-?[0-9]{1,10}$');
@@ -113,6 +166,14 @@ class AccessoryPick {
     'channel_error',
     'native_error',
   };
+  static const _stages = {'pick_inactive', 'migrating', 'show_picker', 'picker_invalidated', 'setup'};
+  static const _appStates = {'active', 'inactive', 'background', 'unknown'};
+  static const _launches = {'user_launch', 'background_launch', 'unknown'};
+  static const _retries = {'asked', 'shown', 'failed'};
+  static const _centrals = {'released', 'kept', 'busy', 'none'};
+  static const _bluetooth = {'not_determined', 'allowed', 'denied', 'restricted', 'unknown'};
+  static const _refusals = {'central_alive', 'not_active', 'other'};
+  static const _nativeDomains = {'ASErrorDomain', 'NSCocoaErrorDomain', 'NSOSStatusErrorDomain', 'CBErrorDomain'};
 
   Map<String, Object> get analyticsProperties {
     final reason = error;
@@ -121,6 +182,16 @@ class AccessoryPick {
       if (device != null) 'device_type': device!.type.name,
       'known': known,
       if (reason != null) 'error': _reasons.contains(reason) || _askError.hasMatch(reason) ? reason : 'unknown_error',
+      if (stage != null) 'stage': _stages.contains(stage) ? stage! : 'unknown_stage',
+      if (invalidated != null) 'invalidated': invalidated!,
+      if (nativeDomain != null) 'native_domain': _nativeDomains.contains(nativeDomain) ? nativeDomain! : 'other',
+      if (nativeCode != null) 'native_code': nativeCode!,
+      if (appState != null) 'picker_app_state': _appStates.contains(appState) ? appState! : 'unknown',
+      if (sessionLaunch != null) 'session_launch': _launches.contains(sessionLaunch) ? sessionLaunch! : 'unknown',
+      if (retry != null) 'picker_retry': _retries.contains(retry) ? retry! : 'unknown',
+      if (central != null) 'picker_central': _centrals.contains(central) ? central! : 'unknown',
+      if (bluetooth != null) 'bluetooth_permission': _bluetooth.contains(bluetooth) ? bluetooth! : 'unknown',
+      if (refusal != null) 'picker_refusal': _refusals.contains(refusal) ? refusal! : 'other',
     };
   }
 
@@ -131,6 +202,30 @@ class AccessoryPick {
   static AccessoryPick fromNative(Map<Object?, Object?>? result) {
     final outcome = result?['outcome'];
     final error = result?['error'] as String?;
+    final stage = result?['stage'];
+    final invalidated = result?['invalidated'];
+    final domain = result?['nativeDomain'];
+    final code = result?['nativeCode'];
+    final appState = result?['appState'];
+    final sessionLaunch = result?['sessionLaunch'] is String ? result!['sessionLaunch'] as String : null;
+    final retry = result?['retry'] is String ? result!['retry'] as String : null;
+    final central = result?['central'] is String ? result!['central'] as String : null;
+    final bluetooth = result?['bluetooth'] is String ? result!['bluetooth'] as String : null;
+    final refusal = result?['refusal'];
+    AccessoryPick failure(AccessoryPickOutcome outcome) => AccessoryPick(
+          outcome,
+          error: error,
+          stage: stage is String ? stage : null,
+          invalidated: invalidated is bool ? invalidated : null,
+          nativeDomain: domain is String ? domain : null,
+          nativeCode: code is num ? code.toInt() : null,
+          appState: appState is String ? appState : null,
+          sessionLaunch: sessionLaunch,
+          retry: retry,
+          central: central,
+          bluetooth: bluetooth,
+          refusal: refusal is String ? refusal : null,
+        );
     switch (outcome) {
       case 'picked':
         final id = result?['bluetoothId'];
@@ -144,6 +239,10 @@ class AccessoryPick {
         return AccessoryPick(
           AccessoryPickOutcome.picked,
           known: result?['known'] == true,
+          sessionLaunch: sessionLaunch,
+          retry: retry,
+          central: central,
+          bluetooth: bluetooth,
           device: BtDevice(
             name: name == null || name.isEmpty ? _defaultName(type) : name,
             id: id.toUpperCase(),
@@ -153,11 +252,18 @@ class AccessoryPick {
           ),
         );
       case 'cancelled':
-        return AccessoryPick(AccessoryPickOutcome.cancelled, error: error);
+        return AccessoryPick(
+          AccessoryPickOutcome.cancelled,
+          error: error,
+          sessionLaunch: sessionLaunch,
+          retry: retry,
+          central: central,
+          bluetooth: bluetooth,
+        );
       case 'failed':
-        return AccessoryPick(AccessoryPickOutcome.failed, error: error);
+        return failure(AccessoryPickOutcome.failed);
       default:
-        return AccessoryPick(AccessoryPickOutcome.unavailable, error: error);
+        return failure(AccessoryPickOutcome.unavailable);
     }
   }
 
@@ -171,11 +277,36 @@ class AccessoryPick {
 class AccessoryEvent {
   const AccessoryEvent(this.name, this.payload);
 
-  /// `accessoryAdded`, `accessoryChanged`, `accessoryRemoved` or `migrationFinished`.
+  /// `accessoryAdded`, `accessoryChanged`, `accessoryRemoved`, `migrationFinished` or `migrationTelemetry`.
   final String name;
   final Map<Object?, Object?> payload;
 
   List<String> ids(String key) => (payload[key] as List?)?.whereType<String>().toList() ?? const [];
+
+  AccessorySetupMigration? get migrationTelemetry {
+    if (name != 'migrationTelemetry') return null;
+    int? boundedInt(String key, int low, int high) {
+      final value = payload[key];
+      return value is int && value >= low && value <= high ? value : null;
+    }
+
+    return AccessorySetupMigration(
+      reason: AccessorySetupMigrationReason.values.firstWhere(
+        (reason) => reason.wireName == payload['reason'],
+        orElse: () => AccessorySetupMigrationReason.unknown,
+      ),
+      migratedCount: boundedInt('migrated_count', 0, 100) ?? 0,
+      remainingCount: boundedInt('remaining_count', 0, 100) ?? 0,
+      attempts: boundedInt('attempts', 0, 3) ?? 0,
+      pickerStarted: payload['picker_started'] == true,
+      error: boundedInt('error', -9999, 9999),
+      bluetoothPermission: AccessorySetupMigrationBluetoothPermission.values.firstWhere(
+        (permission) => permission.wireName == payload['bluetooth_permission'],
+        orElse: () => AccessorySetupMigrationBluetoothPermission.unknown,
+      ),
+      authorizedCount: boundedInt('authorized_count', 0, 100),
+    );
+  }
 }
 
 typedef AccessoryInvoke = Future<Object?> Function(String method, [Object? arguments]);
@@ -230,6 +361,16 @@ class AccessorySetup {
       if (name is String) _events.add(AccessoryEvent(name, payload));
       return null;
     });
+    // The native session can settle before this Dart handler exists.
+    unawaited(_listenForMigrationTelemetry());
+  }
+
+  Future<void> _listenForMigrationTelemetry() async {
+    try {
+      await _invoke('listenForMigrationTelemetry');
+    } catch (e) {
+      Logger.debug('AccessorySetup telemetry listener unavailable: ${e.runtimeType}');
+    }
   }
 
   @visibleForTesting
@@ -271,15 +412,64 @@ class AccessorySetup {
     }
   }
 
+  /// Whether the app may not reach [bluetoothId] until the person adds it with Apple's picker: under
+  /// AccessorySetupKit, a pendant saved before the app adopted it and never migrated (the migration
+  /// sheet was declined or refused) is invisible to the app's central, so reconnecting it can only
+  /// ever end "not nearby" (SCA-6563). False off iOS 18+, and when the session cannot be read.
+  Future<bool> needsAuthorization(String bluetoothId) async {
+    if (bluetoothId.isEmpty || !await isActive()) return false;
+    try {
+      final status = await _invoke('status');
+      final accessories = status is Map ? status['accessories'] : null;
+      if (accessories is! List) return false;
+      final id = bluetoothId.toUpperCase();
+      // An entry iOS reports as unauthorized is still unreachable; one awaiting authorization is
+      // already on its way and the picker would not list it.
+      return !accessories.any((a) =>
+          a is Map &&
+          (a['bluetoothId'] as Object?)?.toString().toUpperCase() == id &&
+          (a['state'] == 'authorized' || a['state'] == 'awaitingAuthorization'));
+    } catch (e) {
+      Logger.debug('AccessorySetup.status failed: $e');
+      return false;
+    }
+  }
+
+  /// Opens Apple's picker when [saved] is a Bluetooth device the session does not hold for this app
+  /// ([needsAuthorization]). Returns that pick, or null when none was needed. Picking the same
+  /// pendant authorizes its saved identifier, so the saved-device reconnect can reach it again.
+  Future<AccessoryPick?> authorizeSaved(BtDevice saved) async {
+    if (saved.locator?.kind != TransportKind.bluetooth || !await needsAuthorization(saved.id)) return null;
+    final result = await pick();
+    Logger.debug('AccessorySetup: saved device was not authorized; picker ${result.outcome.name}, '
+        'same device: ${result.bluetoothId == saved.id.toUpperCase()}');
+    return result;
+  }
+
   /// Every device the session holds for this app and has finished authorizing, as connectable
   /// devices (the same mapping a pick uses). An accessory whose descriptor maps to no device type is
   /// left out rather than guessed.
-  Future<List<BtDevice>> authorizedDevices() async {
+  Future<List<BtDevice>> authorizedDevices({
+    String? savedBluetoothId,
+    void Function(bool authorized)? onSavedAuthorization,
+  }) async {
     if (!await isActive()) return const [];
     try {
       final status = await _invoke('status');
       final accessories = status is Map ? status['accessories'] : null;
       if (accessories is! List) return const [];
+      // An inactive session or a failed status call cannot establish a mismatch.
+      if (status is Map && status['active'] == true && savedBluetoothId != null && savedBluetoothId.isNotEmpty) {
+        final savedId = savedBluetoothId.toUpperCase();
+        onSavedAuthorization?.call(
+          accessories.any(
+            (accessory) =>
+                accessory is Map &&
+                accessory['state'] == 'authorized' &&
+                (accessory['bluetoothId'] is String && (accessory['bluetoothId'] as String).toUpperCase() == savedId),
+          ),
+        );
+      }
       final devices = <BtDevice>[];
       final seen = <String>{};
       for (final accessory in accessories) {
@@ -345,3 +535,15 @@ class AccessorySetup {
     }
   }
 }
+
+int _pickerClosedThisSession = 0;
+
+/// A pick's analytics properties; a closed picker also counts how many times it was closed since the
+/// app started (`closed_count`), so repeated closes read apart from one.
+Map<String, Object> accessoryPickAnalytics(AccessoryPick pick) {
+  if (pick.outcome != AccessoryPickOutcome.cancelled) return pick.analyticsProperties;
+  return {...pick.analyticsProperties, 'closed_count': ++_pickerClosedThisSession};
+}
+
+@visibleForTesting
+void resetAccessoryPickerClosedCount() => _pickerClosedThisSession = 0;

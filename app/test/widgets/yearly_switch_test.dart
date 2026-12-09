@@ -5,11 +5,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/payment.dart' show paymentErrorFromBody;
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
+import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/settings/widgets/yearly_switch.dart';
+import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/experiments/yearly_switch_prompt_gate.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -107,12 +112,70 @@ class _Usage extends UsageProvider {
 /// A monthly subscriber 5 days into the month.
 final int _monthlyPeriodEnd = _now.add(const Duration(days: 25)).millisecondsSinceEpoch ~/ 1000;
 
+/// Only the list Home's row reads; the real provider needs the conversation service stack.
+class _Conversations extends ChangeNotifier implements ConversationProvider {
+  _Conversations(Duration? newestAge)
+      : conversations = [
+          if (newestAge != null)
+            ServerConversation(
+              id: 'c1',
+              createdAt: DateTime.now().subtract(newestAge),
+              startedAt: DateTime.now().subtract(newestAge),
+              status: ConversationStatus.completed,
+              structured: Structured('Standup', 'Notes.'),
+            ),
+        ];
+
+  @override
+  List<ServerConversation> conversations;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// A renewal [days] from now, in Stripe's seconds.
+int _renewsIn(int days) => DateTime.now().add(Duration(days: days)).millisecondsSinceEpoch ~/ 1000;
+
+/// Settings' group around the row, as the drawer builds it.
+class _SettingsHost extends StatefulWidget {
+  const _SettingsHost({super.key, required this.backend, required this.enabled});
+
+  final _Backend backend;
+  final bool enabled;
+
+  @override
+  State<_SettingsHost> createState() => _SettingsHostState();
+}
+
+class _SettingsHostState extends State<_SettingsHost> {
+  late final _offer = YearlySwitchSettingsOffer(
+    onChanged: () => setState(() {}),
+    load: widget.backend.load,
+    apply: widget.backend.apply,
+    enabled: () async => widget.enabled,
+  );
+
+  @override
+  void dispose() {
+    _offer.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final row = _offer.row(context, context.watch<UsageProvider>());
+    return OmiSettingsGroup(children: [if (row != null) row, const OmiSettingsRow(title: 'Plan & Usage')]);
+  }
+}
+
 Future<_Usage> _pump(
   WidgetTester tester,
   Widget child, {
   SubscriptionStatus status = SubscriptionStatus.active,
   int? periodEnd,
   PlayBillingConfig? play,
+  ConversationProvider? conversations,
+  HomeProvider? tabs,
 }) async {
   tester.view.physicalSize = const Size(430, 932);
   tester.view.devicePixelRatio = 1;
@@ -139,8 +202,12 @@ Future<_Usage> _pump(
     ),
   );
   await tester.pumpWidget(
-    ChangeNotifierProvider<UsageProvider>.value(
-      value: usage,
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider<UsageProvider>.value(value: usage),
+        if (conversations != null) ChangeNotifierProvider<ConversationProvider>.value(value: conversations),
+        if (tabs != null) ChangeNotifierProvider<HomeProvider>.value(value: tabs),
+      ],
       child: MaterialApp(
         theme: buildOmiTheme(),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -169,6 +236,10 @@ void main() {
     analytics = RecordingAnalytics();
     AnalyticsManager.configure(analytics.adapter);
     await AnalyticsManager.init();
+    YearlySwitchOffers.clear();
+    YearlySwitchHomeRow.resetSession();
+    YearlySwitchSettingsOffer.resetSession();
+    YearlySwitchPromptGate.resetSession();
   });
 
   tearDown(AnalyticsManager.resetForTesting);
@@ -382,6 +453,328 @@ void main() {
       );
       expect(backend.loads, isEmpty);
       expect(find.byKey(const Key('yearly_switch_plans_row')), findsNothing);
+    });
+  });
+
+  group('Home cadence', () {
+    final renewsAt = DateTime.utc(2026, 12, 20);
+    int ms(DateTime at) => at.millisecondsSinceEpoch;
+    YearlySwitchHomePrompt at(DateTime now, {DateTime? renews, int shownAt = 0, int answeredAt = 0, int shows = 0}) =>
+        yearlySwitchHomePrompt(
+          now: now,
+          renewsAt: renews ?? renewsAt,
+          shownAt: shownAt,
+          answeredAt: answeredAt,
+          shows: shows,
+        );
+
+    test('it starts only in the last 7 days before a renewal', () {
+      expect(at(DateTime.utc(2026, 12, 12)), YearlySwitchHomePrompt.hidden);
+      expect(at(DateTime.utc(2026, 12, 13, 1)), YearlySwitchHomePrompt.start);
+      expect(at(DateTime.utc(2026, 12, 19, 23)), YearlySwitchHomePrompt.start);
+      expect(at(DateTime.utc(2026, 12, 20)), YearlySwitchHomePrompt.hidden);
+      expect(
+        yearlySwitchHomePrompt(now: DateTime.utc(2026, 12, 15), renewsAt: null, shownAt: 0, answeredAt: 0, shows: 0),
+        YearlySwitchHomePrompt.hidden,
+      );
+    });
+
+    test('a showing lasts until it is answered', () {
+      final shown = DateTime.utc(2026, 12, 14);
+      final now = DateTime.utc(2026, 12, 16);
+      expect(at(now, shownAt: ms(shown), shows: 1), YearlySwitchHomePrompt.showing);
+      expect(at(now, shownAt: ms(shown), answeredAt: ms(now), shows: 1), YearlySwitchHomePrompt.hidden);
+    });
+
+    test('the next renewal is skipped and the one after shows again', () {
+      final shown = DateTime.utc(2026, 12, 14);
+      final january = DateTime.utc(2027, 1, 15);
+      final february = DateTime.utc(2027, 2, 15);
+      expect(
+        at(january, renews: DateTime.utc(2027, 1, 20), shownAt: ms(shown), shows: 1),
+        YearlySwitchHomePrompt.hidden,
+      );
+      expect(
+        at(february, renews: DateTime.utc(2027, 2, 20), shownAt: ms(shown), answeredAt: ms(shown), shows: 1),
+        YearlySwitchHomePrompt.start,
+      );
+    });
+
+    test('after three showings Home stops offering it', () {
+      expect(
+        at(DateTime.utc(2027, 6, 15),
+            renews: DateTime.utc(2027, 6, 20), shownAt: ms(DateTime.utc(2027, 4, 14)), shows: 3),
+        YearlySwitchHomePrompt.hidden,
+      );
+    });
+  });
+
+  group('Home row', () {
+    const fallback = Text('fallback');
+    Widget row(_Backend backend, {bool enabled = true}) => YearlySwitchHomeRow(
+          fallback: fallback,
+          load: backend.load,
+          apply: backend.apply,
+          enabled: () async => enabled,
+        );
+    final rowKey = find.byKey(const ValueKey('yearly_switch_home_row'));
+
+    testWidgets('a monthly payer near their renewal sees the saving once per showing', (tester) async {
+      final backend = _Backend(offer: _offer());
+      await _pump(
+        tester,
+        row(backend),
+        periodEnd: _renewsIn(3),
+        conversations: _Conversations(const Duration(days: 1)),
+      );
+      final l10n = _l10n(tester);
+
+      expect(rowKey, findsOneWidget);
+      expect(find.text(l10n.yearlySwitchRowSavings('US\$89.97')), findsOneWidget);
+      expect(find.text(l10n.yearlySwitchHomeSubtitle), findsOneWidget);
+      expect(find.text('fallback'), findsNothing);
+      analytics.expectSingle('Subscription Yearly Switch Shown', {'surface': 'home'});
+      expect(SharedPreferencesUtil().yearlySwitchHomeShows, 1);
+      expect(SharedPreferencesUtil().yearlySwitchHomeShownAt, greaterThan(0));
+    });
+
+    testWidgets('a rebuild while another tab is in front spends no showing', (tester) async {
+      final backend = _Backend(offer: _offer());
+      final tabs = HomeProvider()..selectedIndex = HomeProvider.homeTab + 1;
+      addTearDown(tabs.dispose);
+      final conversations = _Conversations(const Duration(days: 1));
+      await _pump(tester, row(backend), periodEnd: _renewsIn(3), conversations: conversations, tabs: tabs);
+
+      // The app resumed on Tasks: Home's kept-alive slot rebuilds behind it.
+      await _pump(tester, row(backend), periodEnd: _renewsIn(3), conversations: conversations, tabs: tabs);
+      expect(rowKey, findsOneWidget);
+
+      expect(SharedPreferencesUtil().yearlySwitchHomeShows, 0);
+      expect(SharedPreferencesUtil().yearlySwitchHomeShownAt, 0);
+      expect(analytics.propertiesOf('Subscription Yearly Switch Shown'), isEmpty);
+    });
+
+    testWidgets('coming back to Home starts the showing that waited', (tester) async {
+      final backend = _Backend(offer: _offer());
+      final tabs = HomeProvider()..selectedIndex = HomeProvider.homeTab + 1;
+      addTearDown(tabs.dispose);
+      await _pump(
+        tester,
+        row(backend),
+        periodEnd: _renewsIn(3),
+        conversations: _Conversations(const Duration(days: 1)),
+        tabs: tabs,
+      );
+      expect(SharedPreferencesUtil().yearlySwitchHomeShows, 0);
+
+      tabs.setIndex(HomeProvider.homeTab);
+      await tester.pumpAndSettle();
+
+      expect(rowKey, findsOneWidget);
+      expect(SharedPreferencesUtil().yearlySwitchHomeShows, 1);
+      expect(SharedPreferencesUtil().yearlySwitchHomeShownAt, greaterThan(0));
+      analytics.expectSingle('Subscription Yearly Switch Shown', {'surface': 'home'});
+    });
+
+    testWidgets('another account on this phone starts its own count', (tester) async {
+      final backend = _Backend(offer: _offer());
+      SharedPreferencesUtil().uid = 'account-a';
+      SharedPreferencesUtil().yearlySwitchHomeShows = YearlySwitchHomeCadence.maxShows;
+      SharedPreferencesUtil().uid = 'account-b';
+      await _pump(
+        tester,
+        row(backend),
+        periodEnd: _renewsIn(3),
+        conversations: _Conversations(const Duration(days: 1)),
+      );
+
+      expect(rowKey, findsOneWidget);
+      expect(SharedPreferencesUtil().yearlySwitchHomeShows, 1);
+    });
+
+    testWidgets('the X closes this showing and it stays closed', (tester) async {
+      final backend = _Backend(offer: _offer());
+      final conversations = _Conversations(const Duration(days: 1));
+      await _pump(tester, row(backend), periodEnd: _renewsIn(3), conversations: conversations);
+
+      await tester.tap(find.byKey(const ValueKey('home-setup-dismiss')));
+      await tester.pumpAndSettle();
+
+      expect(rowKey, findsNothing);
+      expect(find.text('fallback'), findsOneWidget);
+      analytics.expectSingle('Subscription Yearly Switch Dismissed', {'surface': 'home'});
+
+      // A new Home (the app reopened the same week) keeps it closed and counts no new showing.
+      await _pump(tester, row(backend), periodEnd: _renewsIn(3), conversations: conversations);
+      expect(rowKey, findsNothing);
+      expect(SharedPreferencesUtil().yearlySwitchHomeShows, 1);
+    });
+
+    testWidgets('opening the offer without switching closes this showing', (tester) async {
+      final backend = _Backend(offer: _offer());
+      await _pump(
+        tester,
+        row(backend),
+        periodEnd: _renewsIn(3),
+        conversations: _Conversations(const Duration(days: 1)),
+      );
+
+      await tester.tap(rowKey);
+      await tester.pumpAndSettle();
+      analytics.expectSingle('Subscription Yearly Switch Opened', {'surface': 'home'});
+      expect(find.text('US\$244.92'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('yearly_switch_cancel')));
+      await tester.pumpAndSettle();
+
+      expect(backend.switches, isEmpty);
+      expect(rowKey, findsNothing);
+      expect(find.text('fallback'), findsOneWidget);
+    });
+
+    testWidgets('the first paid month, a far renewal and a quiet week all leave the slot alone', (tester) async {
+      Future<void> expectFallback(_Backend backend, {required int renewsInDays, Duration? newest}) async {
+        YearlySwitchOffers.clear();
+        await _pump(
+          tester,
+          row(backend),
+          periodEnd: _renewsIn(renewsInDays),
+          conversations: _Conversations(newest),
+        );
+        expect(rowKey, findsNothing);
+        expect(find.text('fallback'), findsOneWidget);
+      }
+
+      await expectFallback(_Backend(offer: _offer(firstBillingPeriod: true)),
+          renewsInDays: 3, newest: const Duration(days: 1));
+      await expectFallback(_Backend(offer: _offer()), renewsInDays: 20, newest: const Duration(days: 1));
+      await expectFallback(_Backend(offer: _offer()), renewsInDays: 3, newest: const Duration(days: 9));
+      await expectFallback(_Backend(offer: _offer()), renewsInDays: 3);
+      await expectFallback(_Backend(offer: _offer(eligible: false, reason: 'discounted')),
+          renewsInDays: 3, newest: const Duration(days: 1));
+      expect(SharedPreferencesUtil().yearlySwitchHomeShows, 0);
+      expect(analytics.propertiesOf('Subscription Yearly Switch Shown'), isEmpty);
+    });
+
+    testWidgets('with the flag off nothing is read or shown', (tester) async {
+      final backend = _Backend(offer: _offer());
+      await _pump(
+        tester,
+        row(backend, enabled: false),
+        periodEnd: _renewsIn(3),
+        conversations: _Conversations(const Duration(days: 1)),
+      );
+      expect(backend.loads, isEmpty);
+      expect(rowKey, findsNothing);
+      expect(find.text('fallback'), findsOneWidget);
+    });
+
+    testWidgets('a build that sells through Google Play never offers it', (tester) async {
+      final backend = _Backend(offer: _offer());
+      await _pump(
+        tester,
+        row(backend),
+        periodEnd: _renewsIn(3),
+        play: _play,
+        conversations: _Conversations(const Duration(days: 1)),
+      );
+      expect(backend.loads, isEmpty);
+      expect(rowKey, findsNothing);
+    });
+  });
+
+  group('A switch made elsewhere', () {
+    testWidgets('Home drops its row once the subscription is on the yearly price', (tester) async {
+      final backend = _Backend(offer: _offer());
+      final usage = await _pump(
+        tester,
+        YearlySwitchHomeRow(
+          fallback: const Text('fallback'),
+          load: backend.load,
+          apply: backend.apply,
+          enabled: () async => true,
+        ),
+        periodEnd: _renewsIn(3),
+        conversations: _Conversations(const Duration(days: 1)),
+      );
+      expect(find.byKey(const ValueKey('yearly_switch_home_row')), findsOneWidget);
+
+      // Plans & Billing, another phone or the web switched it: same subscription, yearly price.
+      backend.offer = _offer(eligible: false, reason: 'not_monthly');
+      usage.debugSetSubscription(
+        UserSubscriptionResponse(
+          subscription: Subscription(
+            plan: PlanType.unlimitedV2,
+            status: SubscriptionStatus.active,
+            stripeSubscriptionId: 'sub_monthly',
+            currentPriceId: 'price_unlimited_year',
+            currentPeriodEnd: _renewsIn(3),
+          ),
+          transcriptionSecondsUsed: 0,
+          transcriptionSecondsLimit: 0,
+          wordsTranscribedUsed: 0,
+          wordsTranscribedLimit: 0,
+          insightsGainedUsed: 0,
+          insightsGainedLimit: 0,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('yearly_switch_home_row')), findsNothing);
+      expect(find.text('fallback'), findsOneWidget);
+    });
+
+    testWidgets('another account on the same phone does not inherit the answer', (tester) async {
+      final first = _Backend(offer: _offer());
+      SharedPreferencesUtil().uid = 'account-a';
+      await _pump(tester, _SettingsHost(backend: first, enabled: true));
+      expect(find.byKey(const ValueKey('settings_row_yearlySwitch')), findsOneWidget);
+
+      final second = _Backend(offer: _offer(eligible: false, reason: 'trial'));
+      SharedPreferencesUtil().uid = 'account-b';
+      await _pump(tester, _SettingsHost(key: UniqueKey(), backend: second, enabled: true));
+      expect(second.loads, [false]);
+      expect(find.byKey(const ValueKey('settings_row_yearlySwitch')), findsNothing);
+    });
+  });
+
+  group('Settings row', () {
+    final rowKey = find.byKey(const ValueKey('settings_row_yearlySwitch'));
+
+    testWidgets('a monthly payer gets the row above Plan & Usage and it leaves after the switch', (tester) async {
+      final backend = _Backend(offer: _offer(firstBillingPeriod: true));
+      await _pump(tester, _SettingsHost(backend: backend, enabled: true));
+      final l10n = _l10n(tester);
+
+      expect(rowKey, findsOneWidget);
+      expect(find.text(l10n.yearlySwitchTitle), findsOneWidget);
+      expect(find.text(l10n.yearlySwitchRowSavings('US\$89.97')), findsOneWidget);
+      expect(tester.getTopLeft(rowKey).dy, lessThan(tester.getTopLeft(find.text('Plan & Usage')).dy));
+      analytics.expectSingle('Subscription Yearly Switch Shown', {'surface': 'settings'});
+
+      await tester.tap(rowKey);
+      await tester.pumpAndSettle();
+      analytics.expectSingle('Subscription Yearly Switch Opened', {'surface': 'settings'});
+      await tester.tap(find.byKey(const Key('yearly_switch_confirm')));
+      await tester.pumpAndSettle();
+      analytics.expectSingle('Subscription Yearly Switch Succeeded', {'surface': 'settings'});
+      await tester.tap(find.byKey(const Key('yearly_switch_done_button')));
+      await tester.pumpAndSettle();
+
+      expect(rowKey, findsNothing);
+      expect(find.text('Plan & Usage'), findsOneWidget);
+    });
+
+    testWidgets('with the flag off, or for a subscription that cannot switch, there is no row', (tester) async {
+      final off = _Backend(offer: _offer());
+      await _pump(tester, _SettingsHost(backend: off, enabled: false));
+      expect(off.loads, isEmpty);
+      expect(rowKey, findsNothing);
+
+      final yearly = _Backend(offer: _offer(eligible: false, reason: 'not_monthly'));
+      await _pump(tester, _SettingsHost(backend: yearly, enabled: true));
+      expect(rowKey, findsNothing);
+      expect(find.text('Plan & Usage'), findsOneWidget);
     });
   });
 }

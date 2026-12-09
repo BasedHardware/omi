@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/held_audio/allowance_block_observation.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -15,6 +16,7 @@ import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 /// Phone-first free tier and held cloud audio (SCA-6157 C, David 2026-12-01).
@@ -352,20 +354,36 @@ Future<void> processHeldAudioWithMinutes(BuildContext context, {String? conversa
 class CloudHeldAudioCard extends StatelessWidget {
   const CloudHeldAudioCard({super.key});
 
+  // Duplicate mounts within one route present the same allowance block.
+  // The weak route key lets a reopened page start a new presentation.
+  static final _presentations = Expando<AllowanceBlockPresentation>();
+
   @override
   Widget build(BuildContext context) {
     final usage = context.watch<UsageProvider?>();
     final held = usage?.cloudHeldAudio;
     if (usage == null || held == null || held.isEmpty) return const SizedBox.shrink();
-    final paid = usage.subscription?.subscription.plan.isPaid ?? false;
-    return CloudHeldAudioCardView(
-      held: held,
-      hasMinutes: usage.hasAllowanceLeft,
-      canUpgrade: usage.showSubscriptionUI && !paid,
-      freeFrom: heldFreeProcessingDate(clock.now()),
-      processing: usage.isProcessingCloudHeld(),
-      onProcess: () => processHeldAudioWithMinutes(context),
-      onUpgrade: () => openHeldAudioPlans(context),
+    final subscription = usage.subscription;
+    final paid = subscription?.subscription.plan.isPaid ?? false;
+    final hasMinutes = usage.hasAllowanceLeft;
+    final canUpgrade = usage.showSubscriptionUI && !paid;
+    final processing = usage.isProcessingCloudHeld();
+    final blocked = canUpgrade && !hasMinutes && !processing && !held.processing;
+    final route = ModalRoute.of(context);
+    final presentation = route == null ? null : (_presentations[route] ??= AllowanceBlockPresentation());
+    return AllowanceBlockObservation(
+      subscription: blocked ? subscription : null,
+      source: AllowanceBlockShownSource.heldAudio,
+      presentation: presentation,
+      child: CloudHeldAudioCardView(
+        held: held,
+        hasMinutes: hasMinutes,
+        canUpgrade: canUpgrade,
+        freeFrom: heldFreeProcessingDate(clock.now()),
+        processing: processing,
+        onProcess: () => processHeldAudioWithMinutes(context),
+        onUpgrade: () => openHeldAudioPlans(context),
+      ),
     );
   }
 }

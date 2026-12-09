@@ -18,6 +18,17 @@ CONVERSATION_AUTHORITY_FIELDS = frozenset(
 )
 
 
+def omit_unchanged_conversation_authority(payload: dict, current: dict) -> None:
+    """Avoid rotating the memo when a transactional update leaves authority intact.
+
+    The current row must be read in the same transaction. Missing fields remain
+    in the payload because an explicit setting can change the privacy decision.
+    """
+    for field in CONVERSATION_AUTHORITY_FIELDS:
+        if field in payload and field in current and payload[field] == current[field]:
+            del payload[field]
+
+
 def token_version(snapshot):
     """Missing schema, malformed tokens or unknown server revisions never certify reuse."""
     privacy = snapshot.to_dict() or {}

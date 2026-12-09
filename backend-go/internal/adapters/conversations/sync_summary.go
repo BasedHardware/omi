@@ -1,6 +1,7 @@
 package conversations
 
 import (
+	"maps"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
@@ -25,6 +26,8 @@ func stageSyncSummary(fields, row map[string]any, patch Finalization) {
 		}
 	}
 	rich := rules.HasSummary(field[string](fields, "structured.overview"), bodies)
+	discarded := field[bool](fields, "discarded")
+	stageSyncHoldCompletion(fields, row, rich, discarded)
 	if field[float64](row, "summary_completed_at") > 0 || field[int64](row, "summary_completed_at") > 0 ||
 		field[bool](row, "summary_output_present") {
 		fields["summary_due_at"] = nil
@@ -33,7 +36,6 @@ func stageSyncSummary(fields, row map[string]any, patch Finalization) {
 		}
 		return
 	}
-	discarded := field[bool](fields, "discarded")
 	fields["summary_output_present"] = rich
 	if discarded && field[bool](row, "summary_discard_receipted") {
 		return
@@ -54,6 +56,29 @@ func stageSyncSummary(fields, row map[string]any, patch Finalization) {
 		fields["summary_processing_lease_until"] = int64(0)
 		fields["summary_blocked_reason"] = "content_below_floor"
 	}
+}
+
+func stageSyncHoldCompletion(fields, row map[string]any, rich, discarded bool) {
+	const holdField = "sync_processing_hold"
+	const pendingField = "go_pending_full_snapshot"
+	hold := field[map[string]any](row, holdField)
+	snapshot := field[map[string]any](hold, pendingField)
+	if snapshot == nil {
+		return
+	}
+	revision := field[int64](snapshot, "revision")
+	matchingRevision := revision > 0 && revision == field[int64](row, "sync_content_revision")
+	if matchingRevision && !rich && !discarded {
+		return
+	}
+	state := maps.Clone(hold)
+	delete(state, pendingField)
+	if matchingRevision && rich && !field[bool](state, "held") && state["pending_since"] == nil {
+		state["full_snapshot"] = snapshot
+		state["late_runs"] = field[int64](state, "late_runs")
+		delete(state, "unprocessed_donor")
+	}
+	fields[holdField] = state
 }
 
 func stageTitleReceipt(fields map[string]any, update *finalization.SyncTitleUpdate, now time.Time) {

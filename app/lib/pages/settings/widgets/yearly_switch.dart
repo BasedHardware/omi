@@ -3,13 +3,20 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:clock/clock.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/payment.dart' as payment_api;
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
 import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_display_name.dart';
+import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/experiments/yearly_switch_prompt_gate.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
@@ -17,10 +24,10 @@ import 'package:omi/utils/billing_price.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 /// Monthly to yearly on the same plan, at the plan's yearly price (backend `utils/yearly_switch.py`).
-/// Offered in Plans & Billing. The confirm sheet shows Stripe's preview: what is charged today, the
-/// plan and the renewal date.
+/// Offered in Plans & Billing and, behind [YearlySwitchPromptGate], in Settings and in Home's prompt
+/// slot. The confirm sheet shows Stripe's preview: what is charged today, the plan and the renewal date.
 
-enum YearlySwitchSurface { plans }
+enum YearlySwitchSurface { home, settings, plans }
 
 typedef YearlySwitchLoader = Future<wire.GeneratedYearlySwitchResponse?> Function({bool preview});
 
@@ -65,6 +72,53 @@ String? yearlySwitchCandidate(UsageProvider? provider) {
 /// [minor] units of [currency], exact and unambiguous like every purchase surface ("US$89.97").
 String yearlySwitchMoney(int minor, String? currency) => formatBillingPrice(minor, currency ?? 'usd');
 
+/// What the two prompts key their offer on: this account's subscription at its current price, on a
+/// build that can start the switch (it charges Stripe, which a build selling through Google Play
+/// never does). A switch made anywhere changes the price and another account changes the uid, so
+/// neither keeps an answer that was read for something else. Null hides both prompts.
+String? _promptKey(UsageProvider? usage) {
+  if (usage?.subscription == null) return null;
+  final id = yearlySwitchCandidate(usage);
+  if (id == null || usage!.buysThroughPlay) return null;
+  return '${SharedPreferencesUtil().uid}|$id|${usage.subscription!.subscription.currentPriceId ?? ''}';
+}
+
+/// The offer without a preview, read once per app session for a [_promptKey], so Home's row and the
+/// Settings row agree and Settings draws its row at once. An unread answer is not kept; a switch
+/// forgets them all.
+abstract final class YearlySwitchOffers {
+  static final Map<String, Future<wire.GeneratedYearlySwitchResponse?>> _reads = {};
+  static final Map<String, wire.GeneratedYearlySwitchResponse> _answers = {};
+  static int _generation = 0;
+
+  /// The answer already read this session, or null.
+  static wire.GeneratedYearlySwitchResponse? peek(String key) => _answers[key];
+
+  static Future<wire.GeneratedYearlySwitchResponse?> of(String key, {YearlySwitchLoader? load}) {
+    final known = _answers[key];
+    if (known != null) return Future.value(known);
+    final generation = _generation;
+    return _reads.putIfAbsent(key, () async {
+      final offer = await (load ?? payment_api.getYearlySwitch)(preview: false);
+      // A read that began before a switch must not bring the old answer back.
+      if (generation != _generation) return offer;
+      if (offer != null) _answers[key] = offer;
+      unawaited(_reads.remove(key));
+      return offer;
+    });
+  }
+
+  static void clear() {
+    _generation++;
+    _reads.clear();
+    _answers.clear();
+  }
+}
+
+/// The saving an eligible offer shows, or null when it cannot be offered.
+int? _savings(wire.GeneratedYearlySwitchResponse? offer) =>
+    offer != null && offer.eligible ? offer.savingsAmount : null;
+
 void _emitShown(YearlySwitchSurface surface) => const TypedEvents()
     .emit(SubscriptionYearlySwitchShown(surface: SubscriptionYearlySwitchShownSurface.values.byName(surface.name)));
 
@@ -89,6 +143,7 @@ Future<bool> showYearlySwitchSheet(
     title: context.l10n.yearlySwitchTitle,
     builder: (_) => YearlySwitchSheet(surface: surface, load: load, apply: apply, onSwitched: () => switched = true),
   );
+  if (switched) YearlySwitchOffers.clear();
   return switched;
 }
 
@@ -519,7 +574,7 @@ class _YearlySwitchPlansRowState extends State<YearlySwitchPlansRow> {
   Widget build(BuildContext context) {
     // The switch charges Stripe; a build that sells through Google Play never offers it.
     final candidate = context.select<UsageProvider?, String?>(
-        (usage) => usage?.buysThroughPlay == true ? null : yearlySwitchCandidate(usage));
+        (usage) => usage?.subscription == null || usage!.buysThroughPlay ? null : yearlySwitchCandidate(usage));
     if (candidate == null || _switched) return const SizedBox.shrink();
     if (_loadedFor != candidate) {
       _loadedFor = candidate;
@@ -541,6 +596,263 @@ class _YearlySwitchPlansRowState extends State<YearlySwitchPlansRow> {
         tileColor: OmiColors.surface3,
         onTap: _open,
       ),
+    );
+  }
+}
+
+/// When Home offers the switch: in the last [window] before a renewal, then not again for [quiet]
+/// (so every other month at most), and [maxShows] times in all. After that the offer stays in
+/// Settings and Plans & Billing.
+abstract final class YearlySwitchHomeCadence {
+  static const window = Duration(days: 7);
+  static const quiet = Duration(days: 45);
+  static const maxShows = 3;
+
+  /// The reader used Omi lately: their newest conversation is at most this old.
+  static const activeWithin = Duration(days: 7);
+}
+
+/// What Home remembers about its row (ms since epoch, or a count): when a showing last began, when
+/// the reader last closed it or opened its offer, and how many showings have begun. Kept per
+/// account, so another account on this phone starts its own count.
+extension YearlySwitchHomeMemory on SharedPreferencesUtil {
+  String _yearlySwitchHome(String name) => 'yearlySwitchHome$name:$uid';
+
+  int get yearlySwitchHomeShownAt => getInt(_yearlySwitchHome('ShownAt'));
+  set yearlySwitchHomeShownAt(int value) => saveInt(_yearlySwitchHome('ShownAt'), value);
+
+  int get yearlySwitchHomeAnsweredAt => getInt(_yearlySwitchHome('AnsweredAt'));
+  set yearlySwitchHomeAnsweredAt(int value) => saveInt(_yearlySwitchHome('AnsweredAt'), value);
+
+  int get yearlySwitchHomeShows => getInt(_yearlySwitchHome('Shows'));
+  set yearlySwitchHomeShows(int value) => saveInt(_yearlySwitchHome('Shows'), value);
+}
+
+/// [start] opens a new showing (it counts toward [YearlySwitchHomeCadence.maxShows]); [showing]
+/// continues the one already open.
+enum YearlySwitchHomePrompt { hidden, start, showing }
+
+/// Pure, so the cadence is tested without widgets. Times are ms since epoch, 0 for never.
+YearlySwitchHomePrompt yearlySwitchHomePrompt({
+  required DateTime now,
+  required DateTime? renewsAt,
+  required int shownAt,
+  required int answeredAt,
+  required int shows,
+}) {
+  if (renewsAt == null) return YearlySwitchHomePrompt.hidden;
+  final untilRenewal = renewsAt.difference(now);
+  if (untilRenewal <= Duration.zero || untilRenewal > YearlySwitchHomeCadence.window) {
+    return YearlySwitchHomePrompt.hidden;
+  }
+  if (shownAt > 0) {
+    final since = now.difference(DateTime.fromMillisecondsSinceEpoch(shownAt));
+    if (since < YearlySwitchHomeCadence.window) {
+      return answeredAt >= shownAt ? YearlySwitchHomePrompt.hidden : YearlySwitchHomePrompt.showing;
+    }
+    if (since < YearlySwitchHomeCadence.quiet) return YearlySwitchHomePrompt.hidden;
+  }
+  return shows >= YearlySwitchHomeCadence.maxShows ? YearlySwitchHomePrompt.hidden : YearlySwitchHomePrompt.start;
+}
+
+/// Home's switch-to-yearly row, or [fallback]. It shows for a monthly payer past their first paid
+/// month who used Omi this week, on the cadence of [yearlySwitchHomePrompt]. The X, or opening the
+/// offer without switching, closes that showing.
+class YearlySwitchHomeRow extends StatefulWidget {
+  const YearlySwitchHomeRow({super.key, required this.fallback, this.load, this.apply, this.enabled});
+
+  /// What the slot shows when this row does not.
+  final Widget fallback;
+  final YearlySwitchLoader? load;
+  final YearlySwitchApplier? apply;
+
+  /// Test seam; defaults to [YearlySwitchPromptGate.isEnabled].
+  final Future<bool> Function()? enabled;
+
+  /// The [_promptKey] whose Shown event went out this session.
+  static String? _shownFor;
+
+  @visibleForTesting
+  static void resetSession() => _shownFor = null;
+
+  @override
+  State<YearlySwitchHomeRow> createState() => _YearlySwitchHomeRowState();
+}
+
+class _YearlySwitchHomeRowState extends State<YearlySwitchHomeRow> {
+  wire.GeneratedYearlySwitchResponse? _offer;
+  String? _loadedFor;
+
+  Future<void> _load(String candidate) async {
+    if (!await (widget.enabled ?? YearlySwitchPromptGate.isEnabled)()) return;
+    final offer = await YearlySwitchOffers.of(candidate, load: widget.load);
+    // The first paid month is still the reader's decision; the row waits for the second.
+    if (!mounted || _loadedFor != candidate || _savings(offer) == null || offer!.firstBillingPeriod != false) return;
+    setState(() => _offer = offer);
+  }
+
+  /// Home keeps its tabs alive, so the row also builds while another tab or page is in front.
+  bool _onScreen({required bool homeTab}) => homeTab && (ModalRoute.of(context)?.isCurrent ?? true);
+
+  /// Counts a new showing once the row is on screen.
+  void _started() {
+    final tabs = mounted ? Provider.of<HomeProvider?>(context, listen: false) : null;
+    if (!mounted || !_onScreen(homeTab: tabs == null || tabs.selectedIndex == HomeProvider.homeTab)) return;
+    final prefs = SharedPreferencesUtil();
+    final now = clock.now().millisecondsSinceEpoch;
+    if (now - prefs.yearlySwitchHomeShownAt < YearlySwitchHomeCadence.window.inMilliseconds) return;
+    prefs.yearlySwitchHomeShownAt = now;
+    prefs.yearlySwitchHomeShows = prefs.yearlySwitchHomeShows + 1;
+  }
+
+  void _answer() {
+    final prefs = SharedPreferencesUtil();
+    // Never before the showing it answers, even if the phone's clock was moved back since.
+    final now = clock.now().millisecondsSinceEpoch;
+    prefs.yearlySwitchHomeAnsweredAt = now > prefs.yearlySwitchHomeShownAt ? now : prefs.yearlySwitchHomeShownAt;
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _open() async {
+    await showYearlySwitchSheet(context, surface: YearlySwitchSurface.home, load: widget.load, apply: widget.apply);
+    _answer();
+  }
+
+  void _dismiss() {
+    const TypedEvents().emit(
+      const SubscriptionYearlySwitchDismissed(surface: SubscriptionYearlySwitchDismissedSurface.home),
+    );
+    _answer();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final candidate = context.select<UsageProvider?, String?>(
+      (usage) => usage?.subscription?.paymentIssue == null ? _promptKey(usage) : null,
+    );
+    final renewsAt = context.select<UsageProvider?, int?>(
+      (usage) => usage?.subscription?.subscription.currentPeriodEnd,
+    );
+    final newest = context.select<ConversationProvider?, DateTime?>((list) {
+      if (list == null || list.conversations.isEmpty) return null;
+      final first = list.conversations.first;
+      return first.startedAt ?? first.createdAt;
+    });
+    final onScreen = _onScreen(
+      homeTab: context.select<HomeProvider?, bool>((h) => h == null || h.selectedIndex == HomeProvider.homeTab),
+    );
+    if (candidate == null) return widget.fallback;
+    if (_loadedFor != candidate) {
+      _loadedFor = candidate;
+      _offer = null;
+      // Read even outside the showing days: Settings draws its row from the same answer.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_load(candidate));
+      });
+    }
+    final offer = _offer;
+    final now = clock.now();
+    if (offer == null || newest == null || now.difference(newest) > YearlySwitchHomeCadence.activeWithin) {
+      return widget.fallback;
+    }
+    final prefs = SharedPreferencesUtil();
+    final prompt = yearlySwitchHomePrompt(
+      now: now,
+      renewsAt: renewsAt == null ? null : DateTime.fromMillisecondsSinceEpoch(renewsAt * 1000),
+      shownAt: prefs.yearlySwitchHomeShownAt,
+      answeredAt: prefs.yearlySwitchHomeAnsweredAt,
+      shows: prefs.yearlySwitchHomeShows,
+    );
+    if (prompt == YearlySwitchHomePrompt.hidden) return widget.fallback;
+    // A showing the reader could not see is not spent: it waits for Home to come back in front.
+    if (onScreen && prompt == YearlySwitchHomePrompt.start) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _started());
+    }
+    if (onScreen && YearlySwitchHomeRow._shownFor != candidate) {
+      YearlySwitchHomeRow._shownFor = candidate;
+      _emitShown(YearlySwitchSurface.home);
+    }
+    final l10n = context.l10n;
+    return HomePromptCardRow(
+      key: const ValueKey('yearly_switch_home_row'),
+      icon: Icons.event_repeat_outlined,
+      label: l10n.yearlySwitchRowSavings(yearlySwitchMoney(offer.savingsAmount!, offer.currency)),
+      subtitle: l10n.yearlySwitchHomeSubtitle,
+      onTap: _open,
+      onDismiss: _dismiss,
+    );
+  }
+}
+
+/// Settings: "Switch to Yearly · Save US$89.97 a year" above Plan & Usage for an eligible monthly
+/// subscriber. Null (no row) until the offer is known, when it does not apply, and after a switch.
+class YearlySwitchSettingsOffer {
+  YearlySwitchSettingsOffer({required this.onChanged, this.load, this.apply, this.enabled});
+
+  /// Called when the row should appear or go.
+  final VoidCallback onChanged;
+  final YearlySwitchLoader? load;
+  final YearlySwitchApplier? apply;
+
+  /// Test seam; defaults to [YearlySwitchPromptGate.isEnabled].
+  final Future<bool> Function()? enabled;
+
+  /// The [_promptKey] whose Shown event went out this session.
+  static String? _shownFor;
+
+  @visibleForTesting
+  static void resetSession() => _shownFor = null;
+
+  wire.GeneratedYearlySwitchResponse? _offer;
+  String? _loadedFor;
+  bool _disposed = false;
+
+  void dispose() => _disposed = true;
+
+  Future<void> _load(String candidate) async {
+    if (!await (enabled ?? YearlySwitchPromptGate.isEnabled)()) return;
+    final offer = await YearlySwitchOffers.of(candidate, load: load);
+    if (_disposed || _loadedFor != candidate || _savings(offer) == null) return;
+    _offer = offer;
+    onChanged();
+  }
+
+  /// The row for [usage]'s subscription, or null. Call from build.
+  Widget? row(BuildContext context, UsageProvider? usage) {
+    final candidate = _promptKey(usage);
+    if (candidate != _loadedFor) {
+      _loadedFor = candidate;
+      // Home has usually read both already: then the row is there from the first frame.
+      final known = candidate != null && enabled == null && YearlySwitchPromptGate.knownOn
+          ? YearlySwitchOffers.peek(candidate)
+          : null;
+      _offer = _savings(known) == null ? null : known;
+      if (candidate != null && _offer == null) unawaited(_load(candidate));
+    }
+    final offer = _offer;
+    if (candidate == null || offer == null) return null;
+    if (_shownFor != candidate) {
+      _shownFor = candidate;
+      _emitShown(YearlySwitchSurface.settings);
+    }
+    final l10n = context.l10n;
+    return OmiSettingsRow(
+      key: const ValueKey('settings_row_yearlySwitch'),
+      leading: const FaIcon(FontAwesomeIcons.solidCalendarDays),
+      title: l10n.yearlySwitchTitle,
+      subtitle: l10n.yearlySwitchRowSavings(yearlySwitchMoney(offer.savingsAmount!, offer.currency)),
+      showChevron: true,
+      onTap: () async {
+        final switched = await showYearlySwitchSheet(
+          context,
+          surface: YearlySwitchSurface.settings,
+          load: load,
+          apply: apply,
+        );
+        if (!switched || _disposed) return;
+        _offer = null;
+        onChanged();
+      },
     );
   }
 }

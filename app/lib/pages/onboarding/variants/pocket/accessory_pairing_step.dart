@@ -24,10 +24,10 @@ import 'package:omi/widgets/omi_pairing_help_sheet.dart';
 /// ([OnboardingProvider.connectAuthorizedDevice]), so saving, settling and failures behave the same.
 ///
 /// There is no scan list behind it: on iOS 18+ the sheet is the only way the app may find a new
-/// device. Closing the sheet offers Try again. A pick that does not connect offers Choose a different
-/// device first (a house can hold several pendants) and Try again for the same one; a connect that
-/// runs long says so and offers the same switch. Back returns to the wake screen; Not now and Having
-/// trouble stay available throughout.
+/// device. Closing the sheet lists what to check (light, charge, distance) and offers Try again. A
+/// pick that does not connect offers Choose a different device first (a house can hold several
+/// pendants) and Try again for the same one; a connect that runs long says so and offers the same
+/// switch. Back returns to the wake screen; Not now and Having trouble stay available throughout.
 class AccessoryPairingStep extends StatefulWidget {
   const AccessoryPairingStep({
     super.key,
@@ -79,8 +79,8 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     // Tests that inject [connect] inject [release] too, or nothing is released.
     release: (device) =>
         widget.release?.call(device) ?? (widget.connect == null ? releaseAccessory(device) : Future<void>.value()),
-    onPick: (pick) =>
-        PlatformManager.instance.analytics.track('Onboarding Accessory Picker', properties: pick.analyticsProperties),
+    onPick: (pick) => PlatformManager.instance.analytics
+        .track('Onboarding Accessory Picker', properties: accessoryPickAnalytics(pick)),
   )..addListener(_onFlow);
   bool _left = false;
 
@@ -178,6 +178,19 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
                 ],
               ),
             ),
+          // A closed sheet was often empty: the pendant was off, flat or too far away.
+          if (phase == AccessoryPairingPhase.cancelled) ...[
+            const SizedBox(height: OmiSpacing.md),
+            Column(
+              key: const Key('pairing_accessory_closed_checklist'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _CheckRow(icon: Icons.touch_app_rounded, text: l10n.pairingClosedCheckLight),
+                _CheckRow(icon: Icons.battery_charging_full_rounded, text: l10n.pairingClosedCheckCharge),
+                _CheckRow(icon: Icons.phone_iphone_rounded, text: l10n.pairingClosedCheckNear),
+              ],
+            ),
+          ],
           // In the scrolling content, so a long list never pushes the actions off screen.
           if (listing) ...[
             const SizedBox(height: OmiSpacing.lg),
@@ -262,6 +275,29 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
               onPressed: () => _leave(widget.onSkip),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// One line of the checklist under a closed picker.
+class _CheckRow extends StatelessWidget {
+  const _CheckRow({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: OmiColors.textTertiary),
+          const SizedBox(width: OmiSpacing.xs),
+          Expanded(child: Text(text, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary))),
         ],
       ),
     );

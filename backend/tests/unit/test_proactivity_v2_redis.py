@@ -34,7 +34,7 @@ def test_unconfigured_v2_reuses_existing_host_client(monkeypatch):
     normal = object()
     monkeypatch.setattr(v2.redis_db, 'r', normal)
     factory = Mock()
-    monkeypatch.setattr(v2.redis, 'Redis', factory)
+    monkeypatch.setattr(v2, 'create_shared_redis_client', factory)
     assert v2.get_client() is normal
     factory.assert_not_called()
 
@@ -43,7 +43,7 @@ def test_explicit_v2_client_is_lazy_cached_and_does_not_change_normal_client(mon
     bind_v2(monkeypatch)
     normal = v2.redis_db.r
     factory = Mock()
-    monkeypatch.setattr(v2.redis, 'Redis', factory)
+    monkeypatch.setattr(v2, 'create_shared_redis_client', factory)
     client = v2.get_client()
     assert v2.get_client() is client
     factory.assert_called_once_with(
@@ -63,7 +63,7 @@ def test_explicit_v2_never_inherits_legacy_port_or_password(monkeypatch):
     monkeypatch.delenv('PROACTIVITY_REDIS_PORT')
     monkeypatch.delenv('PROACTIVITY_REDIS_PASSWORD')
     factory = Mock()
-    monkeypatch.setattr(v2.redis, 'Redis', factory)
+    monkeypatch.setattr(v2, 'create_shared_redis_client', factory)
     v2.get_client()
     assert factory.call_args.kwargs['port'] == 6379
     assert factory.call_args.kwargs['password'] is None
@@ -74,7 +74,7 @@ def test_budget_admission_uses_v2_connection(monkeypatch):
     client = Mock()
     client.set.return_value = False
     factory = Mock(return_value=client)
-    monkeypatch.setattr(v2.redis, 'Redis', factory)
+    monkeypatch.setattr(v2, 'create_shared_redis_client', factory)
     authority = money.BudgetAuthority(firestore_client=object())
     assert authority.redis is client
     with pytest.raises(ProactivityDenied, match='duplicate'):
@@ -93,7 +93,7 @@ def test_push_day_cap_uses_v2_connection(monkeypatch):
     bind_v2(monkeypatch)
     client = Mock()
     client.eval.return_value = 0
-    monkeypatch.setattr(v2.redis, 'Redis', Mock(return_value=client))
+    monkeypatch.setattr(v2, 'create_shared_redis_client', Mock(return_value=client))
     with pytest.raises(ProactivityDenied, match='push_limit'):
         ledger.claim_push(uid='synthetic', item_id='a' * 32, firestore_client=Mock())
     assert ':push:' in client.eval.call_args.args[2]
@@ -102,7 +102,7 @@ def test_push_day_cap_uses_v2_connection(monkeypatch):
 def test_mentor_v2_stamp_uses_v2_connection(monkeypatch):
     bind_v2(monkeypatch)
     client = Mock()
-    monkeypatch.setattr(v2.redis, 'Redis', Mock(return_value=client))
+    monkeypatch.setattr(v2, 'create_shared_redis_client', Mock(return_value=client))
     v2.set_mentor_sent_at('synthetic', app_id='mentor', ts=123, ttl=30)
     client.set.assert_called_once_with('synthetic:mentor:proactive_noti_sent_at', 123, ex=30)
 
@@ -110,7 +110,7 @@ def test_mentor_v2_stamp_uses_v2_connection(monkeypatch):
 def test_vertex_keeps_existing_redis_connection_when_v2_is_configured(monkeypatch):
     bind_v2(monkeypatch)
     factory = Mock()
-    monkeypatch.setattr(vertex, 'Redis', factory)
+    monkeypatch.setattr(vertex, 'create_async_redis_client', factory)
     assert vertex.ReservationState().client() is factory.return_value
     factory.assert_called_once_with(
         host='legacy.example',
@@ -126,7 +126,7 @@ def test_vertex_remains_process_local_without_normal_redis(monkeypatch):
     bind_v2(monkeypatch)
     monkeypatch.delenv('REDIS_DB_HOST')
     factory = Mock()
-    monkeypatch.setattr(vertex, 'Redis', factory)
+    monkeypatch.setattr(vertex, 'create_async_redis_client', factory)
     assert vertex.ReservationState().client() is None
     factory.assert_not_called()
 
@@ -142,7 +142,7 @@ def test_v2_connection_failure_denies_budget_without_using_legacy_store(monkeypa
     bind_v2(monkeypatch)
     client = Mock()
     client.set.side_effect = ConnectionError('synthetic outage')
-    monkeypatch.setattr(v2.redis, 'Redis', Mock(return_value=client))
+    monkeypatch.setattr(v2, 'create_shared_redis_client', Mock(return_value=client))
     normal = Mock()
     monkeypatch.setattr(v2.redis_db, 'r', normal)
     authority = money.BudgetAuthority(firestore_client=object())

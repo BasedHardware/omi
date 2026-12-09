@@ -1,9 +1,13 @@
 name: Backend slow timing tests
 
 on:
-  # Unfiltered and without concurrency coalescing: each main commit gets a run.
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      nightly_main_sha:
+        description: Main SHA pinned by the unfiltered nightly caller
+        type: string
+        required: false
+        default: ''
   workflow_dispatch:
 
 permissions:
@@ -28,6 +32,8 @@ jobs:
           - test_live_replay_provider_pairs.py
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
       - uses: actions/setup-python@v6
         with:
           python-version-file: backend/.python-version

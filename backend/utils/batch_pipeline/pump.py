@@ -839,7 +839,7 @@ class Pump:
                             # The HPA sizes on worker_flight: idle-only release must not buy a GPU.
                             (
                                 'worker_flight_deep'
-                                if all(v.item.priority == Priority.DEEP for v in leases)
+                                if all(v.item.priority >= Priority.DEEP for v in leases)
                                 else 'worker_flight'
                             ),
                             sync_executor,

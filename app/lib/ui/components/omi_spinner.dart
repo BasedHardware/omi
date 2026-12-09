@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'package:omi/ui/omi_tokens.dart';
@@ -57,4 +59,58 @@ class OmiSpinner extends StatelessWidget {
       ],
     );
   }
+}
+
+/// [OmiSpinner]'s arc held at one angle: three quarters of a circle, same diameter, colour and 2pt
+/// stroke, with no ticker of its own.
+///
+/// For a surface that must not run a vsync animation for long (a home row that can stay on screen
+/// for hours). The caller turns it, for example with [Transform.rotate] on a timer; keep the arc
+/// under a [RepaintBoundary] so turning it moves a layer instead of repainting the stroke.
+class OmiSpinnerArc extends StatelessWidget {
+  const OmiSpinnerArc({super.key, this.size = OmiSpinnerSize.regular, this.color});
+
+  /// Three quarters of a turn, like [OmiSpinner]'s arc mid-sweep.
+  static const double sweep = math.pi * 1.5;
+
+  static const double strokeWidth = 2;
+
+  final OmiSpinnerSize size;
+
+  /// Arc colour. Defaults to [OmiColors.accent].
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(size.diameter),
+      painter: _OmiArcPainter(color ?? OmiColors.accent),
+    );
+  }
+}
+
+/// Starts at 12 o'clock, inset by half the stroke so the round caps stay inside the box.
+class _OmiArcPainter extends CustomPainter {
+  const _OmiArcPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = (Offset.zero & size).deflate(OmiSpinnerArc.strokeWidth / 2);
+    canvas.drawArc(
+      rect,
+      -math.pi / 2,
+      OmiSpinnerArc.sweep,
+      false,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = OmiSpinnerArc.strokeWidth
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_OmiArcPainter oldDelegate) => oldDelegate.color != color;
 }

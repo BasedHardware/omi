@@ -1485,6 +1485,8 @@ abstract class BleFlutterApi {
 
   void onCharacteristicValueUpdated(String peripheralUuid, String serviceUuid, String characteristicUuid, Uint8List value);
 
+  void onCharacteristicValuesBatched(String peripheralUuid, String serviceUuid, String characteristicUuid, List<Uint8List> values);
+
   void onRssiUpdate(String peripheralUuid, int rssi);
 
   void onStateRestored(List<String> peripheralUuids);
@@ -1627,6 +1629,30 @@ abstract class BleFlutterApi {
           final Uint8List arg_value = args[3]! as Uint8List;
           try {
             api.onCharacteristicValueUpdated(arg_peripheralUuid, arg_serviceUuid, arg_characteristicUuid, arg_value);
+            return wrapResponse(empty: true);
+          } on PlatformException catch (e) {
+            return wrapResponse(error: e);
+          }          catch (e) {
+            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
+          }
+        });
+      }
+    }
+    {
+      final pigeonVar_channel = BasicMessageChannel<Object?>(
+          'dev.flutter.pigeon.omi_pigeon.BleFlutterApi.onCharacteristicValuesBatched$messageChannelSuffix', pigeonChannelCodec,
+          binaryMessenger: binaryMessenger);
+      if (api == null) {
+        pigeonVar_channel.setMessageHandler(null);
+      } else {
+        pigeonVar_channel.setMessageHandler((Object? message) async {
+          final List<Object?> args = message! as List<Object?>;
+          final String arg_peripheralUuid = args[0]! as String;
+          final String arg_serviceUuid = args[1]! as String;
+          final String arg_characteristicUuid = args[2]! as String;
+          final List<Uint8List> arg_values = (args[3]! as List<Object?>).cast<Uint8List>();
+          try {
+            api.onCharacteristicValuesBatched(arg_peripheralUuid, arg_serviceUuid, arg_characteristicUuid, arg_values);
             return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);

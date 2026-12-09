@@ -11,7 +11,7 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import wait
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1151,28 +1151,44 @@ def test_a_row_without_a_start_leaks_no_long_reservation():
     assert outcome == 'error' and used() == 0
 
 
-def test_an_early_stop_takes_no_retry_and_returns_when_running_requests_end():
+def test_an_early_stop_takes_no_retry_and_returns_when_running_requests_end(monkeypatch):
     unit, read = recording(1100)  # four chunks, one round
-    lock, calls = threading.Lock(), []
+    lock, calls, ended = threading.Lock(), [], []
+    other_started = threading.Event()
+    draining = threading.Event()
+    dispatch_wait_started = False
+
+    def wait_for_chunks(futures, **kwargs):
+        nonlocal dispatch_wait_started
+        if 'return_when' in kwargs:
+            dispatch_wait_started = True
+        elif dispatch_wait_started:
+            # Earlier waits also join preflight work. Only this one drains dispatched chunks.
+            draining.set()
+        return wait(futures, **kwargs)
+
+    monkeypatch.setattr(fast_finish, 'wait', wait_for_chunks)
 
     def provider(pcm, language):
         first = next(value for value in values(pcm) if value)
         with lock:
             calls.append(first)
-        # The first chunk fails fast, twice; the others are still running when it has.
-        time.sleep(0.05 if first == 1 else 0.3)
+        if first == 1:
+            assert other_started.wait(5)
+        else:
+            other_started.set()
+            assert draining.wait(5)
+            with lock:
+                ended.append(first)
         raise RuntimeError('provider down')
 
-    started = time.monotonic()
-    outcome, _ = run([unit], read, provider)
-    elapsed = time.monotonic() - started
-    others = [first for first in calls if first != 1]
-    assert outcome == 'provider_error'
-    # The failing chunk took its one retry; the others, failing after the stop, took none (and a
-    # chunk the pool had not started by then sent nothing).
-    assert calls.count(1) == 2 and others and len(others) == len(set(others))
-    # Released as the running requests ended, not at the 45 s deadline plus grace.
-    assert elapsed < 1.0
+    with ThreadPoolExecutor(max_workers=4) as pool, ThreadPoolExecutor(max_workers=1) as coordinator:
+        monkeypatch.setattr(fast_finish, 'get_fast_finish_chunk_executor', lambda: pool)
+        outcome, _ = coordinator.submit(run, [unit], read, provider).result(timeout=6)
+        others = [first for first in calls if first != 1]
+        assert outcome == 'provider_error'
+        assert calls.count(1) == 2 and others and len(others) == len(set(others))
+        assert sorted(ended) == sorted(others)
 
 
 def test_a_privacy_stop_takes_no_retry_either():

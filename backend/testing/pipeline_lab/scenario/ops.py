@@ -127,6 +127,9 @@ def segment_dicts(rec: Recording, origin: float) -> list[dict[str, Any]]:
     it writes (``utils/sync/pipeline.py``: ``sync:<file timestamp>`` or ``sync:<segment id>``)."""
     from models.transcript_segment import TranscriptSegment
 
+    scope = f'sync:{rec.doc_id}' if rec.lane == 'sync' else None
+    if rec.batch_scope:
+        scope = 'final:batch:' + hashlib.sha256(rec.doc_id.encode()).hexdigest()
     out = []
     for index, line in enumerate(rec.lines):
         if line.product is not None:
@@ -141,7 +144,7 @@ def segment_dicts(rec: Recording, origin: float) -> list[dict[str, Any]]:
             is_user=line.is_user,
             start=round(line.start - origin, 3),
             end=round(line.end - origin, 3),
-            speaker_id_scope=f'sync:{rec.doc_id}' if rec.lane == 'sync' else None,
+            speaker_id_scope=scope,
         )
         out.append(segment.model_dump())
     return out
@@ -357,6 +360,17 @@ class ScenarioOps(ProductV3Ops):
             'private_cloud_sync_enabled': self.scenario.account.private_cloud_sync_enabled,
             'client_device_id': f'scenario-origin-{origin.label.lower()}',
         }
+        if rec.batch_scope:
+            row['client_device_id'] = None
+            row['audio_files'] = [
+                dict(
+                    id=rec.doc_id,
+                    uid='synthetic',
+                    conversation_id=rec.doc_id,
+                    duration=rec.audio[1] - rec.audio[0],
+                    chunk_timestamps=[start.timestamp()],
+                )
+            ]
         if rec.lane == 'batch':
             if self.scenario.batch_lane:
                 row.update(
@@ -604,9 +618,17 @@ class ScenarioOps(ProductV3Ops):
             return await self._on_sync_append(uid, rec)
         row = self._row(rec, created=rec.audio[1] if rec.arrives_at is None else rec.arrives_at, status='completed')
         row['sync_content_revision'] = 1  # The real assignment stamps this before recorded-time classification.
+        if rec.bridge_target:
+            row.update(
+                sync_live_target=False,
+                clock='device',
+                imported=False,
+                sync_bridge_pending={
+                    'target_id': self.scenario.recording(rec.bridge_target).doc_id,
+                    'expires_at': self.scenario.at((rec.arrives_at or rec.audio[1]) + 600).timestamp(),
+                },
+            )
         if rec.receipt_file:
-            import hashlib
-
             row.update(
                 capture_time_trust='untrusted',
                 clock='imported',
@@ -647,6 +669,9 @@ class ScenarioOps(ProductV3Ops):
             await asyncio.to_thread(self.home_snapshot, check.at)
         snapshot = await asyncio.to_thread(self.snapshot, uid)
         facts = self.facts()
+        if check.recording and 'claims' in check.fields:
+            raw = self._raw(uid, self.scenario.recording(check.recording))
+            facts['claims'] = {check.recording: len(raw.get('claims') or [])}
         result = evaluate(check, snapshot, self.finish_label, facts)
         # The facts are kept with the result so the verdict row shows what this instant saw, not the run's end.
         self.checkpoints[event.check_index or 0] = {'result': result, 'snapshot': snapshot, 'facts': facts}
@@ -669,12 +694,12 @@ class ScenarioOps(ProductV3Ops):
             'queues': self.tasks.stats() if self.tasks is not None else {},
         }
 
-    def snapshot(self, uid: str) -> list[dict[str, Any]]:
+    def snapshot(self, uid: str, *, quality_rows: list | None = None) -> list[dict[str, Any]]:
         """Every v3 conversation now, summarized (labels, words, visibility; no text)."""
         with budget.lab_io():
-            return self._snapshot(uid)
+            return self._snapshot(uid, quality_rows)
 
-    def _snapshot(self, uid: str) -> list[dict[str, Any]]:
+    def _snapshot(self, uid: str, quality_rows: list | None = None) -> list[dict[str, Any]]:
         from testing.pipeline_lab.v3.product import read_v3_rows
         from utils.conversations.v3.word_floor import text_word_count
 
@@ -686,6 +711,13 @@ class ScenarioOps(ProductV3Ops):
             segments = [s for s in row.get('transcript_segments') or [] if str(s.get('text') or '').strip()]
             words = sum(text_word_count(str(s.get('text') or '')) for s in segments)
             summary = conversation_row(row, self.scenario.label_of, words, lines=len(segments))
+            for check in self.scenario.checks:
+                phrases = check.fields.get('passage_counts', {})
+                if phrases:
+                    transcript = ' '.join(str(segment['text']) for segment in segments)
+                    summary.setdefault('passage_counts', {}).update(
+                        {phrase: transcript.count(phrase) for phrase in phrases}
+                    )
             runs = [run for run in self.memory_log.get(str(row.get('id') or ''), []) if run['done']]
             summary['memory_runs'] = len(runs)
             summary['memory_final'] = bool(runs) and runs[-1]['words'] == words
@@ -694,6 +726,8 @@ class ScenarioOps(ProductV3Ops):
             if self.speaker_scoring is not None and self.speaker_scoring.label in summary['recordings']:
                 summary['speakers'] = self.speaker_scoring.card(row)
             rows.append(summary)
+            if quality_rows is not None:
+                quality_rows.append((summary['handle'], row))
         rows.sort(key=lambda r: str(r.get('started_at') or ''))
         return self.home.annotate_rows(rows) if self.home is not None else rows
 

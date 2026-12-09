@@ -31,6 +31,7 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/utils/device.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/providers/folder_provider.dart';
@@ -160,6 +161,11 @@ class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
 
   @override
   bool get isConnected => connected;
+  @override
+  bool get supportsInteractiveTutorial =>
+      connectedDevice?.type == DeviceType.omi &&
+      DeviceUtils.isOmiCv1(modelNumber: device?.modelNumber, deviceName: device?.name);
+
   @override
   BtDevice? get connectedDevice => connected ? device : null;
   @override

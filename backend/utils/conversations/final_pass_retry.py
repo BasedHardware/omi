@@ -112,7 +112,9 @@ def resolve_direct(uid, conversation, *, resolve, on_persist):
     if state != 'claimed':
         # Preserve the existing automatic authority while still reading and
         # applying fresh manual overrides. No second resolver/diarizer pass.
-        return resolve(uid, conversation, skip_automatic=True, final_pass_runner=lambda *a, **kw: None)
+        return resolve(
+            uid, conversation, skip_automatic=True, claim_state=state, final_pass_runner=lambda *a, **kw: None
+        )
 
     result, finished = {'outcome': 'deferred_receipt_unavailable'}, False
 
@@ -141,7 +143,7 @@ def resolve_direct(uid, conversation, *, resolve, on_persist):
             finish(True)  # No terminal application to await; schedule bounded retry.
         return result
 
-    return resolve(uid, conversation, final_pass_runner=run)
+    return resolve(uid, conversation, claim_state=state, final_pass_runner=run)
 
 
 def run_only(uid, conversation_id, expected_scope):
@@ -264,7 +266,13 @@ def consume(key, token, *, now=None):
 
 def _settle_claim(store, key, claim, result, *, now):
     try:
-        settled = store.settle(key, claim, result['outcome'], now=max(now, _now()))
+        settled = store.settle(
+            key,
+            claim,
+            result['outcome'],
+            now=max(now, _now()),
+            retry_after_seconds=result.get('retry_after_seconds'),
+        )
     except Exception as error:
         if transient_cause(error) is None:
             raise

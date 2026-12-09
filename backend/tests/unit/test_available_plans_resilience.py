@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from database import users as users_db
 from routers import payment as payment_router
+from tests.support.billing_stripe import stub_billing_stripe
 
 # Real Stripe dev price IDs
 UNLIM_MONTHLY = "price_1RrxXL1F8wnoWYvwIddzR902"
@@ -52,7 +53,7 @@ def ctx():
     mp.setattr(users_db, "get_user_valid_subscription", get_user_valid_subscription)
     mp.setattr(users_db, "get_stripe_customer_id", get_stripe_customer_id)
 
-    mp.setattr(stripe, "api_key", "sk_test_fake")
+    stub_billing_stripe(mp)
 
     app = FastAPI()
     app.include_router(payment_router.router)

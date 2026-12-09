@@ -16,7 +16,7 @@ When an active paid subscriber changes plans via POST /v1/payments/upgrade-subsc
 import sys
 import time
 import types
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -91,11 +91,13 @@ def _install_stub_modules() -> None:
     db_mod.__path__ = [str(PAYMENT_SOURCE.parents[1] / "database")]
     db_mod.users = _shared_mock()
     db_mod.apps = _shared_mock()
+    db_mod.notifications = _shared_mock()
     db_mod.conversations = _shared_mock()
     db_mod.memories = _shared_mock()
     db_mod.action_items = _shared_mock()
 
     redis_mod = sys.modules["database.redis_db"]
+    redis_mod.bounded_redis = nullcontext
     redis_mod.claim_payment_recovery_notification = _shared_mock()
     redis_mod.claim_trial_ending_notification = _shared_mock()
     redis_mod.set_credits_invalidation_signal = _shared_mock()
@@ -159,6 +161,7 @@ def _install_stub_modules() -> None:
     apps_mod.paid_app = _shared_mock()
     apps_mod.set_user_app_sub_customer_id = _shared_mock()
 
+    sys.modules["utils.other"].__path__ = [str(PAYMENT_SOURCE.parents[1] / "utils" / "other")]
     endpoints_mod = sys.modules["utils.other.endpoints"]
     endpoints_mod.get_current_user_uid = lambda: "test-uid"
     endpoints_mod.get_current_user_uid_no_byok_validation = lambda: "test-uid"

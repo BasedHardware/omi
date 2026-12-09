@@ -17,6 +17,14 @@ gesture deliberate:
   so the next wake boots normally. The normal long-press power-off waits for
   release before arming the wake interrupt, so a still-held button cannot
   immediately wake the pendant.
+- Orderly System OFF (normal and SAFE) also arms `VIN_DETECT` (`P1.06`) when
+  the button is not jammed: physical high when off the dock, physical low when
+  already docked. A pure `RESETREAS.OFF` wake where only `P1.06` latched
+  bypasses SAFE trial/boot-count mutation, shows a single brief dim green
+  acknowledgment (~300 ms at 10% PWM) on insertion (or stays dark on undock),
+  cuts SD/SPI3 power (`P1.10`/`P1.11`/`spi3`), and returns to System OFF. Any
+  button latch, button press during the indicator, crash/pin/POR reset, or
+  pending recovery/DFU state promotes immediately to normal boot arbitration.
 
 The scenario suite in `omi/sim` (README "Scenario suite") encodes each of
 these, with the 3.0.23 behavior recorded as `baseline_bug` and reproduced on

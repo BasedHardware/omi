@@ -186,6 +186,8 @@ def test_private_sync_caller_label_is_bounded(monkeypatch):
 
 
 def test_private_sync_caller_skips_sdk_frames_through_a_real_client(monkeypatch):
+    from utils.other import storage as storage_helpers
+
     calls = Mock()
     monkeypatch.setattr(usage, 'CALLS', calls)
     monkeypatch.setattr(usage, '_callers', set())
@@ -201,13 +203,15 @@ def test_private_sync_caller_skips_sdk_frames_through_a_real_client(monkeypatch)
 
     monkeypatch.setattr(client._http, 'send', Mock(side_effect=respond))
     monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', bucket.name)
+    monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
+    monkeypatch.setattr(storage_helpers, 'private_cloud_sync_bucket', bucket.name)
     local_storage._configure_storage_transport(client)
 
-    def list_raw_live():
-        return list(bucket.list_blobs(prefix='raw-live/u/c/', retry=None))
+    def list_for_playback():
+        return storage_helpers.list_audio_chunks('u', 'c', client=client, include_archive=False)
 
-    list_raw_live()
-    assert ('other', f'{__name__}:list_raw_live', 'list') in [c.args for c in calls.labels.call_args_list]
+    assert list_for_playback() == []
+    calls.labels.assert_called_once_with('playback_inventory', f'{__name__}:list_for_playback', 'list')
 
 
 def test_private_sync_caller_skips_shared_batch_readers(monkeypatch):

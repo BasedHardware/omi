@@ -201,10 +201,12 @@ def _alert_rules() -> list[dict[str, Any]]:
     return loaded
 
 
-def test_lifecycle_alerts_share_existing_egress_trigger_and_gate_import():
-    workflow = (REPO / '.github/workflows/gcp_cloud_run_metrics_egress.yml').read_text()
-    assert "'backend/charts/monitoring/alerts/resilience.json'" in workflow
-    assert "'backend/charts/monitoring/live-alert-gate.json'" in workflow
+def test_lifecycle_alerts_share_manual_egress_dispatch_and_gate_import():
+    # The workflow no longer auto-triggers on alert-source changes (development monitoring is
+    # retired); the gated import below is reached through a manual production dispatch.
+    workflow_text = (REPO / '.github/workflows/gcp_cloud_run_metrics_egress.yml').read_text()
+    workflow = yaml.load(workflow_text, Loader=yaml.BaseLoader)
+    assert 'push' not in workflow['on'] and 'workflow_dispatch' in workflow['on']
     rules = json.loads((MONITORING / 'alerts/resilience.json').read_text())
     lifecycle = {rule['uid']: rule for rule in rules if rule['annotations'].get('evidence_date') == '2026-11-04'}
     assert len(lifecycle) == 19
@@ -349,6 +351,7 @@ CLOUD_RUN_EXPORTER_PREFIXES = [
     'prometheus.googleapis.com/omi_chat_search_tool_outcomes_total/',
     'prometheus.googleapis.com/omi_client_app_startup_duration_seconds/',
     'prometheus.googleapis.com/omi_client_events_total/',
+    'prometheus.googleapis.com/omi_client_device_signal_',
     'prometheus.googleapis.com/omi_client_journey_accepted_total/',
     'prometheus.googleapis.com/omi_client_journey_duration_seconds/',
     'prometheus.googleapis.com/omi_client_journey_issues_total/',

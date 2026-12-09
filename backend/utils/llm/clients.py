@@ -444,10 +444,10 @@ class _OpenAIEmbeddingsProxy:
             raise error
         _warn_gateway_embeddings_route_absent(operation)
 
-    def _gateway_embed_texts(self, texts: List[str]) -> List[List[float]]:
+    def _gateway_embed_texts(self, texts: List[str], *, retry_connect: bool = True) -> List[List[float]]:
         byok = get_byok_key('openai')
         try:
-            return invoke_openai_embeddings_gateway(texts, byok_api_key=byok)
+            return invoke_openai_embeddings_gateway(texts, byok_api_key=byok, retry_connect=retry_connect)
         except Exception as e:
             if byok:
                 handle_llm_error(e, 'openai', feature='embeddings', model=self._model, operation='embed_documents')
@@ -456,13 +456,13 @@ class _OpenAIEmbeddingsProxy:
                         "BYOK gateway OpenAI embeddings failed (%s); falling back to Omi key", type(e).__name__
                     )
                     _require_client_budget('openai_embeddings', allow_byok=False)
-                    return invoke_openai_embeddings_gateway(texts)
+                    return invoke_openai_embeddings_gateway(texts, retry_connect=retry_connect)
             raise
 
-    async def _agateway_embed_texts(self, texts: List[str]) -> List[List[float]]:
+    async def _agateway_embed_texts(self, texts: List[str], *, retry_connect: bool = True) -> List[List[float]]:
         byok = get_byok_key('openai')
         try:
-            return await ainvoke_openai_embeddings_gateway(texts, byok_api_key=byok)
+            return await ainvoke_openai_embeddings_gateway(texts, byok_api_key=byok, retry_connect=retry_connect)
         except Exception as e:
             if byok:
                 await handle_llm_error_async(
@@ -474,14 +474,15 @@ class _OpenAIEmbeddingsProxy:
                     )
                     if generated_compute_configured():
                         await run_blocking(db_executor, _require_client_budget, 'openai_embeddings', allow_byok=False)
-                    return await ainvoke_openai_embeddings_gateway(texts)
+                    return await ainvoke_openai_embeddings_gateway(texts, retry_connect=retry_connect)
             raise
 
     def embed_query(self, text: str) -> List[float]:
         _require_client_budget('openai_embeddings', provider='openai')
         if self._gateway_mode():
             try:
-                return self._gateway_embed_texts([text])[0]
+                # Query callers do not pass a request deadline.
+                return self._gateway_embed_texts([text], retry_connect=False)[0]
             except Exception as e:
                 self._reraise_unless_route_absent(e, 'embed_query')
         inst = self._resolve()
@@ -518,7 +519,7 @@ class _OpenAIEmbeddingsProxy:
             await run_blocking(db_executor, _require_client_budget, 'openai_embeddings', provider='openai')
         if self._gateway_mode():
             try:
-                return (await self._agateway_embed_texts([text]))[0]
+                return (await self._agateway_embed_texts([text], retry_connect=False))[0]
             except Exception as e:
                 self._reraise_unless_route_absent(e, 'aembed_query')
         inst = await run_blocking(db_executor, self._resolve) if generated_compute_configured() else self._resolve()

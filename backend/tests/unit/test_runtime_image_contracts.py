@@ -740,6 +740,7 @@ def test_pusher_lock_covers_mentor_v2_lazy_imports(pusher_lock_packages):
         'google.protobuf': 'protobuf',
         'google.cloud.exceptions': 'google-cloud-core',
         'google.cloud.firestore': 'google-cloud-firestore',
+        'google.cloud.firestore_admin_v1': 'google-cloud-firestore',
         'google.cloud.firestore_v1': 'google-cloud-firestore',
         'google.cloud.storage': 'google-cloud-storage',
         'google.cloud.tasks_v2': 'google-cloud-tasks',

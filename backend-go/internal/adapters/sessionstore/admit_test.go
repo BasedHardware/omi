@@ -1,0 +1,195 @@
+package sessionstore
+
+import (
+	"crypto/sha256"
+	"errors"
+	"os"
+	"sync"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+func testStore(t *testing.T) (*Store, *queue.Store) {
+	t.Helper()
+	h := queuetest.Open(t, queuetest.Policy())
+	pool, poolErr := pgxpool.New(t.Context(), h.URL)
+	if poolErr != nil {
+		t.Fatal(poolErr)
+	}
+	t.Cleanup(pool.Close)
+	s := New(pool, h.Store)
+	if err := s.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Ready(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"002_privacy.sql", "004_purge.sql"} {
+		raw, err := os.ReadFile("../sessionprivacy/migrations/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(t.Context(), string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s, h.Store
+}
+
+func TestAdmitIdempotentAndOwnerScoped(t *testing.T) {
+	s, q := testStore(t)
+	in := session.Chunk{UID: "owner", Key: session.Key("owner", 100, sha256.Sum256([]byte("clip"))),
+		CaptureStart: 100, CaptureEnd: 101, State: session.Pending, Route: session.GPU,
+		Object: session.ObjectRef{URI: "gs://test/a", Generation: 1764313201234567}}
+	var g sync.WaitGroup
+	for range 4 {
+		g.Go(func() {
+			err := q.Tenant(t.Context(), "owner", func(sc *queue.Scope) error {
+				row, _, err := s.Admit(t.Context(), sc.Admitting(), in)
+				if err == nil && (row.Key != in.Key || row.SessionID == "" || row.Object != in.Object) {
+					t.Errorf("unexpected row: %+v", row)
+				}
+				return err
+			})
+			if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	g.Wait()
+	err := q.Tenant(t.Context(), "other", func(sc *queue.Scope) error {
+		if _, err := s.Lookup(t.Context(), sc.Admitting(), in.Key); !errors.Is(err, session.ErrAbsent) {
+			t.Errorf("foreign lookup: %v", err)
+		}
+		if _, _, err := s.Admit(t.Context(), sc.Admitting(), in); !errors.Is(err, session.ErrInvalid) {
+			t.Errorf("foreign admission: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chunks, sessions int
+	err = s.pool.QueryRow(t.Context(), "SELECT (SELECT count(*) FROM session_chunks),(SELECT count(*) FROM sessions)").Scan(&chunks, &sessions)
+	if err != nil || chunks != 1 || sessions != 1 {
+		t.Fatalf("rows: %d %d %v", chunks, sessions, err)
+	}
+}
+
+func TestSilentIntakeRecordsWithoutCreatingSession(t *testing.T) {
+	s, q := testStore(t)
+	intake := session.Intake{Queue: q, Store: s}
+	audio := session.Audio{Bytes: []byte("quiet"), CaptureStart: 100, Duration: 1, Silent: true}
+	first, inserted, err := intake.Admit(t.Context(), "quiet-owner", audio)
+	if err != nil || !inserted || first.State != session.Silent || first.SessionID != "" {
+		t.Fatalf("first: %+v %t %v", first, inserted, err)
+	}
+	retry, inserted, err := intake.Admit(t.Context(), "quiet-owner", audio)
+	if err != nil || inserted || retry.Key != first.Key || !retry.ReceivedAt.Equal(first.ReceivedAt) {
+		t.Fatalf("retry: %+v %t %v", retry, inserted, err)
+	}
+}
+
+func TestSealRejectsLateAppendAtPriorEpoch(t *testing.T) {
+	s, q := testStore(t)
+	const uid = "sealing-owner"
+	in := session.Chunk{UID: uid, Key: session.Key(uid, 100, sha256.Sum256([]byte("clip"))),
+		CaptureStart: 100, CaptureEnd: 101, State: session.Silent}
+	checked := make(chan struct{})
+	resume := make(chan struct{})
+	outcome := make(chan error, 1)
+	go func() {
+		outcome <- q.Tenant(t.Context(), uid, func(sc *queue.Scope) error {
+			close(checked) // the edge has obtained the pre-rollback epoch
+			<-resume
+			_, _, err := s.AdmitUpload(t.Context(), sc.Admitting(), in.Key.UploadID(), []session.Chunk{in},
+				session.UploadDetails{Files: 1, Lane: "fresh", EngineEpoch: 1})
+			return err
+		})
+	}()
+	<-checked
+	drained, err := s.SealEpoch(t.Context(), uid, 1)
+	close(resume)
+	if err != nil || !drained {
+		t.Fatalf("seal: drained=%v err=%v", drained, err)
+	}
+	if err := <-outcome; !errors.Is(err, queue.ErrState) {
+		t.Fatalf("late append was not fenced: %v", err)
+	}
+	if err := q.Tenant(t.Context(), uid, func(sc *queue.Scope) error {
+		_, _, err := s.AdmitUpload(t.Context(), sc.Admitting(), in.Key.UploadID(), []session.Chunk{in},
+			session.UploadDetails{Files: 1, Lane: "fresh", EngineEpoch: 3})
+		return err
+	}); err != nil {
+		t.Fatalf("next epoch refused: %v", err)
+	}
+}
+
+func TestSealBetweenExternalPartsNeverCommitsPartialCustody(t *testing.T) {
+	for _, full := range []bool{true, false} {
+		name := "seal_between_parts"
+		if full {
+			name = "committed_manifest_survives_seal"
+		}
+		t.Run(name, func(t *testing.T) {
+			s, q := testStore(t)
+			const uid = "external-owner"
+			key := session.Key(uid, 100, sha256.Sum256([]byte("one")))
+			other := session.Key(uid, 101, sha256.Sum256([]byte("two")))
+			content := session.Key(uid, 123, sha256.Sum256([]byte("original")))
+			details := session.UploadDetails{Files: 1, Lane: "fresh", EngineEpoch: 3, ContentID: string(content),
+				Keys: []session.IdempotencyKey{key, other}}
+			first := session.Chunk{UID: uid, Key: key, CaptureStart: 100, CaptureEnd: 101, State: session.Silent}
+			second := session.Chunk{UID: uid, Key: other, CaptureStart: 101, CaptureEnd: 102, State: session.Silent}
+			appendParts := func(epoch int64, chunks ...session.Chunk) (int, error) {
+				var count int
+				input := details
+				input.EngineEpoch = epoch
+				err := q.Tenant(t.Context(), uid, func(sc *queue.Scope) error {
+					rows, _, err := s.AdmitUpload(t.Context(), sc.Admitting(), key.UploadID(), chunks, input)
+					count = len(rows)
+					return err
+				})
+				return count, err
+			}
+			if count, err := appendParts(3, first); count != 0 || err != nil {
+				t.Fatalf("partial acquired custody: count=%d err=%v", count, err)
+			}
+			if full {
+				if count, err := appendParts(3, second); count != 2 || err != nil {
+					t.Fatalf("full manifest failed: count=%d err=%v", count, err)
+				}
+			}
+			if drained, err := s.SealEpoch(t.Context(), uid, 3); err != nil || !drained {
+				t.Fatalf("drained=%t err=%v", drained, err)
+			}
+			receipts, err := s.SealedReceipts(t.Context(), uid, 3, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if full {
+				if len(receipts) != 1 || receipts[0].Handle != key.UploadID() || receipts[0].Cancelled {
+					t.Fatalf("receipt lost: %+v", receipts)
+				}
+				return
+			}
+			if len(receipts) != 0 {
+				t.Fatalf("partial manifest gained a receipt: %+v", receipts)
+			}
+			if _, err := appendParts(3, second); !errors.Is(err, queue.ErrState) {
+				t.Fatalf("late part was not rejected: %v", err)
+			}
+			if count, err := appendParts(5, first, second); count != 2 || err != nil {
+				t.Fatalf("retry with fresh custody failed: count=%d err=%v", count, err)
+			}
+		})
+	}
+}
