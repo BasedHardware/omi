@@ -1,10 +1,12 @@
 """Rule gpu_past_held_head: a ready GPU result behind a held vendor-route head."""
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 
 from config import reliability_experiments
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from tests.unit.test_batch_pipeline_merge_head_wait import admitted, complete
-from tests.unit.test_batch_pipeline_scheduler import item
+from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction, item
 from tests.unit.test_batch_pipeline_stalled_fresh_regression import dead_owner
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
@@ -90,16 +92,61 @@ def test_rule_on_obeys_depth_cap(rule_on):
     assert store.rows['jobs', 'gpu']['state'] == 'result_ready'
 
 
-def test_rule_on_keeps_later_fresh_work_first(rule_on):
+@pytest.fixture
+def held_owner_with_fresh():
     store = held_owner()
     queue = Scheduler(store)
     queue.enqueue(item('fresh', capture=5), 15)
     lease = queue.pull(15, 1)[0]
     complete(queue, {'fresh': lease}, 'fresh', 20)
     store.rows['jobs', 'fresh']['fresh_capture'] = True
+    return store
+
+
+def test_rule_on_keeps_later_fresh_work_first(rule_on, held_owner_with_fresh):
+    store = held_owner_with_fresh
     merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=2)
     assert merge.commit_next('heavy', 100)['segment_id'] == 'fresh'
     assert merge.commit_next('heavy', 100)['segment_id'] == 'gpu'
+
+
+@pytest.mark.parametrize('transactional', [False, True], ids=['outside_probe', 'transactional_gate'])
+def test_rule_on_defers_gpu_when_fresh_read_fails(rule_on, held_owner_with_fresh, monkeypatch, transactional):
+    store = held_owner_with_fresh
+    merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=2)
+
+    def fail_read(*args):
+        raise ServiceUnavailable('transient fresh read')
+
+    if not transactional:
+        monkeypatch.setenv('BATCH_PIPELINE_MERGE_TX_FRESH_GATE_ENABLED', 'false')
+    with monkeypatch.context() as failing:
+        if transactional:
+            failing.setattr(MemoryTransaction, 'fresh_first_ready_pending', fail_read)
+        else:
+            failing.setattr(store, 'fresh_pending', fail_read)
+        assert merge.commit_next('heavy', 100) is None
+
+    assert store.rows['jobs', 'gpu']['merge_pending'] is True
+    assert merge.commit_next('heavy', 101)['segment_id'] == 'fresh'
+    assert store.rows['jobs', 'gpu']['merge_pending'] is True
+
+
+def test_rule_on_defers_gpu_when_fresh_commit_is_refused(rule_on, held_owner_with_fresh, monkeypatch):
+    store = held_owner_with_fresh
+    put = MemoryTransaction.put
+
+    def refuse_fresh(tx, table, key, value):
+        if (table, key) == ('results', 'fresh'):
+            raise BatchPrivacyBlocked('fresh commit refused')
+        put(tx, table, key, value)
+
+    monkeypatch.setattr(MemoryTransaction, 'put', refuse_fresh)
+    merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=2)
+    assert merge.commit_next('heavy', 100) is None
+    assert store.rows['jobs', 'gpu']['merge_pending'] is True
+    assert store.rows['jobs', 'fresh']['merge_pending'] is True
+    assert not any(table == 'results' for table, _ in store.rows)
 
 
 @pytest.mark.parametrize('on', [False, True])
