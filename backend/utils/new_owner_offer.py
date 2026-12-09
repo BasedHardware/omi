@@ -151,7 +151,11 @@ def evaluate(
 
 def new_window(now: Optional[datetime] = None, source: Optional[str] = None) -> dict[str, Any]:
     now = now or _now()
-    window = {'started_at': now, 'expires_at': now + timedelta(days=WINDOW_DAYS), 'last_call_sent_at': None}
+    window: dict[str, Any] = {
+        'started_at': now,
+        'expires_at': now + timedelta(days=WINDOW_DAYS),
+        'last_call_sent_at': None,
+    }
     if source:
         window['source'] = source
     return window
