@@ -1,6 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:omi/services/devices/connectors/bee_cloud_api.dart';
 
 // Vectors generated with Python's `cryptography` package, reproducing
@@ -65,10 +70,22 @@ void main() {
   group('secure-key token parsing', () {
     final token = List<int>.filled(108, 0xaa);
     final chain = List<int>.filled(200, 0xbb);
+    final signature = List<int>.filled(64, 0xcc);
 
-    test('picks the shortest plausible token from a JSON body (hex)', () {
+    test('takes the 108-byte token from a JSON body (hex), not the chain', () {
       final body = utf8.encode(jsonEncode({'token': beeHexOf(token), 'chain': beeHexOf(chain)}));
       expect(beeBraceletTokenFromResponse(body), token);
+    });
+
+    test('prefers the 108-byte token over a 64-byte signature', () {
+      final body = utf8.encode(jsonEncode({'signature': beeHexOf(signature), 'token': beeHexOf(token)}));
+      expect(beeBraceletTokenFromResponse(body), token);
+    });
+
+    test('never returns a signature or other non-token size as the key', () {
+      expect(beeBraceletTokenFromResponse(utf8.encode(jsonEncode({'signature': beeHexOf(signature)}))), isNull);
+      expect(beeBraceletTokenFromResponse(signature), isNull);
+      expect(beeBraceletTokenFromResponse(List<int>.filled(28, 1)), isNull);
     });
 
     test('reads a base64 token field', () {
@@ -83,6 +100,65 @@ void main() {
     test('rejects a body with nothing token-sized', () {
       expect(beeBraceletTokenFromResponse(utf8.encode(jsonEncode({'ok': true}))), isNull);
       expect(beeBraceletTokenFromResponse([1, 2, 3]), isNull);
+    });
+  });
+
+  group('requests', () {
+    test('only Bee hosts are allowed', () {
+      expect(BeeAccountAuth.beeUri('auth.beeai-services.com', '/x').host, 'auth.beeai-services.com');
+      expect(() => BeeAccountAuth.beeUri('example.com', '/x'), throwsArgumentError);
+      expect(() => BeeAccountAuth.beeUri('auth.beeai-services.com.example.com', '/x'), throwsArgumentError);
+    });
+
+    test('a rejected session token is reported as such', () async {
+      final client = MockClient((request) async {
+        expect(request.url.host, 'auth.beeai-services.com');
+        return http.Response('', 401);
+      });
+      await expectLater(
+        BeeAccountAuth.fetchBraceletKeyWithProofSecret(
+            sessionToken: 't', proof: 'p', secret: 's', deviceIdHex: '0102030405060708', client: client),
+        throwsA(isA<BeeCloudException>().having((e) => e.reason, 'reason', BeeFetchFailure.sessionRejected)),
+      );
+    });
+
+    test('a network failure is reported as network', () async {
+      final client = MockClient((_) async => throw http.ClientException('offline'));
+      await expectLater(
+        BeeAccountAuth.fetchBraceletKeyWithProofSecret(
+            sessionToken: 't', proof: 'p', secret: 's', deviceIdHex: '0102030405060708', client: client),
+        throwsA(isA<BeeCloudException>().having((e) => e.reason, 'reason', BeeFetchFailure.network)),
+      );
+    });
+
+    test('a stalled request times out instead of hanging', () {
+      fakeAsync((async) {
+        final client = MockClient((_) => Completer<http.Response>().future);
+        Object? error;
+        BeeAccountAuth.fetchBraceletKeyWithProofSecret(
+                sessionToken: 't', proof: 'p', secret: 's', deviceIdHex: '0102030405060708', client: client)
+            .then<void>((_) {}, onError: (Object e) {
+          error = e;
+        });
+        async.elapse(beeRequestTimeout + const Duration(seconds: 1));
+        expect(error, isA<BeeCloudException>().having((e) => e.reason, 'reason', BeeFetchFailure.network));
+      });
+    });
+  });
+
+  group('fetch result', () {
+    final token = Uint8List.fromList(List<int>.generate(108, (i) => i));
+    test('accepts a token issued for this bracelet', () {
+      final result = BeeKeyFetchResult(token, 'api-3.ce-beeai-services.com');
+      expect(result.materialFor('0405060708090a0b').bytes, token);
+    });
+
+    test('refuses a token for another bracelet', () {
+      final result = BeeKeyFetchResult(token, 'api-3.ce-beeai-services.com');
+      expect(
+        () => result.materialFor('0102030405060708'),
+        throwsA(isA<BeeCloudException>().having((e) => e.reason, 'reason', BeeFetchFailure.wrongDevice)),
+      );
     });
   });
 

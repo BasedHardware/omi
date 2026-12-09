@@ -17319,4 +17319,161 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Hiện chưa thể chép lời trên đám mây cho các bản ghi âm này. Vui lòng thử lại sau.';
+
+  @override
+  String get beeAudioKeyTitle => 'Khóa âm thanh Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Firmware Bee 0.6.1 trở lên mã hóa âm thanh. Omi giải mã âm thanh trên điện thoại này bằng khóa của vòng đeo tay của bạn. Vòng đeo tay đã có khóa sẽ không nhận khóa mới, vì vậy Omi cần khóa mà vòng đang dùng. Hãy lấy khóa bằng thông tin đăng nhập Bee hoặc dán khóa nếu bạn đã có. Khóa chỉ cần lấy một lần và sau đó được dùng lại.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Chưa lưu khóa nào cho vòng đeo tay này';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Đã lưu: token khóa Bee đầy đủ';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Đã lưu: khóa âm thanh 16 byte';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Kết nối gần nhất: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Lấy khóa bằng tài khoản Bee của bạn';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi gửi các yêu cầu giống như ứng dụng Bee. Dán token phiên của bạn (tiêu đề x-bee-token từ một yêu cầu của ứng dụng Bee) và cụm mật khẩu khôi phục, hoặc các giá trị x-bee-proof và x-bee-secret từ cùng yêu cầu đó. Chúng chỉ được gửi đến máy chủ của Bee và không được lưu. Chỉ khóa lấy được mới được giữ lại, trong bộ nhớ an toàn của điện thoại này.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Hãy kết nối vòng đeo tay trước để Omi có thể đọc ID thiết bị của nó.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Token phiên (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Cụm mật khẩu khôi phục';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Hoặc, thay cho cụm mật khẩu:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Bằng chứng (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Bí mật (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Lấy khóa';
+
+  @override
+  String get beeAudioKeyFetching => 'Đang lấy...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Dán khóa bạn đã có';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Dán khóa âm thanh 16 byte hoặc token khóa Bee đầy đủ 108 byte, ở dạng hex hoặc base64. Cũng có thể dán cả khung cài đặt khóa, phần 18 C0 ở đầu sẽ tự động được xóa.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Khóa hoặc token khóa';
+
+  @override
+  String get beeAudioKeyInvalid => 'Cần khóa 16 byte hoặc token khóa Bee 108 byte, ở dạng hex hoặc base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Token khóa này được cấp cho một vòng đeo tay khác.';
+
+  @override
+  String get beeAudioKeySave => 'Lưu khóa';
+
+  @override
+  String get beeAudioKeyReplace => 'Thay khóa';
+
+  @override
+  String get beeAudioKeyCopy => 'Sao chép khóa';
+
+  @override
+  String get beeAudioKeyRemove => 'Xóa khóa';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Xóa khóa âm thanh Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi sẽ không thể giải mã âm thanh từ vòng đeo tay này cho đến khi bạn thêm lại khóa. Khóa trên vòng đeo tay không thay đổi. Hãy sao chép khóa trước nếu bạn muốn giữ lại.';
+
+  @override
+  String get beeAudioKeySaved => 'Đã lưu khóa. Ngắt kết nối rồi kết nối lại vòng đeo tay để sử dụng khóa.';
+
+  @override
+  String get beeAudioKeyCopied => 'Đã sao chép khóa. Hãy cất giữ ở nơi riêng tư.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Không thể lưu khóa.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Không thể lấy khóa. Hãy thử lại.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee không chấp nhận token phiên. Hãy sao chép token mới và thử lại.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee không trả về khóa khôi phục cho tài khoản này.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Cụm mật khẩu khôi phục không khớp. Hãy kiểm tra các từ và thử lại.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee không chấp nhận bằng chứng và bí mật.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Phản hồi của Bee không chứa token khóa cho vòng đeo tay này.';
+
+  @override
+  String get beeFetchNetwork => 'Không thể kết nối tới máy chủ của Bee. Hãy kiểm tra kết nối và thử lại.';
+
+  @override
+  String get beeFetchServerError => 'Máy chủ của Bee trả về lỗi. Hãy thử lại sau.';
+
+  @override
+  String get beeEncryptionReady => 'Âm thanh được mã hóa đang hoạt động.';
+
+  @override
+  String get beeEncryptionOpus => 'Vòng đeo tay gửi âm thanh Opus, loại mà Omi chưa giải mã được từ Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Vòng đeo tay không phản hồi yêu cầu ID bảo mật.';
+
+  @override
+  String get beeEncryptionSealedNoKey => 'Vòng đeo tay đã có khóa. Hãy lấy hoặc dán khóa tại đây, rồi kết nối lại.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Vòng đeo tay chưa có khóa và cần token khóa Bee đầy đủ 108 byte. Hãy lấy token bằng tài khoản Bee của bạn.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Vòng đeo tay không phản hồi việc cài đặt khóa.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Vòng đeo tay đã từ chối token khóa.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Vòng đeo tay không gửi nonce phiên.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Âm thanh đã đến nhưng không giải mã được. Có lẽ khóa đã lưu không phải của vòng đeo tay này.';
+
+  @override
+  String get beeEncryptionSetupFailed => 'Thiết lập âm thanh mã hóa thất bại. Hãy kết nối lại để thử lại.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return '$name của bạn đang chạy firmware v$version, phiên bản mã hóa âm thanh.\n\nOmi có thể giải mã khi có khóa âm thanh của vòng đeo tay: mở Cài đặt thiết bị, nhấn Khóa âm thanh Bee, lấy khóa bằng tài khoản Bee hoặc dán khóa bạn đã có, rồi kết nối lại.\n\nCho đến khi thêm khóa, tính năng thu âm sẽ không hoạt động với firmware này.';
+  }
 }

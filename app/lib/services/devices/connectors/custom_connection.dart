@@ -67,7 +67,7 @@ abstract class CustomDeviceConnection extends DeviceConnection {
 
   /// Starts listening to the audio characteristic. Safe to call more than once.
   void startAudioSubscription() {
-    if (_audioSub != null) return;
+    if (_audioSub != null || _audioController.isClosed) return;
     _audioSub = transport.getCharacteristicStream(serviceUuid, audioCharacteristicUuid).listen((data) {
       for (final payload in processAudioFrames(data)) {
         if (payload.isNotEmpty && !_audioController.isClosed) {
@@ -86,6 +86,7 @@ abstract class CustomDeviceConnection extends DeviceConnection {
     }
     await _controlSub?.cancel();
     await _audioSub?.cancel();
+    _audioSub = null;
     await _audioController.close();
     await super.disconnect();
   }

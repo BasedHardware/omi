@@ -17380,4 +17380,166 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Ezek a felvételek jelenleg nem érhetők el felhőbeli átirathoz. Kérlek, próbáld újra később.';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee hangkulcs';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'A Bee 0.6.1-es és újabb firmware titkosítja a hangot. Az Omi ezen a telefonon fejti vissza a karkötőd kulcsával. Az a karkötő, amelynek már van kulcsa, nem fogad el újat, ezért az Omi-nak arra a kulcsra van szüksége, amelyet a karkötő már használ. Kérd le a Bee-bejelentkezéseddel, vagy illeszd be, ha megvan. A kulcsot csak egyszer kell lekérni, utána újra felhasználható.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Ehhez a karkötőhöz nincs mentett kulcs';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Mentve: teljes Bee-kulcstoken';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Mentve: 16 bájtos hangkulcs';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Utolsó kapcsolat: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Kulcs lekérése Bee-bejelentkezéssel';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Az Omi ugyanazokat a kéréseket küldi, mint a Bee alkalmazás. Illeszd be a munkamenet-tokent (az x-bee-token fejlécet egy Bee alkalmazásbeli kérésből) és a helyreállítási kifejezést, vagy ugyanannak a kérésnek az x-bee-proof és x-bee-secret értékét. Ezek csak a Bee szervereire jutnak el, és nem kerülnek mentésre. Csak a lekért kulcs marad meg, a telefon biztonságos tárhelyén.';
+
+  @override
+  String get beeAudioKeyConnectFirst =>
+      'Először csatlakoztasd a karkötőt, hogy az Omi kiolvashassa az eszközazonosítóját.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Munkamenet-token (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Helyreállítási kifejezés';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Vagy a helyreállítási kifejezés helyett:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Igazolás (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Titok (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Kulcs lekérése';
+
+  @override
+  String get beeAudioKeyFetching => 'Lekérés...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Meglévő kulcs beillesztése';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Illeszd be a 16 bájtos hangkulcsot vagy a teljes, 108 bájtos Bee-kulcstokent hex vagy base64 formátumban. Egy teljes kulcstelepítési keret is működik, a kezdő 18 C0 automatikusan eltávolításra kerül.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Kulcs vagy kulcstoken';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      '16 bájtos kulcs vagy 108 bájtos Bee-kulcstoken szükséges hex vagy base64 formátumban.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Ezt a kulcstokent egy másik karkötőhöz állították ki.';
+
+  @override
+  String get beeAudioKeySave => 'Kulcs mentése';
+
+  @override
+  String get beeAudioKeyReplace => 'Kulcs cseréje';
+
+  @override
+  String get beeAudioKeyCopy => 'Kulcs másolása';
+
+  @override
+  String get beeAudioKeyRemove => 'Kulcs eltávolítása';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Eltávolítod a Bee hangkulcsot?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Az Omi nem tudja visszafejteni ennek a karkötőnek a hangját, amíg újra hozzá nem adod a kulcsot. A karkötőn lévő kulcs nem változik. Ha meg szeretnéd tartani a kulcsot, előbb másold ki.';
+
+  @override
+  String get beeAudioKeySaved => 'Kulcs mentve. A használatához bontsd, majd állítsd helyre a karkötő kapcsolatát.';
+
+  @override
+  String get beeAudioKeyCopied => 'Kulcs másolva. Tartsd biztonságos, privát helyen.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Nem sikerült menteni a kulcsot.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Nem sikerült lekérni a kulcsot. Próbáld újra.';
+
+  @override
+  String get beeFetchSessionRejected => 'A Bee nem fogadta el a munkamenet-tokent. Másolj egy újat, és próbáld újra.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'A Bee nem adott vissza helyreállítási kulcsot ehhez a fiókhoz.';
+
+  @override
+  String get beeFetchWrongPassphrase =>
+      'A helyreállítási kifejezés nem egyezik. Ellenőrizd a szavakat, és próbáld újra.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'A Bee nem fogadta el az igazolást és a titkot.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'A Bee válasza nem tartalmazott kulcstokent ehhez a karkötőhöz.';
+
+  @override
+  String get beeFetchNetwork => 'Nem sikerült elérni a Bee szervereit. Ellenőrizd a kapcsolatot, és próbáld újra.';
+
+  @override
+  String get beeFetchServerError => 'A Bee szervere hibát adott vissza. Próbáld újra később.';
+
+  @override
+  String get beeEncryptionReady => 'A titkosított hang működik.';
+
+  @override
+  String get beeEncryptionOpus => 'A karkötő Opus hangot küld, amelyet az Omi Bee esetén még nem dekódol.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'A karkötő nem válaszolt a biztonságos azonosító kérésére.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'A karkötőnek már van kulcsa. Kérd le vagy illeszd be itt, majd csatlakozz újra.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'A karkötőnek még nincs kulcsa, és a teljes, 108 bájtos Bee-kulcstokenre van szüksége. Kérd le a Bee-bejelentkezéseddel.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'A karkötő nem válaszolt a kulcs telepítésére.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'A karkötő elutasította a kulcstokent.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'A karkötő nem küldött munkamenet-nonce-ot.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Hang érkezik, de nem fejthető vissza. A mentett kulcs valószínűleg nem ehhez a karkötőhöz tartozik.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'A titkosított hang beállítása sikertelen. Csatlakozz újra, és próbáld meg ismét.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'A(z) $name eszközöd a v$version firmware-t futtatja, amely titkosítja a hangot.\n\nAz Omi akkor tudja dekódolni, ha megvan a karkötő hangkulcsa: nyisd meg az Eszköz beállításai menüt, koppints a Bee hangkulcs elemre, kérd le a kulcsot a Bee-bejelentkezéseddel, vagy illessz be egy meglévőt, majd csatlakozz újra.\n\nAmíg nincs kulcs hozzáadva, a hangrögzítés nem működik ezzel a firmware-rel.';
+  }
 }

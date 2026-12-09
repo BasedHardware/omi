@@ -17332,4 +17332,165 @@ class AppLocalizationsFi extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Nämä nauhoitukset eivät ole tällä hetkellä saatavilla pilvitranskriptiota varten. Yritä myöhemmin uudelleen.';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee-ääniavain';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee-laiteohjelmisto 0.6.1 ja uudemmat salaavat äänen. Omi purkaa salauksen tässä puhelimessa rannekkeesi avaimella. Ranneke, jolla on jo avain, ei hyväksy uutta, joten Omi tarvitsee avaimen, jota ranneke jo käyttää. Hae se Bee-kirjautumisellasi tai liitä se, jos sinulla on se. Avain haetaan vain kerran, ja sen jälkeen sitä käytetään uudelleen.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Tälle rannekkeelle ei ole tallennettu avainta';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Tallennettu: täydellinen Bee-avaintunniste';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Tallennettu: 16-tavuinen ääniavain';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Viimeisin yhteys: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Hae avain Bee-kirjautumisella';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi tekee samat pyynnöt kuin Bee-sovellus. Liitä istuntotunnuksesi (x-bee-token-otsake Bee-sovelluksen pyynnöstä) ja palautuslauseesi, tai saman pyynnön x-bee-proof- ja x-bee-secret-arvot. Ne lähetetään vain Been palvelimille, eikä niitä tallenneta. Vain haettu avain säilytetään tämän puhelimen suojatussa tallennustilassa.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Yhdistä ranneke ensin, jotta Omi voi lukea sen laitetunnuksen.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Istuntotunnus (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Palautuslause';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Tai palautuslauseen sijaan:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Todiste (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Salaisuus (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Hae avain';
+
+  @override
+  String get beeAudioKeyFetching => 'Haetaan...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Liitä avain, joka sinulla jo on';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Liitä 16-tavuinen ääniavain tai täydellinen 108-tavuinen Bee-avaintunniste hex- tai base64-muodossa. Myös koko avaimen asennuskehys käy, alussa oleva 18 C0 poistetaan automaattisesti.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Avain tai avaintunniste';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Odotettiin 16-tavuista avainta tai 108-tavuista Bee-avaintunnistetta hex- tai base64-muodossa.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Tämä avaintunniste on myönnetty toiselle rannekkeelle.';
+
+  @override
+  String get beeAudioKeySave => 'Tallenna avain';
+
+  @override
+  String get beeAudioKeyReplace => 'Korvaa avain';
+
+  @override
+  String get beeAudioKeyCopy => 'Kopioi avain';
+
+  @override
+  String get beeAudioKeyRemove => 'Poista avain';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Poistetaanko Bee-ääniavain?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi ei voi purkaa tämän rannekkeen äänen salausta, ennen kuin lisäät avaimen uudelleen. Rannekkeen avain ei muutu. Kopioi avain ensin, jos haluat säilyttää sen.';
+
+  @override
+  String get beeAudioKeySaved =>
+      'Avain tallennettu. Katkaise rannekkeen yhteys ja yhdistä se uudelleen, jotta avain otetaan käyttöön.';
+
+  @override
+  String get beeAudioKeyCopied => 'Avain kopioitu. Säilytä se yksityisessä paikassa.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Avainta ei voitu tallentaa.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Avainta ei voitu hakea. Yritä uudelleen.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee ei hyväksynyt istuntotunnusta. Kopioi uusi ja yritä uudelleen.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee ei palauttanut palautusavainta tälle tilille.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Palautuslause ei täsmännyt. Tarkista sanat ja yritä uudelleen.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee ei hyväksynyt todistetta ja salaisuutta.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Been vastauksessa ei ollut avaintunnistetta tälle rannekkeelle.';
+
+  @override
+  String get beeFetchNetwork => 'Been palvelimiin ei saatu yhteyttä. Tarkista yhteys ja yritä uudelleen.';
+
+  @override
+  String get beeFetchServerError => 'Been palvelin palautti virheen. Yritä myöhemmin uudelleen.';
+
+  @override
+  String get beeEncryptionReady => 'Salattu ääni toimii.';
+
+  @override
+  String get beeEncryptionOpus => 'Ranneke lähettää Opus-ääntä, jota Omi ei vielä dekoodaa Beeltä.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Ranneke ei vastannut suojatun tunnuksen pyyntöön.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Rannekkeella on jo avain. Hae tai liitä se tähän ja yhdistä sitten uudelleen.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Rannekkeella ei ole vielä avainta, ja se tarvitsee täydellisen 108-tavuisen Bee-avaintunnisteen. Hae se Bee-kirjautumisellasi.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Ranneke ei vastannut avaimen asennukseen.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Ranneke hylkäsi avaintunnisteen.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Ranneke ei lähettänyt istunnon noncea.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Ääntä tulee, mutta sen salaus ei purkaudu. Tallennettu avain ei luultavasti kuulu tälle rannekkeelle.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Salatun äänen määritys epäonnistui. Yhdistä uudelleen yrittääksesi uudelleen.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return '$name käyttää laiteohjelmistoa v$version, joka salaa äänen.\n\nOmi voi purkaa sen, kun sillä on rannekkeen ääniavain: avaa Laitteen asetukset, napauta Bee-ääniavain, hae avain Bee-kirjautumisellasi tai liitä jo olemassa oleva avain ja yhdistä sitten uudelleen.\n\nEnnen kuin avain on lisätty, äänen tallennus ei toimi tällä laiteohjelmistolla.';
+  }
 }

@@ -17370,4 +17370,167 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Deze opnames zijn nu niet beschikbaar voor cloudtranscriptie. Probeer het later opnieuw.';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee-audiosleutel';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee-firmware 0.6.1 en nieuwer versleutelt audio. Omi ontsleutelt die op deze telefoon met de sleutel van je armband. Een armband die al een sleutel heeft, accepteert geen nieuwe, dus Omi heeft de sleutel nodig die de armband al gebruikt. Haal hem op met je Bee-login of plak hem als je hem hebt. Een sleutel hoeft maar één keer opgehaald te worden en wordt daarna hergebruikt.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Geen sleutel opgeslagen voor deze armband';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Opgeslagen: volledig Bee-sleuteltoken';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Opgeslagen: audiosleutel van 16 bytes';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Laatste verbinding: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Sleutel ophalen met je Bee-login';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi doet dezelfde verzoeken als de Bee-app. Plak je sessietoken (de x-bee-token-header uit een verzoek van de Bee-app) en je herstelzin, of de waarden x-bee-proof en x-bee-secret uit hetzelfde verzoek. Ze gaan alleen naar de servers van Bee en worden niet opgeslagen. Alleen de opgehaalde sleutel wordt bewaard, in de beveiligde opslag van deze telefoon.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Verbind eerst de armband zodat Omi de apparaat-ID kan uitlezen.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Sessietoken (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Herstelzin';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Of, in plaats van de herstelzin:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Bewijs (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Geheim (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Sleutel ophalen';
+
+  @override
+  String get beeAudioKeyFetching => 'Ophalen...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Plak een sleutel die je al hebt';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Plak de audiosleutel van 16 bytes of het volledige Bee-sleuteltoken van 108 bytes, als hex of base64. Een volledig sleutelinstallatieframe werkt ook, de voorloop 18 C0 wordt automatisch verwijderd.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Sleutel of sleuteltoken';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Verwacht een sleutel van 16 bytes of een Bee-sleuteltoken van 108 bytes, als hex of base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Dit sleuteltoken is uitgegeven voor een andere armband.';
+
+  @override
+  String get beeAudioKeySave => 'Sleutel opslaan';
+
+  @override
+  String get beeAudioKeyReplace => 'Sleutel vervangen';
+
+  @override
+  String get beeAudioKeyCopy => 'Sleutel kopiëren';
+
+  @override
+  String get beeAudioKeyRemove => 'Sleutel verwijderen';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Bee-audiosleutel verwijderen?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi kan audio van deze armband pas weer ontsleutelen als je de sleutel opnieuw toevoegt. De sleutel op de armband verandert niet. Kopieer de sleutel eerst als je hem wilt bewaren.';
+
+  @override
+  String get beeAudioKeySaved =>
+      'Sleutel opgeslagen. Verbreek de verbinding met de armband en maak opnieuw verbinding om hem te gebruiken.';
+
+  @override
+  String get beeAudioKeyCopied => 'Sleutel gekopieerd. Bewaar hem op een privéplek.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Kan de sleutel niet opslaan.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Kan de sleutel niet ophalen. Probeer het opnieuw.';
+
+  @override
+  String get beeFetchSessionRejected =>
+      'Bee heeft het sessietoken niet geaccepteerd. Kopieer een nieuw token en probeer het opnieuw.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee heeft geen herstelsleutel voor dit account teruggegeven.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'De herstelzin klopt niet. Controleer de woorden en probeer het opnieuw.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee heeft het bewijs en geheim niet geaccepteerd.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Het antwoord van Bee bevatte geen sleuteltoken voor deze armband.';
+
+  @override
+  String get beeFetchNetwork =>
+      'Kan de servers van Bee niet bereiken. Controleer je verbinding en probeer het opnieuw.';
+
+  @override
+  String get beeFetchServerError => 'De server van Bee gaf een fout. Probeer het later opnieuw.';
+
+  @override
+  String get beeEncryptionReady => 'Versleutelde audio werkt.';
+
+  @override
+  String get beeEncryptionOpus => 'De armband stuurt Opus-audio, die Omi van Bee nog niet decodeert.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'De armband reageerde niet op het verzoek om een beveiligde ID.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'De armband heeft al een sleutel. Haal hem hier op of plak hem, en maak daarna opnieuw verbinding.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'De armband heeft nog geen sleutel en heeft het volledige Bee-sleuteltoken van 108 bytes nodig. Haal het op met je Bee-login.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'De armband reageerde niet op de sleutelinstallatie.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'De armband heeft het sleuteltoken geweigerd.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'De armband heeft geen sessie-nonce gestuurd.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Er komt audio binnen, maar die wordt niet ontsleuteld. De opgeslagen sleutel is waarschijnlijk niet van deze armband.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Instellen van versleutelde audio is mislukt. Maak opnieuw verbinding om het nog eens te proberen.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Je $name draait firmware v$version, die de audio versleutelt.\n\nOmi kan die decoderen zodra het de audiosleutel van de armband heeft: open Apparaatinstellingen, tik op Bee-audiosleutel, haal de sleutel op met je Bee-login of plak een sleutel die je al hebt, en maak daarna opnieuw verbinding.\n\nZolang er geen sleutel is toegevoegd, werkt audio-opname niet met deze firmware.';
+  }
 }

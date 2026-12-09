@@ -17360,4 +17360,165 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Essas gravações não estão disponíveis para transcrição na nuvem no momento. Tente novamente mais tarde.';
+
+  @override
+  String get beeAudioKeyTitle => 'Chave de áudio do Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'O firmware do Bee 0.6.1 e posteriores criptografa o áudio. O Omi o descriptografa neste celular com a chave da sua pulseira. Uma pulseira que já tem uma chave não aceita uma nova, então o Omi precisa da chave que ela já usa. Obtenha a chave com seu login do Bee ou cole-a se você já a tiver. A chave só precisa ser obtida uma vez e depois é reutilizada.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Nenhuma chave salva para esta pulseira';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Salvo: token de chave completo do Bee';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Salvo: chave de áudio de 16 bytes';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Última conexão: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Obter a chave com seu login do Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'O Omi faz as mesmas solicitações que o app do Bee. Cole seu token de sessão (o cabeçalho x-bee-token de uma solicitação do app do Bee) e sua frase de recuperação, ou os valores x-bee-proof e x-bee-secret da mesma solicitação. Eles vão apenas para os servidores do Bee e não são salvos. Só a chave obtida é mantida, no armazenamento seguro deste celular.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Conecte a pulseira primeiro para que o Omi possa ler o ID do dispositivo.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Token de sessão (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Frase de recuperação';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Ou, em vez da frase de recuperação:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Prova (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Segredo (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Obter chave';
+
+  @override
+  String get beeAudioKeyFetching => 'Obtendo...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Cole uma chave que você já tem';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Cole a chave de áudio de 16 bytes ou o token de chave completo do Bee de 108 bytes, em hex ou base64. Um quadro completo de instalação de chave também funciona: o 18 C0 inicial é removido automaticamente.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Chave ou token de chave';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Esperava-se uma chave de 16 bytes ou um token de chave do Bee de 108 bytes, em hex ou base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Este token de chave foi emitido para outra pulseira.';
+
+  @override
+  String get beeAudioKeySave => 'Salvar chave';
+
+  @override
+  String get beeAudioKeyReplace => 'Substituir chave';
+
+  @override
+  String get beeAudioKeyCopy => 'Copiar chave';
+
+  @override
+  String get beeAudioKeyRemove => 'Remover chave';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Remover a chave de áudio do Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'O Omi não conseguirá descriptografar o áudio desta pulseira até você adicionar a chave novamente. A chave na pulseira não muda. Copie a chave antes se quiser guardá-la.';
+
+  @override
+  String get beeAudioKeySaved => 'Chave salva. Desconecte e reconecte a pulseira para usá-la.';
+
+  @override
+  String get beeAudioKeyCopied => 'Chave copiada. Guarde-a em um lugar privado.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Não foi possível salvar a chave.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Não foi possível obter a chave. Tente novamente.';
+
+  @override
+  String get beeFetchSessionRejected => 'O Bee não aceitou o token de sessão. Copie um novo e tente novamente.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'O Bee não retornou uma chave de recuperação para esta conta.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'A frase de recuperação não confere. Verifique as palavras e tente novamente.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'O Bee não aceitou a prova e o segredo.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'A resposta do Bee não continha um token de chave para esta pulseira.';
+
+  @override
+  String get beeFetchNetwork =>
+      'Não foi possível acessar os servidores do Bee. Verifique sua conexão e tente novamente.';
+
+  @override
+  String get beeFetchServerError => 'O servidor do Bee retornou um erro. Tente novamente mais tarde.';
+
+  @override
+  String get beeEncryptionReady => 'O áudio criptografado está funcionando.';
+
+  @override
+  String get beeEncryptionOpus => 'A pulseira envia áudio Opus, que o Omi ainda não decodifica do Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'A pulseira não respondeu à solicitação de ID seguro.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'A pulseira já tem uma chave. Obtenha ou cole a chave aqui e conecte novamente.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'A pulseira ainda não tem chave e precisa do token de chave completo do Bee de 108 bytes. Obtenha-o com seu login do Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'A pulseira não respondeu à instalação da chave.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'A pulseira recusou o token de chave.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'A pulseira não enviou um nonce de sessão.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'O áudio chega, mas não é descriptografado. A chave salva provavelmente não é desta pulseira.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Falha na configuração do áudio criptografado. Reconecte para tentar novamente.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Seu $name está com o firmware v$version, que criptografa o áudio.\n\nO Omi consegue decodificá-lo quando tiver a chave de áudio da pulseira: abra Configurações do dispositivo, toque em Chave de áudio do Bee, obtenha a chave com seu login do Bee ou cole uma que você já tenha e conecte novamente.\n\nAté que uma chave seja adicionada, a captura de áudio não funcionará com este firmware.';
+  }
 }

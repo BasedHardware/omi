@@ -17380,4 +17380,164 @@ class AppLocalizationsBg extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Тези записи в момента не са налични за транскрипция в облака. Моля, опитайте отново по-късно.';
+
+  @override
+  String get beeAudioKeyTitle => 'Аудио ключ за Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Фърмуерът на Bee 0.6.1 и по-нов криптира аудиото. Omi го декриптира на този телефон с ключа на гривната ви. Гривна, която вече има ключ, не приема нов, затова Omi се нуждае от ключа, който тя вече използва. Изтеглете го с данните си за вход в Bee или го поставете, ако го имате. Ключът се изтегля само веднъж и след това се използва отново.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Няма запазен ключ за тази гривна';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Запазено: пълен токен на ключа на Bee';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Запазено: 16-байтов аудио ключ';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Последна връзка: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Изтеглете ключа с вход в Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi изпраща същите заявки като приложението Bee. Поставете токена на сесията (заглавката x-bee-token от заявка на приложението Bee) и фразата за възстановяване или стойностите x-bee-proof и x-bee-secret от същата заявка. Те отиват само до сървърите на Bee и не се запазват. Пази се само изтегленият ключ, в защитеното хранилище на този телефон.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Първо свържете гривната, за да може Omi да прочете ID на устройството ѝ.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Токен на сесията (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Фраза за възстановяване';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Или вместо фразата за възстановяване:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Доказателство (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Тайна (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Изтегли ключа';
+
+  @override
+  String get beeAudioKeyFetching => 'Изтегляне...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Поставете ключ, който вече имате';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Поставете 16-байтовия аудио ключ или пълния 108-байтов токен на ключа на Bee, като hex или base64. Може и цял кадър за инсталиране на ключ: началното 18 C0 се премахва автоматично.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Ключ или токен на ключа';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Очаква се 16-байтов ключ или 108-байтов токен на ключа на Bee, като hex или base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Този токен на ключ е издаден за друга гривна.';
+
+  @override
+  String get beeAudioKeySave => 'Запази ключа';
+
+  @override
+  String get beeAudioKeyReplace => 'Замени ключа';
+
+  @override
+  String get beeAudioKeyCopy => 'Копирай ключа';
+
+  @override
+  String get beeAudioKeyRemove => 'Премахни ключа';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Да се премахне ли аудио ключът за Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi няма да може да декриптира аудио от тази гривна, докато не добавите ключа отново. Ключът на гривната не се променя. Първо копирайте ключа, ако искате да го запазите.';
+
+  @override
+  String get beeAudioKeySaved => 'Ключът е запазен. Изключете и свържете отново гривната, за да го използвате.';
+
+  @override
+  String get beeAudioKeyCopied => 'Ключът е копиран. Пазете го на сигурно място.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Ключът не можа да бъде запазен.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Ключът не можа да бъде изтеглен. Опитайте отново.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee не прие токена на сесията. Копирайте нов и опитайте отново.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee не върна ключ за възстановяване за този акаунт.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Фразата за възстановяване не съвпада. Проверете думите и опитайте отново.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee не прие доказателството и тайната.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Отговорът на Bee не съдържаше токен на ключ за тази гривна.';
+
+  @override
+  String get beeFetchNetwork => 'Няма връзка със сървърите на Bee. Проверете връзката си и опитайте отново.';
+
+  @override
+  String get beeFetchServerError => 'Сървърът на Bee върна грешка. Опитайте отново по-късно.';
+
+  @override
+  String get beeEncryptionReady => 'Криптираното аудио работи.';
+
+  @override
+  String get beeEncryptionOpus => 'Гривната изпраща аудио във формат Opus, което Omi все още не декодира от Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Гривната не отговори на заявката за защитен ID.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Гривната вече има ключ. Изтеглете го или го поставете тук, след което се свържете отново.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Гривната все още няма ключ и се нуждае от пълния 108-байтов токен на ключа на Bee. Изтеглете го с вход в Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Гривната не отговори на инсталирането на ключа.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Гривната отхвърли токена на ключа.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Гривната не изпрати nonce за сесията.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Аудиото пристига, но не се декриптира. Запазеният ключ вероятно не е на тази гривна.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Настройката на криптираното аудио не бе успешна. Свържете се отново, за да опитате пак.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Вашият $name работи с фърмуер v$version, който криптира аудиото.\n\nOmi може да го декодира, след като получи аудио ключа на гривната: отворете Настройки на устройството, докоснете Аудио ключ за Bee, изтеглете ключа с вход в Bee или поставете ключ, който вече имате, след което се свържете отново.\n\nДокато не бъде добавен ключ, записът на аудио няма да работи с този фърмуер.';
+  }
 }

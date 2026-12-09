@@ -570,8 +570,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           OmiSettingsRow(
             key: const Key('bee_audio_key'),
             leading: const FaIcon(FontAwesomeIcons.key),
-            title: 'Bee audio key',
-            onTap: () => routeToPage(context, const BeeAudioKeyPage()),
+            title: l10n.beeAudioKeyTitle,
+            onTap: () => routeToPage(context, BeeAudioKeyPage(deviceId: paired!.id)),
           ),
         OmiSettingsRow(
           leading: const FaIcon(FontAwesomeIcons.sdCard),

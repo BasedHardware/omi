@@ -17031,4 +17031,157 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get syncPhoneReviewFailed => '这些录音目前无法进行云端转写。请稍后再试。';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee 音频密钥';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee 固件 0.6.1 及更高版本会加密音频。Omi 会在这部手机上用您手环的密钥解密音频。已有密钥的手环不会接受新密钥，因此 Omi 需要它当前使用的密钥。请用您的 Bee 登录信息获取密钥，如果您已有密钥，也可以直接粘贴。密钥只需获取一次，之后会重复使用。';
+
+  @override
+  String get beeAudioKeyStoredNone => '此手环未存储密钥';
+
+  @override
+  String get beeAudioKeyStoredToken => '已存储：完整的 Bee 密钥令牌';
+
+  @override
+  String get beeAudioKeyStoredBareKey => '已存储：16 字节音频密钥';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return '上次连接：$status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => '使用您的 Bee 登录信息获取密钥';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi 发出的请求与 Bee 应用相同。请粘贴您的会话令牌（Bee 应用请求中的 x-bee-token 请求头）和恢复短语，或同一请求中的 x-bee-proof 和 x-bee-secret 值。这些信息只会发送到 Bee 的服务器，不会被保存。只有获取到的密钥会保存在这部手机的安全存储中。';
+
+  @override
+  String get beeAudioKeyConnectFirst => '请先连接手环，以便 Omi 读取其设备 ID。';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => '会话令牌 (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => '恢复短语';
+
+  @override
+  String get beeAudioKeyOrProofSecret => '或者，不使用恢复短语：';
+
+  @override
+  String get beeAudioKeyProofLabel => '证明 (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => '机密值 (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => '获取密钥';
+
+  @override
+  String get beeAudioKeyFetching => '正在获取...';
+
+  @override
+  String get beeAudioKeyPasteTitle => '粘贴您已有的密钥';
+
+  @override
+  String get beeAudioKeyPasteBody => '粘贴 16 字节音频密钥或完整的 108 字节 Bee 密钥令牌，格式为 hex 或 base64。也可以粘贴完整的密钥安装帧，开头的 18 C0 会自动移除。';
+
+  @override
+  String get beeAudioKeyPasteLabel => '密钥或密钥令牌';
+
+  @override
+  String get beeAudioKeyInvalid => '需要 16 字节密钥或 108 字节 Bee 密钥令牌，格式为 hex 或 base64。';
+
+  @override
+  String get beeAudioKeyWrongBracelet => '此密钥令牌是为另一个手环签发的。';
+
+  @override
+  String get beeAudioKeySave => '保存密钥';
+
+  @override
+  String get beeAudioKeyReplace => '替换密钥';
+
+  @override
+  String get beeAudioKeyCopy => '复制密钥';
+
+  @override
+  String get beeAudioKeyRemove => '移除密钥';
+
+  @override
+  String get beeAudioKeyRemoveTitle => '要移除 Bee 音频密钥吗？';
+
+  @override
+  String get beeAudioKeyRemoveBody => '在您重新添加密钥之前，Omi 将无法解密此手环的音频。手环上的密钥不会改变。如果想保留密钥，请先复制。';
+
+  @override
+  String get beeAudioKeySaved => '密钥已保存。请断开并重新连接手环以使用该密钥。';
+
+  @override
+  String get beeAudioKeyCopied => '密钥已复制。请妥善保存在私密位置。';
+
+  @override
+  String get beeAudioKeySaveFailed => '无法保存密钥。';
+
+  @override
+  String get beeAudioKeyFetchFailed => '无法获取密钥。请重试。';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee 未接受该会话令牌。请复制新的令牌后重试。';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee 未返回此账号的恢复密钥。';
+
+  @override
+  String get beeFetchWrongPassphrase => '恢复短语不匹配。请检查单词后重试。';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee 未接受该证明和机密值。';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bee 的响应中没有此手环的密钥令牌。';
+
+  @override
+  String get beeFetchNetwork => '无法连接 Bee 的服务器。请检查网络连接后重试。';
+
+  @override
+  String get beeFetchServerError => 'Bee 的服务器返回了错误。请稍后重试。';
+
+  @override
+  String get beeEncryptionReady => '加密音频工作正常。';
+
+  @override
+  String get beeEncryptionOpus => '手环发送的是 Opus 音频，Omi 暂不支持解码来自 Bee 的此类音频。';
+
+  @override
+  String get beeEncryptionNoSecureIds => '手环未响应安全 ID 请求。';
+
+  @override
+  String get beeEncryptionSealedNoKey => '手环已有密钥。请在此处获取或粘贴该密钥，然后重新连接。';
+
+  @override
+  String get beeEncryptionNeedsFullToken => '手环尚无密钥，需要完整的 108 字节 Bee 密钥令牌。请使用您的 Bee 登录信息获取。';
+
+  @override
+  String get beeEncryptionInstallNoReply => '手环未响应密钥安装。';
+
+  @override
+  String get beeEncryptionInstallRejected => '手环拒绝了该密钥令牌。';
+
+  @override
+  String get beeEncryptionNoSessionNonce => '手环未发送会话 nonce。';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt => '已收到音频，但无法解密。存储的密钥可能不属于此手环。';
+
+  @override
+  String get beeEncryptionSetupFailed => '加密音频设置失败。请重新连接以重试。';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return '您的 $name 正在运行固件 v$version，该固件会加密音频。\n\nOmi 获得手环的音频密钥后即可解码：打开设备设置，点按 Bee 音频密钥，使用您的 Bee 登录信息获取密钥或粘贴已有的密钥，然后重新连接。\n\n添加密钥之前，此固件将无法录制音频。';
+  }
 }

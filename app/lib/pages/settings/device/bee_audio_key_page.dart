@@ -1,31 +1,65 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/services/devices/bee_key_store.dart';
 import 'package:omi/services/devices/connectors/bee_cloud_api.dart';
 import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/bee_protocol.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
+import 'package:omi/utils/l10n_extensions.dart';
 
-/// Import, replace or remove the Bee bracelet's audio key.
+/// Import, replace or remove one Bee bracelet's audio key.
 ///
 /// Bee firmware 0.6.1 and later encrypts its audio with a key that Bee signs
-/// for each bracelet. Three ways to get the key:
-///   1. Fetch it with your Bee login (session token + recovery passphrase, or
-///      session token + captured proof/secret). Recommended.
-///   2. Fetch it from Bee's server with captured account headers.
-///   3. Paste a key you already hold (for example one copied earlier with Copy key).
-/// See bee_cloud_api.dart for what each credential is and the exact requests.
-/// Once a bracelet holds a key it refuses a new one, so pasting a key you
-/// already use is the quickest when you have it. A bracelet with no key needs
-/// the full 108-byte Bee token, which fetching gets for you.
+/// for each bracelet. Two ways to get the key:
+///   1. Fetch it with your Bee login: a session token plus the recovery
+///      passphrase, or plus captured proof/secret. Requests go only to Bee's own
+///      hosts (see bee_cloud_api.dart for the exact flow).
+///   2. Paste a key you already hold (for example one copied earlier with Copy key).
+/// Keys are stored per bracelet, under its Omi device id. Once a bracelet holds
+/// a key it refuses a new one, so pasting a key you already use is the quickest
+/// when you have it. A bracelet with no key needs the full 108-byte Bee token,
+/// which fetching gets for you.
 class BeeAudioKeyPage extends StatefulWidget {
-  const BeeAudioKeyPage({super.key});
+  /// The Omi device id of the bracelet this page manages.
+  final String deviceId;
+
+  const BeeAudioKeyPage({super.key, required this.deviceId});
 
   @override
   State<BeeAudioKeyPage> createState() => _BeeAudioKeyPageState();
 }
+
+/// Localized text for an encrypted-audio setup result.
+String beeEncryptionStatusText(AppLocalizations l10n, BeeEncryptionStatus status) => switch (status) {
+      BeeEncryptionStatus.ready => l10n.beeEncryptionReady,
+      BeeEncryptionStatus.opusNotSupported => l10n.beeEncryptionOpus,
+      BeeEncryptionStatus.noSecureIds => l10n.beeEncryptionNoSecureIds,
+      BeeEncryptionStatus.sealedNoKey => l10n.beeEncryptionSealedNoKey,
+      BeeEncryptionStatus.needsFullToken => l10n.beeEncryptionNeedsFullToken,
+      BeeEncryptionStatus.wrongDevice => l10n.beeAudioKeyWrongBracelet,
+      BeeEncryptionStatus.installNoReply => l10n.beeEncryptionInstallNoReply,
+      BeeEncryptionStatus.installRejected => l10n.beeEncryptionInstallRejected,
+      BeeEncryptionStatus.noSessionNonce => l10n.beeEncryptionNoSessionNonce,
+      BeeEncryptionStatus.keyDoesNotDecrypt => l10n.beeEncryptionKeyDoesNotDecrypt,
+      BeeEncryptionStatus.setupFailed => l10n.beeEncryptionSetupFailed,
+      BeeEncryptionStatus.keySaved => l10n.beeAudioKeySaved,
+    };
+
+/// Localized text for a failed key fetch.
+String beeFetchFailureText(AppLocalizations l10n, BeeFetchFailure failure) => switch (failure) {
+      BeeFetchFailure.notConnected => l10n.beeAudioKeyConnectFirst,
+      BeeFetchFailure.sessionRejected => l10n.beeFetchSessionRejected,
+      BeeFetchFailure.recoveryNotFound => l10n.beeFetchRecoveryNotFound,
+      BeeFetchFailure.wrongPassphrase => l10n.beeFetchWrongPassphrase,
+      BeeFetchFailure.credentialsRejected => l10n.beeFetchCredentialsRejected,
+      BeeFetchFailure.unreadableResponse => l10n.beeFetchUnreadableResponse,
+      BeeFetchFailure.wrongDevice => l10n.beeAudioKeyWrongBracelet,
+      BeeFetchFailure.network => l10n.beeFetchNetwork,
+      BeeFetchFailure.serverError => l10n.beeFetchServerError,
+    };
 
 class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
   final _controller = TextEditingController();
@@ -33,18 +67,16 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
   bool _loading = true;
   String? _inputError;
 
-  // Account-login fetch (the main path): one durable session token, plus either
-  // the recovery passphrase or captured proof/secret.
+  // Account-login fetch: one session token, plus either the recovery
+  // passphrase or captured proof/secret. All are secrets, so the fields are
+  // obscured, and they are cleared after a fetch.
   final _sessionToken = TextEditingController();
   final _passphrase = TextEditingController();
-  final _acctProof = TextEditingController();
-  final _acctSecret = TextEditingController();
-  // Server fetch: captured account headers sent straight to /ble/secure-key.
-  final _serverHost = TextEditingController(text: BeeAccountAuth.apiHostCandidates.first);
-  final _serverProof = TextEditingController();
-  final _serverSecret = TextEditingController();
-  final _serverToken = TextEditingController();
+  final _proof = TextEditingController();
+  final _secret = TextEditingController();
   bool _fetching = false;
+
+  String get _deviceId => widget.deviceId;
 
   @override
   void initState() {
@@ -57,60 +89,54 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
     _controller.dispose();
     _sessionToken.dispose();
     _passphrase.dispose();
-    _acctProof.dispose();
-    _acctSecret.dispose();
-    _serverHost.dispose();
-    _serverProof.dispose();
-    _serverSecret.dispose();
-    _serverToken.dispose();
+    _proof.dispose();
+    _secret.dispose();
     super.dispose();
   }
 
   bool _blank(TextEditingController c) => c.text.trim().isEmpty;
 
-  /// Run a fetch, store on success, clear the secrets, refresh. All token and
-  /// passphrase text stays in these controllers and secure storage; never logged.
+  /// Run a fetch, store on success, clear the secrets, refresh. Token and
+  /// passphrase text stays in these controllers and is never logged. The fetch
+  /// itself has a time limit (bee_cloud_api.dart), so the button always comes back.
   Future<void> _runFetch(Future<BeeKeyMaterial> Function() fetch) async {
+    final l10n = context.l10n;
     setState(() => _fetching = true);
     try {
-      final material = await fetch();
+      await fetch();
       _sessionToken.clear();
       _passphrase.clear();
-      _acctProof.clear();
-      _acctSecret.clear();
-      _serverProof.clear();
-      _serverSecret.clear();
-      _serverToken.clear();
+      _proof.clear();
+      _secret.clear();
       await _reload();
-      AppSnackbar.showSnackbarSuccess('Fetched ${material.description}. Reconnect the bracelet to use it.');
+      AppSnackbar.showSnackbarSuccess(l10n.beeAudioKeySaved);
     } on BeeCloudException catch (e) {
-      AppSnackbar.showSnackbarError(e.message);
-    } catch (e) {
-      AppSnackbar.showSnackbarError('Key fetch failed: $e');
+      AppSnackbar.showSnackbarError(beeFetchFailureText(l10n, e.reason));
+    } catch (_) {
+      AppSnackbar.showSnackbarError(l10n.beeAudioKeyFetchFailed);
     } finally {
       if (mounted) setState(() => _fetching = false);
     }
   }
 
-  Widget _fetchField(TextEditingController controller, String label, {int maxLines = 1}) {
+  Widget _secretField(TextEditingController controller, String label) {
     return Padding(
       padding: const EdgeInsets.only(bottom: OmiSpacing.sm),
       child: TextField(
         controller: controller,
-        minLines: 1,
-        maxLines: maxLines,
+        obscureText: true,
         autocorrect: false,
         enableSuggestions: false,
         keyboardType: TextInputType.visiblePassword,
         decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
-        // The Fetch buttons enable themselves from these fields.
+        // The Fetch button enables itself from these fields.
         onChanged: (_) => setState(() {}),
       ),
     );
   }
 
   Future<void> _reload() async {
-    final stored = await BeeKeyStore.load();
+    final stored = await BeeKeyStore.load(_deviceId);
     if (!mounted) return;
     setState(() {
       _stored = stored;
@@ -119,40 +145,45 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
   }
 
   Future<void> _save() async {
+    final l10n = context.l10n;
     final material = BeeKeyMaterial.parse(_controller.text);
     if (material == null) {
-      setState(
-          () => _inputError = 'Expected a 16-byte key or a Bee key token of 28 bytes or more (108 for a full token), '
-              'as hex or base64.');
+      setState(() => _inputError = l10n.beeAudioKeyInvalid);
+      return;
+    }
+    // A token names the bracelet it was issued for; refuse another bracelet's.
+    final secureId = BeeDeviceConnection.secureDeviceIds.value[_deviceId];
+    if (secureId != null && !material.matchesDevice(secureId)) {
+      setState(() => _inputError = l10n.beeAudioKeyWrongBracelet);
       return;
     }
     try {
-      await BeeKeyStore.save(material);
-    } catch (e) {
-      AppSnackbar.showSnackbarError('Could not save the key: $e');
+      await BeeKeyStore.save(_deviceId, material);
+    } catch (_) {
+      AppSnackbar.showSnackbarError(l10n.beeAudioKeySaveFailed);
       return;
     }
     _controller.clear();
     setState(() => _inputError = null);
     await _reload();
-    AppSnackbar.showSnackbarSuccess('Saved ${material.description}. Disconnect and reconnect the bracelet to use it.');
+    AppSnackbar.showSnackbarSuccess(l10n.beeAudioKeySaved);
   }
 
   Future<void> _remove() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Remove the Bee audio key?'),
-        content: const Text('Omi will no longer be able to decrypt audio from this bracelet until you import the key '
-            'again. This does not change the key stored on the bracelet. Copy the key first if you want to keep it.'),
+        title: Text(dialogContext.l10n.beeAudioKeyRemoveTitle),
+        content: Text(dialogContext.l10n.beeAudioKeyRemoveBody),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Remove')),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(dialogContext.l10n.cancel)),
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true), child: Text(dialogContext.l10n.beeAudioKeyRemove)),
         ],
       ),
     );
     if (confirmed != true) return;
-    await BeeKeyStore.clear();
+    await BeeKeyStore.clear(_deviceId);
     await _reload();
   }
 
@@ -162,16 +193,24 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
   Future<void> _copy() async {
     final stored = _stored;
     if (stored == null) return;
+    final message = context.l10n.beeAudioKeyCopied;
     await Clipboard.setData(ClipboardData(text: stored.hex));
-    AppSnackbar.showSnackbarSuccess('Copied the ${stored.description}. Keep it somewhere private.');
+    AppSnackbar.showSnackbarSuccess(message);
+  }
+
+  String _storedText(AppLocalizations l10n) {
+    final stored = _stored;
+    if (stored == null) return l10n.beeAudioKeyStoredNone;
+    return stored.isToken ? l10n.beeAudioKeyStoredToken : l10n.beeAudioKeyStoredBareKey;
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return Scaffold(
       appBar: AppBar(
         leading: const OmiBackButton(),
-        title: const Text('Bee audio key'),
+        title: Text(l10n.beeAudioKeyTitle),
       ),
       body: _loading
           ? const OmiLoadingState()
@@ -180,68 +219,53 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'Bee firmware 0.6.1 and later encrypts audio. Omi decrypts it on this phone with your '
-                    'bracelet\'s key. A bracelet that already has a key will not accept a new one, so Omi needs '
-                    'the key the bracelet already uses. Fetch it below with your Bee login, or paste it if you have '
-                    'it. A bracelet with no key needs the full 108-byte Bee key token, which Omi installs on the '
-                    'next connection. A key only needs to be fetched once and can be reused after that.',
-                  ),
+                  Text(l10n.beeAudioKeyIntro),
                   const SizedBox(height: OmiSpacing.lg),
-                  Text('Stored: ${_stored?.description ?? 'none'}', style: Theme.of(context).textTheme.titleSmall),
-                  ValueListenableBuilder<String?>(
+                  Text(_storedText(l10n), style: Theme.of(context).textTheme.titleSmall),
+                  ValueListenableBuilder<Map<String, BeeEncryptionStatus>>(
                     valueListenable: BeeDeviceConnection.encryptionStatus,
-                    builder: (context, status, _) => status == null
-                        ? const SizedBox.shrink()
-                        : Padding(
-                            padding: const EdgeInsets.only(top: OmiSpacing.xs),
-                            child: Text('Last connection: $status'),
-                          ),
-                  ),
-                  const SizedBox(height: OmiSpacing.lg),
-                  ValueListenableBuilder<String?>(
-                    valueListenable: BeeDeviceConnection.secureDeviceIdHex,
-                    builder: (context, deviceId, _) {
-                      final connected = deviceId != null && deviceId.isNotEmpty;
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _accountFetchSection(connected, deviceId),
-                          _serverFetchSection(connected),
-                        ],
+                    builder: (context, statuses, _) {
+                      final status = statuses[_deviceId];
+                      if (status == null) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(top: OmiSpacing.xs),
+                        child: Text(l10n.beeAudioKeyLastConnection(beeEncryptionStatusText(l10n, status))),
                       );
                     },
                   ),
                   const SizedBox(height: OmiSpacing.lg),
-                  Text('Paste a key you already have', style: Theme.of(context).textTheme.titleSmall),
-                  const SizedBox(height: OmiSpacing.xs),
-                  const Text(
-                    'If you already hold the key (for example one you copied earlier), paste it here. '
-                    'The 16-byte AES key, or the full 108-byte Bee token (AES key = bytes 12 to 27). A whole '
-                    '0xC018 frame is fine; the leading 18 C0 is dropped for you.',
+                  ValueListenableBuilder<Map<String, String>>(
+                    valueListenable: BeeDeviceConnection.secureDeviceIds,
+                    builder: (context, ids, _) => _fetchSection(l10n, ids[_deviceId] != null),
                   ),
+                  const SizedBox(height: OmiSpacing.lg),
+                  Text(l10n.beeAudioKeyPasteTitle, style: Theme.of(context).textTheme.titleSmall),
+                  const SizedBox(height: OmiSpacing.xs),
+                  Text(l10n.beeAudioKeyPasteBody),
                   const SizedBox(height: OmiSpacing.md),
                   TextField(
                     controller: _controller,
-                    minLines: 3,
-                    maxLines: 6,
+                    obscureText: true,
                     autocorrect: false,
                     enableSuggestions: false,
                     keyboardType: TextInputType.visiblePassword,
                     decoration: InputDecoration(
-                      labelText: 'Key or key token (hex or base64)',
+                      labelText: l10n.beeAudioKeyPasteLabel,
                       errorText: _inputError,
                       errorMaxLines: 3,
                       border: const OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: OmiSpacing.md),
-                  Row(
+                  Wrap(
+                    spacing: OmiSpacing.md,
                     children: [
-                      ElevatedButton(onPressed: _save, child: Text(_stored == null ? 'Save key' : 'Replace key')),
-                      const SizedBox(width: OmiSpacing.md),
-                      if (_stored != null) TextButton(onPressed: _copy, child: const Text('Copy key')),
-                      if (_stored != null) TextButton(onPressed: _remove, child: const Text('Remove key')),
+                      ElevatedButton(
+                        onPressed: _save,
+                        child: Text(_stored == null ? l10n.beeAudioKeySave : l10n.beeAudioKeyReplace),
+                      ),
+                      if (_stored != null) TextButton(onPressed: _copy, child: Text(l10n.beeAudioKeyCopy)),
+                      if (_stored != null) TextButton(onPressed: _remove, child: Text(l10n.beeAudioKeyRemove)),
                     ],
                   ),
                 ],
@@ -250,107 +274,54 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
     );
   }
 
-  /// The main path: a durable session token
-  /// plus either the recovery passphrase (Option A) or captured proof/secret
-  /// (Option B). Omi reproduces the Bee app's account auth and fetches the key.
-  Widget _accountFetchSection(bool connected, String? deviceId) {
+  /// Fetch with the Bee login: a session token plus either the recovery
+  /// passphrase or captured proof/secret. Omi reproduces the Bee app's account
+  /// auth against Bee's own hosts and fetches this bracelet's key.
+  Widget _fetchSection(AppLocalizations l10n, bool connected) {
     final hasPassphrase = !_blank(_passphrase);
-    final hasProofSecret = !_blank(_acctProof) && !_blank(_acctSecret);
+    final hasProofSecret = !_blank(_proof) && !_blank(_secret);
     final canFetch = connected && !_blank(_sessionToken) && (hasPassphrase || hasProofSecret) && !_fetching;
     return Card(
       margin: EdgeInsets.zero,
-      child: ExpansionTile(
-        initiallyExpanded: true,
-        tilePadding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
-        childrenPadding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.md),
-        title: const Text('Fetch key with your Bee login'),
-        subtitle: const Text('Recommended'),
-        children: [
-          const Text(
-            'Omi makes the same call the Bee app does. Paste your session token (the x-bee-token header from a Bee '
-            'app request), then your recovery passphrase, and tap Fetch. They are sent only to Bee\'s servers and are '
-            'not saved; only the fetched key is kept, in this phone\'s secure storage.',
-          ),
-          const SizedBox(height: OmiSpacing.md),
-          if (!connected)
-            const Padding(
-              padding: EdgeInsets.only(bottom: OmiSpacing.sm),
-              child: Text('Connect the bracelet first so Omi knows its device id.'),
-            )
-          else
-            Padding(
-              padding: const EdgeInsets.only(bottom: OmiSpacing.sm),
-              child: Text('Bracelet device ${deviceId!.substring(0, deviceId.length < 8 ? deviceId.length : 8)}'),
-            ),
-          _fetchField(_sessionToken, 'x-bee-token (session token)', maxLines: 2),
-          const Text('Option A: recovery passphrase'),
-          const SizedBox(height: OmiSpacing.xs),
-          _fetchField(_passphrase, 'Recovery passphrase (your words)', maxLines: 2),
-          const Text('Option B: paste proof + secret from the same request'),
-          const SizedBox(height: OmiSpacing.xs),
-          _fetchField(_acctProof, 'x-bee-proof'),
-          _fetchField(_acctSecret, 'x-bee-secret'),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: ElevatedButton(
+      child: Padding(
+        padding: const EdgeInsets.all(OmiSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(l10n.beeAudioKeyFetchTitle, style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: OmiSpacing.xs),
+            Text(l10n.beeAudioKeyFetchBody),
+            const SizedBox(height: OmiSpacing.md),
+            if (!connected)
+              Padding(
+                padding: const EdgeInsets.only(bottom: OmiSpacing.sm),
+                child: Text(l10n.beeAudioKeyConnectFirst),
+              ),
+            _secretField(_sessionToken, l10n.beeAudioKeySessionTokenLabel),
+            _secretField(_passphrase, l10n.beeAudioKeyPassphraseLabel),
+            Text(l10n.beeAudioKeyOrProofSecret),
+            const SizedBox(height: OmiSpacing.xs),
+            _secretField(_proof, l10n.beeAudioKeyProofLabel),
+            _secretField(_secret, l10n.beeAudioKeySecretLabel),
+            ElevatedButton(
               onPressed: canFetch
                   ? () => _runFetch(() => hasPassphrase
                       ? BeeDeviceConnection.fetchKeyFromBeeAccountWithPassphrase(
+                          deviceId: _deviceId,
                           sessionToken: _sessionToken.text,
                           passphrase: _passphrase.text,
                         )
                       : BeeDeviceConnection.fetchKeyFromBeeAccountWithProofSecret(
+                          deviceId: _deviceId,
                           sessionToken: _sessionToken.text,
-                          proof: _acctProof.text,
-                          secret: _acctSecret.text,
+                          proof: _proof.text,
+                          secret: _secret.text,
                         ))
                   : null,
-              child: _fetching ? const Text('Fetching...') : const Text('Fetch key with my Bee login'),
+              child: Text(_fetching ? l10n.beeAudioKeyFetching : l10n.beeAudioKeyFetchButton),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Captured account headers sent straight
-  /// to /ble/secure-key, no recovery passphrase.
-  Widget _serverFetchSection(bool connected) {
-    final canFetch =
-        connected && !_blank(_serverProof) && !_blank(_serverSecret) && !_blank(_serverToken) && !_fetching;
-    return Card(
-      margin: const EdgeInsets.only(top: OmiSpacing.md),
-      child: ExpansionTile(
-        tilePadding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
-        childrenPadding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.md),
-        title: const Text('Fetch key from Bee server'),
-        subtitle: const Text('Advanced: captured proof, secret and session token'),
-        children: [
-          const Text(
-            'Omi calls Bee\'s /ble/secure-key as the app would. Paste the three auth values from any Bee request: '
-            'x-bee-proof, x-bee-secret, and your session token (an x-bee-ephemeral-token, or an Authorization Bearer '
-            'token). They are sent only to Bee\'s servers and are not saved.',
-          ),
-          const SizedBox(height: OmiSpacing.md),
-          _fetchField(_serverHost, 'API host'),
-          _fetchField(_serverProof, 'x-bee-proof'),
-          _fetchField(_serverSecret, 'x-bee-secret'),
-          _fetchField(_serverToken, 'Session token (ephemeral or Bearer ...)', maxLines: 2),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: ElevatedButton(
-              onPressed: canFetch
-                  ? () => _runFetch(() => BeeDeviceConnection.fetchKeyFromBeeServer(
-                        host: _serverHost.text,
-                        proof: _serverProof.text,
-                        secret: _serverSecret.text,
-                        sessionToken: _serverToken.text,
-                      ))
-                  : null,
-              child: _fetching ? const Text('Fetching...') : const Text('Fetch key from Bee'),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

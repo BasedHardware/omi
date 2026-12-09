@@ -17459,4 +17459,169 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Diese Aufnahmen sind derzeit nicht für die Cloud-Transkription verfügbar. Bitte versuchen Sie es später erneut.';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee-Audioschlüssel';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee-Firmware ab 0.6.1 verschlüsselt Audio. Omi entschlüsselt es auf diesem Telefon mit dem Schlüssel Ihres Armbands. Ein Armband, das bereits einen Schlüssel hat, akzeptiert keinen neuen, daher braucht Omi den Schlüssel, den es bereits verwendet. Rufen Sie ihn mit Ihrem Bee-Login ab oder fügen Sie ihn ein, wenn Sie ihn haben. Ein Schlüssel muss nur einmal abgerufen werden und wird danach wiederverwendet.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Kein Schlüssel für dieses Armband gespeichert';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Gespeichert: vollständiges Bee-Schlüsseltoken';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Gespeichert: 16-Byte-Audioschlüssel';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Letzte Verbindung: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Schlüssel mit Bee-Login abrufen';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi sendet dieselben Anfragen wie die Bee-App. Fügen Sie Ihr Sitzungstoken (den x-bee-token-Header aus einer Anfrage der Bee-App) und Ihre Wiederherstellungsphrase ein, oder die Werte x-bee-proof und x-bee-secret aus derselben Anfrage. Sie gehen nur an die Server von Bee und werden nicht gespeichert. Nur der abgerufene Schlüssel wird aufbewahrt, im sicheren Speicher dieses Telefons.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Verbinden Sie zuerst das Armband, damit Omi seine Geräte-ID lesen kann.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Sitzungstoken (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Wiederherstellungsphrase';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Oder statt der Wiederherstellungsphrase:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Nachweis (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Geheimnis (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Schlüssel abrufen';
+
+  @override
+  String get beeAudioKeyFetching => 'Wird abgerufen...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Vorhandenen Schlüssel einfügen';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Fügen Sie den 16-Byte-Audioschlüssel oder das vollständige 108-Byte-Bee-Schlüsseltoken als hex oder base64 ein. Ein kompletter Schlüsselinstallations-Frame funktioniert auch, das führende 18 C0 wird automatisch entfernt.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Schlüssel oder Schlüsseltoken';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Erwartet wird ein 16-Byte-Schlüssel oder ein 108-Byte-Bee-Schlüsseltoken als hex oder base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Dieses Schlüsseltoken wurde für ein anderes Armband ausgestellt.';
+
+  @override
+  String get beeAudioKeySave => 'Schlüssel speichern';
+
+  @override
+  String get beeAudioKeyReplace => 'Schlüssel ersetzen';
+
+  @override
+  String get beeAudioKeyCopy => 'Schlüssel kopieren';
+
+  @override
+  String get beeAudioKeyRemove => 'Schlüssel entfernen';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Bee-Audioschlüssel entfernen?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi kann Audio von diesem Armband erst wieder entschlüsseln, wenn Sie den Schlüssel erneut hinzufügen. Der Schlüssel auf dem Armband ändert sich nicht. Kopieren Sie den Schlüssel vorher, wenn Sie ihn behalten möchten.';
+
+  @override
+  String get beeAudioKeySaved =>
+      'Schlüssel gespeichert. Trennen Sie das Armband und verbinden Sie es erneut, um ihn zu verwenden.';
+
+  @override
+  String get beeAudioKeyCopied => 'Schlüssel kopiert. Bewahren Sie ihn an einem privaten Ort auf.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Der Schlüssel konnte nicht gespeichert werden.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Der Schlüssel konnte nicht abgerufen werden. Versuchen Sie es erneut.';
+
+  @override
+  String get beeFetchSessionRejected =>
+      'Bee hat das Sitzungstoken nicht akzeptiert. Kopieren Sie ein neues und versuchen Sie es erneut.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee hat für dieses Konto keinen Wiederherstellungsschlüssel zurückgegeben.';
+
+  @override
+  String get beeFetchWrongPassphrase =>
+      'Die Wiederherstellungsphrase stimmt nicht. Prüfen Sie die Wörter und versuchen Sie es erneut.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee hat Nachweis und Geheimnis nicht akzeptiert.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Die Antwort von Bee enthielt kein Schlüsseltoken für dieses Armband.';
+
+  @override
+  String get beeFetchNetwork =>
+      'Die Server von Bee sind nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.';
+
+  @override
+  String get beeFetchServerError =>
+      'Der Server von Bee hat einen Fehler zurückgegeben. Versuchen Sie es später erneut.';
+
+  @override
+  String get beeEncryptionReady => 'Verschlüsseltes Audio funktioniert.';
+
+  @override
+  String get beeEncryptionOpus => 'Das Armband sendet Opus-Audio, das Omi von Bee noch nicht decodiert.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Das Armband hat nicht auf die Anfrage nach der sicheren ID geantwortet.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Das Armband hat bereits einen Schlüssel. Rufen Sie ihn hier ab oder fügen Sie ihn ein und verbinden Sie sich dann erneut.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Das Armband hat noch keinen Schlüssel und benötigt das vollständige 108-Byte-Bee-Schlüsseltoken. Rufen Sie es mit Ihrem Bee-Login ab.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Das Armband hat nicht auf die Schlüsselinstallation geantwortet.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Das Armband hat das Schlüsseltoken abgelehnt.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Das Armband hat keine Sitzungs-Nonce gesendet.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Audio kommt an, lässt sich aber nicht entschlüsseln. Der gespeicherte Schlüssel gehört wahrscheinlich nicht zu diesem Armband.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Die Einrichtung von verschlüsseltem Audio ist fehlgeschlagen. Verbinden Sie sich erneut, um es noch einmal zu versuchen.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Ihr $name verwendet die Firmware v$version, die das Audio verschlüsselt.\n\nOmi kann es decodieren, sobald der Audioschlüssel des Armbands vorliegt: Öffnen Sie Geräteeinstellungen, tippen Sie auf Bee-Audioschlüssel, rufen Sie den Schlüssel mit Ihrem Bee-Login ab oder fügen Sie einen vorhandenen ein und verbinden Sie sich dann erneut.\n\nBis ein Schlüssel hinzugefügt ist, funktioniert die Audioaufnahme mit dieser Firmware nicht.';
+  }
 }

@@ -17068,4 +17068,159 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get syncPhoneReviewFailed => '현재 이 녹음은 클라우드 텍스트 변환에 사용할 수 없습니다. 나중에 다시 시도해 주세요.';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee 오디오 키';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee 펌웨어 0.6.1 이상은 오디오를 암호화합니다. Omi는 팔찌의 키로 이 휴대폰에서 오디오를 복호화합니다. 이미 키가 있는 팔찌는 새 키를 받지 않으므로 Omi에는 팔찌가 현재 사용 중인 키가 필요합니다. Bee 로그인으로 가져오거나, 키가 있다면 붙여넣으세요. 키는 한 번만 가져오면 이후 계속 재사용됩니다.';
+
+  @override
+  String get beeAudioKeyStoredNone => '이 팔찌에 저장된 키가 없습니다';
+
+  @override
+  String get beeAudioKeyStoredToken => '저장됨: 전체 Bee 키 토큰';
+
+  @override
+  String get beeAudioKeyStoredBareKey => '저장됨: 16바이트 오디오 키';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return '마지막 연결: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Bee 로그인으로 키 가져오기';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi는 Bee 앱과 동일한 요청을 보냅니다. 세션 토큰(Bee 앱 요청의 x-bee-token 헤더)과 복구 문구를 붙여넣거나, 같은 요청의 x-bee-proof 및 x-bee-secret 값을 붙여넣으세요. 이 정보는 Bee 서버로만 전송되며 저장되지 않습니다. 가져온 키만 이 휴대폰의 보안 저장소에 보관됩니다.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Omi가 기기 ID를 읽을 수 있도록 먼저 팔찌를 연결하세요.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => '세션 토큰 (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => '복구 문구';
+
+  @override
+  String get beeAudioKeyOrProofSecret => '또는 복구 문구 대신:';
+
+  @override
+  String get beeAudioKeyProofLabel => '증명 (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => '시크릿 (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => '키 가져오기';
+
+  @override
+  String get beeAudioKeyFetching => '가져오는 중...';
+
+  @override
+  String get beeAudioKeyPasteTitle => '이미 있는 키 붙여넣기';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      '16바이트 오디오 키 또는 108바이트 전체 Bee 키 토큰을 hex나 base64 형식으로 붙여넣으세요. 키 설치 프레임 전체도 사용할 수 있으며, 앞의 18 C0은 자동으로 제거됩니다.';
+
+  @override
+  String get beeAudioKeyPasteLabel => '키 또는 키 토큰';
+
+  @override
+  String get beeAudioKeyInvalid => 'hex 또는 base64 형식의 16바이트 키나 108바이트 Bee 키 토큰이 필요합니다.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => '이 키 토큰은 다른 팔찌용으로 발급되었습니다.';
+
+  @override
+  String get beeAudioKeySave => '키 저장';
+
+  @override
+  String get beeAudioKeyReplace => '키 교체';
+
+  @override
+  String get beeAudioKeyCopy => '키 복사';
+
+  @override
+  String get beeAudioKeyRemove => '키 삭제';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Bee 오디오 키를 삭제할까요?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      '키를 다시 추가할 때까지 Omi는 이 팔찌의 오디오를 복호화할 수 없습니다. 팔찌에 있는 키는 바뀌지 않습니다. 키를 보관하려면 먼저 복사하세요.';
+
+  @override
+  String get beeAudioKeySaved => '키를 저장했습니다. 사용하려면 팔찌 연결을 끊었다가 다시 연결하세요.';
+
+  @override
+  String get beeAudioKeyCopied => '키를 복사했습니다. 안전한 곳에 비공개로 보관하세요.';
+
+  @override
+  String get beeAudioKeySaveFailed => '키를 저장할 수 없습니다.';
+
+  @override
+  String get beeAudioKeyFetchFailed => '키를 가져올 수 없습니다. 다시 시도하세요.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee에서 세션 토큰을 받지 않았습니다. 새 토큰을 복사해 다시 시도하세요.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee에서 이 계정의 복구 키를 반환하지 않았습니다.';
+
+  @override
+  String get beeFetchWrongPassphrase => '복구 문구가 일치하지 않습니다. 단어를 확인하고 다시 시도하세요.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee에서 증명과 시크릿을 받지 않았습니다.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bee의 응답에 이 팔찌의 키 토큰이 없습니다.';
+
+  @override
+  String get beeFetchNetwork => 'Bee 서버에 연결할 수 없습니다. 연결 상태를 확인하고 다시 시도하세요.';
+
+  @override
+  String get beeFetchServerError => 'Bee 서버에서 오류를 반환했습니다. 나중에 다시 시도하세요.';
+
+  @override
+  String get beeEncryptionReady => '암호화된 오디오가 작동합니다.';
+
+  @override
+  String get beeEncryptionOpus => '팔찌가 Opus 오디오를 보내는데, Omi는 아직 Bee의 Opus 오디오를 디코딩하지 않습니다.';
+
+  @override
+  String get beeEncryptionNoSecureIds => '팔찌가 보안 ID 요청에 응답하지 않았습니다.';
+
+  @override
+  String get beeEncryptionSealedNoKey => '팔찌에 이미 키가 있습니다. 여기에서 키를 가져오거나 붙여넣은 다음 다시 연결하세요.';
+
+  @override
+  String get beeEncryptionNeedsFullToken => '팔찌에 아직 키가 없어 108바이트 전체 Bee 키 토큰이 필요합니다. Bee 로그인으로 가져오세요.';
+
+  @override
+  String get beeEncryptionInstallNoReply => '팔찌가 키 설치에 응답하지 않았습니다.';
+
+  @override
+  String get beeEncryptionInstallRejected => '팔찌가 키 토큰을 거부했습니다.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => '팔찌가 세션 nonce를 보내지 않았습니다.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt => '오디오가 수신되지만 복호화되지 않습니다. 저장된 키가 이 팔찌의 키가 아닐 수 있습니다.';
+
+  @override
+  String get beeEncryptionSetupFailed => '암호화된 오디오 설정에 실패했습니다. 다시 연결하여 재시도하세요.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return '$name에서 오디오를 암호화하는 펌웨어 v$version이(가) 실행 중입니다.\n\n팔찌의 오디오 키가 있으면 Omi에서 디코딩할 수 있습니다. 기기 설정을 열고 Bee 오디오 키를 탭한 다음, Bee 로그인으로 키를 가져오거나 이미 있는 키를 붙여넣고 다시 연결하세요.\n\n키를 추가하기 전까지는 이 펌웨어에서 오디오 녹음이 작동하지 않습니다.';
+  }
 }

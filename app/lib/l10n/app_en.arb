@@ -21562,5 +21562,214 @@
     "syncPhoneReviewFailed": "These recordings aren’t available for cloud transcription right now. Try again later.",
     "@syncPhoneReviewFailed": {
         "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
+    },
+    "beeAudioKeyTitle": "Bee audio key",
+    "@beeAudioKeyTitle": {
+        "description": "Title of the settings row and page where the user manages the audio decryption key for a Bee bracelet (a wearable recorder)."
+    },
+    "beeAudioKeyIntro": "Bee firmware 0.6.1 and later encrypts audio. Omi decrypts it on this phone with your bracelet's key. A bracelet that already has a key won't accept a new one, so Omi needs the key it already uses. Fetch it with your Bee login, or paste it if you have it. A key only needs to be fetched once and is reused after that.",
+    "@beeAudioKeyIntro": {
+        "description": "Explanation at the top of the Bee audio key page."
+    },
+    "beeAudioKeyStoredNone": "No key stored for this bracelet",
+    "@beeAudioKeyStoredNone": {
+        "description": "Status line when no audio key is saved for the connected Bee bracelet."
+    },
+    "beeAudioKeyStoredToken": "Stored: full Bee key token",
+    "@beeAudioKeyStoredToken": {
+        "description": "Status line when the full 108-byte signed key token from Bee is saved."
+    },
+    "beeAudioKeyStoredBareKey": "Stored: 16-byte audio key",
+    "@beeAudioKeyStoredBareKey": {
+        "description": "Status line when only the bare 16-byte AES audio key is saved."
+    },
+    "beeAudioKeyLastConnection": "Last connection: {status}",
+    "@beeAudioKeyLastConnection": {
+        "description": "Shows the result of the last encrypted-audio setup with the bracelet. {status} is one of the beeEncryption... messages.",
+        "placeholders": {
+            "status": {
+                "type": "String"
+            }
+        }
+    },
+    "beeAudioKeyFetchTitle": "Fetch key with your Bee login",
+    "@beeAudioKeyFetchTitle": {
+        "description": "Section title for fetching the key from Bee's servers with the user's Bee account."
+    },
+    "beeAudioKeyFetchBody": "Omi makes the same requests the Bee app does. Paste your session token (the x-bee-token header from a Bee app request) and your recovery passphrase, or the x-bee-proof and x-bee-secret values from the same request. They go only to Bee's servers and are not saved. Only the fetched key is kept, in this phone's secure storage.",
+    "@beeAudioKeyFetchBody": {
+        "description": "Explains the fetch section. Keep x-bee-token, x-bee-proof and x-bee-secret untranslated (they are HTTP header names)."
+    },
+    "beeAudioKeyConnectFirst": "Connect the bracelet first so Omi can read its device ID.",
+    "@beeAudioKeyConnectFirst": {
+        "description": "Shown when the Bee bracelet must be connected before fetching its key."
+    },
+    "beeAudioKeySessionTokenLabel": "Session token (x-bee-token)",
+    "@beeAudioKeySessionTokenLabel": {
+        "description": "Text field label. Keep x-bee-token untranslated."
+    },
+    "beeAudioKeyPassphraseLabel": "Recovery passphrase",
+    "@beeAudioKeyPassphraseLabel": {
+        "description": "Text field label for the Bee account recovery passphrase (a list of words)."
+    },
+    "beeAudioKeyOrProofSecret": "Or, instead of the passphrase:",
+    "@beeAudioKeyOrProofSecret": {
+        "description": "Line above the proof and secret fields, an alternative to the recovery passphrase."
+    },
+    "beeAudioKeyProofLabel": "Proof (x-bee-proof)",
+    "@beeAudioKeyProofLabel": {
+        "description": "Text field label. Keep x-bee-proof untranslated."
+    },
+    "beeAudioKeySecretLabel": "Secret (x-bee-secret)",
+    "@beeAudioKeySecretLabel": {
+        "description": "Text field label. Keep x-bee-secret untranslated."
+    },
+    "beeAudioKeyFetchButton": "Fetch key",
+    "@beeAudioKeyFetchButton": {
+        "description": "Button that fetches the audio key from Bee's servers."
+    },
+    "beeAudioKeyFetching": "Fetching...",
+    "@beeAudioKeyFetching": {
+        "description": "Button label while the key is being fetched."
+    },
+    "beeAudioKeyPasteTitle": "Paste a key you already have",
+    "@beeAudioKeyPasteTitle": {
+        "description": "Section title for pasting an existing key."
+    },
+    "beeAudioKeyPasteBody": "Paste the 16-byte audio key or the full 108-byte Bee key token, as hex or base64. A whole key install frame works too; the leading 18 C0 is removed for you.",
+    "@beeAudioKeyPasteBody": {
+        "description": "Explains what can be pasted. Keep 18 C0, hex and base64 as is."
+    },
+    "beeAudioKeyPasteLabel": "Key or key token",
+    "@beeAudioKeyPasteLabel": {
+        "description": "Text field label for pasting the key."
+    },
+    "beeAudioKeyInvalid": "Expected a 16-byte key or a 108-byte Bee key token, as hex or base64.",
+    "@beeAudioKeyInvalid": {
+        "description": "Error under the paste field when the input is not a valid key."
+    },
+    "beeAudioKeyWrongBracelet": "This key token was issued for a different bracelet.",
+    "@beeAudioKeyWrongBracelet": {
+        "description": "Error when the key token belongs to another Bee bracelet."
+    },
+    "beeAudioKeySave": "Save key",
+    "@beeAudioKeySave": {
+        "description": "Button to save the pasted key."
+    },
+    "beeAudioKeyReplace": "Replace key",
+    "@beeAudioKeyReplace": {
+        "description": "Button to replace the stored key with the pasted one."
+    },
+    "beeAudioKeyCopy": "Copy key",
+    "@beeAudioKeyCopy": {
+        "description": "Button to copy the stored key to the clipboard."
+    },
+    "beeAudioKeyRemove": "Remove key",
+    "@beeAudioKeyRemove": {
+        "description": "Button to delete the stored key from this phone."
+    },
+    "beeAudioKeyRemoveTitle": "Remove the Bee audio key?",
+    "@beeAudioKeyRemoveTitle": {
+        "description": "Confirmation dialog title."
+    },
+    "beeAudioKeyRemoveBody": "Omi won't be able to decrypt audio from this bracelet until you add the key again. The key on the bracelet doesn't change. Copy the key first if you want to keep it.",
+    "@beeAudioKeyRemoveBody": {
+        "description": "Confirmation dialog message."
+    },
+    "beeAudioKeySaved": "Key saved. Disconnect and reconnect the bracelet to use it.",
+    "@beeAudioKeySaved": {
+        "description": "Confirmation after a key is saved or fetched."
+    },
+    "beeAudioKeyCopied": "Key copied. Keep it somewhere private.",
+    "@beeAudioKeyCopied": {
+        "description": "Confirmation after the key is copied."
+    },
+    "beeAudioKeySaveFailed": "Couldn't save the key.",
+    "@beeAudioKeySaveFailed": {
+        "description": "Error when saving the key to secure storage fails."
+    },
+    "beeAudioKeyFetchFailed": "Couldn't fetch the key. Try again.",
+    "@beeAudioKeyFetchFailed": {
+        "description": "Generic error when fetching the key fails."
+    },
+    "beeFetchSessionRejected": "Bee didn't accept the session token. Copy a fresh one and try again.",
+    "@beeFetchSessionRejected": {
+        "description": "Key fetch error."
+    },
+    "beeFetchRecoveryNotFound": "Bee didn't return a recovery key for this account.",
+    "@beeFetchRecoveryNotFound": {
+        "description": "Key fetch error."
+    },
+    "beeFetchWrongPassphrase": "The recovery passphrase didn't match. Check the words and try again.",
+    "@beeFetchWrongPassphrase": {
+        "description": "Key fetch error."
+    },
+    "beeFetchCredentialsRejected": "Bee didn't accept the proof and secret.",
+    "@beeFetchCredentialsRejected": {
+        "description": "Key fetch error."
+    },
+    "beeFetchUnreadableResponse": "Bee's reply didn't contain a key token for this bracelet.",
+    "@beeFetchUnreadableResponse": {
+        "description": "Key fetch error."
+    },
+    "beeFetchNetwork": "Couldn't reach Bee's servers. Check your connection and try again.",
+    "@beeFetchNetwork": {
+        "description": "Key fetch error on network failure or timeout."
+    },
+    "beeFetchServerError": "Bee's server returned an error. Try again later.",
+    "@beeFetchServerError": {
+        "description": "Key fetch error."
+    },
+    "beeEncryptionReady": "Encrypted audio is working.",
+    "@beeEncryptionReady": {
+        "description": "Encrypted-audio setup result."
+    },
+    "beeEncryptionOpus": "The bracelet sends Opus audio, which Omi doesn't decode from Bee yet.",
+    "@beeEncryptionOpus": {
+        "description": "Encrypted-audio setup result. Opus is an audio codec name."
+    },
+    "beeEncryptionNoSecureIds": "The bracelet didn't answer the secure ID request.",
+    "@beeEncryptionNoSecureIds": {
+        "description": "Encrypted-audio setup result."
+    },
+    "beeEncryptionSealedNoKey": "The bracelet already has a key. Fetch or paste it here, then reconnect.",
+    "@beeEncryptionSealedNoKey": {
+        "description": "Encrypted-audio setup result."
+    },
+    "beeEncryptionNeedsFullToken": "The bracelet has no key yet and needs the full 108-byte Bee key token. Fetch it with your Bee login.",
+    "@beeEncryptionNeedsFullToken": {
+        "description": "Encrypted-audio setup result."
+    },
+    "beeEncryptionInstallNoReply": "The bracelet didn't answer the key install.",
+    "@beeEncryptionInstallNoReply": {
+        "description": "Encrypted-audio setup result."
+    },
+    "beeEncryptionInstallRejected": "The bracelet refused the key token.",
+    "@beeEncryptionInstallRejected": {
+        "description": "Encrypted-audio setup result."
+    },
+    "beeEncryptionNoSessionNonce": "The bracelet didn't send a session nonce.",
+    "@beeEncryptionNoSessionNonce": {
+        "description": "Encrypted-audio setup result. A nonce is a one-time cryptographic number."
+    },
+    "beeEncryptionKeyDoesNotDecrypt": "Audio arrives but doesn't decrypt. The stored key probably isn't this bracelet's.",
+    "@beeEncryptionKeyDoesNotDecrypt": {
+        "description": "Encrypted-audio setup result."
+    },
+    "beeEncryptionSetupFailed": "Encrypted audio setup failed. Reconnect to try again.",
+    "@beeEncryptionSetupFailed": {
+        "description": "Encrypted-audio setup result."
+    },
+    "beeFirmwareNeedsKey": "Your {name} is running firmware v{version}, which encrypts its audio.\n\nOmi can decode it once it has the bracelet's audio key: open Device settings, tap Bee audio key, fetch the key with your Bee login or paste one you already have, then reconnect.\n\nUntil a key is added, audio capture won't work with this firmware.",
+    "@beeFirmwareNeedsKey": {
+        "description": "Pairing warning for a Bee bracelet on encrypted firmware without a key. {name} is the device name, {version} the firmware version. 'Bee audio key' is the settings row title.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            },
+            "version": {
+                "type": "String"
+            }
+        }
     }
 }

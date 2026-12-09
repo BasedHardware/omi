@@ -17463,4 +17463,166 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'இந்தப் பதிவுகள் தற்போது க்ளவுட் டிரான்ஸ்கிரிப்ஷனுக்குக் கிடைக்கவில்லை. பின்னர் மீண்டும் முயலுங்கள்.';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee ஆடியோ விசை';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee ஃபர்ம்வேர் 0.6.1 மற்றும் அதற்குப் பிந்தைய பதிப்புகள் ஆடியோவை குறியாக்கம் செய்கின்றன. Omi உங்கள் கைப்பட்டையின் விசையைப் பயன்படுத்தி இந்த ஃபோனிலேயே அதை மறைகுறியாக்கம் நீக்குகிறது. ஏற்கனவே விசை உள்ள கைப்பட்டை புதிய விசையை ஏற்காது, எனவே அது ஏற்கனவே பயன்படுத்தும் விசை Omi க்குத் தேவை. உங்கள் Bee உள்நுழைவு மூலம் அதைப் பெறுங்கள், அல்லது உங்களிடம் இருந்தால் ஒட்டவும். விசையை ஒருமுறை மட்டுமே பெற வேண்டும், அதன் பிறகு மீண்டும் பயன்படுத்தப்படும்.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'இந்தக் கைப்பட்டைக்கு எந்த விசையும் சேமிக்கப்படவில்லை';
+
+  @override
+  String get beeAudioKeyStoredToken => 'சேமிக்கப்பட்டது: முழு Bee விசை டோக்கன்';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'சேமிக்கப்பட்டது: 16-பைட் ஆடியோ விசை';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'கடைசி இணைப்பு: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'உங்கள் Bee உள்நுழைவு மூலம் விசையைப் பெறுங்கள்';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Bee செயலி அனுப்பும் அதே கோரிக்கைகளை Omi அனுப்புகிறது. உங்கள் அமர்வு டோக்கனை (Bee செயலி கோரிக்கையின் x-bee-token தலைப்பு) மற்றும் மீட்பு கடவுச்சொற்றொடரை ஒட்டவும், அல்லது அதே கோரிக்கையின் x-bee-proof மற்றும் x-bee-secret மதிப்புகளை ஒட்டவும். இவை Bee சேவையகங்களுக்கு மட்டுமே செல்லும், சேமிக்கப்படாது. பெறப்பட்ட விசை மட்டுமே இந்த ஃபோனின் பாதுகாப்பான சேமிப்பகத்தில் வைக்கப்படும்.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Omi அதன் சாதன ஐடியைப் படிக்க, முதலில் கைப்பட்டையை இணைக்கவும்.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'அமர்வு டோக்கன் (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'மீட்பு கடவுச்சொற்றொடர்';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'அல்லது, கடவுச்சொற்றொடருக்குப் பதிலாக:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'சான்று (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'ரகசியம் (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'விசையைப் பெறு';
+
+  @override
+  String get beeAudioKeyFetching => 'பெறுகிறது...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'ஏற்கனவே உள்ள விசையை ஒட்டவும்';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      '16-பைட் ஆடியோ விசை அல்லது முழு 108-பைட் Bee விசை டோக்கனை hex அல்லது base64 வடிவில் ஒட்டவும். முழு விசை நிறுவல் சட்டகமும் சரி, தொடக்கத்தில் உள்ள 18 C0 தானாக நீக்கப்படும்.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'விசை அல்லது விசை டோக்கன்';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'hex அல்லது base64 வடிவில் 16-பைட் விசை அல்லது 108-பைட் Bee விசை டோக்கன் எதிர்பார்க்கப்படுகிறது.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'இந்த விசை டோக்கன் வேறொரு கைப்பட்டைக்காக வழங்கப்பட்டது.';
+
+  @override
+  String get beeAudioKeySave => 'விசையைச் சேமி';
+
+  @override
+  String get beeAudioKeyReplace => 'விசையை மாற்று';
+
+  @override
+  String get beeAudioKeyCopy => 'விசையை நகலெடு';
+
+  @override
+  String get beeAudioKeyRemove => 'விசையை அகற்று';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Bee ஆடியோ விசையை அகற்றவா?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'நீங்கள் மீண்டும் விசையைச் சேர்க்கும் வரை, இந்தக் கைப்பட்டையின் ஆடியோவை Omi மறைகுறியாக்கம் நீக்க முடியாது. கைப்பட்டையில் உள்ள விசை மாறாது. விசையை வைத்திருக்க விரும்பினால் முதலில் அதை நகலெடுக்கவும்.';
+
+  @override
+  String get beeAudioKeySaved => 'விசை சேமிக்கப்பட்டது. அதைப் பயன்படுத்த கைப்பட்டையைத் துண்டித்து மீண்டும் இணைக்கவும்.';
+
+  @override
+  String get beeAudioKeyCopied => 'விசை நகலெடுக்கப்பட்டது. அதைத் தனிப்பட்ட இடத்தில் வைத்திருங்கள்.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'விசையைச் சேமிக்க முடியவில்லை.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'விசையைப் பெற முடியவில்லை. மீண்டும் முயலவும்.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee அமர்வு டோக்கனை ஏற்கவில்லை. புதிய ஒன்றை நகலெடுத்து மீண்டும் முயலவும்.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'இந்தக் கணக்கிற்கு Bee மீட்பு விசையை வழங்கவில்லை.';
+
+  @override
+  String get beeFetchWrongPassphrase =>
+      'மீட்பு கடவுச்சொற்றொடர் பொருந்தவில்லை. சொற்களைச் சரிபார்த்து மீண்டும் முயலவும்.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee சான்றையும் ரகசியத்தையும் ஏற்கவில்லை.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bee இன் பதிலில் இந்தக் கைப்பட்டைக்கான விசை டோக்கன் இல்லை.';
+
+  @override
+  String get beeFetchNetwork => 'Bee சேவையகங்களை அடைய முடியவில்லை. உங்கள் இணைப்பைச் சரிபார்த்து மீண்டும் முயலவும்.';
+
+  @override
+  String get beeFetchServerError => 'Bee சேவையகம் பிழையை வழங்கியது. பின்னர் மீண்டும் முயலவும்.';
+
+  @override
+  String get beeEncryptionReady => 'குறியாக்கப்பட்ட ஆடியோ வேலை செய்கிறது.';
+
+  @override
+  String get beeEncryptionOpus =>
+      'கைப்பட்டை Opus ஆடியோவை அனுப்புகிறது, அதை Omi இன்னும் Bee இலிருந்து டிகோட் செய்வதில்லை.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'பாதுகாப்பான ஐடி கோரிக்கைக்குக் கைப்பட்டை பதிலளிக்கவில்லை.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'கைப்பட்டையில் ஏற்கனவே விசை உள்ளது. அதை இங்கே பெறுங்கள் அல்லது ஒட்டுங்கள், பின்னர் மீண்டும் இணைக்கவும்.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'கைப்பட்டையில் இன்னும் விசை இல்லை, அதற்கு முழு 108-பைட் Bee விசை டோக்கன் தேவை. உங்கள் Bee உள்நுழைவு மூலம் அதைப் பெறுங்கள்.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'விசை நிறுவலுக்குக் கைப்பட்டை பதிலளிக்கவில்லை.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'கைப்பட்டை விசை டோக்கனை நிராகரித்தது.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'கைப்பட்டை அமர்வு nonce ஐ அனுப்பவில்லை.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'ஆடியோ வருகிறது, ஆனால் மறைகுறியாக்கம் நீங்கவில்லை. சேமித்த விசை இந்தக் கைப்பட்டையுடையது அல்ல என்று தோன்றுகிறது.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'குறியாக்கப்பட்ட ஆடியோ அமைவு தோல்வியடைந்தது. மீண்டும் முயல மீண்டும் இணைக்கவும்.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'உங்கள் $name ஃபர்ம்வேர் v$version இல் இயங்குகிறது, இது அதன் ஆடியோவை குறியாக்கம் செய்கிறது.\n\nகைப்பட்டையின் ஆடியோ விசை கிடைத்தவுடன் Omi அதை டிகோட் செய்ய முடியும்: சாதன அமைப்புகளைத் திறந்து, Bee ஆடியோ விசை என்பதைத் தட்டி, உங்கள் Bee உள்நுழைவு மூலம் விசையைப் பெறுங்கள் அல்லது உங்களிடம் உள்ள விசையை ஒட்டுங்கள், பின்னர் மீண்டும் இணைக்கவும்.\n\nவிசை சேர்க்கப்படும் வரை, இந்த ஃபர்ம்வேரில் ஆடியோ பதிவு வேலை செய்யாது.';
+  }
 }

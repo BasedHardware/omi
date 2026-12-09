@@ -238,9 +238,12 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
   }
 
   Future<void> _showFirmwareWarningIfNeeded(BtDevice device) async {
-    // The Bee firmware gate reads a cached "key imported" flag; make sure it is loaded.
-    if (device.type == DeviceType.bee) await BeeKeyStore.warmUp();
-    final warningMessage = device.getFirmwareWarningMessage();
+    // The Bee firmware gate reads this bracelet's cached "key imported" flag; make sure it is loaded.
+    if (device.type == DeviceType.bee) await BeeKeyStore.warmUp(device.id);
+    if (!mounted) return;
+    final warningMessage = device.type == DeviceType.bee && device.isBeeFirmwareUnsupported
+        ? context.l10n.beeFirmwareNeedsKey(device.name, device.firmwareRevision)
+        : device.getFirmwareWarningMessage();
     if (warningMessage.isEmpty) {
       return; // No warning needed for this device type
     }

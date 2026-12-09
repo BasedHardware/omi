@@ -17313,4 +17313,164 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Need salvestised pole praegu pilvetranskriptsiooniks saadaval. Palun proovige hiljem uuesti.';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee helivõti';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee püsivara 0.6.1 ja uuemad krüpteerivad heli. Omi dekrüpteerib selle selles telefonis teie käevõru võtmega. Käevõru, millel on juba võti, uut võtit vastu ei võta, seega vajab Omi võtit, mida käevõru juba kasutab. Hankige see oma Bee sisselogimisega või kleepige, kui see on teil olemas. Võti tuleb hankida ainult üks kord, seejärel kasutatakse seda uuesti.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Selle käevõru jaoks pole võtit salvestatud';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Salvestatud: täielik Bee võtmeluba';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Salvestatud: 16-baidine helivõti';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Viimane ühendus: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Hankige võti oma Bee sisselogimisega';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi teeb samu päringuid nagu Bee rakendus. Kleepige oma seansiluba (x-bee-token päis Bee rakenduse päringust) ja taastefraas või sama päringu väärtused x-bee-proof ja x-bee-secret. Need saadetakse ainult Bee serveritesse ja neid ei salvestata. Alles hoitakse ainult hangitud võti, selle telefoni turvalises salvestusruumis.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Ühendage esmalt käevõru, et Omi saaks lugeda selle seadme ID-d.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Seansiluba (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Taastefraas';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Või taastefraasi asemel:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Tõend (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Saladus (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Hangi võti';
+
+  @override
+  String get beeAudioKeyFetching => 'Hankimine...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Kleepige olemasolev võti';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Kleepige 16-baidine helivõti või täielik 108-baidine Bee võtmeluba hex- või base64-vormingus. Sobib ka terve võtme paigaldusraam, algav 18 C0 eemaldatakse automaatselt.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Võti või võtmeluba';
+
+  @override
+  String get beeAudioKeyInvalid => 'Oodati 16-baidist võtit või 108-baidist Bee võtmeluba hex- või base64-vormingus.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'See võtmeluba on välja antud teisele käevõrule.';
+
+  @override
+  String get beeAudioKeySave => 'Salvesta võti';
+
+  @override
+  String get beeAudioKeyReplace => 'Asenda võti';
+
+  @override
+  String get beeAudioKeyCopy => 'Kopeeri võti';
+
+  @override
+  String get beeAudioKeyRemove => 'Eemalda võti';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Kas eemaldada Bee helivõti?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi ei saa selle käevõru heli dekrüpteerida enne, kui lisate võtme uuesti. Käevõrul olev võti ei muutu. Kui soovite võtme alles jätta, kopeerige see enne.';
+
+  @override
+  String get beeAudioKeySaved =>
+      'Võti salvestatud. Selle kasutamiseks katkestage käevõru ühendus ja ühendage see uuesti.';
+
+  @override
+  String get beeAudioKeyCopied => 'Võti kopeeritud. Hoidke seda privaatses kohas.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Võtit ei õnnestunud salvestada.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Võtit ei õnnestunud hankida. Proovige uuesti.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee ei aktsepteerinud seansiluba. Kopeerige uus ja proovige uuesti.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee ei tagastanud selle konto jaoks taastevõtit.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Taastefraas ei sobinud. Kontrollige sõnu ja proovige uuesti.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee ei aktsepteerinud tõendit ja saladust.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bee vastus ei sisaldanud selle käevõru võtmeluba.';
+
+  @override
+  String get beeFetchNetwork => 'Bee serveritega ei saadud ühendust. Kontrollige ühendust ja proovige uuesti.';
+
+  @override
+  String get beeFetchServerError => 'Bee server tagastas vea. Proovige hiljem uuesti.';
+
+  @override
+  String get beeEncryptionReady => 'Krüpteeritud heli töötab.';
+
+  @override
+  String get beeEncryptionOpus => 'Käevõru saadab Opus-heli, mida Omi Bee puhul veel ei dekodeeri.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Käevõru ei vastanud turvalise ID päringule.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Käevõrul on juba võti. Hankige või kleepige see siia ja ühendage siis uuesti.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Käevõrul pole veel võtit ja see vajab täielikku 108-baidist Bee võtmeluba. Hankige see oma Bee sisselogimisega.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Käevõru ei vastanud võtme paigaldamisele.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Käevõru lükkas võtmeloa tagasi.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Käevõru ei saatnud seansi nonce\'i.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Heli saabub, kuid seda ei õnnestu dekrüpteerida. Salvestatud võti ei kuulu tõenäoliselt sellele käevõrule.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Krüpteeritud heli seadistamine ebaõnnestus. Uuesti proovimiseks ühendage uuesti.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Teie $name kasutab püsivara v$version, mis krüpteerib heli.\n\nOmi saab selle dekodeerida, kui tal on käevõru helivõti: avage Seadme seaded, puudutage valikut Bee helivõti, hankige võti oma Bee sisselogimisega või kleepige olemasolev võti ja ühendage seejärel uuesti.\n\nKuni võtit pole lisatud, ei tööta selle püsivaraga heli salvestamine.';
+  }
 }

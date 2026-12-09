@@ -17233,4 +17233,161 @@ class AppLocalizationsTh extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'ขณะนี้ยังใช้การบันทึกเหล่านี้สำหรับการถอดเสียงบนคลาวด์ไม่ได้ กรุณาลองใหม่ภายหลัง';
+
+  @override
+  String get beeAudioKeyTitle => 'คีย์เสียง Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'เฟิร์มแวร์ Bee 0.6.1 ขึ้นไปจะเข้ารหัสเสียง Omi ถอดรหัสเสียงบนโทรศัพท์เครื่องนี้ด้วยคีย์ของสายรัดข้อมือของคุณ สายรัดข้อมือที่มีคีย์อยู่แล้วจะไม่รับคีย์ใหม่ Omi จึงต้องใช้คีย์ที่สายรัดข้อมือใช้อยู่ ดึงคีย์ด้วยการเข้าสู่ระบบ Bee หรือวางคีย์หากคุณมีอยู่แล้ว ต้องดึงคีย์เพียงครั้งเดียว หลังจากนั้นจะใช้ซ้ำได้';
+
+  @override
+  String get beeAudioKeyStoredNone => 'ไม่มีคีย์ที่บันทึกไว้สำหรับสายรัดข้อมือนี้';
+
+  @override
+  String get beeAudioKeyStoredToken => 'บันทึกแล้ว: โทเค็นคีย์ Bee แบบเต็ม';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'บันทึกแล้ว: คีย์เสียงขนาด 16 ไบต์';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'การเชื่อมต่อล่าสุด: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'ดึงคีย์ด้วยการเข้าสู่ระบบ Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi ส่งคำขอแบบเดียวกับแอป Bee วางโทเค็นเซสชันของคุณ (ส่วนหัว x-bee-token จากคำขอของแอป Bee) และวลีกู้คืน หรือค่า x-bee-proof และ x-bee-secret จากคำขอเดียวกัน ข้อมูลเหล่านี้ส่งไปยังเซิร์ฟเวอร์ของ Bee เท่านั้นและจะไม่ถูกบันทึก ระบบเก็บเฉพาะคีย์ที่ดึงมาได้ไว้ในพื้นที่จัดเก็บที่ปลอดภัยของโทรศัพท์เครื่องนี้';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'เชื่อมต่อสายรัดข้อมือก่อน เพื่อให้ Omi อ่านรหัสอุปกรณ์ได้';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'โทเค็นเซสชัน (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'วลีกู้คืน';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'หรือใช้ค่าต่อไปนี้แทนวลีกู้คืน:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'หลักฐาน (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'ข้อมูลลับ (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'ดึงคีย์';
+
+  @override
+  String get beeAudioKeyFetching => 'กำลังดึง...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'วางคีย์ที่คุณมีอยู่แล้ว';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'วางคีย์เสียงขนาด 16 ไบต์ หรือโทเค็นคีย์ Bee แบบเต็มขนาด 108 ไบต์ ในรูปแบบ hex หรือ base64 วางเฟรมติดตั้งคีย์ทั้งเฟรมก็ได้ ระบบจะลบ 18 C0 ที่อยู่ด้านหน้าให้อัตโนมัติ';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'คีย์หรือโทเค็นคีย์';
+
+  @override
+  String get beeAudioKeyInvalid => 'ต้องเป็นคีย์ขนาด 16 ไบต์ หรือโทเค็นคีย์ Bee ขนาด 108 ไบต์ ในรูปแบบ hex หรือ base64';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'โทเค็นคีย์นี้ออกให้กับสายรัดข้อมืออื่น';
+
+  @override
+  String get beeAudioKeySave => 'บันทึกคีย์';
+
+  @override
+  String get beeAudioKeyReplace => 'แทนที่คีย์';
+
+  @override
+  String get beeAudioKeyCopy => 'คัดลอกคีย์';
+
+  @override
+  String get beeAudioKeyRemove => 'ลบคีย์';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'ลบคีย์เสียง Bee ใช่ไหม';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi จะถอดรหัสเสียงจากสายรัดข้อมือนี้ไม่ได้จนกว่าคุณจะเพิ่มคีย์อีกครั้ง คีย์บนสายรัดข้อมือจะไม่เปลี่ยน หากต้องการเก็บคีย์ไว้ ให้คัดลอกคีย์ก่อน';
+
+  @override
+  String get beeAudioKeySaved => 'บันทึกคีย์แล้ว ยกเลิกการเชื่อมต่อแล้วเชื่อมต่อสายรัดข้อมืออีกครั้งเพื่อใช้คีย์';
+
+  @override
+  String get beeAudioKeyCopied => 'คัดลอกคีย์แล้ว โปรดเก็บไว้ในที่ส่วนตัว';
+
+  @override
+  String get beeAudioKeySaveFailed => 'บันทึกคีย์ไม่ได้';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'ดึงคีย์ไม่ได้ โปรดลองอีกครั้ง';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee ไม่ยอมรับโทเค็นเซสชัน คัดลอกโทเค็นใหม่แล้วลองอีกครั้ง';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee ไม่ได้ส่งคีย์กู้คืนสำหรับบัญชีนี้กลับมา';
+
+  @override
+  String get beeFetchWrongPassphrase => 'วลีกู้คืนไม่ตรงกัน ตรวจสอบคำแล้วลองอีกครั้ง';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee ไม่ยอมรับหลักฐานและข้อมูลลับ';
+
+  @override
+  String get beeFetchUnreadableResponse => 'การตอบกลับจาก Bee ไม่มีโทเค็นคีย์สำหรับสายรัดข้อมือนี้';
+
+  @override
+  String get beeFetchNetwork => 'ติดต่อเซิร์ฟเวอร์ของ Bee ไม่ได้ ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง';
+
+  @override
+  String get beeFetchServerError => 'เซิร์ฟเวอร์ของ Bee แจ้งข้อผิดพลาด โปรดลองอีกครั้งในภายหลัง';
+
+  @override
+  String get beeEncryptionReady => 'เสียงที่เข้ารหัสทำงานได้แล้ว';
+
+  @override
+  String get beeEncryptionOpus => 'สายรัดข้อมือส่งเสียงแบบ Opus ซึ่ง Omi ยังถอดรหัสจาก Bee ไม่ได้';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'สายรัดข้อมือไม่ตอบสนองต่อคำขอรหัสที่ปลอดภัย';
+
+  @override
+  String get beeEncryptionSealedNoKey => 'สายรัดข้อมือมีคีย์อยู่แล้ว ดึงหรือวางคีย์ที่นี่ แล้วเชื่อมต่ออีกครั้ง';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'สายรัดข้อมือยังไม่มีคีย์ และต้องใช้โทเค็นคีย์ Bee แบบเต็มขนาด 108 ไบต์ ดึงโทเค็นด้วยการเข้าสู่ระบบ Bee';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'สายรัดข้อมือไม่ตอบสนองต่อการติดตั้งคีย์';
+
+  @override
+  String get beeEncryptionInstallRejected => 'สายรัดข้อมือปฏิเสธโทเค็นคีย์';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'สายรัดข้อมือไม่ได้ส่ง nonce ของเซสชัน';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'ได้รับเสียงแต่ถอดรหัสไม่ได้ คีย์ที่บันทึกไว้อาจไม่ใช่คีย์ของสายรัดข้อมือนี้';
+
+  @override
+  String get beeEncryptionSetupFailed => 'ตั้งค่าเสียงที่เข้ารหัสไม่สำเร็จ เชื่อมต่ออีกครั้งเพื่อลองใหม่';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return '$name ของคุณใช้เฟิร์มแวร์ v$version ซึ่งเข้ารหัสเสียง\n\nOmi ถอดรหัสเสียงได้เมื่อมีคีย์เสียงของสายรัดข้อมือ: เปิดการตั้งค่าอุปกรณ์ แตะคีย์เสียง Bee ดึงคีย์ด้วยการเข้าสู่ระบบ Bee หรือวางคีย์ที่คุณมีอยู่แล้ว จากนั้นเชื่อมต่ออีกครั้ง\n\nการบันทึกเสียงจะใช้กับเฟิร์มแวร์นี้ไม่ได้จนกว่าจะเพิ่มคีย์';
+  }
 }

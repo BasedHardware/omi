@@ -17313,4 +17313,162 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'این ضبط‌ها در حال حاضر برای رونویسی ابری در دسترس نیستند. بعداً دوباره تلاش کنید.';
+
+  @override
+  String get beeAudioKeyTitle => 'کلید صوتی Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'میان‌افزار Bee نسخه 0.6.1 و بالاتر صدا را رمزگذاری می‌کند. Omi آن را روی همین گوشی با کلید دستبند شما رمزگشایی می‌کند. دستبندی که از قبل کلید دارد کلید جدید نمی‌پذیرد، پس Omi به همان کلیدی نیاز دارد که دستبند اکنون استفاده می‌کند. آن را با ورود به حساب Bee دریافت کنید، یا اگر دارید جای‌گذاری کنید. کلید فقط یک بار دریافت می‌شود و پس از آن دوباره استفاده می‌شود.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'هیچ کلیدی برای این دستبند ذخیره نشده است';
+
+  @override
+  String get beeAudioKeyStoredToken => 'ذخیره‌شده: توکن کامل کلید Bee';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'ذخیره‌شده: کلید صوتی 16 بایتی';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'آخرین اتصال: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'دریافت کلید با ورود به Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi همان درخواست‌هایی را می‌فرستد که برنامه Bee می‌فرستد. توکن نشست خود (سرآیند x-bee-token از یک درخواست برنامه Bee) و عبارت بازیابی را جای‌گذاری کنید، یا مقدارهای x-bee-proof و x-bee-secret را از همان درخواست وارد کنید. این‌ها فقط به سرورهای Bee فرستاده می‌شوند و ذخیره نمی‌شوند. فقط کلید دریافت‌شده در فضای ذخیره‌سازی امن این گوشی نگه داشته می‌شود.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'ابتدا دستبند را وصل کنید تا Omi بتواند شناسه دستگاه آن را بخواند.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'توکن نشست (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'عبارت بازیابی';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'یا به جای عبارت بازیابی:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'اثبات (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'رمز (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'دریافت کلید';
+
+  @override
+  String get beeAudioKeyFetching => 'در حال دریافت...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'کلیدی را که از قبل دارید جای‌گذاری کنید';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'کلید صوتی 16 بایتی یا توکن کامل 108 بایتی کلید Bee را به صورت hex یا base64 جای‌گذاری کنید. یک فریم کامل نصب کلید هم قابل قبول است و 18 C0 ابتدای آن به طور خودکار حذف می‌شود.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'کلید یا توکن کلید';
+
+  @override
+  String get beeAudioKeyInvalid => 'یک کلید 16 بایتی یا توکن کلید Bee با 108 بایت به صورت hex یا base64 لازم است.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'این توکن کلید برای دستبند دیگری صادر شده است.';
+
+  @override
+  String get beeAudioKeySave => 'ذخیره کلید';
+
+  @override
+  String get beeAudioKeyReplace => 'جایگزینی کلید';
+
+  @override
+  String get beeAudioKeyCopy => 'کپی کلید';
+
+  @override
+  String get beeAudioKeyRemove => 'حذف کلید';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'کلید صوتی Bee حذف شود؟';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'تا وقتی کلید را دوباره اضافه نکنید، Omi نمی‌تواند صدای این دستبند را رمزگشایی کند. کلید روی دستبند تغییر نمی‌کند. اگر می‌خواهید کلید را نگه دارید، ابتدا آن را کپی کنید.';
+
+  @override
+  String get beeAudioKeySaved => 'کلید ذخیره شد. برای استفاده از آن، دستبند را قطع و دوباره وصل کنید.';
+
+  @override
+  String get beeAudioKeyCopied => 'کلید کپی شد. آن را در جای خصوصی نگه دارید.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'ذخیره کلید ممکن نشد.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'دریافت کلید ممکن نشد. دوباره امتحان کنید.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee توکن نشست را نپذیرفت. یک توکن تازه کپی کنید و دوباره امتحان کنید.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee هیچ کلید بازیابی برای این حساب برنگرداند.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'عبارت بازیابی مطابقت نداشت. کلمات را بررسی کنید و دوباره امتحان کنید.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee اثبات و رمز را نپذیرفت.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'پاسخ Bee شامل توکن کلید برای این دستبند نبود.';
+
+  @override
+  String get beeFetchNetwork => 'دسترسی به سرورهای Bee ممکن نشد. اتصال خود را بررسی کنید و دوباره امتحان کنید.';
+
+  @override
+  String get beeFetchServerError => 'سرور Bee خطا برگرداند. بعدا دوباره امتحان کنید.';
+
+  @override
+  String get beeEncryptionReady => 'صدای رمزگذاری‌شده کار می‌کند.';
+
+  @override
+  String get beeEncryptionOpus => 'دستبند صدای Opus می‌فرستد که Omi هنوز آن را از Bee رمزگشایی نمی‌کند.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'دستبند به درخواست شناسه امن پاسخ نداد.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'دستبند از قبل کلید دارد. آن را اینجا دریافت یا جای‌گذاری کنید، سپس دوباره وصل شوید.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'دستبند هنوز کلیدی ندارد و به توکن کامل 108 بایتی کلید Bee نیاز دارد. آن را با ورود به Bee دریافت کنید.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'دستبند به نصب کلید پاسخ نداد.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'دستبند توکن کلید را رد کرد.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'دستبند nonce نشست را ارسال نکرد.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'صدا می‌رسد اما رمزگشایی نمی‌شود. احتمالا کلید ذخیره‌شده متعلق به این دستبند نیست.';
+
+  @override
+  String get beeEncryptionSetupFailed => 'راه‌اندازی صدای رمزگذاری‌شده ناموفق بود. برای تلاش دوباره، دوباره وصل شوید.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return '$name شما میان‌افزار v$version را اجرا می‌کند که صدا را رمزگذاری می‌کند.\n\nOmi پس از دریافت کلید صوتی دستبند می‌تواند آن را رمزگشایی کند: تنظیمات دستگاه را باز کنید، روی کلید صوتی Bee بزنید، کلید را با ورود به Bee دریافت کنید یا کلیدی را که دارید جای‌گذاری کنید، سپس دوباره وصل شوید.\n\nتا زمانی که کلیدی اضافه نشود، ضبط صدا با این میان‌افزار کار نمی‌کند.';
+  }
 }

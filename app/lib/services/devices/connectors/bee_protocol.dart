@@ -39,9 +39,8 @@ const int beeKeyLength = 16;
 /// The firmware checks the length is exactly 108, that bytes 4..11 match the
 /// chip's own device id, and an ECDSA P-256 signature over the first 44 bytes
 /// made with Bee's key. So a token only works on the bracelet it was issued for,
-/// and nobody but Bee can mint one. Anything under 44 bytes is never sent.
+/// and nobody but Bee can mint one.
 const int beeTokenLength = 108;
-const int beeMinInstallableTokenLength = 44;
 
 /// Codec byte from GetDeviceState / the 0xA003 event.
 enum BeeCodec { opus, aac, unknown }
@@ -117,21 +116,22 @@ BeeCodec? beeParseDeviceStateCodec(List<int> payload) {
 String beeHex(List<int> bytes) => bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
 /// The key material held for a bracelet: either a bare 16-byte AES key, or the
-/// full Bee-signed key token (AES key = token bytes 12..27).
+/// full 108-byte Bee-signed key token (AES key = token bytes 12..27).
 class BeeKeyMaterial {
   final Uint8List bytes;
 
   BeeKeyMaterial._(this.bytes);
 
-  /// 16 bytes is the key itself, 28 or more is a token whose bytes 12..<28 are
-  /// the key, anything else is unusable.
+  /// Exactly 16 bytes (the key itself) or exactly 108 bytes (the full token).
+  /// Every other length is refused, so a signature or some other field can never
+  /// be stored as a key by mistake.
   static BeeKeyMaterial? fromBytes(List<int> raw) {
     var bytes = List<int>.of(raw);
     // A whole 0xC018 write was pasted: drop the leading command id (18 C0).
-    if (bytes.length >= 2 && bytes[0] == 0x18 && bytes[1] == 0xC0) {
+    if (bytes.length == beeTokenLength + 2 && bytes[0] == 0x18 && bytes[1] == 0xC0) {
       bytes = bytes.sublist(2);
     }
-    if (bytes.length != beeKeyLength && bytes.length < 28) return null;
+    if (bytes.length != beeKeyLength && bytes.length != beeTokenLength) return null;
     return BeeKeyMaterial._(Uint8List.fromList(bytes));
   }
 
@@ -166,15 +166,24 @@ class BeeKeyMaterial {
   /// The 16-byte AES-128-CTR audio key.
   Uint8List get ctrKey => bytes.length == beeKeyLength ? bytes : Uint8List.sublistView(bytes, 12, 28);
 
-  bool get isToken => bytes.length != beeKeyLength;
+  bool get isToken => bytes.length == beeTokenLength;
 
-  /// Whether this can be written to an unsealed bracelet with 0xC018: only a
-  /// token of at least 44 bytes, never a bare key.
-  bool get isInstallable => isToken && bytes.length >= beeMinInstallableTokenLength;
+  /// Whether this can be written to an unsealed bracelet with 0xC018: only the
+  /// full token, never a bare key.
+  bool get isInstallable => isToken;
+
+  /// The bracelet device id a token was issued for (token bytes 4..11, hex), or
+  /// null for a bare key, which carries no device id.
+  String? get deviceIdHex => isToken ? beeHex(bytes.sublist(4, 12)) : null;
+
+  /// Whether this key can belong to the bracelet with [secureDeviceIdHex]. A bare
+  /// key can't be checked here; the first decrypted packet checks it instead.
+  bool matchesDevice(String secureDeviceIdHex) {
+    final id = deviceIdHex;
+    return id == null || id == secureDeviceIdHex.toLowerCase();
+  }
 
   String get hex => beeHex(bytes);
-
-  String get description => isToken ? '${bytes.length}-byte Bee token (AES key = bytes 12 to 27)' : '16-byte AES key';
 }
 
 /// One audio notification split into its sequence number and ciphertext.
@@ -238,31 +247,53 @@ class BeeAudioDecryptor {
 }
 
 /// Reassembles the decrypted ADTS byte stream, the way Bee's own app does: find
-/// the 0xFFF sync, trust the 13-bit frame length, wait when a frame is short or
+/// the ADTS sync, trust the 13-bit frame length, wait when a frame is
 /// incomplete, drop the first [warmup] frames while the encoder warms up. Frames
 /// are returned whole with their ADTS header, one frame per item, because the
 /// backend's AAC decoder (backend/utils/aac.py) takes one ADTS frame per packet.
+///
+/// A candidate header is checked before it is trusted (layer bits, sampling
+/// index, a length that fits a real frame, and the next frame's sync when those
+/// bytes are already here). A header that fails is a false sync inside audio
+/// data: the parser moves on by one byte instead of waiting on it, so a bad
+/// header costs at most one frame rather than stalling the stream.
 class BeeAdtsAssembler {
   static const int defaultWarmup = 3;
   static const int maxBuffered = 16384;
+
+  /// Largest frame accepted. ADTS caps a raw AAC block at 6144 bits per channel,
+  /// so 2 channels plus a 9-byte header fit in 1545 bytes; 2048 leaves room.
+  static const int maxFrameLength = 2048;
 
   final List<int> _buffer = [];
   int _warmup;
 
   BeeAdtsAssembler({int warmup = defaultWarmup}) : _warmup = warmup;
 
+  static bool _isSync(List<int> b, int i) => b[i] == 0xFF && (b[i + 1] & 0xF6) == 0xF0;
+
   List<List<int>> append(List<int> data) {
     _buffer.addAll(data);
     final frames = <List<int>>[];
     var i = 0;
     while (i + 7 <= _buffer.length) {
-      if (_buffer[i] != 0xFF || (_buffer[i + 1] & 0xF0) != 0xF0) {
+      // 12-bit sync, then layer bits 00 (MPEG ID bit may be either value).
+      if (!_isSync(_buffer, i)) {
         i++;
         continue;
       }
+      final samplingIndex = (_buffer[i + 2] >> 2) & 0x0F;
+      final headerLength = (_buffer[i + 1] & 0x01) == 1 ? 7 : 9;
       final length = ((_buffer[i + 3] & 0x03) << 11) | (_buffer[i + 4] << 3) | (_buffer[i + 5] >> 5);
-      if (length <= 7) break;
-      if (i + length > _buffer.length) break;
+      if (samplingIndex > 12 || length <= headerLength || length > maxFrameLength) {
+        i++; // false sync: skip it instead of waiting on a frame that will never be valid
+        continue;
+      }
+      if (i + length > _buffer.length) break; // genuine header, frame still arriving
+      if (i + length + 2 <= _buffer.length && !_isSync(_buffer, i + length)) {
+        i++; // the frame doesn't end at another header, so this one was false
+        continue;
+      }
       if (_warmup > 0) {
         _warmup--;
       } else {

@@ -17212,4 +17212,161 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'هذه التسجيلات غير متوفرة للتفريغ النصي السحابي حاليًا. يرجى المحاولة مرة أخرى لاحقاً.';
+
+  @override
+  String get beeAudioKeyTitle => 'مفتاح صوت Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'يشفّر البرنامج الثابت لـ Bee بالإصدار 0.6.1 وما بعده الصوت. يفك Omi تشفيره على هذا الهاتف باستخدام مفتاح سوارك. السوار الذي لديه مفتاح بالفعل لا يقبل مفتاحًا جديدًا، لذا يحتاج Omi إلى المفتاح الذي يستخدمه حاليًا. اجلبه بتسجيل دخولك إلى Bee، أو الصقه إن كان لديك. يكفي جلب المفتاح مرة واحدة، ثم يُعاد استخدامه بعد ذلك.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'لا يوجد مفتاح محفوظ لهذا السوار';
+
+  @override
+  String get beeAudioKeyStoredToken => 'محفوظ: رمز مفتاح Bee الكامل';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'محفوظ: مفتاح صوت بحجم 16 بايت';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'آخر اتصال: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'اجلب المفتاح بتسجيل دخولك إلى Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'يرسل Omi الطلبات نفسها التي يرسلها تطبيق Bee. الصق رمز الجلسة (ترويسة x-bee-token من أحد طلبات تطبيق Bee) وعبارة الاسترداد، أو قيمتي x-bee-proof وx-bee-secret من الطلب نفسه. تُرسل هذه البيانات إلى خوادم Bee فقط ولا تُحفظ. يُحتفظ بالمفتاح الذي تم جلبه فقط، في التخزين الآمن لهذا الهاتف.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'صِل السوار أولًا ليتمكن Omi من قراءة معرّف جهازه.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'رمز الجلسة (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'عبارة الاسترداد';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'أو بدلًا من عبارة الاسترداد:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'الإثبات (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'السر (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'جلب المفتاح';
+
+  @override
+  String get beeAudioKeyFetching => 'جارٍ الجلب...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'الصق مفتاحًا لديك بالفعل';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'الصق مفتاح الصوت بحجم 16 بايت أو رمز مفتاح Bee الكامل بحجم 108 بايت، بصيغة hex أو base64. يمكنك أيضًا لصق إطار تثبيت المفتاح كاملًا، وستُزال البادئة 18 C0 تلقائيًا.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'المفتاح أو رمز المفتاح';
+
+  @override
+  String get beeAudioKeyInvalid => 'يجب إدخال مفتاح بحجم 16 بايت أو رمز مفتاح Bee بحجم 108 بايت، بصيغة hex أو base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'صدر رمز المفتاح هذا لسوار آخر.';
+
+  @override
+  String get beeAudioKeySave => 'حفظ المفتاح';
+
+  @override
+  String get beeAudioKeyReplace => 'استبدال المفتاح';
+
+  @override
+  String get beeAudioKeyCopy => 'نسخ المفتاح';
+
+  @override
+  String get beeAudioKeyRemove => 'إزالة المفتاح';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'هل تريد إزالة مفتاح صوت Bee؟';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'لن يتمكن Omi من فك تشفير الصوت من هذا السوار حتى تضيف المفتاح مجددًا. لا يتغير المفتاح الموجود على السوار. انسخ المفتاح أولًا إن أردت الاحتفاظ به.';
+
+  @override
+  String get beeAudioKeySaved => 'تم حفظ المفتاح. افصل السوار ثم أعد توصيله لاستخدامه.';
+
+  @override
+  String get beeAudioKeyCopied => 'تم نسخ المفتاح. احتفظ به في مكان خاص.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'تعذّر حفظ المفتاح.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'تعذّر جلب المفتاح. حاول مرة أخرى.';
+
+  @override
+  String get beeFetchSessionRejected => 'لم يقبل Bee رمز الجلسة. انسخ رمزًا جديدًا وحاول مرة أخرى.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'لم يُرجع Bee مفتاح استرداد لهذا الحساب.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'عبارة الاسترداد غير مطابقة. تحقق من الكلمات وحاول مرة أخرى.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'لم يقبل Bee الإثبات والسر.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'لم يتضمن رد Bee رمز مفتاح لهذا السوار.';
+
+  @override
+  String get beeFetchNetwork => 'تعذّر الوصول إلى خوادم Bee. تحقق من اتصالك وحاول مرة أخرى.';
+
+  @override
+  String get beeFetchServerError => 'أرجع خادم Bee خطأً. حاول مرة أخرى لاحقًا.';
+
+  @override
+  String get beeEncryptionReady => 'الصوت المشفّر يعمل.';
+
+  @override
+  String get beeEncryptionOpus => 'يرسل السوار صوتًا بصيغة Opus، ولا يفك Omi ترميزه من Bee بعد.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'لم يستجب السوار لطلب المعرّف الآمن.';
+
+  @override
+  String get beeEncryptionSealedNoKey => 'السوار لديه مفتاح بالفعل. اجلبه أو الصقه هنا، ثم أعد الاتصال.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'لا يوجد مفتاح على السوار بعد، ويحتاج إلى رمز مفتاح Bee الكامل بحجم 108 بايت. اجلبه بتسجيل دخولك إلى Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'لم يستجب السوار لتثبيت المفتاح.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'رفض السوار رمز المفتاح.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'لم يرسل السوار رقم nonce للجلسة.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'يصل الصوت لكن لا يمكن فك تشفيره. على الأرجح أن المفتاح المحفوظ ليس لهذا السوار.';
+
+  @override
+  String get beeEncryptionSetupFailed => 'فشل إعداد الصوت المشفّر. أعد الاتصال للمحاولة مجددًا.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'يعمل $name لديك بالبرنامج الثابت v$version، الذي يشفّر الصوت.\n\nيمكن لـ Omi فك ترميزه بعد الحصول على مفتاح الصوت الخاص بالسوار: افتح إعدادات الجهاز، واضغط على مفتاح صوت Bee، ثم اجلب المفتاح بتسجيل دخولك إلى Bee أو الصق مفتاحًا لديك، ثم أعد الاتصال.\n\nإلى أن يُضاف مفتاح، لن يعمل تسجيل الصوت مع هذا البرنامج الثابت.';
+  }
 }

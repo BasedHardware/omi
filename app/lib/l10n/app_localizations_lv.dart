@@ -17353,4 +17353,164 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Šie ieraksti pašlaik nav pieejami mākoņa transkribēšanai. Lūdzu, mēģiniet vēlreiz vēlāk.';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee audio atslēga';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee programmaparatūra 0.6.1 un jaunāka šifrē audio. Omi to atšifrē šajā tālrunī ar jūsu aproces atslēgu. Aproce, kurai jau ir atslēga, jaunu nepieņems, tāpēc Omi ir vajadzīga atslēga, ko tā jau izmanto. Iegūstiet to ar savu Bee pieteikšanos vai ielīmējiet, ja tā jums ir. Atslēga jāiegūst tikai vienreiz, pēc tam tā tiek izmantota atkārtoti.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Šai aprocei nav saglabāta atslēga';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Saglabāts: pilns Bee atslēgas marķieris';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Saglabāts: 16 baitu audio atslēga';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Pēdējais savienojums: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Iegūt atslēgu ar Bee pieteikšanos';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi veic tos pašus pieprasījumus, ko Bee lietotne. Ielīmējiet sesijas marķieri (x-bee-token galveni no Bee lietotnes pieprasījuma) un atkopšanas frāzi vai x-bee-proof un x-bee-secret vērtības no tā paša pieprasījuma. Tās tiek sūtītas tikai uz Bee serveriem un netiek saglabātas. Tiek glabāta tikai iegūtā atslēga, šī tālruņa drošajā krātuvē.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Vispirms savienojiet aproci, lai Omi varētu nolasīt tās ierīces ID.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Sesijas marķieris (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Atkopšanas frāze';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Vai arī atkopšanas frāzes vietā:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Pierādījums (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Noslēpums (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Iegūt atslēgu';
+
+  @override
+  String get beeAudioKeyFetching => 'Iegūst...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Ielīmējiet atslēgu, kas jums jau ir';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Ielīmējiet 16 baitu audio atslēgu vai pilnu 108 baitu Bee atslēgas marķieri hex vai base64 formātā. Der arī viss atslēgas instalēšanas kadrs, sākuma 18 C0 tiek noņemts automātiski.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Atslēga vai atslēgas marķieris';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Tika gaidīta 16 baitu atslēga vai 108 baitu Bee atslēgas marķieris hex vai base64 formātā.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Šis atslēgas marķieris tika izsniegts citai aprocei.';
+
+  @override
+  String get beeAudioKeySave => 'Saglabāt atslēgu';
+
+  @override
+  String get beeAudioKeyReplace => 'Aizstāt atslēgu';
+
+  @override
+  String get beeAudioKeyCopy => 'Kopēt atslēgu';
+
+  @override
+  String get beeAudioKeyRemove => 'Noņemt atslēgu';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Vai noņemt Bee audio atslēgu?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi nevarēs atšifrēt šīs aproces audio, kamēr atkal nepievienosiet atslēgu. Atslēga aprocē nemainās. Ja vēlaties atslēgu paturēt, vispirms to nokopējiet.';
+
+  @override
+  String get beeAudioKeySaved => 'Atslēga saglabāta. Lai to izmantotu, atvienojiet aproci un savienojiet to vēlreiz.';
+
+  @override
+  String get beeAudioKeyCopied => 'Atslēga nokopēta. Glabājiet to privātā vietā.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Neizdevās saglabāt atslēgu.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Neizdevās iegūt atslēgu. Mēģiniet vēlreiz.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee nepieņēma sesijas marķieri. Nokopējiet jaunu un mēģiniet vēlreiz.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee neatgrieza atkopšanas atslēgu šim kontam.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Atkopšanas frāze nesakrita. Pārbaudiet vārdus un mēģiniet vēlreiz.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee nepieņēma pierādījumu un noslēpumu.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bee atbildē nebija atslēgas marķiera šai aprocei.';
+
+  @override
+  String get beeFetchNetwork => 'Neizdevās sasniegt Bee serverus. Pārbaudiet savienojumu un mēģiniet vēlreiz.';
+
+  @override
+  String get beeFetchServerError => 'Bee serveris atgrieza kļūdu. Mēģiniet vēlreiz vēlāk.';
+
+  @override
+  String get beeEncryptionReady => 'Šifrētais audio darbojas.';
+
+  @override
+  String get beeEncryptionOpus => 'Aproce sūta Opus audio, ko Omi no Bee vēl nedekodē.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Aproce neatbildēja uz drošā ID pieprasījumu.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Aprocei jau ir atslēga. Iegūstiet vai ielīmējiet to šeit, pēc tam savienojiet vēlreiz.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Aprocei vēl nav atslēgas, un tai ir vajadzīgs pilns 108 baitu Bee atslēgas marķieris. Iegūstiet to ar Bee pieteikšanos.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Aproce neatbildēja uz atslēgas instalēšanu.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Aproce noraidīja atslēgas marķieri.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Aproce nenosūtīja sesijas nonce.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Audio pienāk, bet netiek atšifrēts. Saglabātā atslēga, visticamāk, nav šīs aproces.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Šifrētā audio iestatīšana neizdevās. Savienojiet vēlreiz, lai mēģinātu atkārtoti.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Jūsu $name darbojas ar programmaparatūru v$version, kas šifrē audio.\n\nOmi to var dekodēt, kad tai ir aproces audio atslēga: atveriet Ierīces iestatījumi, pieskarieties Bee audio atslēga, iegūstiet atslēgu ar Bee pieteikšanos vai ielīmējiet jau esošu atslēgu, pēc tam savienojiet vēlreiz.\n\nKamēr atslēga nav pievienota, audio ierakstīšana ar šo programmaparatūru nedarbosies.';
+  }
 }

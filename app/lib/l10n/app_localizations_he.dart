@@ -17183,4 +17183,160 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get syncPhoneReviewFailed => 'ההקלטות האלה אינן זמינות כרגע לתמלול בענן. אנא נסה שוב מאוחר יותר.';
+
+  @override
+  String get beeAudioKeyTitle => 'מפתח שמע של Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'קושחת Bee בגרסה 0.6.1 ואילך מצפינה את השמע. Omi מפענחת אותו בטלפון הזה בעזרת המפתח של הצמיד שלך. צמיד שכבר יש לו מפתח לא יקבל מפתח חדש, ולכן Omi צריכה את המפתח שהוא כבר משתמש בו. אפשר לאחזר אותו עם פרטי ההתחברות ל-Bee, או להדביק אותו אם הוא כבר אצלך. צריך לאחזר מפתח רק פעם אחת, ואחר כך נעשה בו שימוש חוזר.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'לא שמור מפתח לצמיד הזה';
+
+  @override
+  String get beeAudioKeyStoredToken => 'שמור: אסימון מפתח Bee מלא';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'שמור: מפתח שמע של 16 בתים';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'חיבור אחרון: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'אחזור המפתח עם ההתחברות ל-Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi שולחת את אותן בקשות שאפליקציית Bee שולחת. הדביקו את אסימון ההפעלה (הכותרת x-bee-token מבקשה של אפליקציית Bee) ואת משפט השחזור, או את הערכים x-bee-proof ו-x-bee-secret מאותה בקשה. הם נשלחים רק לשרתים של Bee ואינם נשמרים. נשמר רק המפתח שאוחזר, באחסון המאובטח של הטלפון הזה.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'קודם יש לחבר את הצמיד כדי ש-Omi תוכל לקרוא את מזהה המכשיר שלו.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'אסימון הפעלה (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'משפט שחזור';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'או, במקום משפט השחזור:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'הוכחה (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'סוד (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'אחזור מפתח';
+
+  @override
+  String get beeAudioKeyFetching => 'מאחזר...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'הדבקת מפתח שכבר יש לך';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'הדביקו את מפתח השמע של 16 בתים או את אסימון מפתח Bee המלא של 108 בתים, כ-hex או base64. אפשר גם להדביק מסגרת התקנת מפתח שלמה, וה-18 C0 שבתחילתה יוסר אוטומטית.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'מפתח או אסימון מפתח';
+
+  @override
+  String get beeAudioKeyInvalid => 'נדרש מפתח של 16 בתים או אסימון מפתח Bee של 108 בתים, כ-hex או base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'אסימון המפתח הזה הונפק לצמיד אחר.';
+
+  @override
+  String get beeAudioKeySave => 'שמירת המפתח';
+
+  @override
+  String get beeAudioKeyReplace => 'החלפת המפתח';
+
+  @override
+  String get beeAudioKeyCopy => 'העתקת המפתח';
+
+  @override
+  String get beeAudioKeyRemove => 'הסרת המפתח';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'להסיר את מפתח השמע של Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi לא תוכל לפענח שמע מהצמיד הזה עד שהמפתח יתווסף שוב. המפתח שבצמיד לא משתנה. כדי לשמור את המפתח, יש להעתיק אותו קודם.';
+
+  @override
+  String get beeAudioKeySaved => 'המפתח נשמר. כדי להשתמש בו, יש לנתק את הצמיד ולחבר אותו מחדש.';
+
+  @override
+  String get beeAudioKeyCopied => 'המפתח הועתק. כדאי לשמור אותו במקום פרטי.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'לא ניתן היה לשמור את המפתח.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'לא ניתן היה לאחזר את המפתח. נסו שוב.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee לא קיבלה את אסימון ההפעלה. העתיקו אסימון חדש ונסו שוב.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee לא החזירה מפתח שחזור לחשבון הזה.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'משפט השחזור לא תואם. בדקו את המילים ונסו שוב.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee לא קיבלה את ההוכחה והסוד.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'התשובה של Bee לא כללה אסימון מפתח לצמיד הזה.';
+
+  @override
+  String get beeFetchNetwork => 'לא ניתן היה להתחבר לשרתים של Bee. בדקו את החיבור ונסו שוב.';
+
+  @override
+  String get beeFetchServerError => 'השרת של Bee החזיר שגיאה. נסו שוב מאוחר יותר.';
+
+  @override
+  String get beeEncryptionReady => 'שמע מוצפן פועל.';
+
+  @override
+  String get beeEncryptionOpus => 'הצמיד שולח שמע בפורמט Opus, ש-Omi עדיין לא מפענחת מ-Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'הצמיד לא הגיב לבקשת המזהה המאובטח.';
+
+  @override
+  String get beeEncryptionSealedNoKey => 'לצמיד כבר יש מפתח. אחזרו או הדביקו אותו כאן, ואז התחברו מחדש.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'לצמיד עדיין אין מפתח, והוא צריך את אסימון מפתח Bee המלא של 108 בתים. אחזרו אותו עם ההתחברות ל-Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'הצמיד לא הגיב להתקנת המפתח.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'הצמיד דחה את אסימון המפתח.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'הצמיד לא שלח nonce של הפעלה.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt => 'השמע מגיע אבל לא מפוענח. כנראה שהמפתח השמור אינו של הצמיד הזה.';
+
+  @override
+  String get beeEncryptionSetupFailed => 'הגדרת השמע המוצפן נכשלה. התחברו מחדש כדי לנסות שוב.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'ה-$name שלך פועל עם קושחה v$version, שמצפינה את השמע.\n\nOmi יכולה לפענח אותו אחרי שיהיה לה מפתח השמע של הצמיד: פתחו את הגדרות המכשיר, הקישו על מפתח שמע של Bee, אחזרו את המפתח עם ההתחברות ל-Bee או הדביקו מפתח שכבר יש לכם, ואז התחברו מחדש.\n\nעד שיתווסף מפתח, הקלטת שמע לא תעבוד עם הקושחה הזו.';
+  }
 }

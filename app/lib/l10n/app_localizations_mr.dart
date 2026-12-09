@@ -17320,4 +17320,163 @@ class AppLocalizationsMr extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'या रेकॉर्डिंग सध्या क्लाउड ट्रान्स्क्रिप्शनसाठी उपलब्ध नाहीत. कृपया नंतर पुन्हा प्रयत्न करा.';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee ऑडिओ की';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee फर्मवेअर 0.6.1 आणि नंतरच्या आवृत्त्या ऑडिओ एन्क्रिप्ट करतात. Omi तुमच्या ब्रेसलेटच्या कीने याच फोनवर ते डिक्रिप्ट करते. ज्या ब्रेसलेटमध्ये आधीच की आहे ते नवीन की स्वीकारत नाही, म्हणून Omi ला ते आधीपासून वापरत असलेली की हवी आहे. तुमच्या Bee लॉगिनने ती मिळवा, किंवा तुमच्याकडे असल्यास पेस्ट करा. की फक्त एकदाच मिळवावी लागते आणि नंतर ती पुन्हा वापरली जाते.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'या ब्रेसलेटसाठी कोणतीही की जतन केलेली नाही';
+
+  @override
+  String get beeAudioKeyStoredToken => 'जतन केले: पूर्ण Bee की टोकन';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'जतन केले: 16-बाइट ऑडिओ की';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'शेवटचे कनेक्शन: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'तुमच्या Bee लॉगिनने की मिळवा';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi तेच विनंत्या पाठवते जे Bee ॲप पाठवते. तुमचे सेशन टोकन (Bee ॲपच्या विनंतीतील x-bee-token हेडर) आणि रिकव्हरी पासफ्रेज पेस्ट करा, किंवा त्याच विनंतीतील x-bee-proof आणि x-bee-secret मूल्ये द्या. ही माहिती फक्त Bee च्या सर्व्हरवर जाते आणि जतन केली जात नाही. फक्त मिळवलेली की या फोनच्या सुरक्षित स्टोरेजमध्ये ठेवली जाते.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Omi ला त्याचा डिव्हाइस आयडी वाचता यावा म्हणून आधी ब्रेसलेट कनेक्ट करा.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'सेशन टोकन (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'रिकव्हरी पासफ्रेज';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'किंवा, पासफ्रेजऐवजी:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'पुरावा (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'सिक्रेट (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'की मिळवा';
+
+  @override
+  String get beeAudioKeyFetching => 'मिळवत आहे...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'तुमच्याकडे आधीच असलेली की पेस्ट करा';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      '16-बाइट ऑडिओ की किंवा पूर्ण 108-बाइट Bee की टोकन hex किंवा base64 स्वरूपात पेस्ट करा. संपूर्ण की इंस्टॉल फ्रेमही चालेल, सुरुवातीचे 18 C0 आपोआप काढले जाते.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'की किंवा की टोकन';
+
+  @override
+  String get beeAudioKeyInvalid => 'hex किंवा base64 स्वरूपात 16-बाइट की किंवा 108-बाइट Bee की टोकन अपेक्षित आहे.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'हे की टोकन दुसऱ्या ब्रेसलेटसाठी जारी केले होते.';
+
+  @override
+  String get beeAudioKeySave => 'की जतन करा';
+
+  @override
+  String get beeAudioKeyReplace => 'की बदला';
+
+  @override
+  String get beeAudioKeyCopy => 'की कॉपी करा';
+
+  @override
+  String get beeAudioKeyRemove => 'की काढा';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Bee ऑडिओ की काढायची?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'तुम्ही पुन्हा की जोडेपर्यंत Omi या ब्रेसलेटचा ऑडिओ डिक्रिप्ट करू शकणार नाही. ब्रेसलेटवरील की बदलत नाही. की ठेवायची असल्यास आधी ती कॉपी करा.';
+
+  @override
+  String get beeAudioKeySaved => 'की जतन केली. ती वापरण्यासाठी ब्रेसलेट डिस्कनेक्ट करून पुन्हा कनेक्ट करा.';
+
+  @override
+  String get beeAudioKeyCopied => 'की कॉपी केली. ती खाजगी ठिकाणी ठेवा.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'की जतन करता आली नाही.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'की मिळवता आली नाही. पुन्हा प्रयत्न करा.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee ने सेशन टोकन स्वीकारले नाही. नवीन टोकन कॉपी करा आणि पुन्हा प्रयत्न करा.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee ने या खात्यासाठी रिकव्हरी की परत केली नाही.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'रिकव्हरी पासफ्रेज जुळले नाही. शब्द तपासा आणि पुन्हा प्रयत्न करा.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee ने पुरावा आणि सिक्रेट स्वीकारले नाहीत.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bee च्या उत्तरात या ब्रेसलेटसाठी की टोकन नव्हते.';
+
+  @override
+  String get beeFetchNetwork => 'Bee च्या सर्व्हरपर्यंत पोहोचता आले नाही. तुमचे कनेक्शन तपासा आणि पुन्हा प्रयत्न करा.';
+
+  @override
+  String get beeFetchServerError => 'Bee च्या सर्व्हरने त्रुटी परत केली. नंतर पुन्हा प्रयत्न करा.';
+
+  @override
+  String get beeEncryptionReady => 'एन्क्रिप्ट केलेला ऑडिओ काम करत आहे.';
+
+  @override
+  String get beeEncryptionOpus => 'ब्रेसलेट Opus ऑडिओ पाठवते, जे Omi अजून Bee कडून डीकोड करत नाही.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'ब्रेसलेटने सुरक्षित आयडी विनंतीला उत्तर दिले नाही.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'ब्रेसलेटमध्ये आधीच की आहे. ती येथे मिळवा किंवा पेस्ट करा, नंतर पुन्हा कनेक्ट करा.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'ब्रेसलेटमध्ये अजून की नाही आणि त्याला पूर्ण 108-बाइट Bee की टोकन हवे आहे. तुमच्या Bee लॉगिनने ते मिळवा.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'की इंस्टॉलला ब्रेसलेटने उत्तर दिले नाही.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'ब्रेसलेटने की टोकन नाकारले.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'ब्रेसलेटने सेशन nonce पाठवला नाही.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'ऑडिओ येत आहे पण डिक्रिप्ट होत नाही. जतन केलेली की बहुधा या ब्रेसलेटची नाही.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'एन्क्रिप्ट केलेल्या ऑडिओचे सेटअप अयशस्वी झाले. पुन्हा प्रयत्न करण्यासाठी पुन्हा कनेक्ट करा.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'तुमचे $name फर्मवेअर v$version वर चालत आहे, जे त्याचा ऑडिओ एन्क्रिप्ट करते.\n\nब्रेसलेटची ऑडिओ की मिळाल्यावर Omi तो डीकोड करू शकते: डिव्हाइस सेटिंग्ज उघडा, Bee ऑडिओ की वर टॅप करा, तुमच्या Bee लॉगिनने की मिळवा किंवा तुमच्याकडे असलेली की पेस्ट करा, नंतर पुन्हा कनेक्ट करा.\n\nकी जोडली जाईपर्यंत या फर्मवेअरसह ऑडिओ रेकॉर्डिंग काम करणार नाही.';
+  }
 }
