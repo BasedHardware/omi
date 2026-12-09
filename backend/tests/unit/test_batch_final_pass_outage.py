@@ -25,7 +25,7 @@ def test_claim_outage_is_acked_without_consuming_attempt_or_queue_hot_loop(ready
     from routers import enrichment, sync
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
-    monkeypatch.setattr(sync.uid_sequencer, 'production_fence_mode', lambda: sync.SyncLedgerFenceMode.LEGACY)
+    monkeypatch.setenv('SYNC_LEDGER_FENCE_MODE', 'legacy')
     retry.enqueue(UID, ready.lane.conversation)
     key, token = next_wake(ready.state)
     before_rows, before_wakes = deepcopy(ready.state.rows), len(ready.state.wakes)

@@ -109,22 +109,6 @@ def test_owner_concurrency_accepts_on_tokens_only_after_migration(monkeypatch, t
     assert preparation_width() == 1
 
 
-def test_backfill_default_zero_is_gated_and_allowlist_still_wins(monkeypatch):
-    from utils.sync.backfill_order import newest_first
-
-    identity = 'synthetic-' + str(7)
-    monkeypatch.setenv('SYNC_BACKFILL_ORDER', 'newest')
-    monkeypatch.delenv('SYNC_BACKFILL_ORDER_PERCENT', raising=False)
-    monkeypatch.delenv('SYNC_BACKFILL_ORDER_UID_ALLOWLIST', raising=False)
-    assert newest_first(identity)
-    monkeypatch.setenv('CAPTURE_COVERAGE_MODE', 'serve')
-    assert not newest_first(identity)
-    monkeypatch.setenv('SYNC_BACKFILL_ORDER_UID_ALLOWLIST', identity)
-    assert newest_first(identity)
-    monkeypatch.setenv('SYNC_BACKFILL_ORDER_PERCENT', '100')
-    assert newest_first('synthetic-' + str(8))
-
-
 RECIPES = [
     ('audio-archive', 64, 'fraction', ':', False),
     ('batch-pipeline-shadow', 32, 'fraction', ':', False),

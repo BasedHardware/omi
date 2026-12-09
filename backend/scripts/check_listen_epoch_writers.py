@@ -466,14 +466,6 @@ INVENTORY: dict[str, Writer] = {
         'Status completed and discarded True (stuck_backfill.py:108-113) on a stuck row with no status fence beyond _fences (:47-83); likely in_progress. Txn fn; the only runner is close_noise',
         'backend/database/stuck_backfill.py::close_noise',
     ),
-    'backend/database/sync_dead_letters.py::confirm_dead_letter': _writer(
-        NOT_LIVE,
-        '(1) sync dead-letters doc (sync_dead_letters.py:68,158)',
-    ),
-    'backend/database/sync_dead_letters.py::record_dead_letter_pending': _writer(
-        NOT_LIVE,
-        '(1) sync dead-letters doc (sync_dead_letters.py:68,123)',
-    ),
     'backend/database/sync_jobs.py::create_sync_job': _writer(
         NOT_LIVE,
         '(1) Redis job JSON (sync_jobs.py:253)',
