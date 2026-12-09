@@ -349,7 +349,6 @@ tests/unit/test_canonical_consolidation_control_state.py	3.7
 tests/unit/test_canonical_consolidation_query.py	3.7
 tests/unit/test_canonical_extraction_subject_wiring.py	7.7
 tests/unit/test_canonical_graph_state_probe.py	2.7
-tests/unit/test_canonical_kg_promotion.py	6.7
 tests/unit/test_canonical_maintenance_ordering.py	3.7
 tests/unit/test_canonical_memory_vectors.py	3.7
 tests/unit/test_canonical_required_processing_query.py	3.7
