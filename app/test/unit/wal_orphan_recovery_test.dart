@@ -3635,6 +3635,40 @@ void main() {
     });
   }
 
+  test('ownerless ledger rows pass the adoption commit fence as well as the census', () async {
+    // Pre-upgrade rows without owner_uid (as the legacy pending-file migration writes them) and
+    // signed-out 'legacy' rows sit in the ledger's memory, which the commit fence re-reads.
+    await json('wals.json', {
+      'wals': [
+        row('existing.bin')..['on_device_only'] = true,
+        row('pre-upgrade.bin', null),
+        row('signed-out.bin', 'legacy'),
+      ],
+    });
+    final orphan = await audio(name(now));
+    final bytes = await orphan.readAsBytes();
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(realCensus: true, events: events);
+    await sync.recoverOrphanAudio();
+    expect(events.single['result'], 'completed', reason: '$events');
+    final adopted = sync.testWals.where((w) => w.status == WalStatus.miss).toList();
+    expect(adopted.map((w) => w.filePath?.split('/').last), [name(now)], reason: '$events');
+    expect(await orphan.readAsBytes(), bytes);
+  });
+
+  test('a foreign ledger row still blocks adoption', () async {
+    await json('wals.json', {
+      'wals': [
+        row('existing.bin')..['on_device_only'] = true,
+        row('other-account.bin', 'owner-b'),
+      ],
+    });
+    await audio(name(now));
+    final sync = await ledger(realCensus: true);
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+  });
+
   test(
     'thousands of orphans beside one ownerless legacy preference row become recoverable',
     () async {

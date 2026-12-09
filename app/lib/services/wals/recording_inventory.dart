@@ -54,11 +54,15 @@ enum _OwnerEvidence { same, foreign, unknown }
 
 /// `unknown` is a row with no account recorded: unstamped, or the anonymous
 /// `legacy` marker. Only `foreign` names a different account.
-_OwnerEvidence _ownerEvidence(RecordingInventoryRow row, String currentOwner) {
-  final owner = row.owner;
+_OwnerEvidence _ownerEvidence(String? owner, String currentOwner) {
   if (owner == null || owner.isEmpty || owner == 'legacy') return _OwnerEvidence.unknown;
   return owner == currentOwner ? _OwnerEvidence.same : _OwnerEvidence.foreign;
 }
+
+/// Whether [owner] names an account other than [currentOwner]. The census and
+/// the adoption commit fence must agree, so both use this rule.
+bool ownerIsAnotherAccount(String? owner, String currentOwner) =>
+    _ownerEvidence(owner, currentOwner) == _OwnerEvidence.foreign;
 
 /// Concurrent stats per batch while walking a recordings directory.
 const _statConcurrency = 64;
@@ -801,7 +805,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
   // blocks adoption (David, 2026-12-09, SCA-7373).
   final ownerBuckets = buckets.entries.where((e) => e.key != 'boot_journal');
   final singleOwner = currentOwner.isNotEmpty &&
-      ownerBuckets.expand((e) => e.value).every((r) => _ownerEvidence(r, currentOwner) != _OwnerEvidence.foreign) &&
+      ownerBuckets.expand((e) => e.value).every((r) => !ownerIsAnotherAccount(r.owner, currentOwner)) &&
       buckets.entries
           .where((e) => const {
                 'active',
@@ -814,7 +818,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
                 'index_journal'
               }.contains(e.key))
           .expand((e) => e.value)
-          .any((r) => _ownerEvidence(r, currentOwner) == _OwnerEvidence.same);
+          .any((r) => _ownerEvidence(r.owner, currentOwner) == _OwnerEvidence.same);
   final complete = summary['orphan_census_complete'] == true;
   // A reference that differs only in case (or directory alias) can name the same file on
   // case-insensitive storage. Reserve by case-folded basename so such a file is never an orphan.
