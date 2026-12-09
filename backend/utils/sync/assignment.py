@@ -25,6 +25,7 @@ from config.sync_live_dedupe import sync_live_dedupe_active_for
 from config.sync_safety_wal import sync_safety_wal_enabled
 from config.sync_lineage import sync_lineage_resolve_enabled
 from database import transcript_pointer
+from database.home_feed_writer import note_stored_conversation
 from database._client import firestore_document_kind, firestore_error_document_path, is_document_size_limit_error
 from database.batch_privacy_attempt import omit_unchanged_conversation_authority
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, STRUCTURAL_REASONS
@@ -273,7 +274,9 @@ def assign_in_transaction(
 
     def load(cid: str) -> dict | None:
         if cid not in read:
-            row = collection.document(cid).get(transaction=transaction).to_dict()
+            ref = collection.document(cid)
+            row = ref.get(transaction=transaction).to_dict()
+            note_stored_conversation(transaction, ref, row)
             if row and not row.get('deleted') and isinstance(row.get('transcript_segments'), dict):
                 try:
                     # Validate before canonical/candidate admission; later merge
