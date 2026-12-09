@@ -841,15 +841,14 @@ async def accept_upload(
         )
         previous = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
         previous = await _coalescing_previous(store, previous, public_job_id, _coalescing_group)
-        if previous.get('engine') == 'go' and previous.get('status') != 'owner_cancelled':
-            future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-            return await go_session_intake.prior_go_response(uid, previous)
-        refused = await _repair_prior_upload(
+        existing_response = await _existing_upload_response(
             store,
             previous,
             uid,
             content_id,
+            public_job_id,
             paths,
+            lane,
             repair_job_id,
             decode,
             {
@@ -861,31 +860,8 @@ async def accept_upload(
                 'intake_context': intake_context,
             },
         )
-        if refused is not None:
-            future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
-            return refused
-        if previous.get('status') == 'owner_cancelled':
-            from utils.sync.admission_responses import owner_cancelled_response
-
-            future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-            return owner_cancelled_response(previous.get('job_id'), total_files=len(paths), lane=lane)
-        if previous.get('dispatch_protocol') == 'batch_v1':
-            status = await run_blocking(db_executor, durable_status, store, uid, previous['job_id'])
-            future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-            return start_response(status) if status else sync_content_in_progress_response(previous['job_id'])
-        if previous.get('status') == 'completed':
-            completed = await _completed_legacy_upload_response(
-                store,
-                uid,
-                content_id,
-                public_job_id,
-                conversation_id=conversation_id,
-                total_files=len(paths),
-                lane=lane,
-            )
-            if completed is not None:
-                future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-                return completed
+        if existing_response is not None:
+            return existing_response
         pin = routing_pin
         if pin is None:
             try:
@@ -1364,25 +1340,15 @@ async def accept_upload(
         )
         intake_refusal = await _probe_upload_allowance(store, uid, policy, lane, items, source_aliases)
         accepted_at = time.time()
-        live_receipt_proof = None
-        if (
-            live_receipt_overlap.enabled()
-            and client_platform == 'ios'
-            and client_device_id
-            and upload_capture_trust(intake_context) == 'untrusted'
-            and not (intake_context or {}).get('capture_source_conversation_id')
-            and not any((conversation_id, decode is not None, repair_job_id, _coalescing_group, source_aliases))
-        ):
-            items, live_receipt_proof = await run_blocking(
-                storage_executor,
-                live_receipt_overlap.prepare,
-                store,
-                artifacts,
-                items,
-                binding,
-                accepted_at,
-                kind='receipt',
-            )
+        items, live_receipt_proof = await _prepare_live_receipt_overlap(
+            store,
+            artifacts,
+            items,
+            binding,
+            accepted_at,
+            intake_context,
+            excluded=any((conversation_id, decode is not None, repair_job_id, _coalescing_group, source_aliases)),
+        )
         packing_observations = packing.observations(
             subscription=user.get('subscription'),
             protection=context,
@@ -1497,6 +1463,65 @@ async def accept_upload(
             await run_blocking(sync_executor, iterator.close)
         if sample_directory is not None:
             await run_blocking(sync_executor, shutil.rmtree, sample_directory, True)
+
+
+async def _existing_upload_response(
+    store, previous, uid, content_id, public_job_id, paths, lane, repair_job_id, decode, binding
+) -> JSONResponse | None:
+    if previous.get('engine') == 'go' and previous.get('status') != 'owner_cancelled':
+        future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+        return await go_session_intake.prior_go_response(uid, previous)
+    refused = await _repair_prior_upload(store, previous, uid, content_id, paths, repair_job_id, decode, binding)
+    if refused is not None:
+        future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
+        return refused
+    if previous.get('status') == 'owner_cancelled':
+        from utils.sync.admission_responses import owner_cancelled_response
+
+        future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+        return owner_cancelled_response(previous.get('job_id'), total_files=len(paths), lane=lane)
+    if previous.get('dispatch_protocol') == 'batch_v1':
+        status = await run_blocking(db_executor, durable_status, store, uid, previous['job_id'])
+        future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+        return start_response(status) if status else sync_content_in_progress_response(previous['job_id'])
+    if previous.get('status') == 'completed':
+        completed = await _completed_legacy_upload_response(
+            store,
+            uid,
+            content_id,
+            public_job_id,
+            conversation_id=binding['conversation_id'],
+            total_files=len(paths),
+            lane=lane,
+        )
+        if completed is not None:
+            future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+            return completed
+    return None
+
+
+async def _prepare_live_receipt_overlap(
+    store, artifacts, items, binding: ProjectionBinding, accepted_at: float, intake_context, *, excluded: bool
+):
+    if (
+        live_receipt_overlap.enabled()
+        and binding.client_platform == 'ios'
+        and binding.client_device_id
+        and upload_capture_trust(intake_context) == 'untrusted'
+        and not (intake_context or {}).get('capture_source_conversation_id')
+        and not excluded
+    ):
+        return await run_blocking(
+            storage_executor,
+            live_receipt_overlap.prepare,
+            store,
+            artifacts,
+            items,
+            binding,
+            accepted_at,
+            kind='receipt',
+        )
+    return items, None
 
 
 async def _wake_provider_rows(outbox: Outbox | None, wakes: dict[str, str]) -> None:
