@@ -1506,12 +1506,12 @@ async def _schedule_payment_recovery_notification(
     billing_owner_confirmed: bool,
     event_created: Optional[int] = None,
 ) -> None:
-    """Claim and schedule only after persistence; pre-claim failures remain webhook-retryable.
+    """Claim and schedule only after persistence.
 
     One push per owner and invoice: a declined renewal (PAYMENT_RECOVERY_NOTIFICATION_ENABLED) or a
     declined first charge after a trial (TRIAL_DECLINE_PUSH_MODE off|dry_run|on). Both use the same
     kind, dispatcher and tap target. Neither reads the app's notification setting. Only the trial push
-    checks quiet hours (22:00 to 08:00 in the stored time zone; unknown zone counts as quiet). A quiet
+    checks quiet hours (22:00 to 08:00 in the stored time zone; unknown or unreadable counts as quiet). A quiet
     skip leaves a pending marker that the notifications job sends at 10:00 local
     (utils/other/trial_decline_deferred_push.py), under the same per-invoice claim.
     """
@@ -1538,9 +1538,19 @@ async def _schedule_payment_recovery_notification(
     if issue is None or not billing_recovery.push_switched_on(issue, renewal_enabled, trial_mode):
         return
     if issue.kind == billing_recovery.TRIAL_CHARGE_DECLINED:
-        hour = payment_recovery_push.local_hour(
-            await run_blocking(db_executor, notification_db.get_user_time_zone, uid)
-        )
+        try:
+            time_zone = await run_blocking(db_executor, notification_db.get_user_time_zone, uid)
+        except Exception:
+            record_fallback(
+                component='webhook',
+                from_mode='trial_decline_time_zone',
+                to_mode='quiet_hours',
+                reason='unavailable',
+                outcome='degraded',
+                log=logger,
+            )
+            time_zone = None
+        hour = payment_recovery_push.local_hour(time_zone)
         quiet = payment_recovery_push.in_quiet_hours(hour)
         if trial_mode == 'dry_run' or quiet:
             # Claims nothing. No later webhook re-triggers this invoice; a quiet skip is left to the
