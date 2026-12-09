@@ -14,10 +14,17 @@ from tests.unit.test_conversations_v3_derived_budget import claim, derived
 from tests.unit.test_conversations_v3_review import AT, MemoryQuery, source
 from tests.unit.test_conversations_v3_size_quarantine import C, LEASE, hold, lease, owner, pending  # noqa: F401
 from tests.unit.test_conversations_v3_sync_repeats import LIVE_LINE, NOW, T0, seg, shown
+from tests.unit.test_conversations_v3_transactions import (  # noqa: F401 -- fixtures
+    AT as TX_AT,
+    R,
+    lifecycle_owner_import,
+    strict,
+)
 from utils.sync.receipt_provenance import FILE
 
 BUDGET = 'v3_derived_budget'
 SOURCES = 'v3_source_closure_budget'
+DELETED = 'target_deleted'
 PASSES = store.HEAD_SET_ASIDE_PASSES
 RUN, LIST, WHY = store.BLOCKED_HEAD_FIELD, store.SIZE_QUARANTINE_FIELD, store.SET_ASIDE_REASON_FIELD
 
@@ -124,8 +131,8 @@ def test_only_another_head_or_reason_restarts_the_run(lease, switched_on):
     assert LIST not in held
 
 
-@pytest.mark.parametrize('reason', ['account_deletion', 'target_exists', 'target_deleted', 'document_too_large'])
-def test_only_the_closure_budgets_set_a_head_aside(lease, switched_on, reason):
+@pytest.mark.parametrize('reason', ['account_deletion', 'target_exists', 'document_too_large'])
+def test_only_the_listed_reasons_set_a_head_aside(lease, switched_on, reason):
     timed(lease, 'a')
     timed(lease, 'b', 1)
     park(reason=reason, times=PASSES + 2)
@@ -667,8 +674,8 @@ async def test_a_pending_account_deletion_keeps_blocking_all_work(frozen, switch
 @pytest.mark.asyncio
 @pytest.mark.parametrize('reason', ['target_exists', 'target_deleted'])
 async def test_a_target_conflict_stays_parked_with_every_recording_still_owed(frozen, switched_on, monkeypatch, reason):
-    # Left parked on purpose: the planned id is the only fence these two conflicts have, and a recording of the
-    # same stretch planned without the head would get another id. Nothing is set aside, written or dropped.
+    # A target conflict that names no head stays parked: target_exists always, and target_deleted whenever the
+    # commit cannot pin the tombstoned id on one pending recording. Nothing is set aside, written or dropped.
     rows = frozen.rows
     monkeypatch.setattr(store, 'DERIVED_LIMIT', 1024)
     before = {key: dict(row) for key, row in rows.items() if key != LEASE}
@@ -978,3 +985,157 @@ def test_pulled_back_heads_do_not_use_up_the_heads_share_of_the_list(lease, swit
     # The marked head keeps its place on the list of 64, but not one of the heads' places.
     assert held[LIST] == ['h', 'a'] and held[WHY] == {'h': store.PULLED_BACK, 'a': BUDGET}
     assert counted(BUDGET, 'full') == full and store.size_quarantined('u') == {'a'}
+
+
+def window(cid, *sources):
+    return {'id': cid, 'v3_recording_ids': list(sources)}
+
+
+@pytest.mark.parametrize(
+    'gone,planned,existing,recordings,head',
+    [
+        # One pending recording alone feeds the new window that takes the deleted id.
+        ({'x'}, [window('x', 'a'), window('y', 'b')], {}, {'a': {'v3_pending': True}, 'b': {'v3_pending': True}}, 'a'),
+        # ... also when it feeds two such windows.
+        ({'x', 'z'}, [window('x', 'a'), window('z', 'a')], {}, {'a': {'v3_pending': True}}, 'a'),
+        # A second recording feeds the window: its speech would plan the same id without the head.
+        ({'x'}, [window('x', 'a', 'b')], {}, {'a': {'v3_pending': True}, 'b': {'v3_pending': True}}, None),
+        (
+            {'x'},
+            [{**window('x', 'a'), 'recording_pieces': [{'recording_id': 'b'}]}],
+            {},
+            {'a': {'v3_pending': True}},
+            None,
+        ),
+        # The tombstoned id is a stored row, or a patched neighbour that is no planned row: not the head's own.
+        ({'x'}, [window('x', 'a')], {'x': {'id': 'x'}}, {'a': {'v3_pending': True}}, None),
+        ({'x', 'n'}, [window('x', 'a')], {}, {'a': {'v3_pending': True}}, None),
+        # The only source is not owed: nothing to set aside.
+        ({'x'}, [window('x', 'a')], {}, {'a': {'v3_pending': False}}, None),
+        ({'x'}, [window('x')], {}, {}, None),
+    ],
+)
+def test_a_deleted_target_names_its_head_only_when_one_pending_recording_alone_feeds_the_new_window(
+    gone, planned, existing, recordings, head
+):
+    assert store._deleted_head(gone, planned, existing, recordings) == head
+
+
+def test_the_commit_pins_a_deleted_target_on_the_recording_that_alone_feeds_it(strict):
+    recording = {'recording': True, 'v3_pending': True}
+    strict.rows[R] = dict(recording)
+    strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'conversation_id': 'c'}
+    token = store.leases.acquire('synthetic', 'builder', firestore_client=strict)
+    row = {
+        'id': 'c',
+        'status': 'processing',
+        'started_at': TX_AT,
+        'finished_at': TX_AT,
+        'v3_recording_ids': ['r'],
+        'transcript_segments': [],
+        'structured': {},
+    }
+    source_row = {'id': 'r', **recording, '_v3_revision': 1}
+    with pytest.raises(Conflict, match='^target_deleted$') as parked:
+        store.commit_projection('synthetic', token, {'r': source_row}, {}, [row], [], firestore_client=strict)
+    assert parked.value.head == 'r' and parked.value.feeders == ('r',)
+    assert strict.rows[R] == recording and R[:-1] + ('c',) not in strict.rows
+
+
+def test_a_head_whose_new_window_takes_a_deleted_id_is_set_aside_after_its_run(lease, switched_on, monkeypatch):
+    # Also for an owner on the locked-closure allowance: that rule is about budgets, not about a deleted id.
+    monkeypatch.setenv('CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', '*')
+    timed(lease, 'a')
+    timed(lease, 'b', 1)
+    held = lease.rows[LEASE]
+    before = counted(DELETED, 'set_aside'), fallbacks('degraded', reason='deleted_target')
+    park(reason=DELETED, times=PASSES - 1)
+    assert LIST not in held and held[RUN]['id'] == 'a' and held[RUN]['reason'] == DELETED
+    ripen(held)
+    park(reason=DELETED)
+    assert held[LIST] == ['a'] and held[WHY] == {'a': DELETED} and held[RUN] is None
+    assert store.size_quarantined('u') == frozenset({'a'})
+    assert held['v3_backoff_until'] <= datetime.now(timezone.utc)  # the next seed runs without the backoff
+    assert store.backoff_state('u') == (held['v3_backoff_until'], DELETED)
+    assert (counted(DELETED, 'set_aside'), fallbacks('degraded', reason='deleted_target')) == (
+        before[0] + 1,
+        before[1] + 1,
+    )
+
+
+def test_a_deleted_target_head_is_left_parked_while_another_pending_recording_meets_its_time(lease, switched_on):
+    # A copy of the head's minutes planned without the head would start elsewhere and take another id.
+    timed(lease, 'a')
+    lease.rows[C + 'b'] = source('b', **at(5))
+    held = lease.rows[LEASE]
+    before = counted(DELETED, 'overlap')
+    run_out(held, reason=DELETED)
+    assert LIST not in held and store.backoff_state('u')[0] is not None
+    assert counted(DELETED, 'overlap') == before + 1
+
+
+def test_a_set_aside_head_that_feeds_a_deleted_id_again_when_pulled_back_in_loses_its_hold(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_HEAD_SET_ASIDE', 'on')
+    error = Conflict(DELETED)
+    error.head, error.feeders = 'a', ('a',)
+    # Not held: the park counts the head's run.
+    assert service._quarantine_park(error, 32, UnlockedPage(pending_ids=('a', 'b'))) == {'head': 'a'}
+    assert service._quarantine_park(error, 32, None) == {'head': 'a'}
+    # Held, and a recording of its time pulled it back into this load: the hold ends, the head is not named.
+    pulled_in = UnlockedPage(pending_ids=('b',), fenced=frozenset({'a', 'h'}))
+    assert service._quarantine_park(error, 32, pulled_in) == {'pulled': ('a',)}
+    # The same when it feeds the deleted id together with the recording that pulled it in (no head to name).
+    error.head, error.feeders = None, ('a', 'b')
+    assert service._quarantine_park(error, 32, pulled_in) == {'pulled': ('a',)}
+    # A held head pulled into a pass that parks on someone else's deleted id keeps its hold.
+    error.feeders = ('b',)
+    assert service._quarantine_park(error, 32, pulled_in) == {}
+    monkeypatch.setenv('CONVERSATIONS_V3_HEAD_SET_ASIDE', 'off')
+    error.head, error.feeders = 'a', ('a',)
+    assert service._quarantine_park(error, 32, UnlockedPage(pending_ids=('a',), fenced=frozenset({'a'}))) == {}
+
+
+def test_a_pulled_back_deleted_target_head_is_released_and_not_set_aside_again(lease, switched_on):
+    timed(lease, 'a')
+    timed(lease, 'b', 1)
+    held = lease.rows[LEASE]
+    run_out(held, reason=DELETED)
+    assert held[LIST] == ['a'] and held[WHY] == {'a': DELETED}
+    before = counted(DELETED, 'pulled_back')
+    assert store.record_blocked('u', 'token', DELETED, pulled=('a',))
+    assert held[WHY] == {'a': store.PULLED_BACK} and store.size_quarantined('u') == frozenset()
+    assert counted(DELETED, 'pulled_back') == before + 1
+    run_out(held, reason=DELETED)
+    assert held[WHY] == {'a': store.PULLED_BACK} and store.size_quarantined('u') == frozenset()
+
+
+@pytest.mark.asyncio
+async def test_one_head_that_keeps_planning_a_deleted_id_no_longer_freezes_the_recordings_behind_it(
+    frozen, switched_on, monkeypatch
+):
+    rows = frozen.rows
+    monkeypatch.setattr(store, 'DERIVED_LIMIT', 1024)
+    landed = service._commit
+
+    def commit(uid, token, recordings, existing, planned, cache, **kw):
+        if 'a' in recordings:
+            # As the real commit raises it: the head's own new window holds a deletion tombstone.
+            conflict = Conflict(DELETED)
+            conflict.head = 'a'
+            raise conflict
+        return landed(uid, token, recordings, existing, planned, cache, **kw)
+
+    monkeypatch.setattr(service, '_commit', commit)
+    before = {key: dict(row) for key, row in rows.items() if key.startswith(C + 'a')}
+    assert await frozen.run(PASSES - 1) == ['blocked'] * (PASSES - 1)
+    assert LIST not in rows[LEASE] and rows[C + 'c']['v3_pending'] is True
+    ripen(rows[LEASE])
+    assert await frozen.run(1) == ['blocked']
+    assert rows[LEASE][LIST] == ['a'] and rows[LEASE][WHY] == {'a': DELETED}
+    assert frozen.wakes and frozen.wakes[-1].get('wake_key') == 'token'  # The next seed runs on the post-park wake.
+    # The next pass seeds past the head and places the recording behind it. The head is untouched and still owed.
+    assert await service.reconcile('u') == 'committed'
+    assert frozen.passes == [(['c'], ['dc'])]
+    assert rows[C + 'c']['v3_pending'] is False and rows[C + 'a']['v3_pending'] is True
+    assert {key: rows[key] for key in before} == before
+    assert rows[LEASE]['v3_blocked_reason'] is None and rows[LEASE][LIST] == ['a']

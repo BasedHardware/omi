@@ -179,8 +179,8 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.conversations_v3.record_blocked': 'd5d84c7bb0e1a4698f9ca9b0e12f43c86b6159b5b366646c1d9e37cb3e95d769',
-    'database.conversations_v3.commit_projection': '8d233527d2c4f8f67b22ec23ed1436b07240cec555c2b53b98714bab994f8caf',
+    'database.conversations_v3.record_blocked': '1d9b5a48e70979fd12523eaabde6243849adc6fa359c181ebf7ce2df8fb47e8f',
+    'database.conversations_v3.commit_projection': '88d532236c0306156e88b39d9f0780d0ef3835eaebbf91f160217b47de4ccf8d',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -3714,7 +3714,9 @@ for entry in (
         reason='The park itself is a fenced point transaction on the builder lease plus field-masked point reads '
         'of the listed ids. Its one query is the alone-in-time check (#27655), run by _head_check before the '
         'transaction and only for an attributed closure-budget park that could set its head aside, with '
-        'CONVERSATIONS_V3_HEAD_SET_ASIDE on.',
+        'CONVERSATIONS_V3_HEAD_SET_ASIDE on. Re-reviewed 2026-12-09 (#27655): a target_deleted park whose commit '
+        'named its head takes the same run and the same check; a set-aside for it clears the backoff in the same '
+        'lease update. No new read.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.record_blocked'],
     ),
@@ -3767,7 +3769,9 @@ for entry in (
         'SCA-6675 short neighbours come from the loaded derived rows. The final transaction checks their existing '
         'revision, custody and tombstone by ID, then patches visibility by ID. Overflow reuses source pending wakes. '
         'Re-reviewed 2026-12-05 (SCA-6950): after a committed failure transition the automatic summary retry arm '
-        'blind-merges one queue document by ID (users/{uid}/summary_auto_retry/{id}); no read and no new query.',
+        'blind-merges one queue document by ID (users/{uid}/summary_auto_retry/{id}); no read and no new query. '
+        'Re-reviewed 2026-12-09 (#27655): a target_deleted refusal names, from the plan and the tombstone reads it '
+        'already made, the recordings that feed the deleted ids (Conflict.feeders, Conflict.head). No new read.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),

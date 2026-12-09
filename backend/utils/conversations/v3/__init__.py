@@ -31,10 +31,13 @@ class Conflict(RuntimeError):
 
     # (recordings, existing, planned rows) of a projection commit Firestore rejected for size (SCA-2918).
     size_commit: tuple[Mapping, Mapping, list] | None = None
-    # The one pending recording whose closure, loaded with nothing else, overflowed a closure budget.
+    # The one pending recording the park is pinned on: its closure, loaded with nothing else, overflowed a closure
+    # budget, or it alone feeds the new window whose planned id holds a deletion tombstone.
     head: str | None = None
     # The set-aside heads the overflowing load pulled back in (UnlockedPage.fenced).
     pulled: tuple[str, ...] = ()
+    # The recordings that feed the new windows a target_deleted commit planned under deleted ids.
+    feeders: tuple[str, ...] = ()
 
 
 @dataclass

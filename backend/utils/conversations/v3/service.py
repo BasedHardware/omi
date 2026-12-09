@@ -515,7 +515,7 @@ async def _load_live_batch(
 def _pinned(error, head, bare):
     """``error`` naming the pending recording it is pinned on (Conflict.head), when the pass proved one: the lane
     without the pending seed loaded nothing (``bare``), so the overflowing load was the head's closure alone."""
-    if str(error) in store.HEAD_SET_ASIDE_REASONS:
+    if str(error) in store.HEAD_BUDGET_REASONS:
         error.head = head if bare else None
     return error
 
@@ -592,12 +592,17 @@ def _quarantine_park(error, pending_limit, page):
     found = _size_quarantine(str(error), pending_limit, page, commit, size_error_document(error.__cause__))
     if found:
         return {'quarantine': found}
-    # A closure-budget park pinned on one pending recording (_load_live_batch): record_blocked counts its run.
-    head = error.head if isinstance(error, Conflict) and head_set_aside_filters() else None
-    if head:
-        return {'head': head}
+    # A park pinned on one pending recording (a closure budget: _load_live_batch; a deleted target: the commit's
+    # _deleted_head): record_blocked counts its run.
+    filtering = isinstance(error, Conflict) and head_set_aside_filters()
+    back = sorted(set(error.feeders) & page.fenced) if filtering and page is not None else ()
+    if back:
+        # Set-aside heads the load pulled back in fed the deleted id again: their hold ends, as below.
+        return {'pulled': tuple(back)}
+    if filtering and error.head:
+        return {'head': error.head}
     # ... or one whose load pulled set-aside heads back in: record_blocked ends their hold.
-    pulled = error.pulled if isinstance(error, Conflict) and head_set_aside_filters() else ()
+    pulled = error.pulled if filtering else ()
     return {'pulled': pulled} if pulled else {}
 
 

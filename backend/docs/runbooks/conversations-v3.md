@@ -468,7 +468,13 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   It stays `v3_pending`. After the hold it is seeded again and stays listed, unheld; if it overflows the
   same way it is set aside on that attempt. Heads take at most 32 of the 64 slots. The skips and the
   pruning are the size quarantine's.
-- **Never set aside:** `account_deletion`, `target_exists` and `target_deleted`.
+- **Deleted target.** A `target_deleted` park is set aside the same way when its commit names the head:
+  every tombstoned id in the plan is a new window and one pending recording alone feeds them. The head
+  stays `v3_pending` and unplanned while held, so nothing is created under another id. The allowlist does
+  not apply. A held head that feeds a deleted id again after a load pulled it back in is released as
+  `pulled_back`. A set-aside clears the backoff so the next seed runs on the post-park wake.
+- **Never set aside:** `account_deletion`, `target_exists`, and a `target_deleted` park that names no head
+  (a stored row, a patched neighbour, or a window fed by more than one recording).
 - **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside`, `full`, `overlap`,
   `unproven` or `pulled_back`, one count per park) and
   `omi_fallback_total{component="conversations_v3",to_mode="head_set_aside"}`. `set_aside` without a

@@ -1,4 +1,4 @@
-# v3 head set-aside for closure budgets (#27655)
+# v3 head set-aside for closure budgets and deleted targets (#27655)
 
 On Dec 7, about 100 owners held 41,143 recordings pending for more than a day: their builder was parked
 on a deterministic conflict. `_oldest_pending` seeds the same recording on every backoff, so one head
@@ -58,13 +58,44 @@ for the narrow case that can be proven from the pass itself:
   reason="closure_budget"}`, degraded or exhausted. The sync scrape profiles now keep the set-aside
   counter and `omi_conversations_v3_blocked_total`.
 
+## A head that keeps planning a deleted id (`target_deleted`)
+
+On Dec 9, `target_deleted` parked 23 owners 218 times in 13 hours. The commit refuses a plan when one of
+its ids holds a deletion tombstone; a new window's id is derived from its start, so the same pending
+recording plans the same deleted id on every pass and everything behind it waits.
+
+With the switch on, the head of such a park is set aside by the same run, time check, fence and hold:
+
+- **Attribution** is the commit's own. It names a head only when every tombstoned id in the plan is a new
+  window (no stored row, no patched neighbour) and one pending recording alone feeds all of them
+  (`_deleted_head`). Then only that recording's own speech makes the deleted id. Anything else (a stored
+  row, a patched neighbour, a window fed by two recordings) names no head and the owner parks as before.
+- **Nothing is created under another id.** The head stays `v3_pending` and is not planned at all while it
+  is held, so the deleted conversation cannot come back under a new id. The recordings behind it are
+  planned without it only while none of them meets its time (the time check on the due park, the
+  loader's fence afterwards).
+- **Pulled back.** A load that pulls a held head back in and plans a deleted id from it again, alone or
+  together with the recording that pulled it in (`Conflict.feeders`), ends its hold as above
+  (`outcome="pulled_back"`). A held head pulled into a pass that parks on another recording's deleted id
+  keeps its hold.
+- **Next pass.** `target_deleted` has no early bounded attempt to re-arm, so a set-aside clears the
+  backoff instead: the next seed runs on the post-park wake.
+- The locked-closure allowlist does not apply: that rule is about budgets.
+- **Signals.** `omi_conversations_v3_set_aside_total{reason="target_deleted"}` and
+  `omi_fallback_total{component="conversations_v3",to_mode="head_set_aside",reason="deleted_target"}`.
+
+It does not explain why a live recording plans a deleted id. In a metadata read of 11 parked owners, 9
+had one or two recordings with deleted spans among their first 32 pending ones, and one had an empty
+span (start equal to end), which masks no line. The set-aside frees the backlog; the held recording still
+needs that cause found.
+
 ## Reasons left parked
 
 - `account_deletion` blocks the builder on purpose and is never set aside.
-- `target_exists` and `target_deleted` stay parked. The planned id is derived from the window start. It
-  is the only fence against recreating a deleted or already written conversation when the deleted spans
-  for it are missing. Planning the same stretch without the head gives a different start and so a
-  different id, which that fence would not catch. This needs the cause of the collisions first.
+- `target_exists` stays parked, and so does a `target_deleted` park whose commit names no head. The
+  planned id is derived from the window start. It is the only fence against recreating a deleted or
+  already written conversation when the deleted spans for it are missing. Planning the same stretch
+  without the head gives a different start and so a different id, which that fence would not catch.
 - `document_too_large` attribution is unchanged. An owner whose oversize document sits in the open
   window's own closure, or whose rejection names no document, still parks with nothing set aside.
 - A budget park beside an open window or an unlocked row, or of an owner on the locked-closure allowlist.
@@ -74,8 +105,8 @@ for the narrow case that can be proven from the pass itself:
 ## Existing parks
 
 Nothing changes on deploy except the new counter, which also counts size quarantines. Once the switch
-is on, each attributable budget park counts one pass, so a parked owner's head is set aside on its
-fifth hourly pass, about four to five hours later. There is no backfill and no operator step. On Dec 7,
+is on, each attributable budget or deleted-target park counts one pass, so a parked owner's head is set
+aside on its fifth hourly pass, about four to five hours later. There is no backfill and no operator step. On Dec 7,
 16 of the 30 `v3_derived_budget` owners held no open window and no unlocked row; the other 14 and the
 one `v3_source_closure_budget` owner held an open window and stay parked. 16 is an upper bound: the head
 must also be completed and alone in time, and no later seed may read a recording within 10 seconds of

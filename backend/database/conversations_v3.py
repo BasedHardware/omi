@@ -477,8 +477,12 @@ SIZE_QUARANTINE_MAX = 64
 # once HEAD_SET_ASIDE_PASSES parks, at least HEAD_SET_ASIDE_SPAN apart end to end, were pinned on it for the same
 # reason: an owner nothing else unparks reaches its fifth park, the first at BLOCKED_BACKOFF_MAX, 75 minutes (5,
 # 10, 20 and 40) after its first. Commits of other work restart that ladder, so the run keeps its own clock.
-# Conflicts over a planned id (target_exists, target_deleted) and account_deletion are never set aside.
-HEAD_SET_ASIDE_REASONS = frozenset({'v3_derived_budget', 'v3_source_closure_budget'})
+# target_exists and account_deletion are never set aside.
+HEAD_BUDGET_REASONS = frozenset({'v3_derived_budget', 'v3_source_closure_budget'})
+# ... and a planned id that holds a deletion tombstone (#27655), when the commit can name the one pending recording
+# that alone feeds that new window (_deleted_head). The same run, time check and loader fence apply: a recording
+# of the head's time is never planned without it, so a copy of the deleted speech cannot take another id.
+HEAD_SET_ASIDE_REASONS = HEAD_BUDGET_REASONS | {'target_deleted'}
 HEAD_SET_ASIDE_PASSES = 5
 HEAD_SET_ASIDE_SPAN = timedelta(minutes=75)
 # Heads take at most half the shared list, so they never starve an all-or-nothing size closure, and stay under
@@ -525,7 +529,8 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
     aside). A head whose earlier hold lapsed and that fails the same way again is set aside on that attempt. A
     run, or a lapsed hold, from before the recording last became pending proves nothing about it now: it starts
     over. Never for an owner on the locked-closure allowlist: its budget is larger while the day's allowance
-    lasts, so an overflow after the allowance is spent is not the head's.
+    lasts, so an overflow after the allowance is spent is not the head's. A ``target_deleted`` park names its
+    head in the commit (_deleted_head) and follows the same run, whatever the owner's allowance.
 
     ``pulled`` names the held heads the overflowing load pulled back in (Conflict.pulled). Their hold ends
     here, counted as ``pulled_back``, and they are not set aside again (PULLED_BACK).
@@ -533,7 +538,7 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
     client = firestore_client or get_firestore_client()
     ref = leases.lease_ref(client, uid, 'builder')
     heading = head is not None and reason in HEAD_SET_ASIDE_REASONS and head_set_aside_filters()
-    heading = heading and not locked_closure_owner(uid)
+    heading = heading and not (reason in HEAD_BUDGET_REASONS and locked_closure_owner(uid))
     # Pruning only runs while live seeding skips held ids (the switch and bounded pending on): otherwise
     # the park is today's exactly, with no extra read and no list change.
     pulling = bool(pulled) and reason in HEAD_SET_ASIDE_REASONS and head_set_aside_filters()
@@ -622,6 +627,9 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
         if added:
             # The backlog outside the set-aside closure is not blocked: run the next seed without the backoff.
             update['v3_bounded_pending_attempted'] = False
+            if reason not in BOUNDED_RETRY_REASONS:
+                # target_deleted has no early attempt to re-arm: the next seed is simply due.
+                update['v3_backoff_until'] = now
         if listed != stored or added or back:
             # A re-quarantined lapsed id starts a fresh hold.
             update[SIZE_QUARANTINE_FIELD] = listed
@@ -655,7 +663,11 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
             component='conversations_v3',
             from_mode='pending_retry',
             to_mode='head_set_aside' if heading else 'size_quarantine',
-            reason='closure_budget' if heading else 'document_size_limit',
+            reason=(
+                ('deleted_target' if reason == 'target_deleted' else 'closure_budget')
+                if heading
+                else 'document_size_limit'
+            ),
             outcome='degraded' if result == 'set_aside' else 'exhausted',
             log=logger,
         )
@@ -1912,6 +1924,28 @@ BATCH_WRITE_BYTES = 8 * 1024 * 1024
 BATCH_MAX_WRITES = 450
 
 
+def _deleted_feeders(gone, rows, existing):
+    """The recordings whose speech plans the ids in ``gone`` (planned ids that hold a deletion tombstone).
+
+    Empty unless every one of them is a new window (no stored row, no patched neighbour): only then is the
+    deleted id the plan's own, made from these recordings and nothing else.
+    """
+    planned = [row for row in rows if row['id'] in gone]
+    if len(planned) != len(gone) or any(row['id'] in existing for row in planned):
+        return ()
+    return tuple(sorted({rid for row in planned for rid in _direct_documents(row) - {row['id']}}))
+
+
+def _deleted_head(gone, rows, existing, recordings):
+    """The one pending recording a ``target_deleted`` park is pinned on (Conflict.head), or None: the recording
+    that alone feeds every new window planned under a deleted id. The recordings behind it are held up by
+    nothing else."""
+    feeders = _deleted_feeders(gone, rows, existing)
+    if len(feeders) != 1:
+        return None
+    return feeders[0] if (recordings.get(feeders[0]) or {}).get('v3_pending') is True else None
+
+
 def size_error(error):
     """'document' or 'request' when a Firestore InvalidArgument is a size limit, else None."""
     text = str(error)
@@ -2267,11 +2301,16 @@ def commit_projection(
 
         def refuse_deleted(ids):
             ids = list(dict.fromkeys(ids))
-            if any(
-                snapshot.exists
-                for _, snapshot in _projection_snapshots(client, tombstones, tx, ids, batch_reads=batch_reads)
-            ):
-                raise Conflict('target_deleted')
+            gone = {
+                cid
+                for cid, snapshot in _projection_snapshots(client, tombstones, tx, ids, batch_reads=batch_reads)
+                if snapshot.exists
+            }
+            if gone:
+                conflict = Conflict('target_deleted')
+                conflict.feeders = _deleted_feeders(gone, batch_rows, existing)
+                conflict.head = _deleted_head(gone, batch_rows, existing, recordings)
+                raise conflict
 
         if not written_only:
             refuse_deleted([*(row['id'] for row in batch_rows), *patched])

@@ -116,7 +116,8 @@ def size_quarantine_filters() -> bool:
 
 def head_set_aside_enabled() -> bool:
     """Default off. A pending recording whose own closure keeps overflowing a closure budget, alone in its pass and
-    in time, is set aside like a size-quarantined one so the recordings behind it are placed."""
+    in time, is set aside like a size-quarantined one so the recordings behind it are placed. The same for one
+    that alone keeps planning a new conversation under a deleted id (target_deleted)."""
     return default_off('CONVERSATIONS_V3_HEAD_SET_ASIDE')
 
 
