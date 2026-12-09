@@ -1251,7 +1251,6 @@ def _load_sync_router_for_fast_path():
         'database.sync_ledger',
         'database.legal_holds',
         'database.sync_empty_recovery',
-        'database.sync_backfill_sequencer',
         'database.firestore_read_metrics',
         'firebase_admin',
         'google',
@@ -1303,8 +1302,6 @@ def _load_sync_router_for_fast_path():
         'utils.sync.files',
         'utils.sync.playback',
         'utils.sync.backfill',
-        'utils.sync.uid_sequencer',
-        'utils.sync.backfill_cutover',
         'utils.sync.content_id',
         'utils.speaker_assignment',
         'utils.speaker_permissions',
@@ -1448,9 +1445,6 @@ def _load_sync_router_for_fast_path():
     sys.modules['database.sync_ledger'].mark_sync_content_completed = MagicMock()
     sys.modules['database.sync_ledger'].try_mark_sync_content_side_effect = MagicMock(return_value=True)
     sys.modules['utils.sync.backfill'].release_backfill_slot = MagicMock()
-    sys.modules['database.sync_backfill_sequencer'].enabled = MagicMock(return_value=False)
-    sys.modules['database'].sync_backfill_sequencer = sys.modules['database.sync_backfill_sequencer']
-    sys.modules['utils.sync'].uid_sequencer = sys.modules['utils.sync.uid_sequencer']
     sys.modules['utils.sync.backfill'].reserve_backfill_speech = MagicMock(
         return_value=MagicMock(allowed=True, reason=None, retry_after=None)
     )
@@ -1562,12 +1556,6 @@ def _load_sync_router_for_fast_path():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
-    module.sync_redrive = MagicMock()
-    module.redrive_policy = MagicMock()
-    module.uid_sequencer = MagicMock()
-    module.uid_sequencer.enabled.return_value = False
-    module.uid_sequencer.production_stage.return_value = True
-    module.sync_backfill_sequencer = MagicMock()
 
     module.run_blocking = _passthrough_run_blocking
     module._retrieve_file_paths_v2 = MagicMock(return_value=['syncing/test-uid/job-1/file.bin'])
@@ -2309,9 +2297,6 @@ async def test_sync_task_persistence_fence_terminalizes_backfill_and_releases_it
     )
     request.json.return_value['lane'] = 'backfill'
     setattr(module, 'finalize_sync_job_superseded', AsyncMock())
-    # Sequencer off: the direct path goes straight to the processor without the
-    # adoption read, so only the processor's own job reads happen.
-    module.uid_sequencer.enabled = MagicMock(return_value=False)
 
     try:
         response = await module.run_sync_job(request, task_retry_count=0)
@@ -2359,7 +2344,6 @@ async def test_sync_task_superseded_assignment_is_terminal_and_consumes_the_deli
     )
     request.json.return_value['lane'] = 'backfill'
     setattr(module, 'finalize_sync_job_superseded', AsyncMock())
-    module.uid_sequencer.enabled = MagicMock(return_value=False)
 
     try:
         response = await module.run_sync_job(request, task_retry_count=0)
@@ -3414,11 +3398,6 @@ async def test_sequenced_request_budget_is_anchored_at_route_entry():
     request = MagicMock()
     request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1', 'sequencer_epoch': 3})
     module.TERMINAL_STATUSES = ('completed', 'failed', 'partial_failure')
-    module.sync_backfill_sequencer.begin_job = MagicMock(
-        side_effect=lambda _uid, job_id, _epoch: {'job': module.get_sync_job(job_id)}
-    )
-    module.sync_backfill_sequencer.finish_job = MagicMock(return_value=True)
-    module.uid_sequencer.kick = MagicMock(return_value=True)
     module.get_sync_job = MagicMock(return_value={'status': 'completed', 'attempt': 1})
     module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
     captured = {}
@@ -3473,11 +3452,6 @@ async def test_sequenced_request_budget_is_anchored_at_middleware_request_start(
     # request started 42s before the handler began resolving dependencies.
     request.state = types.SimpleNamespace(omi_request_started_monotonic=time.monotonic() - 42.0)
     module.TERMINAL_STATUSES = ('completed', 'failed', 'partial_failure')
-    module.sync_backfill_sequencer.begin_job = MagicMock(
-        side_effect=lambda _uid, job_id, _epoch: {'job': module.get_sync_job(job_id)}
-    )
-    module.sync_backfill_sequencer.finish_job = MagicMock(return_value=True)
-    module.uid_sequencer.kick = MagicMock(return_value=True)
     module.get_sync_job = MagicMock(return_value={'status': 'completed', 'attempt': 1})
     module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
     captured = {}
@@ -3654,7 +3628,6 @@ async def test_backfill_limit_or_tmpfs_pressure_preserves_legacy_audio_and_claim
     payload = await request.json()
     payload['lane'] = 'backfill'
     request.json = AsyncMock(return_value=payload)
-    module.uid_sequencer.foreign_delivery = MagicMock(return_value=False)
     if not pressure:
         module.download_staged_files.side_effect = module.BackfillInputLimitExceeded('synthetic')
     try:
@@ -5585,9 +5558,6 @@ async def test_work_cohort_timeout_keeps_queue_owned_retry_before_paid_work(expi
     module.get_sync_tasks_max_attempts = MagicMock(return_value=5)
     if sequenced:
         request.json.return_value['sequencer_epoch'] = 3
-        module.sync_backfill_sequencer.begin_job = MagicMock(return_value={'job': job})
-        module.sync_backfill_sequencer.HEARTBEAT_SECONDS = 120
-        module.sync_backfill_sequencer.note_budget_deferral = MagicMock(return_value=True)
         module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
 
     expire_budget = _pipeline_expiring_the_handler_budget(module)
@@ -5617,8 +5587,6 @@ async def test_work_cohort_timeout_keeps_queue_owned_retry_before_paid_work(expi
         module.run_full_pipeline_background_async.assert_not_awaited()
         module._finalize_sync_job_failure.assert_not_awaited()
         module.release_job_run_lock.assert_not_called()
-        if sequenced:
-            module.sync_backfill_sequencer.finish_job.assert_not_called()
     finally:
         _restore_sync_modules(saved_modules)
 
@@ -5881,14 +5849,6 @@ async def test_terminal_cleanup_deferral_inherits_the_recovery_deadline():
         module.release_job_run_lock_strict = MagicMock(side_effect=_strict_release)
         module.update_sync_job = MagicMock(return_value=None)
         module.run_blocking = _awaiting_run_blocking
-        # Sequenced-wrapper seams: a real heartbeat task needs a numeric
-        # HEARTBEAT_SECONDS and a real create_task driver.
-        module.sync_backfill_sequencer.HEARTBEAT_SECONDS = 120
-        module.sync_backfill_sequencer.begin_job = MagicMock(
-            side_effect=lambda _uid, job_id, _epoch: {'job': module.get_sync_job(job_id)}
-        )
-        module.sync_backfill_sequencer.finish_job = MagicMock(return_value=True)
-        module.uid_sequencer.kick = MagicMock(return_value=True)
         module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
         module.enqueue_sync_job_budget_replacement = MagicMock(side_effect=_enqueue_never_settles)
         reads = {'n': 0}
