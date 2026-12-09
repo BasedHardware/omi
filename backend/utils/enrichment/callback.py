@@ -18,18 +18,15 @@ from utils.enrichment.admission import run_created_webhook as _run_conversation_
 import logging
 import time
 from functools import partial
-from typing import Callable
 
 from config.occasion_relevance import enabled as occasion_relevance_enabled
 from database import conversations as conversations_db
 from database._client import get_firestore_client
 from database.summary_processing import claim_from_snapshot
-from database.firestore_workload import Workload, firestore_workload
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.fragment_visibility import is_user_curated
 from utils.conversations.process_conversation import process_conversation
-from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.sync import processing_hold, bridge_pending, bridge
 from database import capture_end as capture_end_db
 from utils.enrichment.smart_refresh import settle_survivor
@@ -44,7 +41,6 @@ from utils.conversations.summary_delivery import (
     present as summary_output_present,
     refusal as summary_repair_refusal,
     repair_fenced,
-    python_ordinary_sync_source,
 )
 from utils.executors import postprocess_executor, submit_with_context
 from utils.journey_metrics_contract import resolve_client_kind
@@ -63,9 +59,11 @@ def enrich_conversation(
     uid: str, conversation_id: str, language: str, *, user_selected: bool = False, first_week_forced: bool = False
 ):
     """Reassess relevance and regenerate notes after sync appends."""
-    from models.finalization_owner import python_owns_finalization
+    from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
+    from models.finalization_owner import FinalizationOwnedElsewhere, NotesHandbackUnavailable, python_owns_finalization
+    from database.conversation_effect_fence import ConversationEffectFenced
     from utils.sync import go_finalization
-    from utils.conversations.processing_trigger import reprocess_trigger
+    from utils.conversations.processing_trigger import REPROCESS_TRIGGERS, reprocess_trigger
 
     force = user_selected or first_week_forced
     conversation_data, go_completed, render_title = go_finalization.hold_source(uid, conversation_id, force=force)
@@ -135,34 +133,6 @@ def enrich_conversation(
     if go_finalization.completed_notes_for_current_revision(uid, conversation_id, conversation_data, force=force):
         return sync_result('no_op', deserialize_conversation(render_title(conversation_data)))
 
-    trigger = reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced)
-    workload = (
-        Workload.PYTHON_ORDINARY_SYNC
-        if trigger is ProcessingTrigger.SYNC_UPDATE
-        and python_ordinary_sync_source(conversation_data, status='completed')
-        else Workload.OTHER
-    )
-    with firestore_workload(workload):
-        return _finalize_sync_update(uid, conversation_id, language, conversation_data, render_title, trigger)
-
-
-def _finalize_sync_update(
-    uid: str,
-    conversation_id: str,
-    language: str,
-    conversation_data: dict,
-    render_title: Callable[[dict], dict],
-    trigger: ProcessingTrigger,
-):
-    from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
-    from models.finalization_owner import FinalizationOwnedElsewhere, NotesHandbackUnavailable, python_owns_finalization
-    from database.conversation_effect_fence import ConversationEffectFenced
-    from utils.sync import go_finalization
-    from utils.conversations.processing_trigger import REPROCESS_TRIGGERS
-
-    context = PROCESS_CONTEXT.get()
-    first_week_forced = trigger is ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE
-    force = trigger is not ProcessingTrigger.SYNC_UPDATE
     if context is not None and (context.get('sync_hold') or processing_hold.FIELD in conversation_data):
         context['sync_hold'] = True
         hold_enabled = processing_hold.enabled_for(context)
@@ -299,7 +269,7 @@ def _finalize_sync_update(
                 uid=uid,
                 language_code=language or 'en',
                 conversation=conversation,
-                trigger=trigger,
+                trigger=reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced),
                 defer_derived_effects=silent_redrive or first_week_forced,
                 first_party_only=first_week_forced,
                 user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
