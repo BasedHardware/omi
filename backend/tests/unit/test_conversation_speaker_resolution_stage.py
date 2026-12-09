@@ -1802,6 +1802,27 @@ def test_long_card_reaches_resolved_inside_the_same_budget_when_longest_speech_g
         assert duration == LONG_CARD[int(key[1:])]
 
 
+@pytest.mark.parametrize('word_seconds', [None, 6.0])
+def test_last_embed_prefers_dense_speech_over_a_long_pause(monkeypatch, word_seconds):
+    conversation, session, calls = _paced_fixture(monkeypatch, [2.0, 20.0, 8.0], latency=2.0)
+    # The long segment runs from 2.5s to 22.5s. Its speech is at the edges,
+    # outside the centered [5s, 20s] candidate clip.
+    path = 'chunk-0'
+    pcm, _ = session.cache[path]
+    assert pcm is not None
+    session.cache[path] = (pcm[: 5 * SR * 2] + bytes(15 * SR * 2), 'none')
+    conversation.transcript_segments[1].speaker_word_seconds = word_seconds
+    cache = {}
+
+    embedded, stop = stage._embed_missing(  # pyright: ignore[reportPrivateUsage]
+        'u1', conversation, list(conversation.transcript_segments), cache, 3.0, session=session
+    )
+
+    assert (embedded, stop) == (2, 'budget')
+    assert list(cache) == ['s0', 's2']
+    assert len(calls) == 2
+
+
 @pytest.mark.parametrize('durations', [[3.0] * 12, [2.0] * 6 + [20.0] * 2 + [1.5] * 4])
 def test_card_that_fits_the_budget_embeds_identically_to_chronological_order(monkeypatch, durations):
     with monkeypatch.context() as patched:
