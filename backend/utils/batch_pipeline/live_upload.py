@@ -27,7 +27,7 @@ from config.batch_pipeline import (
 from config.policy import resolve_batch_policy
 from config.record_gap_fill import gap_fill_enabled
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
-from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD
+from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SOURCE_FIELD
 from config.record_wal_packet_diff import packet_diff_mode
 from config.batch_pipeline_coverage_wait import (
     coverage_wait_memo_enabled,
@@ -268,6 +268,20 @@ def _coverage_wait_key(uid, conversation_id, content_id, jobs, upload_identity):
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
+def _current_attestation(intake, row):
+    """The intake's admitted-slice attestation, only while it describes this record revision and
+    exactly these units (the duplicate ledger's own test); otherwise None."""
+    attestation = intake.get(SOURCE_FIELD)
+    if (
+        not isinstance(attestation, dict)
+        or intake.get('coalesce_group')
+        or attestation.get('revision') != row.get('record_upload_revision')
+        or intake.get('segment_ids') != attestation.get('units')
+    ):
+        return None
+    return attestation
+
+
 def _covered(paths, jobs, artifacts):
     # Input bundles and raw captures can have different chunk boundaries. Match
     # their actual sample intervals and bytes, never just timestamps or text.
@@ -487,13 +501,13 @@ async def registered_record_response(
         tx.check_privacy(uid, (conversation_id,))
         prior = tx.get('content', f'{uid}/{content_id}')
         if prior.get('dispatch_protocol') == 'batch_v1' and prior.get('job_id') == 'bp_' + content:
-            return prior, []
+            return prior, [], None
         intake = tx.get('intakes', 'bp_' + content)
         jobs = [tx.get('jobs', segment) for segment in intake.get('segment_ids', [])]
-        return prior, jobs
+        return prior, jobs, _current_attestation(intake, row)
 
     try:
-        prior, jobs = await run_blocking(db_executor, store.run, read)
+        prior, jobs, attestation = await run_blocking(db_executor, store.run, read)
     except BatchPrivacyBlocked:
         return JSONResponse(
             status_code=409,
@@ -560,6 +574,7 @@ async def registered_record_response(
         jobs,
         before_coverage,
         envelope_allowed=envelope_allowed,
+        attestation=attestation,
     )
     if isinstance(response, _WaitResponse) and response.coverage_wait:
         response.coverage_wait_conversation = conversation_id
@@ -663,6 +678,7 @@ async def _answer_registered_upload(
     jobs,
     before_coverage,
     envelope_allowed=True,
+    attestation=None,
 ) -> JSONResponse:
     # A prior native alias already has a proven disposition. New originals need
     # their own custody/status handle, never that old job's completed status.
@@ -742,8 +758,9 @@ async def _answer_registered_upload(
     # released by packet identity either.
     packet_mode = packet_diff_mode(uid) if jobs and not prior and client_device_id and envelope_allowed else 'off'
     if packet_mode == 'enforce' and coverage_key is not None:
-        # A miss memoized before enforcement never ran the packet diff.
-        coverage_key = 'packet_diff_v1:' + coverage_key
+        # A miss memoized before enforcement never ran the packet diff. Still 64 hex:
+        # the coverage-wait ticket embeds the key and only verifies that shape.
+        coverage_key = hashlib.sha256(('packet_diff_v1:' + coverage_key).encode()).hexdigest()
     memo_checked = False
     if coverage_key is not None and record_wait_memo_first_enabled() and not prior and jobs:
         # Fast path: the same bytes were already compared against these same
@@ -801,6 +818,7 @@ async def _answer_registered_upload(
                 device=client_device_id,
                 paths=paths,
                 store=store,
+                attestation=attestation,
             )
         covered = packet_mode == 'enforce' and packet_state == 'matched'
         if not covered:

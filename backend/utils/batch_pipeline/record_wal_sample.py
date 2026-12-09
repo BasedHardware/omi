@@ -337,6 +337,37 @@ def read_manifest_inventory(uid, cid, check_alternate_sources, budget, *, versio
     return sorted(runs, key=lambda run: run[0].start), not alternate
 
 
+def admitted_positions(slices, ordered, budget):
+    """``(run, packet)`` indexes of live packets inside the record jobs' admitted source slices.
+
+    ``slices`` is the record intake's source attestation (``path``, ``generation``, ``first``,
+    ``count`` in 16 kHz frames); ``ordered`` is the inventory's ``(media, manifest, run)`` in run
+    start order, the order ``read_manifest_inventory`` returns runs in. A packet the record
+    trimmed or never admitted is outside every slice.
+    """
+    spans: dict[tuple[str, int], list[tuple[int, int]]] = {}
+    for entry in slices:
+        spans.setdefault((entry['path'], entry['generation']), []).append(
+            (entry['first'], entry['first'] + entry['count'])
+        )
+    covered = set()
+    for index, (obj, _, run) in enumerate(ordered):
+        if (obj.metadata or {}).get('sample_rate') != '16000':
+            continue
+        # At 16 kHz the admitted PCM offsets count the same samples as the
+        # packet frame table. Other rate/trim conventions stay ineligible.
+        offset = 0
+        for pos, packet in enumerate(run):
+            budget.timeout(2)
+            if packet.ticks % 3:
+                raise ValueError('nonintegral live source coordinate')
+            end = offset + packet.ticks // 3
+            if any(lo <= offset and end <= hi for lo, hi in spans.get((obj.name, obj.generation), ())):
+                covered.add((index, pos))
+            offset = end
+    return covered
+
+
 def recheck_manifest_inventory(versions, budget):
     bucket = get_private_cloud_sync_bucket()
     for media, manifest, _ in versions:

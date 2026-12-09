@@ -6,8 +6,11 @@
   (no decode) and diffs it against the live custody manifests' per-packet SHA-256, reusing the sampler's staged
   packet reader, manifest reader, owner authority reads and the anchor alignment in `record_wal_alignment.py`.
   Anchored matches extend one packet at a time along their own diagonal, so repeated-digest packets (silence, DTX)
-  inside an anchored run match while a WAL of only repeated packets never does. Output: `matched`, `partial`,
-  `unmatched`, `no_live_packets`, `unsupported`, `over_limit`, `authority_refused`, `timed_out` or `check_failed`,
+  inside an anchored run match while a WAL of only repeated packets never does. A live packet counts only inside
+  the record jobs' admitted source slices (the intake's `wal_duplicate_source_v1` attestation for the current
+  record revision and units, the slices the duplicate proof uses), so audio the record trimmed at an overlap is
+  never matched. Output: `matched`, `partial`, `unmatched`, `not_attested` (no current attestation; nothing is
+  read), `no_live_packets`, `unsupported`, `over_limit`, `authority_refused`, `timed_out` or `check_failed`,
   with matched and unmatched seconds and the unmatched packet runs per file.
 - **Wiring.** On the strict path, on a fresh check (never on a memo hit) of a first copy from a known device,
   the diff runs **before** `_covered`, because `_covered`'s decode removes the staged upload files and a diff

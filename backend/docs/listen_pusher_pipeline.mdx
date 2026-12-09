@@ -10785,9 +10785,14 @@ the conversation's
 A packet matches only by identity: equal (SHA-256, duration, size) to the live
 packet at a unique position placed by an anchor of four distinct consecutive
 digests or by one diagonal step from a placed neighbour, with all placements
-strictly increasing and time-contiguous, and no live packet claimed twice. The
-verdict is `matched` (every packet of every file), `partial`, `unmatched`,
-`no_live_packets`, `unsupported` (a file the reader cannot split into Opus
+strictly increasing and time-contiguous, and no live packet claimed twice. A
+live packet counts only inside the record jobs' admitted source slices: the
+intake's `wal_duplicate_source_v1` attestation, used only while it names the
+current record revision and units (the same slices the duplicate proof uses).
+Overlap trimming can leave live audio the record does not use, and that audio
+never matches. The verdict is `matched` (every packet of every file),
+`partial`, `unmatched`, `not_attested` (no current attestation; nothing is
+read), `no_live_packets`, `unsupported` (a file the reader cannot split into Opus
 packets), `over_limit` (a byte, object or packet cap), `authority_refused`
 (owner, consent or privacy authority), `timed_out` (the 5 s deadline) or
 `check_failed` (read or integrity failure), with matched and unmatched seconds

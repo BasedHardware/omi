@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from config import record_wal_packet_diff as packet_diff_config
 from database.record_wal_handoff import HandoffConflict
 from utils.batch_pipeline import live_upload, record_lease_append, record_wal_metrics, record_wal_packet_diff as pd
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
@@ -29,8 +30,21 @@ def _speech(prefix, count):
     return [f'{prefix}{i}' for i in range(count)]
 
 
-def _diff(files, runs):
-    return pd.diff([(name, 0, wal) for name, wal in files], runs, _check)
+def _diff(files, runs, admitted=None):
+    return pd.diff([(name, 0, wal) for name, wal in files], runs, _check, admitted)
+
+
+FRAMES = TICKS // 3  # 16 kHz frames per packet: the attestation's unit
+
+
+def _pack(name, run, generation=1):
+    """One live pack as the manifest inventory returns it: (media, manifest, run)."""
+    media = SimpleNamespace(name=name, generation=generation, metadata={'sample_rate': '16000'})
+    return media, SimpleNamespace(name=name + '.manifest'), run
+
+
+def _attestation(*slices):
+    return {'slices': [{'path': p, 'generation': g, 'first': f * FRAMES, 'count': c * FRAMES} for p, g, f, c in slices]}
 
 
 # --- the verdict ---------------------------------------------------------------------------
@@ -100,6 +114,26 @@ def test_two_files_cannot_claim_the_same_live_packets():
     assert result.unmatched_runs == {'w2.bin': ((0, 10),)}
 
 
+def test_a_live_packet_the_record_did_not_admit_is_unmatched():
+    # Overlap trimming: the live capture holds packets 20..29, but the record jobs only use 0..19.
+    labels = _speech('a', 30)
+    admitted = {(0, pos) for pos in range(20)}
+    result = _diff([('w1.bin', _packets(labels))], [_packets(labels)], admitted)
+    assert result.state == 'partial'
+    assert result.unmatched_runs == {'w1.bin': ((20, 10),)}
+    assert _diff([('w1.bin', _packets(labels))], [_packets(labels)], set()).state == 'unmatched'
+
+
+def test_admitted_positions_follow_the_attested_slices_by_object_generation():
+    run = _packets(_speech('a', 30))
+    budget = pd.ArtifactReadBudget(float('inf'), 1, 1)
+    ordered = [_pack('raw-live/u/c/p1', run)]
+    covered = pd.admitted_positions(_attestation(('raw-live/u/c/p1', 1, 5, 10))['slices'], ordered, budget)
+    assert covered == {(0, pos) for pos in range(5, 15)}
+    # A different object generation is a different capture: nothing is admitted.
+    assert pd.admitted_positions(_attestation(('raw-live/u/c/p1', 2, 0, 30))['slices'], ordered, budget) == set()
+
+
 def test_no_live_packets_and_unsupported_files():
     labels = _speech('a', 10)
     assert _diff([('w1.bin', _packets(labels))], []).state == 'no_live_packets'
@@ -121,32 +155,54 @@ def test_read_failures_degrade_to_a_named_state_without_raising(monkeypatch, err
 
     monkeypatch.setattr(pd.authority_reads, 'authority', refused)
     budget = pd.ArtifactReadBudget(deadline, 1, 1)
-    assert pd.verdict(['w.bin'], 'u', 'c', 'omi', 'd', object(), budget).state == state
+    attested = _attestation(('raw-live/u/c/p1', 1, 0, 10))
+    assert pd.verdict(['w.bin'], 'u', 'c', 'omi', 'd', object(), budget, attestation=attested).state == state
+
+
+@pytest.mark.parametrize('attestation', [None, {}, {'slices': []}, {'slices': 'x'}])
+def test_without_an_attestation_nothing_is_read_or_matched(monkeypatch, attestation):
+    def unexpected(*_args, **_kwargs):
+        raise AssertionError('no read without an attestation')
+
+    monkeypatch.setattr(pd.authority_reads, 'authority', unexpected)
+    budget = pd.ArtifactReadBudget(float('inf'), 1, 1)
+    assert pd.verdict(['w.bin'], 'u', 'c', 'omi', 'd', object(), budget, attestation=attestation).state == (
+        'not_attested'
+    )
 
 
 def test_enforce_rechecks_the_live_objects_behind_a_match(monkeypatch):
     labels = _speech('a', 10)
     rechecked = []
+    pack = _pack('raw-live/u/c/p1', _packets(labels))
 
     def inventory(_uid, _cid, _alternate, _budget, *, versions):
-        versions.append('pack-1')
-        return [_packets(labels)], True
+        versions.append(pack)
+        return [pack[2]], True
 
     monkeypatch.setattr(pd.authority_reads, 'authority', lambda *_args, **_kwargs: (7, {}))
     monkeypatch.setattr(pd, 'read_staged_packets', lambda *_args, **_kwargs: [('w.bin', 0, _packets(labels))])
     monkeypatch.setattr(pd, 'read_manifest_inventory', inventory)
-    monkeypatch.setattr(pd, 'recheck_manifest_inventory', lambda versions, _budget: rechecked.append(list(versions)))
+    monkeypatch.setattr(pd, 'recheck_manifest_inventory', lambda versions, _budget: rechecked.append(len(versions)))
     budget = pd.ArtifactReadBudget(float('inf'), 1, 1)
-    assert pd.verdict(['w.bin'], 'u', 'c', 'omi', 'd', object(), budget).state == 'matched'
+    whole = _attestation(('raw-live/u/c/p1', 1, 0, 10))
+
+    def verdict(enforce=False, attestation=whole):
+        return pd.verdict(['w.bin'], 'u', 'c', 'omi', 'd', object(), budget, enforce, attestation).state
+
+    assert verdict() == 'matched'
     assert rechecked == []
-    assert pd.verdict(['w.bin'], 'u', 'c', 'omi', 'd', object(), budget, True).state == 'matched'
-    assert rechecked == [['pack-1']]
+    assert verdict(True) == 'matched'
+    assert rechecked == [1]
+    # The record trimmed the last four packets: the live pack holds them, the record does not.
+    assert verdict(True, _attestation(('raw-live/u/c/p1', 1, 0, 6))) == 'partial'
+    assert rechecked == [1]
 
     def moved(_versions, _budget):
         raise RuntimeError('generation changed')
 
     monkeypatch.setattr(pd, 'recheck_manifest_inventory', moved)
-    assert pd.verdict(['w.bin'], 'u', 'c', 'omi', 'd', object(), budget, True).state == 'check_failed'
+    assert verdict(True) == 'check_failed'
 
 
 # --- the strict path -----------------------------------------------------------------------
@@ -186,6 +242,8 @@ def strict(monkeypatch):
 
     monkeypatch.setenv('K_SERVICE', 'backend-sync')
     monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_PERCENT', '100')
+    # The registry's shadow expiry must not turn these tests off on a later date.
+    monkeypatch.setitem(packet_diff_config.SHADOW_EXPIRES, packet_diff_config.PACKET_DIFF_MODE_ENV, '2999-01-01')
     monkeypatch.setenv('SYNC_RECORD_COVERAGE_WAIT_MEMO', 'true')
     monkeypatch.setattr(live_upload.record_wal_handoff, 'handoff_enabled', lambda: False)
     monkeypatch.setattr(record_lease_append, 'retain_upload', noop)
@@ -395,3 +453,55 @@ async def test_the_slot_is_free_again_after_a_verdict(strict, monkeypatch):
     await strict.upload()
     assert pd._slot.acquire(blocking=False)
     pd._slot.release()
+
+
+async def test_the_strict_path_hands_the_intake_attestation_to_the_diff(strict, monkeypatch):
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'shadow')
+    seen = []
+
+    def verdict(*args):
+        seen.append(args[-1])
+        return pd.PacketDiff('matched')
+
+    monkeypatch.setattr(pd, 'verdict', verdict)
+    attested = _attestation(('raw-live/u1/c1/p1', 1, 0, 10))
+    await live_upload._answer_registered_upload(
+        strict.store,
+        'u1',
+        'c1',
+        'wal',
+        ['w.bin'],
+        'omi',
+        'd1',
+        {},
+        'record',
+        {},
+        [{'segment_id': 's1'}],
+        None,
+        attestation=attested,
+    )
+    assert seen == [attested]
+
+
+def test_only_an_attestation_of_this_revision_and_these_units_is_used():
+    attested = {'revision': 3, 'units': ['s1', 's2'], 'slices': [{}]}
+    intake = {'segment_ids': ['s1', 's2'], 'wal_duplicate_source_v1': attested}
+    row = {'record_upload_revision': 3}
+    assert live_upload._current_attestation(intake, row) is attested
+    assert live_upload._current_attestation(intake, {'record_upload_revision': 4}) is None
+    assert live_upload._current_attestation(intake | {'segment_ids': ['s1']}, row) is None
+    assert live_upload._current_attestation(intake | {'coalesce_group': 'g'}, row) is None
+    assert live_upload._current_attestation({'segment_ids': ['s1', 's2']}, row) is None
+
+
+async def test_the_enforce_memo_key_keeps_the_coverage_ticket_shape(strict, monkeypatch):
+    # The coverage-wait ticket embeds the memo key and only verifies 64 lowercase hex.
+    keys = {}
+    for mode in ('shadow', 'enforce'):
+        monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', mode)
+        strict.answer('unmatched')
+        strict.memo.clear()
+        assert (await strict.upload()).status_code == 503
+        (keys[mode],) = strict.memo
+    assert all(len(key) == 64 and set(key) <= set('0123456789abcdef') for key in keys.values())
+    assert keys['shadow'] != keys['enforce']

@@ -33,6 +33,7 @@ from utils.batch_pipeline.record_wal_sample import (
     MAX_MANIFEST_TOTAL,
     MAX_PACKS,
     SampleReads,
+    admitted_positions,
     read_manifest_inventory,
     read_staged_packets,
     recheck_manifest_inventory,
@@ -41,17 +42,6 @@ from utils.executors import run_blocking, sync_executor
 
 logger = logging.getLogger(__name__)
 
-STATES = (
-    'matched',
-    'partial',
-    'unmatched',
-    'no_live_packets',
-    'unsupported',
-    'over_limit',
-    'authority_refused',
-    'timed_out',
-    'check_failed',
-)
 # Not a verdict on these bytes: a retry can answer differently, so ``enforce`` does not
 # memoize a miss that follows one of them.
 RETRYABLE = frozenset({'skipped_busy', 'timed_out', 'check_failed'})
@@ -108,8 +98,12 @@ def _holes(count: int, placed) -> tuple[tuple[int, int], ...]:
     return tuple(holes)
 
 
-def diff(files, runs: Sequence[Sequence[Packet]], check) -> PacketDiff:
-    """Compare staged ``(name, size, packets)`` files with live packet runs."""
+def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None) -> PacketDiff:
+    """Compare staged ``(name, size, packets)`` files with live packet runs.
+
+    With ``admitted`` (``(run, packet)`` indexes the record jobs admitted), a packet placed on a
+    live packet outside it is unmatched: the live capture holds it but the record does not use it.
+    """
     if not runs:
         return PacketDiff('no_live_packets')
     live_index = index_live(runs, check, include_cross_run_ambiguity=True)
@@ -122,6 +116,8 @@ def diff(files, runs: Sequence[Sequence[Packet]], check) -> PacketDiff:
             unsupported = True
             continue
         placed = _extend(wal, runs, overlap(wal, runs, live_index, check), check)
+        if admitted is not None:
+            placed = {index: where for index, where in placed.items() if where in admitted}
         if claimed.intersection(placed.values()):
             placed = {}  # Two uploaded packets cannot both be one live packet.
         claimed.update(placed.values())
@@ -138,8 +134,17 @@ def diff(files, runs: Sequence[Sequence[Packet]], check) -> PacketDiff:
     return PacketDiff(state, matched / CLOCK_RATE, unmatched / CLOCK_RATE, holes)
 
 
-def verdict(paths, uid, cid, source, device, store, budget: ArtifactReadBudget, enforce=False) -> PacketDiff:
-    """Hash every uploaded packet and diff it against the conversation's live manifests. Never raises."""
+def verdict(
+    paths, uid, cid, source, device, store, budget: ArtifactReadBudget, enforce=False, attestation=None
+) -> PacketDiff:
+    """Hash every uploaded packet and diff it against the record's admitted live slices. Never raises.
+
+    ``attestation`` is the record intake's source attestation. Without it there is no proof of which
+    live packets the record jobs use (overlap trimming drops some), so nothing can be matched.
+    """
+    slices = (attestation or {}).get('slices')
+    if not isinstance(slices, list) or not slices:
+        return PacketDiff('not_attested')
     try:
         reads = SampleReads(budget)
         generation, _ = authority_reads.authority(store, uid, cid, source, device, budget, reads)
@@ -148,7 +153,8 @@ def verdict(paths, uid, cid, source, device, store, budget: ArtifactReadBudget, 
         runs, _ = read_manifest_inventory(uid, cid, False, budget, versions=versions)
         # Owner, consent and privacy must not have moved while the manifests were read.
         authority_reads.authority(store, uid, cid, source, device, budget, reads, expected_generation=generation)
-        result = diff(files, runs, budget.timeout)
+        ordered = sorted(versions, key=lambda item: item[2][0].start)
+        result = diff(files, runs, budget.timeout, admitted_positions(slices, ordered, budget))
         if enforce and result.state == 'matched':
             # The answer releases the phone's copy: the live objects it relies on must be unchanged.
             recheck_manifest_inventory(versions, budget)
@@ -162,7 +168,7 @@ def verdict(paths, uid, cid, source, device, store, budget: ArtifactReadBudget, 
         return PacketDiff('check_failed')
 
 
-async def evaluate(*, mode, uid, cid, source, device, paths, store) -> str:
+async def evaluate(*, mode, uid, cid, source, device, paths, store, attestation=None) -> str:
     """Count one verdict for ``mode`` (shadow or enforce) and return its state. Never raises."""
     if not _slot.acquire(blocking=False):
         metrics.packet_diff.labels(mode, 'skipped_busy').inc()
@@ -178,7 +184,9 @@ async def evaluate(*, mode, uid, cid, source, device, paths, store) -> str:
         metrics.packet_diff_fetch_bytes.inc(budget.received_bytes)
 
     task = asyncio.ensure_future(
-        run_blocking(sync_executor, verdict, paths, uid, cid, source, device, store, budget, mode == 'enforce')
+        run_blocking(
+            sync_executor, verdict, paths, uid, cid, source, device, store, budget, mode == 'enforce', attestation
+        )
     )
     task.add_done_callback(finished)
     try:
