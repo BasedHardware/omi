@@ -18,6 +18,7 @@ from config.home import home_receipt_known_dirty_skip_enabled
 from database.batch_account_authority_schema import USER_POLICY_FIELDS
 
 from database.home_feed_fields import LIST_TRANSCRIPT, LIST_TRANSCRIPT_SOURCE_VERSION as LIST_SOURCE_VERSION
+
 if TYPE_CHECKING:
     from google.cloud.firestore_v1.types import Document, DocumentMask, Value, Write
 else:
