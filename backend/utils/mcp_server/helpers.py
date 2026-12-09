@@ -25,7 +25,7 @@ def parse_mcp_date(value: Optional[str], field: str) -> Optional[datetime]:
         return None
     try:
         return parse_date_only_utc(value)
-    except ValueError:
+    except (TypeError, ValueError):
         raise ToolExecutionError(f"Invalid {field} format: '{value}'. Expected YYYY-MM-DD.", code=-32602)
 
 
