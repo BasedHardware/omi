@@ -29,6 +29,7 @@ def python_read_site():
         frame = frame.f_back
     return ''
 
+
 _ACTIVE_STATE = None
 _ACTIVE_LOCK = Lock()
 _METER_SUSPENDED = ContextVar('finalization_replay_meter_suspended', default=False)

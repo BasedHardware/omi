@@ -41,6 +41,7 @@ class PrivacySources:
             with self.lock:
                 self.counts[operation, site] += count
 
+
 # Bound loopback calls to less than the worker subprocess timeout. grpcio
 # 1.66 returns a finite-looking seconds value (~9e18) when the incoming RPC
 # has no deadline. Passing that value to another RPC immediately expires it.
