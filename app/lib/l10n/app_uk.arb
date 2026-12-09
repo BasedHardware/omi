@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Резервні копії збережених розмов",
     "homeLockedTitle": "{count, plural, =1{1 запис очікує} other{{count} записів очікують}}",
     "homeLockedSubtitle": "Надійно збережено · розблокуйте, щоб прочитати",
-    "homeLockedSubtitleNoPlans": "Надійно збережено до відновлення вашої квоти",
+    "homeLockedSubtitleNoPlans": "Надійно збережені · перейдіть на вищий тариф для обробки",
     "homeTakingLonger": "Триває довше, ніж зазвичай",
     "homeFinishingOpensWhenReady": "Відкриється одразу, як буде готово",
     "activityOnThisPhone": "На цьому телефоні",

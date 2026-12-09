@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "Varnostne kopije shranjenih pogovorov",
     "homeLockedTitle": "{count, plural, =1{1 čakajoči posnetek} other{Čakajoči posnetki: {count}}}",
     "homeLockedSubtitle": "Varno shranjeno · odklenite za branje",
-    "homeLockedSubtitleNoPlans": "Varno shranjeno, dokler se vaša omejitev ne obnovi",
+    "homeLockedSubtitleNoPlans": "Varno shranjeni · nadgradi za obdelavo",
     "homeTakingLonger": "Traja dlje kot običajno",
     "homeFinishingOpensWhenReady": "Odpre se takoj, ko bo pripravljen",
     "activityOnThisPhone": "Na tem telefonu",

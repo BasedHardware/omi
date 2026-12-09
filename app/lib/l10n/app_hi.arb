@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "सेव की गई बातचीत की बैकअप कॉपी",
     "homeLockedTitle": "{count, plural, =1{1 रिकॉर्डिंग प्रतीक्षा पर है} other{{count} रिकॉर्डिंग प्रतीक्षा पर हैं}}",
     "homeLockedSubtitle": "सुरक्षित रखी गई · पढ़ने के लिए अनलॉक करें",
-    "homeLockedSubtitleNoPlans": "आपकी सीमा रीसेट होने तक सुरक्षित रखी गई",
+    "homeLockedSubtitleNoPlans": "सुरक्षित रखी गईं · प्रोसेस करने के लिए अपग्रेड करें",
     "homeTakingLonger": "सामान्य से ज़्यादा समय लग रहा है",
     "homeFinishingOpensWhenReady": "तैयार होते ही खुल जाएगी",
     "activityOnThisPhone": "इस फ़ोन पर",

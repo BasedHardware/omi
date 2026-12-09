@@ -16151,7 +16151,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get homeLockedSubtitle => 'Sicher aufbewahrt · zum Lesen freischalten';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Sicher aufbewahrt, bis sich Ihr Limit zurücksetzt';
+  String get homeLockedSubtitleNoPlans => 'Sicher aufbewahrt · Upgrade zur Verarbeitung';
 
   @override
   String get homeTakingLonger => 'Dauert länger als gewöhnlich';

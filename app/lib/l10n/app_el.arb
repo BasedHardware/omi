@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Αντίγραφα ασφαλείας αποθηκευμένων συνομιλιών",
     "homeLockedTitle": "{count, plural, =1{1 ηχογράφηση σε αναμονή} other{{count} ηχογραφήσεις σε αναμονή}}",
     "homeLockedSubtitle": "Ασφαλώς αποθηκευμένη · ξεκλειδώστε για ανάγνωση",
-    "homeLockedSubtitleNoPlans": "Ασφαλώς αποθηκευμένη μέχρι να ανανεωθεί το όριό σας",
+    "homeLockedSubtitleNoPlans": "Διατηρούνται με ασφάλεια · αναβαθμίστε για επεξεργασία",
     "homeTakingLonger": "Αργεί περισσότερο από το συνηθισμένο",
     "homeFinishingOpensWhenReady": "Ανοίγει μόλις είναι έτοιμη",
     "activityOnThisPhone": "Σε αυτό το τηλέφωνο",

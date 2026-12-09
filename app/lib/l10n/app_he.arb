@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "עותקי גיבוי של שיחות שנשמרו",
     "homeLockedTitle": "{count, plural, =1{הקלטה אחת ממתינה} other{{count} הקלטות ממתינות}}",
     "homeLockedSubtitle": "נשמרה בבטחה · בטל נעילה כדי לקרוא",
-    "homeLockedSubtitleNoPlans": "נשמרה בבטחה עד שהמגבלה שלך מתאפסת",
+    "homeLockedSubtitleNoPlans": "נשמרות בבטחה · שדרג לעיבוד",
     "homeTakingLonger": "לוקח יותר זמן מהרגיל",
     "homeFinishingOpensWhenReady": "תיפתח ברגע שתהיה מוכנה",
     "activityOnThisPhone": "בטלפון הזה",

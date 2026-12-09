@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Copie di backup delle conversazioni salvate",
     "homeLockedTitle": "{count, plural, =1{1 registrazione in attesa} other{{count} registrazioni in attesa}}",
     "homeLockedSubtitle": "Conservate al sicuro · sblocca per leggere",
-    "homeLockedSubtitleNoPlans": "Conservate al sicuro finché il tuo limite non si azzera",
+    "homeLockedSubtitleNoPlans": "Al sicuro · passa a un piano superiore per elaborarle",
     "homeTakingLonger": "Richiede più tempo del solito",
     "homeFinishingOpensWhenReady": "Si aprirà appena sarà pronta",
     "activityOnThisPhone": "Su questo telefono",

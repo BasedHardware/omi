@@ -16164,7 +16164,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get homeLockedSubtitle => 'Conservée en sécurité · déverrouiller pour lire';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Conservée en sécurité jusqu\'à la réinitialisation de votre quota';
+  String get homeLockedSubtitleNoPlans => 'Conservés en sécurité · passez à une offre supérieure pour les traiter';
 
   @override
   String get homeTakingLonger => 'Prend plus de temps que d\'habitude';

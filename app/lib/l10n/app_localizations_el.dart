@@ -16138,7 +16138,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get homeLockedSubtitle => 'Ασφαλώς αποθηκευμένη · ξεκλειδώστε για ανάγνωση';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Ασφαλώς αποθηκευμένη μέχρι να ανανεωθεί το όριό σας';
+  String get homeLockedSubtitleNoPlans => 'Διατηρούνται με ασφάλεια · αναβαθμίστε για επεξεργασία';
 
   @override
   String get homeTakingLonger => 'Αργεί περισσότερο από το συνηθισμένο';

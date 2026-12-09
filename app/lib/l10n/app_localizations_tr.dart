@@ -16038,7 +16038,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get homeLockedSubtitle => 'Güvenle saklandı · okumak için kilidini açın';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Kotanız yenilenene kadar güvenle saklandı';
+  String get homeLockedSubtitleNoPlans => 'Güvenle saklandı · İşlemek için yükseltin';
 
   @override
   String get homeTakingLonger => 'Normalden daha uzun sürüyor';

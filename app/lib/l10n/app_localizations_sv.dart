@@ -16036,7 +16036,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get homeLockedSubtitle => 'Sparas säkert · lås upp för att läsa';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Sparas säkert tills din gräns nollställs';
+  String get homeLockedSubtitleNoPlans => 'Förvaras säkert · uppgradera för att bearbeta';
 
   @override
   String get homeTakingLonger => 'Tar längre tid än vanligt';

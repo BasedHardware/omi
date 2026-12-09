@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Tallennettujen keskustelujen varmuuskopiot",
     "homeLockedTitle": "{count, plural, =1{1 nauhoitus odottaa} other{{count} nauhoitusta odottaa}}",
     "homeLockedSubtitle": "Turvassa · avaa lukeaksesi",
-    "homeLockedSubtitleNoPlans": "Turvassa, kunnes kiintiösi nollautuu",
+    "homeLockedSubtitleNoPlans": "Turvallisesti tallessa · päivitä tilauksesi käsittelyä varten",
     "homeTakingLonger": "Kestää tavallista kauemmin",
     "homeFinishingOpensWhenReady": "Aukeaa heti, kun se on valmis",
     "activityOnThisPhone": "Tässä puhelimessa",

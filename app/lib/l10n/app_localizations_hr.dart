@@ -16063,7 +16063,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get homeLockedSubtitle => 'Sigurno spremljeno · otključaj za čitanje';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Sigurno spremljeno dok se ne obnovi tvoja kvota';
+  String get homeLockedSubtitleNoPlans => 'Sigurno sačuvane · nadogradi za obradu';
 
   @override
   String get homeTakingLonger => 'Traje dulje nego obično';

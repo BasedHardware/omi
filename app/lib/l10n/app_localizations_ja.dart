@@ -15787,7 +15787,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get homeLockedSubtitle => '安全に保管中 · ロック解除して読む';
 
   @override
-  String get homeLockedSubtitleNoPlans => '利用枠がリセットされるまで安全に保管されます';
+  String get homeLockedSubtitleNoPlans => '安全に保管 · 処理にはアップグレード';
 
   @override
   String get homeTakingLonger => '通常より時間がかかっています';

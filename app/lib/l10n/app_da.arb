@@ -4799,7 +4799,7 @@
     "syncDetailsBeingChecked": "Sikkerhedskopier af gemte samtaler",
     "homeLockedTitle": "{count, plural, =1{1 optagelse venter} other{{count} optagelser venter}}",
     "homeLockedSubtitle": "Gemt sikkert · lås op for at læse",
-    "homeLockedSubtitleNoPlans": "Gemt sikkert, indtil din grænse nulstilles",
+    "homeLockedSubtitleNoPlans": "Opbevaret sikkert · opgrader for at behandle",
     "homeTakingLonger": "Tager længere tid end sædvanligt",
     "homeFinishingOpensWhenReady": "Åbner, så snart den er klar",
     "activityOnThisPhone": "På denne telefon",

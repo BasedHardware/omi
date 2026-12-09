@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Salinan sandaran perbualan yang disimpan",
     "homeLockedTitle": "{count, plural, =1{1 rakaman menunggu} other{{count} rakaman menunggu}}",
     "homeLockedSubtitle": "Disimpan dengan selamat · buka kunci untuk baca",
-    "homeLockedSubtitleNoPlans": "Disimpan dengan selamat sehingga had anda ditetapkan semula",
+    "homeLockedSubtitleNoPlans": "Disimpan dengan selamat · naik taraf untuk diproses",
     "homeTakingLonger": "Mengambil masa lebih lama daripada biasa",
     "homeFinishingOpensWhenReady": "Akan dibuka sebaik sahaja siap",
     "activityOnThisPhone": "Pada telefon ini",

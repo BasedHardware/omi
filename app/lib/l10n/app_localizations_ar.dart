@@ -15933,7 +15933,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get homeLockedSubtitle => 'محفوظة بأمان · افتح القفل للقراءة';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'محفوظة بأمان حتى تتجدد حصتك';
+  String get homeLockedSubtitleNoPlans => 'محفوظة بأمان · قم بالترقية للمعالجة';
 
   @override
   String get homeTakingLonger => 'يستغرق وقتًا أطول من المعتاد';

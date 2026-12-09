@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Copii de rezervă ale conversațiilor salvate",
     "homeLockedTitle": "{count, plural, =1{1 înregistrare în așteptare} other{{count} înregistrări în așteptare}}",
     "homeLockedSubtitle": "Păstrate în siguranță · deblochează pentru a citi",
-    "homeLockedSubtitleNoPlans": "Păstrate în siguranță până la reînnoirea limitei",
+    "homeLockedSubtitleNoPlans": "Păstrate în siguranță · treci la un plan superior pentru procesare",
     "homeTakingLonger": "Durează mai mult decât de obicei",
     "homeFinishingOpensWhenReady": "Se deschide imediat ce este gata",
     "activityOnThisPhone": "Pe acest telefon",

@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Záložní kopie uložených konverzací",
     "homeLockedTitle": "{count, plural, =1{1 nahrávka čeká} other{{count} nahrávek čeká}}",
     "homeLockedSubtitle": "Bezpečně uloženo · odemkněte pro čtení",
-    "homeLockedSubtitleNoPlans": "Bezpečně uloženo, dokud se váš limit neobnoví",
+    "homeLockedSubtitleNoPlans": "Bezpečně uloženy · upgradujte ke zpracování",
     "homeTakingLonger": "Trvá to déle než obvykle",
     "homeFinishingOpensWhenReady": "Otevře se, jakmile bude připravena",
     "activityOnThisPhone": "V tomto telefonu",

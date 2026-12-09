@@ -16029,7 +16029,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get homeLockedSubtitle => 'Trygt lagret · lås opp for å lese';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Trygt lagret til grensen din nullstilles';
+  String get homeLockedSubtitleNoPlans => 'Trygt lagret · oppgrader for å behandle';
 
   @override
   String get homeTakingLonger => 'Tar lenger tid enn vanlig';

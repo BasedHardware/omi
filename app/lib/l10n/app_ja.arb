@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "保存済みの会話のバックアップ",
     "homeLockedTitle": "{count, plural, =1{1件の録音が待機中} other{{count}件の録音が待機中}}",
     "homeLockedSubtitle": "安全に保管中 · ロック解除して読む",
-    "homeLockedSubtitleNoPlans": "利用枠がリセットされるまで安全に保管されます",
+    "homeLockedSubtitleNoPlans": "安全に保管 · 処理にはアップグレード",
     "homeTakingLonger": "通常より時間がかかっています",
     "homeFinishingOpensWhenReady": "準備ができ次第開きます",
     "activityOnThisPhone": "この端末のみ",

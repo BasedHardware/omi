@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Bản sao lưu của các cuộc trò chuyện đã lưu",
     "homeLockedTitle": "{count, plural, =1{1 bản ghi âm đang chờ} other{{count} bản ghi âm đang chờ}}",
     "homeLockedSubtitle": "Được lưu an toàn · Mở khóa để đọc",
-    "homeLockedSubtitleNoPlans": "Được lưu an toàn cho đến khi hạn mức của bạn được đặt lại",
+    "homeLockedSubtitleNoPlans": "Được lưu trữ an toàn · Nâng cấp để xử lý",
     "homeTakingLonger": "Mất lâu hơn bình thường",
     "homeFinishingOpensWhenReady": "Sẽ mở ngay khi sẵn sàng",
     "activityOnThisPhone": "Trên điện thoại này",

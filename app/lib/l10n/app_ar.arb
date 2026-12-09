@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "نسخ احتياطية للمحادثات المحفوظة",
     "homeLockedTitle": "{count, plural, =1{تسجيل واحد في الانتظار} other{{count} تسجيلات في الانتظار}}",
     "homeLockedSubtitle": "محفوظة بأمان · افتح القفل للقراءة",
-    "homeLockedSubtitleNoPlans": "محفوظة بأمان حتى تتجدد حصتك",
+    "homeLockedSubtitleNoPlans": "محفوظة بأمان · قم بالترقية للمعالجة",
     "homeTakingLonger": "يستغرق وقتًا أطول من المعتاد",
     "homeFinishingOpensWhenReady": "ستُفتح بمجرد أن تجهز",
     "activityOnThisPhone": "على هذا الهاتف",

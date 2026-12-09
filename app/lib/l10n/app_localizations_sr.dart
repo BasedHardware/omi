@@ -16034,7 +16034,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String get homeLockedSubtitle => 'Безбедно сачувано · откључајте да бисте прочитали';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Безбедно сачувано до обнове лимита';
+  String get homeLockedSubtitleNoPlans => 'Безбедно сачувани · надогради за обраду';
 
   @override
   String get homeTakingLonger => 'Траје дуже него обично';

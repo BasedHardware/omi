@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "نسخه‌های پشتیبان گفتگوهای ذخیره‌شده",
     "homeLockedTitle": "{count, plural, =1{1 ضبط در انتظار} other{{count} ضبط در انتظار}}",
     "homeLockedSubtitle": "ایمن نگهداری شده · برای خواندن باز کنید",
-    "homeLockedSubtitleNoPlans": "ایمن نگهداری شده تا زمان تمدید سهمیه شما",
+    "homeLockedSubtitleNoPlans": "ایمن نگه داشته شده · برای پردازش ارتقا دهید",
     "homeTakingLonger": "بیشتر از معمول طول می‌کشد",
     "homeFinishingOpensWhenReady": "به محض آماده شدن باز می‌شود",
     "activityOnThisPhone": "روی این گوشی",

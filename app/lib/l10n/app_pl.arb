@@ -4792,7 +4792,7 @@
     "syncDetailsBeingChecked": "Kopie zapasowe zapisanych rozmów",
     "homeLockedTitle": "{count, plural, =1{1 oczekujące nagranie} other{Oczekujące nagrania: {count}}}",
     "homeLockedSubtitle": "Bezpiecznie przechowywane · odblokuj, aby przeczytać",
-    "homeLockedSubtitleNoPlans": "Bezpiecznie przechowywane do odnowienia limitu",
+    "homeLockedSubtitleNoPlans": "Bezpiecznie zapisane · przejdź na wyższy plan, aby przetworzyć",
     "homeTakingLonger": "Trwa to dłużej niż zwykle",
     "homeFinishingOpensWhenReady": "Otworzy się, gdy tylko będzie gotowa",
     "activityOnThisPhone": "Na tym telefonie",

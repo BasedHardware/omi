@@ -16058,7 +16058,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get homeLockedSubtitle => 'Salvas com segurança · desbloqueie para ler';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Salvas com segurança até seu limite ser renovado';
+  String get homeLockedSubtitleNoPlans => 'Guardadas em segurança · faça upgrade para processar';
 
   @override
   String get homeTakingLonger => 'Está demorando mais do que o normal';

@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "సేవ్ చేసిన సంభాషణల బ్యాకప్ కాపీలు",
     "homeLockedTitle": "{count, plural, =1{1 రికార్డింగ్ వేచి ఉంది} other{{count} రికార్డింగ్‌లు వేచి ఉన్నాయి}}",
     "homeLockedSubtitle": "సురక్షితంగా ఉంచబడింది · చదవడానికి అన్‌లాక్ చేయండి",
-    "homeLockedSubtitleNoPlans": "మీ కేటాయింపు రీసెట్ అయ్యే వరకు సురక్షితంగా ఉంచబడుతుంది",
+    "homeLockedSubtitleNoPlans": "సురక్షితంగా ఉంచబడింది · ప్రక్రియ చేయడానికి అప్‌గ్రేడ్ చేయండి",
     "homeTakingLonger": "సాధారణం కంటే ఎక్కువ సమయం పడుతోంది",
     "homeFinishingOpensWhenReady": "సిద్ధమవగానే తెరుచుకుంటుంది",
     "activityOnThisPhone": "ఈ ఫోన్‌లో",
