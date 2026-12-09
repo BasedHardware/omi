@@ -78,6 +78,7 @@ INCUMBENT_EVIDENCE = {
     "receipt_artifact_id": 16227862076,
 }
 BASELINES = (BASELINE, SCA_6392_BASELINE, INCUMBENT_IMAGE)
+PROTECTED_ROLLBACK_BASELINES = (SCA_6392_BASELINE, INCUMBENT_IMAGE)
 REQUIRED_FIXES = (
     "8609f6c25c6c4d6586dbc87c17e75e59a66b8f1f",  # #25779
     "b3e8f449964e0afd801305d5199fe7b9d9e784a2",  # #26249
@@ -397,7 +398,7 @@ def validate_packet(packet, mode, workflow_sha, run_id):
     references = {}
     if mode in {"canary", "promote"}:
         references = {"reviewed_preview": "reviewed_forward_preview_missing", "canary": "canary_evidence_missing"}
-    if mode == "rollback" and prior == SCA_6392_BASELINE:
+    if mode == "rollback" and prior in PROTECTED_ROLLBACK_BASELINES:
         references = {"promotion": "protected_promotion_missing"}
     require(
         packet.get("schema") == 2
@@ -1133,7 +1134,7 @@ def reverse_once(live, writer, before, candidate, result, *, trigger):
 
 
 def check_rollback_promotion(packet, result):
-    """Bind the SCA-6392 inverse to a successful protected image-only promotion."""
+    """Bind the inverse to the successful protected image-only promotion it reverses."""
     run_id = packet["promotion"]["run_id"]
     metadata = workflow_run_metadata(run_id, PROMOTION_WORKFLOW)
     approvers = run_approvals(run_id)
@@ -1158,7 +1159,7 @@ def rollback(packet, live, writer, result):
     prior = packet["prior_image"]
     candidate = packet["candidate_image"]
     promotion = None
-    if prior == SCA_6392_BASELINE:
+    if prior in PROTECTED_ROLLBACK_BASELINES:
         result["stage"] = "verify_protected_promotion"
         promotion = check_rollback_promotion(packet, result)
     result["stage"] = "verify_baseline_registry"

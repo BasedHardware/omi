@@ -322,41 +322,72 @@ class ImageOnlyTest(unittest.TestCase):
         self.assertTrue(all([op["op"] for op in ops] == ["test"] * 4 + ["replace"] for ops in patches))
 
     def test_sca_6392_rollback_restores_exact_digest_from_protected_promotion(self):
-        prior = control.SCA_6392_BASELINE
+        self.assert_protected_rollback_restores_exact_digest(control.SCA_6392_BASELINE)
+
+    def test_incumbent_rollback_restores_exact_digest_from_protected_promotion(self):
+        self.assert_protected_rollback_restores_exact_digest(control.INCUMBENT_IMAGE)
+
+    def assert_protected_rollback_restores_exact_digest(self, prior):
+        lineage = {"image": control.INCUMBENT_IMAGE, "promotion_run_id": control.INCUMBENT_EVIDENCE["promotion_run_id"]}
+        self.enterContext(patch.object(control, "check_incumbent_baseline", return_value=lineage))
         self.fake.target["spec"]["template"]["spec"]["containers"][1]["image"] = prior
         forward_packet = self.promote_packet() | {"prior_image": prior}
         forward = self.result("promote") | control.evidence_binding(forward_packet)
         control.execute("promote", forward_packet, self.live, forward, writer=self.writer)
         self.assertEqual(forward["live_inverse_server_dry_run"], "PASS")
 
-        reverse_packet = packet_for("rollback") | {"prior_image": prior, "promotion": {"run_id": forward["run_id"]}}
+        promotion_run = forward["run_id"]
+        reverse_packet = packet_for("rollback") | {"prior_image": prior, "promotion": {"run_id": promotion_run}}
         receipt = forward | {"schema": 2, "stage": "complete", "status": "PASS"}
         valid = self.result("rollback") | {"run_id": 101, "workflow_sha": CANARY_WORKFLOW_SHA}
         valid.update(control.evidence_binding(reverse_packet))
-        self.command.return_value = prior.split("@")[1]
+        metadata = run_metadata(promotion_run)
+
+        def command(args, reason, **_kwargs):
+            if reason == "evidence_workflow_unavailable":
+                return str(metadata["workflow_id"])
+            if reason == "evidence_run_unavailable":
+                self.assertTrue(args[-1].endswith(f"/actions/runs/{promotion_run}"))
+                return json.dumps(metadata)
+            return prior.split("@")[1]
+
+        self.command.side_effect = command
+        self.fake.requests.clear()
         with (
-            patch.object(control, "workflow_run_metadata", return_value={"head_sha": WORKFLOW_SHA}),
             patch.object(control, "run_approvals", return_value=["release"]),
-            patch.object(control, "download_receipt", return_value=receipt),
+            patch.object(control, "download_receipt", return_value=receipt) as download,
             patch.object(
                 control, "accepted_workflow_revision", side_effect=helper.Refused("evidence_workflow_revision_changed")
             ),
         ):
-            receipt["mode"] = "helm"
-            with self.assertRaisesRegex(helper.Refused, "protected_promotion_mismatch"):
+            metadata["conclusion"] = "failure"
+            with self.assertRaisesRegex(helper.Refused, "evidence_run_not_successful"):
                 control.execute("rollback", reverse_packet, self.live, dict(valid), writer=self.writer)
-            receipt["mode"] = "promote"
-            original_hash = receipt["serving_template_sha256"]
-            receipt["serving_template_sha256"] = "f" * 64
-            with self.assertRaisesRegex(helper.Refused, "protected_promotion_state_changed"):
-                control.execute("rollback", reverse_packet, self.live, dict(valid), writer=self.writer)
-            receipt["serving_template_sha256"] = original_hash
-            self.assertEqual(len(live_patches(self.fake)), 1)
+            download.assert_not_called()
+            metadata["conclusion"] = "success"
+            for field, value, reason in (
+                ("mode", "helm", "protected_promotion_mismatch"),
+                ("candidate_image", prior, "protected_promotion_mismatch"),
+                ("serving_deployment_uid", "replacement-uid", "protected_promotion_state_changed"),
+                ("namespace_uid", "replacement-namespace", "protected_promotion_state_changed"),
+                ("serving_template_sha256", "f" * 64, "protected_promotion_state_changed"),
+                ("dependencies_sha256", "f" * 64, "protected_promotion_state_changed"),
+            ):
+                with self.subTest(field=field):
+                    download.return_value = receipt | {field: value}
+                    with self.assertRaisesRegex(helper.Refused, reason):
+                        control.execute("rollback", reverse_packet, self.live, dict(valid), writer=self.writer)
+            self.assertFalse(any(ops and ops[0]["op"] == "test" for _, ops in self.fake.requests))
+            download.return_value = receipt
             control.execute("rollback", reverse_packet, self.live, valid, writer=self.writer)
+            download.assert_called_with(promotion_run)
 
+        self.assertEqual(valid["promotion_run_id"], promotion_run)
+        if prior == control.INCUMBENT_IMAGE:
+            self.assertEqual(valid["incumbent_baseline"], lineage)
         self.assertEqual(valid["serving_image"], prior)
         self.assertEqual(valid["live_inverse_server_dry_run"], "PASS")
-        self.assertEqual([ops[-1]["value"] for ops in live_patches(self.fake)], [CANDIDATE, prior])
+        self.assertEqual([ops[-1]["value"] for ops in live_patches(self.fake)], [prior])
 
     def test_promote_and_canary_refuse_when_the_effective_environment_differs(self):
         self.environment.side_effect = helper.Refused("effective_environment_differs")
@@ -653,7 +684,11 @@ class ImageOnlyTest(unittest.TestCase):
     def test_the_incumbent_prior_is_a_named_baseline_not_a_free_digest(self):
         dispatch = {"id": 100, "status": "in_progress", "conclusion": None}
         packet = packet_for("rollback") | {"prior_image": control.INCUMBENT_IMAGE}
-        with patch.object(control, "workflow_run_metadata", return_value=dispatch):
+        with patch.object(control, "workflow_run_metadata", return_value=dispatch) as fetch:
+            with self.assertRaisesRegex(helper.Refused, "protected_evidence_mismatch"):
+                control.validate_packet(packet, "rollback", WORKFLOW_SHA, 100)
+            fetch.assert_not_called()
+            packet["promotion"] = {"run_id": 99}
             control.validate_packet(packet, "rollback", WORKFLOW_SHA, 100)
             control.validate_packet(
                 packet_for("preview") | {"prior_image": control.INCUMBENT_IMAGE}, "preview", WORKFLOW_SHA, 100
