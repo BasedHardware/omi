@@ -4035,7 +4035,7 @@ environments:
             value: ''
           GO_QUEUE_ERASE_REQUIRED:
             source: literal
-            value: 'false'
+            value: 'true'
     region: us-central1
     desktop_backend:
       env:
@@ -4600,6 +4600,18 @@ environments:
             GO_BATCH_WORKERD_AUDIENCE:
               value: https://workerd-intake.internal.omi.me
               category: service_auth
+            GO_QUEUE_ERASE_URL:
+              value: https://workerd-erase.internal.omi.me/internal/v1/tenant-erase
+              category: service_discovery
+            GO_QUEUE_ERASE_AUDIENCE:
+              value: https://workerd-erase.internal.omi.me
+              category: service_auth
+            GO_QUEUE_ERASE_RECOVERY_SCHEMA:
+              value: public
+              category: service_discovery
+            GO_QUEUE_ERASE_RECOVERY_QUEUE_ID:
+              value: bc63e993453db16f561636213492641441614cc3334787ceca1c2d2bad530cda
+              category: service_auth
             OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
             LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
@@ -4926,7 +4938,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
-            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
+            GO_QUEUE_ERASE_REQUIRED: {value: 'true', category: rollout}
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
         backend-sync:
           capabilities:
@@ -5295,6 +5307,18 @@ environments:
             GO_BATCH_WORKERD_AUDIENCE:
               value: https://workerd-intake.internal.omi.me
               category: service_auth
+            GO_QUEUE_ERASE_URL:
+              value: https://workerd-erase.internal.omi.me/internal/v1/tenant-erase
+              category: service_discovery
+            GO_QUEUE_ERASE_AUDIENCE:
+              value: https://workerd-erase.internal.omi.me
+              category: service_auth
+            GO_QUEUE_ERASE_RECOVERY_SCHEMA:
+              value: public
+              category: service_discovery
+            GO_QUEUE_ERASE_RECOVERY_QUEUE_ID:
+              value: bc63e993453db16f561636213492641441614cc3334787ceca1c2d2bad530cda
+              category: service_auth
             OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
             LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
@@ -5601,7 +5625,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
-            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
+            GO_QUEUE_ERASE_REQUIRED: {value: 'true', category: rollout}
           flags:
             --timeout: 3600s
           forbidden_env:
@@ -5958,6 +5982,18 @@ environments:
             GO_BATCH_WORKERD_AUDIENCE:
               value: https://workerd-intake.internal.omi.me
               category: service_auth
+            GO_QUEUE_ERASE_URL:
+              value: https://workerd-erase.internal.omi.me/internal/v1/tenant-erase
+              category: service_discovery
+            GO_QUEUE_ERASE_AUDIENCE:
+              value: https://workerd-erase.internal.omi.me
+              category: service_auth
+            GO_QUEUE_ERASE_RECOVERY_SCHEMA:
+              value: public
+              category: service_discovery
+            GO_QUEUE_ERASE_RECOVERY_QUEUE_ID:
+              value: bc63e993453db16f561636213492641441614cc3334787ceca1c2d2bad530cda
+              category: service_auth
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
@@ -6254,7 +6290,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
-            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
+            GO_QUEUE_ERASE_REQUIRED: {value: 'true', category: rollout}
           provisional: true
           forbidden_env:
           - SYNC_LEGACY_FRESH_ENABLED
@@ -6590,6 +6626,18 @@ environments:
             GO_BATCH_WORKERD_AUDIENCE:
               value: https://workerd-intake.internal.omi.me
               category: service_auth
+            GO_QUEUE_ERASE_URL:
+              value: https://workerd-erase.internal.omi.me/internal/v1/tenant-erase
+              category: service_discovery
+            GO_QUEUE_ERASE_AUDIENCE:
+              value: https://workerd-erase.internal.omi.me
+              category: service_auth
+            GO_QUEUE_ERASE_RECOVERY_SCHEMA:
+              value: public
+              category: service_discovery
+            GO_QUEUE_ERASE_RECOVERY_QUEUE_ID:
+              value: bc63e993453db16f561636213492641441614cc3334787ceca1c2d2bad530cda
+              category: service_auth
             OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
             LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
@@ -6881,7 +6929,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
-            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
+            GO_QUEUE_ERASE_REQUIRED: {value: 'true', category: rollout}
           forbidden_env:
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
@@ -7479,7 +7527,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
-            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
+            GO_QUEUE_ERASE_REQUIRED: {value: 'true', category: rollout}
           forbidden_env:
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
@@ -7497,6 +7545,10 @@ environments:
           - HOSTED_DIARIZATION_API_URL
           - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
           - GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+          - GO_QUEUE_ERASE_URL
+          - GO_QUEUE_ERASE_AUDIENCE
+          - GO_QUEUE_ERASE_RECOVERY_SCHEMA
+          - GO_QUEUE_ERASE_RECOVERY_QUEUE_ID
           - GO_BATCH_SESSION_EDGE_KEY
           - GO_BATCH_SESSION_UID_ALLOWLIST
           - GO_BATCH_WORKERD_URL

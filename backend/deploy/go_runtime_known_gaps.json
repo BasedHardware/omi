@@ -10,26 +10,6 @@
       "key": "workerd-vendor-key-optional|prod|SONIOX_API_KEY",
       "issue": "SCA-4373",
       "why": "The Soniox key is an optional secretKeyRef, so a pod without it drops the soniox vendor route silently; make it required or ExternalSecret-backed."
-    },
-    {
-      "key": "go-env-undeclared|cloud_run|GO_QUEUE_ERASE_URL",
-      "issue": "SCA-4373",
-      "why": "The Python erase executor reads the workerd erase endpoint, but prod Cloud Run never declares it."
-    },
-    {
-      "key": "go-env-undeclared|cloud_run|GO_QUEUE_ERASE_AUDIENCE",
-      "issue": "SCA-4373",
-      "why": "The Python erase executor reads the workerd erase OIDC audience, but prod Cloud Run never declares it."
-    },
-    {
-      "key": "go-env-undeclared|cloud_run|GO_QUEUE_ERASE_RECOVERY_QUEUE_ID",
-      "issue": "SCA-4373",
-      "why": "Erase recovery needs the queue fingerprint beside GO_QUEUE_ERASE_RECOVERY_DATABASE_URL; prod declares only the URL, so recovery stays off."
-    },
-    {
-      "key": "go-env-undeclared|cloud_run|GO_QUEUE_ERASE_RECOVERY_SCHEMA",
-      "issue": "SCA-4373",
-      "why": "Erase recovery needs the queue schema beside GO_QUEUE_ERASE_RECOVERY_DATABASE_URL; prod does not declare it."
     }
   ]
 }
