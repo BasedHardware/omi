@@ -24,6 +24,11 @@ checks:
     triggers: [".github/scripts/worker_env_only.py", ".github/scripts/worker_env_fixture_inverse.py", ".github/scripts/test_worker_env_only.py", ".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-6559: prove the production env rehearsals and isolated fixture inverses are server-dry-run only and refuse drift"
+  - id: worker-env-primary-tests
+    command: ["python3", ".github/scripts/test_worker_env_primary.py"]
+    triggers: [".github/scripts/worker_env_primary.py", ".github/scripts/test_worker_env_primary.py", ".github/scripts/worker_depth_only.py", ".github/scripts/worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml", "backend/charts/batch-pipeline-worker/**"]
+    lanes: ["local", "ci"]
+    reason: "SCA-5990: prove the primary-only env CAS writes only the primary, takes its value from the reviewed chart, refuses CAS or T4 drift and runs the rehearsed inverse on a failed roll"
   - id: batch-pipeline-tuning-disclosure
     command: ["python3", ".github/scripts/check_batch_tuning_disclosure.py", "--base", "{base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}", "--run-tests"]
     triggers: ["backend/config/batch_pipeline.py", "backend/utils/batch_pipeline/**", "backend/charts/batch-pipeline-worker/**", "backend/charts/pusher/**", "backend/utils/pusher_*.py", ".github/scripts/*check_batch_tuning_disclosure.py", ".github/checks-manifest.yaml"]
