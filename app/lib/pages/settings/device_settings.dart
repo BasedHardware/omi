@@ -11,6 +11,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
+import 'package:omi/pages/settings/device/bee_audio_key_page.dart';
 import 'package:omi/pages/settings/device/device_catching_up_card.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
@@ -563,6 +564,14 @@ class _DeviceSettingsState extends State<DeviceSettings> {
             leading: const FaIcon(FontAwesomeIcons.rotateLeft),
             title: l10n.rollbackToStableFirmware,
             onTap: () => _confirmRollback(provider),
+          ),
+        // Bee firmware 0.6.1+ encrypts audio; the key is imported here.
+        if (paired?.type == DeviceType.bee)
+          OmiSettingsRow(
+            key: const Key('bee_audio_key'),
+            leading: const FaIcon(FontAwesomeIcons.key),
+            title: 'Bee audio key',
+            onTap: () => routeToPage(context, const BeeAudioKeyPage()),
           ),
         OmiSettingsRow(
           leading: const FaIcon(FontAwesomeIcons.sdCard),

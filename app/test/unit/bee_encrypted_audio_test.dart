@@ -1,0 +1,241 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/devices/bee_key_store.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
+import 'package:omi/services/devices/connectors/bee_protocol.dart';
+import 'package:omi/services/devices/transports/device_transport.dart';
+
+// Test vectors below were generated with Python's `cryptography` package
+// (AES-128 in CTR mode, counter = nonce(12) || sequence(4, big-endian)).
+// The NIST vector is SP 800-38A, F.5.1 (CTR-AES128.Encrypt), block 1.
+
+class _NullTransport extends DeviceTransport {
+  @override
+  String get deviceId => 'test-bee-device';
+  @override
+  Future<void> connect() async {}
+  @override
+  Future<void> disconnect() async {}
+  @override
+  Future<bool> isConnected() async => true;
+  @override
+  Future<bool> ping() async => true;
+  @override
+  Stream<List<int>> getCharacteristicStream(String s, String c) => const Stream.empty();
+  @override
+  Future<List<int>> readCharacteristic(String s, String c) async => [];
+  @override
+  Future<void> writeCharacteristic(String s, String c, List<int> d) async {}
+  @override
+  Stream<DeviceTransportState> get connectionStateStream => const Stream.empty();
+  @override
+  Future<void> dispose() async {}
+}
+
+List<int> _hex(String s) => [for (var i = 0; i < s.length; i += 2) int.parse(s.substring(i, i + 2), radix: 16)];
+
+const vKey = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f];
+const vNonce = [0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac];
+// 108-byte test token: magic, device id, then vKey at bytes 12..27, then filler.
+final vToken = _hex(
+    'beef00010102030405060708101112131415161718191a1b1c1d1e1f3333333333333333333333333333333355555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555');
+const vCounterA = [0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0x00, 0x00, 0x00, 0x01];
+const vSeqA = 0x00000001;
+final vPlainA = _hex('01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b12');
+final vCipherA = _hex('b9719211ac79672f913868be34afed4b43d4e72c626820748d9bbb2d42e6bae2662dc5393500e5e0');
+const vCounterB = [0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0x00, 0xab, 0xcd, 0xef];
+const vSeqB = 0x00abcdef;
+const vPlainB = [0xef, 0xf6, 0xfd, 0x04, 0x0b];
+const vCipherB = [0x74, 0xf6, 0x9b, 0x38, 0x12];
+const vCounterWrap = [0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xff, 0xff, 0xff, 0xff];
+const vSeqWrap = 0xffffffff;
+final vPlainWrap =
+    _hex('ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a4148');
+final vCipherWrap =
+    _hex('f0fb7d1380efc71dd31fd83282430dd04b83ebd3a98397d6eabaa2f07e3c150bd03bb6bbe51f975eb5b98828fa3c6f55');
+final vStreamPackets = <List<int>>[
+  _hex('00000064e7050606973b09c6e47bbb2f4fcc073c489161aa864b321a4e7c86a4b27b'),
+  _hex('0000006518856e46874a331b4f7d874a520a8c988624ed0904406c8a29f8a9433a709b4176939760a599a840732f90519297a8289319'),
+  _hex('000000668527ee0a07436f892afbaa40399d7833c9'),
+  _hex(
+      '00000067c7f76899e877a941722e91509396a929921831e2c6736efe5cf4a15589eef2c3f300d94ed3697326de77a529ff6cbdc0253e47368b037612fff76cfa'),
+  _hex('00000068951f36e5c17469f95bf3a6528ee9f5c4f407de49d46e7421d99c405d'),
+];
+final vStreamFrames = <List<int>>[
+  _hex('fff16040055ffc1313131313131313131313131313131313131313131313131313131313131313131313'),
+  _hex('fff1604005fffc14141414141414141414141414141414141414141414141414141414141414141414141414141414'),
+];
+
+void main() {
+  group('counter block', () {
+    test('is nonce followed by the big-endian sequence', () {
+      expect(beeCounterBlock(vNonce, vSeqA), vCounterA);
+      expect(beeCounterBlock(vNonce, vSeqB), vCounterB);
+      expect(beeCounterBlock(vNonce, vSeqWrap), vCounterWrap);
+      expect(beeCounterBlock(vNonce, 0x01020304)!.sublist(12), [0x01, 0x02, 0x03, 0x04]);
+    });
+
+    test('rejects a nonce that is not 12 bytes', () {
+      expect(beeCounterBlock(vNonce.sublist(0, 11), 1), isNull);
+      expect(beeCounterBlock([...vNonce, 0], 1), isNull);
+    });
+  });
+
+  group('packet framing', () {
+    test('splits the 4-byte big-endian sequence from the ciphertext', () {
+      final p = BeeAudioPacket.parse([0x00, 0xAB, 0xCD, 0xEF, 1, 2, 3])!;
+      expect(p.sequence, 0x00ABCDEF);
+      expect(p.ciphertext, [1, 2, 3]);
+      expect(BeeAudioPacket.parse([1, 2, 3]), isNull);
+    });
+  });
+
+  group('AES-128-CTR decryption', () {
+    test('matches NIST SP 800-38A F.5.1', () {
+      final d = BeeAudioDecryptor(_hex('2b7e151628aed2a6abf7158809cf4f3c'));
+      final out = d.decrypt(_hex('874d6191b620e3261bef6864990db6ce'), _hex('f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff'));
+      expect(out, _hex('6bc1bee22e409f96e93d7e117393172a'));
+    });
+
+    test('decrypts multi-block, partial-block and wrapping packets', () {
+      final d = BeeAudioDecryptor(vKey);
+      expect(d.decrypt(vCipherA, vCounterA), vPlainA);
+      expect(d.decrypt(vCipherB, vCounterB), vPlainB);
+      // Sequence 0xFFFFFFFF: the second block's counter carries into the nonce,
+      // a 128-bit big-endian increment like CommonCrypto's CTR_BE.
+      expect(d.decrypt(vCipherWrap, vCounterWrap), vPlainWrap);
+    });
+
+    test('decryptPacket reads the sequence and builds the counter', () {
+      final d = BeeAudioDecryptor(vKey);
+      final notification = [0x00, 0x00, 0x00, 0x01, ...vCipherA];
+      expect(d.decryptPacket(notification, vNonce), vPlainA);
+      expect(d.decryptPacket([1, 2], vNonce), isNull);
+    });
+
+    test('a wrong key does not give the plaintext', () {
+      final d = BeeAudioDecryptor(List<int>.filled(16, 0));
+      expect(d.decrypt(vCipherA, vCounterA), isNot(vPlainA));
+    });
+  });
+
+  group('key material', () {
+    test('a bare 16-byte key is its own CTR key and cannot be installed', () {
+      final m = BeeKeyMaterial.fromBytes(vKey)!;
+      expect(m.ctrKey, vKey);
+      expect(m.isToken, isFalse);
+      expect(m.isInstallable, isFalse);
+    });
+
+    test('a 108-byte token gives bytes 12 to 27 as the key and can be installed', () {
+      final m = BeeKeyMaterial.fromBytes(vToken)!;
+      expect(m.ctrKey, vKey);
+      expect(m.isInstallable, isTrue);
+      expect(m.bytes.length, beeTokenLength);
+    });
+
+    test('a pasted 0xC018 frame has its 18 C0 prefix dropped', () {
+      final m = BeeKeyMaterial.fromBytes([0x18, 0xC0, ...vToken])!;
+      expect(m.bytes, vToken);
+    });
+
+    test('hex with spacing, colons or 0x prefixes parses', () {
+      final hex = beeHex(vKey);
+      expect(BeeKeyMaterial.parse(hex)!.ctrKey, vKey);
+      expect(BeeKeyMaterial.parse(hex.toUpperCase())!.ctrKey, vKey);
+      final spaced = [for (var i = 0; i < hex.length; i += 2) hex.substring(i, i + 2)].join(' ');
+      expect(BeeKeyMaterial.parse(spaced)!.ctrKey, vKey);
+      final colons = [for (var i = 0; i < hex.length; i += 2) '0x${hex.substring(i, i + 2)}'].join(', ');
+      expect(BeeKeyMaterial.parse(colons)!.ctrKey, vKey);
+    });
+
+    test('base64 parses', () {
+      final b64 = base64Encode(vToken);
+      expect(BeeKeyMaterial.parse(b64)!.bytes, vToken);
+    });
+
+    test('unusable lengths are refused', () {
+      expect(BeeKeyMaterial.fromBytes(List<int>.filled(15, 1)), isNull);
+      expect(BeeKeyMaterial.fromBytes(List<int>.filled(20, 1)), isNull);
+      expect(BeeKeyMaterial.parse(''), isNull);
+      expect(BeeKeyMaterial.parse('abc'), isNull);
+    });
+  });
+
+  group('control messages', () {
+    test('OK reply carries the echoed command and its payload', () {
+      final m = BeeControlMessage.parse([0x00, 0x80, 0x19, 0xC0, ...vNonce, 0xEE])!;
+      expect(m.answers, beeCmdGetSessionNonce);
+      expect(beeParseSessionNonce(m.payload), vNonce);
+    });
+
+    test('secure IDs reply gives device id and sealed flag', () {
+      final m = BeeControlMessage.parse([0x00, 0x80, 0x1B, 0xC0, 1, 2, 3, 4, 5, 6, 7, 8, 1])!;
+      final ids = BeeSecureIds.parse(m.payload)!;
+      expect(ids.deviceIdHex, '0102030405060708');
+      expect(ids.isSealed, isTrue);
+      expect(BeeSecureIds.parse([1, 2, 3]), isNull);
+    });
+
+    test('0x8004 is key already set, 0x8002 is a failure', () {
+      expect(BeeControlMessage.parse([0x04, 0x80])!.isKeyAlreadySet, isTrue);
+      expect(BeeControlMessage.parse([0x02, 0x80])!.isFailure, isTrue);
+      expect(BeeControlMessage.parse([0x18, 0xC0])!.answers, beeCmdSetEncryptionKey);
+    });
+
+    test('device state codec byte', () {
+      expect(beeParseDeviceStateCodec([1, 1]), BeeCodec.aac);
+      expect(beeParseDeviceStateCodec([1, 0]), BeeCodec.opus);
+    });
+  });
+
+  group('ADTS reassembly', () {
+    test('frames spanning packets come out whole after the warm-up frames', () {
+      final d = BeeAudioDecryptor(vKey);
+      final asm = BeeAdtsAssembler();
+      final frames = <List<int>>[];
+      for (final p in vStreamPackets) {
+        frames.addAll(asm.append(d.decryptPacket(p, vNonce)!));
+      }
+      expect(frames, vStreamFrames);
+    });
+  });
+
+  group('BeeDeviceConnection encrypted path', () {
+    test('decrypts notifications into ADTS frames', () {
+      final conn = BeeDeviceConnection(
+        BtDevice(id: 'test-bee-device', name: 'Bee Test', type: DeviceType.bee, rssi: -40),
+        _NullTransport(),
+      );
+      conn.debugSetEncryptedSession(vKey, vNonce);
+      final frames = <List<int>>[];
+      for (final p in vStreamPackets) {
+        frames.addAll(conn.processAudioFrames(p));
+      }
+      expect(frames, vStreamFrames);
+    });
+  });
+
+  group('firmware gate', () {
+    test('0.6.1+ is unsupported only until a key is stored', () async {
+      final backend = InMemoryBeeSecureBackend();
+      BeeKeyStore.backendForTesting = backend;
+      final dev = BtDevice(id: 'x', name: 'Bee', type: DeviceType.bee, rssi: -40).copyWith(firmwareRevision: '0.6.19');
+      expect(dev.isBeeFirmwareUnsupported, isTrue);
+      await BeeKeyStore.save(BeeKeyMaterial.fromBytes(vToken)!);
+      expect(dev.isBeeFirmwareUnsupported, isFalse);
+      expect((await BeeKeyStore.load())!.bytes, vToken);
+      await BeeKeyStore.clear();
+      expect(dev.isBeeFirmwareUnsupported, isTrue);
+    });
+
+    test('version threshold', () {
+      expect(beeFirmwareUsesEncryption('0.6.0'), isFalse);
+      expect(beeFirmwareUsesEncryption('0.6.1'), isTrue);
+      expect(beeFirmwareUsesEncryption('0.7.0'), isTrue);
+      expect(beeFirmwareUsesEncryption(''), isNull);
+    });
+  });
+}

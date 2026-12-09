@@ -25,6 +25,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/widgets/apple_watch_setup_bottom_sheet.dart';
 import 'package:omi/widgets/connection_guide_sheet.dart';
+import 'package:omi/services/devices/bee_key_store.dart';
 import 'pairing_failure_card.dart';
 
 class FoundDevices extends StatefulWidget {
@@ -237,6 +238,8 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
   }
 
   Future<void> _showFirmwareWarningIfNeeded(BtDevice device) async {
+    // The Bee firmware gate reads a cached "key imported" flag; make sure it is loaded.
+    if (device.type == DeviceType.bee) await BeeKeyStore.warmUp();
     final warningMessage = device.getFirmwareWarningMessage();
     if (warningMessage.isEmpty) {
       return; // No warning needed for this device type
