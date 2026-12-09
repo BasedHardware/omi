@@ -98,21 +98,6 @@ class TestProcessSegmentErrorHandling:
         assert 'errors:' in signature, "Must accept errors parameter"
 
 
-class TestSyncEndpointErrorReporting:
-    """Verify the endpoint properly reports errors."""
-
-    @staticmethod
-    def _read_sync_source():
-        return _read_text(os.path.join(os.path.dirname(__file__), '..', '..', 'routers', 'sync.py'))
-
-    def test_response_includes_failed_segments_count(self):
-        """Response must include failed_segments count for app to check."""
-        source = self._read_sync_source()
-        assert "'failed_segments'" in source, "Response must include failed_segments"
-        assert "'total_segments'" in source, "Response must include total_segments"
-        assert "'errors'" in source, "Response must include errors list"
-
-
 # ---------------------------------------------------------------------------
 # 2. Threading behavior — errors now properly collected
 # ---------------------------------------------------------------------------
@@ -701,7 +686,6 @@ _STUB_MODULES = [
     'database.user_usage',
     'database.conversations',
     'database.sync_ledger',
-    'database.sync_dead_letters',
     'firebase_admin',
     'firebase_admin.messaging',
     'opuslib',
@@ -825,9 +809,6 @@ class TestProcessSegmentReal:
         fakes['utils.cloud_tasks'].verify_audio_merge_cloud_tasks_oidc = MagicMock()
         fakes['utils.cloud_tasks'].verify_cloud_tasks_oidc = MagicMock()
         fakes['database.sync_ledger'].add_processed_sync_segment_id = MagicMock(return_value=True)
-        fakes['database.sync_dead_letters'].record_dead_letter_pending = MagicMock()
-        fakes['database.sync_dead_letters'].confirm_dead_letter = MagicMock()
-        fakes['database.sync_dead_letters'].dead_letter_failure_code = MagicMock(return_value='unknown')
         fakes['database.sync_ledger'].bind_sync_content_run_token = MagicMock()
         fakes['database.sync_ledger'].checkpoint_sync_content_partial_result = MagicMock()
         fakes['database.sync_ledger'].checkpoint_and_mark_sync_segment = MagicMock(return_value='marked')

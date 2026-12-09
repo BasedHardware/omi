@@ -531,14 +531,14 @@ for key, reason in {
     SKIPS[key] = SkipEntry(key, reason, BODY_DIGEST[key])
 
 
-def _completed_status_enabled(client):
-    return unittest.mock.patch.dict(os.environ, {'SYNC_DURABLE_STATUS_RECONCILIATION': 'true', 'OMI_ENV_STAGE': 'prod'})
+def _production_sync_stage(client):
+    return unittest.mock.patch.dict(os.environ, {'OMI_ENV_STAGE': 'prod'})
 
 
 _driver(
     'utils.sync.owner_cancel_legacy.find_legacy_content',
     base={'uid': UID, 'job_id': 'legacy-job'},
-    patchers=(_completed_status_enabled,),
+    patchers=(_production_sync_stage,),
 )
 
 

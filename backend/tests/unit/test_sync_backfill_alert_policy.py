@@ -6,9 +6,7 @@ import subprocess
 from scripts.reconcile_sync_backfill_alert_policy import reconcile_policy_channels
 from scripts.verify_sync_backfill_alert_policy import check_policy
 
-FILTER = (
-    'metric.type="logging.googleapis.com/user/sync_backfill_uid_sequencer_stall" AND resource.type="cloud_run_revision"'
-)
+FILTER = 'metric.type="logging.googleapis.com/user/sync_backfill_dispatch_abort" AND resource.type="cloud_run_revision"'
 CHANNELS = ['projects/p/notificationChannels/one', 'projects/p/notificationChannels/two']
 
 

@@ -931,12 +931,9 @@ class TestVerifyCloudTasksOidc:
         assert [call.args[2] for call in enqueue.call_args_list] == ['job-1-s7-d2', 'job-1-s7-d2']
         assert all(call.args[3] == payload for call in enqueue.call_args_list)
 
-    @pytest.mark.parametrize('sequencer', ['on', 'off'])
-    def test_direct_backfill_newest_gets_earlier_eligibility(self, sequencer):
+    def test_backfill_dispatch_is_immediate_without_an_explicit_schedule(self):
         cloud_tasks = _load_cloud_tasks()
         env = {
-            'SYNC_BACKFILL_ORDER': 'newest',
-            'SYNC_BACKFILL_UID_SEQUENCER': sequencer,
             'SYNC_BACKFILL_ROUTING_ENABLED': 'true',
             'SYNC_BACKFILL_TASKS_QUEUE': 'sync-backfill',
             'SYNC_BACKFILL_TASKS_HANDLER_URL': 'https://backend-sync-backfill.example.com/run',
@@ -946,33 +943,8 @@ class TestVerifyCloudTasksOidc:
                 cloud_tasks.enqueue_sync_job(
                     _valid_sync_task_payload(lane='backfill', enqueued_at=1000000, recording_age_seconds=age)
                 )
-            assert all('schedule_at' not in call.kwargs for call in enqueue.call_args_list)
-            cloud_tasks.enqueue_sync_job(_valid_sync_task_payload(lane='backfill', sequencer_epoch=1))
-            assert 'schedule_at' not in enqueue.call_args.kwargs
-
-    def test_explicit_oldest_cloud_task_is_byte_identical_to_default(self):
-        cloud_tasks = _load_cloud_tasks()
-        fake = MagicMock()
-        fake.queue_path.return_value = 'projects/p/locations/l/queues/sync'
-        fake.task_path.return_value = 'projects/p/locations/l/queues/sync/tasks/job-1'
-        env = {
-            **OIDC_ENV,
-            'SYNC_TASKS_PROJECT': 'p',
-            'SYNC_TASKS_LOCATION': 'l',
-            'SYNC_TASKS_QUEUE': 'sync',
-            'SYNC_BACKFILL_ROUTING_ENABLED': 'false',
-        }
-        payload = _valid_sync_task_payload(lane='backfill')
-        with patch.dict(os.environ, env), patch.object(cloud_tasks, '_get_tasks_client', return_value=fake):
-            os.environ.pop('SYNC_BACKFILL_ORDER', None)
-            cloud_tasks.enqueue_sync_job(payload)
-            default = fake.create_task.call_args.kwargs['task']
-            os.environ['SYNC_BACKFILL_ORDER'] = 'oldest'
-            cloud_tasks.enqueue_sync_job(payload)
-            explicit = fake.create_task.call_args.kwargs['task']
-            assert type(default).pb(default).SerializeToString(deterministic=True) == type(explicit).pb(
-                explicit
-            ).SerializeToString(deterministic=True)
+        assert enqueue.call_count == 2
+        assert all(call.kwargs.get('schedule_at') is None for call in enqueue.call_args_list)
 
     def test_fresh_lane_uses_main_queue_when_backfill_routing_enabled(self):
         cloud_tasks = _load_cloud_tasks()
@@ -1251,7 +1223,6 @@ def _load_sync_router_for_fast_path():
         'database.sync_ledger',
         'database.legal_holds',
         'database.sync_empty_recovery',
-        'database.sync_backfill_sequencer',
         'database.firestore_read_metrics',
         'firebase_admin',
         'google',
@@ -1303,8 +1274,6 @@ def _load_sync_router_for_fast_path():
         'utils.sync.files',
         'utils.sync.playback',
         'utils.sync.backfill',
-        'utils.sync.uid_sequencer',
-        'utils.sync.backfill_cutover',
         'utils.sync.content_id',
         'utils.speaker_assignment',
         'utils.speaker_permissions',
@@ -1448,9 +1417,6 @@ def _load_sync_router_for_fast_path():
     sys.modules['database.sync_ledger'].mark_sync_content_completed = MagicMock()
     sys.modules['database.sync_ledger'].try_mark_sync_content_side_effect = MagicMock(return_value=True)
     sys.modules['utils.sync.backfill'].release_backfill_slot = MagicMock()
-    sys.modules['database.sync_backfill_sequencer'].enabled = MagicMock(return_value=False)
-    sys.modules['database'].sync_backfill_sequencer = sys.modules['database.sync_backfill_sequencer']
-    sys.modules['utils.sync'].uid_sequencer = sys.modules['utils.sync.uid_sequencer']
     sys.modules['utils.sync.backfill'].reserve_backfill_speech = MagicMock(
         return_value=MagicMock(allowed=True, reason=None, retry_after=None)
     )
@@ -1562,12 +1528,6 @@ def _load_sync_router_for_fast_path():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
-    module.sync_redrive = MagicMock()
-    module.redrive_policy = MagicMock()
-    module.uid_sequencer = MagicMock()
-    module.uid_sequencer.enabled.return_value = False
-    module.uid_sequencer.production_stage.return_value = True
-    module.sync_backfill_sequencer = MagicMock()
 
     module.run_blocking = _passthrough_run_blocking
     module._retrieve_file_paths_v2 = MagicMock(return_value=['syncing/test-uid/job-1/file.bin'])
@@ -1887,6 +1847,7 @@ def test_polling_active_terminal_retries_claim_cleanup_before_exposing_result():
         'ledger_fence_mode': 'active',
         'failed_segments': 1,
         'total_segments': 1,
+        'result': {'errors': ['stt_timeout']},
     }
     cleanup_order = []
 
@@ -1916,7 +1877,8 @@ def test_polling_active_terminal_retries_claim_cleanup_before_exposing_result():
         response = module.get_sync_job_status('job-1', uid='test-uid')
 
         assert response['status'] == 'partial_failure'
-        assert response['failed_segments'] == 1
+        assert response['failed_segments'] == response['total_segments'] == 1
+        assert response['result']['errors'] == ['stt_timeout']
         assert cleanup_order == [
             ('release', 'test-uid', 'content-1', 'job-1'),
             ('release', 'test-uid', 'content-1', 'job-1'),
@@ -2311,7 +2273,6 @@ async def test_sync_task_persistence_fence_terminalizes_backfill_and_releases_it
     setattr(module, 'finalize_sync_job_superseded', AsyncMock())
     # Sequencer off: the direct path goes straight to the processor without the
     # adoption read, so only the processor's own job reads happen.
-    module.uid_sequencer.enabled = MagicMock(return_value=False)
 
     try:
         response = await module.run_sync_job(request, task_retry_count=0)
@@ -2359,7 +2320,6 @@ async def test_sync_task_superseded_assignment_is_terminal_and_consumes_the_deli
     )
     request.json.return_value['lane'] = 'backfill'
     setattr(module, 'finalize_sync_job_superseded', AsyncMock())
-    module.uid_sequencer.enabled = MagicMock(return_value=False)
 
     try:
         response = await module.run_sync_job(request, task_retry_count=0)
@@ -3402,26 +3362,15 @@ async def test_backfill_enqueue_failure_never_falls_back_inline(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_sequenced_request_budget_is_anchored_at_route_entry():
-    """The sequenced wrapper performs fence/begin/prior-read I/O before the
-    attempt body runs; a stall there must be charged against the same single
-    handler budget wall, not grant a fresh full budget afterwards — otherwise
-    the request could still overshoot the Cloud Tasks dispatch deadline this
-    cap exists to stay under. The anchor is captured at route entry and rides
-    the shared attempt-state dict into the budget."""
+async def test_sync_request_budget_is_anchored_at_route_entry():
+    """Without a middleware stamp, measure the budget before reading the fence."""
 
     module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
     request = MagicMock()
-    request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1', 'sequencer_epoch': 3})
-    module.TERMINAL_STATUSES = ('completed', 'failed', 'partial_failure')
-    module.sync_backfill_sequencer.begin_job = MagicMock(
-        side_effect=lambda _uid, job_id, _epoch: {'job': module.get_sync_job(job_id)}
-    )
-    module.sync_backfill_sequencer.finish_job = MagicMock(return_value=True)
-    module.uid_sequencer.kick = MagicMock(return_value=True)
-    module.get_sync_job = MagicMock(return_value={'status': 'completed', 'attempt': 1})
-    module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
+    request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1'})
     captured = {}
+    entered_at = time.monotonic()
+    module.time = types.SimpleNamespace(monotonic=lambda: entered_at + int(module.get_sync_ledger_fence_mode.called))
 
     async def _capture_body(req, retry_count, attempt_state=None):
         captured['state'] = attempt_state
@@ -3433,18 +3382,7 @@ async def test_sequenced_request_budget_is_anchored_at_route_entry():
 
         assert response.status_code == 200
         anchor = captured['state'].get('budget_deadline_monotonic')
-        # The anchor is an absolute deadline on the module's own monotonic
-        # clock: captured at route entry, so it sits one full handler budget
-        # ahead of the body's start (the fast preamble consumes only ms of
-        # it). A budget granted fresh inside the body would anchor at body
-        # start — indistinguishable here — but a stall in begin_job or the
-        # prior-job read would push this deadline's remaining headroom below
-        # the full budget, which is exactly the charge-at-route-entry
-        # contract.
-        assert isinstance(anchor, float)
-        now = module.time.monotonic()
-        assert now < anchor
-        assert anchor <= now + module.SYNC_JOB_HANDLER_BUDGET_SECONDS + 5
+        assert anchor == entered_at + module.SYNC_JOB_HANDLER_BUDGET_SECONDS
     finally:
         sys.modules.pop('routers.sync', None)
         sys.modules.pop('utils.sync.pipeline', None)
@@ -3457,7 +3395,7 @@ async def test_sequenced_request_budget_is_anchored_at_route_entry():
 
 
 @pytest.mark.asyncio
-async def test_sequenced_request_budget_is_anchored_at_middleware_request_start():
+async def test_sync_request_budget_is_anchored_at_middleware_request_start():
     """A slow verify_cloud_tasks_oidc resolves before the route handler runs,
     so anchoring the budget at route entry would hand the handler a deadline
     that can cross HTTP_SYNC_JOBS_RUN_TIMEOUT after an auth stall — the exact
@@ -3468,18 +3406,10 @@ async def test_sequenced_request_budget_is_anchored_at_middleware_request_start(
 
     module, saved_modules, _, _, _, _ = _load_sync_router_for_fast_path()
     request = MagicMock()
-    request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1', 'sequencer_epoch': 3})
+    request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1'})
     # Simulate the TimeoutMiddleware stamp written before call_next: the
     # request started 42s before the handler began resolving dependencies.
     request.state = types.SimpleNamespace(omi_request_started_monotonic=time.monotonic() - 42.0)
-    module.TERMINAL_STATUSES = ('completed', 'failed', 'partial_failure')
-    module.sync_backfill_sequencer.begin_job = MagicMock(
-        side_effect=lambda _uid, job_id, _epoch: {'job': module.get_sync_job(job_id)}
-    )
-    module.sync_backfill_sequencer.finish_job = MagicMock(return_value=True)
-    module.uid_sequencer.kick = MagicMock(return_value=True)
-    module.get_sync_job = MagicMock(return_value={'status': 'completed', 'attempt': 1})
-    module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
     captured = {}
 
     async def _capture_body(req, retry_count, attempt_state=None):
@@ -3654,7 +3584,6 @@ async def test_backfill_limit_or_tmpfs_pressure_preserves_legacy_audio_and_claim
     payload = await request.json()
     payload['lane'] = 'backfill'
     request.json = AsyncMock(return_value=payload)
-    module.uid_sequencer.foreign_delivery = MagicMock(return_value=False)
     if not pressure:
         module.download_staged_files.side_effect = module.BackfillInputLimitExceeded('synthetic')
     try:
@@ -5398,8 +5327,7 @@ async def test_route_preamble_stall_in_fence_read_ends_request_at_the_route_dead
 
 
 def _legacy_preamble_module(job_status, stalled_fn_name=None, raises=None):
-    """Direct (epoch-less) backfill delivery with the sequencer on, stubbed so a
-    single preamble await can stall or fail."""
+    """Stub a direct backfill delivery so a preamble await can stall or fail."""
     module, saved_modules, _, _, fallback_calls, _ = _load_sync_router_for_fast_path()
     request = MagicMock()
     request.json = AsyncMock(return_value={'uid': 'test-uid', 'job_id': 'job-1', 'lane': 'backfill'})
@@ -5571,9 +5499,8 @@ async def test_only_real_sync_work_warms_cohorts(mode):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('expiry', ['read_timeout', 'handler_budget'])
-@pytest.mark.parametrize('sequenced', [False, True])
 @pytest.mark.parametrize('release_confirmed', [False, True])
-async def test_work_cohort_timeout_keeps_queue_owned_retry_before_paid_work(expiry, sequenced, release_confirmed):
+async def test_work_cohort_timeout_keeps_queue_owned_retry_before_paid_work(expiry, release_confirmed):
     module, saved_modules, _, _, fallback_calls, _ = _load_sync_router_for_fast_path()
     request = _configure_task_handler(
         module, pipeline_error=RuntimeError('pipeline must not run'), latest_job={'status': 'queued'}
@@ -5583,12 +5510,6 @@ async def test_work_cohort_timeout_keeps_queue_owned_retry_before_paid_work(expi
     module.update_sync_job = MagicMock(return_value=job)
     module.release_job_run_lock_strict = MagicMock(return_value=int(release_confirmed))
     module.get_sync_tasks_max_attempts = MagicMock(return_value=5)
-    if sequenced:
-        request.json.return_value['sequencer_epoch'] = 3
-        module.sync_backfill_sequencer.begin_job = MagicMock(return_value={'job': job})
-        module.sync_backfill_sequencer.HEARTBEAT_SECONDS = 120
-        module.sync_backfill_sequencer.note_budget_deferral = MagicMock(return_value=True)
-        module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
 
     expire_budget = _pipeline_expiring_the_handler_budget(module)
 
@@ -5617,8 +5538,6 @@ async def test_work_cohort_timeout_keeps_queue_owned_retry_before_paid_work(expi
         module.run_full_pipeline_background_async.assert_not_awaited()
         module._finalize_sync_job_failure.assert_not_awaited()
         module.release_job_run_lock.assert_not_called()
-        if sequenced:
-            module.sync_backfill_sequencer.finish_job.assert_not_called()
     finally:
         _restore_sync_modules(saved_modules)
 
@@ -5839,7 +5758,7 @@ async def test_terminal_cleanup_deferral_inherits_the_recovery_deadline():
     """Thread: the terminal-cleanup deferral must reuse the recovery's
     absolute deadline instead of minting a fresh enqueue allowance —
     post-budget windows must not stack against the route/dispatch wall. A
-    sequenced terminal attempt whose recovery consumed the deadline gets
+    terminal attempt whose recovery consumed the deadline gets
     its enqueue bounded by the inherited wall (timeout -> enqueue_uncertain
     409 — a timeout cannot prove the named task was not created), never a new
     SYNC_JOB_BUDGET_REPLACEMENT_ENQUEUE_TIMEOUT_SECONDS window."""
@@ -5855,9 +5774,6 @@ async def test_terminal_cleanup_deferral_inherits_the_recovery_deadline():
             'stt_model': 'nova-3',
         },
     )
-    base_payload = await request.json()
-    request.json = AsyncMock(return_value={**base_payload, 'sequencer_epoch': 1})
-
     _pipeline_never_returns_then_terminal = _pipeline_expiring_the_handler_budget(module)
 
     def _strict_release(job_id, token):
@@ -5881,15 +5797,6 @@ async def test_terminal_cleanup_deferral_inherits_the_recovery_deadline():
         module.release_job_run_lock_strict = MagicMock(side_effect=_strict_release)
         module.update_sync_job = MagicMock(return_value=None)
         module.run_blocking = _awaiting_run_blocking
-        # Sequenced-wrapper seams: a real heartbeat task needs a numeric
-        # HEARTBEAT_SECONDS and a real create_task driver.
-        module.sync_backfill_sequencer.HEARTBEAT_SECONDS = 120
-        module.sync_backfill_sequencer.begin_job = MagicMock(
-            side_effect=lambda _uid, job_id, _epoch: {'job': module.get_sync_job(job_id)}
-        )
-        module.sync_backfill_sequencer.finish_job = MagicMock(return_value=True)
-        module.uid_sequencer.kick = MagicMock(return_value=True)
-        module.start_background_task = lambda coro, *, name: asyncio.create_task(coro, name=name)
         module.enqueue_sync_job_budget_replacement = MagicMock(side_effect=_enqueue_never_settles)
         reads = {'n': 0}
 
