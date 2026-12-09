@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -87,6 +88,22 @@ class PatternTests(unittest.TestCase):
         paths = ci_preflight_fast.fast_tier_command_paths(REPO_ROOT)
         self.assertIn(".github/scripts/deferred-work-marker-count.py", paths)
         self.assertIn("backend/scripts/scan_import_time_side_effects.py", paths)
+
+
+class WorkflowBootstrapTests(unittest.TestCase):
+    def test_every_stage1_workflow_checks_out_the_helper(self) -> None:
+        """A sparse first job must materialize the helper before it can widen itself (#27906 mobile run)."""
+        workflows = sorted((REPO_ROOT / ".github/workflows").glob("*.y*ml"))
+        callers = [path for path in workflows if "ci_preflight_fast.py" in path.read_text(encoding="utf-8")]
+        self.assertGreaterEqual(len(callers), 5)
+        for path in callers:
+            jobs = re.split(r"^  (?=[A-Za-z0-9_-]+:$)", path.read_text(encoding="utf-8").split("\njobs:\n", 1)[1], flags=re.M)
+            text = next(job for job in jobs if "ci_preflight_fast.py" in job)
+            if "sparse-checkout-cone-mode: false" in text:
+                for bootstrap in ci_preflight_fast.BOOTSTRAP_PATHS:
+                    self.assertIn(f"/{bootstrap}", text, f"{path.name} must sparse-check-out {bootstrap}")
+            elif "sparse-checkout:" in text:
+                self.assertRegex(text, r"sparse-checkout: \|\n\s+\.github\n", path.name)
 
 
 class SparseCheckoutTests(unittest.TestCase):

@@ -52,6 +52,17 @@ FAST_TIER_SUPPORT_PATTERNS = (
 )
 
 
+# Files the helper itself needs before it can widen anything. A workflow that
+# runs it from a non-cone sparse checkout must list each of these.
+BOOTSTRAP_PATHS = (
+    ".github/checks-manifest.yaml",
+    ".github/scripts/ci_preflight_fast.py",
+    ".github/scripts/run_checks.py",
+    ".github/scripts/git_bash.py",
+    ".github/scripts/pr_metadata.py",
+)
+
+
 def git(root: Path, *args: str, stdin: str | None = None) -> str:
     return subprocess.run(
         ["git", *args],

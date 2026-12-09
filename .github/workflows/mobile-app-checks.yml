@@ -116,6 +116,7 @@ jobs:
           filter: blob:none
           # Detection reads the commit graph, the scripts below, and changed files from HEAD.
           # A sparse blobless checkout skips hydrating the ~1 GB tree (SCA-6656).
+          # Stage 1 needs only its bootstrap files here; the helper widens the rest.
           sparse-checkout: |
             /.github/actions/detect-changes/
             /scripts/changed-files
@@ -123,6 +124,11 @@ jobs:
             /.github/scripts/plan-desktop-release.py
             /desktop/macos/scripts/desktop_flow_contract.py
             /.github/actions/ci-tier/
+            /.github/checks-manifest.yaml
+            /.github/scripts/ci_preflight_fast.py
+            /.github/scripts/run_checks.py
+            /.github/scripts/git_bash.py
+            /.github/scripts/pr_metadata.py
           sparse-checkout-cone-mode: false
 
       - name: Inventory all nightly paths
