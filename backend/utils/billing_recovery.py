@@ -6,8 +6,7 @@ payer is on Free. This module reads Stripe for that one case and reports a
 PaymentIssue only when the stored subscription is past_due or unpaid, the user
 did not choose to cancel, and its latest cycle invoice is open with money due.
 Two kinds: ``renewal_declined`` (a paid period's renewal failed) and
-``trial_charge_declined`` (the first charge after a free trial failed; shown only
-while the subscription is past_due and Stripe still schedules a retry). It never
+``trial_charge_declined`` (the first charge after a free trial failed). It never
 writes, never charges and never returns a payment URL: the client opens a
 Stripe-hosted page through POST /v1/payments/customer-portal. A declined yearly
 renewal also carries the plan's monthly price as ``monthly_switch``
@@ -63,7 +62,12 @@ def payment_recovery_notification_issue(
         return None
     if (subscription.get('metadata') or {}).get('app_id'):
         return None
-    return payment_issue_from_stripe(uid, subscription, invoice)
+    issue = payment_issue_from_stripe(uid, subscription, invoice)
+    # The Home row stays payable after retries end. Trial pushes require an upcoming retry.
+    if issue and issue.kind == TRIAL_CHARGE_DECLINED:
+        if issue.status != 'past_due' or not invoice or not invoice.get('next_payment_attempt'):
+            return None
+    return issue
 
 
 def push_switched_on(issue: PaymentIssue, renewal_enabled: bool, trial_mode: str) -> bool:
@@ -108,17 +112,14 @@ def payment_issue_from_stripe(
         return None
     if (invoice.get('amount_remaining') or 0) <= 0:
         return None
-    # The first period after a free trial starts at trial_end: its declined invoice is the
-    # trial's first charge, not a renewal. It is shown only while Stripe still retries it, so a
-    # subscription left past_due or unpaid after the last retry never shows it.
+    # The first period after a free trial starts at trial_end. Keep its open invoice
+    # payable as a trial decline even after Stripe stops retrying it.
     trial_end = subscription.get('trial_end')
     period_start = subscription.get('current_period_start') or items[0].get('current_period_start')
     if trial_end and period_start and period_start <= trial_end:
         trial_start, start_date = subscription.get('trial_start'), subscription.get('start_date')
         # A trial added to a subscription that already ran is not a first charge: say nothing, as before.
         if not trial_start or not start_date or trial_start - start_date > 86400:
-            return None
-        if status != 'past_due' or not invoice.get('next_payment_attempt'):
             return None
         return PaymentIssue(status=status, plan=plan, kind=TRIAL_CHARGE_DECLINED)
     return PaymentIssue(status=status, plan=plan)
