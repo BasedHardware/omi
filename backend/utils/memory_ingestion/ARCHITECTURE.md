@@ -6,7 +6,7 @@ and `utils/memory/`. This package must not own HTTP routes, Firestore writes, or
 request-scoped BYOK credentials.
 
 No production module outside this subtree imports it. Offline genesis-ledger
-helpers live in `rollout.py` and are exercised by unit tests and the rollout CLI.
+helpers live in `rollout.py` and are exercised by unit tests.
 
 ## Module map
 
