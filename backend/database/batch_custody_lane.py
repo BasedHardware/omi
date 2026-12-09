@@ -144,7 +144,7 @@ class _StockPass:
             self.closed = True
             if self.overflow:
                 return None
-            counts = dict.fromkeys(LANES, 0)
+            counts: dict[str, int] = {lane: 0 for lane in LANES}
             for lane in self.rows.values():
                 counts[lane] += 1
             self.rows.clear()
