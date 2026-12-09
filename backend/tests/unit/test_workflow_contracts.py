@@ -1645,8 +1645,12 @@ def test_gcp_diarizer_batch_deploys_dedicated_release_like_the_runbook():
     verify_step = next(step for step in steps if step.get("name") == "Verify rollout")
     assert '"$SERVICE" == "diarizer-batch"' in verify_step["run"]
     assert "rollout_timeout=900s" in verify_step["run"]
-    assert "production steady release still contains" in verify_step["run"]
-    assert "has not reported its one-replica floor, external queue metric, and ScalingActive=True" in verify_step["run"]
+    assert "hpa/$TARGET_RELEASE" not in verify_step["run"]
+    assert "/apis/external.metrics.k8s.io/" not in verify_step["run"]
+    deploy_helper = (BACKEND_DIR.parent / ".github/scripts/deploy_diarizer_batch.py").read_text(encoding="utf-8")
+    assert "def _wait_for_steady_release(" in deploy_helper
+    assert "_wait_for_steady_release(" in deploy_helper[deploy_helper.index("def deploy(") :]
+    assert "production steady release still contains" in deploy_helper
 
 
 def test_gcp_diarizer_verify_rollout_asserts_the_digest_helm_deploys():

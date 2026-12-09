@@ -107,7 +107,7 @@ still route through the fallback, then retires it in stages:
 2. Before changing Service selectors, require a nonempty
    `omi_diarization_v2_queue_depth_max` response, install the HPA-only overlay,
    and wait for the HPA to report that external metric in `status.currentMetrics`
-   with `ScalingActive=True`.
+   with `ScalingActive=True` and `minReplicas=1`.
 3. Render the drain overlay against live Helm values and reject any fallback
    pod-template change before applying it. The drain upgrade applies only the
    routing overlay over `--reuse-values`; it does not reapply base or steady
@@ -121,7 +121,9 @@ still route through the fallback, then retires it in stages:
 5. If queue, NEG, or HPA checks fail after detachment, restore the shared Service
    selectors and wait for fallback endpoints to return in both Services and the
    Gateway NEG. Only a completed drain reaches the final image/steady-values
-   upgrade that removes the fallback.
+   upgrade that removes the fallback. If the runner is interrupted after
+   detachment, rerun the helper; it restores and verifies shared routing before
+   qualifying the HPA and starting a fresh full drain.
 
 The standard production workflow runs these stages automatically. Manual
 deployments with a serving fallback must use the same helper from the merged

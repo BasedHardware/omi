@@ -341,6 +341,7 @@ def _external_hpa_metric_available(runner: Runner, namespace: str) -> bool:
 
 
 def _hpa_uses_external_metric_and_is_active(hpa: dict) -> bool:
+    has_one_replica_floor = hpa.get("spec", {}).get("minReplicas") == 1
     uses_metric = any(
         metric.get("type") == "External"
         and metric.get("external", {}).get("metric", {}).get("name") == EXTERNAL_HPA_METRIC
@@ -355,7 +356,7 @@ def _hpa_uses_external_metric_and_is_active(hpa: dict) -> bool:
         condition.get("type") == "ScalingActive" and condition.get("status") == "True"
         for condition in hpa.get("status", {}).get("conditions", [])
     )
-    return uses_metric and reports_metric and scaling_active
+    return has_one_replica_floor and uses_metric and reports_metric and scaling_active
 
 
 def _wait_for_hpa_active(
@@ -392,9 +393,46 @@ def _wait_for_hpa_active(
         now = monotonic()
         if now >= deadline:
             raise TimeoutError(
-                "the diarizer batch HPA has not reported the external queue metric as ScalingActive"
+                "the diarizer batch HPA has not reported the external queue metric as ScalingActive or the required one-replica floor"
             )
         sleep(min(POLICY_POLL_SECONDS, deadline - now))
+
+
+def _fallback_route_is_ready(
+    runner: Runner,
+    namespace: str,
+    release: str,
+    fallback: dict,
+) -> bool:
+    gateway_service = f"{release}-gw"
+    fallback_pods = [
+        pod
+        for pod in _pods(runner, namespace, fallback)
+        if any(
+            condition.get("type") == "Ready" and condition.get("status") == "True"
+            for condition in pod.get("status", {}).get("conditions", [])
+        )
+    ]
+    fallback_names = {pod.get("metadata", {}).get("name") for pod in fallback_pods}
+    fallback_names.discard(None)
+    fallback_ips = {pod.get("status", {}).get("podIP") for pod in fallback_pods}
+    fallback_ips.discard(None)
+    if not fallback_names or not fallback_ips:
+        return False
+    regular_names, regular_ips = _service_endpoint_targets(runner, namespace, release)
+    gateway_names, gateway_ips = _service_endpoint_targets(
+        runner, namespace, gateway_service
+    )
+    neg_has_fallback = _gateway_neg_contains_fallback(
+        runner, namespace, gateway_service, fallback_pods
+    )
+    return (
+        fallback_names <= regular_names
+        and fallback_names <= gateway_names
+        and fallback_ips <= regular_ips
+        and fallback_ips <= gateway_ips
+        and neg_has_fallback is True
+    )
 
 
 def _wait_for_fallback_routed(
@@ -407,39 +445,10 @@ def _wait_for_fallback_routed(
     sleep: Callable[[float], None],
 ) -> None:
     deadline = monotonic() + FALLBACK_ROUTE_WAIT_SECONDS
-    gateway_service = f"{release}-gw"
     while True:
-        fallback_pods = [
-            pod
-            for pod in _pods(runner, namespace, fallback)
-            if any(
-                condition.get("type") == "Ready" and condition.get("status") == "True"
-                for condition in pod.get("status", {}).get("conditions", [])
-            )
-        ]
-        fallback_names = {pod.get("metadata", {}).get("name") for pod in fallback_pods}
-        fallback_names.discard(None)
-        fallback_ips = {
-            pod.get("status", {}).get("podIP") for pod in fallback_pods
-        }
-        fallback_ips.discard(None)
-        if fallback_names and fallback_ips:
-            regular_names, regular_ips = _service_endpoint_targets(runner, namespace, release)
-            gateway_names, gateway_ips = _service_endpoint_targets(
-                runner, namespace, gateway_service
-            )
-            neg_has_fallback = _gateway_neg_contains_fallback(
-                runner, namespace, gateway_service, fallback_pods
-            )
-            if (
-                fallback_names <= regular_names
-                and fallback_names <= gateway_names
-                and fallback_ips <= regular_ips
-                and fallback_ips <= gateway_ips
-                and neg_has_fallback is True
-            ):
-                print("Fallback endpoints are routed through both Services and the Gateway NEG again.")
-                return
+        if _fallback_route_is_ready(runner, namespace, release, fallback):
+            print("Fallback endpoints are routed through both Services and the Gateway NEG again.")
+            return
         now = monotonic()
         if now >= deadline:
             raise TimeoutError("fallback did not reattach to both Services and Gateway NEG")
@@ -494,6 +503,27 @@ def _restore_routed_revision(
         monotonic=monotonic,
         sleep=sleep,
     )
+
+
+def _wait_for_steady_release(
+    runner: Runner,
+    namespace: str,
+    release: str,
+    *,
+    monotonic: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> None:
+    _wait_for_hpa_active(
+        runner,
+        namespace,
+        release,
+        monotonic=monotonic,
+        sleep=sleep,
+    )
+    if _deployment(runner, namespace, f"{release}-fallback") is not None:
+        raise RuntimeError(
+            f"production steady release still contains {release}-fallback after the completed drain"
+        )
 
 
 def _service_endpoint_targets(runner: Runner, namespace: str, service: str) -> tuple[set[str], set[str]]:
@@ -805,14 +835,18 @@ def deploy(
     fallback = _deployment(runner, namespace, fallback_name)
     routed_revision: int | None = None
     if fallback and int(fallback.get("spec", {}).get("replicas") or 0) > 0:
-        _wait_for_fallback_routed(
-            runner,
-            namespace,
-            release,
-            fallback,
-            monotonic=monotonic,
-            sleep=sleep,
-        )
+        if not _fallback_route_is_ready(runner, namespace, release, fallback):
+            print("Found an interrupted detach; restoring the shared route before restarting the drain.")
+            _restore_fallback_routing(
+                runner,
+                namespace,
+                release,
+                chart,
+                shared_values,
+                fallback,
+                monotonic=monotonic,
+                sleep=sleep,
+            )
         if not _external_hpa_metric_available(runner, namespace):
             raise RuntimeError(
                 f"external HPA metric {EXTERNAL_HPA_METRIC} is empty or unavailable; keeping the fallback"
@@ -950,7 +984,7 @@ def deploy(
             values=(base_values, *steady_values),
             sets=(("image.tag", ""), ("image.digest", image_digest)),
         )
-        _wait_for_hpa_active(
+        _wait_for_steady_release(
             runner,
             namespace,
             release,

@@ -64,6 +64,7 @@ class FakeRuntime:
         external_metric_empty_after=None,
         hpa_active_after=1,
         hpa_current_metric_after=1,
+        hpa_min_replicas=1,
         fail_hpa_after_final=False,
         change_fallback_on_render=False,
         neg_include_fallback=True,
@@ -91,6 +92,7 @@ class FakeRuntime:
         self.external_metric_reads = 0
         self.hpa_active_after = hpa_active_after
         self.hpa_current_metric_after = hpa_current_metric_after
+        self.hpa_min_replicas = hpa_min_replicas
         self.fail_hpa_after_final = fail_hpa_after_final
         self.hpa_reads = 0
         self.hpa_overlay_applied = False
@@ -101,6 +103,7 @@ class FakeRuntime:
         self.routing_detached = False
         self.current_revision = 1
         self.rollback_revision = None
+        self.initial_fallback = deepcopy(self.deployments[FALLBACK])
         self.calls = []
 
     def run(self, argv, **kwargs):
@@ -134,8 +137,7 @@ class FakeRuntime:
         if argv[:2] == ["helm", "upgrade"] and any("image.digest=" in item for item in argv):
             self.hpa_overlay_applied = True
             self.final_rollout_applied = True
-            if self.fail_hpa_after_final:
-                self.deployments[FALLBACK]["spec"]["replicas"] = 0
+            self.deployments.pop(FALLBACK, None)
         if argv[:2] == ["helm", "upgrade"] and any(
             "prod_omi_diarizer_batch_shared_values.yaml" in item for item in argv
         ):
@@ -143,6 +145,7 @@ class FakeRuntime:
         if argv[:2] == ["helm", "rollback"]:
             self.rollback_revision = int(argv[3])
             self.current_revision += 1
+            self.deployments[FALLBACK] = deepcopy(self.initial_fallback)
             self.deployments[FALLBACK]["spec"]["replicas"] = 1
             self.routing_detached = False
             self.final_rollout_applied = False
@@ -155,7 +158,7 @@ class FakeRuntime:
             stdout = json.dumps(
                 {
                     "spec": {
-                        "minReplicas": 1,
+                        "minReplicas": self.hpa_min_replicas,
                         "metrics": (
                             [
                                 {
@@ -346,6 +349,19 @@ def test_release_without_live_fallback_uses_the_steady_upgrade_directly():
     assert not any(call[:2] == ["kubectl", "wait"] for call in runtime.calls)
 
 
+def test_interrupted_detach_restores_shared_routing_before_restarting_drain():
+    runtime = FakeRuntime(neg_detach_after=3, policy_apply_after=3)
+    runtime.routing_detached = True
+    elapsed = [0.0]
+    deploy(runtime, monotonic=lambda: elapsed[0], sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds))
+
+    helm_calls = [call for call in runtime.calls if call[0:2] == ["helm", "upgrade"]]
+    assert "./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml" in helm_calls[0]
+    assert "./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml" in helm_calls[-2]
+    assert runtime.calls.index(helm_calls[0]) < runtime.calls.index(helm_calls[1])
+    assert elapsed[0] >= deploy_batch.CONNECTION_DRAIN_SECONDS
+
+
 def test_resource_quantity_rendering_matches_live_kubernetes_quantity_strings():
     rendered = {
         "resources": {
@@ -409,7 +425,9 @@ def test_services_with_fallback_do_not_bypass_missing_gateway_neg_membership(mon
             monotonic=lambda: elapsed[0],
             sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
         )
-    assert not any(call[:2] == ["helm", "upgrade"] for call in runtime.calls)
+    helm_calls = [call for call in runtime.calls if call[:2] == ["helm", "upgrade"]]
+    assert len(helm_calls) == 1
+    assert "./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml" in helm_calls[0]
 
 
 def test_fallback_route_requires_ready_service_endpoints(monkeypatch):
@@ -422,7 +440,9 @@ def test_fallback_route_requires_ready_service_endpoints(monkeypatch):
             monotonic=lambda: elapsed[0],
             sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
         )
-    assert not any(call[:2] == ["helm", "upgrade"] for call in runtime.calls)
+    helm_calls = [call for call in runtime.calls if call[:2] == ["helm", "upgrade"]]
+    assert len(helm_calls) == 1
+    assert "./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml" in helm_calls[0]
 
 
 def test_inactive_hpa_refuses_service_detach_while_fallback_is_still_routed(monkeypatch):
@@ -437,6 +457,19 @@ def test_inactive_hpa_refuses_service_detach_while_fallback_is_still_routed(monk
         )
     helm_calls = [call for call in runtime.calls if call[0:2] == ["helm", "upgrade"]]
     assert len(helm_calls) == 2  # policy and HPA stages; no Service selector change
+    assert not runtime.routing_detached
+
+
+def test_hpa_without_the_one_replica_floor_refuses_service_detach(monkeypatch):
+    monkeypatch.setattr(deploy_batch, "HPA_WAIT_SECONDS", 20)
+    runtime = FakeRuntime(hpa_min_replicas=2)
+    elapsed = [0.0]
+    with pytest.raises(TimeoutError, match="has not reported the external queue metric"):
+        deploy(
+            runtime,
+            monotonic=lambda: elapsed[0],
+            sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
+        )
     assert not runtime.routing_detached
 
 
