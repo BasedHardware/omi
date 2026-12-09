@@ -33,6 +33,16 @@ class OnDeviceWhisperProvider implements ISttProvider {
   /// How long polling keeps the audio before asking a hot phone again.
   static const hotRetryAfter = Duration(seconds: 60);
 
+  /// Consecutive calls a hot phone may defer (about three minutes at [hotRetryAfter]). After that
+  /// the provider decodes on [warmDecodeThreads] even while hot, until the phone cools: heat alone
+  /// must never fill the polling buffer to its cap, where the oldest audio is dropped (INV-CAP-1).
+  static const defaultMaxHotDeferrals = 3;
+
+  /// Null defers for as long as the phone is hot. Only for audio nobody is owed, such as the
+  /// live preview window.
+  final int? maxHotDeferrals;
+  int _hotDeferrals = 0;
+
   Whisper? _whisper;
   bool _isInitialized = false;
   final OnDeviceTranscriptQualityGate _qualityGate = OnDeviceTranscriptQualityGate();
@@ -41,6 +51,7 @@ class OnDeviceWhisperProvider implements ISttProvider {
     required this.modelPath,
     this.language = 'en',
     this.onDeviceOverflowEnabled,
+    this.maxHotDeferrals = defaultMaxHotDeferrals,
     PhonePowerSource power = const NativePhonePowerSource(),
   }) : _power = power;
 
@@ -169,13 +180,19 @@ class OnDeviceWhisperProvider implements ISttProvider {
     String? language,
   }) async {
     // Decoding is the hottest thing this app does on Android. Once the OS is throttling for heat,
-    // stop adding to it: polling keeps this audio and asks again after [hotRetryAfter].
+    // stop adding to it: polling keeps this audio and asks again after [hotRetryAfter]. The wait
+    // is bounded; a phone that stays hot gets the slow decode instead of an ever-growing buffer.
     final thermal = (await _power.read()).thermal;
-    if (thermal == PhoneThermalLevel.serious) {
-      CustomSttLogService.instance.warning('OnDeviceWhisper', 'Phone is hot; transcription waits until it cools');
+    final hot = thermal == PhoneThermalLevel.serious;
+    final limit = maxHotDeferrals;
+    if (!hot) {
+      _hotDeferrals = 0;
+    } else if (limit == null || _hotDeferrals < limit) {
+      _hotDeferrals++;
+      CustomSttLogService.instance.warning('OnDeviceWhisper', 'Phone is hot; transcription waits ($_hotDeferrals)');
       throw const SttProviderFailure(SttFailureKind.retryable, 'phone_hot', retryAfter: hotRetryAfter);
     }
-    final threads = threadsFor(thermal);
+    final threads = hot ? warmDecodeThreads : threadsFor(thermal);
     final normalized = WhisperPcm.normalize(audioData);
     final segments = <SttSegment>[];
     final text = <String>[];
@@ -283,5 +300,6 @@ class OnDeviceWhisperProvider implements ISttProvider {
   void dispose() {
     _whisper = null;
     _isInitialized = false;
+    _hotDeferrals = 0;
   }
 }

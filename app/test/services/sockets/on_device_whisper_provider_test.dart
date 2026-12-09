@@ -39,6 +39,38 @@ void main() {
         ),
       );
     });
+
+    test('the heat wait is bounded: a phone that stays hot decodes slowly instead of deferring forever', () async {
+      const hot = PhonePowerState(isCharging: true, thermal: PhoneThermalLevel.serious);
+      final power = FakePhonePowerSource(hot);
+      final provider = OnDeviceWhisperProvider(modelPath: '/models/does-not-exist.bin', power: power);
+      final deferred = throwsA(isA<SttProviderFailure>().having((f) => f.reason, 'reason', 'phone_hot'));
+      // Past the heat gate the call reaches the decoder, which here has no model to open.
+      final reachesDecoder = throwsA(isNot(isA<SttProviderFailure>()));
+
+      for (var i = 0; i < OnDeviceWhisperProvider.defaultMaxHotDeferrals; i++) {
+        await expectLater(provider.transcribe(Uint8List(64)), deferred);
+      }
+      await expectLater(provider.transcribe(Uint8List(64)), reachesDecoder);
+      await expectLater(provider.transcribe(Uint8List(64)), reachesDecoder, reason: 'still hot: keeps draining');
+
+      // Cooling resets the budget, so the next hot spell gets its rest again.
+      power.state = const PhonePowerState(isCharging: true, thermal: PhoneThermalLevel.nominal);
+      await expectLater(provider.transcribe(Uint8List(64)), reachesDecoder);
+      power.state = hot;
+      await expectLater(provider.transcribe(Uint8List(64)), deferred);
+    });
+
+    test('a provider with no deferral limit keeps skipping while hot (live preview)', () async {
+      final provider = OnDeviceWhisperProvider(
+        modelPath: '/models/does-not-exist.bin',
+        maxHotDeferrals: null,
+        power: FakePhonePowerSource(const PhonePowerState(isCharging: false, thermal: PhoneThermalLevel.serious)),
+      );
+      for (var i = 0; i < 10; i++) {
+        await expectLater(provider.transcribe(Uint8List(64)), throwsA(isA<SttProviderFailure>()));
+      }
+    });
   });
 
   group('OnDeviceWhisperProvider.buildTranscribeRequest', () {
