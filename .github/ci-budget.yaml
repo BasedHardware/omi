@@ -4628,13 +4628,12 @@
     "backend-go-checks.yml": {
       "name": "Backend Go Checks",
       "owner": "CI maintainers",
-      "rationale": "SCA-3180: validate Go changes and port-map Python behavior, run the replay oracle in PR/main CI, and use a main-only task job to open value-free drift or corpus follow-ups. Nightly stays pinned to one immutable fresh-main SHA. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains.",
+      "rationale": "SCA-3180: validate Go changes and port-map Python behavior with make check. The ordinary-sync Python replay harness and its CI oracle step are deleted, so this workflow no longer replays that harness or files oracle follow-ups. Nightly stays pinned to one immutable fresh-main SHA. 2026-12-06 CI trim: draft pull requests defer heavy jobs until ready_for_review, and redundant main-push triggers were removed where pull-request, nightly, or merge-group coverage remains.",
       "triggers": {
         "pull_request": {
           "paths": [
             "backend-go/**",
             "backend/**/*.py",
-            "backend/testing/finalization_replay/**",
             ".github/scripts/go_port_tasks.py",
             ".github/scripts/test_go_port_tasks.py",
             ".github/workflows/backend-go-checks.yml"
@@ -4653,7 +4652,6 @@
           "paths": [
             "backend-go/**",
             "backend/**/*.py",
-            "backend/testing/finalization_replay/**",
             ".github/scripts/go_port_tasks.py",
             ".github/scripts/test_go_port_tasks.py",
             ".github/workflows/backend-go-checks.yml"

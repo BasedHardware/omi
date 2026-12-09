@@ -292,7 +292,7 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
                 assert 'BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST' not in worker_env
                 assert 'BATCH_PIPELINE_PACKING_SAMPLE_RATE' not in worker_env
                 assert worker_env['BATCH_PIPELINE_SHADOW_LANGUAGE_ONLY'] == 'false'
-                assert worker_env['BUCKET_AUDIO_DERIVED'] is None
+                assert worker_env['BUCKET_AUDIO_DERIVED'] == 'omi-audio-derived-uc1'
                 assert json.loads(worker_env['FIRESTORE_READ_LEVERS']) == dict(
                     integration_levers,
                     usage_month_cache=0,
@@ -1496,3 +1496,45 @@ def test_cpu_canary_refuses_balanced_pools():
         *CPU_CANARY_ON,
     )
     assert result.returncode != 0 and 'balancedPools off' in result.stderr
+
+
+def test_prod_renders_go_compute_polling_and_default_keeps_it_off():
+    default_result = render(*enabled_arguments())
+    assert default_result.returncode == 0, default_result.stderr
+    assert 'BATCH_PIPELINE_GO_COMPUTE_ENABLED' not in default_result.stdout
+
+    prod_result = render_prod()
+    assert prod_result.returncode == 0, prod_result.stderr
+    docs = [doc for doc in yaml.safe_load_all(prod_result.stdout) if doc]
+    env = env_by_name(by_name(docs, 'Deployment')['synthetic-worker'])
+    assert env['BATCH_PIPELINE_GO_COMPUTE_ENABLED']['value'] == '1'
+    assert env['BATCH_PIPELINE_GO_COMPUTE_URL']['value'] == 'https://workerd-intake.internal.omi.me'
+    assert env['BATCH_PIPELINE_GO_COMPUTE_AUDIENCE']['value'] == 'https://workerd-intake.internal.omi.me'
+
+    bool_result = render(
+        *enabled_arguments(),
+        '--set',
+        'worker.goComputeEnabled=true',
+        '--set-string',
+        'worker.goComputeUrl=https://workerd-intake.internal.omi.me,worker.goComputeAudience=https://workerd-intake.internal.omi.me',
+    )
+    assert bool_result.returncode == 0, bool_result.stderr
+    bool_docs = [doc for doc in yaml.safe_load_all(bool_result.stdout) if doc]
+    bool_env = env_by_name(by_name(bool_docs, 'Deployment')['synthetic-worker'])
+    assert bool_env['BATCH_PIPELINE_GO_COMPUTE_ENABLED']['value'] == '1'
+    assert bool_env['BATCH_PIPELINE_GO_COMPUTE_URL']['value'] == 'https://workerd-intake.internal.omi.me'
+    assert bool_env['BATCH_PIPELINE_GO_COMPUTE_AUDIENCE']['value'] == 'https://workerd-intake.internal.omi.me'
+
+    bool_off = render(*enabled_arguments(), '--set', 'worker.goComputeEnabled=false')
+    assert bool_off.returncode == 0, bool_off.stderr
+    assert 'BATCH_PIPELINE_GO_COMPUTE_ENABLED' not in bool_off.stdout
+
+    missing_url = render(*enabled_arguments(), '--set-string', 'worker.goComputeEnabled=1,worker.goComputeAudience=aud')
+    assert missing_url.returncode != 0 and 'worker.goComputeUrl is required' in missing_url.stderr
+
+    missing_aud = render(
+        *enabled_arguments(),
+        '--set-string',
+        'worker.goComputeEnabled=1,worker.goComputeUrl=https://workerd-intake.internal.omi.me',
+    )
+    assert missing_aud.returncode != 0 and 'worker.goComputeAudience is required' in missing_aud.stderr
