@@ -1511,6 +1511,24 @@ def test_prod_renders_go_compute_polling_and_default_keeps_it_off():
     assert env['BATCH_PIPELINE_GO_COMPUTE_URL']['value'] == 'https://workerd-intake.internal.omi.me'
     assert env['BATCH_PIPELINE_GO_COMPUTE_AUDIENCE']['value'] == 'https://workerd-intake.internal.omi.me'
 
+    bool_result = render(
+        *enabled_arguments(),
+        '--set',
+        'worker.goComputeEnabled=true',
+        '--set-string',
+        'worker.goComputeUrl=https://workerd-intake.internal.omi.me,worker.goComputeAudience=https://workerd-intake.internal.omi.me',
+    )
+    assert bool_result.returncode == 0, bool_result.stderr
+    bool_docs = [doc for doc in yaml.safe_load_all(bool_result.stdout) if doc]
+    bool_env = env_by_name(by_name(bool_docs, 'Deployment')['synthetic-worker'])
+    assert bool_env['BATCH_PIPELINE_GO_COMPUTE_ENABLED']['value'] == '1'
+    assert bool_env['BATCH_PIPELINE_GO_COMPUTE_URL']['value'] == 'https://workerd-intake.internal.omi.me'
+    assert bool_env['BATCH_PIPELINE_GO_COMPUTE_AUDIENCE']['value'] == 'https://workerd-intake.internal.omi.me'
+
+    bool_off = render(*enabled_arguments(), '--set', 'worker.goComputeEnabled=false')
+    assert bool_off.returncode == 0, bool_off.stderr
+    assert 'BATCH_PIPELINE_GO_COMPUTE_ENABLED' not in bool_off.stdout
+
     missing_url = render(*enabled_arguments(), '--set-string', 'worker.goComputeEnabled=1,worker.goComputeAudience=aud')
     assert missing_url.returncode != 0 and 'worker.goComputeUrl is required' in missing_url.stderr
 

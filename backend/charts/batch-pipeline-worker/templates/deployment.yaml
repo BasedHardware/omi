@@ -235,10 +235,11 @@ spec:
                 fieldRef: {fieldPath: metadata.namespace}
             - {name: BATCH_PIPELINE_API_URL, value: {{ .Values.worker.apiUrl | quote }}}
             - {name: BATCH_PIPELINE_WORKER_AUDIENCE, value: {{ .Values.worker.audience | quote }}}
-            {{- if eq (printf "%v" (.Values.worker.goComputeEnabled | default "0")) "1" }}
+            {{- $goComputeRaw := printf "%v" (.Values.worker.goComputeEnabled | default "0") }}
+            {{- if or (eq $goComputeRaw "1") (eq $goComputeRaw "true") }}
             - {name: BATCH_PIPELINE_GO_COMPUTE_ENABLED, value: "1"}
-            - {name: BATCH_PIPELINE_GO_COMPUTE_URL, value: {{ required "worker.goComputeUrl is required when worker.goComputeEnabled is 1" .Values.worker.goComputeUrl | quote }}}
-            - {name: BATCH_PIPELINE_GO_COMPUTE_AUDIENCE, value: {{ required "worker.goComputeAudience is required when worker.goComputeEnabled is 1" .Values.worker.goComputeAudience | quote }}}
+            - {name: BATCH_PIPELINE_GO_COMPUTE_URL, value: {{ required "worker.goComputeUrl is required when worker.goComputeEnabled is enabled" .Values.worker.goComputeUrl | quote }}}
+            - {name: BATCH_PIPELINE_GO_COMPUTE_AUDIENCE, value: {{ required "worker.goComputeAudience is required when worker.goComputeEnabled is enabled" .Values.worker.goComputeAudience | quote }}}
             {{- end }}
             - {name: BATCH_PIPELINE_WORKER_SILENCE_DISPOSITION_ENABLED, value: {{ .Values.worker.workerSilenceDispositionEnabled | quote }}}
             - {name: BATCH_PIPELINE_WORKER_VALIDATION_DISPOSITION_ENABLED, value: {{ .Values.worker.workerValidationDispositionEnabled | quote }}}
