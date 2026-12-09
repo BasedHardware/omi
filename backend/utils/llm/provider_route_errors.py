@@ -45,6 +45,8 @@ def _response_body(error: object) -> Mapping[str, Any] | None:
     if isinstance(body, Mapping):
         return body
     response = getattr(error, 'response', None)
+    if response is None:
+        return None
     try:
         payload = response.json()
     except Exception:
@@ -156,7 +158,9 @@ async def invoke_notes_model_with_route_fallback(model: Any, messages: list[Any]
         return await model.ainvoke(messages)
     except Exception as error:
         exclusion = provider_route_exclusion(error)
-        fallback = zdr_eligible_notes_model(model) if exclusion is not None else None
+        if exclusion is None:
+            raise
+        fallback = zdr_eligible_notes_model(model)
         if fallback is None:
             raise
         logger.warning(

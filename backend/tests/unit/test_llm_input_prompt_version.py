@@ -95,7 +95,10 @@ PINNED: dict[str, dict[str, str]] = {
         # notes-13 includes the main L1 prompt addition and the lane's serving prompt sources.
         'notes-13': '11abd3db2138577df401c16faf8dc5a3555e08c46905c9290793358974ca9e74',
         # notes-14 adds optional volatile quality_rules in utils/llm/conversation_processing.py.
-        'notes-14': 'b450459e4ca2059ee0bd6be3f7c34d4f8e28afd7769d65f893c0f22e30dbfe37',
+        # Refreshed in place (SCA-5512): the notes turn now reroutes once off a provider route
+        # the account's data policy excludes. That only changes a call that previously raised,
+        # so successful inputs keep identical prompt text and output and notes-14 checkpoints stay reusable.
+        'notes-14': '2b08a18aa32d756a85f39deb37f390e3fe4c9caa925b90749f0352f14aab02a7',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
