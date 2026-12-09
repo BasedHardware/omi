@@ -935,3 +935,98 @@ def test_sparse_script_placeholder_hides_velma_25s_spans_and_keeps_real_cjk_rate
         )
         is None
     )
+
+
+def _sparse_kana(*, owner=False):
+    # 6 one-second spans across 240 s (2.5% coverage), 12 script words each: a phantom placeholder.
+    return [
+        {'text': 'かなかなです' * 2, 'start': i * 40.0, 'end': i * 40.0 + 1.0, 'is_user': owner and i == 0}
+        for i in range(6)
+    ]
+
+
+@pytest.mark.parametrize(
+    'changes,expected',
+    [
+        ({}, admission.FRAGMENT_TITLE_REASON),
+        ({'title': 'Japanese Activity Discussion'}, admission.FRAGMENT_TITLE_REASON),
+        ({'outline_kind': 'conversation'}, None),
+        ({'outline_kind': None}, None),
+        ({'segments': _sparse_kana(owner=True)}, None),
+        ({'manual_end': True}, None),
+        ({'seconds': 80.0}, None),
+        ({'words': 150}, None),
+    ],
+)
+def test_background_outline_hides_sparse_script_whatever_its_title(changes, expected):
+    args = dict(
+        title='Brief Japanese Speech',
+        words=72,
+        seconds=240.0,
+        manual_end=False,
+        segments=_sparse_kana(),
+        outline_kind='background',
+    )
+    assert admission.home_hide_reason(**{**args, **changes}) == expected
+
+
+def test_background_outline_keeps_normal_rate_mandarin_and_english(monkeypatch):
+    # Real CJK speech runs at >= 1.56 script-words/s; English has no unspaced script.
+    mandarin = [
+        {'text': '我们今天讨论一下产品发布的进度安排和具体指标' * 3, 'start': 0.0, 'end': 45.0, 'is_user': False},
+        {'text': '好的我等下把文档整理完发给大家一起确认' * 3, 'start': 60.0, 'end': 105.0, 'is_user': False},
+    ]
+    english = [
+        {'text': 'we can ship it on friday', 'start': i * 40.0, 'end': i * 40.0 + 1, 'is_user': False} for i in range(6)
+    ]
+    for segments, words in ((mandarin, 320), (english, 36)):
+        assert (
+            admission.home_hide_reason(
+                title='Brief Chinese Speech',
+                words=words,
+                seconds=200.0,
+                manual_end=False,
+                segments=segments,
+                outline_kind='background',
+            )
+            is None
+        )
+    off(monkeypatch, v3_config.QUALITY_GUARDS_ENV)
+    assert (
+        admission.home_hide_reason(
+            title='Brief Japanese Speech',
+            words=72,
+            seconds=240.0,
+            manual_end=False,
+            segments=_sparse_kana(),
+            outline_kind='background',
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    'kind,continuous,manual,hidden',
+    [
+        ('background', False, False, True),
+        ('conversation', False, False, False),
+        ('background', True, False, False),
+        ('background', False, True, False),
+    ],
+)
+def test_planner_hides_background_sparse_script_with_a_non_fragment_title(
+    monkeypatch, kind, continuous, manual, hidden
+):
+    monkeypatch.setattr(planner, 'home_lists_short', lambda: True)
+    lines = []
+    for i in range(6):
+        entry_line = line('r', i * 40, i * 40 + (40 if continuous else 1))
+        entry_line['text'] = entry_line['segment']['text'] = f'日本語の授業で漢字を学びます lesson {i}'
+        lines.append(entry_line)
+    (window,) = planner.windows(
+        [group(lines, legacy=manual, native=False)], [[entry(1, title='Brief Japanese Speech', kind=kind)]]
+    )
+    row = planner.build('u', window, {'r': recording('r', 0, 240)})
+    assert row['home_hidden'] is hidden
+    if hidden:
+        assert row['home_hidden_reason'] == admission.FRAGMENT_TITLE_REASON
