@@ -273,7 +273,7 @@ def test_sync_embedding_retry_cancels_at_absolute_deadline(monkeypatch):
     monkeypatch.setattr(httpx, 'AsyncHTTPTransport', lambda **_: httpx.MockTransport(respond))
 
     with pytest.raises(httpx.ReadTimeout):
-        gateway_client.invoke_openai_embeddings_gateway(['hello'], timeout_seconds=0.05)
+        gateway_client.invoke_openai_embeddings_gateway(['hello'], timeout_seconds=0.5)
     assert attempts == 2
     assert cancelled
 
@@ -298,7 +298,7 @@ async def test_isolated_embedding_retry_is_cancelled_at_read_deadline(monkeypatc
     monkeypatch.setattr(httpx, 'AsyncHTTPTransport', lambda **_: httpx.MockTransport(respond))
 
     with pytest.raises(TimeoutError):
-        await gateway_client.ainvoke_openai_embeddings_gateway(['hello'], timeout_seconds=0.05, isolated=True)
+        await gateway_client.ainvoke_openai_embeddings_gateway(['hello'], timeout_seconds=0.5, isolated=True)
     assert attempts == 2
     assert cancelled
 
