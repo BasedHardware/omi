@@ -1349,7 +1349,7 @@ async def accept_upload(
             },
             enqueue=provider_enqueue(route, outbox, wakes) if provider else None,
             unit_enqueues={
-                segment_id: _guarded_unit_enqueue(unit_route, outbox, wakes, record_origin=record_origin)
+                segment_id: _guarded_unit_enqueue(unit_route, outbox, wakes)
                 for segment_id, unit_route in unit_routes.items()
             },
             overflow_language=overflow_language,
@@ -1768,8 +1768,8 @@ def _guarded_unit_route(language: str, uid: str, policy: BatchUnitPolicy, vendor
     ).route
 
 
-def _guarded_unit_enqueue(route, outbox, wakes, *, record_origin: bool):
-    enqueue = provider_enqueue(route, outbox, wakes, native_record=record_origin)
+def _guarded_unit_enqueue(route, outbox, wakes):
+    enqueue = provider_enqueue(route, outbox, wakes)
 
     def enqueue_with_route(tx, item, now, *, policy):
         return enqueue(
