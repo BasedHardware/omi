@@ -32,10 +32,10 @@ custody-wait **proxy**; that byte class stopped occurring when the wait body mov
 `noDataState: OK` kept it green. Route plus status on the unsampled request log is the predicate now; polling
 requests stay out of scope. `out-t8.md` gives the size-class attribution but does not contain a literal full filter or an explicit contention service list. We
 scope contention to backend-sync, backend-sync-backfill and backend-integration. The paired owner-drain
-metrics cover those serving services plus backend-projection-pump, preserving the claim_busy numerator and
-turn denominator scope and the existing metric names/queries. This filter extension requires a separately
-approved reconciler apply, readback to MATCH and new service-scoped ingestion evidence; it does not backfill
-pump history. Contention matches textPayload or jsonPayload.message. Verify counts with the exact
+metrics cover the same serving services (the retired backend-projection-pump was dropped 2026-12-09),
+preserving the claim_busy numerator and turn denominator scope and the existing metric names/queries. A
+filter change requires a separately approved reconciler apply and readback to MATCH; it does not rewrite
+history. Contention matches textPayload or jsonPayload.message. Verify counts with the exact
 committed filter in one-minute buckets; counts are log entries, not unique failed transactions.
 
 Main exposes no owner-drain GMP counters. The authoritative existing line is:

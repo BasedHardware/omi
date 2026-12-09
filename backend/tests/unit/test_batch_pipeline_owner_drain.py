@@ -1830,7 +1830,7 @@ async def test_live_target_hold_is_passive_while_a_recurring_sweep_runs(monkeypa
 def test_serving_runtime_marks_its_recurring_sweep_only_while_running():
     projection_drain.set_recurring_sweep(None)
     assert not projection_drain.recurring_sweep_active()
-    projection_drain.set_recurring_sweep('pump')
+    projection_drain.set_recurring_sweep('serving')
     assert projection_drain.recurring_sweep_active()
     projection_drain.set_recurring_sweep(None)
     assert not projection_drain.recurring_sweep_active()

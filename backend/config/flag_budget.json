@@ -356,11 +356,6 @@
     "BATCH_PIPELINE_PROJECTION_PREFETCH": {
       "seeded": "2026-10-25"
     },
-    "BATCH_PIPELINE_PROJECTION_PUMP_ENABLED": {
-      "owner": "omi-pipeline / lead2",
-      "review_by": "2026-12-05",
-      "registry": "config/feature-flags.yaml"
-    },
     "BATCH_PIPELINE_PROJECTION_RECENT_DISCOVERY_SECONDS": {
       "owner": "provider-stt drain",
       "review_by": "2026-12-12"
@@ -1524,6 +1519,10 @@
       "replaced_by": null
     },
     "SYNC_LEGACY_COMPLETION_CONVERGENCE": {
+      "on": "2026-12-09",
+      "replaced_by": null
+    },
+    "BATCH_PIPELINE_PROJECTION_PUMP_ENABLED": {
       "on": "2026-12-09",
       "replaced_by": null
     }
