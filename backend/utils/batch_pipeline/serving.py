@@ -29,12 +29,15 @@ from config.batch_pipeline import (
     projection_pump_enabled,
     projection_pump_sweep_pages,
     projection_pump_tick_seconds,
+    scan_parking_enabled,
 )
+from prometheus_client import Counter
 from database.outbox import OutboxKind, outbox_for
 from database.batch_privacy_attempt import batch_privacy_attempt, with_batch_privacy_attempt
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_custody_lane import observe_stock_pass
+from database.batch_pipeline_scan_parking import count as count_parking, unpark
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from database.batch_pipeline_staging import reap
 from utils.batch_pipeline import commit_wake, followup_push, projection_followup_recent
@@ -84,6 +87,28 @@ HELD_PARTIAL_WINDOW_SECONDS = 3600.0
 RELEASE_HELD_INTERVAL_SECONDS = 60.0
 # Count keys of one held-partial pass, summed across its budget-resumed segments.
 HELD_PASS_COUNT_KEYS = ('pages', 'units', 'partial', 'waiting', 'error', 'reads')
+# BATCH_SCAN_PARKING: the coalescing drain polls this often while its last scan found nothing due
+# (live volume is about a dozen groups a day). A scan that found work keeps today's 2 s cadence.
+COALESCING_BUSY_SECONDS = 2.0
+COALESCING_IDLE_SECONDS = 60.0
+SERVING_SWEEPS = Counter(
+    'omi_batch_pipeline_serving_sweep_total',
+    'Periodic serving projection sweeps: run on this instance, or skipped because another instance leads',
+    ['outcome'],
+)
+for _outcome in ('run', 'skipped_not_leader'):
+    SERVING_SWEEPS.labels(_outcome)
+
+
+def coalescing_drain_interval(found: int | None) -> float:
+    """Seconds until the next upload-coalescing drain tick.
+
+    ``found`` is the number of due groups the last scan read (``None``: not the scan leader, or
+    the scan failed). Parking off keeps the 2 s poll everywhere.
+    """
+    if not scan_parking_enabled():
+        return COALESCING_BUSY_SECONDS
+    return COALESCING_BUSY_SECONDS if found else COALESCING_IDLE_SECONDS
 
 
 class Serving:
@@ -169,7 +194,9 @@ class Serving:
         releases that unit and its content's ready siblings past the head wait
         (the unit itself also past the catch-up depth hold). Returns the rows committed."""
         release = (
-            self.merge.release_set(recovered) if recovered is not None and recovered_merge_release_enabled() else None
+            list(self.merge.release_set(recovered))
+            if recovered is not None and recovered_merge_release_enabled()
+            else None
         )
         committed = 0
         for _ in range(100):
@@ -376,6 +403,8 @@ class Serving:
         # A failed request needs no in-memory callback to be rediscovered.
         try:
             self.drain_owner(owner_id, recovered=recovered)
+            if recovered is not None:
+                self.unpark_recovered(recovered)
             if self.projector and owner_chain_projection_enabled():
                 return self.projector.project_owner(owner_id, recovered=recovered)
         except Exception as error:
@@ -383,6 +412,38 @@ class Serving:
                 'event=batch_projection action=owner_chain outcome=retry exception_type=%s', error_type(error)
             )
         return []
+
+    def unpark_recovered(self, recovered: str) -> int:
+        """Quarantine settle is a dependency event: the recovered unit and its content's parked rows
+        return to their pages now instead of after their parking timer (BATCH_SCAN_PARKING)."""
+        if self.projector is None or not scan_parking_enabled():
+            return 0
+        try:
+            changed = unpark(self.projector.store, self.merge.release_set(recovered), time.time())
+        except Exception as error:
+            # A missed unpark costs at most one parking timer; the recovery itself goes on.
+            count_parking('event', 'error')
+            logging.getLogger(__name__).warning(
+                'event=batch_scan_parking action=unpark outcome=error exception_type=%s', type(error).__name__
+            )
+            return 0
+        count_parking('event', 'unparked', changed)
+        return changed
+
+    def _sweep_here(self, periodic: bool, leads: bool) -> bool:
+        """BATCH_SCAN_PARKING: a periodic pass sweeps only on the maintenance leader.
+
+        Every serving instance otherwise reads the same discovery pages each tick. Commit wakes, owner
+        drains and explicit reconcile requests still run everywhere. A non-leader keeps follow-up
+        discovery scheduled, as a sweep that saw an async row would.
+        """
+        if not periodic or leads or not scan_parking_enabled():
+            SERVING_SWEEPS.labels('run').inc()
+            return True
+        SERVING_SWEEPS.labels('skipped_not_leader').inc()
+        if self.projector is not None:
+            self.projector.has_async_followups = True
+        return False
 
     def reconcile(
         self,
@@ -427,7 +488,7 @@ class Serving:
             priority = self._reconcile_owner(owner_id, recovered)
         # Projection is throughput, ordered and fenced in its own transactions.
         # Metrics elect their own queue sampler; local samplers stay per instance.
-        if self.projector and serving_projection_sweep_enabled():
+        if self.projector and serving_projection_sweep_enabled() and self._sweep_here(periodic, leads):
             self.projector.sweep()
         # Catch-up rows this instance held for projection depth may now fit.
         for held_owner in list(self.merge.held_owners):
@@ -976,17 +1037,18 @@ def start_serving_from_env():
             pass
 
         while not stop.is_set():
+            found = None
             try:
                 service = await run_blocking(sync_executor, serving_for_stage, current_stage())
                 if leader is None:
                     leader = LeaderLease(service.store, UPLOAD_COALESCING_SCAN, ttl_seconds=UPLOAD_COALESCING_SCAN_TTL)
-                await drain_uploads(service.store, leader=leader)
+                found = await drain_uploads(service.store, leader=leader)
             except Exception as error:
                 logging.getLogger(__name__).warning(
                     'event=batch_coalescing outcome=scan_retry exception_type=%s', type(error).__name__
                 )
             try:
-                await asyncio.wait_for(stop.wait(), timeout=2)
+                await asyncio.wait_for(stop.wait(), timeout=coalescing_drain_interval(found))
             except asyncio.TimeoutError:
                 pass
 
