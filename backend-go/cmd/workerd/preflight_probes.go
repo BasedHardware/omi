@@ -1,0 +1,267 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"io/fs"
+	"net"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/api/cloudtasks/v2"
+	"google.golang.org/api/googleapi"
+	"google.golang.org/api/option"
+	gcs "google.golang.org/api/storage/v1"
+	"google.golang.org/api/transport"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+)
+
+// classifyProbe maps a probe error to a closed status and cause. A transient fault or a
+// timeout is unverified rather than failed: it says nothing about the wiring.
+func classifyProbe(err error) (checkStatus, checkCause) {
+	if err == nil {
+		return statusOK, causeNone
+	}
+	if cause, transient := classifyTransient(err); transient {
+		return statusUnverified, cause
+	}
+	return statusFailed, classifyFailure(err)
+}
+
+func classifyTransient(err error) (checkCause, bool) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return causeTimeout, true
+	}
+	if fault, ok := errors.AsType[*docstore.CallError](err); ok && fault.Kind == docstore.KindTransient {
+		return causeUnavailable, true
+	}
+	if api, ok := errors.AsType[*googleapi.Error](err); ok && transientHTTP(api.Code) {
+		return causeUnavailable, true
+	}
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok && transientSQLState(pg.Code) {
+		return causeUnavailable, true
+	}
+	if network, ok := errors.AsType[net.Error](err); ok && network.Timeout() {
+		return causeTimeout, true
+	}
+	return causeNone, false
+}
+
+func classifyFailure(err error) checkCause {
+	switch {
+	case errors.Is(err, errProbePermission), errors.Is(err, fs.ErrPermission):
+		return causePermissionDenied
+	case errors.Is(err, errProbeMissing), errors.Is(err, fs.ErrNotExist):
+		return causeMissing
+	case errors.Is(err, errProbeInvalid):
+		return causeInvalid
+	case errors.Is(err, errProbeExpired):
+		return causeExpired
+	case errors.Is(err, errProbeSchema), errors.Is(err, queue.ErrSchema):
+		return causeSchema
+	}
+	if fault, ok := errors.AsType[*docstore.CallError](err); ok {
+		return docstoreCause(fault.Code)
+	}
+	if api, ok := errors.AsType[*googleapi.Error](err); ok {
+		return httpCause(api.Code)
+	}
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return sqlStateCause(pg.Code)
+	}
+	if errors.Is(err, errProbeCredentials) {
+		return causeMissingCredentials
+	}
+	if _, ok := errors.AsType[*pgconn.ConnectError](err); ok {
+		return causeConnect
+	}
+	return causeUnknown
+}
+
+func transientHTTP(code int) bool {
+	return code == 408 || code == 429 || code >= 500
+}
+
+func transientSQLState(code string) bool {
+	return strings.HasPrefix(code, "08") || code == "53300" || code == "57P03"
+}
+
+func docstoreCause(code string) checkCause {
+	switch code {
+	case "PermissionDenied":
+		return causePermissionDenied
+	case "Unauthenticated":
+		return causeMissingCredentials
+	case "NotFound":
+		return causeNotFound
+	}
+	return causeRejected
+}
+
+func httpCause(code int) checkCause {
+	switch code {
+	case 401:
+		return causeMissingCredentials
+	case 403:
+		return causePermissionDenied
+	case 404:
+		return causeNotFound
+	}
+	return causeRejected
+}
+
+func sqlStateCause(code string) checkCause {
+	switch code {
+	case "28000", "28P01":
+		return causeMissingCredentials
+	case "42501":
+		return causePermissionDenied
+	case "3D000":
+		return causeNotFound
+	}
+	if strings.HasPrefix(code, "42") {
+		return causeSchema
+	}
+	return causeRejected
+}
+
+func probeQueueSchema(ctx context.Context, cfg config) error {
+	store, err := queue.Open(ctx, cfg.databaseURL, cfg.policy, nil, nil, clock.System{})
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	return store.Ready(ctx)
+}
+
+func probeSessionSchema(ctx context.Context, databaseURL string) error {
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := sessionstore.New(pool, nil).Ready(ctx); err != nil {
+		return sessionSchemaError(err)
+	}
+	if err := sessionprivacy.New(pool).Ready(ctx); err != nil {
+		return sessionSchemaError(err)
+	}
+	return nil
+}
+
+// sessionSchemaError marks a missing or changed session table as drift. A connection,
+// credential or privilege fault keeps its own cause.
+func sessionSchemaError(err error) error {
+	_, connecting := errors.AsType[*pgconn.ConnectError](err)
+	if connecting || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return err
+	}
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok && (pg.Code == "42501" || !strings.HasPrefix(pg.Code, "42")) {
+		return err
+	}
+	return errors.Join(errProbeSchema, err)
+}
+
+// probeCredentials mints one access token through Application Default Credentials, which
+// is the Workload Identity binding on GKE. The token is discarded unread.
+func probeCredentials(ctx context.Context) error {
+	creds, err := transport.Creds(ctx, option.WithScopes(cloudPlatformScope))
+	if err != nil {
+		return errors.Join(errProbeCredentials, err)
+	}
+	if creds.TokenSource == nil {
+		return errProbeCredentials
+	}
+	token, err := creds.TokenSource.Token()
+	if err != nil {
+		return errors.Join(errProbeCredentials, err)
+	}
+	if !token.Valid() {
+		return errProbeCredentials
+	}
+	return nil
+}
+
+func probeMarker(ctx context.Context, project, database string) error {
+	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Database: database})
+	if err != nil {
+		return errors.Join(errProbeCredentials, err)
+	}
+	return errors.Join(readProbeMarker(ctx, docs), docs.Close())
+}
+
+// readProbeMarker reads a deletion marker no account owns. Absence is success: it proves
+// the identity may read account_deletions in that database.
+func readProbeMarker(ctx context.Context, markers deletionMarkerReader) error {
+	_, err := markers.ReadDeletionMarker(ctx, preflightMarkerProbeID)
+	return err
+}
+
+// probeStaging lists at most one staging object name (not returned: only the page token
+// field is requested) and asks the bucket which object permissions this identity holds.
+func probeStaging(ctx context.Context, bucket, prefix string, opts ...option.ClientOption) error {
+	service, err := gcs.NewService(ctx, opts...)
+	if err != nil {
+		return errors.Join(errProbeCredentials, err)
+	}
+	if _, listErr := service.Objects.List(bucket).Prefix(prefix).MaxResults(1).Fields("nextPageToken").Context(ctx).Do(); listErr != nil {
+		return listErr
+	}
+	granted, err := service.Buckets.TestIamPermissions(bucket, stagingPermissions).Context(ctx).Do()
+	if err != nil {
+		return err
+	}
+	return requireGranted(stagingPermissions, granted.Permissions)
+}
+
+func probeSummaryQueue(ctx context.Context, name string, opts ...option.ClientOption) error {
+	service, err := cloudtasks.NewService(ctx, opts...)
+	if err != nil {
+		return errors.Join(errProbeCredentials, err)
+	}
+	request := &cloudtasks.TestIamPermissionsRequest{Permissions: summaryQueuePermissions}
+	granted, err := service.Projects.Locations.Queues.TestIamPermissions(name, request).Context(ctx).Do()
+	if err != nil {
+		return err
+	}
+	return requireGranted(summaryQueuePermissions, granted.Permissions)
+}
+
+func requireGranted(wanted, granted []string) error {
+	for _, permission := range wanted {
+		if !slices.Contains(granted, permission) {
+			return errProbePermission
+		}
+	}
+	return nil
+}
+
+func probeKeyPair(certFile, keyFile string, now time.Time) error {
+	pair, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+			return err
+		}
+		return errProbeInvalid
+	}
+	leaf := pair.Leaf
+	if leaf == nil {
+		if leaf, err = x509.ParseCertificate(pair.Certificate[0]); err != nil {
+			return errProbeInvalid
+		}
+	}
+	if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
+		return errProbeExpired
+	}
+	return nil
+}
