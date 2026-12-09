@@ -1152,14 +1152,14 @@ checks:
     reason: "web/app shipped with no typecheck or test lane at all, so desktop-parity work there had no runnable Definition-of-Done gate"
   - id: admin-deploy-scope
     command: ["python3", ".github/scripts/check_admin_deploy_scope_admission.py"]
-    triggers: [".github/workflows/gcp_admin.yml", ".github/scripts/check_admin_deploy_scope.py", ".github/scripts/check_admin_deploy_scope_admission.py", ".github/scripts/test_check_admin_deploy_scope.py", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/gcp_admin.yml", ".github/scripts/check_admin_deploy_scope.py", ".github/scripts/check_admin_deploy_scope_admission.py", ".github/scripts/check_admin_deploy_authorization.py", ".github/scripts/test_check_admin_deploy_scope.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "admin Cloud Run deploys must decide scope before taking the shared prod environment slot"
+    reason: "admin Cloud Run deploys must decide scope and verify production dispatch authorization before opening the prod environment"
   - id: admin-deploy-scope-fixtures
     command: ["python3", ".github/scripts/test_check_admin_deploy_scope.py"]
-    triggers: [".github/workflows/gcp_admin.yml", ".github/scripts/check_admin_deploy_scope.py", ".github/scripts/check_admin_deploy_scope_admission.py", ".github/scripts/test_check_admin_deploy_scope.py", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/gcp_admin.yml", ".github/scripts/check_admin_deploy_scope.py", ".github/scripts/check_admin_deploy_scope_admission.py", ".github/scripts/check_admin_deploy_authorization.py", ".github/scripts/test_check_admin_deploy_scope.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "generated-client-only diffs must skip admin deploy; real admin runtime diffs and workflow_dispatch must still deploy"
+    reason: "cover generated-client scope, development dispatch, and rejection of missing or wrong-candidate production authorization"
   - id: grafana-dashboard-build
     command: ["python3", "web/admin/grafana/test_build_wall_dashboard.py"]
     triggers: ["web/admin/grafana/**", ".github/checks-manifest.yaml"]
@@ -2146,6 +2146,8 @@ exempt:
     reason: "deployment concurrency policy full-tree check, not diff-scoped"
   - path: ".github/scripts/check_admin_deploy_scope.py"
     reason: "runtime classifier invoked by gcp_admin.yml; contract and fixtures are admin-deploy-scope*"
+  - path: ".github/scripts/check_admin_deploy_authorization.py"
+    reason: "runtime production authorization invoked by gcp_admin.yml; contract and fixtures are admin-deploy-scope*"
   - path: ".github/scripts/check_desktop_backend_traffic_regression.py"
     reason: "runtime promotion gate invoked by desktop_backend_auto_dev.yml; contract and fixtures are desktop-backend-traffic-lineage-fixtures"
   - path: ".github/scripts/check_desktop_backend_drift.py"

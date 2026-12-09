@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -82,6 +84,7 @@ class AdminDeployScopeClassifierTests(unittest.TestCase):
         for path in (
             ".github/workflows/gcp_admin.yml",
             ".github/scripts/check_admin_deploy_scope.py",
+            ".github/scripts/check_admin_deploy_authorization.py",
             ".github/actions/deploy-public-build/action.yml",
             ".github/actions/prepare-public-build/action.yml",
             ".github/actions/public-build-candidate-promotion/action.yml",
@@ -221,7 +224,7 @@ class AdminDeployPushRangeTests(unittest.TestCase):
 class AdminDeployScopeAdmissionTests(unittest.TestCase):
     def fixture_root(self) -> Path:
         temp = Path(tempfile.mkdtemp())
-        for relative in (ADMISSION.WORKFLOW_PATH, ADMISSION.CLASSIFIER_PATH):
+        for relative in (ADMISSION.WORKFLOW_PATH, ADMISSION.CLASSIFIER_PATH, ADMISSION.AUTHORIZATION_PATH):
             destination = temp / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / relative, destination)
@@ -270,6 +273,18 @@ class AdminDeployScopeAdmissionTests(unittest.TestCase):
                 "admin deploy job must take the environment slot only when scope applies",
             ),
             (
+                "authorize reruns",
+                " || github.run_attempt == '1'",
+                " || always()",
+                "admin deploy job must take the environment slot only when scope applies",
+            ),
+            (
+                "tolerate denied production authorization",
+                "        id: authorization\n",
+                "        id: authorization\n        continue-on-error: true\n",
+                "admin production authorization must run and fail closed",
+            ),
+            (
                 "environment on scope",
                 "    permissions:\n      contents: read\n",
                 "    environment: prod\n    permissions:\n      contents: read\n",
@@ -307,8 +322,8 @@ class AdminDeployScopeAdmissionTests(unittest.TestCase):
             ),
             (
                 "commented if",
-                "    if: needs.scope.outputs.applies == 'true'\n",
-                "    # if: needs.scope.outputs.applies == 'true'\n",
+                f"    if: {ADMISSION.SCOPE_CONDITION}\n",
+                f"    # if: {ADMISSION.SCOPE_CONDITION}\n",
                 "admin deploy job must take the environment slot only when scope applies",
             ),
             (
@@ -346,7 +361,82 @@ class AdminDeployScopeAdmissionTests(unittest.TestCase):
             with self.subTest(name=name):
                 root = self.fixture_root()
                 self.mutate(root, old, new)
-                self.assertIn(expected, ADMISSION.validate(root))
+                self.assertTrue(any(error.startswith(expected) for error in ADMISSION.validate(root)))
+
+
+class AdminProductionWorkflowAuthorizationTests(unittest.TestCase):
+    WORKFLOW_REF = "BasedHardware/omi/.github/workflows/gcp_admin.yml@refs/heads/main"
+    CANDIDATE = "b" * 40
+    PRIOR_CANDIDATE = "a" * 40
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.key = self.root / "test-key.pem"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(self.key)], check=True)
+        self.public_key = subprocess.check_output(
+            ["openssl", "pkey", "-in", str(self.key), "-pubout"], text=True,
+        )
+        self.expires = int(time.time()) + 300
+        workflow = (ROOT / ADMISSION.WORKFLOW_PATH).read_text(encoding="utf-8")
+        self.assertEqual(ADMISSION.validate_workflow(workflow), [])
+        scope = ADMISSION.mapping_block(workflow, "scope", 2)
+        step = ADMISSION.named_step_block(scope, ADMISSION.AUTHORIZATION_STEP, 6)
+        self.command = next(line.removeprefix("        run: ") for line in step.splitlines()
+                            if line.startswith("        run: "))
+
+    def authorization(self, sha, expires=None):
+        expires = self.expires if expires is None else expires
+        message = self.root / "message"
+        message.write_text(f"omi-admin-deploy-v1\n{self.WORKFLOW_REF}\nprod\n{sha}\n{expires}\n", encoding="ascii")
+        signature = subprocess.check_output(
+            ["openssl", "pkeyutl", "-sign", "-inkey", str(self.key), "-rawin", "-in", str(message)],
+        )
+        return f"{expires}.{base64.b64encode(signature).decode('ascii')}"
+
+    def run_step(self, authorization="", **overrides):
+        output = self.root / "github-output"
+        output.unlink(missing_ok=True)
+        result = subprocess.run(
+            ["bash", "-e", "-c", self.command], cwd=ROOT, capture_output=True, text=True,
+            env={
+                **os.environ, "GITHUB_OUTPUT": str(output), "GITHUB_SHA": self.CANDIDATE,
+                "GITHUB_WORKFLOW_REF": self.WORKFLOW_REF, "GITHUB_EVENT_NAME": "workflow_dispatch",
+                "GITHUB_RUN_ATTEMPT": "1", "ADMIN_DEPLOY_ENVIRONMENT": "prod",
+                "ADMIN_DEPLOY_PUBLIC_KEY": self.public_key, "ADMIN_DEPLOY_AUTHORIZATION": authorization,
+                **overrides,
+            },
+        )
+        return result, output.read_text(encoding="utf-8") if output.exists() else ""
+
+    def test_direct_prod_with_changed_reader_requires_exact_candidate_authorization(self):
+        # The prior candidate's valid authorization cannot admit a new reader candidate.
+        for token in ("", self.authorization(self.PRIOR_CANDIDATE)):
+            with self.subTest(has_authorization=bool(token)):
+                result, output = self.run_step(token)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(output, "")
+        result, output = self.run_step(self.authorization(self.CANDIDATE))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output, "environment=prod\n")
+
+    def test_prod_rejects_expired_authorization_and_missing_key(self):
+        for token, overrides in (
+            (self.authorization(self.CANDIDATE, self.expires - 600), {}),
+            (self.authorization(self.CANDIDATE), {"ADMIN_DEPLOY_PUBLIC_KEY": ""}),
+            (self.authorization(self.CANDIDATE), {"GITHUB_RUN_ATTEMPT": "2"}),
+            (self.authorization(self.CANDIDATE), {"GITHUB_EVENT_NAME": "push"}),
+        ):
+            with self.subTest(overrides=overrides):
+                result, output = self.run_step(token, **overrides)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(output, "")
+
+    def test_development_admits_without_production_authorization(self):
+        result, output = self.run_step(ADMIN_DEPLOY_ENVIRONMENT="development", ADMIN_DEPLOY_PUBLIC_KEY="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output, "environment=development\n")
 
 
 if __name__ == "__main__":

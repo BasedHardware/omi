@@ -1395,16 +1395,16 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_admin.yml/deploy": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 6,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 0,
-      "if": "needs.scope.outputs.applies == 'true'",
+      "if": "needs.scope.outputs.applies == 'true' && (needs.scope.outputs.environment == 'development' || github.run_attempt == '1')",
       "matrix": {},
       "matrix_size": 1,
       "needs": "scope",
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
+      "rationale": "Budget six minutes for the non-PR workflow inventory after adding signed dispatch and excluding prod reruns. This is a conservative placeholder, not a measured increase, and no PR runs are added.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1413,7 +1413,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_admin.yml/scope": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 6,
       "display_name": "Decide admin deployment scope",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 0,
@@ -1422,7 +1422,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
+      "rationale": "Budget one additional minute of non-PR runner time for checking production dispatch authorization. No PR runs are added.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -5682,7 +5682,7 @@
     "gcp_admin.yml": {
       "name": "Deploy Admin Dashboard to Cloud Run",
       "owner": "CI maintainers",
-      "rationale": "Automatically deploy qualifying development pushes and dispatch production deploys manually through the approval gate.",
+      "rationale": "Automatically deploy qualifying development pushes and require deployer authorization before production approvals.",
       "triggers": {
         "push": {
           "branches": [
@@ -5693,6 +5693,7 @@
             "config/public-build-*.json",
             ".github/workflows/gcp_admin.yml",
             ".github/scripts/check_admin_deploy_scope.py",
+            ".github/scripts/check_admin_deploy_authorization.py",
             ".github/actions/deploy-public-build/**",
             ".github/actions/prepare-public-build/**",
             ".github/actions/public-build-candidate-promotion/**",
@@ -5703,6 +5704,11 @@
         },
         "workflow_dispatch": {
           "inputs": {
+            "deployer_authorization": {
+              "description": "Signed production authorization supplied by omi-deployer",
+              "required": "false",
+              "type": "string"
+            },
             "environment": {
               "default": "prod",
               "description": "Environment to deploy to",

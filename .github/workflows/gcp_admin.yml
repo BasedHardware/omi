@@ -8,6 +8,7 @@ on:
       - 'config/public-build-*.json'
       - '.github/workflows/gcp_admin.yml'
       - '.github/scripts/check_admin_deploy_scope.py'
+      - '.github/scripts/check_admin_deploy_authorization.py'
       - '.github/actions/deploy-public-build/**'
       - '.github/actions/prepare-public-build/**'
       - '.github/actions/public-build-candidate-promotion/**'
@@ -22,6 +23,10 @@ on:
         default: 'prod'
         type: choice
         options: [development, prod]
+      deployer_authorization:
+        description: 'Signed production authorization supplied by omi-deployer'
+        required: false
+        type: string
 
 concurrency:
   group: deploy-cloud-run-omi-admin-dashboard-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || github.ref == 'refs/heads/development' && 'development' || github.ref == 'refs/heads/main' && 'prod' || format('nondeploy-{0}', github.run_id) }}
@@ -44,11 +49,20 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       applies: ${{ steps.scope.outputs.applies }}
+      environment: ${{ steps.authorization.outputs.environment }}
     steps:
       - name: Checkout triggering commit for scope decision
         uses: actions/checkout@v7
         with:
           fetch-depth: 2
+
+      - name: Authorize production admin deployment
+        id: authorization
+        env:
+          ADMIN_DEPLOY_ENVIRONMENT: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || (github.ref == 'refs/heads/development' && 'development') || 'prod' }}
+          ADMIN_DEPLOY_AUTHORIZATION: ${{ inputs.deployer_authorization }}
+          ADMIN_DEPLOY_PUBLIC_KEY: ${{ vars.OMI_ADMIN_DEPLOY_PUBLIC_KEY }}
+        run: python3 .github/scripts/check_admin_deploy_authorization.py
 
       - name: Decide whether the triggering commit can affect the admin deployment
         id: scope
@@ -66,7 +80,7 @@ jobs:
 
   deploy:
     needs: scope
-    if: needs.scope.outputs.applies == 'true'
+    if: needs.scope.outputs.applies == 'true' && (needs.scope.outputs.environment == 'development' || github.run_attempt == '1')
     environment: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || (github.ref == 'refs/heads/development' && 'development') || 'prod' }}
     permissions:
       actions: read
