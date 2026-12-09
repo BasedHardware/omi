@@ -12,6 +12,7 @@ from concurrent.futures import Future
 from dataclasses import replace
 from typing import Any
 from database.batch_privacy_attempt import with_batch_privacy_attempt
+from database.firestore_read_origin import read_origin
 
 from config.batch_pipeline import (
     MAX_PUBLISH_CONCURRENCY,
@@ -47,6 +48,10 @@ from utils.batch_pipeline.stage_timings import StageTimings
 from utils.executors import admission_executor, db_executor, run_blocking, sync_executor
 
 logger = logging.getLogger(__name__)
+
+# Constant Firestore read origins for the worker's own loops (closed set, never ids).
+LANE_READ_ORIGIN = 'task:batch_worker_lane'
+MAINTENANCE_READ_ORIGIN = 'task:batch_worker_maintenance'
 
 # Set per lane task: a cycle that claimed leases is not an empty queue, even
 # when every lease was deferred (allowance-exhausted owners), so it must not
@@ -212,15 +217,19 @@ class Pump:
             halt.set()
 
         relaying = asyncio.create_task(relay())
+        # Task creation copies the context, so each loop's Firestore reads carry a constant origin
+        # (telemetry only) instead of 'unset'; run_blocking hands it on to executor threads.
         # Periodic recovery and queue sampling get their own cadence so no
         # lane spends a claim/publication window on them between flights.
-        maintaining = asyncio.create_task(self._maintain_loop(halt))
+        with read_origin(MAINTENANCE_READ_ORIGIN):
+            maintaining = asyncio.create_task(self._maintain_loop(halt))
         # Lane 0 stays strictly fresh-first; later lanes may borrow backfill
         # while every fresh shard is claimed (BATCH_PULL_BUSY_BORROW_ENABLED).
-        lanes = [
-            asyncio.create_task(self._lane(halt, maintain=False, borrow_when_fresh_busy=index > 0))
-            for index in range(self.flights)
-        ]
+        with read_origin(LANE_READ_ORIGIN):
+            lanes = [
+                asyncio.create_task(self._lane(halt, maintain=False, borrow_when_fresh_busy=index > 0))
+                for index in range(self.flights)
+            ]
         try:
             await asyncio.wait(lanes, return_when=asyncio.FIRST_EXCEPTION)
         finally:
