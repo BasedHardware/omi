@@ -38058,6 +38058,7 @@
     "labels": {
       "severity": "warning",
       "component": "llm-gateway",
+      "instatus_component": "ai-chat",
       "alert_identity": "omi-openai-cache-flex-daily",
       "impact": "infrastructure",
       "tier": "agent",
@@ -38076,7 +38077,10 @@
       ],
       "group_wait": "5m",
       "group_interval": "1h",
-      "repeat_interval": "24h"
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
     },
     "record": null
   }
