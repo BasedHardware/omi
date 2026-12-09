@@ -15,9 +15,12 @@ func TestPL1002FirestoreBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cases []struct {
-		Name, Project, Emulator string
-		Input, Expected         *string
-		Refused                 bool
+		Name     string  `json:"name"`
+		Project  string  `json:"project"`
+		Emulator string  `json:"emulator"`
+		Input    *string `json:"input"`
+		Expected *string `json:"expected"`
+		Refused  bool    `json:"refused"`
 	}
 	if err := json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
