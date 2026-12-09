@@ -138,6 +138,18 @@ jobs:
         id: changes
         uses: ./.github/actions/detect-changes
 
+      # Stage 1 of the PR funnel: a diff that fails the manifest's fast tier
+      # stops here, before the Flutter, Android and iOS runners start; mobile
+      # release eligibility fails closed on a failed Detect Changes. The helper
+      # widens this sparse tree to the diff plus the fast checks' inputs only.
+      # Kill switch: repository variable OMI_CI_PREFLIGHT_GATE=off.
+      - name: Stage 1 preflight (fast tier)
+        if: github.event_name == 'pull_request' && vars.OMI_CI_PREFLIGHT_GATE != 'off'
+        timeout-minutes: 3
+        env:
+          DIFF_BASE: ${{ steps.changes.outputs.diff_base }}
+        run: python3 .github/scripts/ci_preflight_fast.py --base "$DIFF_BASE" --head "$GITHUB_SHA"
+
   # GitHub's implicit success() includes transitive ancestors. Admission is
   # intentionally skipped on standard/main runs. Require a successful classifier
   # and a live run explicitly so selected suites still execute on those routes.

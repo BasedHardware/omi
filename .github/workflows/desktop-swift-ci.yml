@@ -197,6 +197,17 @@ jobs:
           fi
           echo "swift_test_effective_lane=$SWIFT_TEST_EFFECTIVE_LANE" >> "$GITHUB_OUTPUT"
 
+      # Stage 1 of the PR funnel: a diff that fails the manifest's fast tier
+      # stops here, before a scarce macOS runner is claimed; the Desktop Swift
+      # aggregate fails whenever this changes job fails. Kill switch: repository
+      # variable OMI_CI_PREFLIGHT_GATE=off.
+      - name: Stage 1 preflight (fast tier)
+        if: github.event_name == 'pull_request' && vars.OMI_CI_PREFLIGHT_GATE != 'off'
+        timeout-minutes: 3
+        env:
+          DIFF_BASE: ${{ steps.changed.outputs.diff_base }}
+        run: python3 .github/scripts/ci_preflight_fast.py --base "$DIFF_BASE" --head "$GITHUB_SHA"
+
   # Hosted macOS capacity is deliberately scarce. Run static contracts and the
   # optional full suite as steps in one selected job, rather than claiming two
   # runners in parallel. The stable Ubuntu aggregate below remains the exact
