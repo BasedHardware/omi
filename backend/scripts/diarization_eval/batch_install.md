@@ -150,9 +150,10 @@ external metric in `status.currentMetrics`, the external sample is available,
 `ScalingActive` is true, and the fallback is retired. It detects and recovers an
 interrupted Helm detach before a fresh drain. A timeout, missing metric sample,
 unattached Gateway policy, or unavailable NEG/backend-service read fails the
-command and restores the shared fallback route if detach had begun. The steady
-install command below is the direct install path only when no serving fallback
-Deployment exists.
+command and restores the shared fallback route if detach had begun and live image
+parity still holds. If the images differ, it refuses to reattach the fallback.
+The steady install command below is the direct install path only when no serving
+fallback Deployment exists.
 
 The chart supports a validated digest, which takes precedence over tag. Pin the
 successful image build's published `sha256:<64 lowercase hex>` digest:

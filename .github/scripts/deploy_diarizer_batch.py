@@ -280,7 +280,8 @@ def _pending_upgrade_previous_revision(
     previous = [
         item
         for item in history
-        if int(item.get("revision", 0)) < latest_revision and item.get("status") == "deployed"
+        if int(item.get("revision", 0)) < latest_revision
+        and item.get("status") in {"deployed", "superseded"}
     ]
     if not previous:
         raise RuntimeError(
@@ -503,6 +504,12 @@ def _restore_fallback_routing(
     monotonic: Callable[[], float],
     sleep: Callable[[float], None],
 ) -> None:
+    primary_now = _deployment(runner, namespace, release)
+    fallback_now = _deployment(runner, namespace, f"{release}-fallback")
+    if not primary_now or not fallback_now:
+        raise RuntimeError("primary or fallback deployment disappeared; refusing to reattach fallback routing")
+    if not _images(primary_now) or _images(primary_now) != _images(fallback_now):
+        raise RuntimeError("primary and fallback images differ; refusing to reattach fallback routing")
     _upgrade(
         runner,
         release,
@@ -879,35 +886,34 @@ def deploy(
         old_fallback_images = _images(fallback)
         if not old_images or old_images != old_fallback_images:
             raise RuntimeError("primary and serving fallback images differ; refusing to change live routing")
-        if not _fallback_route_is_ready(runner, namespace, release, fallback):
-            pending_previous_revision = _pending_upgrade_previous_revision(
-                runner, release, namespace
+        pending_previous_revision = _pending_upgrade_previous_revision(
+            runner, release, namespace
+        )
+        if pending_previous_revision is not None:
+            print(
+                "Found an interrupted Helm detach; rolling back to the previous revision and verifying shared routing."
             )
-            if pending_previous_revision is not None:
-                print(
-                    "Found an interrupted Helm detach; rolling back to the previous revision and verifying shared routing."
-                )
-                _restore_routed_revision(
-                    runner,
-                    namespace,
-                    release,
-                    pending_previous_revision,
-                    fallback,
-                    monotonic=monotonic,
-                    sleep=sleep,
-                )
-            else:
-                print("Found an interrupted detach; restoring the shared route before restarting the drain.")
-                _restore_fallback_routing(
-                    runner,
-                    namespace,
-                    release,
-                    chart,
-                    shared_values,
-                    fallback,
-                    monotonic=monotonic,
-                    sleep=sleep,
-                )
+            _restore_routed_revision(
+                runner,
+                namespace,
+                release,
+                pending_previous_revision,
+                fallback,
+                monotonic=monotonic,
+                sleep=sleep,
+            )
+        elif not _fallback_route_is_ready(runner, namespace, release, fallback):
+            print("Found an interrupted detach; restoring the shared route before restarting the drain.")
+            _restore_fallback_routing(
+                runner,
+                namespace,
+                release,
+                chart,
+                shared_values,
+                fallback,
+                monotonic=monotonic,
+                sleep=sleep,
+            )
         if not _external_hpa_metric_available(runner, namespace):
             raise RuntimeError(
                 f"external HPA metric {EXTERNAL_HPA_METRIC} is empty or unavailable; keeping the fallback"

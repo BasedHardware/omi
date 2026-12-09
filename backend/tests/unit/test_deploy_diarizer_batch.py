@@ -66,6 +66,8 @@ class FakeRuntime:
         hpa_current_metric_after=1,
         hpa_min_replicas=1,
         fail_hpa_after_final=False,
+        mismatch_images_on_drain=False,
+        pending_previous_status="deployed",
         change_fallback_on_render=False,
         neg_include_fallback=True,
         service_endpoint_ready=True,
@@ -94,6 +96,8 @@ class FakeRuntime:
         self.hpa_current_metric_after = hpa_current_metric_after
         self.hpa_min_replicas = hpa_min_replicas
         self.fail_hpa_after_final = fail_hpa_after_final
+        self.mismatch_images_on_drain = mismatch_images_on_drain
+        self.pending_previous_status = pending_previous_status
         self.hpa_reads = 0
         self.hpa_overlay_applied = False
         self.final_rollout_applied = False
@@ -118,7 +122,7 @@ class FakeRuntime:
             if self.pending_helm_operation:
                 stdout = json.dumps(
                     [
-                        {"revision": self.current_revision - 1, "status": "deployed"},
+                        {"revision": self.current_revision - 1, "status": self.pending_previous_status},
                         {"revision": self.current_revision, "status": "pending-upgrade"},
                     ]
                 )
@@ -141,6 +145,10 @@ class FakeRuntime:
             self.routing_detached = True
             if self.change_fallback_on_drain:
                 self.deployments[FALLBACK]["spec"]["template"]["metadata"]["labels"]["changed"] = "true"
+            if self.mismatch_images_on_drain:
+                self.deployments[FALLBACK]["spec"]["template"]["spec"]["containers"][0]["image"] = (
+                    "gcr.io/omi/diarizer@sha256:" + "c" * 64
+                )
         if argv[:2] == ["helm", "upgrade"] and any("prod_omi_diarizer_batch_hpa_values.yaml" in item for item in argv):
             self.hpa_overlay_applied = True
         if argv[:2] == ["helm", "upgrade"] and any("image.digest=" in item for item in argv):
@@ -372,11 +380,16 @@ def test_interrupted_detach_restores_shared_routing_before_restarting_drain():
     assert elapsed[0] >= deploy_batch.CONNECTION_DRAIN_SECONDS
 
 
-def test_pending_detach_rolls_back_to_previous_deployed_revision_before_route_recovery():
+@pytest.mark.parametrize(
+    ("routing_detached", "previous_status"),
+    [(True, "deployed"), (False, "superseded")],
+)
+def test_pending_detach_rolls_back_to_previous_routed_revision_before_route_recovery(routing_detached, previous_status):
     runtime = FakeRuntime(neg_detach_after=3, policy_apply_after=3)
-    runtime.routing_detached = True
+    runtime.routing_detached = routing_detached
     runtime.current_revision = 4
     runtime.pending_helm_operation = True
+    runtime.pending_previous_status = previous_status
     elapsed = [0.0]
     deploy(runtime, monotonic=lambda: elapsed[0], sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds))
 
@@ -384,7 +397,22 @@ def test_pending_detach_rolls_back_to_previous_deployed_revision_before_route_re
     assert rollback_call[3] == "3"
     assert runtime.rollback_revision == 3
     assert not runtime.pending_helm_operation
+    history_index = next(index for index, call in enumerate(runtime.calls) if call[:2] == ["helm", "history"])
+    endpoints_index = next(
+        index for index, call in enumerate(runtime.calls) if call[:3] == ["kubectl", "get", "endpointslices"]
+    )
+    assert history_index < endpoints_index
     assert elapsed[0] >= deploy_batch.CONNECTION_DRAIN_SECONDS
+
+
+def test_drain_failure_does_not_reattach_a_mismatched_fallback():
+    runtime = FakeRuntime(mismatch_images_on_drain=True)
+    with pytest.raises(RuntimeError, match="fallback route restoration failed.*images differ"):
+        deploy(runtime)
+    helm_calls = [call for call in runtime.calls if call[:2] == ["helm", "upgrade"]]
+    assert len(helm_calls) == 3
+    assert "./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml" in helm_calls[-1]
+    assert runtime.routing_detached
 
 
 def test_interrupted_detach_refuses_image_mismatch_before_route_recovery():
