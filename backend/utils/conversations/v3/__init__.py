@@ -38,6 +38,8 @@ class Conflict(RuntimeError):
     pulled: tuple[str, ...] = ()
     # The recordings that feed the new windows a target_deleted commit planned under deleted ids.
     feeders: tuple[str, ...] = ()
+    # What the park log may say about the conflict (#27655): kinds and counts, never ids or content.
+    detail: str = ''
 
 
 @dataclass

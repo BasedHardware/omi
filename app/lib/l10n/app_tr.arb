@@ -4843,7 +4843,7 @@
     "firstMemoryListeningPhone": "Telefonunuz üzerinden dinleniyor",
     "pairingClosedCheckLight": "Işık yok mu? Açmak için düğmeye bir kez basın.",
     "pairingClosedCheckCharge": "Hâlâ ışık yok mu? Birkaç dakika şarj edin.",
-    "pairingClosedCheckNear": "Omi'yi telefonunuzun yanında tutun, sonra tekrar deneyin.",
+    "pairingClosedCheckNear": "Cihazınızı telefonunuzun yanında tutup tekrar deneyin.",
     "pairingPickerClosed": "Eşleştirme penceresi kapatıldı.",
     "syncCardNoNewRecordings": "Senkronize edilecek yeni kayıt yok",
     "permissionPrimingLocationTitle": "Olayların nerede gerçekleştiğini hatırla",

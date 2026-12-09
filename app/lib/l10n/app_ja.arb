@@ -4808,7 +4808,7 @@
     "firstMemoryListeningPhone": "スマートフォンで聞き取り中",
     "pairingClosedCheckLight": "ランプが点いていませんか？ボタンを1回押して電源を入れてください。",
     "pairingClosedCheckCharge": "まだ点灯しませんか？数分間充電してください。",
-    "pairingClosedCheckNear": "Omiをスマートフォンのそばに置いて、もう一度お試しください。",
+    "pairingClosedCheckNear": "デバイスをスマートフォンの近くに置いて、もう一度お試しください。",
     "pairingPickerClosed": "ペアリング画面が閉じられました。",
     "syncCardNoNewRecordings": "同期する新しい録音はありません",
     "permissionPrimingLocationTitle": "出来事があった場所を記録",

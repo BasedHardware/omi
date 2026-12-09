@@ -63,15 +63,20 @@ def test_checked_in_tree_matches_known_gaps(repo):
     assert report.ok, '\n'.join(report.lines())
 
 
+def _without_gsa_binding(repo: contract.Sources) -> str:
+    return re.sub(r'^firestoreServiceAccount:.*\n?', '', _read(repo, contract.WORKERD_VALUES_PROD), flags=re.MULTILINE)
+
+
 def test_tonights_gaps_are_detected_and_tracked(repo):
     violations = contract.evaluate(repo)
-    for key in (GSA_KEY, SONIOX_OPTIONAL, 'workerd-vendor-key-optional|prod|MODULATE_API_KEY', ERASE_URL):
+    for key in (SONIOX_OPTIONAL, 'workerd-vendor-key-optional|prod|MODULATE_API_KEY', ERASE_URL):
         assert key in violations
     assert COMPUTE_URL not in violations  # resolved by PR #27841
+    assert GSA_KEY not in violations  # resolved by PR #27811
     gaps, errors = contract.load_gaps(_read(repo, contract.KNOWN_GAPS))
     assert not errors
     issues = {gap.key: gap.issue for gap in gaps}
-    assert issues[GSA_KEY] == 'SCA-3883'
+    assert GSA_KEY not in issues
     assert issues[SONIOX_OPTIONAL] == issues[ERASE_URL] == 'SCA-4373'
 
 
@@ -79,20 +84,16 @@ def test_tonights_gaps_are_detected_and_tracked(repo):
 
 
 def test_removing_the_gsa_gap_fails(repo):
-    report = contract.check(_without_gap(repo, GSA_KEY))
+    unwired = _with(repo, **{contract.WORKERD_VALUES_PROD: _without_gsa_binding(repo)})
+    report = contract.check(unwired)
     assert GSA_KEY in report.unexpected
     assert 'firestoreServiceAccount' in report.unexpected[GSA_KEY]
 
 
 def test_binding_the_gsa_makes_the_gap_entry_stale(repo):
-    fixed = _with(
-        repo,
-        **{
-            contract.WORKERD_VALUES_PROD: _read(repo, contract.WORKERD_VALUES_PROD)
-            + 'firestoreServiceAccount: "omi-workerd-prod@based-hardware.iam.gserviceaccount.com"\n'
-        },
-    )
-    report = contract.check(fixed)
+    gaps_data = json.loads(_read(repo, contract.KNOWN_GAPS))
+    gaps_data['gaps'].append({'key': GSA_KEY, 'issue': 'SCA-3883', 'why': 'synthetic stale check'})
+    report = contract.check(_with(repo, **{contract.KNOWN_GAPS: json.dumps(gaps_data)}))
     assert GSA_KEY in _stale_keys(report)
     assert any('remove the resolved entry' in line and GSA_KEY in line for line in report.lines())
 
@@ -100,23 +101,23 @@ def test_binding_the_gsa_makes_the_gap_entry_stale(repo):
 def test_malformed_gsa_is_a_violation(repo):
     broken = _with(
         repo,
-        **{
-            contract.WORKERD_VALUES_PROD: _read(repo, contract.WORKERD_VALUES_PROD)
-            + 'firestoreServiceAccount: workerd\n'
-        },
+        **{contract.WORKERD_VALUES_PROD: _without_gsa_binding(repo) + 'firestoreServiceAccount: workerd\n'},
     )
     assert 'workerd-gsa-format|prod|firestoreServiceAccount' in contract.check(broken).unexpected
 
 
 def test_gsa_not_required_when_prod_serves_no_erase_or_intake(repo):
     workflow = re.sub(r'vars\.WORKERD_(ERASE|INTAKE)_ENABLED', 'vars.UNRELATED', _read(repo, contract.RELEASE_WORKFLOW))
-    assert contract.prod_workerd_planes(_with(repo, **{contract.RELEASE_WORKFLOW: workflow})) == []
-    assert GSA_KEY not in contract.evaluate(_with(repo, **{contract.RELEASE_WORKFLOW: workflow}))
+    unwired = _with(
+        repo, **{contract.RELEASE_WORKFLOW: workflow, contract.WORKERD_VALUES_PROD: _without_gsa_binding(repo)}
+    )
+    assert contract.prod_workerd_planes(unwired) == []
+    assert GSA_KEY not in contract.evaluate(unwired)
 
 
 def test_values_prod_enabling_a_plane_requires_the_gsa(repo):
     workflow = re.sub(r'vars\.WORKERD_(ERASE|INTAKE)_ENABLED', 'vars.UNRELATED', _read(repo, contract.RELEASE_WORKFLOW))
-    values = _read(repo, contract.WORKERD_VALUES_PROD) + 'intake:\n  enabled: true\n'
+    values = _without_gsa_binding(repo) + 'intake:\n  enabled: true\n'
     sources = _with(repo, **{contract.RELEASE_WORKFLOW: workflow, contract.WORKERD_VALUES_PROD: values})
     assert contract.prod_workerd_planes(sources) == ['intake']
     assert GSA_KEY in contract.evaluate(sources)

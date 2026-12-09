@@ -15838,7 +15838,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Stále nesvieti? Nabíjajte ho pár minút.';
 
   @override
-  String get pairingClosedCheckNear => 'Podržte Omi pri telefóne a skúste to znova.';
+  String get pairingClosedCheckNear => 'Podržte zariadenie pri telefóne a skúste to znova.';
 
   @override
   String get pairingPickerClosed => 'Okno párovania bolo zatvorené.';

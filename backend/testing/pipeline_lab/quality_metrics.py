@@ -18,7 +18,7 @@ import regex
 from testing.pipeline_lab.quality_schema import Numbers
 from testing.pipeline_lab.stack.io import parse_time
 from testing.pipeline_lab.store import atomic_write_json, read_json, read_jsonl, safe_segment
-from utils.conversations.v3.word_floor import text_word_count
+from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS, text_word_count
 
 _PASSIVE = {'media', 'background'}
 _GENERIC = {
@@ -53,6 +53,19 @@ _PLACEHOLDER_TITLE = regex.compile(
     r'(?:norwegian|indonesian|danish|japanese)\b.*\b(?:credits?|sign[\s-]?offs?|fragments?)\b)',
     regex.I,
 )
+# A title that joins two subjects ("X and Y", "X, Y", "X & Y").
+_COMPOUND_TITLE = regex.compile(r'\band\b|,|&', regex.I)
+# A language named anywhere in a title; scored only on cards under the fragment word ceiling.
+_LANGUAGE_TITLE = regex.compile(
+    r'\b(?:english|spanish|french|german|italian|portuguese|dutch|norwegian|danish|swedish|finnish|icelandic|'
+    r'polish|czech|russian|ukrainian|greek|turkish|arabic|hebrew|persian|farsi|hindi|urdu|bengali|tamil|'
+    r'japanese|chinese|mandarin|cantonese|korean|vietnamese|thai|indonesian|malay|tagalog|filipino|'
+    r'multilingual|foreign[\s-]language)\b',
+    regex.I,
+)
+_LANGUAGE_TITLE_MAX_WORDS = 60
+_DENSE_LABEL_MIN_SEGMENTS = 300
+_DENSE_LABEL_MIN_RATIO = 0.3
 _NON_LATIN_LETTER = regex.compile(r'(?V1)[\p{L}--[\p{scx=Latin}\p{sc=Common}\p{sc=Inherited}]]')
 
 
@@ -100,8 +113,11 @@ def item_metrics(actions: list[dict], memories: list[dict], *, language: str | N
     }
 
 
-def repeat_loops(tokens: list[str]) -> int:
-    """Count disjoint runs of at least three copies of a phrase, starting with the shortest period."""
+def repeat_loops(tokens: list[str], min_period: int = 1) -> int:
+    """Count disjoint runs of at least three copies of a phrase, starting with the shortest period.
+
+    ``min_period`` passes over runs whose repeating unit is shorter (backchannel repeats, single CJK characters)
+    without counting them."""
     starts: dict[tuple[str, ...], list[int]] = defaultdict(list)
     for index in range(len(tokens) - 2):
         starts[tuple(tokens[index : index + 3])].append(index)
@@ -119,10 +135,16 @@ def repeat_loops(tokens: list[str]) -> int:
                 or phrase != tokens[index + 2 * period : index + 3 * period]
             ):
                 continue
+            if min_period > 1:
+                # The run's own phrase may repeat a shorter unit ("ha ha ha" three times is a period-1 run).
+                period = next(
+                    d for d in range(1, period + 1) if period % d == 0 and phrase == phrase[:d] * (period // d)
+                )
+                phrase = phrase[:period]
             index += 3 * period
             while tokens[index : index + period] == phrase:
                 index += period
-            count += 1
+            count += period >= min_period
             break
         else:
             index += 1
@@ -147,6 +169,12 @@ class Card:
     voice_work: bool
     memories: int
     actions: int
+    loops_min3: int = 0
+    short: bool = False
+    compound_title: bool = False
+    language_title: bool = False
+    sections_exceed_segments: bool = False
+    dense_labels: bool = False
 
     @property
     def duration(self) -> float | None:
@@ -164,11 +192,14 @@ def card_facts(row: Mapping[str, Any], *, shown: bool, memories: int, actions: i
     structured = row.get('structured') or {}
     title = str(structured.get('title') or '')
     generic = ' '.join(_tokens(title)) in _GENERIC
+    words = sum(counts)
+    sections = structured.get('sections') or row.get('v3_sections') or []
+    labels = {label for segment in segments if (label := _speaker(segment)) is not None}
     return Card(
         start=parse_time(row.get('started_at')),
         end=parse_time(row.get('finished_at')),
         shown=shown,
-        words=sum(counts),
+        words=words,
         owner_words=sum(count for count, segment in zip(counts, segments) if segment.get('is_user') is True),
         generic=generic,
         second_person=shown
@@ -181,6 +212,13 @@ def card_facts(row: Mapping[str, Any], *, shown: bool, memories: int, actions: i
         voice_work='voice_work' in kinds,
         memories=memories,
         actions=actions,
+        loops_min3=repeat_loops(_tokens(' '.join(texts)), 3) if shown else 0,
+        short=v3.get('home_hidden_reason') in BELOW_MINIMUM_REASONS,
+        compound_title=bool(_COMPOUND_TITLE.search(title)),
+        language_title=words < _LANGUAGE_TITLE_MAX_WORDS and bool(_LANGUAGE_TITLE.search(title)),
+        sections_exceed_segments=isinstance(sections, list) and len(sections) > len(segments),
+        dense_labels=len(segments) >= _DENSE_LABEL_MIN_SEGMENTS
+        and len(labels) / len(segments) >= _DENSE_LABEL_MIN_RATIO,
     )
 
 
@@ -250,6 +288,12 @@ def summarize(cards: list[Card], *, summary: Mapping[str, Any] | None = None, hi
         'action_items_total': sum(card.actions for card in cards),
         'daily_summary_present': int(bool(chars)),
         'daily_summary_chars': chars,
+        'repeat_loops_min3_shown': sum(card.loops_min3 for card in shown),
+        'short_shown_cards': sum(card.short for card in shown),
+        'compound_title_shown_count': sum(card.compound_title for card in shown),
+        'language_named_title_shown_count': sum(card.language_title for card in shown),
+        'sections_exceed_segments_shown': sum(card.sections_exceed_segments for card in shown),
+        'zero_owner_dense_label_shown': sum(card.dense_labels for card in zero_owner),
     }
 
 

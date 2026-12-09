@@ -441,7 +441,7 @@ def _visible_rebuild(monkeypatch, prior):
         }
 
     monkeypatch.setattr(service.planner, 'build', build)
-    monkeypatch.setattr(service.planner, 'late_rewrite', lambda **kw: False)
+    monkeypatch.setattr(service.late_absorb, 'late_rewrite', lambda **kw: False)
     monkeypatch.setattr(service.visibility, 'hydrate_recognition', lambda *a: None)
 
 

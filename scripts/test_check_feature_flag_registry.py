@@ -381,6 +381,25 @@ class RegistryFixture(unittest.TestCase):
         self.write_flags([])
         self.assertEqual("", self.delta_errors())
 
+    def test_baseline_rows_for_retired_or_absent_keys_are_rejected_as_stale(self) -> None:
+        self.overdue_base()
+        retired = {
+            "key": "EXAMPLE_ENABLED",
+            "kind": "env",
+            "retired": "2026-11-20",
+            "reason": "Superseded",
+        }
+        self.write("config/feature-flags.yaml", self.yaml([], retired=[retired]))
+        self.write("backend/service.py", "import os\n")
+        self.assertIn(f"{BASELINE_PATH}: stale row for retired key EXAMPLE_ENABLED; delete it", self.delta_errors())
+        self.write("config/feature-flags.yaml", self.yaml([]))
+        self.assertIn(
+            f"{BASELINE_PATH}: stale row for EXAMPLE_ENABLED, which is absent from config/feature-flags.yaml; delete it",
+            self.delta_errors(),
+        )
+        self.write(BASELINE_PATH, "[]")
+        self.assertNotIn("stale row", self.delta_errors())
+
     def test_retained_baseline_key_cannot_move_its_live_reader_to_ignore(self) -> None:
         self.overdue_base()
         for reader in ("EXAMPLE_ENABLED", "OLD_ENABLED"):

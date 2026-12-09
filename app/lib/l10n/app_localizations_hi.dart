@@ -15825,7 +15825,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String get pairingClosedCheckCharge => 'अब भी लाइट नहीं? इसे कुछ मिनट चार्ज करें।';
 
   @override
-  String get pairingClosedCheckNear => 'Omi को फ़ोन के पास रखें, फिर दोबारा कोशिश करें।';
+  String get pairingClosedCheckNear => 'अपने डिवाइस को फ़ोन के पास रखें, फिर दोबारा कोशिश करें।';
 
   @override
   String get pairingPickerClosed => 'पेयरिंग विंडो बंद हो गई।';

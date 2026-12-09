@@ -15873,7 +15873,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Joprojām nav gaismas? Uzlādējiet to dažas minūtes.';
 
   @override
-  String get pairingClosedCheckNear => 'Turiet Omi blakus tālrunim un mēģiniet vēlreiz.';
+  String get pairingClosedCheckNear => 'Turiet ierīci blakus tālrunim un mēģiniet vēlreiz.';
 
   @override
   String get pairingPickerClosed => 'Savienošanas logs tika aizvērts.';

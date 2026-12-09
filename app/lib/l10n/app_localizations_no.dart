@@ -15844,7 +15844,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Fortsatt ikke noe lys? Lad den i noen minutter.';
 
   @override
-  String get pairingClosedCheckNear => 'Hold Omi ved siden av telefonen, og prøv igjen.';
+  String get pairingClosedCheckNear => 'Hold enheten ved siden av telefonen, og prøv igjen.';
 
   @override
   String get pairingPickerClosed => 'Koblingsvinduet ble lukket.';

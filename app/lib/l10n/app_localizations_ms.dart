@@ -15879,7 +15879,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Masih tiada lampu? Cas selama beberapa minit.';
 
   @override
-  String get pairingClosedCheckNear => 'Letakkan Omi di sebelah telefon, kemudian cuba lagi.';
+  String get pairingClosedCheckNear => 'Dekatkan peranti anda dengan telefon, kemudian cuba lagi.';
 
   @override
   String get pairingPickerClosed => 'Tetingkap pemasangan ditutup.';

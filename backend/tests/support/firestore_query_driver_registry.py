@@ -180,7 +180,7 @@ BODY_DIGEST = {
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.conversations_v3.record_blocked': '1d9b5a48e70979fd12523eaabde6243849adc6fa359c181ebf7ce2df8fb47e8f',
-    'database.conversations_v3.commit_projection': '88d532236c0306156e88b39d9f0780d0ef3835eaebbf91f160217b47de4ccf8d',
+    'database.conversations_v3.commit_projection': '5bd59400d7145a4c91bf1080f98123cfe1945457b8dcd0265b12eaff8f44d17f',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -3770,8 +3770,12 @@ for entry in (
         'revision, custody and tombstone by ID, then patches visibility by ID. Overflow reuses source pending wakes. '
         'Re-reviewed 2026-12-05 (SCA-6950): after a committed failure transition the automatic summary retry arm '
         'blind-merges one queue document by ID (users/{uid}/summary_auto_retry/{id}); no read and no new query. '
-        'Re-reviewed 2026-12-09 (#27655): a target_deleted refusal names, from the plan and the tombstone reads it '
-        'already made, the recordings that feed the deleted ids (Conflict.feeders, Conflict.head). No new read.',
+        'Re-reviewed 2026-12-09 (#27655): a source claim update is size-guarded against the source snapshot the '
+        'commit fence already read, and the tombstone lookup keeps the ids it found for the park log; the same '
+        'transactional point reads and point updates, no new query. The new-id existence read also keeps what it '
+        'found for the target_exists park log; on that refusal it reads every new id instead of stopping at the first. '
+        'A target_deleted refusal also names, from the plan and the tombstone reads it already made, the recordings '
+        'that feed the deleted ids (Conflict.feeders, Conflict.head). No new read.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
