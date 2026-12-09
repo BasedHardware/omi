@@ -1309,11 +1309,10 @@ class OrderedMerge:
             since = _ready_since(gpu) if gpu is not None else None
             if since is not None and now - since < wait:
                 wait_until(since)
-            elif since is not None:
+            elif gpu is not None and since is not None:
+                nominated = (gpu['segment_id'], now - since)
                 try:
-                    entry = self.store.run(
-                        lambda tx: commit(tx, gpu_behind_held=(gpu['segment_id'], now - since), past_held_head=True)
-                    )
+                    entry = self.store.run(lambda tx: commit(tx, gpu_behind_held=nominated, past_held_head=True))
                 except BatchPrivacyBlocked:
                     self.held_owners.discard(owner_id)
                     return None
