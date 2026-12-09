@@ -28,7 +28,7 @@ next projection.
 import bisect
 import re
 from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping, Optional
 
 from config.refactor_modes import default_on
@@ -321,9 +321,54 @@ def hide(
     return [shown.get(id(line), line) for line in pending if not line.get(_SPENT)]
 
 
+def _utc(value: Any) -> Optional[datetime]:
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if not isinstance(value, datetime):
+        return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+def _deleted_covering(recordings: Mapping[str, Any], paired: Mapping[str, Any]) -> list[Cover]:
+    """Covering segments the user deleted from their recording: absent from ``lines``, still covering any copy."""
+    out: list[Cover] = []
+    for rid, rec in recordings.items():
+        if rid in paired or not isinstance(rec, Mapping):
+            continue
+        raw_spans = rec.get('deleted_spans') or ()
+        if not raw_spans:
+            continue
+        rec_origin = _utc(rec.get('started_at')) or _utc(rec.get('recorded_start'))
+        if rec_origin is None:
+            continue
+        spans = [
+            (s, e)
+            for span in raw_spans
+            if isinstance(span, Mapping)
+            and (s := _utc(span.get('start'))) is not None
+            and (e := _utc(span.get('end'))) is not None
+        ]
+        if not spans:
+            continue
+        for seg in rec.get('transcript_segments') or ():
+            if not isinstance(seg, Mapping) or not covers(seg):
+                continue
+            text = str(seg.get('text') or '').strip()
+            if not text:
+                continue
+            start_off = float(seg.get('start') or 0)
+            end_off = max(float(seg.get('end') or 0), start_off)
+            start = rec_origin + timedelta(seconds=start_off)
+            end = rec_origin + timedelta(seconds=end_off)
+            if any(start < s_end and end > s_start for s_start, s_end in spans):
+                out.append(Cover(start, end, text))
+    return out
+
+
 def stored_segments(existing: Mapping[str, Any], lines: list[dict], recordings: Mapping[str, Any]) -> list[dict]:
     """A finished conversation's stored segments (a copy), with each sync line it stored whole hidden again or
-    trimmed against the covering lines of this conversation's own window (``lines``).
+    trimmed against the covering lines of this conversation's own window (``lines``) and any covering segments the
+    user deleted from their recording (``deleted_spans``).
 
     A sync copy that lands before the capture it repeats is stored whole; the finished conversation then keeps the
     stored variant (``planner.present_in``), so the repeat showed once the covering capture joined. Only a stored
@@ -331,8 +376,8 @@ def stored_segments(existing: Mapping[str, Any], lines: list[dict], recordings: 
     copy is judged, and it can only shrink or hide, never grow. Segment ids, recorded spans, claims, pieces and the
     recordings are unchanged. Off (``SYNC_REPEAT_DEDUPE_ENV``) keeps every stored line as stored."""
     segments = deepcopy(existing.get('transcript_segments') or [])
-    origin = existing.get('started_at')
-    if not enabled() or not isinstance(origin, datetime) or not any(is_sync(s) for s in segments):
+    origin = _utc(existing.get('started_at'))
+    if not enabled() or origin is None or not any(is_sync(s) for s in segments):
         return segments
     from utils.conversations.v3 import receipt_copy
 
@@ -358,6 +403,7 @@ def stored_segments(existing: Mapping[str, Any], lines: list[dict], recordings: 
         for line in lines
         if covers(line['segment']) and line['conversation_id'] not in paired
     ]
+    covering.extend(_deleted_covering(recordings, paired))
     if not candidates or not covering:
         return segments
     stored = [

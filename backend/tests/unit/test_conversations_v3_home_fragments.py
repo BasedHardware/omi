@@ -140,3 +140,16 @@ def test_pass_applies_only_with_short_listing_and_the_fragment_filter(monkeypatc
     rows = [row('s', 0, 60, words=7)]
     visibility.with_short_beside_hidden(rows, {})
     assert rows[0]['home_hidden'] is False
+
+
+@pytest.mark.parametrize(
+    'extra',
+    [{'starred': True}, {'user_title': 'My note'}, {'has_photos': True}, {'sync_relevance_user_kept': True}],
+)
+def test_user_curated_short_cards_are_never_hidden_by_fragments_or_chains(extra):
+    curated = row('curated', 0, 60, words=7, **extra)
+    neighbour = row('other', 120, 180, words=40)
+    assert visibility.hide_fragments([curated], {}) == []
+    assert curated['home_hidden'] is False
+    assert visibility.hide_short_chains([curated, neighbour]) == []
+    assert curated['home_hidden'] is False and neighbour['home_hidden'] is False

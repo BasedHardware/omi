@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from config.conversations_v3 import home_lists_short
 from config.refactor_modes import default_on
 
+from utils.conversations.admission import user_curated
 from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS, MIN_HOME_WORDS
 
 logger = logging.getLogger(__name__)
@@ -132,6 +133,7 @@ def _listed_short(row):
         and not row.get('manual_end')
         and not row.get('deleted')
         and not row.get('discarded')
+        and not user_curated(row)
     )
 
 

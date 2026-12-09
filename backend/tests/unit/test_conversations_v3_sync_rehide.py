@@ -104,3 +104,20 @@ def test_stored_segments_never_grow_and_recordings_are_untouched():
     original = {s['id']: s['text'] for s in stored['transcript_segments']}
     assert all(len(s['text']) <= len(original[s['id']]) for s in result)
     assert recordings == before
+
+
+def test_deleted_live_segments_still_hide_their_stored_sync_copy():
+    stored = finished_copy_card()
+    live_deleted = deepcopy(LIVE)
+    live_deleted['deleted_spans'] = [{'start': T0, 'end': T0 + timedelta(seconds=12.8)}]
+    rebuilt = planner.build('synthetic', window_of(live_deleted, COPY), {'copy': COPY, 'live': live_deleted}, stored)
+    # FIRST and SECOND were deleted from live and must not resurrect from the stored sync copy.
+    assert texts(rebuilt) == [('live', THIRD), ('copy', ONLY_COPY)]
+
+
+def test_all_live_segments_deleted_still_hides_their_stored_sync_copies():
+    stored = finished_copy_card()
+    live_deleted = deepcopy(LIVE)
+    live_deleted['deleted_spans'] = [{'start': T0, 'end': T0 + timedelta(seconds=25)}]
+    rebuilt = planner.build('synthetic', window_of(live_deleted, COPY), {'copy': COPY, 'live': live_deleted}, stored)
+    assert texts(rebuilt) == [('copy', ONLY_COPY)]

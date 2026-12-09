@@ -7,11 +7,12 @@ filtered; recording segments and audio never change.
 
 Unspaced script (Han, kana, Hangul, Thai) with no clause punctuation between copies is one clause, so a loop there
 is a phrase of at least ``LOOP_MIN_CHARS`` characters said ``REPEAT_MIN_RUN`` or more times in a row: it collapses
-to one copy. A
-non-owner, not manually labelled segment that is mostly such script (``ISLAND_MIN_SHARE``) at under
+to one copy. A positively non-owner, not manually labelled segment that is mostly such script (``ISLAND_MIN_SHARE``) at under
 ``ISLAND_MAX_RATE`` script characters a second, in a card whose other speech is Latin script
 (``ISLAND_LATIN_SHARE``), is left out: the legacy sync provider writes it over stretches of non-speech. Real
-Mandarin measures 3.0 characters a second at its 10th percentile. A card in an unspaced-script language keeps it.
+Mandarin measures 3.0 characters a second at its 10th percentile. A card in an unspaced-script language or a
+segment whose speaker identity is still unresolved (``unknown``, ``ambiguous``, or ``no_match`` without an owner
+voiceprint comparison) keeps it.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from typing import Any
 
 import regex
 
+from utils.conversations.admission import NON_OWNER_STATUSES
 from utils.conversations.v3.word_floor import has_unspaced_script, text_word_count
 
 REPEAT_MIN_RUN = 3
@@ -124,7 +126,18 @@ def _letters(text: str) -> tuple[int, int, int]:
     return len(_LETTER.findall(text)), len(_SCRIPT.findall(text)), len(_LATIN.findall(text))
 
 
-def _script_islands(segments: Sequence[Any], is_owner: Callable[[Any], bool], language: Any) -> set[int]:
+def _positively_not_owner(segment: Any, is_owner: Callable[[Any], bool], owner_compared: bool) -> bool:
+    """True only when speaker resolution positively proved this segment is not the wearer (#27687)."""
+    if is_owner(segment) or segment_field(segment, 'speaker_label_source') in MANUAL_LABEL_SOURCES:
+        return False
+    status = segment_field(segment, 'speaker_identity_status')
+    label = str(getattr(status, 'value', status))
+    return label in NON_OWNER_STATUSES or (owner_compared and label == 'no_match')
+
+
+def _script_islands(
+    segments: Sequence[Any], is_owner: Callable[[Any], bool], language: Any, owner_compared: bool = False
+) -> set[int]:
     """Positions of the sparse script segments ``collapse_segments`` leaves out of a Latin-script card."""
     if str(language or '').lower().replace('_', '-').split('-')[0] in UNSPACED_LANGUAGES:
         return set()
@@ -137,7 +150,7 @@ def _script_islands(segments: Sequence[Any], is_owner: Callable[[Any], bool], la
     for position, (segment, (mine, script, own_latin)) in enumerate(zip(segments, counts)):
         if not script or script < ISLAND_MIN_SHARE * mine or not isinstance(segment, Mapping):
             continue
-        if is_owner(segment) or segment_field(segment, 'speaker_label_source') in MANUAL_LABEL_SOURCES:
+        if not _positively_not_owner(segment, is_owner, owner_compared):
             continue
         start, end = segment_field(segment, 'start'), segment_field(segment, 'end')
         if not isinstance(start, (int, float)) or not isinstance(end, (int, float)) or end <= start:
@@ -149,12 +162,17 @@ def _script_islands(segments: Sequence[Any], is_owner: Callable[[Any], bool], la
 
 
 def collapse_segments(
-    segments: Sequence[Any], *, is_owner: Callable[[Any], bool] = default_is_owner, language: Any = None
+    segments: Sequence[Any],
+    *,
+    is_owner: Callable[[Any], bool] = default_is_owner,
+    language: Any = None,
+    owner_compared: bool = False,
 ) -> tuple[list[Any], int]:
     """``(segments, removed)``: sparse script islands of a Latin-script card are left out (``_script_islands``;
-    ``language`` is the card's), intra-segment loops collapse, then runs of 3+ consecutive non-owner segments
-    with the same text keep their first. Owner segments pass untouched (and end a run)."""
-    islands = _script_islands(segments, is_owner, language)
+    ``language`` is the card's, ``owner_compared`` is True when a resolved receipt compared the owner voiceprint),
+    intra-segment loops collapse, then runs of 3+ consecutive non-owner segments with the same text keep their first.
+    Owner segments pass untouched (and end a run)."""
+    islands = _script_islands(segments, is_owner, language, owner_compared=owner_compared)
     kept: list[Any] = []
     removed = len(islands)
     run_key, run_len = None, 0

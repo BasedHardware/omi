@@ -12,9 +12,11 @@ decisions are never rewritten.
 
 - Script loops: an unspaced-script phrase (Han, kana, Hangul, Thai) of 3+ characters repeated 3+ times with no
   clause punctuation between the copies collapses to one copy (`pre_filter.collapse_script_loop`).
-- Script islands: a non-owner, not manually labelled segment that is 80%+ unspaced script at under 1.5 script
-  characters a second is left out of a card whose other speech is 90%+ Latin script and whose language is not
-  CJK or Thai. The legacy sync provider writes these over non-speech.
+- Script islands: a positively non-owner (``speaker_identity_status='not_user'``, or ``'no_match'`` when a
+  resolved ``speaker_resolution`` compared the owner voiceprint), not manually labelled segment that is 80%+
+  unspaced script at under 1.5 script characters a second is left out of a card whose other speech is 90%+ Latin
+  script and whose language is not CJK or Thai. Unresolved segments (``unknown``, ``ambiguous``, or ``no_match``
+  without owner comparison) stay untouched (#27687). The legacy sync provider writes these over non-speech.
 - Cross-speaker echo trim: two adjacent non-owner segments in one scope with different diarizer labels are one
   utterance heard twice when their times truly overlap (`ECHO_GAP = 0.0`), their starts are within 2 s, and one
   repeats a run of 5+ words of the other. The echo is dropped, or the shared run is trimmed from the later
@@ -27,8 +29,9 @@ decisions are never rewritten.
   phrases. At least two anchors must agree within 5 s, and the estimate is a local median, so drift is followed.
   The sync instants are corrected before the unchanged 10 s matcher runs. With fewer anchors, nothing changes.
 - Re-hide (`sync_repeats.stored_segments`): a finished card that stored a sync copy whole, before its covering
-  capture landed, hides or trims that copy against the covering lines of its own window. A stored sync line can
-  only shrink. User edits, collapsed loops and paired receipt copies are not touched.
+  capture landed, hides or trims that copy against the covering lines of its own window and any covering segments
+  the user deleted from their recording (``deleted_spans``), so deleting a live segment never resurrects its sync
+  copy. A stored sync line can only shrink. User edits, collapsed loops and paired receipt copies are not touched.
 
 **Home visibility**:
 
@@ -75,7 +78,9 @@ are byte-identical.
 - Set `CONVERSATIONS_V3_QUALITY_GUARDS`, `CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE` or
   `CONVERSATIONS_V3_HOME_FRAGMENT_FILTER` to `off`. Each switch restores the previous behaviour on the next
   projection of a stretch.
-- Rows that are already hidden stay hidden until their stretch is rebuilt.
+- Rows that are already hidden stay hidden until their stretch is rebuilt. Likewise, once a finished row has been
+  rewritten with a re-hidden or trimmed sync copy, setting ``CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE=off`` keeps the
+  rebuilt row as stored until the stretch is re-derived from its recordings.
 - Multi-burst absorb and section clip have no switch. Roll them back by reverting this change. Cards that already
   absorbed a burst keep it.
 

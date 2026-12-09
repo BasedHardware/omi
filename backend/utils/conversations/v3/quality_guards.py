@@ -127,9 +127,21 @@ def trim_echoes(
     return kept, changed
 
 
-def project_segments(segments: Sequence[Any], *, language: Any = None) -> tuple[list[Any], int]:
+def _owner_compared(resolution: Any) -> bool:
+    if resolution is None:
+        return False
+    status = segment_field(resolution, 'status')
+    return (
+        str(getattr(status, 'value', status)) == 'resolved'
+        and segment_field(resolution, 'owner_profile_compared') is True
+    )
+
+
+def project_segments(segments: Sequence[Any], *, language: Any = None, resolution: Any = None) -> tuple[list[Any], int]:
     """The card projection's guards in order: ``pre_filter.collapse_segments`` (repeat loops and script
     islands), then the echo trim."""
-    collapsed, removed = pre_filter.collapse_segments(segments, language=language)
+    collapsed, removed = pre_filter.collapse_segments(
+        segments, language=language, owner_compared=_owner_compared(resolution)
+    )
     trimmed, changed = trim_echoes(collapsed)
     return trimmed, removed + changed

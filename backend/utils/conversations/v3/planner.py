@@ -865,7 +865,9 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
     outline_kind = window.get('outline_kind', window['kind'])
     if quality_guards_enabled():
         # Non-owner loops and cross-speaker echoes are stored once, script islands left out; recordings never change.
-        segments, _ = quality_guards.project_segments(segments, language=first.get('language'))
+        segments, _ = quality_guards.project_segments(
+            segments, language=first.get('language'), resolution=prior.get('speaker_resolution')
+        )
     own_words = word_count(segments)
     words = window.get('_stretch_words', own_words)
     if (

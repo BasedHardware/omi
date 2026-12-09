@@ -5,7 +5,7 @@ Synthetic segments only; no model calls or customer fixtures.
 
 import pytest
 
-from utils.conversations.v3 import pre_filter
+from utils.conversations.v3 import pre_filter, quality_guards
 
 ENGLISH = [
     'So the plan for tomorrow is to leave early and grab breakfast on the way',
@@ -15,7 +15,15 @@ ENGLISH = [
 
 
 def segment(text, start, end, **extra):
-    return {'text': text, 'start': start, 'end': end, 'is_user': False, 'speaker': 'SPEAKER_01', **extra}
+    return {
+        'text': text,
+        'start': start,
+        'end': end,
+        'is_user': False,
+        'speaker': 'SPEAKER_01',
+        'speaker_identity_status': 'not_user',
+        **extra,
+    }
 
 
 def english_card(island, *, at=20.0):
@@ -119,3 +127,25 @@ def test_mixed_script_segment_under_the_script_share_stays():
 def test_segment_without_clock_stays():
     island = segment('字幕由社群提供', None, None)
     assert island in pre_filter.collapse_segments(english_card(island), language='en')[0]
+
+
+@pytest.mark.parametrize('status', [None, 'unknown', 'ambiguous', 'no_match'])
+def test_unresolved_island_stays_without_conclusive_owner_comparison(status):
+    # #27687: unresolved or unenrolled speech may be the wearer and is never dropped.
+    island = segment('字幕由社群提供', 20.0, 39.0, speaker_identity_status=status)
+    kept, removed = pre_filter.collapse_segments(english_card(island), language='en', owner_compared=False)
+    assert island in kept and removed == 0
+
+
+def test_no_match_island_leaves_only_when_owner_profile_was_compared():
+    island = segment('字幕由社群提供', 20.0, 39.0, speaker_identity_status='no_match')
+    resolved = {'status': 'resolved', 'owner_profile_compared': True}
+    unresolved = {'status': 'partial_budget', 'owner_profile_compared': True}
+    kept_uncompared, removed_uncompared = quality_guards.project_segments(
+        english_card(island), language='en', resolution=unresolved
+    )
+    assert island in kept_uncompared and removed_uncompared == 0
+    kept_compared, removed_compared = quality_guards.project_segments(
+        english_card(island), language='en', resolution=resolved
+    )
+    assert island not in kept_compared and removed_compared == 1
