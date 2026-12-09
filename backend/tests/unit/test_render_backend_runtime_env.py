@@ -563,10 +563,10 @@ def test_backend_integration_deploy_pins_mcp_serving_capacity():
     # here only; do not copy onto backend.
     # backend-sync DOES carry --cpu=2 (#21668): its 6-8Gi memory requires >=2
     # CPU on Cloud Run, and 1-CPU deploys of 8Gi are rejected outright.
-    # 2026-10-24 costcut mirror: backend now pins its OWN live shape (prod-scoped
-    # margin-20 4Gi/2 CPU/20/3/100) instead of inheriting it; --cpu=2
-    # is legitimate there for the same #21668 pairing, but every
-    # integration-specific flag below still must not leak onto it.
+    # 2026-10-24 costcut mirror: backend pins its OWN live shape (prod-scoped
+    # 4Gi/1 CPU/20/3/100) instead of inheriting it. 1 CPU since the #27868
+    # follow-up: one GIL-bound process per instance; 4Gi is the 1-CPU ceiling.
+    # Every integration-specific flag below still must not leak onto it.
     integration_flags = _deploy_backend_stack_step_flags('deploy-backend-integration')
     backend_flags = _deploy_backend_stack_step_flags('deploy-backend')
     sync_flags = _deploy_backend_stack_step_flags('deploy-backend-sync')
@@ -596,7 +596,7 @@ def test_backend_integration_deploy_pins_mcp_serving_capacity():
     assert '--cpu=2' in sync_flags
     # Backend's own prod shape (dev branch empty: dev keeps inheriting).
     assert (
-        "${{ inputs.runtime_env == 'prod' && '--cpu=2 --concurrency=20"
+        "${{ inputs.runtime_env == 'prod' && '--cpu=1 --concurrency=20"
         " --min-instances=3 --max-instances=100' || '' }}"
     ) in backend_flags
     assert "format('--memory={0}', steps.ops-memory.outputs.backend)" in backend_flags
