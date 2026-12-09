@@ -7,6 +7,7 @@ from config.conversations_v3 import memory_hygiene_enabled, owner_perspective_gu
 from database import memories as memories_db
 from database.memory_list_index import memory_passes_list_visibility
 from utils.conversations import followups_section, quality_text
+from utils.conversations.v3 import retitle
 from utils.conversations.v3.policy import field, flag
 from utils.summary_quality import valid_title
 
@@ -39,10 +40,10 @@ def synthesized_title(conversation: Any, current: str, proposed: Any) -> str:
         or flag(conversation, 'title_locked')
     ):
         return current
-    if str(field(conversation, 'user_title') or '').strip() or not quality_text.placeholder_title(current):
+    if str(field(conversation, 'user_title') or '').strip() or not retitle.stale_title(current):
         return current
     candidate = valid_title(proposed)
-    return candidate if candidate and not quality_text.placeholder_title(candidate) else current
+    return candidate if candidate and not retitle.stale_title(candidate) else current
 
 
 OWNER_SOURCE_ATTRIBUTIONS = frozenset(('user_spoken', 'user_written'))
