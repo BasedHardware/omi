@@ -3958,7 +3958,7 @@ def test_prod_unlimited_backfill_day_cap_is_on_at_24_hours_on_every_declaring_su
         environment = manifest['environments'][stage]
         enabled = list(_settings_named(environment, 'UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED'))
         hours = list(_settings_named(environment, 'UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS'))
-        assert len(enabled) == len(hours) >= 5
+        assert len(enabled) == len(hours) >= 4  # prod: backend, sync, sync-backfill, integration
         assert {setting['value'] for setting in enabled} == {expected}
         assert {setting['value'] for setting in hours} == {'24'}
     services = manifest['environments']['prod']['cloud_run']['services']

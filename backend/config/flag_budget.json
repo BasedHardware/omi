@@ -403,14 +403,6 @@
     "BATCH_PIPELINE_PUBLISH_CONCURRENCY": {
       "seeded": "2026-10-25"
     },
-    "BATCH_PIPELINE_PUMP_SWEEP_PAGES": {
-      "owner": "omi-pipeline / lead2",
-      "review_by": "2026-12-05"
-    },
-    "BATCH_PIPELINE_PUMP_TICK_SECONDS": {
-      "owner": "omi-pipeline / lead2",
-      "review_by": "2026-12-05"
-    },
     "BATCH_PIPELINE_READY_DISCOVERY_CURSOR_ENABLED": {
       "owner": "provider-stt-drain",
       "review_by": "2026-12-14",
@@ -1398,6 +1390,14 @@
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",
   "retired": {
+    "BATCH_PIPELINE_PUMP_SWEEP_PAGES": {
+      "on": "2026-12-09",
+      "replaced_by": null
+    },
+    "BATCH_PIPELINE_PUMP_TICK_SECONDS": {
+      "on": "2026-12-09",
+      "replaced_by": null
+    },
     "BATCH_VENDOR_ROUTING_SHADOW_PERCENT": {
       "on": "2026-12-08",
       "replaced_by": null
