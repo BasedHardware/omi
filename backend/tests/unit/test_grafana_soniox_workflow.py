@@ -1,6 +1,8 @@
 """Keep the Grafana workflow's production alert scopes isolated and reversible."""
 
+import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -179,6 +181,7 @@ def test_retry_cap_apply_and_restore_are_isolated_and_backup_bound():
     assert job['environment'] == 'prod'
     assert job['concurrency']['group'] == 'grafana-alert-provisioning-${{ matrix.environment }}'
     steps = job['steps']
+    checkout = step_by_name(steps, 'Check out the pinned retry-cap alert definitions')
     capture = step_by_name(steps, 'Capture the retry-cap alert preimage')
     preserve = step_by_name(steps, 'Preserve the retry-cap preimage before any rule write')
     apply = step_by_name(steps, 'Apply only the retry-cap shadow alert')
@@ -189,11 +192,26 @@ def test_retry_cap_apply_and_restore_are_isolated_and_backup_bound():
         "github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' "
         "&& inputs.alert_scope == 'capture-retry-cap-shadow' && inputs.alert_operation == "
     )
-    assert capture['if'] == preserve['if'] == apply['if'] == condition + "'apply'"
+    assert checkout['if'] == capture['if'] == preserve['if'] == apply['if'] == condition + "'apply'"
+    assert checkout['uses'].startswith('actions/checkout@')
+    assert checkout['with']['ref'] == '${{ inputs.source_sha }}'
+    assert checkout['with']['persist-credentials'] == 'false'
+    assert checkout['with']['sparse-checkout-cone-mode'] == 'false'
+    assert checkout['with']['sparse-checkout'].splitlines() == [
+        '/backend/charts/monitoring/alert-rules.json',
+        '/backend/charts/monitoring/alerts/',
+    ]
+    rules_file = f"{checkout['with']['path']}/backend/charts/monitoring/alert-rules.json"
+    for step in (capture, apply):
+        assert f'--rules-file {rules_file}' in step['run']
+    assert '--rules-file' not in restore['run']
+    for step in (capture, apply, restore):
+        assert step['env']['SOURCE_SHA'] == '${{ inputs.source_sha }}'
+        assert '--source-sha "$SOURCE_SHA"' in step['run']
     assert download['if'] == restore['if'] == condition + "'restore'"
     assert "inputs.alert_scope == 'capture-retry-cap-shadow'" in origin['if']
     assert "inputs.alert_operation == 'restore'" in origin['if']
-    assert steps.index(capture) < steps.index(preserve) < steps.index(apply)
+    assert steps.index(checkout) < steps.index(capture) < steps.index(preserve) < steps.index(apply)
     assert steps.index(origin) < steps.index(download) < steps.index(restore)
     assert "provision_retry_cap_alert.py prepare" in capture['run']
     assert "provision_retry_cap_alert.py apply" in apply['run']
@@ -207,19 +225,79 @@ def test_retry_cap_apply_and_restore_are_isolated_and_backup_bound():
     assert 'backend/scripts/provision_retry_cap_alert.py' not in workflow['on']['push']['paths']
 
 
+def test_code_that_holds_the_grafana_token_comes_from_the_dispatch_commit():
+    workflow = load_workflow()
+    pinned_checkout = step_by_name(
+        workflow['jobs']['provision']['steps'], 'Check out the pinned retry-cap alert definitions'
+    )
+    pinned_dir = pinned_checkout['with']['path']
+    allowed_data_references = {
+        f'mkdir {pinned_dir}',
+        f'tar -xf - -C {pinned_dir}',
+        f'--rules-file {pinned_dir}/backend/charts/monitoring/alert-rules.json',
+    }
+    for job in workflow['jobs'].values():
+        for step in job['steps']:
+            for line in step.get('run', '').splitlines():
+                if pinned_dir in line:
+                    assert line.strip().removesuffix(' \\') in allowed_data_references, line
+            if 'MONITOR_GRAFANA_TOKEN' in step.get('env', {}):
+                assert 'working-directory' not in step
+                assert 'working-directory' not in job.get('defaults', {}).get('run', {})
+                assert 'working-directory' not in workflow.get('defaults', {}).get('run', {})
+                checkout = job['steps'][0]
+                assert checkout['uses'].startswith('actions/checkout@')
+                assert 'ref' not in checkout.get('with', {})
+
+
+@pytest.mark.skipif(shutil.which('jq') is None, reason='Restore provenance requires jq')
 @pytest.mark.parametrize(
-    'overrides,expected',
+    'scope,head_sha,branch,status,accepted',
     [
-        ({}, 'Selected alert UID: omi-capture-retry-cap-shadow-7d'),
-        ({'GITHUB_REF': 'refs/heads/feature'}, 'requires main and prod'),
-        ({'ENVIRONMENT': 'dev'}, 'requires main and prod'),
-        ({'MONITORING_SCOPE': 'census'}, 'cannot be combined with a dashboard scope'),
-        ({'SOURCE_SHA': 'b' * 40}, 'differs from the qualified source_sha'),
-        ({'ALERT_OPERATION': 'restore', 'SOURCE_RUN_ID': ''}, 'requires a positive source_run_id'),
-        ({'ALERT_OPERATION': 'restore', 'SOURCE_RUN_ID': '123', 'SOURCE_SHA': 'b' * 40}, ''),
+        ('capture-retry-cap-shadow', 'b' * 40, 'main', 'completed', True),
+        ('capture-retry-cap-shadow', 'b' * 40, 'feature', 'completed', False),
+        ('capture-retry-cap-shadow', 'b' * 40, 'main', 'in_progress', False),
+        ('sca-2116-page-alarms', 'b' * 40, 'main', 'completed', False),
+        ('sca-2116-page-alarms', 'a' * 40, 'main', 'completed', True),
     ],
 )
-def test_retry_cap_validation_runs_offline(overrides, expected):
+def test_restore_provenance_binds_retry_cap_to_main_run_and_page_alarms_to_head(
+    scope, head_sha, branch, status, accepted
+):
+    steps = load_workflow()['jobs']['provision']['steps']
+    verify = step_by_name(steps, 'Verify the backup came from a completed main dispatch')
+    repo = 'BasedHardware/omi'
+    run = {
+        'workflow_id': 42,
+        'head_repository': {'full_name': repo},
+        'head_branch': branch,
+        'head_sha': head_sha,
+        'event': 'workflow_dispatch',
+        'status': status,
+    }
+    stub = """
+gh() {
+  [[ "$1" == api ]] || return 1
+  case "$2" in
+    "repos/$GITHUB_REPOSITORY/actions/workflows/grafana_dashboard_provisioning.yml") echo 42 ;;
+    "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID") echo "$MOCK_RUN" ;;
+    *) return 1 ;;
+  esac
+}
+"""
+    env = {
+        **os.environ,
+        'GITHUB_REPOSITORY': repo,
+        'SOURCE_RUN_ID': '123',
+        'SOURCE_SHA': 'a' * 40,
+        'ALERT_SCOPE': scope,
+        'MOCK_RUN': json.dumps(run),
+    }
+    result = subprocess.run(['bash', '-c', stub + verify['run']], env=env, capture_output=True, text=True)
+    assert result.returncode == (0 if accepted else 1), result.stderr
+
+
+def run_retry_cap_validation(cwd, **overrides):
     validate = step_by_name(load_workflow()['jobs']['validate']['steps'], 'Validate alert scope and operation')
     env = {
         **os.environ,
@@ -234,12 +312,94 @@ def test_retry_cap_validation_runs_offline(overrides, expected):
         **overrides,
     }
     env.pop('MONITOR_GRAFANA_TOKEN', None)
-    result = subprocess.run(
-        ['bash', '-c', validate['run']], cwd=WORKFLOW.parents[2], env=env, capture_output=True, text=True
-    )
-    if not overrides or expected == '':
+    return subprocess.run(['bash', '-c', validate['run']], cwd=cwd, env=env, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize(
+    'overrides,expected',
+    [
+        ({'GITHUB_REF': 'refs/heads/feature'}, 'requires main and prod'),
+        ({'ENVIRONMENT': 'dev'}, 'requires main and prod'),
+        ({'MONITORING_SCOPE': 'census'}, 'cannot be combined with a dashboard scope'),
+        ({'SOURCE_SHA': 'B' * 40}, 'requires a full lowercase source_sha'),
+        ({'ALERT_OPERATION': 'restore', 'SOURCE_RUN_ID': ''}, 'requires a positive source_run_id'),
+        ({'ALERT_OPERATION': 'restore', 'SOURCE_RUN_ID': '123', 'SOURCE_SHA': 'b' * 40}, ''),
+    ],
+)
+def test_retry_cap_validation_runs_offline(overrides, expected):
+    result = run_retry_cap_validation(WORKFLOW.parents[2], **overrides)
+    if expected == '':
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip() == expected
     else:
         assert result.returncode != 0
         assert expected in result.stderr
+
+
+def test_retry_cap_apply_uses_only_a_source_reachable_from_the_dispatch(tmp_path, isolated_git_env):
+    origin = tmp_path / 'origin'
+    checkout = tmp_path / 'checkout'
+    origin.mkdir()
+
+    def git(cwd, *args):
+        return subprocess.check_output(
+            [
+                'git',
+                '-c',
+                'user.name=Workflow Test',
+                '-c',
+                'user.email=workflow@example.com',
+                '-c',
+                'commit.gpgsign=false',
+                *args,
+            ],
+            cwd=cwd,
+            text=True,
+        ).strip()
+
+    git(origin, 'init', '-q', '-b', 'main')
+    git(origin, 'config', 'uploadpack.allowFilter', 'true')
+    rules_file = Path('backend/charts/monitoring/alert-rules.json')
+    (origin / rules_file).parent.mkdir(parents=True)
+    shutil.copyfile(WORKFLOW.parents[2] / rules_file, origin / rules_file)
+    alerts = rules_file.parent / 'alerts'
+    shutil.copytree(WORKFLOW.parents[2] / alerts, origin / alerts)
+    git(origin, 'add', 'backend')
+    git(origin, 'commit', '-qm', 'Reviewed alert definitions without executable code')
+    pinned = git(origin, 'rev-parse', 'HEAD')
+    git(origin, 'switch', '-qc', 'unmerged')
+    git(origin, 'commit', '--allow-empty', '-qm', 'Unmerged alert source')
+    unmerged = git(origin, 'rev-parse', 'HEAD')
+    git(origin, 'switch', '-q', 'main')
+    # Only the dispatch checkout has code, and only the pin has the definitions.
+    git(origin, 'rm', '-qr', 'backend')
+    for path in (
+        'backend/scripts/provision_retry_cap_alert.py',
+        'backend/scripts/provision_monitoring_alerts.py',
+        'backend/scripts/census_age_retirement.py',
+        'backend/scripts/monitoring_scope.py',
+        'backend/scripts/redis_pager_route.py',
+        'backend/paging/queue_routes.py',
+    ):
+        (origin / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(WORKFLOW.parents[2] / path, origin / path)
+    git(origin, 'add', 'backend')
+    git(origin, 'commit', '-qm', 'Main dispatch commit')
+    dispatch = git(origin, 'rev-parse', 'HEAD')
+    git(tmp_path, 'clone', '-q', '--depth=1', '--no-single-branch', origin.as_uri(), str(checkout))
+
+    refused = run_retry_cap_validation(checkout, GITHUB_SHA=dispatch, SOURCE_SHA=unmerged)
+    assert refused.returncode != 0
+    assert 'source_sha must be reachable from the main dispatch commit' in refused.stderr
+    assert 'Selected alert UID:' not in refused.stdout
+    assert git(checkout, 'rev-parse', 'HEAD') == dispatch
+
+    # Repeat from a fresh shallow checkout so the accepted ancestor also exercises the history fetch.
+    accepted_checkout = tmp_path / 'accepted'
+    git(tmp_path, 'clone', '-q', '--depth=1', origin.as_uri(), str(accepted_checkout))
+    accepted = run_retry_cap_validation(accepted_checkout, GITHUB_SHA=dispatch, SOURCE_SHA=pinned)
+    assert accepted.returncode == 0, accepted.stderr
+    assert accepted.stdout.strip() == 'Selected alert UID: omi-capture-retry-cap-shadow-7d'
+    assert git(accepted_checkout, 'rev-parse', 'HEAD') == dispatch
+    assert not (accepted_checkout / rules_file).exists()
+    assert (accepted_checkout / 'retry-cap-source' / rules_file).is_file()
