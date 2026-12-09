@@ -77,7 +77,7 @@ from utils.conversations.v3 import (
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
-from utils.conversations.v3 import capture_device, capture_timezone, owner_language
+from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, owner_language
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -1241,13 +1241,7 @@ async def _plan_projection(
                     tail_only
                     or complete
                     or not custom_timing
-                    and planner.late_rewrite(
-                        previous_words=before,
-                        new_words=unseen_words,
-                        ended_at=prior['finished_at'],
-                        now=now,
-                        rewrites=prior.get('v3_rewrites', 0),
-                    )
+                    and late_absorb.late_rewrite(**late_absorb.rewrite_inputs(prior, before, unseen_words), now=now)
                 )
             )
             if rewrite:
@@ -1309,7 +1303,7 @@ async def _plan_projection(
                 else:
                     row.pop('v3_process_retry_after', None)
                 uncounted = tail_only or complete
-                row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite and not uncounted)
+                late_absorb.count_rewrite(row, prior, counted=rewrite and not uncounted, words=before + new_words)
             if (
                 (recovered_native_notes or (prior and prior.get('home_hidden')))
                 and not row.get('v3_process_pending')
