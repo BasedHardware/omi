@@ -313,10 +313,14 @@ After step A, drift against the checked-in file should show only this event's
 keep-list and drop-stage input changes. At step B, plan and apply the
 checked-in file after the first full UTC day matches the raw-row reader.
 
-The waiver cap is tracked in `contracts/analytics/posthog.json` (`budget.waiver`): it
-covers residual `/flags` requests from older mobile builds and returns to the target
-budget once those builds upgrade (see `budget.waiver.reason`). Separately, four events with only presence
-checks or long-unviewed insights as readers also take the 2% default:
+CI enforces the standing $700/month ceiling in `budget.monthly_usd`, which
+has no expiry or renewal. The vendor billing projection target is under
+$500/month. Event-level sampling waivers expire and allow only the specified
+debug/ops event to exceed 2%. The cost estimate includes traffic from waived
+events.
+
+Four events with only presence checks or long-unviewed insights as readers
+also take the 2% default:
 `Rewind Screenshot Viewed`, `Battery Indicator Clicked`,
 `Apple Reminders Sync Completed` and `Action Items Page Opened`.
 
