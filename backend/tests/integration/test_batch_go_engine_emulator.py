@@ -136,3 +136,63 @@ def test_protection_purge_keeps_engine_authority_and_drops_fairness(plane, monke
         delete_uri=lambda *args: None,
     )
     assert owner.get().to_dict() == pin
+
+
+def test_external_handback_projects_sealed_receipts_before_python_admission(plane, monkeypatch):
+    from config import go_batch
+    from database import batch_engine_pin as fence
+    from database.sync_ledger import sync_content_reference
+    from utils.batch_pipeline import go_session
+
+    client, store, uid = plane
+    _configured(monkeypatch, 'step0')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    percent = [100]
+    monkeypatch.setattr(go_batch, 'runtime_percent', lambda name, *, env_default: percent[0])
+    monkeypatch.setattr(fence, 'legacy_sync_mode', lambda uid: 'dark')
+    monkeypatch.setattr(fence, 'account_authority_writer_enabled', lambda: True)
+    monkeypatch.setattr(go_session, 'require_ready_transport', lambda uid: None)
+    assert fence.begin_go_handoff(store, uid) == fence.EnginePin('to_go', 1)
+
+    percent[0] = 0
+    assert fence.park_external_go_owner(store, uid) == fence.EnginePin('to_python', 1)
+    owner = fence.owner_reference(store, uid)
+    with pytest.raises(fence.GoAdmissionRequired):
+        fence.require_python_admission(owner.get().to_dict())
+
+    def draining(uid, epoch, after):
+        raise go_session.GoAdmissionUnavailable('custody still draining')
+
+    monkeypatch.setattr(go_session, 'sealed_receipts', draining)
+    with pytest.raises(go_session.GoAdmissionUnavailable, match='still draining'):
+        fence.finish_external_go_handback(store, uid, 1)
+
+    content, handle = 'a' * 64, 'bp_go_' + 'b' * 64
+    monkeypatch.setattr(
+        go_session, 'sealed_receipts', lambda uid, epoch, after: [] if after else [(content, handle, False)]
+    )
+    assert fence.finish_external_go_handback(store, uid, 1) == fence.EnginePin('to_python', 1)
+    with pytest.raises(fence.GoAdmissionRequired):
+        fence.require_python_admission(owner.get().to_dict())
+    assert sync_content_reference(client, uid, content).get().get('job_id') == handle
+    assert fence.finish_external_go_handback(store, uid, 1) == fence.EnginePin('python', 2)
+    fence.require_python_admission(owner.get().to_dict())
+
+
+def test_external_zero_cannot_park_a_step0_pin_after_allowlist_change(plane, monkeypatch):
+    from config import go_batch
+    from database import batch_engine_pin as fence
+    from utils.batch_pipeline import go_session
+
+    _, store, uid = plane
+    _configured(monkeypatch, uid)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(go_batch, 'runtime_percent', lambda name, *, env_default: 0)
+    monkeypatch.setattr(go_session, 'require_ready_transport', lambda uid: None)
+    assert fence.begin_go_handoff(store, uid) == fence.EnginePin('to_go', 1)
+
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', 'different-owner')
+    with pytest.raises(fence.GoCohortRefused, match='outside external Go Batch custody'):
+        fence.park_external_go_owner(store, uid)
+    pin = fence.read_pin(fence.owner_reference(store, uid).get().to_dict())
+    assert pin == fence.EnginePin('to_go', 1)

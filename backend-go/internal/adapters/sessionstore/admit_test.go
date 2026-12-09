@@ -95,3 +95,78 @@ func TestSilentIntakeRecordsWithoutCreatingSession(t *testing.T) {
 		t.Fatalf("retry: %+v %t %v", retry, inserted, err)
 	}
 }
+
+func TestSealRejectsLateAppendAtPriorEpoch(t *testing.T) {
+	s, q := testStore(t)
+	const uid = "sealing-owner"
+	in := session.Chunk{UID: uid, Key: session.Key(uid, 100, sha256.Sum256([]byte("clip"))),
+		CaptureStart: 100, CaptureEnd: 101, State: session.Silent}
+	checked := make(chan struct{})
+	resume := make(chan struct{})
+	outcome := make(chan error, 1)
+	go func() {
+		outcome <- q.Tenant(t.Context(), uid, func(sc *queue.Scope) error {
+			close(checked) // the edge has obtained the pre-rollback epoch
+			<-resume
+			_, _, err := s.AdmitUpload(t.Context(), sc.Admitting(), in.Key.UploadID(), []session.Chunk{in},
+				session.UploadDetails{Files: 1, Lane: "fresh", EngineEpoch: 1})
+			return err
+		})
+	}()
+	<-checked
+	drained, err := s.SealEpoch(t.Context(), uid, 1)
+	close(resume)
+	if err != nil || !drained {
+		t.Fatalf("seal: drained=%v err=%v", drained, err)
+	}
+	if err := <-outcome; !errors.Is(err, queue.ErrState) {
+		t.Fatalf("late append was not fenced: %v", err)
+	}
+	if err := q.Tenant(t.Context(), uid, func(sc *queue.Scope) error {
+		_, _, err := s.AdmitUpload(t.Context(), sc.Admitting(), in.Key.UploadID(), []session.Chunk{in},
+			session.UploadDetails{Files: 1, Lane: "fresh", EngineEpoch: 3})
+		return err
+	}); err != nil {
+		t.Fatalf("next epoch refused: %v", err)
+	}
+}
+
+func TestSealRequiresFullExternalManifestAndPagesOriginalReceipt(t *testing.T) {
+	for _, full := range []bool{true, false} {
+		name := "partial"
+		if full {
+			name = "complete"
+		}
+		t.Run(name, func(t *testing.T) {
+			s, q := testStore(t)
+			const uid = "external-owner"
+			key := session.Key(uid, 100, sha256.Sum256([]byte("one")))
+			other := session.Key(uid, 101, sha256.Sum256([]byte("two")))
+			content := session.Key(uid, 123, sha256.Sum256([]byte("original")))
+			details := session.UploadDetails{Files: 1, Lane: "fresh", EngineEpoch: 3, ContentID: string(content),
+				Keys: []session.IdempotencyKey{key, other}}
+			chunks := []session.Chunk{{UID: uid, Key: key, CaptureStart: 100, CaptureEnd: 101, State: session.Silent}}
+			if full {
+				chunks = append(chunks, session.Chunk{UID: uid, Key: other, CaptureStart: 101, CaptureEnd: 102, State: session.Silent})
+			}
+			err := q.Tenant(t.Context(), uid, func(sc *queue.Scope) error {
+				_, _, err := s.AdmitUpload(t.Context(), sc.Admitting(), key.UploadID(), chunks, details)
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			drained, err := s.SealEpoch(t.Context(), uid, 3)
+			if err != nil || drained != full {
+				t.Fatalf("drained=%t err=%v, expected %t", drained, err, full)
+			}
+			if full {
+				receipts, err := s.SealedReceipts(t.Context(), uid, 3, "")
+				if err != nil || len(receipts) != 1 || receipts[0].ContentID != string(content) ||
+					receipts[0].Handle != key.UploadID() || receipts[0].Cancelled {
+					t.Fatalf("receipts=%+v err=%v", receipts, err)
+				}
+			}
+		})
+	}
+}

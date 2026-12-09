@@ -205,6 +205,10 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		if err := remove(ctx, uid, key); err != nil {
 			return false, err
 		}
+		if _, err := tx.Exec(ctx, `UPDATE session_external_receipts SET cancelled=true
+			WHERE uid=$1 AND $2=ANY(keys)`, uid, key); err != nil {
+			return false, err
+		}
 		if _, err := tx.Exec(ctx, "DELETE FROM session_chunks WHERE uid=$1 AND chunk_key=$2", uid, key); err != nil {
 			return false, err
 		}
@@ -218,6 +222,9 @@ func finishPurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error
 	}
 	if conversation == "" {
 		if _, err := tx.Exec(ctx, "DELETE FROM session_chunks WHERE uid=$1", uid); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM session_external_receipts WHERE uid=$1", uid); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM owner_usage WHERE uid=$1", uid); err != nil {

@@ -32,6 +32,7 @@ type sessionRuntime struct {
 	handler http.Handler
 	store   *sessionstore.Store
 	privacy sessionprivacy.Store
+	steps   *prometheus.CounterVec
 	purger  sessionPurger
 	writer  batchconv.SessionWriter
 	outbox  batchfollow.SessionOutbox
@@ -80,18 +81,38 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: bucket, Namespace: namespace, Codec: codec}
 	ops := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_firestore_operations_total",
 		Help: "Firestore document operation attempts made by the Go session log."}, []string{"path", "operation"})
-	registry.MustRegister(ops)
+	intakes := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_intake_total",
+		Help: "Go Batch workerd admission RPCs with a success or service error."}, []string{"outcome"})
+	units := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_completed_units_total",
+		Help: "Go Batch units newly settled successfully or admitted as silent."}, []string{"outcome"})
+	for _, outcome := range []string{"ok", "error"} {
+		intakes.WithLabelValues(outcome)
+	}
+	for _, outcome := range []string{"complete", "silent"} {
+		units.WithLabelValues(outcome)
+	}
+	store.ObserveCompleted = func(outcome string, count int) { units.WithLabelValues(outcome).Add(float64(count)) }
+	steps := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_session_steps_total",
+		Help: "Go Batch session publication and summary dispatch attempts by result."}, []string{"phase", "outcome"})
+	for _, phase := range []string{"publish", "summarize"} {
+		for _, outcome := range []string{"ok", "error"} {
+			steps.WithLabelValues(phase, outcome)
+		}
+	}
+	registry.MustRegister(ops, intakes, units, steps)
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts}
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
 		Count: func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 	}
 	vendors := sessionVendors(lookup, logger)
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(key), vendor: vendors, admitUpload: privacy.Admit,
-		intake: session.Intake{Queue: q, Store: store, Objects: objects}}
+		intake:        session.Intake{Queue: q, Store: store, Objects: objects},
+		observeIntake: func(outcome string) { intakes.WithLabelValues(outcome).Inc() }}
 	compute := batchComputeEndpoint{compute: gpu, pullChunks: gpu.pull,
 		caller: authorizeBatchCompute(validator.Validate, audience, subject)}
 	mux := http.NewServeMux()
 	mux.Handle("POST "+sessionAdmissionPath, edge.auth(edge.admit))
+	mux.Handle("POST /internal/batch/session-seal", edge.auth(edge.seal))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", edge.auth(edge.status))
 	mux.Handle("GET /internal/batch/session-ready", edge.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "ready": true})
@@ -113,7 +134,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		closeRuntime()
 		return nil, err
 	}
-	return &sessionRuntime{handler: mux, store: store, privacy: privacy, purger: purger, writer: writer, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
+	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
 }
 
 func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store, logger *slog.Logger) (*sessionstore.Store, sessionprivacy.Store, *docstore.Store, func(), error) {
@@ -247,6 +268,7 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 		})
 		cancel()
 		if !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrAbsent) {
+			s.observeStep("publish", err)
 			passErr = errors.Join(passErr, err)
 		}
 	}
@@ -267,8 +289,19 @@ func (s *sessionRuntime) summarize(ctx context.Context) error {
 		})
 		cancel()
 		if !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrAbsent) {
+			s.observeStep("summarize", err)
 			passErr = errors.Join(passErr, err)
 		}
 	}
 	return passErr
+}
+
+func (s *sessionRuntime) observeStep(phase string, err error) {
+	if s.steps != nil {
+		outcome := "ok"
+		if err != nil {
+			outcome = "error"
+		}
+		s.steps.WithLabelValues(phase, outcome).Inc()
+	}
 }

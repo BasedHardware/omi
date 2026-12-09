@@ -24,6 +24,8 @@ var migrations embed.FS
 type Store struct {
 	pool  *pgxpool.Pool
 	queue *queue.Store
+	// ObserveCompleted receives newly committed successful units.
+	ObserveCompleted func(outcome string, count int)
 }
 
 var _ session.Store = (*Store)(nil)

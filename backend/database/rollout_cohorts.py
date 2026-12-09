@@ -8,6 +8,7 @@ import uuid
 
 from google.cloud import firestore
 
+from config.go_batch import GO_BATCH_BUCKET_PERCENT
 from config.rollout_cohorts import COLLECTION, COHORT_ENVS, valid_uid
 from database._client import get_data_plane_firestore_client, run_transactional
 from database.rollout_membership_cache import read_memberships_cached
@@ -89,6 +90,7 @@ RAMP_NAMES = (
     # Strict switch for Go finalization (utils/rollout/go_finalization_admission.py): open only at 100.
     'go-finalization',
     GO_FINALIZATION_BUCKET_PERCENT,
+    GO_BATCH_BUCKET_PERCENT,
 )
 # Names whose percent is a subset of the batch-pipeline bucket (same empty salt).
 BATCH_NESTED_RAMP_NAMES = ('batch-live-stt-retire', 'batch-vendor-routing')

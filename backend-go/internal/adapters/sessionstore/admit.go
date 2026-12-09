@@ -93,10 +93,24 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	}
 	out := make([]session.Chunk, 0, len(chunks))
 	var inserted bool
+	var silent int
 	uid := a.Tenant()
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if lockErr := s.lockAdmission(ctx, tx, uid); lockErr != nil {
 			return lockErr
+		}
+		var sealed int64
+		if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT sealed_through
+			FROM session_engine_seals WHERE uid=$1),0)`, uid).Scan(&sealed); err != nil {
+			return err
+		}
+		if sealed > 0 && details.EngineEpoch <= sealed {
+			return queue.ErrState
+		}
+		if details.ContentID != "" {
+			if err := registerReceipt(ctx, tx, uid, handle, details); err != nil {
+				return err
+			}
 		}
 		for _, c := range chunks {
 			row, fresh, err := admitChunk(ctx, tx, handle, c, details)
@@ -105,9 +119,15 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 			}
 			out = append(out, row)
 			inserted = inserted || fresh
+			if fresh && row.State == session.Silent {
+				silent++
+			}
 		}
 		return nil
 	})
+	if err == nil && silent > 0 && s.ObserveCompleted != nil {
+		s.ObserveCompleted("silent", silent)
+	}
 	return out, inserted && err == nil, err
 }
 

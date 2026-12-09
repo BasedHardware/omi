@@ -191,6 +191,9 @@ def test_gpu_session_artifacts_use_the_lifecycle_prefix():
 
 
 def test_prod_step0_privacy_projection_and_push_are_cohort_only(destination, monkeypatch):
+    from database import batch_account_authority
+
+    monkeypatch.setattr(batch_account_authority, 'account_authority_writer_enabled', lambda: False)
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', 'cohort-owner')
     client = MagicMock()

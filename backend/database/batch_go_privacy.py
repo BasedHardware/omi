@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from google.cloud import firestore_v1 as firestore
 
-from config.go_batch import production_session_cohort, session_cohort_contains, workerd_endpoint, workerd_url
+from config.go_batch import production_session_cohort, step0_session_cohort_contains, workerd_endpoint, workerd_url
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.batch_account_authority_schema import (
     PRIVACY_COLLECTION,
@@ -18,6 +18,7 @@ from database.batch_account_authority_schema import (
 
 logger = logging.getLogger(__name__)
 PATH = '/internal/batch/privacy'
+GO_BATCH_CUSTODY = 'go_batch_custody'
 
 
 def _target() -> tuple[str, str] | None:
@@ -65,7 +66,7 @@ def legacy_projection_enabled() -> bool:
 
 
 def in_privacy_scope(uid: str) -> bool:
-    return not production_session_cohort() or session_cohort_contains(uid)
+    return not production_session_cohort() or step0_session_cohort_contains(uid)
 
 
 def project_legacy_authority(transaction, client, reference, before, patch, merge) -> None:
@@ -128,7 +129,10 @@ def _send(target: tuple[str, str], body: dict) -> None:
 
 def push_owner_privacy(client, uid: str) -> None:
     """Use the current committed revision, even when a later writer won the race."""
-    if not in_privacy_scope(uid):
+    from database.batch_account_authority import account_authority_writer_enabled
+
+    step0 = in_privacy_scope(uid)
+    if not step0 and not account_authority_writer_enabled():
         return
     try:
         target = _target()
@@ -136,6 +140,8 @@ def push_owner_privacy(client, uid: str) -> None:
             return
         key = hashlib.sha256(uid.encode()).hexdigest()
         row = client.collection(PRIVACY_COLLECTION).document(key).get(timeout=2, retry=None).to_dict() or {}
+        if not step0 and row.get(GO_BATCH_CUSTODY) is not True:
+            return
         revision = row.get('go_revision')
         if revision is None:
             return
