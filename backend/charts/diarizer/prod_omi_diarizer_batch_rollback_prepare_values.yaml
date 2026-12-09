@@ -1,5 +1,5 @@
 # Lead-owned rollback preparation: return the primary to on-demand while
-# keeping a routed on-demand fallback and a 17+1 combined transition ceiling.
+# keeping the live fallback template and a 17+1 combined transition ceiling.
 nodeSelector:
   cloud.google.com/gke-nodepool: diarizer-batch-pool
 autoscaling:
@@ -12,11 +12,6 @@ warmFallback:
   enabled: true
   routeThroughService: true
   maxTotalReplicas: 18
-  nodeSelector:
-    service: diarizer-batch
-    env: prod
-    cloud.google.com/gke-nodepool: diarizer-batch-pool
-    cloud.google.com/gke-provisioning: standard
 service:
   selectorLabels:
     app.kubernetes.io/instance: prod-omi-diarizer-batch

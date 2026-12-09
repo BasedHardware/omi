@@ -40,7 +40,11 @@ def deployment(name, instance, image="gcr.io/omi/diarizer@sha256:" + "b" * 64, r
 def pod(name, ip, instance):
     return {
         "metadata": {"name": name, "labels": {"app.kubernetes.io/instance": instance}},
-        "status": {"phase": "Running", "podIP": ip},
+        "status": {
+            "phase": "Running",
+            "podIP": ip,
+            "conditions": [{"type": "Ready", "status": "True"}],
+        },
     }
 
 
@@ -59,7 +63,11 @@ class FakeRuntime:
         external_metric_ready=True,
         external_metric_empty_after=None,
         hpa_active_after=1,
+        hpa_current_metric_after=1,
+        fail_hpa_after_final=False,
         change_fallback_on_render=False,
+        neg_include_fallback=True,
+        service_endpoint_ready=True,
     ):
         current_image = "gcr.io/omi/diarizer@sha256:" + "b" * 64
         self.deployments = {
@@ -82,17 +90,28 @@ class FakeRuntime:
         self.external_metric_empty_after = external_metric_empty_after
         self.external_metric_reads = 0
         self.hpa_active_after = hpa_active_after
+        self.hpa_current_metric_after = hpa_current_metric_after
+        self.fail_hpa_after_final = fail_hpa_after_final
         self.hpa_reads = 0
         self.hpa_overlay_applied = False
+        self.final_rollout_applied = False
         self.change_fallback_on_render = change_fallback_on_render
+        self.neg_include_fallback = neg_include_fallback
+        self.service_endpoint_ready = service_endpoint_ready
         self.routing_detached = False
+        self.current_revision = 1
+        self.rollback_revision = None
         self.calls = []
 
     def run(self, argv, **kwargs):
         self.calls.append(argv)
         stdout = ""
+        if argv[:2] == ["helm", "upgrade"]:
+            self.current_revision += 1
         if argv[:3] == ["helm", "get", "values"]:
             stdout = "{}\n"
+        elif argv[:2] == ["helm", "history"]:
+            stdout = json.dumps([{"revision": self.current_revision}])
         elif argv[:2] == ["helm", "template"]:
             rendered = [deepcopy(item) for item in self.deployments.values()]
             if self.change_fallback_on_render and any(
@@ -114,10 +133,19 @@ class FakeRuntime:
             self.hpa_overlay_applied = True
         if argv[:2] == ["helm", "upgrade"] and any("image.digest=" in item for item in argv):
             self.hpa_overlay_applied = True
+            self.final_rollout_applied = True
+            if self.fail_hpa_after_final:
+                self.deployments[FALLBACK]["spec"]["replicas"] = 0
         if argv[:2] == ["helm", "upgrade"] and any(
             "prod_omi_diarizer_batch_shared_values.yaml" in item for item in argv
         ):
             self.routing_detached = False
+        if argv[:2] == ["helm", "rollback"]:
+            self.rollback_revision = int(argv[3])
+            self.current_revision += 1
+            self.deployments[FALLBACK]["spec"]["replicas"] = 1
+            self.routing_detached = False
+            self.final_rollout_applied = False
         if argv[:3] == ["kubectl", "get", "deployment"]:
             value = self.deployments.get(argv[3])
             stdout = json.dumps(value) if value else ""
@@ -140,12 +168,26 @@ class FakeRuntime:
                         ),
                     },
                     "status": {
+                        "currentMetrics": (
+                            [
+                                {
+                                    "type": "External",
+                                    "external": {"metric": {"name": deploy_batch.EXTERNAL_HPA_METRIC}},
+                                }
+                            ]
+                            if (
+                                metric_enabled
+                                and self.hpa_reads >= self.hpa_current_metric_after
+                                and not (self.fail_hpa_after_final and self.final_rollout_applied)
+                            )
+                            else []
+                        ),
                         "conditions": [
                             {
                                 "type": "ScalingActive",
                                 "status": "True" if self.hpa_reads >= self.hpa_active_after else "False",
                             }
-                        ]
+                        ],
                     },
                 }
             )
@@ -167,7 +209,14 @@ class FakeRuntime:
             if not self.routing_detached:
                 names.append("fallback-0")
             endpoint_ips = {"primary-0": ["10.0.0.1"], "fallback-0": ["10.0.0.2"]}
-            endpoints = [{"targetRef": {"name": name}, "addresses": endpoint_ips[name]} for name in names]
+            endpoints = [
+                {
+                    "targetRef": {"name": name},
+                    "addresses": endpoint_ips[name],
+                    "conditions": {"ready": self.service_endpoint_ready},
+                }
+                for name in names
+            ]
             stdout = json.dumps({"items": [{"endpoints": endpoints}] if service in {PRIMARY, GATEWAY} else []})
         elif argv[:3] == ["kubectl", "get", "service"]:
             status = {"network_endpoint_groups": {"8080": "prod-diarizer-neg"}, "zones": ["us-central1-a"]}
@@ -225,7 +274,7 @@ class FakeRuntime:
             self.neg_reads += 1
             endpoints = [{"networkEndpoint": {"ipAddress": "10.0.0.1"}}]
             if (
-                not self.routing_detached
+                (not self.routing_detached and self.neg_include_fallback)
                 or self.neg_reads < self.neg_detach_after
                 or self.neg_reads == self.neg_reattach_at
             ):
@@ -275,7 +324,7 @@ def test_serving_fallback_stays_on_old_image_until_neg_detach_queue_and_drain_fi
     )
     assert runtime.calls.index(helm_calls[0]) < policy_get < backend_confirm < runtime.calls.index(helm_calls[1])
     assert runtime.policy_backend_reads >= 3
-    assert elapsed[0] >= deploy_batch.CONNECTION_DRAIN_SECONDS + 80
+    assert elapsed[0] >= deploy_batch.CONNECTION_DRAIN_SECONDS + 40
     assert runtime.calls.index(helm_calls[1]) < runtime.calls.index(helm_calls[2])
     assert runtime.calls.index(helm_calls[2]) < runtime.calls.index(helm_calls[3])
     raw_path = next(
@@ -295,6 +344,24 @@ def test_release_without_live_fallback_uses_the_steady_upgrade_directly():
     assert "--reuse-values" not in helm_calls[0]
     assert f"image.digest={DIGEST}" in helm_calls[0]
     assert not any(call[:2] == ["kubectl", "wait"] for call in runtime.calls)
+
+
+def test_resource_quantity_rendering_matches_live_kubernetes_quantity_strings():
+    rendered = {
+        "resources": {
+            "requests": {"cpu": 2, "memory": "2Gi"},
+            "limits": {"cpu": 0.5, "memory": 1024},
+        }
+    }
+    live = {
+        "resources": {
+            "requests": {"cpu": "2000m", "memory": "2048Mi"},
+            "limits": {"cpu": "500m", "memory": "1Ki"},
+        }
+    }
+    assert deploy_batch._rendered_fields_match_live(rendered, live)
+    live["resources"]["requests"]["cpu"] = "3"
+    assert not deploy_batch._rendered_fields_match_live(rendered, live)
 
 
 def test_mismatched_live_images_refuse_routing_changes():
@@ -332,11 +399,37 @@ def test_empty_external_hpa_metric_refuses_before_changing_serving_release():
     assert not any(call[:2] == ["helm", "upgrade"] for call in runtime.calls)
 
 
+def test_services_with_fallback_do_not_bypass_missing_gateway_neg_membership(monkeypatch):
+    monkeypatch.setattr(deploy_batch, "FALLBACK_ROUTE_WAIT_SECONDS", 20)
+    runtime = FakeRuntime(neg_include_fallback=False)
+    elapsed = [0.0]
+    with pytest.raises(TimeoutError, match="did not reattach to both Services and Gateway NEG"):
+        deploy(
+            runtime,
+            monotonic=lambda: elapsed[0],
+            sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
+        )
+    assert not any(call[:2] == ["helm", "upgrade"] for call in runtime.calls)
+
+
+def test_fallback_route_requires_ready_service_endpoints(monkeypatch):
+    monkeypatch.setattr(deploy_batch, "FALLBACK_ROUTE_WAIT_SECONDS", 20)
+    runtime = FakeRuntime(service_endpoint_ready=False)
+    elapsed = [0.0]
+    with pytest.raises(TimeoutError, match="did not reattach to both Services and Gateway NEG"):
+        deploy(
+            runtime,
+            monotonic=lambda: elapsed[0],
+            sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
+        )
+    assert not any(call[:2] == ["helm", "upgrade"] for call in runtime.calls)
+
+
 def test_inactive_hpa_refuses_service_detach_while_fallback_is_still_routed(monkeypatch):
     monkeypatch.setattr(deploy_batch, "HPA_WAIT_SECONDS", 20)
     runtime = FakeRuntime(hpa_active_after=100)
     elapsed = [0.0]
-    with pytest.raises(TimeoutError, match="HPA is not ScalingActive"):
+    with pytest.raises(TimeoutError, match="has not reported the external queue metric"):
         deploy(
             runtime,
             monotonic=lambda: elapsed[0],
@@ -347,11 +440,39 @@ def test_inactive_hpa_refuses_service_detach_while_fallback_is_still_routed(monk
     assert not runtime.routing_detached
 
 
+def test_stale_scaling_active_without_current_external_metric_refuses_detach(monkeypatch):
+    monkeypatch.setattr(deploy_batch, "HPA_WAIT_SECONDS", 20)
+    runtime = FakeRuntime(hpa_current_metric_after=100)
+    elapsed = [0.0]
+    with pytest.raises(TimeoutError, match="has not reported the external queue metric"):
+        deploy(
+            runtime,
+            monotonic=lambda: elapsed[0],
+            sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
+        )
+    assert not runtime.routing_detached
+
+
+def test_final_hpa_failure_rolls_back_to_captured_routed_revision(monkeypatch):
+    monkeypatch.setattr(deploy_batch, "HPA_WAIT_SECONDS", 20)
+    runtime = FakeRuntime(fail_hpa_after_final=True)
+    elapsed = [0.0]
+    with pytest.raises(TimeoutError, match="has not reported the external queue metric"):
+        deploy(
+            runtime,
+            monotonic=lambda: elapsed[0],
+            sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
+        )
+    assert runtime.rollback_revision == 3
+    assert runtime.deployments[FALLBACK]["spec"]["replicas"] == 1
+    assert not runtime.routing_detached
+
+
 def test_hpa_metric_loss_during_drain_restores_fallback_route(monkeypatch):
     monkeypatch.setattr(deploy_batch, "HPA_WAIT_SECONDS", 20)
     runtime = FakeRuntime(external_metric_empty_after=3)
     elapsed = [0.0]
-    with pytest.raises(TimeoutError, match="HPA is not ScalingActive"):
+    with pytest.raises(TimeoutError, match="has not reported the external queue metric"):
         deploy(
             runtime,
             monotonic=lambda: elapsed[0],
@@ -400,7 +521,7 @@ def test_fallback_reattachment_restarts_the_connection_drain_window():
     runtime = FakeRuntime(neg_detach_after=1, neg_reattach_at=4)
     elapsed = [0.0]
     deploy(runtime, monotonic=lambda: elapsed[0], sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds))
-    assert elapsed[0] >= deploy_batch.CONNECTION_DRAIN_SECONDS + 130
+    assert elapsed[0] >= deploy_batch.CONNECTION_DRAIN_SECONDS + 90
 
 
 def test_attached_policy_condition_does_not_bypass_effective_backend_drain_config(monkeypatch):

@@ -539,12 +539,15 @@ def test_spot_drain_and_steady_overlays_preserve_the_17_plus_1_cap(tmp_path):
     assert not any(obj['kind'] == 'Deployment' and obj['metadata']['name'].endswith('-fallback') for obj in steady)
 
 
-def test_rollback_prepare_routes_warm_fallback_and_final_state_keeps_primary_on_demand():
+def test_rollback_prepare_preserves_live_fallback_pool_and_new_fallback_is_on_demand(tmp_path):
     directory = CHARTS / 'diarizer'
     base = ['helm', 'template', 'prod-omi-diarizer-batch', str(directory), '--namespace', 'prod-omi-backend']
     common = ['prod_omi_diarizer_values.yaml', 'prod_omi_diarizer_batch_values.yaml']
     prepare_args = list(base)
-    for filename in common + ['prod_omi_diarizer_batch_rollback_prepare_values.yaml']:
+    for filename in common + [
+        'prod_omi_diarizer_batch_rollback_prepare_values.yaml',
+        'prod_omi_diarizer_batch_rollback_fallback_create_values.yaml',
+    ]:
         prepare_args += ['-f', str(directory / filename)]
     prepare_args += ['--set-string', 'image.tag=rollback-prepare-contract']
     prepare = [obj for obj in yaml.safe_load_all(subprocess.check_output(prepare_args, text=True)) if obj]
@@ -557,6 +560,40 @@ def test_rollback_prepare_routes_warm_fallback_and_final_state_keeps_primary_on_
     assert (
         prepare_fallback['spec']['template']['spec']['nodeSelector']['cloud.google.com/gke-nodepool']
         == 'diarizer-batch-pool'
+    )
+
+    live_values = tmp_path / 'live-fallback-values.yaml'
+    live_values.write_text(
+        yaml.safe_dump(
+            {
+                'warmFallback': {
+                    'nodeSelector': {
+                        'service': 'diarizer-batch',
+                        'env': 'prod',
+                        'cloud.google.com/gke-nodepool': 'diarizer-batch-pool-v2',
+                        'cloud.google.com/gke-provisioning': 'standard',
+                    }
+                }
+            }
+        )
+    )
+    retained_args = list(base)
+    for filename in common:
+        retained_args += ['-f', str(directory / filename)]
+    retained_args += [
+        '-f',
+        str(live_values),
+        '-f',
+        str(directory / 'prod_omi_diarizer_batch_rollback_prepare_values.yaml'),
+    ]
+    retained_args += ['--set-string', 'image.tag=rollback-retained-contract']
+    retained = [obj for obj in yaml.safe_load_all(subprocess.check_output(retained_args, text=True)) if obj]
+    retained_fallback = next(
+        obj for obj in retained if obj['kind'] == 'Deployment' and obj['metadata']['name'].endswith('-fallback')
+    )
+    assert (
+        retained_fallback['spec']['template']['spec']['nodeSelector']['cloud.google.com/gke-nodepool']
+        == 'diarizer-batch-pool-v2'
     )
     service_selectors = [obj['spec']['selector'] for obj in prepare if obj['kind'] == 'Service']
     assert len(service_selectors) == 2

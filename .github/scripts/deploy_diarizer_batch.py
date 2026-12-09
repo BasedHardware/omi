@@ -26,6 +26,28 @@ POLICY_WAIT_SECONDS = 300
 POLICY_POLL_SECONDS = 10
 HPA_WAIT_SECONDS = 300
 FALLBACK_ROUTE_WAIT_SECONDS = 300
+_QUANTITY_PATTERN = re.compile(
+    r"^([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(Ki|Mi|Gi|Ti|Pi|Ei|n|u|m|k|K|M|G|T|P|E)?$"
+)
+_QUANTITY_FACTORS = {
+    "": Decimal(1),
+    "n": Decimal("1e-9"),
+    "u": Decimal("1e-6"),
+    "m": Decimal("1e-3"),
+    "k": Decimal("1e3"),
+    "K": Decimal("1e3"),
+    "M": Decimal("1e6"),
+    "G": Decimal("1e9"),
+    "T": Decimal("1e12"),
+    "P": Decimal("1e15"),
+    "E": Decimal("1e18"),
+    "Ki": Decimal(1024),
+    "Mi": Decimal(1024**2),
+    "Gi": Decimal(1024**3),
+    "Ti": Decimal(1024**4),
+    "Pi": Decimal(1024**5),
+    "Ei": Decimal(1024**6),
+}
 
 
 def _run(
@@ -108,18 +130,49 @@ def _rendered_deployments(
     return deployments
 
 
-def _rendered_fields_match_live(rendered: object, live: object) -> bool:
+def _resource_quantity(value: object) -> Decimal | None:
+    """Normalize a Kubernetes resource quantity to base units for comparison."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    match = _QUANTITY_PATTERN.fullmatch(str(value))
+    if not match:
+        return None
+    try:
+        return Decimal(match.group(1)) * _QUANTITY_FACTORS[match.group(2) or ""]
+    except ArithmeticError:
+        return None
+
+
+def _rendered_fields_match_live(
+    rendered: object,
+    live: object,
+    *,
+    resource_quantities: bool = False,
+) -> bool:
     """Require every explicitly rendered field to match the live API object."""
+    if resource_quantities:
+        rendered_quantity = _resource_quantity(rendered)
+        live_quantity = _resource_quantity(live)
+        if rendered_quantity is not None and live_quantity is not None:
+            return rendered_quantity == live_quantity
     if isinstance(rendered, dict):
         return isinstance(live, dict) and all(
-            key in live and _rendered_fields_match_live(value, live[key])
+            key in live
+            and _rendered_fields_match_live(
+                value,
+                live[key],
+                resource_quantities=resource_quantities or key in {"requests", "limits"},
+            )
             for key, value in rendered.items()
         )
     if isinstance(rendered, list):
         return (
             isinstance(live, list)
             and len(rendered) == len(live)
-            and all(_rendered_fields_match_live(a, b) for a, b in zip(rendered, live))
+            and all(
+                _rendered_fields_match_live(a, b, resource_quantities=resource_quantities)
+                for a, b in zip(rendered, live)
+            )
         )
     return rendered == live
 
@@ -182,6 +235,38 @@ def _upgrade(
         argv.extend(("--set-string", f"{key}={value}"))
     argv.extend(("--atomic", "--wait", "--timeout", "15m"))
     _run(runner, argv)
+
+
+def _current_release_revision(runner: Runner, release: str, namespace: str) -> int:
+    result = _run(
+        runner,
+        ["helm", "history", release, "--namespace", namespace, "--max", "1", "--output", "json"],
+        capture=True,
+    )
+    history = json.loads(result.stdout)
+    if not isinstance(history, list) or not history or "revision" not in history[-1]:
+        raise RuntimeError("could not capture the routed Helm release revision")
+    revision = int(history[-1]["revision"])
+    if revision < 1:
+        raise RuntimeError("captured Helm release revision is invalid")
+    return revision
+
+
+def _rollback_to_revision(runner: Runner, release: str, namespace: str, revision: int) -> None:
+    _run(
+        runner,
+        [
+            "helm",
+            "rollback",
+            release,
+            str(revision),
+            "--namespace",
+            namespace,
+            "--wait",
+            "--timeout",
+            "15m",
+        ],
+    )
 
 
 def _pods(runner: Runner, namespace: str, deployment: dict) -> list[dict]:
@@ -261,11 +346,16 @@ def _hpa_uses_external_metric_and_is_active(hpa: dict) -> bool:
         and metric.get("external", {}).get("metric", {}).get("name") == EXTERNAL_HPA_METRIC
         for metric in hpa.get("spec", {}).get("metrics", [])
     )
+    reports_metric = any(
+        metric.get("type") == "External"
+        and metric.get("external", {}).get("metric", {}).get("name") == EXTERNAL_HPA_METRIC
+        for metric in hpa.get("status", {}).get("currentMetrics", [])
+    )
     scaling_active = any(
         condition.get("type") == "ScalingActive" and condition.get("status") == "True"
         for condition in hpa.get("status", {}).get("conditions", [])
     )
-    return uses_metric and scaling_active
+    return uses_metric and reports_metric and scaling_active
 
 
 def _wait_for_hpa_active(
@@ -302,7 +392,7 @@ def _wait_for_hpa_active(
         now = monotonic()
         if now >= deadline:
             raise TimeoutError(
-                "the diarizer batch HPA is not ScalingActive on a nonempty external queue metric"
+                "the diarizer batch HPA has not reported the external queue metric as ScalingActive"
             )
         sleep(min(POLICY_POLL_SECONDS, deadline - now))
 
@@ -319,7 +409,14 @@ def _wait_for_fallback_routed(
     deadline = monotonic() + FALLBACK_ROUTE_WAIT_SECONDS
     gateway_service = f"{release}-gw"
     while True:
-        fallback_pods = _pods(runner, namespace, fallback)
+        fallback_pods = [
+            pod
+            for pod in _pods(runner, namespace, fallback)
+            if any(
+                condition.get("type") == "Ready" and condition.get("status") == "True"
+                for condition in pod.get("status", {}).get("conditions", [])
+            )
+        ]
         fallback_names = {pod.get("metadata", {}).get("name") for pod in fallback_pods}
         fallback_names.discard(None)
         fallback_ips = {
@@ -327,15 +424,19 @@ def _wait_for_fallback_routed(
         }
         fallback_ips.discard(None)
         if fallback_names and fallback_ips:
-            regular_names, _ = _service_endpoint_targets(runner, namespace, release)
-            gateway_names, _ = _service_endpoint_targets(runner, namespace, gateway_service)
-            neg_has_fallback = _gateway_neg_has_fallback(
+            regular_names, regular_ips = _service_endpoint_targets(runner, namespace, release)
+            gateway_names, gateway_ips = _service_endpoint_targets(
+                runner, namespace, gateway_service
+            )
+            neg_has_fallback = _gateway_neg_contains_fallback(
                 runner, namespace, gateway_service, fallback_pods
             )
             if (
                 fallback_names <= regular_names
                 and fallback_names <= gateway_names
-                and neg_has_fallback
+                and fallback_ips <= regular_ips
+                and fallback_ips <= gateway_ips
+                and neg_has_fallback is True
             ):
                 print("Fallback endpoints are routed through both Services and the Gateway NEG again.")
                 return
@@ -374,6 +475,27 @@ def _restore_fallback_routing(
     )
 
 
+def _restore_routed_revision(
+    runner: Runner,
+    namespace: str,
+    release: str,
+    revision: int,
+    fallback: dict,
+    *,
+    monotonic: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> None:
+    _rollback_to_revision(runner, release, namespace, revision)
+    _wait_for_fallback_routed(
+        runner,
+        namespace,
+        release,
+        fallback,
+        monotonic=monotonic,
+        sleep=sleep,
+    )
+
+
 def _service_endpoint_targets(runner: Runner, namespace: str, service: str) -> tuple[set[str], set[str]]:
     result = _run(
         runner,
@@ -394,6 +516,8 @@ def _service_endpoint_targets(runner: Runner, namespace: str, service: str) -> t
     addresses: set[str] = set()
     for endpoint_slice in json.loads(result.stdout).get("items", []):
         for endpoint in endpoint_slice.get("endpoints", []):
+            if (endpoint.get("conditions") or {}).get("ready") is not True:
+                continue
             name = (endpoint.get("targetRef") or {}).get("name")
             if name:
                 pods.add(name)
@@ -549,9 +673,30 @@ def _gateway_neg_has_fallback(
     if (fallback_names & (gateway_pods | service_pods)) or (fallback_ips & (gateway_ips | service_ips)):
         return True
 
+    return _gateway_neg_contains_fallback(
+        runner,
+        namespace,
+        gateway_service,
+        fallback_pods,
+        missing_is_present=True,
+    )
+
+
+def _gateway_neg_contains_fallback(
+    runner: Runner,
+    namespace: str,
+    gateway_service: str,
+    fallback_pods: Sequence[dict],
+    *,
+    missing_is_present: bool = False,
+) -> bool:
+    fallback_ips = {pod.get("status", {}).get("podIP") for pod in fallback_pods}
+    fallback_ips.discard(None)
+    if not fallback_ips:
+        raise RuntimeError("fallback pod IPs are missing; keeping the fallback")
     groups, zones = _gateway_neg_groups(runner, namespace, gateway_service)
     if not groups or not zones:
-        return True
+        return missing_is_present
 
     for zone in zones:
         for group in groups.values():
@@ -658,6 +803,7 @@ def deploy(
 
     fallback_name = f"{release}-fallback"
     fallback = _deployment(runner, namespace, fallback_name)
+    routed_revision: int | None = None
     if fallback and int(fallback.get("spec", {}).get("replicas") or 0) > 0:
         _wait_for_fallback_routed(
             runner,
@@ -723,6 +869,7 @@ def deploy(
             monotonic=monotonic,
             sleep=sleep,
         )
+        routed_revision = _current_release_revision(runner, release, namespace)
 
         # Render the routing-only overlay against the effective live Helm values
         # and reject any pod-template delta before it reaches the API server.
@@ -811,21 +958,20 @@ def deploy(
             sleep=sleep,
         )
     except Exception as rollout_error:
-        if fallback and int(fallback.get("spec", {}).get("replicas") or 0) > 0:
+        if routed_revision is not None and fallback and int(fallback.get("spec", {}).get("replicas") or 0) > 0:
             try:
-                _restore_fallback_routing(
+                _restore_routed_revision(
                     runner,
                     namespace,
                     release,
-                    chart,
-                    shared_values,
+                    routed_revision,
                     fallback,
                     monotonic=monotonic,
                     sleep=sleep,
                 )
             except Exception as restore_error:
                 raise RuntimeError(
-                    f"steady rollout failed ({rollout_error}); fallback route restoration failed ({restore_error})"
+                    f"steady rollout failed ({rollout_error}); rollback to routed revision failed ({restore_error})"
                 ) from rollout_error
         raise
 

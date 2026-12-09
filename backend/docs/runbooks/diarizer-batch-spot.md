@@ -172,7 +172,7 @@ helm --kube-context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
 for service in prod-omi-diarizer-batch prod-omi-diarizer-batch-gw; do
   kubectl --context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
     get endpointslices -l "kubernetes.io/service-name=$service" -o json |
-    jq -e '[.items[].endpoints[]?.targetRef.name | select(type == "string")] | any(startswith("prod-omi-diarizer-batch-fallback-"))'
+    jq -e '[.items[].endpoints[]? | select(.conditions.ready == true) | .targetRef.name | select(type == "string")] | any(startswith("prod-omi-diarizer-batch-fallback-"))'
 done
 # The external metric must be live before the helper changes the HPA or routing.
 kubectl --context "$SPOTDIAR_CONTEXT" get --raw \
@@ -190,8 +190,9 @@ python3 .github/scripts/deploy_diarizer_batch.py \
   --image-digest "$SPOTDIAR_IMAGE_DIGEST"
 ```
 
-The helper qualifies the max-ready-pod external metric and `ScalingActive=True`
-while the fallback is still routed, preserves its live pod template during the
+The helper qualifies the max-ready-pod external metric in HPA
+`status.currentMetrics` with `ScalingActive=True` while the fallback is still
+routed, preserves its live pod template during the
 route-only detach, and restores shared selectors if drain checks fail. It checks
 the effective regional Gateway timeout, NEG membership, per-pod queues and the
 full 900-second timer before applying the Spot steady overlay. Verify the
@@ -233,10 +234,21 @@ set -euo pipefail
 : "${SPOTDIAR_IMAGE_DIGEST:?exact currently served sha256 digest}"
 test "$(kubectl config current-context)" = "$SPOTDIAR_CONTEXT"
 test "$(gcloud config get project)" = "based-hardware"
+rollback_values=(
+  -f backend/charts/diarizer/prod_omi_diarizer_batch_rollback_prepare_values.yaml
+)
+fallback_replicas="$(kubectl --context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
+  get deployment/prod-omi-diarizer-batch-fallback --ignore-not-found \
+  -o jsonpath='{.spec.replicas}')"
+if [[ -z "$fallback_replicas" || "$fallback_replicas" == "0" ]]; then
+  # Pin a missing or scaled-to-zero fallback only while creating its pod.
+  rollback_values+=(
+    -f backend/charts/diarizer/prod_omi_diarizer_batch_rollback_fallback_create_values.yaml
+  )
+fi
 helm --kube-context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
   upgrade prod-omi-diarizer-batch backend/charts/diarizer --reuse-values \
-  -f backend/charts/diarizer/prod_omi_diarizer_batch_rollback_prepare_values.yaml \
-  --atomic --wait --timeout 15m
+  "${rollback_values[@]}" --atomic --wait --timeout 15m
 kubectl --context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
   rollout status deployment/prod-omi-diarizer-batch --timeout=900s
 kubectl --context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
@@ -244,7 +256,7 @@ kubectl --context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
 for service in prod-omi-diarizer-batch prod-omi-diarizer-batch-gw; do
   kubectl --context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
     get endpointslices -l "kubernetes.io/service-name=$service" -o json |
-    jq -e '[.items[].endpoints[]?.targetRef.name | select(type == "string")] | any(startswith("prod-omi-diarizer-batch-fallback-"))'
+    jq -e '[.items[].endpoints[]? | select(.conditions.ready == true) | .targetRef.name | select(type == "string")] | any(startswith("prod-omi-diarizer-batch-fallback-"))'
 done
 python3 .github/scripts/deploy_diarizer_batch.py \
   --release prod-omi-diarizer-batch --namespace "$SPOTDIAR_NAMESPACE" \
@@ -259,7 +271,9 @@ python3 .github/scripts/deploy_diarizer_batch.py \
 ```
 
 The prepare overlay keeps primary HPA max 17 with the one-replica floor and
-creates or retains one routed on-demand fallback (17+1 fits the cap of 18).
+retains the live fallback's pool selector while routing it through both Services.
+The separate creation overlay pins a newly created fallback to the current
+on-demand pool. The 17+1 transition fits the cap of 18.
 The helper rechecks NEG membership throughout the 900-second drain and resets
 the timer on reattachment. Its final rollback overlay pins the primary to the
 on-demand pool, restores max 18 only after the fallback is removed, and keeps

@@ -721,9 +721,10 @@ jobs:
             if ! jq -e --arg metric omi_diarization_v2_queue_depth_max '
               .spec.minReplicas == 1 and
               any(.spec.metrics[]?; .type == "External" and .external.metric.name == $metric) and
+              any(.status.currentMetrics[]?; .type == "External" and .external.metric.name == $metric) and
               any(.status.conditions[]?; .type == "ScalingActive" and .status == "True")
             ' <<<"$hpa_json" >/dev/null; then
-              echo "::error::production batch HPA is missing its one-replica floor, external queue metric, or ScalingActive=True"
+              echo "::error::production batch HPA has not reported its one-replica floor, external queue metric, and ScalingActive=True"
               exit 1
             fi
             kubectl get --raw "/apis/external.metrics.k8s.io/v1beta1/namespaces/$DEPLOY_NAMESPACE/omi_diarization_v2_queue_depth_max" \
