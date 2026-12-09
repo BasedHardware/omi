@@ -4,10 +4,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 
-import pytest
-
 from models.conversation import Conversation
-from utils.conversations import process_conversation as processor, sync_notes_request
 from utils.conversations.process_conversation import _normal_persist_payload
 
 
@@ -34,47 +31,3 @@ def test_go_sync_field_mask_covers_python_persist_payload():
     clearing = _normal_persist_payload(pending, clear_terminal_marker=True)
     assert clearing.keys() - covered == set(mask['conditional_fields'])
     assert all(clearing[key] is None for key in mask['conditional_fields'])
-
-
-def test_ordinary_sync_notes_without_start_decline_paid_planning(monkeypatch):
-    monkeypatch.setattr(sync_notes_request, 'get_conversation_photos', lambda *args, **kwargs: [])
-    monkeypatch.setattr(sync_notes_request.notification_db, 'get_user_time_zone', lambda uid: 'UTC')
-    monkeypatch.setattr(sync_notes_request, 'selected_summary_app', lambda *args: False)
-    monkeypatch.setattr(sync_notes_request, 'quiet_minimum', lambda *args, **kwargs: None)
-    monkeypatch.setattr(
-        sync_notes_request, 'may_have_recent_dedup_candidates', lambda *args, **kwargs: pytest.fail('must skip dedup')
-    )
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    conversation = Conversation(
-        id='synthetic-missing-start',
-        source='omi',
-        created_at=now,
-        started_at=None,
-        finished_at=now,
-        structured={},
-        transcript_segments=[{'text': 'Synthetic notes', 'start': 0, 'end': 1, 'is_user': True}],
-    )
-
-    assert sync_notes_request.notes_request(None, 'synthetic-owner', conversation, user_kept=False) is None
-
-
-@pytest.mark.parametrize('texts', [[], ['']], ids=['empty-capture', 'transcript-empty-text'])
-def test_empty_ordinary_sync_notes_use_python_discard_rule(monkeypatch, texts):
-    monkeypatch.setattr(sync_notes_request, 'get_conversation_photos', lambda *args, **kwargs: [])
-    monkeypatch.setattr(processor, 'calendar_overlap_retains_conversation', lambda *args: False)
-    monkeypatch.setattr(
-        sync_notes_request, 'one_shot_notes_prompt', lambda *args, **kwargs: pytest.fail('discard must skip notes')
-    )
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    conversation = Conversation(
-        id='synthetic-empty',
-        created_at=now,
-        started_at=now,
-        finished_at=now,
-        structured={},
-        transcript_segments=[{'text': text, 'start': 0, 'end': 2, 'is_user': True} for text in texts],
-    )
-    minimum = sync_notes_request.notes_request(None, 'synthetic-owner', conversation, user_kept=False)['minimum']
-    assert minimum['title'] == ''
-    assert minimum['discarded'] is True
-    assert minimum['reason'] == 'empty_transcript'

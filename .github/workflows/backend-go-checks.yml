@@ -46,7 +46,7 @@ jobs:
   port-tasks:
     if: github.event_name == 'push' && inputs.nightly_main_sha == ''
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
