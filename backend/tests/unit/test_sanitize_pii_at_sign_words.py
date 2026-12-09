@@ -14,8 +14,8 @@ Reachable from ``utils/chat_turn.py`` (``logger.info(f'send_message {sanitize_pi
 which logs every chat message, and from ``routers/mcp.py`` search-query logging and
 ``utils/retrieval/tools/calendar_tools.py`` attendee logging.
 
-Fix: only a word the email pattern actually matched keeps its (masked) form; any
-other word is length-masked like the rest of the text.
+Only matched emails keep their domain. Mask adjacent alphanumeric runs in the
+same word while preserving punctuation. Length-mask words without a match.
 """
 
 from utils.log_sanitizer import sanitize_pii
@@ -45,3 +45,16 @@ def test_matched_emails_keep_existing_masked_form():
     assert sanitize_pii("John Doe john@example.com") == "*** *** j***n@example.com"
     assert sanitize_pii("<john.doe@gmail.com>,") == "<j***e@gmail.com>,"
     assert sanitize_pii("a@example.com") == "***@example.com"
+
+
+def test_text_before_matched_email_is_masked():
+    assert sanitize_pii("Alice<john@example.com>") == "A***e<j***n@example.com>"
+
+
+def test_text_after_matched_email_is_masked():
+    assert sanitize_pii("<john@example.com>marigold42-17") == "<j***n@example.com>ma***42-***"
+
+
+def test_text_between_matched_emails_is_masked():
+    text = "<john@example.com>;42;<jane@example.org>"
+    assert sanitize_pii(text) == "<j***n@example.com>;***;<j***e@example.org>"
