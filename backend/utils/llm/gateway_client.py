@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
+import random
 import time
 from collections.abc import Mapping
 from copy import deepcopy
@@ -846,6 +848,30 @@ def _post_openai_embedding_batch(response: httpx.Response) -> list[list[float]]:
     return _embedding_vectors(body)
 
 
+_EMBEDDING_RETRY_STATUSES = frozenset({502, 503, 504})
+_EMBEDDING_MAX_RETRIES = 2
+
+
+def _embedding_retry_delay(error: httpx.HTTPStatusError, retries: int, deadline: float) -> float | None:
+    if error.response.status_code not in _EMBEDDING_RETRY_STATUSES or retries >= _EMBEDDING_MAX_RETRIES:
+        return None
+    delay = random.uniform(0.05, 0.1) * (2**retries)
+    return delay if delay < deadline - time.monotonic() else None
+
+
+def _embedding_attempt_timeout(deadline: float) -> httpx.Timeout:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise httpx.ReadTimeout('Gateway embeddings deadline exhausted')
+    timeout = _gateway_timeout(remaining)
+    return httpx.Timeout(
+        connect=min(timeout.connect or remaining, remaining),
+        read=timeout.read,
+        write=timeout.write,
+        pool=min(timeout.pool or remaining, remaining),
+    )
+
+
 def invoke_openai_embeddings_gateway(
     texts: list[str],
     *,
@@ -853,21 +879,64 @@ def invoke_openai_embeddings_gateway(
     byok_api_key: str | None = None,
 ) -> list[list[float]]:
     """Sync OpenAI text-embedding-3-large hop through the gateway embeddings lane."""
+    deadline = time.monotonic() + timeout_seconds
     batches = _openai_embedding_batches(texts)
     if not batches:
         return []
     headers = _gateway_headers(feature='openai_embeddings')
     if byok_api_key:
         headers[byok_gateway_header_name('openai')] = byok_api_key
+    url = f'{get_llm_gateway_base_url()}/v1/embeddings'
     vectors: list[list[float]] = []
-    with httpx.Client(timeout=_gateway_timeout(timeout_seconds)) as client:
+    retries = 0
+    with httpx.Client() as client:
         for batch in batches:
-            response = client.post(
-                f'{get_llm_gateway_base_url()}/v1/embeddings',
+            while True:
+                response = client.post(
+                    url,
+                    headers=headers,
+                    json={'model': OPENAI_EMBEDDINGS_AUTO_LANE_ID, 'input': batch},
+                    timeout=_embedding_attempt_timeout(deadline),
+                )
+                try:
+                    vectors.extend(_post_openai_embedding_batch(response))
+                except httpx.HTTPStatusError as error:
+                    delay = _embedding_retry_delay(error, retries, deadline)
+                    if delay is None:
+                        raise
+                    time.sleep(delay)
+                    if time.monotonic() >= deadline:
+                        raise
+                    retries += 1
+                else:
+                    break
+    return vectors
+
+
+async def _apost_openai_embedding_batches(
+    client: httpx.AsyncClient, batches: list[list[str]], headers: dict[str, str], deadline: float
+) -> list[list[float]]:
+    url = f'{get_llm_gateway_base_url()}/v1/embeddings'
+    vectors: list[list[float]] = []
+    retries = 0
+    for batch in batches:
+        while True:
+            response = await client.post(
+                url,
                 headers=headers,
                 json={'model': OPENAI_EMBEDDINGS_AUTO_LANE_ID, 'input': batch},
+                timeout=_embedding_attempt_timeout(deadline),
             )
-            vectors.extend(_post_openai_embedding_batch(response))
+            try:
+                vectors.extend(_post_openai_embedding_batch(response))
+            except httpx.HTTPStatusError as error:
+                delay = _embedding_retry_delay(error, retries, deadline)
+                if delay is None:
+                    raise
+                await asyncio.sleep(delay)
+                retries += 1
+            else:
+                break
     return vectors
 
 
@@ -879,36 +948,20 @@ async def ainvoke_openai_embeddings_gateway(
     isolated: bool = False,
 ) -> list[list[float]]:
     """Async counterpart of :func:`invoke_openai_embeddings_gateway`."""
+    deadline = time.monotonic() + timeout_seconds
     batches = _openai_embedding_batches(texts)
     if not batches:
         return []
     headers = _gateway_headers(feature='openai_embeddings')
     if byok_api_key:
         headers[byok_gateway_header_name('openai')] = byok_api_key
-    vectors: list[list[float]] = []
-    if isolated:
-        # Optional summary calls own their loop/client and absolute cancellation
-        # scope. HTTPX defaults to zero transport retries; never use a key fallback.
-        async with httpx.AsyncClient(timeout=timeout_seconds, transport=httpx.AsyncHTTPTransport(retries=0)) as client:
-            for batch in batches:
-                response = await client.post(
-                    f'{get_llm_gateway_base_url()}/v1/embeddings',
-                    headers=headers,
-                    json={'model': OPENAI_EMBEDDINGS_AUTO_LANE_ID, 'input': batch},
-                )
-                vectors.extend(_post_openai_embedding_batch(response))
-        return vectors
-    async with get_llm_gateway_semaphore():
-        client = get_llm_gateway_client()
-        for batch in batches:
-            response = await client.post(
-                f'{get_llm_gateway_base_url()}/v1/embeddings',
-                headers=headers,
-                json={'model': OPENAI_EMBEDDINGS_AUTO_LANE_ID, 'input': batch},
-                timeout=_gateway_timeout(timeout_seconds),
-            )
-            vectors.extend(_post_openai_embedding_batch(response))
-    return vectors
+    async with asyncio.timeout(deadline - time.monotonic()):
+        if isolated:
+            # Optional summary calls own their event loop and HTTP client.
+            async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(retries=0)) as client:
+                return await _apost_openai_embedding_batches(client, batches, headers, deadline)
+        async with get_llm_gateway_semaphore():
+            return await _apost_openai_embedding_batches(get_llm_gateway_client(), batches, headers, deadline)
 
 
 def invoke_gemini_embedding_gateway(

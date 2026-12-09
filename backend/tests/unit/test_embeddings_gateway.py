@@ -7,8 +7,10 @@ embeddings.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -189,6 +191,90 @@ def test_gateway_embeddings_helpers_post_to_the_embeddings_surface(monkeypatch):
     query = gateway_client.invoke_gemini_embedding_gateway('q', task_type='RETRIEVAL_QUERY')
     assert query == [0.1, 0.2]
     assert GEMINI_EMBEDDINGS_AUTO_LANE_ID.encode() in seen[1]['body']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mode', ['sync', 'shared', 'isolated'])
+@pytest.mark.parametrize(
+    ('statuses', 'attempts', 'error_status'),
+    [
+        ([502, 200], 2, None),
+        ([503, 504, 502, 200], 3, 502),
+        ([400, 200], 1, 400),
+        ([401, 200], 1, 401),
+        ([429, 200], 1, 429),
+        ([502], 1, 502),
+    ],
+    ids=['recovers', 'retry-cap', 'bad-request', 'auth', 'quota', 'spent-budget'],
+)
+async def test_openai_embedding_gateway_response_retries(monkeypatch, mode, statuses, attempts, error_status):
+    requests = []
+    clock = SimpleNamespace(now=0.0)
+
+    def respond(request):
+        requests.append(request)
+        status = statuses[len(requests) - 1]
+        if statuses == [502]:
+            clock.now = 1.0
+        return httpx.Response(status, json={'data': [{'embedding': [0.1]}]} if status == 200 else {})
+
+    monkeypatch.setattr(gateway_client, 'time', SimpleNamespace(monotonic=lambda: clock.now, sleep=lambda _: None))
+    transport = httpx.MockTransport(respond)
+    if mode == 'sync':
+        original_client = httpx.Client
+        monkeypatch.setattr(httpx, 'Client', lambda: original_client(transport=transport))
+    elif mode == 'isolated':
+        monkeypatch.setattr(httpx, 'AsyncHTTPTransport', lambda **_: transport)
+    else:
+        async_client = httpx.AsyncClient(transport=transport)
+        monkeypatch.setattr(gateway_client, 'get_llm_gateway_client', lambda: async_client)
+        monkeypatch.setattr(gateway_client, 'get_llm_gateway_semaphore', lambda: asyncio.Semaphore(1))
+
+    async def invoke():
+        if mode == 'sync':
+            return gateway_client.invoke_openai_embeddings_gateway(['hello'], timeout_seconds=1.0)
+        return await gateway_client.ainvoke_openai_embeddings_gateway(
+            ['hello'], timeout_seconds=1.0, isolated=(mode == 'isolated')
+        )
+
+    try:
+        if error_status is None:
+            assert await invoke() == [[0.1]]
+        else:
+            with pytest.raises(httpx.HTTPStatusError) as caught:
+                await invoke()
+            assert caught.value.response.status_code == error_status
+    finally:
+        if mode == 'shared':
+            await async_client.aclose()
+
+    assert len(requests) == attempts
+    assert all(request.content == requests[0].content for request in requests)
+
+
+@pytest.mark.asyncio
+async def test_isolated_embedding_retry_is_cancelled_at_read_deadline(monkeypatch):
+    attempts = 0
+    cancelled = False
+
+    async def respond(request):
+        nonlocal attempts, cancelled
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(502)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled = True
+
+    gateway_client._openai_embedding_encoding()
+    monkeypatch.setattr(gateway_client, '_embedding_retry_delay', lambda *args: 0.0)
+    monkeypatch.setattr(httpx, 'AsyncHTTPTransport', lambda **_: httpx.MockTransport(respond))
+
+    with pytest.raises(TimeoutError):
+        await gateway_client.ainvoke_openai_embeddings_gateway(['hello'], timeout_seconds=0.05, isolated=True)
+    assert attempts == 2
+    assert cancelled
 
 
 def test_openai_embedding_inputs_are_clipped_before_the_gateway_post(monkeypatch):
