@@ -1,6 +1,7 @@
 """Ordered durable result log. Projection consumers must use stable segment IDs."""
 
 from collections import Counter, OrderedDict
+from collections.abc import Callable, Iterator
 import logging
 import math
 import threading
@@ -87,6 +88,9 @@ _GONE_EXEMPT_STATES = frozenset({'provider_running', 'privacy_blocked'})
 WAIT_DUE_TRACKED = 4096
 # Pending rows a gone-head skip reads ahead of the earliest ready row; more keeps the wait.
 GONE_HEAD_PAGE_ROWS = 32
+# The held-provider GPU bypass has its own bounded capture-order scan.
+HELD_GPU_PAGE_ROWS = 160
+HELD_GPU_MAX_PAGES = 8
 
 
 class HeadWaitUnavailable(Exception):
@@ -148,6 +152,17 @@ def _ready_gpu(row: dict) -> bool:
         and not _backlog_held(row)
         and (row.get('stt_route') or {}).get('stt_route') in (None, 'parakeet')
     )
+
+
+def _held_gpu_rows(fetch_page: Callable[..., list[dict]], key: str) -> Iterator[dict]:
+    cursor = None
+    for _ in range(HELD_GPU_MAX_PAGES):
+        page = fetch_page(key, HELD_GPU_PAGE_ROWS, after=cursor)
+        yield from page
+        if len(page) < HELD_GPU_PAGE_ROWS:
+            return
+        last = page[-1]
+        cursor = (last['capture_at'], last['segment_id'])
 
 
 def _fresh_pick(
@@ -769,7 +784,7 @@ class OrderedMerge:
                 # The outside ready page only nominates a row. Require it to be
                 # in the bounded pending prefix so a concurrent insert/redrive
                 # ahead of it is checked in this same transaction.
-                for row in tx.pending_page(key, GONE_HEAD_PAGE_ROWS + 1):
+                for row in _held_gpu_rows(tx.pending_page, key):
                     if row['segment_id'] == segment_id:
                         if not _ready_gpu(row):
                             return None
@@ -1375,15 +1390,14 @@ class OrderedMerge:
                 # Provider backlog cannot use the ordinary head-wait commit.
                 # Look for GPU work without opening a transaction on a miss.
                 try:
-                    pending = self.store.ready_pending(key, GONE_HEAD_PAGE_ROWS)
+                    gpu = next((row for row in _held_gpu_rows(self.store.ready_pending, key) if _ready_gpu(row)), None)
                 except GoogleAPICallError as error:
                     logger.warning(
                         'event=batch_merge outcome=held_gpu_probe_retry source=%s exception_type=%s count=1',
                         self.commit_source,
                         type(error).__name__,
                     )
-                    pending = []
-                gpu = next((row for row in pending if _ready_gpu(row)), None)
+                    gpu = None
                 if gpu is not None:
                     try:
                         entry = self.store.run(lambda tx: commit(tx, gpu_behind_held=(gpu['segment_id'], waited)))

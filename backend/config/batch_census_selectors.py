@@ -285,11 +285,11 @@ EXCEPTIONS: dict[str, SelectorException] = {
         '35e2e1cffa1bfd49035334a0f06abe1cbd9b8af5b840eb9a417c26d0d756a842',
     ),
     'database.batch_pipeline_store.pending_page': _legacy(
-        'Indexed compatibility capture-order prefix includes non-ready rows',
+        'Indexed capture-order prefix and held-GPU verification include non-ready rows',
         160,
-        'per bounded merge or pull owner decision',
+        'per bounded merge or pull owner decision; at most eight held-GPU pages',
         'Use indexed owner head and due projection events',
-        'd8b65c2f63c59201f71cd1b25a72bd8eb0706cca7491421ab697744955619a1d',
+        'f786616995ef5eaff55329267fd0439bfb7feedd3aae002228c0dd650ac4aea4',
     ),
     'database.batch_pipeline_store.projection_page': _legacy(
         'Legacy assignment and follow-up paths can revisit a state prefix',
@@ -324,7 +324,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
     'database.batch_pipeline_store.ready_pending': _legacy(
         'Compatibility sibling scan uses capture order',
         160,
-        'per blocked sibling merge page',
+        'per blocked sibling merge page or up to eight held-GPU discovery pages per owner attempt',
         'Use exact due projectable sibling links',
         '2913c6114269ccdc457332b03500c46a801ce1f3f2efba0b042255aa6b2de611',
     ),
@@ -579,7 +579,7 @@ _SQL_PORTS = (
         'PostgresStore.pending_page_in',
         'pending_page',
         160,
-        'a468b4a9c79f4d3ddca8e23bdfd46a0ca59c2021d1ee17108cfb9a2794d8b1fb',
+        '0bdbfe85059a9370574914216114421e3dd998f814055479e2642ebfc5c29ede',
     ),
     (
         'PostgresTransaction._fresh_first',
