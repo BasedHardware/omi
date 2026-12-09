@@ -131,6 +131,61 @@ def test_live_target_is_bridged_after_capture_finishes(monkeypatch, pending, fin
     assert [r['id'] for r in db.get_conversations_without_photos('u')] == ['live']
 
 
+def _defer_at(monkeypatch, now):
+    from utils.enrichment import callback
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+
+    monkeypatch.setattr(bridge_pending, 'current_time', lambda: now)
+    context = {}
+    token = PROCESS_CONTEXT.set(context)
+    try:
+        callback.enrich_conversation('u', 'wal', 'en')
+    finally:
+        PROCESS_CONTEXT.reset(token)
+    assert context['defer_reason'] == 'pending_live_bridge'
+    return context['defer_until']
+
+
+def _set_poll_switch(monkeypatch, value):
+    from config import sync_bridge_poll
+
+    if value is None:
+        monkeypatch.delenv(sync_bridge_poll.ENV, raising=False)
+    else:
+        monkeypatch.setenv(sync_bridge_poll.ENV, value)
+
+
+@pytest.mark.parametrize('switch', [None, 'true', 'false'])
+def test_inside_the_hide_window_the_bridge_polls_every_30s_clamped_to_its_end(monkeypatch, pending, switch):
+    _, row, _, _ = pending
+    _set_poll_switch(monkeypatch, switch)
+    deadline = row[bridge_pending.FIELD]['expires_at']
+    start = deadline - bridge_pending.MAX_WAIT_SECONDS
+    assert _defer_at(monkeypatch, start) == start + 30
+    assert _defer_at(monkeypatch, deadline - 31) == deadline - 1
+    assert _defer_at(monkeypatch, deadline - 10) == deadline
+
+
+@pytest.mark.parametrize(('switch', 'wait'), [(None, 120), ('true', 120), ('bogus', 120), ('false', 30), ('off', 30)])
+def test_past_the_hide_window_an_open_target_holds_the_bridge_at_the_switch_cadence(monkeypatch, pending, switch, wait):
+    _, row, _, _ = pending
+    _set_poll_switch(monkeypatch, switch)
+    deadline = row[bridge_pending.FIELD]['expires_at']
+    for now in (deadline, deadline + 1, deadline + 3600, deadline + 6 * 3600):
+        assert _defer_at(monkeypatch, now) == now + wait
+
+
+def test_past_hide_poll_switch_is_read_per_call(monkeypatch):
+    from config import sync_bridge_poll
+
+    _set_poll_switch(monkeypatch, None)
+    assert sync_bridge_poll.past_hide_poll_seconds() == 120
+    _set_poll_switch(monkeypatch, '0')
+    assert sync_bridge_poll.past_hide_poll_seconds() == 30
+    _set_poll_switch(monkeypatch, '  ')
+    assert sync_bridge_poll.past_hide_poll_seconds() == 120
+
+
 def test_pending_bridge_with_a_user_managed_anchor_is_terminal(monkeypatch, caplog, pending):
     store, row, _, _ = pending
     store.rows[('users', 'u', 'conversations', 'live')].update(live_row('completed'))

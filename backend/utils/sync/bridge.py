@@ -22,6 +22,7 @@ from config.conversation_smart_merge import smart_merge_flatten_chain_repair_ena
 from config import merge_ancestry, merge_before_processing
 from config import sync_operation_snapshot
 from config.firestore_read_levers import lever_enabled
+from config.sync_bridge_poll import HIDDEN_POLL_SECONDS, past_hide_poll_seconds
 from config.sync_bridge_containment import (
     CONTAINMENT_TOLERANCE_SECONDS,
     MODE_OFF,
@@ -501,9 +502,10 @@ def resume_pending(uid: str, conversation_id: str, row: dict, context: dict | No
             context.update(
                 defer_reason='pending_live_bridge',
                 defer_until=(
-                    min(now + 30, row[bridge_pending.FIELD]['expires_at'])
+                    min(now + HIDDEN_POLL_SECONDS, row[bridge_pending.FIELD]['expires_at'])
                     if bridge_pending.hidden(row, now=now)
-                    else now + 30
+                    # Past the hide window only an open live target holds the row (SCA-7791).
+                    else now + past_hide_poll_seconds()
                 ),
             )
         return conversation_id, None
