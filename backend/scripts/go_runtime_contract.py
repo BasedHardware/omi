@@ -204,7 +204,10 @@ def check_workerd_identity(sources: Sources) -> dict[str, str]:
 # --------------------------------------------------------------------------------------------------
 
 _GO_FUNC = re.compile(r'^func sessionVendors\(.*?^}', re.MULTILINE | re.DOTALL)
-_VENDOR_READ = re.compile(r'lookup\("([A-Z][A-Z0-9_]*)"\)[^\n]*\n\s*vendors\[session\.(\w+)\]')
+_VENDOR_ENV_CALL = re.compile(r'\b(?:lookup|os\.Getenv)\("([A-Z][A-Z0-9_]*)"\)')
+_VENDOR_ROUTE_NEAR = re.compile(
+    r'\b(?:lookup|os\.Getenv)\("([A-Z][A-Z0-9_]*)"\)[^}]*?vendors\[session\.(\w+)\]', re.DOTALL
+)
 _ROUTE_CONST = re.compile(r'^\s*(\w+)\s+Route\s*=\s*"([^"]+)"', re.MULTILINE)
 _RANGE_BLOCK = re.compile(
     r'\{\{-?\s*range\s+\$\w+\s*:=\s*list\s+((?:"[A-Z0-9_]+"\s*)+)-?\}\}(.*?)\{\{-?\s*end\s*-?\}\}', re.DOTALL
@@ -213,13 +216,15 @@ _ENV_ITEM_START = re.compile(r'^\s*-\s+(?:name:|\{name:)', re.MULTILINE)
 
 
 def vendor_route_keys(sources: Sources) -> dict[str, str]:
-    """Env key -> route value for each vendor route ``sessionVendors`` enables from a key."""
+    """Env key -> route value for every env key ``sessionVendors`` reads."""
     runtime = sources.text(SESSION_RUNTIME) or ''
     routes = dict(_ROUTE_CONST.findall(sources.text(SESSION_ROUTES) or ''))
-    body = _GO_FUNC.search(runtime)
+    match = _GO_FUNC.search(runtime)
+    body = match.group(0) if match else ''
+    near_routes = {key: routes.get(const, const.lower()) for key, const in _VENDOR_ROUTE_NEAR.findall(body)}
     keys: dict[str, str] = {}
-    for key, const in _VENDOR_READ.findall(body.group(0) if body else ''):
-        keys[key] = routes.get(const, const.lower())
+    for key in _VENDOR_ENV_CALL.findall(body):
+        keys[key] = near_routes.get(key, key.removesuffix('_API_KEY').lower())
     return keys
 
 
@@ -314,15 +319,13 @@ def cloud_run_declared(sources: Sources) -> set[str]:
 
 
 def gpu_worker_declared(sources: Sources) -> set[str]:
+    """Env names explicitly wired into container env items in batch-pipeline-worker templates."""
     declared: set[str] = set()
-    for pattern in GPU_WORKER_SOURCES:
-        for path in sources.glob(pattern):
-            declared |= set(_env_names(_load_yaml(sources.text(path) or '')))
     for path in sources.glob(GPU_WORKER_TEMPLATES):
-        code = '\n'.join(line for line in (sources.text(path) or '').splitlines() if not line.lstrip().startswith('#'))
-        declared |= set(
-            re.findall(r'\b[A-Z][A-Z0-9_]*\b', re.sub(r'\{\{-?\s*/\*.*?\*/\s*-?\}\}', '', code, flags=re.DOTALL))
-        )
+        raw = sources.text(path) or ''
+        stripped = re.sub(r'\{\{-?\s*/\*.*?\*/\s*-?\}\}', '', raw, flags=re.DOTALL)
+        code = '\n'.join(line for line in stripped.splitlines() if not line.lstrip().startswith('#'))
+        declared |= set(mounted_env(code))
     return declared
 
 

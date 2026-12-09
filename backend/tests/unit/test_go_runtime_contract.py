@@ -150,8 +150,8 @@ def test_unmounted_vendor_key_is_a_violation(repo):
 def test_new_vendor_route_key_must_be_mounted(repo):
     runtime = _read(repo, contract.SESSION_RUNTIME).replace(
         '\treturn vendors\n}',
-        '\tif vendorKey, _ := lookup("ACME_API_KEY"); vendorKey != "" {\n'
-        '\t\tvendors[session.Acme] = speech.NewReservedAcme(vendorKey)\n\t}\n\treturn vendors\n}',
+        '\tif k, _ := lookup("ACME_API_KEY"); k != "" { vendors[session.Acme] = speech.NewReservedAcme(k) }\n'
+        '\treturn vendors\n}',
         1,
     )
     sources = _with(repo, **{contract.SESSION_RUNTIME: runtime})
@@ -203,10 +203,26 @@ def test_declaring_cloud_run_env_makes_the_gap_entry_stale(repo):
 
 
 def test_declaring_gpu_worker_env_makes_the_gap_entry_stale(repo):
+    # Adding a key only in prod values (without template wiring) must NOT clear the gap.
     values_path = f'{contract.GPU_WORKER_CHART}/prod_omi_batch-pipeline-worker_values.yaml'
-    values = _read(repo, values_path) + '\ngoComputeEnv:\n  BATCH_PIPELINE_GO_COMPUTE_URL: https://compute.internal\n'
-    report = contract.check(_with(repo, **{values_path: values}))
+    unwired = _read(repo, values_path) + '\ngoComputeEnv:\n  BATCH_PIPELINE_GO_COMPUTE_URL: https://compute.internal\n'
+    assert COMPUTE_URL not in _stale_keys(contract.check(_with(repo, **{values_path: unwired})))
+
+    # Wiring the env item into templates/deployment.yaml clears the gap (making the entry stale).
+    template_path = f'{contract.GPU_WORKER_CHART}/templates/deployment.yaml'
+    wired = (
+        _read(repo, template_path)
+        + '\n            - {name: BATCH_PIPELINE_GO_COMPUTE_URL, value: "https://compute.internal"}\n'
+    )
+    report = contract.check(_with(repo, **{template_path: wired}))
     assert COMPUTE_URL in _stale_keys(report)
+
+
+def test_checks_manifest_runs_contract_on_backend_go_prs(repo):
+    manifest = _read(repo, '.github/checks-manifest.yaml')
+    assert 'id: go-runtime-wiring-contract' in manifest
+    assert 'backend-go/deploy/workerd/**' in manifest
+    assert 'backend-go/cmd/workerd/**' in manifest
 
 
 def test_comment_mentions_do_not_declare_gpu_worker_env(repo):
