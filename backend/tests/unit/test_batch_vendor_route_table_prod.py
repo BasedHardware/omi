@@ -1,8 +1,11 @@
-"""The checked-in prod route table soniox-unsupported-1127 (David 2026-11-27, from en-overflow-1116).
+"""The checked-in prod route table modulate-tail-1210 (from soniox-unsupported-1127, David 2026-11-27).
 
 GPU first everywhere Parakeet serves; fresh English overflows to Modulate past the GPU SLO; other
 GPU-capable languages stay on GPU. Languages Parakeet cannot serve start on Soniox, with Modulate as
-failover (David 2026-11-27, after a public eval where Soniox beat Velma on every language but English).
+failover (David 2026-11-27, after a public eval where Soniox beat Velma on every language but English),
+except the closed ``modulate_tail`` telemetry bucket (#27833): those 30 languages start on Modulate with
+Soniox as failover. The six eval languages (zh, ja, ko, hi, ar, he), languages Modulate does not list and
+any language without an exact row keep Soniox first through the ``gpu_unsupported`` class row.
 Modulate keeps its daily cap (5000 audio-h, David 2026-11-16) and $0.06 list price. Soniox has no daily
 cap: a paging alert on its daily audio hours replaces it, so growth never holds units on a cap. Runs the real parser and the real
 selection over the file the runtime overlay serves as BATCH_VENDOR_ROUTE_TABLE. Hermetic.
@@ -17,10 +20,12 @@ import yaml
 
 from config import batch_pipeline_vendor_health as health_config
 from config import batch_pipeline_vendor_overflow as overflow_config
+from config.stt_provider_policy import MODULATE_SUPPORTED_LANGUAGES
 from utils.batch_pipeline import route_selection as rs
 from utils.batch_pipeline import vendor_route_contracts as c
+from utils.batch_pipeline import vendor_route_metrics as vendor_metrics
 from utils.batch_pipeline.provider_stt_admission import resolve_route
-from utils.observability.reasons import VendorHealthReason, VendorRouteReason as Reason
+from utils.observability.reasons import VendorAttemptOutcome, VendorHealthReason, VendorRouteReason as Reason
 
 BACKEND = Path(__file__).resolve().parents[2]
 TABLE_PATH = BACKEND / 'deploy' / 'batch-pipeline' / 'vendor_route_table.prod.json'
@@ -45,8 +50,20 @@ VENDOR_CAP_HEADROOM_SHARE = 0.5
 OVERLAY_SLOT_BOUNDS = {'modulate': 64, 'soniox': 20}
 SUPPORTED = 'en'  # deployed Parakeet serves it, and it is the one overflow language
 OTHER_SUPPORTED = 'de'  # Parakeet serves it; English-only overflow keeps it on GPU
-UNSUPPORTED = 'ja'  # deployed Parakeet cannot; Modulate can
-LANGUAGES = ('en', 'de', 'ja', 'zh-TW', 'yue', 'xx', 'multi', 'und', '', None, 'pt-BR', 'EN', 'ar')
+UNSUPPORTED = 'ja'  # deployed Parakeet cannot; Modulate can; an eval language, so Soniox first
+TAIL = 'tr'  # deployed Parakeet cannot; in the modulate_tail bucket, so Modulate first
+# Soniox quality is required here (public eval 2026-11-27); #27833's closed eval_unsupported bucket.
+EVAL_LANGUAGES = frozenset({'zh', 'ja', 'ko', 'hi', 'ar', 'he'})
+# #27833's closed modulate_tail bucket: Modulate lists it, deployed Parakeet cannot serve it, not an eval language.
+MODULATE_TAIL = frozenset(
+    {
+        'af', 'az', 'be', 'bn', 'bs', 'ca', 'cy', 'eu', 'fa', 'gl', 'gu', 'id', 'kk', 'kn', 'mk',
+        'ml', 'mr', 'ms', 'no', 'pa', 'sq', 'sr', 'sw', 'ta', 'te', 'th', 'tl', 'tr', 'ur', 'vi',
+    }
+)  # fmt: skip
+LANGUAGES = (
+    'en', 'de', 'ja', 'zh-TW', 'yue', 'xx', 'multi', 'und', '', None, 'pt-BR', 'EN', 'ar', 'tr', 'vi-VN', 'sr_Latn',
+)  # fmt: skip
 UID = 'synthetic-owner-1'
 
 
@@ -85,13 +102,14 @@ def _serve(monkeypatch, *, down=()):
 
 
 def test_the_file_is_the_standing_english_overflow_table(table):
-    assert table.table_version == 'soniox-unsupported-1127'
+    assert table.table_version == 'modulate-tail-1210'
     assert table.selection == 'ordered'
     assert table.gpu_floor_percent == 0.0
     assert not table.routes['soniox'].failover_only and not table.routes['modulate'].failover_only
     assert [option.route for option in table.row_for('en').options] == ['gpu', 'modulate', 'soniox']
     assert [option.route for option in table.row_for(OTHER_SUPPORTED).options] == ['gpu']
     assert [option.route for option in table.row_for(UNSUPPORTED).options] == ['soniox', 'modulate']
+    assert [option.route for option in table.row_for(TAIL).options] == ['modulate', 'soniox']
 
 
 def test_modulate_spend_is_bounded_per_day_and_priced_at_list(table):
@@ -115,14 +133,18 @@ def test_modulate_spend_is_bounded_per_day_and_priced_at_list(table):
 @pytest.mark.parametrize('language', LANGUAGES)
 def test_healthy_and_unsaturated_only_unsupported_languages_move(table, language):
     # Blank, 'multi', unknown and GPU languages keep today's route until the ring saturates. Only languages
-    # Parakeet cannot serve change: the same provider route, served by Soniox instead of Modulate.
+    # Parakeet cannot serve change: the same provider route, served by Soniox instead of Modulate, except
+    # the modulate_tail languages, which keep the builtin route (Modulate) exactly.
     decision = _decide(table, language)
     today = resolve_route(language, byok=False)
-    if table.row_for(language).language_class == c.GPU_UNSUPPORTED_CLASS:
+    language_class = table.row_for(language).language_class
+    if language_class == c.GPU_UNSUPPORTED_CLASS:
         assert (decision.selected, decision.route.stt_route) == ('soniox', 'provider')
         assert (today.stt_route, today.provider_service) == ('provider', 'modulate')
     else:
         assert decision.route == today
+        if language_class in MODULATE_TAIL:
+            assert (decision.selected, decision.route.stt_route) == ('modulate', 'provider')
 
 
 def test_english_starts_on_gpu_and_may_overflow_later(table, monkeypatch):
@@ -150,8 +172,12 @@ def test_overflow_takes_soniox_when_modulate_is_down(table, monkeypatch):
     assert rs.overflow_vendors(SUPPORTED) == ('soniox',)
 
 
-@pytest.mark.parametrize('language', [UNSUPPORTED, 'ca', 'gl', 'eu', 'cy', 'af', 'sq', 'bs', 'sw'])
+@pytest.mark.parametrize(
+    'language', [*sorted(EVAL_LANGUAGES), 'zh-TW', 'zh_CN', 'ja-JP', 'ko-KR', 'hi-IN', 'ar-EG', 'he-IL', 'yue', 'xx']
+)
 def test_languages_parakeet_cannot_serve_start_on_soniox(table, language):
+    # The eval languages (and their region variants), languages Modulate does not list ('yue') and unknown
+    # codes have no exact row: the gpu_unsupported class row keeps Soniox first.
     assert table.row_for(language).language_class == c.GPU_UNSUPPORTED_CLASS
     decision = _decide(table, language)
     assert decision.selected == 'soniox' and decision.failover == ('modulate',)
@@ -257,3 +283,138 @@ def test_every_reader_serves_the_same_overflow_values_and_no_other_service_carri
         if isinstance(spec, dict) and set(OVERFLOW_SETTINGS) & set(spec.get('env') or {})
     }
     assert carriers == {f'cloud_run/{service}' for service in (*SYNC_SERVICES, 'backend-projection-pump')}
+
+
+# --- modulate-tail-1210: Modulate first for the closed modulate_tail bucket only (#27833) ------------------
+
+
+def _rows_by_order(table):
+    return {row.language_class: [option.route for option in row.options] for row in table.rows}
+
+
+def test_the_eval_sets_match_the_closed_telemetry_buckets():
+    # The table, this test and the readback all mean the same languages: #27833's bucket classifier.
+    assert EVAL_LANGUAGES == vendor_metrics._EVAL_LANGUAGES
+    tail_bucket = {lang for lang in MODULATE_SUPPORTED_LANGUAGES if vendor_metrics._language_bucket(lang) == 'modulate_tail'}
+    assert tail_bucket == MODULATE_TAIL
+    assert not EVAL_LANGUAGES & MODULATE_TAIL
+
+
+def test_modulate_first_rows_are_exactly_the_modulate_tail_bucket(table):
+    rows = _rows_by_order(table)
+    modulate_first = {lang for lang, routes in rows.items() if routes[0] == 'modulate'}
+    assert modulate_first == MODULATE_TAIL
+    for lang in MODULATE_TAIL:
+        assert rows[lang] == ['modulate', 'soniox']
+        quality = {option.route: (option.quality_tier, option.quality_source) for option in table.row_for(lang).options}
+        assert quality == {'modulate': ('accepted', 'legacy_parity'), 'soniox': ('accepted', 'public_eval_1127')}
+    # The only other rows are the ones soniox-unsupported-1127 had, unchanged.
+    assert set(rows) - MODULATE_TAIL == {'en', c.GPU_SUPPORTED_CLASS, c.GPU_UNSUPPORTED_CLASS, c.DEFAULT_CLASS}
+    assert rows[c.GPU_UNSUPPORTED_CLASS] == ['soniox', 'modulate']
+
+
+@pytest.mark.parametrize('language', sorted(EVAL_LANGUAGES))
+def test_eval_languages_never_get_an_exact_row_and_keep_soniox_first(table, language):
+    # Hard quality invariant: Soniox first for zh/ja/ko/hi/ar/he, Modulate only as failover.
+    assert language not in _rows_by_order(table)
+    row = table.row_for(language)
+    assert row.language_class == c.GPU_UNSUPPORTED_CLASS
+    assert [option.route for option in row.options] == ['soniox', 'modulate']
+    decision = _decide(table, language)
+    assert (decision.selected, decision.failover) == ('soniox', ('modulate',))
+
+
+def test_every_exact_row_but_english_is_a_language_deployed_parakeet_cannot_serve(table):
+    # An exact row beats the capability class. If Parakeet learns a tail language, its Modulate-first row
+    # would silently take it off the GPU, so this fails first and the table must drop that row.
+    exact = [row.language_class for row in table.rows if row.language_class not in c._NAMED_CLASSES]
+    assert 'en' in exact
+    for lang in exact:
+        if lang != 'en':
+            assert not c.route_capable(c.GPU, lang), lang
+            assert c.route_capable(c.MODULATE, lang) and c.route_capable(c.SONIOX, lang)
+
+
+@pytest.mark.parametrize('language', [*sorted(MODULATE_TAIL), 'tr-TR', 'vi-VN', 'sr_Latn', 'ur-PK', 'ID'])
+def test_tail_languages_start_on_modulate_with_soniox_failover(table, language):
+    decision = _decide(table, language)
+    assert (decision.selected, decision.reason) == ('modulate', Reason.ORDERED)
+    assert decision.failover == ('soniox',)
+    assert (decision.route.stt_route, decision.route.provider_service) == ('provider', 'modulate')
+    # Same admission reason as today's builtin route: not GPU overflow, so the $50/day overflow alert is unaffected.
+    assert decision.route.provider_reason == 'unsupported_language'
+    assert decision.table_version == 'modulate-tail-1210'
+
+
+@pytest.mark.parametrize('reason', [VendorHealthReason.BREAKER_OPEN, VendorHealthReason.DAILY_CAP_REACHED])
+def test_tail_language_starts_on_soniox_when_modulate_is_refused(table, monkeypatch, reason):
+    # Modulate's breaker or its 5000 audio-h/day cap: the unit starts on Soniox, it is never held for Modulate.
+    _soniox_admitted(monkeypatch)
+
+    class Refuses:
+        def allows(self, service):
+            return (False, reason) if service == 'modulate' else (True, VendorHealthReason.HEALTHY)
+
+    rs.configure_health(Refuses())
+    decision = rs.decide(table, TAIL, byok=False, uid=UID)
+    assert (decision.selected, decision.reason, decision.failover) == ('soniox', Reason.ORDERED, ())
+
+
+def test_tail_unit_fails_over_to_soniox_after_a_modulate_attempt(table, monkeypatch):
+    _soniox_admitted(monkeypatch)
+    _serve(monkeypatch)
+    assert rs.failover_vendors(TAIL) == ('modulate', 'soniox')
+    assert rs.failover_vendors(TAIL, exclude={'modulate'}) == ('soniox',)
+    # And with Soniox down too there is no candidate: the stage holds the unit with its audio.
+    _serve(monkeypatch, down={'soniox'})
+    assert rs.failover_vendors(TAIL, exclude={'modulate'}) == ()
+    # The eval languages keep Modulate as their failover.
+    _serve(monkeypatch)
+    assert rs.failover_vendors(UNSUPPORTED, exclude={'soniox'}) == ('modulate',)
+
+
+def test_tail_language_with_every_vendor_down_starts_on_modulate_so_the_stage_holds(table, monkeypatch):
+    _soniox_admitted(monkeypatch)
+    decision = _decide(table, TAIL, down={'modulate', 'soniox'})
+    assert (decision.selected, decision.reason) == ('modulate', Reason.NO_HEALTHY_ROUTE)
+
+
+def test_kill_switch_serves_the_builtin_route_for_every_unsupported_language(monkeypatch):
+    _serve(monkeypatch)
+    monkeypatch.setenv('BATCH_VENDOR_ROUTING_ENABLED', 'false')
+    served, outcome = rs.current_table()
+    assert served is c.BUILTIN_TABLE and outcome.value == 'builtin'
+
+
+def test_rollback_is_dropping_the_tail_rows(table):
+    # soniox-unsupported-1127 is this file without the tail rows: every tail language falls back to Soniox first.
+    raw = json.loads(TABLE_PATH.read_text())
+    raw['table_version'] = 'soniox-unsupported-1127'
+    raw['rows'] = [row for row in raw['rows'] if row['language_class'] not in MODULATE_TAIL]
+    rollback = c.RouteTable.from_dict(raw)
+    for lang in MODULATE_TAIL:
+        assert rollback.row_for(lang).language_class == c.GPU_UNSUPPORTED_CLASS
+        assert _decide(rollback, lang).selected == 'soniox'
+
+
+def test_bucket_labels_and_table_version_stay_closed(table):
+    # Per-language rows add no metric label: attribution is the closed bucket and the bounded table version.
+    closed = {'en', 'gpu_supported', 'eval_unsupported', 'modulate_tail', 'other'}
+    for row in table.rows:
+        assert vendor_metrics._language_bucket(row.language_class) in closed
+    assert {vendor_metrics._language_bucket(lang) for lang in MODULATE_TAIL} == {'modulate_tail'}
+    assert {vendor_metrics._language_bucket(lang) for lang in EVAL_LANGUAGES} == {'eval_unsupported'}
+    assert c._TOKEN.fullmatch(table.table_version)
+
+
+def test_tail_audio_counts_in_the_bucket_and_never_as_overflow(table):
+    decision = _decide(table, TAIL)
+    overflow_before = vendor_metrics.OVERFLOW_AUDIO.labels(route='modulate')._value.get()
+    bucket = vendor_metrics.ATTEMPT_AUDIO_BY_BUCKET.labels(
+        provider='modulate', language_bucket='modulate_tail', provider_reason='unsupported_language'
+    )
+    bucket_before = bucket._value.get()
+    vendor_metrics.overflow_attempt(decision.route, 'modulate', 60.0)
+    vendor_metrics.attempt('modulate', VendorAttemptOutcome.OK, 60.0, route=decision.route)
+    assert vendor_metrics.OVERFLOW_AUDIO.labels(route='modulate')._value.get() == overflow_before
+    assert bucket._value.get() == bucket_before + 60.0

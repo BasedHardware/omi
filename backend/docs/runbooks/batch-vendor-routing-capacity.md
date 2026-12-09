@@ -455,8 +455,12 @@ Modulate overflow is a supported failover path for GPU stockouts and outages
 `BATCH_VENDOR_OVERFLOW_ENABLED=false` keeps every capable unit on GPU.
 
 Standing table: `backend/deploy/batch-pipeline/vendor_route_table.prod.json`,
-`soniox-unsupported-1127` (David 2026-11-27: languages Parakeet cannot serve start on Soniox, Modulate as
-failover; no Soniox daily cap, the `omi-batch-soniox-daily-hours` page instead). It succeeds
+`modulate-tail-1210`: `soniox-unsupported-1127` plus 30 exact rows `[modulate, soniox]` for the closed
+`modulate_tail` bucket (#27833), so those languages start on Modulate with Soniox as failover. zh/ja/ko/hi/ar/he
+and every other language Parakeet cannot serve keep Soniox first. Rollback: drop the 30 rows, which serves
+`soniox-unsupported-1127` again. `soniox-unsupported-1127` (David 2026-11-27: languages Parakeet cannot serve
+start on Soniox, Modulate as failover; no Soniox daily cap, the `omi-batch-soniox-daily-hours` page instead)
+succeeds
 `en-overflow-1116` (lead2 863cd6/fb423f; David 49b7e4: English-only overflow; David 2026-11-16:
 Modulate cap 3,000 -> 5,000 audio-h/day, and prod sets `BATCH_VENDOR_OVERFLOW_PRIORITIES=fresh,recent`
 so RECENT English overflows too while its own backlog is saturated; retired 2026-11-30 by SCA-5986's

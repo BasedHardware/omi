@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "table_version": "soniox-unsupported-1127",
+  "table_version": "modulate-tail-1210",
   "selection": "ordered",
   "gpu_floor_percent": 0.0,
   "routes": {
@@ -69,6 +69,456 @@
           "route": "modulate",
           "quality_tier": "accepted",
           "quality_source": "legacy_parity"
+        }
+      ]
+    },
+    {
+      "language_class": "af",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "az",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "be",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "bn",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "bs",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "ca",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "cy",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "eu",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "fa",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "gl",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "gu",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "id",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "kk",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "kn",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "mk",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "ml",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "mr",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "ms",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "no",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "pa",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "sq",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "sr",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "sw",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "ta",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "te",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "th",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "tl",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "tr",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "ur",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
+        }
+      ]
+    },
+    {
+      "language_class": "vi",
+      "options": [
+        {
+          "route": "modulate",
+          "quality_tier": "accepted",
+          "quality_source": "legacy_parity"
+        },
+        {
+          "route": "soniox",
+          "quality_tier": "accepted",
+          "quality_source": "public_eval_1127"
         }
       ]
     },
