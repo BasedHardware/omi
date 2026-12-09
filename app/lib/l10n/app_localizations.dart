@@ -30572,6 +30572,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Your {name} is running firmware v{version}, which encrypts its audio.\n\nOmi can decode it once it has the bracelet\'s audio key: open Device settings, tap Bee audio key, fetch the key with your Bee login or paste one you already have, then reconnect.\n\nUntil a key is added, audio capture won\'t work with this firmware.'**
   String beeFirmwareNeedsKey(String name, String version);
+
+  /// Confirmation dialog title before copying the Bee bracelet's audio key to the clipboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy the key?'**
+  String get beeAudioKeyCopyTitle;
+
+  /// Confirmation dialog message before copying the audio key. 'Omi' is the app name.
+  ///
+  /// In en, this message translates to:
+  /// **'Anyone with this key can decrypt your bracelet\'s audio, and other apps can read the clipboard. Paste it somewhere private right away. Omi clears the clipboard after 1 minute.'**
+  String get beeAudioKeyCopyBody;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

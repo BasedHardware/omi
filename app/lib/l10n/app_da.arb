@@ -5272,5 +5272,7 @@
     "beeEncryptionNoSessionNonce": "Armbåndet sendte ingen sessions-nonce.",
     "beeEncryptionKeyDoesNotDecrypt": "Lyden kommer frem, men kan ikke dekrypteres. Den gemte nøgle tilhører sandsynligvis ikke dette armbånd.",
     "beeEncryptionSetupFailed": "Opsætning af krypteret lyd mislykkedes. Forbind igen for at prøve igen.",
-    "beeFirmwareNeedsKey": "Din {name} kører firmware v{version}, som krypterer lyden.\n\nOmi kan afkode den, når den har armbåndets lydnøgle: Åbn Enhedsindstillinger, tryk på Bee-lydnøgle, hent nøglen med dit Bee-login eller indsæt en, du allerede har, og forbind igen.\n\nIndtil der er tilføjet en nøgle, virker lydoptagelse ikke med denne firmware."
+    "beeFirmwareNeedsKey": "Din {name} kører firmware v{version}, som krypterer lyden.\n\nOmi kan afkode den, når den har armbåndets lydnøgle: Åbn Enhedsindstillinger, tryk på Bee-lydnøgle, hent nøglen med dit Bee-login eller indsæt en, du allerede har, og forbind igen.\n\nIndtil der er tilføjet en nøgle, virker lydoptagelse ikke med denne firmware.",
+    "beeAudioKeyCopyTitle": "Kopiér nøglen?",
+    "beeAudioKeyCopyBody": "Alle med denne nøgle kan dekryptere lyden fra dit armbånd, og andre apps kan læse udklipsholderen. Indsæt den et privat sted med det samme. Omi rydder udklipsholderen efter 1 minut."
 }

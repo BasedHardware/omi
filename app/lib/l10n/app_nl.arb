@@ -5230,5 +5230,7 @@
     "beeEncryptionNoSessionNonce": "De armband heeft geen sessie-nonce gestuurd.",
     "beeEncryptionKeyDoesNotDecrypt": "Er komt audio binnen, maar die wordt niet ontsleuteld. De opgeslagen sleutel is waarschijnlijk niet van deze armband.",
     "beeEncryptionSetupFailed": "Instellen van versleutelde audio is mislukt. Maak opnieuw verbinding om het nog eens te proberen.",
-    "beeFirmwareNeedsKey": "Je {name} draait firmware v{version}, die de audio versleutelt.\n\nOmi kan die decoderen zodra het de audiosleutel van de armband heeft: open Apparaatinstellingen, tik op Bee-audiosleutel, haal de sleutel op met je Bee-login of plak een sleutel die je al hebt, en maak daarna opnieuw verbinding.\n\nZolang er geen sleutel is toegevoegd, werkt audio-opname niet met deze firmware."
+    "beeFirmwareNeedsKey": "Je {name} draait firmware v{version}, die de audio versleutelt.\n\nOmi kan die decoderen zodra het de audiosleutel van de armband heeft: open Apparaatinstellingen, tik op Bee-audiosleutel, haal de sleutel op met je Bee-login of plak een sleutel die je al hebt, en maak daarna opnieuw verbinding.\n\nZolang er geen sleutel is toegevoegd, werkt audio-opname niet met deze firmware.",
+    "beeAudioKeyCopyTitle": "Sleutel kopiëren?",
+    "beeAudioKeyCopyBody": "Iedereen met deze sleutel kan de audio van je armband ontsleutelen, en andere apps kunnen het klembord lezen. Plak hem meteen op een privéplek. Omi wist het klembord na 1 minuut."
 }

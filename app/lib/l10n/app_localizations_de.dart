@@ -17624,4 +17624,11 @@ class AppLocalizationsDe extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'Ihr $name verwendet die Firmware v$version, die das Audio verschlüsselt.\n\nOmi kann es decodieren, sobald der Audioschlüssel des Armbands vorliegt: Öffnen Sie Geräteeinstellungen, tippen Sie auf Bee-Audioschlüssel, rufen Sie den Schlüssel mit Ihrem Bee-Login ab oder fügen Sie einen vorhandenen ein und verbinden Sie sich dann erneut.\n\nBis ein Schlüssel hinzugefügt ist, funktioniert die Audioaufnahme mit dieser Firmware nicht.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Schlüssel kopieren?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Jeder mit diesem Schlüssel kann das Audio Ihres Armbands entschlüsseln, und andere Apps können die Zwischenablage lesen. Fügen Sie ihn sofort an einem privaten Ort ein. Omi leert die Zwischenablage nach 1 Minute.';
 }

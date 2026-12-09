@@ -17476,4 +17476,11 @@ class AppLocalizationsNo extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return '$name kjører fastvare v$version, som krypterer lyden.\n\nOmi kan dekode den når appen har armbåndets lydnøkkel: Åpne Enhetsinnstillinger, trykk på Bee-lydnøkkel, hent nøkkelen med Bee-innloggingen din eller lim inn en du allerede har, og koble til på nytt.\n\nFør en nøkkel er lagt til, fungerer ikke lydopptak med denne fastvaren.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Kopiere nøkkelen?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Alle som har denne nøkkelen, kan dekryptere lyden fra armbåndet ditt, og andre apper kan lese utklippstavlen. Lim den inn et privat sted med en gang. Omi tømmer utklippstavlen etter 1 minutt.';
 }

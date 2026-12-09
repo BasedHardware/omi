@@ -17492,4 +17492,11 @@ class AppLocalizationsUr extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'آپ کا $name فرم ویئر v$version پر چل رہا ہے، جو اس کے آڈیو کو انکرپٹ کرتا ہے۔\n\nبریسلیٹ کی آڈیو کلید ملنے کے بعد Omi اسے ڈی کوڈ کر سکتا ہے: ڈیوائس کی ترتیبات کھولیں، Bee آڈیو کلید پر ٹیپ کریں، اپنے Bee لاگ ان سے کلید حاصل کریں یا پہلے سے موجود کلید پیسٹ کریں، پھر دوبارہ کنیکٹ کریں۔\n\nجب تک کلید شامل نہیں کی جاتی، اس فرم ویئر کے ساتھ آڈیو ریکارڈنگ کام نہیں کرے گی۔';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'کلید کاپی کریں؟';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'جس کسی کے پاس یہ کلید ہو وہ آپ کے بریسلیٹ کا آڈیو ڈیکرپٹ کر سکتا ہے، اور دوسری ایپس کلپ بورڈ پڑھ سکتی ہیں۔ اسے فوراً کسی نجی جگہ پر پیسٹ کریں۔ Omi ایک منٹ بعد کلپ بورڈ صاف کر دیتا ہے۔';
 }

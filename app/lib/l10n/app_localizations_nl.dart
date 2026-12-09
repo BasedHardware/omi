@@ -17533,4 +17533,11 @@ class AppLocalizationsNl extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'Je $name draait firmware v$version, die de audio versleutelt.\n\nOmi kan die decoderen zodra het de audiosleutel van de armband heeft: open Apparaatinstellingen, tik op Bee-audiosleutel, haal de sleutel op met je Bee-login of plak een sleutel die je al hebt, en maak daarna opnieuw verbinding.\n\nZolang er geen sleutel is toegevoegd, werkt audio-opname niet met deze firmware.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Sleutel kopiëren?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Iedereen met deze sleutel kan de audio van je armband ontsleutelen, en andere apps kunnen het klembord lezen. Plak hem meteen op een privéplek. Omi wist het klembord na 1 minuut.';
 }

@@ -17500,4 +17500,11 @@ class AppLocalizationsId extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return '$name Anda menjalankan firmware v$version, yang mengenkripsi audionya.\n\nOmi dapat mendekodenya setelah memiliki kunci audio gelang: buka Pengaturan Perangkat, ketuk Kunci audio Bee, ambil kunci dengan login Bee Anda atau tempel kunci yang sudah Anda miliki, lalu hubungkan kembali.\n\nSebelum kunci ditambahkan, perekaman audio tidak akan berfungsi dengan firmware ini.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Salin kunci?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Siapa pun yang memiliki kunci ini dapat mendekripsi audio gelang Anda, dan aplikasi lain dapat membaca papan klip. Segera tempel kunci di tempat pribadi. Omi menghapus papan klip setelah 1 menit.';
 }

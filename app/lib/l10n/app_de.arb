@@ -5230,5 +5230,7 @@
     "beeEncryptionNoSessionNonce": "Das Armband hat keine Sitzungs-Nonce gesendet.",
     "beeEncryptionKeyDoesNotDecrypt": "Audio kommt an, lässt sich aber nicht entschlüsseln. Der gespeicherte Schlüssel gehört wahrscheinlich nicht zu diesem Armband.",
     "beeEncryptionSetupFailed": "Die Einrichtung von verschlüsseltem Audio ist fehlgeschlagen. Verbinden Sie sich erneut, um es noch einmal zu versuchen.",
-    "beeFirmwareNeedsKey": "Ihr {name} verwendet die Firmware v{version}, die das Audio verschlüsselt.\n\nOmi kann es decodieren, sobald der Audioschlüssel des Armbands vorliegt: Öffnen Sie Geräteeinstellungen, tippen Sie auf Bee-Audioschlüssel, rufen Sie den Schlüssel mit Ihrem Bee-Login ab oder fügen Sie einen vorhandenen ein und verbinden Sie sich dann erneut.\n\nBis ein Schlüssel hinzugefügt ist, funktioniert die Audioaufnahme mit dieser Firmware nicht."
+    "beeFirmwareNeedsKey": "Ihr {name} verwendet die Firmware v{version}, die das Audio verschlüsselt.\n\nOmi kann es decodieren, sobald der Audioschlüssel des Armbands vorliegt: Öffnen Sie Geräteeinstellungen, tippen Sie auf Bee-Audioschlüssel, rufen Sie den Schlüssel mit Ihrem Bee-Login ab oder fügen Sie einen vorhandenen ein und verbinden Sie sich dann erneut.\n\nBis ein Schlüssel hinzugefügt ist, funktioniert die Audioaufnahme mit dieser Firmware nicht.",
+    "beeAudioKeyCopyTitle": "Schlüssel kopieren?",
+    "beeAudioKeyCopyBody": "Jeder mit diesem Schlüssel kann das Audio Ihres Armbands entschlüsseln, und andere Apps können die Zwischenablage lesen. Fügen Sie ihn sofort an einem privaten Ort ein. Omi leert die Zwischenablage nach 1 Minute."
 }

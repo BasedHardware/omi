@@ -17491,4 +17491,11 @@ class AppLocalizationsSv extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'Din $name kör firmware v$version, som krypterar ljudet.\n\nOmi kan avkoda det när appen har armbandets ljudnyckel: öppna Enhetsinställningar, tryck på Bee-ljudnyckel, hämta nyckeln med din Bee-inloggning eller klistra in en du redan har, och anslut sedan igen.\n\nTills en nyckel har lagts till fungerar inte ljudinspelning med den här firmwaren.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Kopiera nyckeln?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Alla som har den här nyckeln kan dekryptera ljudet från ditt armband, och andra appar kan läsa urklipp. Klistra in den på ett privat ställe direkt. Omi rensar urklipp efter 1 minut.';
 }

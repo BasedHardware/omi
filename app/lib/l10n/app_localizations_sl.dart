@@ -17504,4 +17504,11 @@ class AppLocalizationsSl extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'Vaša naprava $name uporablja vdelano programsko opremo v$version, ki šifrira zvok.\n\nOmi ga lahko dekodira, ko ima zvočni ključ zapestnice: odprite Nastavitve naprave, tapnite Zvočni ključ Bee, pridobite ključ s prijavo v Bee ali prilepite ključ, ki ga že imate, nato se znova povežite.\n\nDokler ključ ni dodan, snemanje zvoka s to programsko opremo ne bo delovalo.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Želite kopirati ključ?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Kdorkoli ima ta ključ, lahko dešifrira zvok z vaše zapestnice, druge aplikacije pa lahko berejo odložišče. Takoj ga prilepite na zasebno mesto. Omi izprazni odložišče po 1 minuti.';
 }

@@ -279,8 +279,16 @@ Future<Uint8List> beeGcmOpen(List<int> blob, List<int> key) async {
 Future<({String proof, String secret})> beeDeriveProofSecret({
   required String passphrase,
   required List<int> recoveryBlob,
+}) async =>
+    beeOpenProofSecret(aesKey: await beeMnemonicAesKey(passphrase), recoveryBlob: recoveryBlob);
+
+/// Opens the recovery blob with an already derived [aesKey] (see
+/// [beeMnemonicAesKey]). A fetch derives the key once and reuses it for every
+/// host it tries, because the derivation is the slow part.
+Future<({String proof, String secret})> beeOpenProofSecret({
+  required List<int> aesKey,
+  required List<int> recoveryBlob,
 }) async {
-  final aesKey = await beeMnemonicAesKey(passphrase);
   final plaintext = await beeGcmOpen(recoveryBlob, aesKey);
   Object? obj;
   try {
@@ -338,11 +346,24 @@ class BeeAccountAuth {
     return Uri(scheme: 'https', host: host, path: path);
   }
 
-  /// Runs one request with [beeRequestTimeout], turning timeouts and network
-  /// errors into [BeeFetchFailure.network].
-  static Future<http.Response> _send(Future<http.Response> Function() request) async {
+  /// Sends one request to a Bee host with [beeRequestTimeout]. Redirects are
+  /// not followed, so the session token, proof and secret headers can never be
+  /// carried to another host; a 3xx reply is returned as is and treated as an
+  /// error by the caller. Timeouts and network errors become
+  /// [BeeFetchFailure.network].
+  static Future<http.Response> _send(
+    http.Client client,
+    String method,
+    Uri uri, {
+    required Map<String, String> headers,
+    String? body,
+  }) async {
+    final request = http.Request(method, uri)
+      ..followRedirects = false
+      ..headers.addAll(headers);
+    if (body != null) request.body = body;
     try {
-      return await request().timeout(beeRequestTimeout);
+      return await client.send(request).then(http.Response.fromStream).timeout(beeRequestTimeout);
     } on TimeoutException {
       throw const BeeCloudException(BeeFetchFailure.network, 'request timed out');
     } on http.ClientException catch (e) {
@@ -382,11 +403,15 @@ class BeeAccountAuth {
     final c = client ?? http.Client();
     try {
       final ephemeral = await _mintEphemeral(sessionToken: sessionToken, client: c);
+      // PBKDF2 (210,000 rounds) runs at most once per fetch, however many hosts
+      // are tried, so the whole fetch stays well inside beeFetchTimeout.
+      Uint8List? aesKey;
       Object lastError = const BeeCloudException(BeeFetchFailure.recoveryNotFound);
       for (final apiHost in apiHostCandidates) {
         try {
           final blob = await _fetchRecoveryBlob(apiHost: apiHost, ephemeral: ephemeral, client: c);
-          final ps = await beeDeriveProofSecret(passphrase: passphrase, recoveryBlob: blob);
+          aesKey ??= await beeMnemonicAesKey(passphrase);
+          final ps = await beeOpenProofSecret(aesKey: aesKey, recoveryBlob: blob);
           final ok =
               await _verify(apiHost: apiHost, ephemeral: ephemeral, proof: ps.proof, secret: ps.secret, client: c);
           if (!ok) throw const BeeCloudException(BeeFetchFailure.credentialsRejected, 'verify rejected');
@@ -457,11 +482,13 @@ class BeeAccountAuth {
 
   /// POST {auth}/users/sessions/token (header x-bee-token) -> ephemeral token.
   static Future<String> _mintEphemeral({required String sessionToken, required http.Client client}) async {
-    final response = await _send(() => client.post(
-          beeUri(authHost, '/users/sessions/token'),
-          headers: {'Content-Type': 'application/json', 'x-bee-token': sessionToken.trim()},
-          body: '{}',
-        ));
+    final response = await _send(
+      client,
+      'POST',
+      beeUri(authHost, '/users/sessions/token'),
+      headers: {'Content-Type': 'application/json', 'x-bee-token': sessionToken.trim()},
+      body: '{}',
+    );
     if (response.statusCode == 401 || response.statusCode == 403) {
       throw BeeCloudException(BeeFetchFailure.sessionRejected, 'HTTP ${response.statusCode}');
     }
@@ -483,10 +510,12 @@ class BeeAccountAuth {
     required http.Client client,
   }) async {
     for (final path in recoveryPaths) {
-      final response = await _send(() => client.get(
-            beeUri(apiHost, path),
-            headers: {'Accept': 'application/json', 'x-bee-ephemeral-token': ephemeral},
-          ));
+      final response = await _send(
+        client,
+        'GET',
+        beeUri(apiHost, path),
+        headers: {'Accept': 'application/json', 'x-bee-ephemeral-token': ephemeral},
+      );
       if (response.statusCode < 200 || response.statusCode >= 300) continue;
       final blob = beeRecoveryBlobFromResponse(response.bodyBytes);
       if (blob != null) return blob;
@@ -502,16 +531,18 @@ class BeeAccountAuth {
     required String secret,
     required http.Client client,
   }) async {
-    final response = await _send(() => client.post(
-          beeUri(apiHost, '/encryption/verify'),
-          headers: {
-            'Content-Type': 'application/json',
-            'x-bee-ephemeral-token': ephemeral,
-            'x-bee-proof': proof,
-            'x-bee-secret': secret,
-          },
-          body: '{}',
-        ));
+    final response = await _send(
+      client,
+      'POST',
+      beeUri(apiHost, '/encryption/verify'),
+      headers: {
+        'Content-Type': 'application/json',
+        'x-bee-ephemeral-token': ephemeral,
+        'x-bee-proof': proof,
+        'x-bee-secret': secret,
+      },
+      body: '{}',
+    );
     return response.statusCode >= 200 && response.statusCode < 300;
   }
 
@@ -524,16 +555,18 @@ class BeeAccountAuth {
     required String deviceIdHex,
     required http.Client client,
   }) async {
-    final response = await _send(() => client.post(
-          beeUri(apiHost, '/ble/secure-key'),
-          headers: {
-            'Content-Type': 'application/json; charset=utf-8',
-            'x-bee-ephemeral-token': ephemeral,
-            'x-bee-proof': proof.trim(),
-            'x-bee-secret': secret.trim(),
-          },
-          body: jsonEncode({'deviceId': deviceIdHex}),
-        ));
+    final response = await _send(
+      client,
+      'POST',
+      beeUri(apiHost, '/ble/secure-key'),
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'x-bee-ephemeral-token': ephemeral,
+        'x-bee-proof': proof.trim(),
+        'x-bee-secret': secret.trim(),
+      },
+      body: jsonEncode({'deviceId': deviceIdHex}),
+    );
     if (response.statusCode == 401 || response.statusCode == 403) {
       throw BeeCloudException(BeeFetchFailure.credentialsRejected, 'secure-key HTTP ${response.statusCode}');
     }

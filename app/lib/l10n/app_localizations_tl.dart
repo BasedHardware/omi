@@ -17625,4 +17625,11 @@ class AppLocalizationsTl extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'Gumagamit ang iyong $name ng firmware v$version, na nag-e-encrypt ng audio nito.\n\nMade-decode ito ng Omi kapag nasa kanya na ang audio key ng bracelet: buksan ang Mga Device Setting, i-tap ang Bee audio key, kunin ang key gamit ang iyong Bee login o i-paste ang key na mayroon ka na, pagkatapos ay kumonekta ulit.\n\nHangga\'t walang naidaragdag na key, hindi gagana ang pag-record ng audio sa firmware na ito.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Kopyahin ang key?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Kahit sino na may key na ito ay makakapag-decrypt ng audio ng bracelet mo, at nababasa ng ibang app ang clipboard. I-paste ito agad sa isang pribadong lugar. Nililinis ng Omi ang clipboard pagkalipas ng 1 minuto.';
 }

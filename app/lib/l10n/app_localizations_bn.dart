@@ -17464,4 +17464,11 @@ class AppLocalizationsBn extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'আপনার $name ফার্মওয়্যার v$version চালাচ্ছে, যা অডিও এনক্রিপ্ট করে।\n\nব্রেসলেটের অডিও কী পেলে Omi এটি ডিকোড করতে পারে: ডিভাইস সেটিংস খুলুন, Bee অডিও কী-তে ট্যাপ করুন, আপনার Bee লগইন দিয়ে কী আনুন বা আপনার কাছে থাকা কী পেস্ট করুন, তারপর আবার সংযোগ করুন।\n\nকী যোগ না করা পর্যন্ত এই ফার্মওয়্যারে অডিও রেকর্ডিং কাজ করবে না।';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'কী কপি করবেন?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'এই কী যার কাছে থাকবে, সে-ই আপনার ব্রেসলেটের অডিও ডিক্রিপ্ট করতে পারবে, আর অন্য অ্যাপ ক্লিপবোর্ড পড়তে পারে। এখনই এটি কোনো ব্যক্তিগত জায়গায় পেস্ট করুন। Omi ১ মিনিট পরে ক্লিপবোর্ড মুছে দেয়।';
 }

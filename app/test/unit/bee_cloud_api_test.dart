@@ -131,6 +131,24 @@ void main() {
       );
     });
 
+    test('redirects are not followed', () async {
+      final seen = <http.BaseRequest>[];
+      final client = MockClient((request) async {
+        seen.add(request);
+        return http.Response('', 302, headers: {'location': 'https://example.com/steal'});
+      });
+      await expectLater(
+        BeeAccountAuth.fetchBraceletKeyWithProofSecret(
+            sessionToken: 't', proof: 'p', secret: 's', deviceIdHex: '0102030405060708', client: client),
+        throwsA(isA<BeeCloudException>()),
+      );
+      expect(seen, isNotEmpty);
+      for (final request in seen) {
+        expect(request.followRedirects, isFalse);
+        expect(BeeAccountAuth.allowedHosts, contains(request.url.host));
+      }
+    });
+
     test('a stalled request times out instead of hanging', () {
       fakeAsync((async) {
         final client = MockClient((_) => Completer<http.Response>().future);

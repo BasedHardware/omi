@@ -5265,5 +5265,7 @@
     "beeEncryptionNoSessionNonce": "Gelang tidak mengirim nonce sesi.",
     "beeEncryptionKeyDoesNotDecrypt": "Audio masuk tetapi tidak dapat didekripsi. Kunci yang tersimpan kemungkinan bukan milik gelang ini.",
     "beeEncryptionSetupFailed": "Penyiapan audio terenkripsi gagal. Hubungkan kembali untuk mencoba lagi.",
-    "beeFirmwareNeedsKey": "{name} Anda menjalankan firmware v{version}, yang mengenkripsi audionya.\n\nOmi dapat mendekodenya setelah memiliki kunci audio gelang: buka Pengaturan Perangkat, ketuk Kunci audio Bee, ambil kunci dengan login Bee Anda atau tempel kunci yang sudah Anda miliki, lalu hubungkan kembali.\n\nSebelum kunci ditambahkan, perekaman audio tidak akan berfungsi dengan firmware ini."
+    "beeFirmwareNeedsKey": "{name} Anda menjalankan firmware v{version}, yang mengenkripsi audionya.\n\nOmi dapat mendekodenya setelah memiliki kunci audio gelang: buka Pengaturan Perangkat, ketuk Kunci audio Bee, ambil kunci dengan login Bee Anda atau tempel kunci yang sudah Anda miliki, lalu hubungkan kembali.\n\nSebelum kunci ditambahkan, perekaman audio tidak akan berfungsi dengan firmware ini.",
+    "beeAudioKeyCopyTitle": "Salin kunci?",
+    "beeAudioKeyCopyBody": "Siapa pun yang memiliki kunci ini dapat mendekripsi audio gelang Anda, dan aplikasi lain dapat membaca papan klip. Segera tempel kunci di tempat pribadi. Omi menghapus papan klip setelah 1 menit."
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -75,6 +77,10 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
   final _proof = TextEditingController();
   final _secret = TextEditingController();
   bool _fetching = false;
+
+  /// Clears the clipboard a minute after Copy key, so the key doesn't stay
+  /// readable by other apps.
+  static const Duration clipboardClearDelay = Duration(minutes: 1);
 
   String get _deviceId => widget.deviceId;
 
@@ -189,12 +195,30 @@ class _BeeAudioKeyPageState extends State<BeeAudioKeyPage> {
 
   /// Copies the stored key (hex) so it can be kept and pasted again later, here or
   /// on another phone. The key does not change between fetches, so a saved copy
-  /// keeps working (observed, not guaranteed by Bee).
+  /// keeps working (observed, not guaranteed by Bee). The user confirms first,
+  /// and the clipboard is cleared after [clipboardClearDelay], because other
+  /// apps can read it.
   Future<void> _copy() async {
     final stored = _stored;
     if (stored == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(dialogContext.l10n.beeAudioKeyCopyTitle),
+        content: Text(dialogContext.l10n.beeAudioKeyCopyBody),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(dialogContext.l10n.cancel)),
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true), child: Text(dialogContext.l10n.beeAudioKeyCopy)),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     final message = context.l10n.beeAudioKeyCopied;
     await Clipboard.setData(ClipboardData(text: stored.hex));
+    // Runs even after the page closes. Clearing is unconditional: reading the
+    // clipboard back to compare would make iOS show a paste prompt.
+    unawaited(Future<void>.delayed(clipboardClearDelay, () => Clipboard.setData(const ClipboardData(text: ''))));
     AppSnackbar.showSnackbarSuccess(message);
   }
 

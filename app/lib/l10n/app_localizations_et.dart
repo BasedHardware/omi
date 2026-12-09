@@ -17473,4 +17473,11 @@ class AppLocalizationsEt extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'Teie $name kasutab püsivara v$version, mis krüpteerib heli.\n\nOmi saab selle dekodeerida, kui tal on käevõru helivõti: avage Seadme seaded, puudutage valikut Bee helivõti, hankige võti oma Bee sisselogimisega või kleepige olemasolev võti ja ühendage seejärel uuesti.\n\nKuni võtit pole lisatud, ei tööta selle püsivaraga heli salvestamine.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Kas kopeerida võti?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Igaüks, kellel on see võti, saab teie käevõru heli dekrüpteerida, ja teised rakendused saavad lõikelauda lugeda. Kleepige see kohe privaatsesse kohta. Omi tühjendab lõikelaua 1 minuti pärast.';
 }

@@ -17570,4 +17570,11 @@ class AppLocalizationsIt extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'Il tuo $name usa il firmware v$version, che cifra l\'audio.\n\nOmi può decodificarlo quando ha la chiave audio del braccialetto: apri Impostazioni Dispositivo, tocca Chiave audio Bee, recupera la chiave con il tuo accesso Bee o incollane una che hai già, poi riconnettiti.\n\nFinché non viene aggiunta una chiave, l\'acquisizione audio non funzionerà con questo firmware.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Copiare la chiave?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Chiunque abbia questa chiave può decifrare l\'audio del tuo braccialetto e altre app possono leggere gli appunti. Incollala subito in un posto privato. Omi cancella gli appunti dopo 1 minuto.';
 }

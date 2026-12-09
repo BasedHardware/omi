@@ -17184,4 +17184,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return '您的 $name 正在运行固件 v$version，该固件会加密音频。\n\nOmi 获得手环的音频密钥后即可解码：打开设备设置，点按 Bee 音频密钥，使用您的 Bee 登录信息获取密钥或粘贴已有的密钥，然后重新连接。\n\n添加密钥之前，此固件将无法录制音频。';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => '要复制密钥吗？';
+
+  @override
+  String get beeAudioKeyCopyBody => '任何拥有此密钥的人都能解密您手环的音频，而且其他应用可以读取剪贴板。请立即将其粘贴到私密的地方。Omi 会在 1 分钟后清空剪贴板。';
 }

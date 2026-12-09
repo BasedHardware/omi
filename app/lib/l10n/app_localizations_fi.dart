@@ -17493,4 +17493,11 @@ class AppLocalizationsFi extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return '$name käyttää laiteohjelmistoa v$version, joka salaa äänen.\n\nOmi voi purkaa sen, kun sillä on rannekkeen ääniavain: avaa Laitteen asetukset, napauta Bee-ääniavain, hae avain Bee-kirjautumisellasi tai liitä jo olemassa oleva avain ja yhdistä sitten uudelleen.\n\nEnnen kuin avain on lisätty, äänen tallennus ei toimi tällä laiteohjelmistolla.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Kopioidaanko avain?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Kuka tahansa, jolla on tämä avain, voi purkaa rannekkeesi äänen salauksen, ja muut sovellukset voivat lukea leikepöytää. Liitä se heti yksityiseen paikkaan. Omi tyhjentää leikepöydän 1 minuutin kuluttua.';
 }

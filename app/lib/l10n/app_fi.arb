@@ -5230,5 +5230,7 @@
     "beeEncryptionNoSessionNonce": "Ranneke ei lähettänyt istunnon noncea.",
     "beeEncryptionKeyDoesNotDecrypt": "Ääntä tulee, mutta sen salaus ei purkaudu. Tallennettu avain ei luultavasti kuulu tälle rannekkeelle.",
     "beeEncryptionSetupFailed": "Salatun äänen määritys epäonnistui. Yhdistä uudelleen yrittääksesi uudelleen.",
-    "beeFirmwareNeedsKey": "{name} käyttää laiteohjelmistoa v{version}, joka salaa äänen.\n\nOmi voi purkaa sen, kun sillä on rannekkeen ääniavain: avaa Laitteen asetukset, napauta Bee-ääniavain, hae avain Bee-kirjautumisellasi tai liitä jo olemassa oleva avain ja yhdistä sitten uudelleen.\n\nEnnen kuin avain on lisätty, äänen tallennus ei toimi tällä laiteohjelmistolla."
+    "beeFirmwareNeedsKey": "{name} käyttää laiteohjelmistoa v{version}, joka salaa äänen.\n\nOmi voi purkaa sen, kun sillä on rannekkeen ääniavain: avaa Laitteen asetukset, napauta Bee-ääniavain, hae avain Bee-kirjautumisellasi tai liitä jo olemassa oleva avain ja yhdistä sitten uudelleen.\n\nEnnen kuin avain on lisätty, äänen tallennus ei toimi tällä laiteohjelmistolla.",
+    "beeAudioKeyCopyTitle": "Kopioidaanko avain?",
+    "beeAudioKeyCopyBody": "Kuka tahansa, jolla on tämä avain, voi purkaa rannekkeesi äänen salauksen, ja muut sovellukset voivat lukea leikepöytää. Liitä se heti yksityiseen paikkaan. Omi tyhjentää leikepöydän 1 minuutin kuluttua."
 }

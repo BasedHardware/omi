@@ -17577,4 +17577,11 @@ class AppLocalizationsCa extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'El vostre $name funciona amb el firmware v$version, que xifra l\'àudio.\n\nOmi el pot descodificar quan tingui la clau d\'àudio de la polsera: obriu Configuració del dispositiu, toqueu Clau d\'àudio de Bee, obteniu la clau amb l\'inici de sessió de Bee o enganxeu-ne una que ja tingueu, i torneu a connectar.\n\nFins que no s\'afegeixi una clau, la captura d\'àudio no funcionarà amb aquest firmware.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Voleu copiar la clau?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Qualsevol persona que tingui aquesta clau pot desxifrar l\'àudio de la vostra polsera, i altres aplicacions poden llegir el porta-retalls. Enganxeu-la de seguida en un lloc privat. Omi esborra el porta-retalls al cap d\'1 minut.';
 }

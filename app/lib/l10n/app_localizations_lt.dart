@@ -17505,4 +17505,11 @@ class AppLocalizationsLt extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'Jūsų $name veikia su programine įranga v$version, kuri šifruoja garsą.\n\nOmi gali jį iškoduoti, kai turės apyrankės garso raktą: atidarykite Įrenginio nustatymai, bakstelėkite Bee garso raktas, gaukite raktą prisijungę prie Bee arba įklijuokite turimą raktą, tada prisijunkite iš naujo.\n\nKol raktas nepridėtas, garso įrašymas su šia programine įranga neveiks.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Kopijuoti raktą?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Bet kas, turintis šį raktą, gali iššifruoti jūsų apyrankės garsą, o kitos programos gali skaityti iškarpinę. Iškart įklijuokite jį į privačią vietą. Omi išvalo iškarpinę po 1 minutės.';
 }

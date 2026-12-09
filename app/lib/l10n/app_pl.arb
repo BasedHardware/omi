@@ -5265,5 +5265,7 @@
     "beeEncryptionNoSessionNonce": "Opaska nie wysłała nonce sesji.",
     "beeEncryptionKeyDoesNotDecrypt": "Dźwięk dociera, ale nie daje się odszyfrować. Zapisany klucz prawdopodobnie nie należy do tej opaski.",
     "beeEncryptionSetupFailed": "Konfiguracja szyfrowanego dźwięku nie powiodła się. Połącz ponownie, aby spróbować jeszcze raz.",
-    "beeFirmwareNeedsKey": "Twoje urządzenie {name} działa z oprogramowaniem układowym v{version}, które szyfruje dźwięk.\n\nOmi może go dekodować, gdy ma klucz audio opaski: otwórz Ustawienia urządzenia, dotknij Klucz audio Bee, pobierz klucz, logując się do Bee, lub wklej klucz, który już masz, a następnie połącz ponownie.\n\nDopóki klucz nie zostanie dodany, nagrywanie dźwięku nie będzie działać z tym oprogramowaniem."
+    "beeFirmwareNeedsKey": "Twoje urządzenie {name} działa z oprogramowaniem układowym v{version}, które szyfruje dźwięk.\n\nOmi może go dekodować, gdy ma klucz audio opaski: otwórz Ustawienia urządzenia, dotknij Klucz audio Bee, pobierz klucz, logując się do Bee, lub wklej klucz, który już masz, a następnie połącz ponownie.\n\nDopóki klucz nie zostanie dodany, nagrywanie dźwięku nie będzie działać z tym oprogramowaniem.",
+    "beeAudioKeyCopyTitle": "Skopiować klucz?",
+    "beeAudioKeyCopyBody": "Każdy, kto ma ten klucz, może odszyfrować dźwięk z twojej opaski, a inne aplikacje mogą odczytać schowek. Od razu wklej go w prywatne miejsce. Omi wyczyści schowek po 1 minucie."
 }

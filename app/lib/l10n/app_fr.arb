@@ -5265,5 +5265,7 @@
     "beeEncryptionNoSessionNonce": "Le bracelet n'a pas envoyé de nonce de session.",
     "beeEncryptionKeyDoesNotDecrypt": "L'audio arrive mais ne se déchiffre pas. La clé enregistrée n'est probablement pas celle de ce bracelet.",
     "beeEncryptionSetupFailed": "La configuration de l'audio chiffré a échoué. Reconnectez-vous pour réessayer.",
-    "beeFirmwareNeedsKey": "Votre {name} utilise le firmware v{version}, qui chiffre son audio.\n\nOmi peut le décoder une fois qu'il a la clé audio du bracelet : ouvrez Paramètres de l'appareil, touchez Clé audio Bee, récupérez la clé avec votre compte Bee ou collez-en une que vous avez déjà, puis reconnectez-vous.\n\nTant qu'aucune clé n'est ajoutée, la capture audio ne fonctionnera pas avec ce firmware."
+    "beeFirmwareNeedsKey": "Votre {name} utilise le firmware v{version}, qui chiffre son audio.\n\nOmi peut le décoder une fois qu'il a la clé audio du bracelet : ouvrez Paramètres de l'appareil, touchez Clé audio Bee, récupérez la clé avec votre compte Bee ou collez-en une que vous avez déjà, puis reconnectez-vous.\n\nTant qu'aucune clé n'est ajoutée, la capture audio ne fonctionnera pas avec ce firmware.",
+    "beeAudioKeyCopyTitle": "Copier la clé ?",
+    "beeAudioKeyCopyBody": "Toute personne disposant de cette clé peut déchiffrer l'audio de votre bracelet, et d'autres applications peuvent lire le presse-papiers. Collez-la immédiatement dans un endroit privé. Omi efface le presse-papiers après 1 minute."
 }

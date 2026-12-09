@@ -5230,5 +5230,7 @@
     "beeEncryptionNoSessionNonce": "팔찌가 세션 nonce를 보내지 않았습니다.",
     "beeEncryptionKeyDoesNotDecrypt": "오디오가 수신되지만 복호화되지 않습니다. 저장된 키가 이 팔찌의 키가 아닐 수 있습니다.",
     "beeEncryptionSetupFailed": "암호화된 오디오 설정에 실패했습니다. 다시 연결하여 재시도하세요.",
-    "beeFirmwareNeedsKey": "{name}에서 오디오를 암호화하는 펌웨어 v{version}이(가) 실행 중입니다.\n\n팔찌의 오디오 키가 있으면 Omi에서 디코딩할 수 있습니다. 기기 설정을 열고 Bee 오디오 키를 탭한 다음, Bee 로그인으로 키를 가져오거나 이미 있는 키를 붙여넣고 다시 연결하세요.\n\n키를 추가하기 전까지는 이 펌웨어에서 오디오 녹음이 작동하지 않습니다."
+    "beeFirmwareNeedsKey": "{name}에서 오디오를 암호화하는 펌웨어 v{version}이(가) 실행 중입니다.\n\n팔찌의 오디오 키가 있으면 Omi에서 디코딩할 수 있습니다. 기기 설정을 열고 Bee 오디오 키를 탭한 다음, Bee 로그인으로 키를 가져오거나 이미 있는 키를 붙여넣고 다시 연결하세요.\n\n키를 추가하기 전까지는 이 펌웨어에서 오디오 녹음이 작동하지 않습니다.",
+    "beeAudioKeyCopyTitle": "키를 복사할까요?",
+    "beeAudioKeyCopyBody": "이 키가 있는 사람은 누구나 팔찌의 오디오를 복호화할 수 있고, 다른 앱은 클립보드를 읽을 수 있습니다. 바로 다른 사람이 볼 수 없는 곳에 붙여넣으세요. Omi는 1분 후에 클립보드를 지웁니다."
 }

@@ -21771,5 +21771,13 @@
                 "type": "String"
             }
         }
+    },
+    "beeAudioKeyCopyTitle": "Copy the key?",
+    "@beeAudioKeyCopyTitle": {
+        "description": "Confirmation dialog title before copying the Bee bracelet's audio key to the clipboard."
+    },
+    "beeAudioKeyCopyBody": "Anyone with this key can decrypt your bracelet's audio, and other apps can read the clipboard. Paste it somewhere private right away. Omi clears the clipboard after 1 minute.",
+    "@beeAudioKeyCopyBody": {
+        "description": "Confirmation dialog message before copying the audio key. 'Omi' is the app name."
     }
 }

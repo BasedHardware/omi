@@ -17542,4 +17542,11 @@ class AppLocalizationsHu extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'A(z) $name eszközöd a v$version firmware-t futtatja, amely titkosítja a hangot.\n\nAz Omi akkor tudja dekódolni, ha megvan a karkötő hangkulcsa: nyisd meg az Eszköz beállításai menüt, koppints a Bee hangkulcs elemre, kérd le a kulcsot a Bee-bejelentkezéseddel, vagy illessz be egy meglévőt, majd csatlakozz újra.\n\nAmíg nincs kulcs hozzáadva, a hangrögzítés nem működik ezzel a firmware-rel.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Kimásolod a kulcsot?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Bárki, akinél ez a kulcs van, visszafejtheti a karkötőd hangját, és más alkalmazások is olvashatják a vágólapot. Azonnal illeszd be egy privát helyre. Az Omi 1 perc múlva törli a vágólapot.';
 }

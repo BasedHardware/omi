@@ -5230,5 +5230,7 @@
     "beeEncryptionNoSessionNonce": "Aproce nenosūtīja sesijas nonce.",
     "beeEncryptionKeyDoesNotDecrypt": "Audio pienāk, bet netiek atšifrēts. Saglabātā atslēga, visticamāk, nav šīs aproces.",
     "beeEncryptionSetupFailed": "Šifrētā audio iestatīšana neizdevās. Savienojiet vēlreiz, lai mēģinātu atkārtoti.",
-    "beeFirmwareNeedsKey": "Jūsu {name} darbojas ar programmaparatūru v{version}, kas šifrē audio.\n\nOmi to var dekodēt, kad tai ir aproces audio atslēga: atveriet Ierīces iestatījumi, pieskarieties Bee audio atslēga, iegūstiet atslēgu ar Bee pieteikšanos vai ielīmējiet jau esošu atslēgu, pēc tam savienojiet vēlreiz.\n\nKamēr atslēga nav pievienota, audio ierakstīšana ar šo programmaparatūru nedarbosies."
+    "beeFirmwareNeedsKey": "Jūsu {name} darbojas ar programmaparatūru v{version}, kas šifrē audio.\n\nOmi to var dekodēt, kad tai ir aproces audio atslēga: atveriet Ierīces iestatījumi, pieskarieties Bee audio atslēga, iegūstiet atslēgu ar Bee pieteikšanos vai ielīmējiet jau esošu atslēgu, pēc tam savienojiet vēlreiz.\n\nKamēr atslēga nav pievienota, audio ierakstīšana ar šo programmaparatūru nedarbosies.",
+    "beeAudioKeyCopyTitle": "Vai kopēt atslēgu?",
+    "beeAudioKeyCopyBody": "Ikviens, kam ir šī atslēga, var atšifrēt jūsu aproces audio, un citas lietotnes var nolasīt starpliktuvi. Nekavējoties ielīmējiet to privātā vietā. Omi notīra starpliktuvi pēc 1 minūtes."
 }

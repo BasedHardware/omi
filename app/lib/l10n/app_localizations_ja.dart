@@ -17213,4 +17213,11 @@ class AppLocalizationsJa extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'お使いの $name はファームウェア v$version で動作しており、音声が暗号化されます。\n\nブレスレットのオーディオキーがあれば Omi で音声をデコードできます。デバイス設定を開き、Bee オーディオキーをタップして、Bee のログインでキーを取得するかお持ちのキーを貼り付けてから、再接続してください。\n\nキーを追加するまで、このファームウェアでは音声を録音できません。';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'キーをコピーしますか？';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'このキーを持っている人は誰でもブレスレットの音声を復号でき、他のアプリはクリップボードを読み取れます。すぐに他人に見られない場所に貼り付けてください。Omi は 1 分後にクリップボードを消去します。';
 }

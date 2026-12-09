@@ -17492,4 +17492,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return '$name cihazınız sesi şifreleyen v$version ürün yazılımını çalıştırıyor.\n\nOmi, bilekliğin ses anahtarına sahip olduğunda sesi çözebilir: Cihaz Ayarları bölümünü açın, Bee ses anahtarı seçeneğine dokunun, anahtarı Bee girişinizle alın veya elinizdeki anahtarı yapıştırın, ardından yeniden bağlanın.\n\nBir anahtar eklenene kadar bu ürün yazılımıyla ses kaydı çalışmaz.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Anahtar kopyalansın mı?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Bu anahtara sahip olan herkes bilekliğinizin sesini çözebilir ve diğer uygulamalar panoyu okuyabilir. Anahtarı hemen gizli bir yere yapıştırın. Omi panoyu 1 dakika sonra temizler.';
 }

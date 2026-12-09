@@ -17505,4 +17505,11 @@ class AppLocalizationsBs extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'Vaš $name koristi firmver v$version, koji šifrira zvuk.\n\nOmi ga može dekodirati kada dobije audio ključ narukvice: otvorite Postavke uređaja, dodirnite Bee audio ključ, preuzmite ključ putem Bee prijave ili zalijepite ključ koji već imate, a zatim se ponovo povežite.\n\nDok se ne doda ključ, snimanje zvuka neće raditi s ovim firmverom.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Kopirati ključ?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Svako ko ima ovaj ključ može dešifrovati zvuk s vaše narukvice, a druge aplikacije mogu čitati međuspremnik. Odmah ga zalijepite na privatno mjesto. Omi briše međuspremnik nakon 1 minute.';
 }

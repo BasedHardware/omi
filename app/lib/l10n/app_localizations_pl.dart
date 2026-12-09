@@ -17531,4 +17531,11 @@ class AppLocalizationsPl extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'Twoje urządzenie $name działa z oprogramowaniem układowym v$version, które szyfruje dźwięk.\n\nOmi może go dekodować, gdy ma klucz audio opaski: otwórz Ustawienia urządzenia, dotknij Klucz audio Bee, pobierz klucz, logując się do Bee, lub wklej klucz, który już masz, a następnie połącz ponownie.\n\nDopóki klucz nie zostanie dodany, nagrywanie dźwięku nie będzie działać z tym oprogramowaniem.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Skopiować klucz?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Każdy, kto ma ten klucz, może odszyfrować dźwięk z twojej opaski, a inne aplikacje mogą odczytać schowek. Od razu wklej go w prywatne miejsce. Omi wyczyści schowek po 1 minucie.';
 }

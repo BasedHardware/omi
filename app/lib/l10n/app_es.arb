@@ -5230,5 +5230,7 @@
     "beeEncryptionNoSessionNonce": "La pulsera no envió un nonce de sesión.",
     "beeEncryptionKeyDoesNotDecrypt": "El audio llega pero no se descifra. Probablemente la clave guardada no es de esta pulsera.",
     "beeEncryptionSetupFailed": "Falló la configuración del audio cifrado. Vuelve a conectar para intentarlo de nuevo.",
-    "beeFirmwareNeedsKey": "Tu {name} usa el firmware v{version}, que cifra el audio.\n\nOmi puede decodificarlo cuando tenga la clave de audio de la pulsera: abre Ajustes del dispositivo, toca Clave de audio de Bee, obtén la clave con tu inicio de sesión de Bee o pega una que ya tengas y vuelve a conectar.\n\nHasta que se añada una clave, la captura de audio no funcionará con este firmware."
+    "beeFirmwareNeedsKey": "Tu {name} usa el firmware v{version}, que cifra el audio.\n\nOmi puede decodificarlo cuando tenga la clave de audio de la pulsera: abre Ajustes del dispositivo, toca Clave de audio de Bee, obtén la clave con tu inicio de sesión de Bee o pega una que ya tengas y vuelve a conectar.\n\nHasta que se añada una clave, la captura de audio no funcionará con este firmware.",
+    "beeAudioKeyCopyTitle": "¿Copiar la clave?",
+    "beeAudioKeyCopyBody": "Cualquiera con esta clave puede descifrar el audio de tu pulsera, y otras apps pueden leer el portapapeles. Pégala enseguida en un lugar privado. Omi borra el portapapeles después de 1 minuto."
 }

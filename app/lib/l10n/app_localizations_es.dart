@@ -17540,4 +17540,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'Tu $name usa el firmware v$version, que cifra el audio.\n\nOmi puede decodificarlo cuando tenga la clave de audio de la pulsera: abre Ajustes del dispositivo, toca Clave de audio de Bee, obtén la clave con tu inicio de sesión de Bee o pega una que ya tengas y vuelve a conectar.\n\nHasta que se añada una clave, la captura de audio no funcionará con este firmware.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => '¿Copiar la clave?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Cualquiera con esta clave puede descifrar el audio de tu pulsera, y otras apps pueden leer el portapapeles. Pégala enseguida en un lugar privado. Omi borra el portapapeles después de 1 minuto.';
 }

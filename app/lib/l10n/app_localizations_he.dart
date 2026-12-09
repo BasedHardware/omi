@@ -17339,4 +17339,11 @@ class AppLocalizationsHe extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'ה-$name שלך פועל עם קושחה v$version, שמצפינה את השמע.\n\nOmi יכולה לפענח אותו אחרי שיהיה לה מפתח השמע של הצמיד: פתחו את הגדרות המכשיר, הקישו על מפתח שמע של Bee, אחזרו את המפתח עם ההתחברות ל-Bee או הדביקו מפתח שכבר יש לכם, ואז התחברו מחדש.\n\nעד שיתווסף מפתח, הקלטת שמע לא תעבוד עם הקושחה הזו.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'להעתיק את המפתח?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'כל מי שיש לו את המפתח הזה יכול לפענח את השמע מהצמיד שלך, ואפליקציות אחרות יכולות לקרוא את הלוח. כדאי להדביק אותו מיד במקום פרטי. Omi מנקה את הלוח אחרי דקה אחת.';
 }

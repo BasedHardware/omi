@@ -17369,4 +17369,11 @@ class AppLocalizationsAr extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'يعمل $name لديك بالبرنامج الثابت v$version، الذي يشفّر الصوت.\n\nيمكن لـ Omi فك ترميزه بعد الحصول على مفتاح الصوت الخاص بالسوار: افتح إعدادات الجهاز، واضغط على مفتاح صوت Bee، ثم اجلب المفتاح بتسجيل دخولك إلى Bee أو الصق مفتاحًا لديك، ثم أعد الاتصال.\n\nإلى أن يُضاف مفتاح، لن يعمل تسجيل الصوت مع هذا البرنامج الثابت.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'هل تريد نسخ المفتاح؟';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'يمكن لأي شخص لديه هذا المفتاح فك تشفير صوت سوارك، ويمكن للتطبيقات الأخرى قراءة الحافظة. الصقه فورًا في مكان خاص. يمسح Omi الحافظة بعد دقيقة واحدة.';
 }

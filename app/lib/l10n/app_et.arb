@@ -5230,5 +5230,7 @@
     "beeEncryptionNoSessionNonce": "Käevõru ei saatnud seansi nonce'i.",
     "beeEncryptionKeyDoesNotDecrypt": "Heli saabub, kuid seda ei õnnestu dekrüpteerida. Salvestatud võti ei kuulu tõenäoliselt sellele käevõrule.",
     "beeEncryptionSetupFailed": "Krüpteeritud heli seadistamine ebaõnnestus. Uuesti proovimiseks ühendage uuesti.",
-    "beeFirmwareNeedsKey": "Teie {name} kasutab püsivara v{version}, mis krüpteerib heli.\n\nOmi saab selle dekodeerida, kui tal on käevõru helivõti: avage Seadme seaded, puudutage valikut Bee helivõti, hankige võti oma Bee sisselogimisega või kleepige olemasolev võti ja ühendage seejärel uuesti.\n\nKuni võtit pole lisatud, ei tööta selle püsivaraga heli salvestamine."
+    "beeFirmwareNeedsKey": "Teie {name} kasutab püsivara v{version}, mis krüpteerib heli.\n\nOmi saab selle dekodeerida, kui tal on käevõru helivõti: avage Seadme seaded, puudutage valikut Bee helivõti, hankige võti oma Bee sisselogimisega või kleepige olemasolev võti ja ühendage seejärel uuesti.\n\nKuni võtit pole lisatud, ei tööta selle püsivaraga heli salvestamine.",
+    "beeAudioKeyCopyTitle": "Kas kopeerida võti?",
+    "beeAudioKeyCopyBody": "Igaüks, kellel on see võti, saab teie käevõru heli dekrüpteerida, ja teised rakendused saavad lõikelauda lugeda. Kleepige see kohe privaatsesse kohta. Omi tühjendab lõikelaua 1 minuti pärast."
 }

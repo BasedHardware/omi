@@ -5265,5 +5265,7 @@
     "beeEncryptionNoSessionNonce": "A pulseira não enviou um nonce de sessão.",
     "beeEncryptionKeyDoesNotDecrypt": "O áudio chega, mas não é descriptografado. A chave salva provavelmente não é desta pulseira.",
     "beeEncryptionSetupFailed": "Falha na configuração do áudio criptografado. Reconecte para tentar novamente.",
-    "beeFirmwareNeedsKey": "Seu {name} está com o firmware v{version}, que criptografa o áudio.\n\nO Omi consegue decodificá-lo quando tiver a chave de áudio da pulseira: abra Configurações do dispositivo, toque em Chave de áudio do Bee, obtenha a chave com seu login do Bee ou cole uma que você já tenha e conecte novamente.\n\nAté que uma chave seja adicionada, a captura de áudio não funcionará com este firmware."
+    "beeFirmwareNeedsKey": "Seu {name} está com o firmware v{version}, que criptografa o áudio.\n\nO Omi consegue decodificá-lo quando tiver a chave de áudio da pulseira: abra Configurações do dispositivo, toque em Chave de áudio do Bee, obtenha a chave com seu login do Bee ou cole uma que você já tenha e conecte novamente.\n\nAté que uma chave seja adicionada, a captura de áudio não funcionará com este firmware.",
+    "beeAudioKeyCopyTitle": "Copiar a chave?",
+    "beeAudioKeyCopyBody": "Qualquer pessoa com esta chave pode descriptografar o áudio da sua pulseira, e outros apps podem ler a área de transferência. Cole-a imediatamente em um lugar privado. O Omi limpa a área de transferência após 1 minuto."
 }

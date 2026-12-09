@@ -17223,4 +17223,11 @@ class AppLocalizationsKo extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return '$name에서 오디오를 암호화하는 펌웨어 v$version이(가) 실행 중입니다.\n\n팔찌의 오디오 키가 있으면 Omi에서 디코딩할 수 있습니다. 기기 설정을 열고 Bee 오디오 키를 탭한 다음, Bee 로그인으로 키를 가져오거나 이미 있는 키를 붙여넣고 다시 연결하세요.\n\n키를 추가하기 전까지는 이 펌웨어에서 오디오 녹음이 작동하지 않습니다.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => '키를 복사할까요?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      '이 키가 있는 사람은 누구나 팔찌의 오디오를 복호화할 수 있고, 다른 앱은 클립보드를 읽을 수 있습니다. 바로 다른 사람이 볼 수 없는 곳에 붙여넣으세요. Omi는 1분 후에 클립보드를 지웁니다.';
 }

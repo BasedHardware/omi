@@ -17553,4 +17553,11 @@ class AppLocalizationsRo extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'Dispozitivul tău $name rulează firmware-ul v$version, care criptează audio.\n\nOmi îl poate decoda după ce are cheia audio a brățării: deschide Setări dispozitiv, atinge Cheie audio Bee, obține cheia cu contul tău Bee sau lipește una pe care o ai deja, apoi reconectează-te.\n\nPână când se adaugă o cheie, înregistrarea audio nu va funcționa cu acest firmware.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Copiezi cheia?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Oricine are această cheie poate decripta audio de la brățara ta, iar alte aplicații pot citi clipboardul. Lipește-o imediat într-un loc privat. Omi golește clipboardul după 1 minut.';
 }

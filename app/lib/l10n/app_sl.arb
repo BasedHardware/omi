@@ -12736,5 +12736,7 @@
     "beeEncryptionNoSessionNonce": "Zapestnica ni poslala enkratnika seje (nonce).",
     "beeEncryptionKeyDoesNotDecrypt": "Zvok prihaja, vendar se ne dešifrira. Shranjeni ključ verjetno ni od te zapestnice.",
     "beeEncryptionSetupFailed": "Nastavitev šifriranega zvoka ni uspela. Znova se povežite za nov poskus.",
-    "beeFirmwareNeedsKey": "Vaša naprava {name} uporablja vdelano programsko opremo v{version}, ki šifrira zvok.\n\nOmi ga lahko dekodira, ko ima zvočni ključ zapestnice: odprite Nastavitve naprave, tapnite Zvočni ključ Bee, pridobite ključ s prijavo v Bee ali prilepite ključ, ki ga že imate, nato se znova povežite.\n\nDokler ključ ni dodan, snemanje zvoka s to programsko opremo ne bo delovalo."
+    "beeFirmwareNeedsKey": "Vaša naprava {name} uporablja vdelano programsko opremo v{version}, ki šifrira zvok.\n\nOmi ga lahko dekodira, ko ima zvočni ključ zapestnice: odprite Nastavitve naprave, tapnite Zvočni ključ Bee, pridobite ključ s prijavo v Bee ali prilepite ključ, ki ga že imate, nato se znova povežite.\n\nDokler ključ ni dodan, snemanje zvoka s to programsko opremo ne bo delovalo.",
+    "beeAudioKeyCopyTitle": "Želite kopirati ključ?",
+    "beeAudioKeyCopyBody": "Kdorkoli ima ta ključ, lahko dešifrira zvok z vaše zapestnice, druge aplikacije pa lahko berejo odložišče. Takoj ga prilepite na zasebno mesto. Omi izprazni odložišče po 1 minuti."
 }

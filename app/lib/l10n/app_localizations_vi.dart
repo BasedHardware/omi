@@ -17476,4 +17476,11 @@ class AppLocalizationsVi extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return '$name của bạn đang chạy firmware v$version, phiên bản mã hóa âm thanh.\n\nOmi có thể giải mã khi có khóa âm thanh của vòng đeo tay: mở Cài đặt thiết bị, nhấn Khóa âm thanh Bee, lấy khóa bằng tài khoản Bee hoặc dán khóa bạn đã có, rồi kết nối lại.\n\nCho đến khi thêm khóa, tính năng thu âm sẽ không hoạt động với firmware này.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Sao chép khóa?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Bất kỳ ai có khóa này đều có thể giải mã âm thanh từ vòng đeo tay của bạn, và các ứng dụng khác có thể đọc bảng nhớ tạm. Hãy dán khóa vào một nơi riêng tư ngay. Omi sẽ xóa bảng nhớ tạm sau 1 phút.';
 }

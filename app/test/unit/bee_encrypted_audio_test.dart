@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +6,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices/bee_key_store.dart';
 import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/bee_protocol.dart';
+import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 
 // Test vectors below were generated with Python's `cryptography` package
@@ -33,6 +35,76 @@ class _NullTransport extends DeviceTransport {
   @override
   Future<void> dispose() async {}
 }
+
+/// A bracelet that answers the handshake's control commands. Replies use the
+/// firmware's framing: status 0x8000, the command id, then the payload.
+class _FakeBeeTransport extends DeviceTransport {
+  _FakeBeeTransport({required this.sealed, this.secureId = const [1, 2, 3, 4, 5, 6, 7, 8], this.dropOn});
+
+  final bool sealed;
+  final List<int> secureId;
+
+  /// Command after which the link drops instead of answering.
+  final int? dropOn;
+
+  final _control = StreamController<List<int>>.broadcast();
+  final _state = StreamController<DeviceTransportState>.broadcast(sync: true);
+  final writes = <int>[];
+  List<int>? installedToken;
+  int audioSubscriptions = 0;
+
+  void emit(DeviceTransportState s) => _state.add(s);
+
+  List<int>? _payloadFor(int cmd) => switch (cmd) {
+        beeCmdGetSecureIds => [...secureId, sealed ? 1 : 0],
+        beeCmdSetEncryptionKey => const [],
+        beeCmdGetSessionNonce => vNonce,
+        beeCmdGetDeviceState => const [1, 1],
+        _ => null,
+      };
+
+  @override
+  String get deviceId => 'test-bee-device';
+  @override
+  Future<void> connect() async {}
+  @override
+  Future<void> disconnect() async {}
+  @override
+  Future<bool> isConnected() async => true;
+  @override
+  Future<bool> ping() async => true;
+  @override
+  Stream<List<int>> getCharacteristicStream(String s, String c) {
+    if (c == beeAudioCharacteristicUuid) {
+      audioSubscriptions++;
+      return const Stream.empty();
+    }
+    return _control.stream;
+  }
+
+  @override
+  Future<List<int>> readCharacteristic(String s, String c) async => [];
+  @override
+  Future<void> writeCharacteristic(String s, String c, List<int> d) async {
+    final cmd = d[0] | (d[1] << 8);
+    writes.add(cmd);
+    if (cmd == beeCmdSetEncryptionKey) installedToken = d.sublist(2);
+    if (cmd == dropOn) {
+      emit(DeviceTransportState.disconnected);
+      return;
+    }
+    final payload = _payloadFor(cmd);
+    if (payload == null) return;
+    scheduleMicrotask(() => _control.add([0x00, 0x80, cmd & 0xFF, cmd >> 8, ...payload]));
+  }
+
+  @override
+  Stream<DeviceTransportState> get connectionStateStream => _state.stream;
+  @override
+  Future<void> dispose() async {}
+}
+
+const _handshakeCommands = [beeCmdGetSecureIds, beeCmdSetEncryptionKey, beeCmdGetSessionNonce, beeCmdGetDeviceState];
 
 List<int> _hex(String s) => [for (var i = 0; i < s.length; i += 2) int.parse(s.substring(i, i + 2), radix: 16)];
 
@@ -251,6 +323,101 @@ void main() {
         frames.addAll(conn.processAudioFrames(p));
       }
       expect(frames, vStreamFrames);
+    });
+  });
+
+  group('handshake', () {
+    const id = 'hs-bee';
+    late _FakeBeeTransport transport;
+    late BeeDeviceConnection conn;
+
+    Future<bool> run(String firmware) => conn.debugFinishSetup(firmware);
+    BeeEncryptionStatus? status() => BeeDeviceConnection.encryptionStatus.value[id];
+
+    void connectTo(_FakeBeeTransport t) {
+      transport = t;
+      conn = BeeDeviceConnection(BtDevice(id: id, name: 'Bee', type: DeviceType.bee, rssi: -40), t);
+      t.emit(DeviceTransportState.connected);
+    }
+
+    setUp(() {
+      BeeKeyStore.backendForTesting = InMemoryBeeSecureBackend();
+      BeeDeviceConnection.encryptionStatus.value = const {};
+    });
+
+    test('installs the token on an unsealed bracelet, then subscribes', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+      connectTo(_FakeBeeTransport(sealed: false));
+      expect(await run('0.6.1'), isTrue);
+      expect(transport.writes, _handshakeCommands);
+      expect(transport.installedToken, vToken);
+      expect(status(), BeeEncryptionStatus.ready);
+      expect(conn.isEncryptedStream, isTrue);
+      expect(transport.audioSubscriptions, 1);
+    });
+
+    test('reuses the key a sealed bracelet already has', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+      connectTo(_FakeBeeTransport(sealed: true));
+      expect(await run('0.6.1'), isTrue);
+      expect(transport.writes, [beeCmdGetSecureIds, beeCmdGetSessionNonce, beeCmdGetDeviceState]);
+      expect(status(), BeeEncryptionStatus.ready);
+    });
+
+    test('never installs another bracelet\'s token', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+      connectTo(_FakeBeeTransport(sealed: false, secureId: const [9, 9, 9, 9, 9, 9, 9, 9]));
+      expect(await run('0.6.1'), isTrue);
+      expect(transport.writes, [beeCmdGetSecureIds]);
+      expect(transport.installedToken, isNull);
+      expect(status(), BeeEncryptionStatus.wrongDevice);
+      expect(BeeDeviceConnection.secureDeviceIds.value[id], '0909090909090909');
+      // Still subscribes, so the bracelet doesn't hold audio back.
+      expect(transport.audioSubscriptions, 1);
+    });
+
+    test('a sealed bracelet with no key reports sealedNoKey', () async {
+      connectTo(_FakeBeeTransport(sealed: true));
+      expect(await run('0.6.1'), isTrue);
+      expect(transport.writes, [beeCmdGetSecureIds]);
+      expect(status(), BeeEncryptionStatus.sealedNoKey);
+    });
+
+    test('a bare key cannot be installed on an unsealed bracelet', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vKey)!);
+      connectTo(_FakeBeeTransport(sealed: false));
+      expect(await run('0.6.1'), isTrue);
+      expect(transport.writes, [beeCmdGetSecureIds]);
+      expect(status(), BeeEncryptionStatus.needsFullToken);
+    });
+
+    test('a link that drops mid-handshake sends nothing more and does not subscribe', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+      connectTo(_FakeBeeTransport(sealed: false, dropOn: beeCmdGetSecureIds));
+      expect(await run('0.6.1'), isFalse);
+      expect(transport.writes, [beeCmdGetSecureIds]);
+      expect(transport.installedToken, isNull);
+      expect(transport.audioSubscriptions, 0);
+    });
+
+    test('a reconnect during the handshake stops the old run', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+      final t = _FakeBeeTransport(sealed: false, dropOn: beeCmdGetSecureIds);
+      connectTo(t);
+      final result = run('0.6.1');
+      // The link comes back before the old handshake's reply would have arrived.
+      t.emit(DeviceTransportState.connected);
+      expect(await result, isFalse);
+      expect(t.writes, [beeCmdGetSecureIds]);
+    });
+
+    test('firmware before 0.6.1 skips the handshake', () async {
+      connectTo(_FakeBeeTransport(sealed: false));
+      expect(await run('0.6.0'), isTrue);
+      expect(transport.writes, isEmpty);
+      expect(conn.isEncryptedStream, isFalse);
+      expect(status(), isNull);
+      expect(transport.audioSubscriptions, 1);
     });
   });
 

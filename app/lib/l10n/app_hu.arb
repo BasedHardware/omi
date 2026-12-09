@@ -5326,5 +5326,7 @@
     "beeEncryptionNoSessionNonce": "A karkötő nem küldött munkamenet-nonce-ot.",
     "beeEncryptionKeyDoesNotDecrypt": "Hang érkezik, de nem fejthető vissza. A mentett kulcs valószínűleg nem ehhez a karkötőhöz tartozik.",
     "beeEncryptionSetupFailed": "A titkosított hang beállítása sikertelen. Csatlakozz újra, és próbáld meg ismét.",
-    "beeFirmwareNeedsKey": "A(z) {name} eszközöd a v{version} firmware-t futtatja, amely titkosítja a hangot.\n\nAz Omi akkor tudja dekódolni, ha megvan a karkötő hangkulcsa: nyisd meg az Eszköz beállításai menüt, koppints a Bee hangkulcs elemre, kérd le a kulcsot a Bee-bejelentkezéseddel, vagy illessz be egy meglévőt, majd csatlakozz újra.\n\nAmíg nincs kulcs hozzáadva, a hangrögzítés nem működik ezzel a firmware-rel."
+    "beeFirmwareNeedsKey": "A(z) {name} eszközöd a v{version} firmware-t futtatja, amely titkosítja a hangot.\n\nAz Omi akkor tudja dekódolni, ha megvan a karkötő hangkulcsa: nyisd meg az Eszköz beállításai menüt, koppints a Bee hangkulcs elemre, kérd le a kulcsot a Bee-bejelentkezéseddel, vagy illessz be egy meglévőt, majd csatlakozz újra.\n\nAmíg nincs kulcs hozzáadva, a hangrögzítés nem működik ezzel a firmware-rel.",
+    "beeAudioKeyCopyTitle": "Kimásolod a kulcsot?",
+    "beeAudioKeyCopyBody": "Bárki, akinél ez a kulcs van, visszafejtheti a karkötőd hangját, és más alkalmazások is olvashatják a vágólapot. Azonnal illeszd be egy privát helyre. Az Omi 1 perc múlva törli a vágólapot."
 }

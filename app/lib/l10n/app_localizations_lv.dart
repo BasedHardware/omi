@@ -17513,4 +17513,11 @@ class AppLocalizationsLv extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'Jūsu $name darbojas ar programmaparatūru v$version, kas šifrē audio.\n\nOmi to var dekodēt, kad tai ir aproces audio atslēga: atveriet Ierīces iestatījumi, pieskarieties Bee audio atslēga, iegūstiet atslēgu ar Bee pieteikšanos vai ielīmējiet jau esošu atslēgu, pēc tam savienojiet vēlreiz.\n\nKamēr atslēga nav pievienota, audio ierakstīšana ar šo programmaparatūru nedarbosies.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Vai kopēt atslēgu?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Ikviens, kam ir šī atslēga, var atšifrēt jūsu aproces audio, un citas lietotnes var nolasīt starpliktuvi. Nekavējoties ielīmējiet to privātā vietā. Omi notīra starpliktuvi pēc 1 minūtes.';
 }

@@ -17472,4 +17472,11 @@ class AppLocalizationsCs extends AppLocalizations {
   String beeFirmwareNeedsKey(String name, String version) {
     return 'Váš $name používá firmware v$version, který šifruje zvuk.\n\nOmi ho dokáže dekódovat, jakmile bude mít zvukový klíč náramku: otevřete Nastavení zařízení, klepněte na Zvukový klíč Bee, získejte klíč přihlášením k Bee nebo vložte klíč, který už máte, a pak se znovu připojte.\n\nDokud nebude klíč přidán, záznam zvuku s tímto firmwarem nebude fungovat.';
   }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Zkopírovat klíč?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Kdokoli s tímto klíčem může dešifrovat zvuk z vašeho náramku a ostatní aplikace mohou číst schránku. Hned ho vložte na soukromé místo. Omi schránku vymaže po 1 minutě.';
 }
