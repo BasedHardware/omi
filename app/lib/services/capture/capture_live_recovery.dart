@@ -357,12 +357,36 @@ extension _CaptureLiveRecovery on CaptureController {
     _publishCaptureChange();
   }
 
+  /// Pause (app, quick action, Siri or pendant double-press).
+  Future<void> _pauseReporting(CaptureEvent event, CaptureMuteSource source) async {
+    final wasPaused = isPaused;
+    final outcome = await _capture.dispatch(event);
+    outcome.throwIfFailed();
+    _reportMuteToggled(source, wasPaused: wasPaused);
+  }
+
+  /// `Recording Mute Toggled`, once per mute or unmute that took effect, whichever path asked.
+  /// The pendant's own state is read mid-transition (a phone recording handing back to the
+  /// pendant), before the new owner is published: it is always the device, and every other
+  /// path reads the staged owner.
+  void _reportMuteToggled(CaptureMuteSource source, {required bool wasPaused}) {
+    if (isPaused == wasPaused) return;
+    final phone = source != CaptureMuteSource.pendantState && _capture.stagedReadModel.liveOwnerName == 'phone';
+    PlatformManager.instance.analytics.recordingMuteToggled(
+      muted: isPaused,
+      recordingType: phone ? 'phone' : 'device',
+      source: source.wireName,
+    );
+  }
+
   /// Resume (app, quick action or pendant double-press). Muted with no paused
   /// session, Resume only clears the mute, so also start the idle pendant.
-  Future<void> _resumeStartingIdlePendant(CaptureEvent event) async {
+  Future<void> _resumeStartingIdlePendant(CaptureEvent event, CaptureMuteSource source) async {
+    final wasPaused = isPaused;
     final idleMuted = isPaused && _recordingDevice != null && _capture.readModel.phase == CapturePhase.idle;
     final outcome = await _dispatchWithResumeFence(event);
     outcome.throwIfFailed();
+    _reportMuteToggled(source, wasPaused: wasPaused);
     final device = _recordingDevice;
     if (!idleMuted || _captureControllerDisposed || device == null || isPaused) return;
     if (_liveRecovery.deviceStoppedByCaller || _pendantSuspension != null) return;

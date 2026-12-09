@@ -3,8 +3,8 @@
 Each workload's env is read from the config that deploys it (runtime_env.yaml for Cloud Run, the GKE chart
 values, the batch-pipeline-worker chart render, the messaging job spec), the cutover setting from the PR's
 table is applied, and every client seam is built. A client on the production project must land on the listed
-database; any other client is a dev-local client and must stay on its own default database. Nothing may raise.
-Without the cutover setting every client stays on ``(default)``.
+database; any other client is a dev-local client and must stay on its own default database.
+Without the cutover setting, clients targeting the production project must refuse to start.
 """
 
 import json
@@ -13,6 +13,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import google.auth
 import pytest
 import yaml
 
@@ -187,6 +188,8 @@ def _build_every_seam(monkeypatch, env: dict[str, str]) -> list[dict]:
     monkeypatch.setattr(_client.firestore, 'Client', _FakeClient)
     monkeypatch.setattr(_client, '_firestore_client', None)
     monkeypatch.setattr(google_credentials, '_write_credentials_file', lambda raw: None)
+    # Dev compute can derive its project from the attached identity rather than an env var.
+    monkeypatch.setattr(google.auth, 'default', lambda: (None, 'based-hardware-dev'))
     from google.oauth2 import service_account
 
     monkeypatch.setattr(service_account.Credentials, 'from_service_account_info', lambda info: object())
@@ -224,10 +227,10 @@ def test_every_workload_builds_its_prod_clients_on_the_listed_db_when_switched(m
 
 
 @pytest.mark.parametrize('environment', ['prod', 'dev'])
-def test_every_workload_stays_on_the_default_db_until_switched(monkeypatch, environment):
-    for name, env in _workloads(environment, switched=False).items():
-        for kwargs in _build_every_seam(monkeypatch, env):
-            assert 'database' not in kwargs, (name, kwargs)
+def test_every_workload_refuses_production_firestore_without_a_named_database(monkeypatch, environment):
+    for env in _workloads(environment, switched=False).values():
+        with pytest.raises(RuntimeError, match='requires FIRESTORE_DATABASE_ID'):
+            _build_every_seam(monkeypatch, env)
 
 
 def test_data_plane_switch_retargets_only_prod_project_clients(monkeypatch):
@@ -318,15 +321,14 @@ def test_batch_worker_chart_refuses_the_prod_switch_in_dev():
     assert result.returncode != 0 and 'firestoreDataPlaneDatabaseId' in result.stderr
 
 
-_DATABASE_VARIABLE = "${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}"
+_DEV_DATABASE = "${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}"
+_MIXED_DATABASE = (
+    "${{ github.event.inputs.environment == 'prod' && 'omi-uc1' || vars.FIRESTORE_DATABASE_ID || '(default)' }}"
+)
 
 
 def test_index_gates_and_reconcilers_follow_the_database_variable():
-    """SCA-6184: the readiness gates and index reconcilers check the database the runtimes use.
-
-    The prod-environment variable FIRESTORE_DATABASE_ID (also read by desktop promote and the FinOps
-    job) moves them together at the cutover; unset, they stay on (default).
-    """
+    """Production checks omi-uc1 and development retains its existing database selection."""
     workflows = BACKEND.parent / '.github' / 'workflows'
     gates = 0
     loader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
@@ -339,7 +341,10 @@ def test_index_gates_and_reconcilers_follow_the_database_variable():
             for idx, step in enumerate(steps):
                 if str(step.get('uses', '')).endswith('/actions/firestore-readiness'):
                     gates += 1
-                    assert step['with'].get('database') == _DATABASE_VARIABLE, (path.name, step.get('name'))
+                    expected = {'prod': 'omi-uc1', 'development': _DEV_DATABASE}.get(
+                        job['environment'], _MIXED_DATABASE
+                    )
+                    assert step['with'].get('database') == expected, (path.name, step.get('name'))
                     # Ensure the workflow sparse-checkout staging .github/firestore-workflow includes runtime_env.yaml
                     # so expected_prod_manifest_database() reads the real prod manifest instead of failing closed.
                     checkout_steps = [
@@ -364,9 +369,19 @@ def test_index_gates_and_reconcilers_follow_the_database_variable():
                             'cone-mode sparse-checkout entries must be directories, not file paths',
                         )
     assert gates >= 16
-    indexes = (workflows / 'gcp_firestore_indexes.yml').read_text()
-    project_args = indexes.count('--project "${{ vars.RUNTIME_GCP_PROJECT_ID }}"')
-    assert project_args and indexes.count(f'--database "{_DATABASE_VARIABLE}"') == project_args
+    indexes = yaml.load((workflows / 'gcp_firestore_indexes.yml').read_text(), Loader=loader)
+    for job_name, database in {
+        'reconcile_composite_indexes': _MIXED_DATABASE,
+        'reconcile_development_composite_indexes': _DEV_DATABASE,
+        'apply_field_exemptions': TARGET,
+    }.items():
+        commands = [step.get('run', '') for step in indexes['jobs'][job_name]['steps']]
+        commands = [command for command in commands if '--project "${{ vars.RUNTIME_GCP_PROJECT_ID }}"' in command]
+        assert commands
+        for command in commands:
+            assert command.count(f'--database "{database}"') == command.count(
+                '--project "${{ vars.RUNTIME_GCP_PROJECT_ID }}"'
+            )
 
 
 def test_reconcilers_fail_closed_when_prod_database_disagrees_with_manifest(monkeypatch, tmp_path):
@@ -402,8 +417,10 @@ def test_reconcilers_fail_closed_when_prod_database_disagrees_with_manifest(monk
     assert field_reconciler.main() == 1
 
 
-def test_workflow_validator_rejects_hardcoded_default_database_in_readiness_gate():
+@pytest.mark.parametrize('invalid_database', [None, '(default)', _DEV_DATABASE])
+def test_workflow_validators_reject_legacy_prod_readiness_database(invalid_database):
     """SCA-6184 (panel F2): workflow validation rejects omitted or hardcoded '(default)' readiness gate database."""
+    from scripts import firestore_workflow_policy as policy
     from scripts.runtime_env_validation import workflows as workflow_validator
 
     loader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
@@ -411,7 +428,14 @@ def test_workflow_validator_rejects_hardcoded_default_database_in_readiness_gate
     parsed = yaml.load(workflow_path.read_text(), Loader=loader)
     steps = parsed['jobs']['firestore_readiness']['steps']
     gate = next(s for s in steps if str(s.get('uses', '')).endswith('/actions/firestore-readiness'))
-    gate['with']['database'] = '(default)'
+    if invalid_database is None:
+        del gate['with']['database']
+    else:
+        gate['with']['database'] = invalid_database
+    violations = policy.workflow_gate_violations(
+        yaml.dump(parsed), name=workflow_path.name, dockerfiles=policy._runtime_images(BACKEND.parent)
+    )
+    assert any('must use the runtime database' in violation for violation in violations)
     errors = workflow_validator._validate_firestore_readiness_workflow_contract(
         str(workflow_path), parsed, workflow_root=BACKEND.parent
     )

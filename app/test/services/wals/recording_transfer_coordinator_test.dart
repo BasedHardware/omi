@@ -1006,19 +1006,28 @@ void main() {
     });
   });
 
-  group('locked_uplink_park backlog hold (SCA-7213)', () {
-    test('a parked uplink holds background backlog and drains fresh phone audio only', () async {
+  group('locked_uplink_park upload hold (SCA-7213, SCA-7247)', () {
+    test('a parked uplink holds background HTTP reconcile and uploads while preserving device discovery', () async {
       final harness = _TransferHarness();
       addTearDown(harness.dispose);
       harness.coordinator.holdsBacklogForParkedUplink = () => true;
       harness.coordinator.setForeground(false);
-      for (final trigger in [WakeTrigger.ringChunkDurable, WakeTrigger.watchdog, WakeTrigger.periodic]) {
+      for (final trigger in [
+        WakeTrigger.ringChunkDurable,
+        WakeTrigger.watchdog,
+        WakeTrigger.periodic,
+        WakeTrigger.liveTailDurable,
+        WakeTrigger.mobileBatchReady,
+        WakeTrigger.connectivityRestored,
+      ]) {
         harness.backlog.add('wal-${trigger.name}');
         await harness.coordinator.wake(trigger);
       }
+      expect(harness.retryBudgetResets, 1, reason: 'local retry-budget reset still runs on connectivity restore');
+      expect(harness.reconcilePasses, 0, reason: 'HTTP reconcile waits for parked burst or unpark');
       expect(harness.drainPasses, 0);
-      expect(harness.liveCaptureDrainPasses, 3);
-      expect(harness.discoveryPasses, 3, reason: 'device custody discovery is never held');
+      expect(harness.liveCaptureDrainPasses, 0, reason: 'live-capture WALs wait for parked burst or unpark');
+      expect(harness.discoveryPasses, 3, reason: 'device custody discovery on backlog wakes is never held');
     });
 
     test('the parked burst drains the held backlog without device discovery', () async {

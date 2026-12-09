@@ -284,15 +284,18 @@ class PostgresStore:
             ).fetchall()
         return [row[0] for row in rows]
 
-    def allowance_page(self, owner_key: str | None, after, limit: int) -> list[str]:
+    def allowance_page(self, owner_key: str | None, after, limit: int, *, before=None) -> list[str]:
         with self._read_conn() as conn:
             rows = conn.execute(
                 "SELECT key FROM jobs WHERE namespace=%s AND state='allowance_held' "
+                "AND (%s::float8 IS NULL OR capture_at < %s) "
                 "AND (%s::text IS NULL OR owner_key=%s) "
                 "AND (%s::float8 IS NULL OR (capture_at, key COLLATE \"C\") > (%s, %s)) "
                 'ORDER BY capture_at, key COLLATE "C" LIMIT %s',
                 (
                     self.namespace,
+                    before,
+                    before,
                     owner_key,
                     owner_key,
                     after[0] if after else None,
@@ -569,7 +572,7 @@ class PostgresStore:
     def control_candidates(
         self, priority: int, pool: str, now: float, *, worker_id: str = '', fanout: int | None = None
     ) -> list[str]:
-        if priority not in (0, 1, 2) or pool not in {'batch', 'live'}:
+        if priority not in (0, 1, 2, 3) or pool not in {'batch', 'live'}:
             raise ValueError('bounded priority and pool required')
         p, at = f'p{priority}', f'p{priority}_{pool}_at'
         with self._read_conn() as conn:
@@ -882,7 +885,7 @@ class PostgresStore:
             )
 
     def service_frontier_in(self, conn: Any, priority: int) -> float:
-        if priority not in (0, 1, 2):
+        if priority not in (0, 1, 2, 3):
             raise ValueError('bounded priority required')
         psycopg_sql = sql()
         query = psycopg_sql.SQL('SELECT max({}) FROM control WHERE namespace = %s').format(

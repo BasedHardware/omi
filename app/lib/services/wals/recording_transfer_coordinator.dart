@@ -725,6 +725,22 @@ class RecordingTransferCoordinator {
         await _onConnectivityRestored?.call();
         if (expired()) return;
       }
+      final heldForPark = !_foreground && _holdsBacklogForParkedUplink(trigger);
+      if (heldForPark) {
+        // The live uplink is parked so Wi-Fi can sleep across the 150 s interval.
+        // Skip HTTP reconcile and all background uploads (both historical and newly
+        // sealed live-capture WALs); local connectivity recovery and device custody
+        // discovery still run, and all audio uploads together on the next
+        // parkedUplinkBurst or unpark.
+        if (canDrainBacklog()) {
+          await _discover();
+          if (expired()) return;
+          await _refreshPending();
+          if (expired()) return;
+        }
+        UploadTrace.instance.noteGate('background');
+        return;
+      }
       // Uploaded jobs are resolved before a whole-WAL drain can offer any
       // retryable bytes. `syncAll` only uploads `miss`, preserving job ids.
       // Reconciling only resolves work already on the server, so a failure here
@@ -748,12 +764,6 @@ class RecordingTransferCoordinator {
       }
 
       var backlog = canDrainBacklog();
-      if (backlog && !_foreground && _holdsBacklogForParkedUplink(trigger)) {
-        // The live uplink is parked so the radio can sleep; historical audio is safe on disk and
-        // uploads in the next parked burst (or at unpark). Fresh phone audio still drains now.
-        UploadTrace.instance.noteGate('background');
-        backlog = false;
-      }
       final backlogPaced = _backlogPaced;
       if (backlog && !_foreground && backlogPaced != null) {
         // Hot or unplugged in Low Power Mode: upload only recent phone audio; the backlog waits for a

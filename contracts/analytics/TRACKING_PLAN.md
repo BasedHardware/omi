@@ -185,9 +185,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | upgradeBillingProvider | Upgrade Billing Provider | provider, stage, billing_interval | active | subscription-funnel |
 | subscriptionPlanChanged | Subscription Plan Changed | previous_plan, new_plan, billing_interval, change_source | active | subscription-funnel |
 | subscriptionCancelReasonSelected | Subscription Cancel Reason Selected | reason | active | subscription-funnel |
-| subscriptionCancelConfirmed | Subscription Cancel Confirmed | reason, has_details | active | subscription-funnel |
-| subscriptionCancelKeptPlan | Subscription Cancel Kept Plan | step, reason | active | subscription-funnel |
-| subscriptionCancelAbandoned | Subscription Cancel Abandoned | step, reason | active | subscription-funnel |
+| subscriptionCancelConfirmed | Subscription Cancel Confirmed | reason, has_details, trial_notice | active | subscription-funnel |
+| subscriptionCancelKeptPlan | Subscription Cancel Kept Plan | step, reason, trial_notice | active | subscription-funnel |
+| subscriptionCancelAbandoned | Subscription Cancel Abandoned | step, reason, trial_notice | active | subscription-funnel |
 | subscriptionYearlySwitchShown | Subscription Yearly Switch Shown | surface | active | subscription-funnel |
 | subscriptionYearlySwitchOpened | Subscription Yearly Switch Opened | surface | active | subscription-funnel |
 | subscriptionYearlySwitchConfirmed | Subscription Yearly Switch Confirmed | surface | active | subscription-funnel |
@@ -226,9 +226,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | livePreviewNotes | Live Preview Notes | engine, outcome, latency_ms, bullet_count | active | live-preview |
 | walReceiptRecovery | WAL Receipt Recovery | outcome, bytes_avoided | active | wal-receipt-recovery |
 | walUploadRefused | WAL Upload Refused | reason, status_code | active | wal-upload-refusals |
-| subscriptionPaymentIssueShown | Subscription Payment Issue Shown | none | active | subscription-payment-recovery |
-| subscriptionPaymentIssueUpdateTapped | Subscription Payment Issue Update Tapped | none | active | subscription-payment-recovery |
-| subscriptionPaymentIssuePortalOpened | Subscription Payment Issue Portal Opened | none | active | subscription-payment-recovery |
+| subscriptionPaymentIssueShown | Subscription Payment Issue Shown | trial_charge_declined | active | subscription-payment-recovery |
+| subscriptionPaymentIssueUpdateTapped | Subscription Payment Issue Update Tapped | trial_charge_declined | active | subscription-payment-recovery |
+| subscriptionPaymentIssuePortalOpened | Subscription Payment Issue Portal Opened | trial_charge_declined | active | subscription-payment-recovery |
 | subscriptionPaymentIssueMonthlyShown | Subscription Payment Issue Monthly Shown | none | active | subscription-payment-recovery |
 | subscriptionPaymentIssueMonthlyTapped | Subscription Payment Issue Monthly Tapped | none | active | subscription-payment-recovery |
 | subscriptionPaymentIssueMonthlySwitched | Subscription Payment Issue Monthly Switched | none | active | subscription-payment-recovery |
@@ -238,7 +238,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | planMinutesWarningShown | Plan Minutes Warning Shown | threshold | active | plan-minutes-warning |
 | planMinutesWarningTapped | Plan Minutes Warning Tapped | threshold | active | plan-minutes-warning |
 | planMinutesWarningDismissed | Plan Minutes Warning Dismissed | threshold | active | plan-minutes-warning |
-| mobileDeviceHealthDailyRingRead | Mobile Device Health Daily | disconnects_during_ring_read, disconnects_with_ring_read_state, ring_read_disconnect_rssi_below_minus90, ring_read_disconnect_rssi_minus90_to_minus80, ring_read_disconnect_rssi_minus80_to_minus60, ring_read_disconnect_rssi_at_least_minus60, ring_read_disconnect_rssi_unknown | active | pendant-ring-read-disconnects |
+| mobileDeviceHealthDailyRingRead | Mobile Device Health Daily | disconnects_during_ring_read, disconnects_with_ring_read_state, ring_read_disconnect_rssi_below_minus90, ring_read_disconnect_rssi_minus90_to_minus80, ring_read_disconnect_rssi_minus80_to_minus60, ring_read_disconnect_rssi_at_least_minus60, ring_read_disconnect_rssi_unknown | active | pendant-ring-read-disconnects, device-link-build-health |
 | walStopDrain | WAL Stop Drain | late_frames_indexed, result | active | wal-stop-drain |
 | orphanAudioRecovery | Orphan Audio Recovery | class_working_count, class_working_bytes, class_unparseable_count, class_unparseable_bytes, class_recoverable_count, class_recoverable_bytes, class_expired_count, class_expired_bytes, class_owner_unknown_count, class_owner_unknown_bytes, age_0_7_count, age_0_7_bytes, age_8_14_count, age_8_14_bytes, age_15_28_count, age_15_28_bytes, age_29_45_count, age_29_45_bytes, age_over_45_count, age_over_45_bytes, age_unknown_count, age_unknown_bytes, adopted, changed, referenced, passCap, dailyCap, pressureCap, result, census_complete, expired_since_census, outside_documents | active | orphan-audio-recovery |
 | orphanAudioReclaim | Orphan Audio Reclaim | deleted_files, deleted_bytes, working, unknown_capture_time, capture_too_young, mtime_too_young, outside_documents, pass_cap, sources_changed, referenced, file_changed, sidecar_type, duration_ms, result, census_complete | active | orphan-audio-reclaim |
@@ -264,6 +264,12 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | homeAgentCardShown | Home Agent Card Shown | none | active | agent-connect |
 | homeAgentCardTapped | Home Agent Card Tapped | none | active | agent-connect |
 | homeAgentCardDismissed | Home Agent Card Dismissed | none | active | agent-connect |
+| homeSampleConversationShown | Home Sample Conversation Shown | none | active | home-sample-conversation |
+| homeSampleConversationOpened | Home Sample Conversation Opened | none | active | home-sample-conversation |
+| homeSampleConversationDismissed | Home Sample Conversation Dismissed | none | active | home-sample-conversation |
+| accessorySetupMigration | Accessory Setup Migration | reason, migrated_count, remaining_count, attempts, picker_started, error, bluetooth_permission, authorized_count | active | ios-accessory-setup |
+| connectAccessorySavedDevice | Connect Accessory Saved Device | saved_device_authorized | active | ios-accessory-setup |
+| connectAccessoryListedDevice | Connect Accessory Listed Device | outcome | active | ios-accessory-setup |
 
 ## App Review Opportunity decisions
 

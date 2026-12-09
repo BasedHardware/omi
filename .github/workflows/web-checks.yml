@@ -24,6 +24,7 @@ on:
       - '.github/actions/detect-changes/**'
       - '.github/workflows/web-checks.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: main
 
 concurrency:
@@ -85,7 +86,10 @@ jobs:
     name: Frontend Lint
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.has_web_lint == 'true'
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (needs.changes.outputs.has_web_lint == 'true')
+      }}
     timeout-minutes: 15
     steps:
       - name: Checkout code
@@ -128,7 +132,10 @@ jobs:
     name: Build
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.has_web_build == 'true'
+    if: >-
+      ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+          (needs.changes.outputs.has_web_build == 'true')
+      }}
     timeout-minutes: 15
     steps:
       - name: Checkout code

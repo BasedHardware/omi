@@ -14,7 +14,8 @@ Scope (exact):
   bridge, stage, lineage, ...), enrichment (``reprocess``, custody, scan) and the
   cap-hold family are class (b) and deliberately absent.
 - Importers: every ``*.py`` under ``backend/`` except ``tests/``,
-  ``routers/sync.py`` (deleted with the modules) and the retiring modules
+  ``routers/sync.py`` (the retiring modules' main caller; the route itself
+  survives the retirement) and the retiring modules
   themselves. Surviving modules inside ``utils/sync/`` (the cap-hold core,
   assignment, ledger, ...) ARE scanned: they outlive the retirement, so their
   legacy edges are exactly the ones the C10/C11 deletion PRs must cut.

@@ -59,6 +59,7 @@ Never run `flutterfire configure` — it overwrites prod credentials. Config fil
 - Methods: initialize, makeCall, endCall, toggleMute, toggleSpeaker
 
 On-device speech deadlines and cleanup: [contract](../.github/agent-docs/on-device-speech.md).
+Android recording-transfer keep-alive (`com.friend.ios/sync_transfer`): [contract](../.github/agent-docs/android-sync-transfer.md).
 
 ### MethodChannel (On-device tool surface)
 - `com.omi.device_tools` (`lib/services/device_tools/device_tool_surface.dart`, iOS `DeviceToolsService.swift`): `search_contacts`, `propose_message`, `request_permission`. iOS verb is **propose** — the compose sheet is the approval; cancelled ≠ delivered. Rides `device_tools` on `POST /v2/messages` + `tool:` SSE frames, never surfaced to chat UI. Contract: `desktop/macos/docs/device-tool-surface.md`.
@@ -109,6 +110,7 @@ Heavy: `bash app/tool/perf_device_run.sh` ([never-uninstall guide](tool/perf/REA
 - Everything under `test/` must be hermetic — no network, live backends, or real devices — because `bash test.sh` (the CI suite) runs all of it.
 - Chat transcript layout: pumping only `AIMessage` in a `SingleChildScrollView` misses scroll-extent bugs; chat list changes must keep `test/widgets/chat_scroll_layout_test.dart` green (ListView drag + citation/markdown sizes) — it is the Mobile App Checks contract for this class.
 - Tests needing a live service/device/real API go under `integration_test/` (plain `test.sh` skips them); the hermetic seeded journeys there run in CI via `mobile-verify fast --all` with loopback fixtures only. Local-backend tests set `OMI_APP_TEST_API_BASE_URL=http://127.0.0.1:<port>/`.
+- Render evidence: use `test/helpers/render_shells.dart` (`setUpAll(loadFonts)`, `pumpHomeShell`, `pumpOnboardingShell`, `pumpSheetOnShell`, `captureRenderFrame`, `--dart-define=OMI_RENDER_OUTPUT=<dir>`) instead of bare `Scaffold`s or hand-written font loaders; before/after galleries use `scripts/visual_audit.sh` (`e2e/SKILL.md`).
 - Coverage: root `AGENTS.md` → Testing.
 
 ## Localization (l10n)

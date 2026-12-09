@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 const gateAbandoned queue.Cause = "gate_abandoned"
 
 type config struct {
+	sessionHandler                       http.Handler
 	policy                               queue.Config
 	erase                                eraseConfig
 	gateway                              llmgateway.Config
@@ -57,16 +59,20 @@ const prodFirestoreProject = "based-hardware"
 
 var prodNamedDatabases = map[string]bool{"omi-uc1": true}
 
-// readFirestoreDatabase returns the finalization docstore's database. Empty and "(default)"
-// keep the default database; docstore.Open treats an empty id as the default.
+// readFirestoreDatabase requires a named database for the production project on real Firestore.
+// docstore.Open treats an empty ID as the default database.
 func readFirestoreDatabase(lookup lookupEnv, project string) (string, error) {
 	raw, _ := lookup("FIRESTORE_DATABASE_ID")
 	database := strings.TrimSpace(raw)
 	if database == "" || database == "(default)" {
+		emulator, _ := lookup("FIRESTORE_EMULATOR_HOST")
+		if project == prodFirestoreProject && emulator == "" {
+			return "", errors.New("FIRESTORE_DATABASE_ID must name a listed production database in based-hardware")
+		}
 		return "", nil
 	}
 	if !prodNamedDatabases[database] || project != prodFirestoreProject {
-		return "", errors.New("FIRESTORE_DATABASE_ID must be (default), or a listed production database in the production project")
+		return "", errors.New("FIRESTORE_DATABASE_ID names an unsupported database for FIRESTORE_PROJECT")
 	}
 	return database, nil
 }

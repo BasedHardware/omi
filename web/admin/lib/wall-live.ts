@@ -28,8 +28,9 @@ export const LIVE_DOC_ID = "wall-live:v1";
 export interface LiveQuantities {
   /** Service name → billable instance-seconds in the window. */
   crInstanceSeconds: Record<string, number>;
-  fsReads: number;
-  fsWrites: number;
+  /** Document operations by database location. */
+  fsReads: Record<string, number>;
+  fsWrites: Record<string, number>;
   /** GCS Class A and Class B operations in the window. */
   gcsA: number;
   gcsB: number;
@@ -99,9 +100,22 @@ export function meteredUsd(q: LiveQuantities): MeteredUsd | null {
     },
     0
   );
+  const firestoreOpsUsd = (
+    counts: Record<string, number>,
+    operation: "read" | "write"
+  ) =>
+    Object.entries(counts).reduce((sum, [location, count]) => {
+      // Apply the nam5 estimate to locations without a calibrated rate.
+      const rates =
+        location === "us-central1"
+          ? RATES.firestoreOps["us-central1"]
+          : RATES.firestoreOps.nam5;
+      return sum + count * rates[operation];
+    }, 0);
   return {
     cloudRun,
-    firestore: q.fsReads * RATES.fsReadReq + q.fsWrites * RATES.fsWriteReq,
+    firestore:
+      firestoreOpsUsd(q.fsReads, "read") + firestoreOpsUsd(q.fsWrites, "write"),
     gcs: q.gcsA * RATES.gcsA + q.gcsB * RATES.gcsB,
     logging: q.logBytes * RATES.logPerByte,
   };

@@ -23,6 +23,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from database.operator_firestore import operator_firestore_database
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database.google_credentials import prepare_google_credentials
 from database.memory_collections import MemoryCollections
@@ -125,7 +126,7 @@ def apply_state_head_repair(db_client: Any, *, uid: str) -> StateHeadRepairPlan:
 
 def _load_firestore_client(*, firestore_project: str):
     prepare_google_credentials()
-    return firestore.Client(project=firestore_project)
+    return firestore.Client(project=firestore_project, database=operator_firestore_database(firestore_project))
 
 
 def parse_args() -> argparse.Namespace:

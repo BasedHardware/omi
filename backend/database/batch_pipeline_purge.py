@@ -11,6 +11,7 @@ from utils.observability.queue_flow_transaction import track_queue_transaction
 from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 
+from database.batch_engine_pin import pin_fields
 from database._client import get_data_plane_firestore_client
 from database import batch_pipeline_privacy_queries as queries
 from database import record_wal_capacity
@@ -508,7 +509,7 @@ def purge_batch_owner(
                 _erase_artifact(uid, namespace, snapshot, data, delete_uri)
                 deleted += 1
         if conversation_id is None:
-            _purge_owner_fairness(client, namespace, key)
+            _purge_owner_fairness(client, namespace, key, preserve_pin=reason == 'data_protection')
             if default_storage_cleanup:
                 from utils.batch_pipeline.retention import purge_batch_storage_owner
 
@@ -524,24 +525,29 @@ def purge_batch_owner(
     return deleted
 
 
-def _purge_owner_fairness(client: Any, namespace: str, key: str) -> None:
+def _purge_owner_fairness(client: Any, namespace: str, key: str, *, preserve_pin: bool = False) -> None:
     @firestore.transactional
     def remove(transaction):
         control_ref = client.collection(f'{namespace}_control').document(scheduler_control_key(key))
         snapshot = control_ref.get(transaction=transaction)
         control = snapshot.to_dict() or {'rings': {}}
-        queue_keys = {f'{priority}_{key}' for priority in range(3)}
+        owner_ref = client.collection(f'{namespace}_owners').document(key)
+        pin = pin_fields(owner_ref.get(transaction=transaction).to_dict() or {}) if preserve_pin else {}
+        queue_keys = {f'{priority}_{key}' for priority in range(4)}
         for priority, ring in control.get('rings', {}).items():
             control['rings'][priority] = [value for value in ring if value not in queue_keys]
         if snapshot.exists:
             transaction.set(control_ref, control)
         for queue_key in queue_keys:
             transaction.delete(client.collection(f'{namespace}_queues').document(queue_key))
-        transaction.delete(client.collection(f'{namespace}_owners').document(key))
+        if pin:
+            transaction.set(owner_ref, pin)
+        else:
+            transaction.delete(owner_ref)
         transaction.delete(client.collection(f'{namespace}_merge_holds').document(key))
 
     remove(client.transaction())
-    queues = [('queues', f'{priority}_{key}') for priority in range(3)]
+    queues = [('queues', f'{priority}_{key}') for priority in range(4)]
     mirror_refresh(namespace, [('control', scheduler_control_key(key)), ('owners', key), *queues])
 
 

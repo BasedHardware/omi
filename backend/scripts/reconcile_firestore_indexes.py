@@ -21,6 +21,7 @@ sys.path.insert(0, str(BACKEND_ROOT))
 
 from database.firestore_index_registry import firebase_index_manifest  # noqa: E402
 from database.firestore_query_types import FieldIndexRequirement  # noqa: E402
+from database.firestore_target import resolve_database_id  # noqa: E402
 from scripts import firestore_field_indexes as field_indexes  # noqa: E402
 
 DEFAULT_DATABASE = '(default)'
@@ -1313,7 +1314,7 @@ def validate_database_against_prod_manifest(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project')
-    parser.add_argument('--database', default=DEFAULT_DATABASE)
+    parser.add_argument('--database')
     parser.add_argument('--manifest', type=Path, default=ROOT / 'firestore.indexes.json')
     parser.add_argument('--timeout-seconds', type=float, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument('--poll-interval-seconds', type=float, default=DEFAULT_POLL_INTERVAL_SECONDS)
@@ -1359,6 +1360,7 @@ def main() -> int:
             return 0
         if not args.project:
             raise ValueError('--project is required for reconciliation')
+        args.database = resolve_database_id(args.project, args.database)
         validate_database_against_prod_manifest(args.project, args.database)
         if args.validate_proposal is not None:
             if args.add_only_base is not None:

@@ -936,7 +936,9 @@ class TestMcpSseLockRedaction:
             )
 
         assert [memory['id'] for memory in result['memories']] == ['visible-1', 'visible-2']
-        memory_service.return_value.search_mcp.assert_called_once_with('test-uid', 'memory', limit=2)
+        memory_service.return_value.search_mcp.assert_called_once_with(
+            'test-uid', 'memory', limit=2, project_fields=sse_memories._memory_search_fields
+        )
 
     def test_mcp_sse_search_memories_schema_documents_limit_bounds(self):
         """MCP clients should see the same limit bounds enforced by execute_tool."""

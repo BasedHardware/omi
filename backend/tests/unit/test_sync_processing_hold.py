@@ -265,6 +265,27 @@ def test_completion_receipt_is_revision_fenced_and_preserves_late_budget(monkeyp
     assert world.raw('parent')[hold.FIELD]['late_runs'] == 1
 
 
+def test_python_settlement_counts_a_declined_go_candidate_once(monkeypatch):
+    from database import conversations as conversations_db
+    from utils.rollout import go_finalization_admission
+
+    world = World(monkeypatch)
+    state = {'pending_since': 100, 'last_content_at': 100, 'held': True, hold.GO_CANDIDATE: True}
+    world.add('parent', 0, 5, sync_content_revision=2, **{hold.FIELD: state})
+
+    def record_after_commit(*_args):
+        assert hold.GO_CANDIDATE not in world.raw('parent')[hold.FIELD]
+
+    record = Mock(side_effect=record_after_commit)
+    monkeypatch.setattr(go_finalization_admission, 'record_admission', record)
+
+    assert not conversations_db.complete_sync_processing_hold('user-1', 'parent', 1, None, firestore_client=world.store)
+    record.assert_not_called()
+    assert conversations_db.complete_sync_processing_hold('user-1', 'parent', 2, None, firestore_client=world.store)
+    assert conversations_db.complete_sync_processing_hold('user-1', 'parent', 2, None, firestore_client=world.store)
+    record.assert_called_once_with('python', 'pin_declined')
+
+
 @pytest.mark.parametrize(
     ('existing_pending', 'expected_pending'),
     [

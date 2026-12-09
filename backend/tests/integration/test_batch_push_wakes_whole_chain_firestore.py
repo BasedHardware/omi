@@ -407,8 +407,23 @@ def test_accounts_outside_the_cohort_are_served_as_in_baseline(runs, arm):
 
 @pytest.mark.parametrize('arm', ['accounts', 'new'])
 def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
-    """Tolerance (``TOLERANCE``): a class median may exceed baseline's by one serving pass plus three seconds."""
+    """Tolerance (``TOLERANCE``): a class median may exceed baseline's by one serving pass plus three seconds.
+
+    The paced arm, compressed, is the exception: a cohort row there may be written by a paced read
+    itself, so every span that ends at the write measures the pace, not the rules. Those spans are
+    judged against the pace instead, at the end of this test."""
     arms = got(runs, 'arms')
+    # Compressed, rule batch_scan_pace slows both scans 15x, so a row a read finds waits for it, and which
+    # rows the wakes carried is not fixed: a class median of four rows there cannot say what a wake costs
+    # (one CI run of a commit measured its slow class at 8.0 s in this arm, 1.4 s in the unpaced baseline,
+    # every row of it carried by the pace; the passing attempt of the same commit measured 0.5 s). The
+    # production timings keep the comparison: the wake must carry the cohort before the 300 s pace.
+    paced = arm == 'new' and TIMING is not PRODUCTION
+    # Both of these end at the write, so they carry the span the pace sets: a row's ready and commit
+    # instants are the pump's business (no scan paces the ready discovery or the ordered commit), and the
+    # write after them is the pace's. ``ready>committed``, which no scan touches, stays compared — except
+    # the slow class's, whose scripted retry sets it (see below).
+    paced_spans = ('committed to written', 'result ready to written')
     problems = []
     for kind in CLASSES:
         before = report.cell(arms['baseline']['rows']['units'], kind, True)
@@ -423,7 +438,8 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
             # The span from commit to write therefore measures those two instants, not the class's cost.
             # Its residual slack: the end-to-end median below carries the baseline follower's head wait, so a
             # cohort regression smaller than that wait stays invisible for this class; the other classes'
-            # commit-to-write stages, which skip the same head, are the tight check for a slow wake.
+            # commit-to-write stages, which skip the same head, are the tight check for a slow wake (in the
+            # unpaced arm, and in the paced one under the production timings).
             stages.append(('committed to written', 'committed_at', 'written_at'))
         if kind != 'slow' or TIMING is PRODUCTION:
             # Compressed, the order wait of the slow class is the scripted retry (5 s) against a 10 s head
@@ -433,6 +449,8 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
                 ('result ready to written', 'ready_at', 'written_at'),
             ]
         for label, start, end in stages:
+            if paced and label in paced_spans:
+                continue  # judged against the pace, not the unpaced baseline: see below
             was, now = report.median(before, start, end), report.median(after, start, end)
             if now > was + TOLERANCE:
                 problems.append(f'{kind}: {label}, median {now:.2f} s in the {arm} arm, {was:.2f} s in baseline')
@@ -456,6 +474,17 @@ def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
     assert gated, 'the arm has no held follower admitted behind its head'
     kept = [unit['sid'] for unit in gated if 'gone_head_skip' not in (unit.get('flags') or [])]
     assert not kept, f'{arm}: held followers that kept the head wait: {kept}'
+    if paced:
+        # What a row the paces found costs: one interval is the longest it waits for the read that takes
+        # it (the newest-commits read is never paced, so a commit inside its window is found by the next
+        # pass and an older one by the interval's next lap), and two passes and one contended transaction
+        # cover the write. One CI run of a commit sat at 13.5 s on its slowest cohort row; a wake-carried
+        # row is a second or two. Past this bound a row the paces are meant to deliver did not arrive,
+        # which is what this arm proves; the rule's own cost is the unpaced arm's comparison above.
+        bound = max(TIMING.stock_interval, TIMING.recent_window) + 2 * PASS + EMULATOR_LOCK_SECONDS
+        waited = rows.spans(report.cell(arms[arm]['rows']['units'], None, True), 'committed_at', 'written_at')
+        assert waited, f'{arm}: no cohort row carries both a commit and a write'
+        assert max(waited) <= bound, f'a cohort row waited {max(waited):.1f} s for its text, past the pace'
 
 
 def test_with_the_scans_paced_the_writing_instances_read_no_more_per_unit_than_in_baseline(runs):

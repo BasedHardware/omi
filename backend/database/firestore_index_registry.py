@@ -10,6 +10,7 @@ from database.mcp_read_queries import (
     MCP_DAILY_RECORDINGS_QUERY,
     MCP_MEMORY_FILTER_QUERIES,
     MCP_CONVERSATION_CARD_QUERY_SPECS,
+    MCP_CONVERSATION_INGEST_QUERY,
 )
 from database.review_queries import REVIEW_QUERY_SPECS
 from database.home_feed_queries import HOME_FEED_QUERY_SPECS
@@ -41,6 +42,19 @@ def _contains(field_path: str) -> FirestoreIndexField:
 # These explicit requirements preserve the current deployed index set while
 # callers migrate one compound serving query at a time into QUERY_SPECS.
 INDEX_ONLY_REQUIREMENTS = (
+    # Go SessionWriter.findSessionLive uses ScanChildren, which adds document ID ASC.
+    FirestoreIndexRequirement(
+        'go_batch_session_live_overlap',
+        'conversations',
+        'COLLECTION',
+        (_asc('recording'), _desc('started_at'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
+        'go_batch_session_live_overlap_for_device',
+        'conversations',
+        'COLLECTION',
+        (_asc('recording'), _asc('client_device_id'), _desc('started_at'), _asc('__name__')),
+    ),
     FirestoreIndexRequirement(
         'native_finish_transcript_coverage',
         'conversation_finalization_jobs',
@@ -2174,6 +2188,7 @@ QUERY_SPECS = (
     CONVERSATIONS_ACTIVE_ORDERED_QUERY,
     CONVERSATIONS_COUNT_CREATED_RANGE_QUERY,
     *MCP_CONVERSATION_CARD_QUERY_SPECS.values(),
+    MCP_CONVERSATION_INGEST_QUERY,
     SYNC_RECORDING_LINEAGE_QUERY,
     FINALIZATION_OLDEST_NONTERMINAL_QUERY,
     FINALIZATION_DEAD_LETTER_STOCK_QUERY,

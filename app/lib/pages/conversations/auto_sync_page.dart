@@ -8,7 +8,8 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/local_storage_page.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
-import 'package:omi/pages/conversations/sync_pending_work.dart' show walAttentionLabel;
+import 'package:omi/pages/conversations/sync_pending_work.dart'
+    show AutoUploadOffLine, walAttentionLabel, walWaitingLabel;
 import 'package:omi/pages/conversations/private_cloud_sync_page.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/recording_display_date.dart';
@@ -29,6 +30,7 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
+import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/sync_confirmation.dart';
 import 'synced_conversations_page.dart';
@@ -103,6 +105,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                   delegate: SliverChildListDelegate.fixed([
                     const SizedBox(height: 8),
                     _buildOverallStatusCard(syncProvider, syncState, ringFirmware: ringFirmware),
+                    AutoUploadOffLine(
+                        wals: syncProvider.derivedWals.pendingWork,
+                        off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
                     const OnDeviceChargerWaitLine(),
                     if (syncState.hasError) ...[const SizedBox(height: 16), _buildErrorCard(syncState, syncProvider)],
                     if (ringFirmware && deviceProvider.ringStatus != null) ...[
@@ -250,7 +255,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     } else {
       // All synced, or nothing recorded yet: the same calm baseline, so the card never pops in/out.
-      title = l.syncCardAllBackedUp;
+      // A server-held upload was never transcribed, so no completion claim while one is kept.
+      title = p.uploadedWals.any((w) => w.serverHeld) ? l.syncCardNoNewRecordings : l.syncCardAllBackedUp;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
     // Independent of the branch above: a sync that created conversations can
@@ -627,7 +633,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     const SizedBox(height: 3),
                     Text(
                       label,
-                      maxLines: 1,
+                      // Two lines: at the largest text size a long label lost its last word.
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: _rowSubtitleStyle(color),
                     ),
@@ -808,7 +815,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     const SizedBox(height: 3),
                     Text(
                       label,
-                      maxLines: 1,
+                      // Two lines: at the largest text size a long label lost its last word.
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: _rowSubtitleStyle(color),
                     ),
@@ -840,11 +848,20 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   }
 
   (Color, String) _rowLabel(Wal wal, {List<Wal>? block}) {
+    // Listed as synced, but the server produced no conversation from it.
+    if (wal.serverHeld) return (OmiColors.textTertiary, context.l10n.transcriptionUnavailable);
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       return (OmiColors.textSecondary, context.l10n.syncDetailsTranscribing);
     }
     final state = wal.syncDisplayState;
     var (color, _, label) = _rowVisual(state, rejectionReason: wal.uploadRejectionReason);
+    final off = autoUploadOffShown(syncing: context.read<SyncProvider>().syncState.isSyncing);
+    if (state == WalSyncDisplayState.waiting) {
+      label = walWaitingLabel(block ?? [wal], context.l10n, off);
+    } else if (state == WalSyncDisplayState.retrying && off != null && (block ?? [wal]).any(walWaitsForManualSync)) {
+      // No retry starts by itself while automatic upload is off.
+      (color, label) = (OmiColors.textTertiary, context.l10n.syncStatusAutoUploadOff);
+    }
     // On-device WALs surface their transfer state instead of "Waiting to sync".
     final onDevice = wal.storage == WalStorage.sdcard || wal.storage == WalStorage.flashPage;
     if (state == WalSyncDisplayState.waiting && onDevice) {

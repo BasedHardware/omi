@@ -27,6 +27,7 @@ class Priority(IntEnum):
     FRESH = 0
     RECENT = 1
     DEEP = 2
+    BACKLOG = 3
 
 
 # David's fresh bar (2026-10-20): capture lag at most 10 min at upload.

@@ -49,6 +49,19 @@ def test_trial_profile_adds_revision_attribution_and_keeps_service():
     assert config['spec']['targetLabels']['metadata'] == ['service', 'revision']
 
 
+@pytest.mark.parametrize('profile', [BACKEND / 'deploy/cloud_run_gmp_sidecar.yaml', TRIAL_PROFILE])
+def test_go_finalization_signals_are_scraped_with_the_receiving_revision(profile):
+    spec = yaml.safe_load(profile.read_text(encoding='utf-8'))['spec']
+    assert 'revision' in spec['targetLabels']['metadata']
+    endpoint = spec['endpoints'][0]
+    assert (endpoint['port'], endpoint['path'], endpoint['interval']) == (9090, '/metrics', '60s')
+    relabels = endpoint['metricRelabeling']
+    assert _kept('omi_finalization_admission_total', relabels)
+    assert _kept('omi_conversation_finalization_dead_letter_total', relabels)
+    for suffix in ('bucket', 'count', 'sum'):
+        assert _kept(f'omi_closed_to_summary_seconds_{suffix}', relabels)
+
+
 def test_trial_profile_retains_the_exact_aggregate_worker_rss_family():
     assert _kept('process_resident_memory_bytes', _relabels(TRIAL_PROFILE))
 

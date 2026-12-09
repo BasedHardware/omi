@@ -8423,6 +8423,14 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Ваш бясплатны пробны перыяд доўжыцца да $date. Да гэтага часу вы нічога не плаціце.';
+  }
+
+  @override
+  String get keepMyTrial => 'Захаваць пробны перыяд';
+
+  @override
   String get ifYouCancel => 'Калі вы адменяеце:';
 
   @override
@@ -9083,6 +9091,17 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'Чакае сінхранізацыі';
+
+  @override
+  String get syncStatusAutoUploadOff => 'Аўтаматычная загрузка выключана';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Аўтаматычная загрузка выключана, бо вы карыстаецеся ўласным сэрвісам транскрыпцыі. Кнопка «Сінхранізаваць» адпраўляе гэтыя запісы ў Omi.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      'Аўтаматычная загрузка выключана, бо «Аўтасінхранізацыя» выключана. Кнопка «Сінхранізаваць» адпраўляе гэтыя запісы ў Omi.';
 
   @override
   String get syncStatusRetrying => 'Не атрымалася апрацаваць — паўтор';
@@ -15231,6 +15250,9 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Ваш план Omi не пачаўся. Абнавіце картку, каб уключыць яго.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Абнавіце картку, каб вярнуць $plan';
   }
@@ -15847,6 +15869,15 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get pairingConnected => 'Падключана';
+
+  @override
+  String get pairingClosedCheckLight => 'Няма святла? Націсніце кнопку адзін раз, каб уключыць яго.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Святла ўсё яшчэ няма? Зарадзіце яго некалькі хвілін.';
+
+  @override
+  String get pairingClosedCheckNear => 'Трымайце Omi побач з тэлефонам і паспрабуйце зноў.';
 
   @override
   String get pairingPickerClosed => 'Акно спалучэння закрыта.';
@@ -17126,4 +17157,31 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'Вы казалі, што базілік вяне. Нагадаць паліць?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'Размаўляйце як звычайна. Кароткі змест з\'явіцца праз некалькі хвілін пасля таго, як вы скончыце.';
+
+  @override
+  String get homeSampleConversationTitle => 'Ваш першы дзень з Omi';
+
+  @override
+  String get homeSampleConversationLabel => 'Прыклад';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Стаматалогія мусіць перанесці вашу чыстку зубоў з чацвярга. Прапанавалі пятніцу а 10 і пакінуць час, калі вы ператэлефануеце да серады.';
+
+  @override
+  String get homeSampleConversationTask => 'Патэлефанаваць у стаматалогію да серады і пацвердзіць пятніцу а 10';
+
+  @override
+  String get homeSampleConversationLine1 => 'Добры дзень, гэта стаматалогія. Нам трэба перанесці вашу чыстку ў чацвер.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Пятніца можа падысці. Я праверу і ператэлефаную.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.';
 }

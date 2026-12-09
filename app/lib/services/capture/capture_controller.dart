@@ -60,6 +60,7 @@ import 'package:omi/services/capture/calendar_capture_gap_monitor.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/capture_lifetime.dart';
 import 'package:omi/services/capture/capture_metrics_tracker.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/capture/device_mute_sync.dart';
 import 'package:omi/services/capture/conversation_source_for_device.dart';
 import 'package:omi/services/capture/conversation_location_capture.dart';
@@ -110,6 +111,7 @@ import 'package:omi/utils/image/image_utils.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/services/battery_widget_service.dart';
 import 'package:omi/utils/debug_log_manager.dart';
+import 'package:omi/utils/device.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/app_globals.dart';
 
@@ -978,6 +980,7 @@ class CaptureController extends ChangeNotifier
     outcome.throwIfFailed();
     // Refused because capture shut down, or applied after the card's recording changed.
     if (!outcome.admitted || outcome.result is StaleSystemSurfaceTarget) throw StateError('Recording changed');
+    if (action != 'finish') _reportMuteToggled(CaptureMuteSource.systemSurface, wasPaused: action == 'resume');
   }
 
   @visibleForTesting
@@ -1082,6 +1085,7 @@ class CaptureController extends ChangeNotifier
   final Set<_ConversationClose> _pendingProcessCloses = {};
   int _conversationCustodyEpoch = 0;
   bool _lastPublishedSocketCustomStt = false;
+  bool _lastPublishedSocketOnDeviceLiveStt = false;
 
   /// Only durable stamping is ordered here; confirmation/recovery runs outside the chain.
   Future<void>? _pendingFinalizeAndStamp;
@@ -2116,6 +2120,7 @@ class CaptureController extends ChangeNotifier
       _socket = socket;
       _liveSocketIdentity = (uid: _preferences.uid, recordingId: activeRecordingId, token: sessionToken);
       _lastPublishedSocketCustomStt = socket.customSttMode;
+      _lastPublishedSocketOnDeviceLiveStt = _transcribingOnPhone || _transcribingOnPhoneAtCap;
       _localPreview.socketPublished(declared: socket.localPreview, send: _sendPendantToSocket);
       _beginWedgeSession(socket);
       _lockedPark
@@ -2184,7 +2189,11 @@ class CaptureController extends ChangeNotifier
     final previous = _wedgeSession;
     if (previous != null) _completeWedgeSession(previous.socket, intentional: true);
     final handle = _isHardwareCaptureSocket(socket)
-        ? _wedgeMonitor.onCaptureSessionConnected(deviceId: _recordingDevice!.id, source: socket.source ?? '')
+        ? _wedgeMonitor.onCaptureSessionConnected(
+            deviceId: _recordingDevice!.id,
+            source: socket.source ?? '',
+            audioPausesInSilence: DeviceUtils.pausesAudioInSilence(_recordingDevice!),
+          )
         : -1;
     _wedgeSession = (socket: socket, handle: handle);
     if (_mobileBatchOwnsSocketAudio && handle >= 0) _wedgeMonitor.setTranscriptExpected(handle, false);
@@ -2378,7 +2387,7 @@ class CaptureController extends ChangeNotifier
         _isProcessingButtonEvent = true;
         if (isPaused) {
           PlatformManager.instance.analytics.omiDoubleTap(feature: 'unmute');
-          resumeDeviceRecording().then((_) {
+          resumeDeviceRecording(source: CaptureMuteSource.pendantDoubleTap).then((_) {
             _isProcessingButtonEvent = false;
           }).catchError((e) {
             Logger.debug("Error resuming device recording: $e");
@@ -2386,7 +2395,7 @@ class CaptureController extends ChangeNotifier
           });
         } else {
           PlatformManager.instance.analytics.omiDoubleTap(feature: 'mute');
-          pauseDeviceRecording().then((_) {
+          pauseDeviceRecording(source: CaptureMuteSource.pendantDoubleTap).then((_) {
             _isProcessingButtonEvent = false;
           }).catchError((e) {
             Logger.debug("Error pausing device recording: $e");
@@ -4451,7 +4460,10 @@ class CaptureController extends ChangeNotifier
         if (close.sessionStartSeconds > 0 && conversationId != null) {
           if (saved != null && close.phone is LocalWalSyncImpl) {
             await _confirmSessionTranscript(close.sessionStartSeconds, saved, close.segmentArrivals,
-                close: close, needsRepair: close.needsRepair, allowTranscriptCoverageFallback: close.customStt);
+                close: close,
+                needsRepair: close.needsRepair,
+                allowTranscriptCoverageFallback: close.customStt,
+                allowOnDeviceLiveCoverage: close.onDeviceLiveStt);
           } else {
             unawaited(_autoSyncSessionWals());
           }
@@ -4880,28 +4892,26 @@ class CaptureController extends ChangeNotifier
       deviceMuted: deviceMuted,
       localMuted: isPaused,
     );
-    if (paused != isPaused) {
-      await _setCaptureMuted(paused);
-    }
+    final wasPaused = isPaused;
+    if (paused != wasPaused) await _setCaptureMuted(paused);
+    _reportMuteToggled(CaptureMuteSource.pendantState, wasPaused: wasPaused);
     return isPaused;
   }
 
   /// Pause whichever source is live. The live page, the Home capture card and the quick actions
   /// all call this, so the rule for what a pause does lives in one place.
-  Future<void> pauseCapture() async {
-    final outcome = await _capture.dispatch(const PauseCaptureRequested());
-    outcome.throwIfFailed();
-  }
+  Future<void> pauseCapture({CaptureMuteSource source = CaptureMuteSource.other}) =>
+      _pauseReporting(const PauseCaptureRequested(), source);
 
   /// Resume the source [pauseCapture] paused.
-  Future<void> resumeCapture() => _resumeStartingIdlePendant(const ResumeCaptureRequested());
+  Future<void> resumeCapture({CaptureMuteSource source = CaptureMuteSource.other}) =>
+      _resumeStartingIdlePendant(const ResumeCaptureRequested(), source);
 
-  Future<void> pauseDeviceRecording() async {
-    final outcome = await _capture.dispatch(const DevicePauseRequested());
-    outcome.throwIfFailed();
-  }
+  Future<void> pauseDeviceRecording({CaptureMuteSource source = CaptureMuteSource.other}) =>
+      _pauseReporting(const DevicePauseRequested(), source);
 
-  Future<void> resumeDeviceRecording() => _resumeStartingIdlePendant(const DeviceResumeRequested());
+  Future<void> resumeDeviceRecording({CaptureMuteSource source = CaptureMuteSource.other}) =>
+      _resumeStartingIdlePendant(const DeviceResumeRequested(), source);
 
   // -- Capture coordinator wiring -------------------------------------------------------------
 

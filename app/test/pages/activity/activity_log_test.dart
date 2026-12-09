@@ -21,6 +21,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 
 import '../../helpers/home_fixture_env.dart';
+import '../../support/local_day.dart';
 
 /// No server pending work or attention items, and no I/O.
 PendingWorkStore _noWork() => PendingWorkStore(
@@ -60,8 +61,14 @@ UserSubscriptionResponse _backlogSubscription(
     );
 
 void main() {
-  final yesterday = DateTime.now().subtract(const Duration(days: 1));
-  final anHourAgo = DateTime.now().subtract(const Duration(hours: 1));
+  // batchChanges groups by the local calendar day (FC-host-tz-calendar-in-hermetic-tests), so
+  // fixtures come from local calendar constructors, never from a wall-clock offset: "an hour ago"
+  // is yesterday whenever the suite runs in the first hour after local midnight (CI runs in UTC),
+  // which merged the two days into one batch and failed only on late runs.
+  final now = DateTime.now();
+  final today = localCalendarDay(now.year, now.month, now.day, 12);
+  final earlierToday = localCalendarDay(now.year, now.month, now.day, 0);
+  final yesterday = localCalendarDay(now.year, now.month, now.day - 1, 12);
 
   ReviewChange change(String id, {String editKind = 'dismiss_person', DateTime? at, bool undone = false}) =>
       ReviewChange(
@@ -69,7 +76,7 @@ void main() {
         kind: ReviewChangeKind.updatePerson,
         editKind: editKind,
         title: 'Dismissed Person $id',
-        createdAt: at ?? anHourAgo,
+        createdAt: at ?? today,
         undone: undone,
       );
 
@@ -79,21 +86,20 @@ void main() {
         change('a'),
         change('b'),
         change('c', at: yesterday),
-        change('m', editKind: 'merge_memories'),
+        change('m', editKind: 'merge_memories', at: earlierToday),
       ]);
       expect(batches.map((b) => b.changes.length), [2, 1, 1]);
       expect(batches.first.section.name, 'people');
     });
 
     test('the day note counts people and other changes still in effect that day', () {
-      final today = DateTime.now();
       final counts = dayChangeCounts([
         change('a'),
         change('b', undone: true),
         change('m', editKind: 'merge_memories'),
         change('old', at: yesterday),
-      ], DateTime(today.year, today.month, today.day));
-      expect(counts.people, anHourAgo.day == today.day ? 1 : 0);
+      ], today);
+      expect(counts.people, 1);
     });
 
     test('a transcript the user corrected is not a change Omi made', () {
@@ -102,13 +108,12 @@ void main() {
         kind: ReviewChangeKind.other,
         editKind: 'transcript',
         title: 'Edit transcript',
-        createdAt: anHourAgo,
+        createdAt: earlierToday,
       );
       expect(madeByOmi(edit), isFalse);
       expect(batchChanges([edit]), isEmpty);
       expect(batchChanges([edit, change('a')]).single.changes.map((c) => c.changeId), ['a']);
-      final today = DateTime.now();
-      final counts = dayChangeCounts([edit], DateTime(today.year, today.month, today.day));
+      final counts = dayChangeCounts([edit], today);
       expect((counts.people, counts.other), (0, 0));
     });
   });
@@ -169,9 +174,9 @@ void main() {
         pendingWork: _noWork(),
         probeDreamReport: () async => false,
         loadChanges: ({cursor}) async => ApiSuccess(ReviewChangesPage(changes: [
-          spelling('s1', 'Zorbel', 'Zorbex', anHourAgo),
-          spelling('s2', 'Quandle', 'Quandel', anHourAgo),
-          spelling('s3', 'Mirrin', 'Mirren', anHourAgo),
+          spelling('s1', 'Zorbel', 'Zorbex', earlierToday),
+          spelling('s2', 'Quandle', 'Quandel', earlierToday),
+          spelling('s3', 'Mirrin', 'Mirren', earlierToday),
           ReviewChange(
             changeId: 'm1',
             kind: ReviewChangeKind.mergeMemories,
@@ -185,7 +190,7 @@ void main() {
       )));
       await tester.pumpAndSettle();
       final batch = find.byKey(ValueKey(
-          'activity_log_preview_terms:${DateTime(anHourAgo.year, anHourAgo.month, anHourAgo.day).toIso8601String()}'));
+          'activity_log_preview_terms:${DateTime(earlierToday.year, earlierToday.month, earlierToday.day).toIso8601String()}'));
       expect(batch, findsOneWidget);
       Text part(Finder row, String key) =>
           tester.widget<Text>(find.descendant(of: row, matching: find.byKey(ValueKey(key))));
@@ -211,7 +216,7 @@ void main() {
         kind: ReviewChangeKind.closeTask,
         editKind: 'retire_task',
         title: 'Task removed',
-        createdAt: anHourAgo,
+        createdAt: earlierToday,
         before: '  Call   the vendor  ',
         after: '',
       ));
@@ -508,7 +513,7 @@ void main() {
             for (var i = 0; i < 50; i++)
               ServerConversation(
                 id: 'newer-$i',
-                createdAt: anHourAgo,
+                createdAt: earlierToday,
                 structured: Structured('Newer recording $i', 'Summary.'),
                 status: ConversationStatus.completed,
                 folderId: 'newer-folder',

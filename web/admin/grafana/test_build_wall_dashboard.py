@@ -10,6 +10,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
+def with_gmp_uptime_source(description):
+    # The recorded Grafana fixtures predate the uptime data source migration.
+    return description.replace(
+        "read from in-cluster Prometheus by the board's own sidecar",
+        "read from Google Managed Service for Prometheus (GMP) by the board's own sidecar",
+    )
+
+
 def load(uid: str) -> dict:
     return json.loads((HERE / "dashboards" / f"{uid}.json").read_text(encoding="utf-8"))
 
@@ -182,9 +190,8 @@ class WallV2Contract(unittest.TestCase):
         margin = dict(next(p for p in board["panels"] if p["title"] == "Margin by plan"))
         margin.pop("id"), margin.pop("gridPos"), margin.pop("description")
         self.assertEqual(margin, {k: v for k, v in pinned["Margin by plan"].items() if k != "description"})
-        # Rollback help text is exactly the pre-ledger text (review r2 P2): each
-        # description is a hidden variable whose legacy branch is the pinned
-        # panel's description, byte for byte.
+        # Rollback help text keeps the pinned pre-ledger wording with the
+        # current uptime source.
         from build_wall_dashboard import help_texts
         texts = help_texts()
         for title, name in (("Cost vs revenue", "costHelp"), ("Health", "healthHelp"),
@@ -192,7 +199,7 @@ class WallV2Contract(unittest.TestCase):
             panel_title = "${costTitle}" if name == "costHelp" else title
             panel = next(p for p in board["panels"] if p["title"] == panel_title)
             self.assertEqual(panel["description"], "${%s}" % name, title)
-            self.assertEqual(texts[name][1], pinned[title]["description"], title)
+            self.assertEqual(texts[name][1], with_gmp_uptime_source(pinned[title]["description"]), title)
             self.assertNotEqual(texts[name][0], texts[name][1], title)
 
     def test_help_variables_pick_the_text_by_the_serving_api(self):
@@ -236,8 +243,8 @@ class WallV2Contract(unittest.TestCase):
         from build_wall_dashboard import help_texts
         golden = json.loads((HERE / "test_fixtures/cost_panel_grafana_frames.json").read_text())
         for name, (ledger, legacy) in help_texts().items():
-            self.assertEqual(golden["help_values"]["ledger"][name], ledger, name)
-            self.assertEqual(golden["help_values"]["legacy"][name], legacy, name)
+            self.assertEqual(with_gmp_uptime_source(golden["help_values"]["ledger"][name]), ledger, name)
+            self.assertEqual(with_gmp_uptime_source(golden["help_values"]["legacy"][name]), legacy, name)
         rendered = golden["help_rendered"]
         self.assertEqual(rendered["legacy"], rendered["pre_ledger"])
         for title, text in rendered["ledger"].items():
@@ -424,6 +431,7 @@ class WallV2Contract(unittest.TestCase):
         self.assertNotIn("Unit economics", titles)  # redundant with Cost vs revenue (David 2026-11-06)
         panel = next(p for p in board["panels"] if p["title"] == "Uptime by journey")
         self.assertEqual(panel["gridPos"]["x"], 20)
+        self.assertEqual(panel["timeFrom"], "120d")
         target = panel["targets"][0]
         self.assertEqual((target["url"], target["root_selector"]), (UPTIME_URL, "frames.daily"))
         fields = [c["selector"] for c in target["columns"]]

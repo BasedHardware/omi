@@ -242,6 +242,11 @@ INVENTORY: dict[str, Writer] = {
         BUMP,
         'Hard-deletes the row with no status check (conversations.py:3689)',
     ),
+    'backend/database/go_conversation_purge.py::delete_document': _writer(
+        BUMP,
+        'Commits the hard delete alongside the Go purge notice under the caller’s user-delete epoch.',
+        'backend/database/conversations.py::delete_conversation',
+    ),
     'backend/database/conversations.py::delete_pipeline_ledger_row': _writer(
         NOT_LIVE,
         'Deletes users/{uid}/pipeline_ledger/{cid}, not the conversation (conversations.py:3667)',
@@ -684,6 +689,11 @@ INVENTORY: dict[str, Writer] = {
     'backend/utils/sync/assignment.py::assign_in_transaction': _writer(
         BUMP,
         'A transaction body that writes donor redirects with deleted and discarded True (assignment.py:1583-1588, applied :1764-1768). Targets can be in_progress live rows (:475,:1094).',
+        'backend/database/conversations.py::assign_sync_conversation',
+    ),
+    'backend/utils/sync/assignment_policy.py::apply_idle_contribution': _writer(
+        BUMP,
+        'Sets deferred in the assignment payload. The sync assignment transaction bumps the canonical conversation epoch.',
         'backend/database/conversations.py::assign_sync_conversation',
     ),
     'backend/utils/sync/owner_cancel_legacy.py::_fence': _writer(

@@ -21,9 +21,9 @@ checks:
     reason: "SCA-2149: image.digest-only Helm overrides would activate 28 levers over the approved live empty map; execute the guarded image-only primitive against private-runtime and drift fixtures"
   - id: worker-env-only-tests
     command: ["python3", ".github/scripts/test_worker_env_only.py"]
-    triggers: [".github/scripts/worker_env_only.py", ".github/scripts/test_worker_env_only.py", ".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml"]
+    triggers: [".github/scripts/worker_env_only.py", ".github/scripts/worker_env_fixture_inverse.py", ".github/scripts/test_worker_env_only.py", ".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "SCA-6559: prove the five workload env patches are server-dry-run only, round-trip exactly, and refuse drift"
+    reason: "SCA-6559: prove the production env rehearsals and isolated fixture inverses are server-dry-run only and refuse drift"
   - id: batch-pipeline-tuning-disclosure
     command: ["python3", ".github/scripts/check_batch_tuning_disclosure.py", "--base", "{base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}", "--run-tests"]
     triggers: ["backend/config/batch_pipeline.py", "backend/utils/batch_pipeline/**", "backend/charts/batch-pipeline-worker/**", "backend/charts/pusher/**", "backend/utils/pusher_*.py", ".github/scripts/*check_batch_tuning_disclosure.py", ".github/checks-manifest.yaml"]
@@ -129,9 +129,9 @@ checks:
     reason: "UI changes require a tracked screenshot reference or an explicit UI-Evidence: none declaration; added screenshots must follow the shared UI evidence filename and manifest contract"
   - id: ui-evidence-tests
     command: ["python3", ".github/scripts/test_check_ui_evidence.py"]
-    triggers: [".github/scripts/check_ui_evidence.py", ".github/scripts/test_check_ui_evidence.py", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
+    triggers: [".github/scripts/check_ui_evidence.py", ".github/scripts/check_ui_evidence_bloat.py", ".github/scripts/test_check_ui_evidence.py", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
     lanes: ["local", "ci"]
-    reason: "Hermetic Git fixtures cover UI screenshot presence, tracked HEAD references, filename/manifest validation, the explicit escape, and deleted-only UI changes"
+    reason: "Hermetic Git fixtures cover UI screenshot presence, tracked HEAD references, filename/manifest validation, deleted-only UI changes, and PR evidence scope and file limits"
   - id: firestore-index-guard
     command: ["python3", "backend/scripts/run_firestore_index_guard.py"]
     triggers: ["@firestore-index-guard", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py", ".github/actions/release-eligibility/action.yml"]
@@ -399,6 +399,16 @@ checks:
     triggers: ["scripts/worktree_env_doctor.py", ".github/scripts/test_worktree_env_doctor.py", "scripts/pre-push", "backend/scripts/needs-typecheck.sh", ".gitignore", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "One episodes-branch push took four attempts, each failing minutes into preflight on a missing local prerequisite (app package_config.json, backend/.venv, a SwiftPM .build recording absent binary artifacts); the doctor must stay the first phase and keep its triggers in step with the hook"
+  - id: required-check-triggers
+    command: ["python3", ".github/scripts/check_required_check_triggers.py"]
+    triggers: [".github/workflows/**", ".github/scripts/check_required_check_triggers.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#27478 / SCA-6392: catch path filters that suppress required checks before reaching the always-run backend gate"
+  - id: required-check-trigger-tests
+    command: ["python3", ".github/scripts/test_check_required_check_triggers.py"]
+    triggers: [".github/workflows/**", ".github/scripts/check_required_check_triggers.py", ".github/scripts/test_check_required_check_triggers.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#27478 / SCA-6392: exercise the required-check path-filter guard before push, including against candidate workflow definitions"
   - id: workflow-template-guards
     command: ["python3", ".github/scripts/test_check_workflow_template_guards.py"]
     triggers: [".github/workflows/**", ".github/scripts/check_workflow_template_guards.py", ".github/scripts/test_check_workflow_template_guards.py", ".github/checks-manifest.yaml"]
@@ -560,7 +570,7 @@ checks:
     reason: "agents cannot tell a stale pointer from a live one; CLAUDE.md and the desktop/app guides had shipped dead paths"
   - id: agent-doc-claims
     command: ["python3", ".github/scripts/check_agent_doc_claims.py"]
-    triggers: [".cursor/cloud-agent-environment.md", "backend/test.sh", "backend/docs/test_isolation.md", ".github/scripts/check_agent_doc_claims.py", ".github/checks-manifest.yaml"]
+    triggers: [".cursor/cloud-agent-environment.md", "backend/test.sh", "backend/docs/test_isolation.md", "backend/AGENTS.md", "backend/utils/http_client.py", "backend/utils/sync/files.py", "backend/.python-version", ".github/scripts/go_port_tasks.py", "desktop/macos/AGENTS.md", "desktop/macos/Desktop/Package.swift", ".github/scripts/check_agent_doc_claims.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "a valid pointer proves nothing about the claim around it; .cursor/cloud-agent-environment.md described test.sh halting at the first failure long after it became an aggregating worker pool, and an agent read that and proposed replacing the per-file isolation the suite depends on"
   - id: diff-hygiene
@@ -781,6 +791,11 @@ checks:
     triggers: ["desktop/macos/Desktop/Sources/**/*.swift", "desktop/macos/scripts/check-grdb-insert-idiom.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#11204: a mutating didInsert never witnesses PersistableRecord's non-mutating insert, so a direct record.insert(db) drops the rowid silently onto an optional field; two shipped instances went undetected until unrelated work tripped over them"
+  - id: desktop-sources-root-layout
+    command: ["python3", "desktop/macos/scripts/check-sources-root-layout.py"]
+    triggers: ["desktop/macos/Desktop/Sources/**/*.swift", "desktop/macos/scripts/check-sources-root-layout.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#8848: desktop/macos/AGENTS.md says CI keeps new Swift files out of Desktop/Sources/ root, but nothing ran this ratchet and the count drifted from 77 to 93"
   - id: desktop-single-chat-shell-self-test
     command: ["python3", "desktop/macos/scripts/check-single-chat-shell.py", "--self-test"]
     triggers: ["desktop/macos/scripts/check-single-chat-shell.py", ".github/checks-manifest.yaml"]
@@ -963,7 +978,7 @@ checks:
     reason: "TestFlight 1.0.553 crashed when battery history wrote NSNull to UserDefaults; future Swift null placeholders and Optional<Any> coalescing require review before merge"
   - id: ios-ble-connection-policy
     command: ["ruby", "app/ios/test/omi_ble_connection_policy_test.rb"]
-    triggers: ["app/ios/Runner/AppDelegate.swift", "app/ios/Runner/Ble/OmiBleConnectionPolicy.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/Runner/Limitless/LimitlessFlashDrainEngine.swift", "app/ios/test/omi_saved_reconnect_manager_test.swift", "app/ios/test/omi_ble_connection_policy_test.rb", ".github/checks-manifest.yaml"]
+    triggers: ["app/ios/Runner/AppDelegate.swift", "app/ios/Runner/Ble/OmiBleConnectionPolicy.swift", "app/ios/Runner/Ble/OmiBlePairingPolicy.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/Runner/Limitless/LimitlessFlashDrainEngine.swift", "app/ios/test/omi_saved_reconnect_manager_test.swift", "app/ios/test/omi_ble_connection_policy_test.rb", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["macos"]
     reason: "pairing recovery must fire only for ATT authentication/encryption failures so ordinary Omi notification noise never tears down a healthy GATT link"
@@ -997,6 +1012,12 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["macos"]
     reason: "CV1 DFU stale iOS bonds surface as CB error 14; native reconnect must classify pairing_lost reliably"
+  - id: ios-accessory-picker-policy
+    command: ["ruby", "app/ios/test/omi_accessory_picker_policy_test.rb"]
+    triggers: ["app/ios/Runner/Ble/OmiBlePairingPolicy.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/Runner/Ble/OmiAccessorySetupPlugin.swift", "app/ios/test/omi_accessory_picker_policy_test.rb", "app/ios/test/omi_accessory_picker_session_test.swift", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["macos"]
+    reason: "Apple's pairing sheet answers ASErrorDomain 550 while a CBCentralManager is alive and the app-wide Bluetooth permission is answered; the central must be released before the sheet unless a pendant is connected, a scan or queued connect uses it (a saved pendant waiting to reconnect pauses and resumes); migration counts only sheets the person saw"
   - id: ios-native-probe-compile
     command: ["python3", "app/ios/test/phone_mic_probe/build.py", "--check"]
     triggers: ["app/ios/test/phone_mic_probe/**", "app/ios/test/audio_interruption_driver/**", "app/lib/services/devices/models.dart", ".github/checks-manifest.yaml"]
@@ -1466,7 +1487,7 @@ checks:
     reason: "#9843 Ticket 02: macOS-only manifest checks must have an executable CI route"
   - id: checkout-currency-format
     command: ["python3", "backend/scripts/generate_checkout_currency_format.py", "--check"]
-    triggers: ["backend/scripts/generate_checkout_currency_format.py", "backend/config/checkout_currency_format.json", "app/lib/utils/checkout_currency_format.dart", ".github/workflows/repo-checks.yml", ".github/checks-manifest.yaml"]
+    triggers: ["backend/scripts/generate_checkout_currency_format.py", "backend/config/checkout_currency_format.json", "app/lib/utils/checkout_currency_format.dart", ".github/actions/release-eligibility/action.yml", ".github/workflows/repo-checks.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "PR #26074 review: on Node 26 (ICU 78) the shared Checkout display table renders HUF, COP, IDR, PKR and RSD differently, so an unpinned regeneration would silently change the app's price strings and the server's table validation"
@@ -1952,11 +1973,11 @@ checks:
     triggers: ["plugins/omi-twitter-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "process_segments persisted a nullable TweetDetector result and then attempted += on a null legacy accumulator; the hermetic suite covers bare triggers, legacy state recovery, multi-segment collection, posting/reset, and passive listening"
-  - id: twitter-chat-tools-disconnect-auth-tests
-    command: ["python3", "plugins/omi-twitter-chat-tools-app/test_twitter_link_auth.py"]
-    triggers: ["plugins/omi-twitter-chat-tools-app/**", ".github/checks-manifest.yaml"]
+  - id: plugin-account-binding-tests
+    command: ["bash", "scripts/run-plugin-account-binding-tests.sh"]
+    triggers: ["plugins/*/omi_plugin_auth.py", "plugins/test_omi_plugin_auth.py", "plugins/omi-twitter-chat-tools-app/**", "plugins/omi-slack-app/**", "plugins/omi-google-calendar-app/**", "plugins/omi-notion-app/**", "plugins/omi-dropbox-app/**", "plugins/omi-linear-app/**", "plugins/omi-whoop-app/**", "plugins/omi-hive-app/**", "plugins/omi-clickup-app/**", "backend/utils/plugin_transport.py", "scripts/run-plugin-account-binding-tests.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "GET /disconnect deleted Twitter tokens for any uid in the query string; the suite rejects a missing or wrong HMAC and only then allows delete_twitter_tokens"
+    reason: "standalone plugin chat tools, webhooks and settings routes act only for the account the backend signed or the signed-in settings session; drive every bound app's real routes against the backend signer"
   - id: twitter-chat-tools-max-results-tests
     command: ["python3", "plugins/omi-twitter-chat-tools-app/test_max_results.py"]
     triggers: ["plugins/omi-twitter-chat-tools-app/**", ".github/checks-manifest.yaml"]
@@ -2113,8 +2134,10 @@ checks:
     lanes: ["local", "ci"]
     reason: "the MCP tools page hand-paraphrased all 26 advertised tools and had already lagged the registry (missing fields/summary_only/cursor/timezone parameters on conversation and screen-activity tools); the tool inventory (name, description, scope) is now generated from TOOL_SPECS so an undocumented new tool fails the drift check"
 exempt:
+  - path: ".github/scripts/check_ui_evidence_bloat.py"
+    reason: "PR Hygiene enforces this guard only in CI so local draft pushes remain available; ui-evidence-tests covers the Git diff and limits"
   - path: "backend/scripts/check_cloud_run_env_drift.py"
-    reason: "named only in backend-emulator-proofs.yml's path filter (a proof imports it, #26303); no workflow invokes it as a check"
+    reason: "named only in the emulator proofs' path preset inside .github/actions/ci-tier/backend_unit_scope.py (a proof imports it, #26303); no workflow invokes it as a check"
   - path: ".github/scripts/check-desktop-beta-freshness.py"
     reason: "hourly doctor job hits the public beta appcast; behavioral coverage is desktop-beta-freshness-tests"
   - path: ".github/scripts/check-desktop-prod-promotion-policy.py"

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 
@@ -8,6 +10,7 @@ import 'package:omi/backend/http/api/payment.dart' as payment_api;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
+import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/pages/settings/widgets/leave_flow_widgets.dart';
 import 'package:omi/providers/device_provider.dart';
@@ -51,6 +54,9 @@ class _CancelFlow {
   final exit = LeaveFlowExit();
   final details = TextEditingController();
   String? reason;
+
+  /// The last step showed the free-trial notice; the step-1 abandon carries it.
+  bool trialNotice = false;
 
   void dispose() => details.dispose();
 }
@@ -107,7 +113,8 @@ class _CancelSubscriptionFlowState extends State<CancelSubscriptionFlow> {
       subtitle: context.l10n.cancelReasonSubtitle,
       onPopInvoked: (didPop) {
         if (didPop && !_flow.exit.finished) {
-          PlatformManager.instance.analytics.subscriptionCancelAbandoned(step: 1, reason: _flow.reason);
+          PlatformManager.instance.analytics
+              .subscriptionCancelAbandoned(step: 1, reason: _flow.reason, trialNotice: _flow.trialNotice);
         }
       },
       body: Padding(
@@ -215,17 +222,25 @@ class _CancelFeedbackStep extends StatelessWidget {
             ),
         ],
       ),
-      actions: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          OmiButton(label: l10n.continueButton, expand: true, onPressed: next),
-          const SizedBox(height: OmiSpacing.xs),
-          // Wraps instead of cutting to "Skip for N…" at the largest text size.
-          OmiButton.tertiary(label: l10n.skipForNow, expand: true, maxLines: null, onPressed: next),
-        ],
+      // One action: Skip for Now while the field is empty, Continue once there is feedback. Both go on.
+      actions: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: flow.details,
+        builder: (context, value, _) => value.text.trim().isEmpty
+            // Wraps instead of cutting to "Skip for N…" at the largest text size.
+            ? OmiButton.tertiary(label: l10n.skipForNow, expand: true, maxLines: null, onPressed: next)
+            : OmiButton(label: l10n.continueButton, expand: true, maxLines: null, onPressed: next),
       ),
     );
   }
+}
+
+/// When the free trial of [sub] ends, while it is still running; null for a paid subscription (the usual flow).
+@visibleForTesting
+DateTime? cancelFlowTrialEnd(Subscription? sub, DateTime now) {
+  final end = sub?.trialEnd;
+  if (sub == null || end == null || sub.status != SubscriptionStatus.active || !sub.plan.isPaid) return null;
+  final at = DateTime.fromMillisecondsSinceEpoch(end * 1000);
+  return at.isAfter(now) ? at : null;
 }
 
 class _CancelConfirmStep extends StatefulWidget {
@@ -242,6 +257,9 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
   bool _isAcceptingOffer = false;
   wire.GeneratedRetentionOfferResponse? _offer;
 
+  /// Set while the subscription being cancelled is still in its free trial: the trial notice and Keep My Trial.
+  late final DateTime? _trialEnd;
+
   _CancelFlow get _flow => widget.flow;
 
   bool get _busy => _isCancelling || _isAcceptingOffer;
@@ -249,6 +267,9 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
   @override
   void initState() {
     super.initState();
+    final sub = context.read<UsageProvider>().subscription?.subscription;
+    _trialEnd = cancelFlowTrialEnd(sub, DateTime.now());
+    if (_trialEnd != null) _flow.trialNotice = true;
     _loadOffer();
   }
 
@@ -288,12 +309,19 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
     final details = _flow.details.text.trim().isNotEmpty ? _flow.details.text.trim() : null;
     final attempt =
         ProductTelemetry.instance.start(ProductJourney.subscriptionCancel, surface: ProductSurface.settings);
-    PlatformManager.instance.analytics.subscriptionCancelConfirmed(reason: _flow.reason!, details: details);
+    final trialNotice = _trialEnd != null;
+    if (!trialNotice) {
+      PlatformManager.instance.analytics.subscriptionCancelConfirmed(reason: _flow.reason!, details: details);
+    }
 
     try {
       final success = await provider.cancelUserSubscription(reason: _flow.reason, reasonDetails: details);
       if (!mounted) return;
       if (success) {
+        if (trialNotice) {
+          PlatformManager.instance.analytics
+              .subscriptionCancelConfirmed(reason: _flow.reason!, details: details, trialNotice: true);
+        }
         attempt.complete(ProductOutcome.success);
         OmiFeedback.confirm(context, context.l10n.subscriptionSetToCancel);
         _flow.exit.close(context, true);
@@ -325,6 +353,8 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
     final renewalDate =
         periodEnd == null ? '' : OmiDateFormat.of(context).date(DateTime.fromMillisecondsSinceEpoch(periodEnd * 1000));
     final offer = _offer;
+    final trialEnd = _trialEnd;
+    final trialEndDate = trialEnd == null ? '' : OmiDateFormat.of(context).date(trialEnd);
 
     return LeaveFlowStepScaffold(
       step: 2,
@@ -334,17 +364,12 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
       canPop: !_busy,
       body: Column(
         children: [
-          if (offer != null) ...[
-            LeaveFlowNotice(
-              icon: FontAwesomeIcons.tag,
-              text: context.l10n.retentionOfferBody(_monthlyPrice(offer), offer.durationMonths),
-              color: OmiColors.success,
-            ),
-            const SizedBox(height: OmiSpacing.xs),
-          ],
           LeaveFlowNotice(
+            key: trialEnd == null ? null : const ValueKey('cancel_trial_notice'),
             icon: FontAwesomeIcons.circleInfo,
-            text: context.l10n.cancelBillingPeriodInfo(renewalDate),
+            text: trialEnd == null
+                ? context.l10n.cancelBillingPeriodInfo(renewalDate)
+                : context.l10n.cancelTrialNotice(trialEndDate),
             color: OmiColors.textPrimary,
           ),
           const SizedBox(height: OmiSpacing.md),
@@ -366,42 +391,94 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
           ),
         ],
       ),
-      actions: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (offer != null)
-            OmiButton(
-              label: context.l10n.retentionOfferAccept(offer.percentOff),
+      actions: _BoundedActions(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // The offer's price sits right above the button that takes it, pinned at every text size.
+            if (offer != null) ...[
+              LeaveFlowOfferLine(
+                key: const ValueKey('cancel_retention_offer_terms'),
+                icon: FontAwesomeIcons.tag,
+                text: context.l10n.retentionOfferBody(_monthlyPrice(offer), offer.durationMonths),
+              ),
+              const SizedBox(height: OmiSpacing.sm),
+            ],
+            if (offer != null)
+              OmiButton(
+                key: const ValueKey('cancel_stay_offer'),
+                label: context.l10n.retentionOfferAccept(offer.percentOff),
+                expand: true,
+                maxLines: null,
+                isLoading: _isAcceptingOffer,
+                onPressed: _busy ? null : _acceptOffer,
+              )
+            else
+              OmiButton(
+                key: trialEnd == null ? null : const ValueKey('cancel_keep_trial'),
+                label: trialEnd == null ? context.l10n.keepSubscription : context.l10n.keepMyTrial,
+                expand: true,
+                maxLines: null,
+                onPressed: _isCancelling
+                    ? null
+                    : () {
+                        PlatformManager.instance.analytics
+                            .subscriptionCancelKeptPlan(step: 3, reason: _flow.reason, trialNotice: trialEnd != null);
+                        _flow.exit.close(context, false);
+                      },
+              ),
+            const SizedBox(height: OmiSpacing.xs),
+            OmiButton.destructive(
+              label: context.l10n.cancelSubscription,
               expand: true,
               maxLines: null,
-              isLoading: _isAcceptingOffer,
-              onPressed: _busy ? null : _acceptOffer,
-            )
-          else
-            OmiButton(
-              label: context.l10n.keepSubscription,
-              expand: true,
-              maxLines: null,
-              onPressed: _isCancelling
-                  ? null
-                  : () {
-                      PlatformManager.instance.analytics.subscriptionCancelKeptPlan(step: 3, reason: _flow.reason);
-                      _flow.exit.close(context, false);
-                    },
+              isLoading: _isCancelling,
+              onPressed: _isAcceptingOffer ? null : _confirmCancel,
             ),
-          const SizedBox(height: OmiSpacing.xs),
-          OmiButton.destructive(
-            label: context.l10n.cancelSubscription,
-            expand: true,
-            maxLines: null,
-            isLoading: _isCancelling,
-            onPressed: _isAcceptingOffer ? null : _confirmCancel,
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
+
+/// The last step's pinned actions, like the trial paywall's footer: at accessibility sizes their text stops
+/// growing at [_actionsMaxScale], and they take at most [_actionsMaxShare] of the height under the app bar.
+/// If a long translation still does not fit, the offer terms, Stay and Cancel Subscription shrink together as
+/// one block, so Cancel is never pushed off screen or cut. The title and consequences above keep full size.
+class _BoundedActions extends StatelessWidget {
+  const _BoundedActions({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final toolbar = Theme.of(context).appBarTheme.toolbarHeight ?? kToolbarHeight;
+    // LeaveFlowStepScaffold pads its actions by sm above, md below and xl at the sides, inside the safe area.
+    final room =
+        media.size.height - media.padding.vertical - media.viewInsets.bottom - toolbar - OmiSpacing.sm - OmiSpacing.md;
+    final width = media.size.width - media.padding.horizontal - 2 * OmiSpacing.xl;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: math.max(0, room * _actionsMaxShare)),
+      child: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: _actionsMaxScale,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: SizedBox(width: math.max(0, width), child: child),
+        ),
+      ),
+    );
+  }
+}
+
+/// The last step's pinned text stops growing here (AX5 body text draws at 29pt instead of 53pt): the same cap
+/// as the trial paywall's pinned footer.
+const _actionsMaxScale = 1.7;
+
+/// The pinned actions' share of the height under the app bar. English at the cap fits unscaled on a 320x568
+/// phone (about 385 of 398 pt); the title keeps the rest.
+const _actionsMaxShare = 0.85;
 
 class _Reason {
   final String key;

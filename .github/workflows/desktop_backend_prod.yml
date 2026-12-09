@@ -200,7 +200,7 @@ jobs:
         with:
           source_sha: ${{ steps.admitted-source.outputs.source_sha }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
-          database: ${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}
+          database: omi-uc1
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 
@@ -455,6 +455,7 @@ jobs:
             --final-revision="${{ steps.admitted-source.outputs.revision }}" \
             --ingress-container=desktop-backend-1 \
             --config="$DESKTOP_BACKEND_CONTROLS/backend/deploy/cloud_run_gmp_sidecar.yaml" \
+            --config-env \
             --expected-env-state="$RUNNER_TEMP/desktop-backend-runtime-env-state.json" \
             "${liveness_args[@]}" \
             --tag="$CANDIDATE_TAG"

@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-custom-stt-sync-offline-sync.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync with a third-party transcription provider selected and 3 minutes of synthetic audio on the phone: main says Waiting to sync (left); this change says Automatic upload off with one line of why (middle); the existing Sync action still opens the existing confirmation (right). iPhone 17 Pro simulator.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-custom-stt-sync-classic-page.png",
+      "platform": "mobile-ios",
+      "description": "The classic Offline Sync page in the same state: main (left) and this change (right).",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-custom-stt-sync-on-the-way.png",
+      "platform": "mobile-ios",
+      "description": "On the Way in the same state: main says Uploads by itself and Next (left); this change drops that line and the day reads Automatic upload off (right). The page has no Sync action, so it names none.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-custom-stt-sync-dark.png",
+      "platform": "mobile-ios",
+      "description": "Dark mode: Offline Sync on main, then this change on Offline Sync, the classic page, Settings > Device and On the Way.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-custom-stt-sync-largest-text.png",
+      "platform": "mobile-ios",
+      "description": "Largest accessibility text size: Offline Sync on main, then this change on Offline Sync, Settings > Device and On the Way. The line and the tile wrap and nothing is cut off. The letter-per-line Keep audio on phone row is on main too.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-custom-stt-sync-locales.png",
+      "platform": "mobile-ios",
+      "description": "This change in German, Japanese and Arabic (right to left). Each line quotes that locale's own Sync label.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "007-mobile-ios-custom-stt-sync-auto-sync-off.png",
+      "platform": "mobile-ios",
+      "description": "Omi transcription with the Auto-Sync switch off: main says Waiting to sync (left); this change names the switch (right).",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "008-mobile-ios-custom-stt-sync-omi-mode-unchanged.png",
+      "platform": "mobile-ios",
+      "description": "Default mode (Omi transcription, Auto-Sync on), uploads held by a synthetic cooldown so the filler audio stays: Waiting to sync and no new line, on both pages, on main and on this change.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "009-mobile-ios-custom-stt-sync-device-tile.png",
+      "platform": "mobile-ios",
+      "description": "Settings > Device in custom mode with 3 minutes of synthetic audio on the phone: main says Uploading 3m (left); this change says Automatic upload off 3m (middle); the tile opens On the Way, which says the same (right).",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

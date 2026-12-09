@@ -952,8 +952,15 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
         'OMI_LLM_GATEWAY_SERVICE_TOKEN',
         'SONIOX_API_KEY',
     }
+    # Plugin Transport v2 backend issuer secrets (David, 2026-12-07: wire v2 Ed25519 keys + registry).
+    plugin_transport = {
+        'OMI_PLUGIN_SIGNER_JSON',
+        'OMI_PLUGIN_VERIFY_KEYS',
+        'OMI_PLUGIN_TRANSPORT_JSON',
+    }
     service_baseline = {
         'backend': common
+        | plugin_transport
         | {
             'METRICS_SECRET',
             'LIFECYCLE_EMAIL_SIGNING_SECRET',
@@ -974,10 +981,11 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             'PLAY_ACCOUNT_ID_HMAC_KEY',
         },
         'backend-sync': common
+        | plugin_transport
         | {'GOOGLE_MAPS_API_KEY', 'DREAM_AGENT_FEEDBACK_SALT', 'TYPESENSE_HOST', 'TYPESENSE_API_KEY'},
-        'backend-sync-backfill': common,
-        'backend-integration': common | {'POSTHOG_EVENTS_API_KEY'},
-        'backend-projection-pump': common | {'POSTHOG_EVENTS_API_KEY'},
+        'backend-sync-backfill': common | plugin_transport,
+        'backend-integration': common | plugin_transport | {'POSTHOG_EVENTS_API_KEY'},
+        'backend-projection-pump': common | plugin_transport | {'POSTHOG_EVENTS_API_KEY'},
     }
     job_baseline = {
         'notifications-job': {
@@ -1011,12 +1019,14 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
     # Nik 2026-12-01 (#26771): the settle-older owner list (his own owner tag only) mounts version 1 on every
     # builder runner; the projection pump inherits it from integration.
     settle_older = ('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', 'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '1')
+    recovery_dsn = ('GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', 'GO_QUEUE_ERASE_RECOVERY_DATABASE_URL', '2')
     pinned = {
-        ('services', 'backend'): {(_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'), settle_older},
+        ('services', 'backend'): {(_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'), settle_older, recovery_dsn},
         **{
-            ('services', name): {settle_older}
-            for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration', 'backend-projection-pump')
+            ('services', name): {settle_older, recovery_dsn}
+            for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration')
         },
+        ('services', 'backend-projection-pump'): {settle_older},
     }
     prod = _MANIFEST['environments']['prod']
     for kind, baseline in (('services', service_baseline), ('jobs', job_baseline)):

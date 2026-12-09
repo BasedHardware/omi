@@ -8451,6 +8451,14 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'మీ ఉచిత ట్రయల్ $date వరకు ఉంటుంది. అంతకు ముందు మీరు ఏమీ చెల్లించరు.';
+  }
+
+  @override
+  String get keepMyTrial => 'ట్రయల్ కొనసాగించండి';
+
+  @override
   String get ifYouCancel => 'మీరు రద్దు చేసినట్లయితే:';
 
   @override
@@ -9107,6 +9115,17 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get syncStatusWaiting => 'సింక్ కోసం వేచి ఉంది';
+
+  @override
+  String get syncStatusAutoUploadOff => 'ఆటోమేటిక్ అప్‌లోడ్ ఆఫ్‌లో ఉంది';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'మీరు మీ సొంత ట్రాన్స్‌క్రిప్షన్ ప్రొవైడర్‌ను ఉపయోగిస్తున్నందున ఆటోమేటిక్ అప్‌లోడ్ ఆఫ్‌లో ఉంది. “సమకాలీకరణ” ఈ రికార్డింగ్‌లను Omi కి పంపుతుంది.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      '“ఆటో సింక్” ఆఫ్‌లో ఉన్నందున ఆటోమేటిక్ అప్‌లోడ్ ఆఫ్‌లో ఉంది. “సమకాలీకరణ” ఈ రికార్డింగ్‌లను Omi కి పంపుతుంది.';
 
   @override
   String get syncStatusRetrying => 'ప్రాసెస్ చేయలేకపోయింది — మళ్లీ ప్రయత్నిస్తోంది';
@@ -15256,6 +15275,10 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage =>
+      'మీ Omi ప్లాన్ ప్రారంభం కాలేదు. దాన్ని ఆన్ చేయడానికి మీ కార్డ్‌ను అప్‌డేట్ చేయండి.';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan తిరిగి పొందడానికి కార్డును అప్‌డేట్ చేయండి';
   }
@@ -15875,6 +15898,15 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get pairingConnected => 'కనెక్ట్ అయింది';
+
+  @override
+  String get pairingClosedCheckLight => 'లైట్ లేదా? ఆన్ చేయడానికి బటన్‌ను ఒకసారి నొక్కండి.';
+
+  @override
+  String get pairingClosedCheckCharge => 'ఇంకా లైట్ లేదా? కొన్ని నిమిషాలు ఛార్జ్ చేయండి.';
+
+  @override
+  String get pairingClosedCheckNear => 'Omiని ఫోన్ పక్కన ఉంచి మళ్లీ ప్రయత్నించండి.';
 
   @override
   String get pairingPickerClosed => 'పెయిరింగ్ విండో మూసివేయబడింది.';
@@ -17149,4 +17181,33 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get onboardingAgentExample47 => 'బేసిల్ మొక్క వాడుతోందన్నారు. నీళ్లు పోయమని గుర్తుచేయనా?';
+
+  @override
+  String get homeListeningHintMessage =>
+      'ఎప్పటిలాగే మాట్లాడండి. మీరు ముగించిన కొన్ని నిమిషాల తర్వాత సారాంశం కనిపిస్తుంది.';
+
+  @override
+  String get homeSampleConversationTitle => 'Omi తో మీ మొదటి రోజు';
+
+  @override
+  String get homeSampleConversationLabel => 'నమూనా';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'డెంటల్ క్లినిక్ మీ గురువారం పళ్ల శుభ్రత సమయాన్ని మార్చాలి. వారు శుక్రవారం 10 గంటలు ఇచ్చారు, బుధవారం లోపు తిరిగి కాల్ చేస్తే దాన్ని ఉంచుతారు.';
+
+  @override
+  String get homeSampleConversationTask =>
+      'శుక్రవారం 10 గంటలు ఖరారు చేయడానికి బుధవారం లోపు డెంటల్ క్లినిక్‌కు కాల్ చేయండి';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'నమస్తే, డెంటల్ క్లినిక్ నుంచి మాట్లాడుతున్నాం. మీ గురువారం శుభ్రత సమయాన్ని మార్చాల్సి ఉంది.';
+
+  @override
+  String get homeSampleConversationLine2 => 'శుక్రవారం కుదరవచ్చు. చూసి మళ్లీ కాల్ చేస్తాను.';
+
+  @override
+  String get homeSampleConversationLine3 =>
+      'సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం.';
 }

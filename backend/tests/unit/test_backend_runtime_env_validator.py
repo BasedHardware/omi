@@ -369,6 +369,19 @@ def with_wake_word_adjudication_env(payload: str) -> str:
     )
 
 
+def with_trial_decline_push_env(payload: str) -> str:
+    """The trial-decline push switch is declared off on every Cloud Run host that serves the Stripe webhook."""
+    for service in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
+        payload = re.sub(
+            rf'("{service}":\s*\{{.*?"env":\s*\[\s*\{{"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"\}},)',
+            r'\1\n        {"name": "TRIAL_DECLINE_PUSH_MODE", "value": "off"},',
+            payload,
+            count=1,
+            flags=re.DOTALL,
+        )
+    return payload
+
+
 def with_backend_public_shared_chat_auth_env(payload: str) -> str:
     return re.sub(
         r'("backend":\s*\{.*?"env":\s*\[\s*\{"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"\},)',
@@ -586,6 +599,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
     payload = with_backend_pusher_env(payload)
     payload = with_conversation_notes_v2_env(payload)
     payload = with_wake_word_adjudication_env(payload)
+    payload = with_trial_decline_push_env(payload)
     payload = with_backend_public_shared_chat_auth_env(payload)
     payload = with_audio_timeline_span_env(payload)
     payload = with_backend_storage_env(payload)
@@ -748,6 +762,9 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
                 'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT',
                 'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S',
                 'PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED',
+                'BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED',
+                'BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED',
+                'BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED',
                 'BATCH_INPUT_EXPIRING_ENABLED',
                 'BATCH_PROJECTION_OUTBOX',
                 'DREAM_AGENT_ELIGIBILITY',

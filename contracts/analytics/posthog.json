@@ -6,8 +6,8 @@
   "method": "HogQL per event: sum(100 / coalesce(omi_sample_pct, 100)) / 7; where a later looser stage overwrote the tag (Recording Upload Started/Completed: tagged 2, kept 0.5%), stored/day x 100 / effective pct. identified = person_mode full on at least half the rows. identified = person_mode other than propertyless (force_upgrade bills as identified), re-read 2026-11-23 ~12:00Z."
  },
  "feature_flags": {
-  "measured_requests_per_day": 157105,
-  "source": "/api/billing/usage feature_flag_requests: 7-day mean of the residual billed requests, which come from older mobile builds; current mobile, desktop and web/app builds block /flags, and backend proactivity_flags made 0 PostHog calls in 7 days (GMP, ro-prod).",
+  "measured_requests_per_day": 14201,
+  "source": "/api/billing/usage billable_feature_flag_requests_count_in_period, read 2026-12-07T09:00Z: mean of 2026-12-04..06 (30,266, 7,496, 4,841). Was 124k-201k/day through 2026-12-03 (157,105 mean of 2026-11-16..22); it fell once Android 1.0.603 reached 100% of Play production on 2026-12-04. The residual comes from older mobile builds; current mobile, desktop and web/app builds block /flags, and backend proactivity_flags made 0 PostHog calls in 7 days (GMP, ro-prod).",
   "note": "Update this from a fresh billing measurement; the estimate prices flags as measured_requests_per_day x days_per_month."
  },
  "budget": {
@@ -178,6 +178,7 @@
     "Changelog Shown",
     "Chat Message Sent",
     "Chat Message Shared",
+    "Connect Accessory Picker",
     "Connect Device Page Opened",
     "Connect Friend Clicked",
     "Connection Guide Opened",
@@ -310,7 +311,8 @@
     "Home Agent Card Tapped",
     "Home Agent Card Dismissed",
     "MCP Key Created",
-    "MCP Key First Used"
+    "MCP Key First Used",
+    "Mobile Device Health Daily"
    ],
    "note": "Listed events skip the default sample; later sample stages still apply to them. $-events (except $rageclick) and names containing the hog-source markers also pass; that rule lives in the function source, not in inputs."
   },
@@ -540,6 +542,13 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
+   ]
+  },
+  "Accessory Setup Migration": {
+   "identified": true,
+   "purpose": "debug",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
    ]
   },
   "Account Created": {
@@ -1038,6 +1047,28 @@
   "Chat Voice Input Used": {
    "est_events_per_day": 2821,
    "identified": true
+  },
+  "Connect Accessory Listed Device": {
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
+   ]
+  },
+  "Connect Accessory Picker": {
+   "est_events_per_day": 708,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
+   ]
+  },
+  "Connect Accessory Saved Device": {
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
+   ]
   },
   "Connect Device Page Opened": {
    "est_events_per_day": 766,
@@ -1998,7 +2029,18 @@
   },
   "Mobile Device Health Daily": {
    "est_events_per_day": 3721,
-   "identified": true
+   "identified": true,
+   "purpose": "ops",
+   "reader": [
+    "contracts/analytics/consumers/device-link-build-health.hogql",
+    "contracts/analytics/consumers/capture-stall-prevalence.hogql"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-05",
+    "expires": "2027-03-31",
+    "reason": "One event per pendant user per day; the only fleet-wide, per-build measure of pendant link health (disconnects by reason, reconnect latency, connected time without audio). At 2% (since 2026-11-28) the 2026-12-04 reports of pendants disconnecting and returning as a different device, and a possible Android 1.0.603 gatt_error rise, could not be measured. Kept at 100% until the client telemetry collector carries it with a build label. About +$11/month. Approved by David in a T3 session, 2026-12-05."
+   }
   },
   "Mobile Telemetry Health": {
    "est_events_per_day": 21164,
@@ -2906,7 +2948,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/subscription-payment-recovery.sql"
+    "contracts/analytics/consumers/subscription-payment-recovery.sql",
+    "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
    ]
   },
   "Subscription Payment Issue Shown": {
@@ -2914,7 +2957,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/subscription-payment-recovery.sql"
+    "contracts/analytics/consumers/subscription-payment-recovery.sql",
+    "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
    ]
   },
   "Subscription Payment Issue Update Tapped": {
@@ -2922,7 +2966,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/subscription-payment-recovery.sql"
+    "contracts/analytics/consumers/subscription-payment-recovery.sql",
+    "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
    ]
   },
   "Subscription Plan Changed": {
@@ -3690,6 +3735,36 @@
     "contracts/analytics/consumers/agent-connect.sql"
    ],
    "note": "Mobile Home agent card swiped away. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+  },
+  "Home Sample Conversation Shown": {
+   "est_events_per_day": 160,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-sample-conversation.sql"
+   ],
+   "note": "Mobile Home drew the app-only sample conversation for an account with an empty, loaded list; at most once per account per app session. Pre-launch upper estimate from Onboarding Step Found Omi Completed (155 a day); replace with a 7-day count once a release carries it.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+  },
+  "Home Sample Conversation Opened": {
+   "est_events_per_day": 60,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-sample-conversation.sql"
+   ],
+   "note": "Mobile Home sample conversation row tapped; opens the read-only sample page. Pre-launch upper estimate from Onboarding Step Found Omi Completed (155 a day); replace with a 7-day count once a release carries it.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+  },
+  "Home Sample Conversation Dismissed": {
+   "est_events_per_day": 30,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-sample-conversation.sql"
+   ],
+   "note": "Mobile Home sample conversation swiped away; gone for good for that account on that device. Pre-launch upper estimate from Onboarding Step Found Omi Completed (155 a day); replace with a 7-day count once a release carries it.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
   },
   "MCP Key Created": {
    "est_events_per_day": 60,

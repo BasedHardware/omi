@@ -1046,6 +1046,11 @@ class SyncJobStatusResponse {
   /// recording and transcribes it on device.
   bool get keptOnDevice => status == 'kept_on_device' || reasonCode == 'keep_on_device';
 
+  /// The server finished every unit it could and holds the rest for good (it heard audio, no
+  /// recognizer produced words). It keeps answering `processing` so the phone keeps its copy
+  /// (batch pipeline contract, held partial uploads); a later answer can still settle the job.
+  bool get serverHeld => status == 'processing' && reasonCode == 'batch_unit_held';
+
   /// The server's last word on this job, which a receipt wait may return: a terminal status, or
   /// `kept_on_device` (contract §2: the receipt answers it like a poll does).
   bool get isSettled => isTerminal || keptOnDevice;

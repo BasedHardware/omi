@@ -126,6 +126,15 @@ environments:
               name: dev-omi-backend-config
               key: RECORD_TOKEN_LEASE_DEPLOYED_AT
             category: rollout
+          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+            value: 'off'
+            category: ops_kill
+          BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+            value: 'off'
+            category: ops_kill
+          BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+            value: 'off'
+            category: ops_kill
           BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
@@ -1035,6 +1044,7 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -1149,6 +1159,15 @@ environments:
               category: rollout
             BATCH_PROJECTION_OUTBOX:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
@@ -1467,6 +1486,7 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -1561,6 +1581,15 @@ environments:
               category: rollout
             BATCH_PROJECTION_OUTBOX:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
@@ -1885,6 +1914,7 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -1988,6 +2018,15 @@ environments:
               category: rollout
             BATCH_PROJECTION_OUTBOX:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
@@ -2293,6 +2332,7 @@ environments:
               secret: POSTHOG_PROJECT_API_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -2386,6 +2426,15 @@ environments:
               category: rollout
             BATCH_PROJECTION_OUTBOX:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {category: rollout, value: 'false'}
             BATCH_PIPELINE_WORKER_ENABLED:
@@ -2706,6 +2755,8 @@ environments:
             NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
+            SUMMARY_READY_PUSH_MODE: {value: 'off', category: rollout}
+            TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
             OMI_FIRESTORE_DATA_PLANE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
@@ -2937,6 +2988,7 @@ environments:
       ingress_name: prod-omi-llm-gateway
       env:
         DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
+        LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
         FIRESTORE_DATABASE_ID:
           value: omi-uc1
           category: service_discovery
@@ -3082,6 +3134,15 @@ environments:
               name: prod-omi-backend-config
               key: RECORD_TOKEN_LEASE_DEPLOYED_AT
             category: rollout
+          BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+            value: 'off'
+            category: ops_kill
+          BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+            value: 'off'
+            category: ops_kill
+          BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+            value: 'off'
+            category: ops_kill
           BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
@@ -3552,6 +3613,18 @@ environments:
             secret:
               name: prod-omi-backend-secrets
               key: MCP_OAUTH_CLIENTS_JSON
+          OMI_PLUGIN_SIGNER_JSON:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_SIGNER_JSON
+          OMI_PLUGIN_VERIFY_KEYS:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_VERIFY_KEYS
+          OMI_PLUGIN_TRANSPORT_JSON:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_TRANSPORT_JSON
           NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
           SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST: {value: vi7SA9ckQCe4ccobWNxlbdcNdC23, category: rollout}
           CONVERSATIONS_V3_STAGE:
@@ -3817,6 +3890,18 @@ environments:
             secret:
               name: prod-omi-backend-secrets
               key: POSTHOG_PROJECT_API_KEY
+          OMI_PLUGIN_SIGNER_JSON:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_SIGNER_JSON
+          OMI_PLUGIN_VERIFY_KEYS:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_VERIFY_KEYS
+          OMI_PLUGIN_TRANSPORT_JSON:
+            secret:
+              name: prod-omi-backend-secrets
+              key: OMI_PLUGIN_TRANSPORT_JSON
           PROACTIVITY_REDIS_HOST:
             config_map:
               name: prod-omi-backend-config
@@ -3965,6 +4050,9 @@ environments:
           CONVERSATIONS_V3_FIRST_APP_BUILD:
             source: literal
             value: ''
+          GO_QUEUE_ERASE_REQUIRED:
+            source: literal
+            value: 'false'
     region: us-central1
     desktop_backend:
       env:
@@ -4138,6 +4226,9 @@ environments:
             SCREEN_FRAME_SIGNING_SECRET:
               secret: SCREEN_FRAME_SIGNING_SECRET
               version: latest
+            GO_QUEUE_ERASE_RECOVERY_DATABASE_URL:
+              secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+              version: '2'
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
@@ -4177,10 +4268,20 @@ environments:
             MCP_OAUTH_CLIENTS_JSON:
               secret: MCP_OAUTH_CLIENTS_JSON
               version: latest
+            OMI_PLUGIN_SIGNER_JSON:
+              secret: OMI_PLUGIN_SIGNER_JSON
+              version: latest
+            OMI_PLUGIN_VERIFY_KEYS:
+              secret: OMI_PLUGIN_VERIFY_KEYS
+              version: latest
+            OMI_PLUGIN_TRANSPORT_JSON:
+              secret: OMI_PLUGIN_TRANSPORT_JSON
+              version: latest
             PLAY_ACCOUNT_ID_HMAC_KEY:
               secret: PLAY_ACCOUNT_ID_HMAC_KEY
               version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -4295,6 +4396,15 @@ environments:
               category: rollout
             BATCH_PROJECTION_OUTBOX:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
@@ -4495,6 +4605,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+            LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
@@ -4818,6 +4930,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
+            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
         backend-sync:
           capabilities:
@@ -4845,6 +4958,9 @@ environments:
             GOOGLE_MAPS_API_KEY:
               secret: GOOGLE_MAPS_API_KEY
               version: latest
+            GO_QUEUE_ERASE_RECOVERY_DATABASE_URL:
+              secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+              version: '2'
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
@@ -4854,7 +4970,17 @@ environments:
             DREAM_AGENT_FEEDBACK_SALT:
               secret: DREAM_AGENT_FEEDBACK_SALT
               version: latest
+            OMI_PLUGIN_SIGNER_JSON:
+              secret: OMI_PLUGIN_SIGNER_JSON
+              version: latest
+            OMI_PLUGIN_VERIFY_KEYS:
+              secret: OMI_PLUGIN_VERIFY_KEYS
+              version: latest
+            OMI_PLUGIN_TRANSPORT_JSON:
+              secret: OMI_PLUGIN_TRANSPORT_JSON
+              version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -4949,6 +5075,15 @@ environments:
               category: rollout
             BATCH_PROJECTION_OUTBOX:
               value: 'true'
+              category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
@@ -5157,6 +5292,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+            LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
@@ -5465,6 +5602,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
+            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
           flags:
             --timeout: 3600s
           forbidden_env:
@@ -5506,13 +5644,26 @@ environments:
             OMI_LLM_GATEWAY_SERVICE_TOKEN:
               secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
               version: latest
+            GO_QUEUE_ERASE_RECOVERY_DATABASE_URL:
+              secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+              version: '2'
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
+            OMI_PLUGIN_SIGNER_JSON:
+              secret: OMI_PLUGIN_SIGNER_JSON
+              version: latest
+            OMI_PLUGIN_VERIFY_KEYS:
+              secret: OMI_PLUGIN_VERIFY_KEYS
+              version: latest
+            OMI_PLUGIN_TRANSPORT_JSON:
+              secret: OMI_PLUGIN_TRANSPORT_JSON
+              version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -5616,6 +5767,15 @@ environments:
               category: rollout
             BATCH_PROJECTION_OUTBOX:
               value: 'false'
+              category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
@@ -6101,6 +6261,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
+            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
           provisional: true
           forbidden_env:
           - SYNC_LEGACY_FRESH_ENABLED
@@ -6146,13 +6307,26 @@ environments:
             OMI_LLM_GATEWAY_SERVICE_TOKEN:
               secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
               version: latest
+            GO_QUEUE_ERASE_RECOVERY_DATABASE_URL:
+              secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+              version: '2'
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
+            OMI_PLUGIN_SIGNER_JSON:
+              secret: OMI_PLUGIN_SIGNER_JSON
+              version: latest
+            OMI_PLUGIN_VERIFY_KEYS:
+              secret: OMI_PLUGIN_VERIFY_KEYS
+              version: latest
+            OMI_PLUGIN_TRANSPORT_JSON:
+              secret: OMI_PLUGIN_TRANSPORT_JSON
+              version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -6246,6 +6420,15 @@ environments:
               category: rollout
             BATCH_PROJECTION_OUTBOX:
               value: 'false'
+              category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {category: rollout, value: 'true'}
             BATCH_PIPELINE_WORKER_ENABLED:
@@ -6400,6 +6583,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+            LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
@@ -6689,6 +6874,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
+            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
           forbidden_env:
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
@@ -6731,7 +6917,17 @@ environments:
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
+            OMI_PLUGIN_SIGNER_JSON:
+              secret: OMI_PLUGIN_SIGNER_JSON
+              version: latest
+            OMI_PLUGIN_VERIFY_KEYS:
+              secret: OMI_PLUGIN_VERIFY_KEYS
+              version: latest
+            OMI_PLUGIN_TRANSPORT_JSON:
+              secret: OMI_PLUGIN_TRANSPORT_JSON
+              version: latest
           env:
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             CONVERSATION_TERMINAL_FAMILY_MODE:
               value: 'on'
               category: ops_kill
@@ -6824,6 +7020,15 @@ environments:
               category: rollout
             BATCH_PROJECTION_OUTBOX:
               value: 'false'
+              category: ops_kill
+            BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {category: rollout, value: 'false'}
             BATCH_PIPELINE_WORKER_ENABLED:
@@ -6978,6 +7183,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+            LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
@@ -7263,6 +7470,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
+            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
           forbidden_env:
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
@@ -7279,6 +7487,7 @@ environments:
           - REPEAT_WORK_REVISION_ENABLED
           - HOSTED_DIARIZATION_API_URL
           - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
+          - GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
           - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED
           - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT
           - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED
@@ -7354,7 +7563,9 @@ environments:
             DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
             NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
-            SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
+            SILENT_DEVICE_PUSH_MODE: {value: 'on', category: rollout}
+            SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
+            TRIAL_DECLINE_PUSH_MODE: {value: dry_run, category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery

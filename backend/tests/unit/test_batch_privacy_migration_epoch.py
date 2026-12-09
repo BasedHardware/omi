@@ -295,3 +295,374 @@ def test_reverse_synced_source_receipt_is_read_at_the_epoch(monkeypatch):
     origin = late_sweeps.MigrationOrigin(source, EPOCH - timedelta(days=3), EPOCH)
     assert origin.receipt_create_times([SimpleNamespace(reference=reference)]) == {path: original}
     assert at_epoch == [EPOCH]
+
+
+def _custody_ledger_client(ledger_store):
+    class _LedgerQuery:
+        def __init__(self, flt):
+            self.flt = flt
+
+        def start_after(self, _):
+            return self
+
+        def limit(self, _):
+            return self
+
+        def stream(self):
+            matched = []
+            for doc_id, data in sorted(ledger_store.items()):
+                if self.flt.op_string == '==' and data.get(self.flt.field_path) == self.flt.value:
+                    matched.append(SimpleNamespace(id=doc_id, exists=True, to_dict=lambda d=data: dict(d)))
+            return iter(matched)
+
+    class _LedgerCollection:
+        def where(self, *, filter):
+            return _LedgerQuery(filter)
+
+        def document(self, doc_id):
+            def _get():
+                if doc_id not in ledger_store:
+                    return SimpleNamespace(id=doc_id, exists=False, to_dict=lambda: None)
+                data = ledger_store[doc_id]
+                return SimpleNamespace(id=doc_id, exists=True, to_dict=lambda d=data: dict(d))
+
+            return SimpleNamespace(get=_get)
+
+    class _Client:
+        def collection(self, name):
+            return _LedgerCollection()
+
+    return _Client()
+
+
+def _valid_ledger(redrive, intent_id, action, *, approval_digest='a' * 64, manifest_sha='b' * 64, epoch=EPOCH):
+    disp_id = redrive.custody_disposition_id(epoch, intent_id)
+    error = redrive.DISPOSITION_ERRORS[action]
+    return disp_id, {
+        'schema_version': redrive.CUSTODY_LEDGER_SCHEMA,
+        'disposition_id': disp_id,
+        'epoch': redrive.canonical_epoch_str(epoch),
+        'intent_id': intent_id,
+        'row_version': COPIED.isoformat(),
+        'action': action,
+        'dead_letter_error': error,
+        'approval_digest': approval_digest,
+        'approval_comment_id': '01a24d03-b54d-7638-a275-2035fd17e85d',
+        'approval_revision': 1,
+        'operator': {'user_id': 'operator-id', 'email': 'operator@example.com'},
+        'reviewed_revision': 'a' * 40,
+        'proof_action': 'terminal_review' if action == 'terminal_close' else 'retained',
+        'proof_basis': 'test_basis',
+        'manifest_sha256': manifest_sha,
+        'evidence_digest': 'c' * 64,
+        'custodian': 'omi-privacy-custody',
+        'retention_policy': {'policy': 'retain_7y'},
+        'obligations': ['retain_audit_record'],
+        'source_proof_refs': {'proof_basis': 'receipt_lane_unknown'},
+    }
+
+
+def _redrive_with_ledger(monkeypatch, store, ledger_store, extra_args=()):
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    client = _custody_ledger_client(ledger_store)
+    monkeypatch.setattr(redrive.firestore, 'Client', lambda **kwargs: client)
+    monkeypatch.setattr(redrive.rpc_deadline, 'bind_firestore_client', lambda c: c)
+
+    def rows():
+        return [
+            SimpleNamespace(id=name, to_dict=lambda data=data: dict(data), reference=name, update_time=COPIED)
+            for name, data in store.items()
+        ]
+
+    monkeypatch.setattr(redrive, 'pre_epoch_intents', lambda c, epoch, report: rows())
+    args = ['--project', 'p', '--target-database', 'omi-uc1', '--epoch', EPOCH.isoformat(), '--apply', *extra_args]
+    return redrive, lambda: redrive.main(args)
+
+
+def test_a4_verifies_custody_dispositions_and_reconciles_manifest(monkeypatch, capsys, tmp_path):
+    import json
+    from scripts import batch_privacy_custody_manifest as custody
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    source_binding = {'proof_basis': 'test_basis'}
+    rows = [
+        {
+            'intent_id': 'row-c',
+            'expected_state': 'dead_lettered',
+            'expected_cause': 'recording_lane_unproven',
+            'expected_update_time': COPIED.isoformat(),
+            'cohort': 'recording_lane_unproven',
+            'action': 'transfer_custody',
+            'reason': 'retained under custody policy',
+            'explicit_history_required': False,
+            'proof_action': 'retained',
+            'proof_basis': 'test_basis',
+            'source_binding': source_binding,
+            'obligations': ['retain_audit_record'],
+            'custodian': 'omi-privacy-custody',
+            'retention_policy': {'policy': 'retain_7y'},
+        },
+        {
+            'intent_id': 'row-a',
+            'expected_state': 'dead_lettered',
+            'expected_cause': 'scope_history_ambiguous',
+            'expected_update_time': COPIED.isoformat(),
+            'cohort': 'within_7d',
+            'action': 'terminal_close',
+            'reason': 'source scope proves no retained artifact',
+            'explicit_history_required': False,
+            'proof_action': 'terminal_review',
+            'proof_basis': 'test_basis',
+            'source_binding': source_binding,
+            'obligations': ['archive_decision'],
+            'custodian': 'omi-privacy-custody',
+            'retention_policy': {'policy': 'closed_permanent'},
+        },
+    ]
+    manifest = {
+        **custody.CUSTODY_HEADER,
+        'rows': rows,
+        'inventory_digest': custody.compute_inventory_digest(rows),
+        'inventory_counts': custody.compute_inventory_counts(rows),
+    }
+    manifest_sha = redrive.canonical_json_sha256(manifest)
+    manifest_path = tmp_path / 'm.json'
+    manifest_path.write_text(json.dumps(manifest))
+    approval_sha = 'a' * 64
+
+    disp_c, ledger_c = _valid_ledger(
+        redrive,
+        'row-c',
+        'transfer_custody',
+        approval_digest=approval_sha,
+        manifest_sha=manifest_sha,
+        epoch=custody.EPOCH,
+    )
+    disp_a, ledger_a = _valid_ledger(
+        redrive,
+        'row-a',
+        'terminal_close',
+        approval_digest=approval_sha,
+        manifest_sha=manifest_sha,
+        epoch=custody.EPOCH,
+    )
+    for ledger, row in ((ledger_c, rows[0]), (ledger_a, rows[1])):
+        ledger.update(
+            {
+                'row_version': row['expected_update_time'],
+                'expected_cause': row['expected_cause'],
+                'cohort': row['cohort'],
+                'explicit_history_required': row['explicit_history_required'],
+                'proof_action': row['proof_action'],
+                'proof_basis': row['proof_basis'],
+                'manifest_sha256': manifest_sha,
+                'inventory_digest': manifest['inventory_digest'],
+                'custodian': row['custodian'],
+                'retention_policy': row['retention_policy'],
+                'obligations': row['obligations'],
+                'reason': row['reason'],
+                'source_proof_refs': row['source_binding'],
+                'evidence_digest': custody.compute_evidence_digest(row, row['source_binding']),
+            }
+        )
+    store = {
+        'row-c': {
+            'uid': 'owner',
+            'reason': 'recording_policy',
+            'changed_at': EPOCH - timedelta(days=2),
+            'dead_letter_error': 'custody_transferred',
+            'custody_disposition_id': disp_c,
+            'custody_approval_digest': approval_sha,
+            'custody_disposition_at': COPIED,
+        },
+        'row-a': {
+            'uid': 'owner',
+            'reason': 'recording_policy',
+            'changed_at': EPOCH - timedelta(days=2),
+            'dead_letter_error': 'terminal_closed',
+            'custody_disposition_id': disp_a,
+            'custody_approval_digest': approval_sha,
+            'custody_disposition_at': COPIED,
+        },
+    }
+    ledger_store = {disp_c: ledger_c, disp_a: ledger_a}
+
+    # Without ledger verification, classify() and unresolved() fail closed.
+    raw_rows = [SimpleNamespace(id=k, to_dict=lambda d=v: dict(d)) for k, v in store.items()]
+    assert redrive.classify(raw_rows[0]) == 'skip_dead_letter:custody_transferred:unverified'
+    unverified_causes, _ = redrive.unresolved(raw_rows)
+    assert sum(unverified_causes.values()) == 2
+
+    _, run = _redrive_with_ledger(
+        monkeypatch,
+        store,
+        ledger_store,
+        extra_args=['--custody-manifest', str(manifest_path), '--epoch', custody.EPOCH.isoformat()],
+    )
+    assert run() == 0
+    out = _report(capsys)
+    assert out['unresolved'] == 0
+    assert out['verified_dispositions'] == {'custody_transferred': 1, 'terminal_closed': 1}
+    assert out['verified_dispositions_total'] == 2
+    assert out['orphan_ledger_entries'] == 0
+    assert out['conflicting_ledger_entries'] == 0
+    assert out['custody_reconciliation']['matched'] is True
+    assert out['rows_scanned_by_kind']['custody_ledger'] >= 2
+    assert out['rows_scanned_by_kind']['custody_ledger_scan'] >= 1
+
+    # Manifest expecting an additional disposition fails reconciliation with exit 3.
+    manifest['rows'].append(
+        {
+            **rows[1],
+            'intent_id': 'row-missing',
+            'expected_state': 'dead_lettered',
+        }
+    )
+    manifest['inventory_digest'] = custody.compute_inventory_digest(manifest['rows'])
+    manifest['inventory_counts'] = custody.compute_inventory_counts(manifest['rows'])
+    manifest_path.write_text(json.dumps(manifest))
+    assert run() == 3
+    out2 = _report(capsys)
+    assert out2['custody_reconciliation']['matched'] is False
+    assert out2['custody_reconciliation']['missing_dispositions'] == 1
+
+
+@pytest.mark.parametrize(
+    'defect',
+    [
+        'missing_ledger',
+        'wrong_epoch',
+        'wrong_action',
+        'wrong_approval_digest',
+        'invalid_evidence_digest',
+        'invalid_manifest_sha256',
+        'queue_fence_violated',
+    ],
+)
+def test_a4_invalid_missing_or_mismatched_ledger_keeps_unresolved_and_exits_3(monkeypatch, capsys, defect):
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    disp_id, ledger = _valid_ledger(redrive, 'row-bad', 'transfer_custody')
+    intent = {
+        'uid': 'owner',
+        'reason': 'recording_policy',
+        'changed_at': EPOCH - timedelta(days=2),
+        'dead_letter_error': 'custody_transferred',
+        'custody_disposition_id': disp_id,
+        'custody_approval_digest': 'a' * 64,
+        'custody_disposition_at': COPIED,
+    }
+    ledger_store = {}
+    if defect == 'missing_ledger':
+        pass
+    elif defect == 'wrong_epoch':
+        ledger['epoch'] = (EPOCH + timedelta(minutes=1)).isoformat()
+        ledger_store[disp_id] = ledger
+    elif defect == 'wrong_action':
+        ledger['action'] = 'terminal_close'
+        ledger_store[disp_id] = ledger
+    elif defect == 'wrong_approval_digest':
+        ledger['approval_digest'] = '9' * 64
+        ledger_store[disp_id] = ledger
+    elif defect == 'invalid_evidence_digest':
+        ledger['evidence_digest'] = 'not-a-sha256'
+        ledger_store[disp_id] = ledger
+    elif defect == 'invalid_manifest_sha256':
+        ledger['manifest_sha256'] = ''
+        ledger_store[disp_id] = ledger
+    elif defect == 'queue_fence_violated':
+        intent['due_at'] = COPIED
+        ledger_store[disp_id] = ledger
+
+    _, run = _redrive_with_ledger(monkeypatch, {'row-bad': intent}, ledger_store)
+    assert run() == 3
+    out = _report(capsys)
+    assert out['unresolved'] == 1
+    assert out['unresolved_by_cause'] == {'custody_transferred:unverified': 1}
+    assert out['verified_dispositions_total'] == 0
+    assert out['conflicting_ledger_entries'] >= 1
+
+
+def test_a4_orphan_ledger_entries_surfaced_separately_without_resolving_intent(monkeypatch, capsys):
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    disp_live, ledger_live = _valid_ledger(redrive, 'row-still-unproven', 'transfer_custody')
+    disp_gone, ledger_gone = _valid_ledger(redrive, 'row-nonexistent', 'terminal_close')
+    store = {
+        'row-still-unproven': {
+            'uid': 'owner',
+            'reason': 'recording_policy',
+            'changed_at': EPOCH - timedelta(days=2),
+            'dead_letter_error': 'recording_lane_unproven',
+            'artifact_id': 'art-1',
+        }
+    }
+    ledger_store = {disp_live: ledger_live, disp_gone: ledger_gone}
+    _, run = _redrive_with_ledger(monkeypatch, store, ledger_store)
+    assert run() == 3
+    out = _report(capsys)
+    assert out['unresolved'] == 1
+    assert out['unresolved_by_cause'] == {'recording_lane_unproven': 1}
+    assert out['verified_dispositions_total'] == 0
+    assert out['orphan_ledger_entries'] == 2
+    reasons = {entry['reason'] for entry in out['orphan_ledger_details']}
+    assert reasons == {'orphan_live_intent_not_disposed', 'orphan_live_intent_missing'}
+
+
+def test_a4_verified_authorized_reenter_ledger_counted_not_orphan(monkeypatch, capsys):
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    disp_id = redrive.custody_disposition_id(EPOCH, 'row-opt-b')
+    ledger_store = {
+        disp_id: {
+            'schema_version': redrive.CUSTODY_LEDGER_SCHEMA,
+            'disposition_id': disp_id,
+            'epoch': redrive.canonical_epoch_str(EPOCH),
+            'intent_id': 'row-opt-b',
+            'row_version': COPIED.isoformat(),
+            'action': 'authorized_reenter',
+            'status': 'completed',
+            'preserve_original_provenance': True,
+            'policy_override': {
+                'reason': 'approved',
+                'override_type': 'recording_lane_unproven',
+                'authorized_by': 'David Zhang',
+            },
+            'approved_generations': [{'uri_sha256': 'd' * 64, 'generation': 42}],
+            'executed_obligations': ['delete_storage_object', 'delete_receipt'],
+            'approval_digest': 'a' * 64,
+            'approval_comment_id': '01a24d03-b54d-7638-a275-2035fd17e85d',
+            'approval_revision': 1,
+            'operator': {'user_id': 'operator-id', 'email': 'operator@example.com'},
+            'reviewed_revision': 'a' * 40,
+            'manifest_sha256': 'b' * 64,
+            'evidence_digest': 'c' * 64,
+            'proof_action': 'retained',
+            'proof_basis': 'test_basis',
+            'source_proof_refs': {'proof_basis': 'receipt_lane_unknown'},
+        }
+    }
+    # When live intent has been resolved (deleted), A4 counts verified_authorized_reenters and exits 0.
+    _, run = _redrive_with_ledger(monkeypatch, {}, ledger_store)
+    assert run() == 0
+    out = _report(capsys)
+    assert out['unresolved'] == 0
+    assert out['verified_authorized_reenters'] == 1
+    assert out['orphan_ledger_entries'] == 0
+
+    # If live intent still exists, it stays unresolved and the ledger is surfaced as orphan (exit 3).
+    store = {
+        'row-opt-b': {
+            'uid': 'owner',
+            'reason': 'recording_policy',
+            'changed_at': EPOCH - timedelta(days=2),
+            'dead_letter_error': 'recording_lane_unproven',
+            'artifact_id': 'art-b',
+        }
+    }
+    _, run2 = _redrive_with_ledger(monkeypatch, store, ledger_store)
+    assert run2() == 3
+    out2 = _report(capsys)
+    assert out2['unresolved'] == 1
+    assert out2['orphan_ledger_entries'] == 1
