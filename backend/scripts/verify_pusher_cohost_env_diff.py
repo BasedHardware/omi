@@ -293,6 +293,8 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "MEDIA_NOISE_MODE_SERVE_PERCENT",
             # Prod holds CPU projection off; pusher never constructs Projector.
             "BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED",
+            # Legacy allowance-period behavior is consumed by backend-listen's batch RPCs; pusher does not mount them.
+            "BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED",
             # Listen mounts sync upload admission; pusher never accepts sync filenames.
             "SYNC_FUTURE_CAPTURE_CLAMP_ENABLED",
             # The unlimited_v2 backfill/import day cap is enforced by listen
