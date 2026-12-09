@@ -82,7 +82,7 @@ from utils.batch_pipeline.projection_hold_policy import quarantines_assignment_c
 from database.batch_pipeline_projection_claim import projection_claim
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.voice_evidence import prepare as prepare_voice_evidence
-from utils.batch_pipeline.projection_segments import projection_segments
+from utils.batch_pipeline.projection_segments import projection_segments, projection_strict_spans
 from utils.sync.assignment_errors import (
     SyncAssignmentConflict,
     SyncAssignmentSuperseded,
@@ -305,15 +305,15 @@ def build_incoming(
     segments = projection_segments(item, binding, payload, batch_segment_id=batch_segment_id, policy=policy)
     started = datetime.fromtimestamp(item.capture_at, timezone.utc)
     finished = datetime.fromtimestamp(item.capture_at + max(s.end for s in segments), timezone.utc)
-    # Projected sync must use the same narrow admission rules as legacy sync.
-    # Keep original clocks/accounting; shadow retains the identical segments.
-    segments, admission_receipts = filter_admission(item.owner_id, segments, origin='sync')
-    for reason in sorted({receipt.rule for receipt in admission_receipts}):
+    # Projected sync uses the same admission rules as legacy sync, preserving clocks/accounting.
+    spans = projection_strict_spans(item, payload)
+    segments, receipts = filter_admission(item.owner_id, segments, origin='sync', projected=True, strict_spans=spans)
+    for reason in sorted({r.rule for r in receipts}):
         logger.info(
             'event=batch_media_admission reason=%s count=%d serving=%s',
             reason,
-            sum(receipt.rule == reason for receipt in admission_receipts),
-            str(any(receipt.dropped for receipt in admission_receipts)).lower(),
+            sum(r.rule == reason for r in receipts),
+            str(any(r.dropped for r in receipts)).lower(),
         )
     create = CreateConversation(
         started_at=started,

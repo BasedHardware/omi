@@ -7680,7 +7680,7 @@ Known-unsupported languages are never sampled. False restores the full exclusion
 
 A supported conversation pin is not capability proof for a multi-language user
 (`single_language_mode` false) whose own live speech shows a language Parakeet
-cannot transcribe: at least 2 of the rolling `users/{uid}.live_stt_language_sessions`
+cannot transcribe: at least 2 of the rolling `users/{uid}.live_stt_language_sessions_v2`
 rows with 10 or more segments in batch-unsupported codes, making up 20% or more of the session's
 classified segments (`und` counts in neither; an ambiguous canonical code such
 as `sr`, which also stands for Croatian, counts as unsupported and is checked on audio). Such an

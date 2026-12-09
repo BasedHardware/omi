@@ -13,7 +13,7 @@ from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 from utils.conversations.v3 import late_sync, metrics, policy, pre_filter, receipt_copy, sync_repeats, visibility
 from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
-from utils.conversations.admission import home_hide_reason
+from utils.conversations.admission import user_curated, home_hide_reason
 from utils.conversations.v3.word_floor import text_word_count
 
 import json
@@ -893,12 +893,13 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         else home_hide_reason(
             title=title,
             words=own_words,
+            segments=segments,
             seconds=(end - start).total_seconds(),
             # A retained native-Finish card with a valid visibility receipt stays on Home like a manual end.
             manual_end=manual_end or keeps_native_visibility,
         )
     )
-    if quality_hide:  # written once, at build time: a Home list read never decodes a transcript to judge a row
+    if quality_hide and not user_curated(prior):
         hidden, reason = True, quality_hide
     row: dict[str, Any] = {
         **(existing or {}),
