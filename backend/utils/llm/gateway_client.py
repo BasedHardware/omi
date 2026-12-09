@@ -883,34 +883,32 @@ def invoke_openai_embeddings_gateway(
     batches = _openai_embedding_batches(texts)
     if not batches:
         return []
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError('Use ainvoke_openai_embeddings_gateway from an async context')
+
     headers = _gateway_headers(feature='openai_embeddings')
     if byok_api_key:
         headers[byok_gateway_header_name('openai')] = byok_api_key
-    url = f'{get_llm_gateway_base_url()}/v1/embeddings'
-    vectors: list[list[float]] = []
-    retries = 0
-    with httpx.Client() as client:
-        for batch in batches:
-            while True:
-                response = client.post(
-                    url,
-                    headers=headers,
-                    json={'model': OPENAI_EMBEDDINGS_AUTO_LANE_ID, 'input': batch},
-                    timeout=_embedding_attempt_timeout(deadline),
-                )
-                try:
-                    vectors.extend(_post_openai_embedding_batch(response))
-                except httpx.HTTPStatusError as error:
-                    delay = _embedding_retry_delay(error, retries, deadline)
-                    if delay is None:
-                        raise
-                    time.sleep(delay)
-                    if time.monotonic() >= deadline:
-                        raise
-                    retries += 1
-                else:
-                    break
-    return vectors
+
+    async def request() -> list[list[float]]:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise httpx.ReadTimeout('Gateway embeddings deadline exhausted')
+        async with asyncio.timeout(remaining):
+            async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(retries=0)) as client:
+                vectors = await _apost_openai_embedding_batches(client, batches, headers, deadline)
+        if time.monotonic() >= deadline:
+            raise httpx.ReadTimeout('Gateway embeddings deadline exhausted')
+        return vectors
+
+    try:
+        return asyncio.run(request())
+    except TimeoutError as error:
+        raise httpx.ReadTimeout('Gateway embeddings deadline exhausted') from error
 
 
 async def _apost_openai_embedding_batches(
