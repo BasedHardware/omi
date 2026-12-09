@@ -497,6 +497,9 @@ class DailySummaryDeliveryError(RuntimeError):
     """A durable recap exists but its push failed before delivery completed."""
 
 
+_RUN_LOCK_RETRY_DELAY_SECONDS = 45
+
+
 def should_run_job() -> bool:
     """
     Check if the notification cron job should run.
@@ -514,7 +517,7 @@ async def start_cron_job() -> None:
     acquired = False
     try:
         try:
-            acquired = await run_blocking(db_executor, redis_db.try_acquire_notifications_job_run_lock, token)
+            acquired = await _acquire_notifications_job_run_lock(token)
         except Exception as error:
             # Fail open: a Redis outage must not silence every recap for the hour. The cost
             # is a possible duplicate pass, which the per-user day locks already bound.
@@ -545,6 +548,16 @@ async def start_cron_job() -> None:
     finally:
         if acquired:
             await run_blocking(db_executor, redis_db.release_notifications_job_run_lock, token)
+
+
+async def _acquire_notifications_job_run_lock(token: str) -> bool:
+    """One retry after a short wait: a rollout's Redis client spike lasts about a minute (#27749)."""
+    try:
+        return await run_blocking(db_executor, redis_db.try_acquire_notifications_job_run_lock, token)
+    except Exception as error:
+        logger.warning('notifications_job_run_lock_acquire_retry error=%s', error)
+    await asyncio.sleep(_RUN_LOCK_RETRY_DELAY_SECONDS)
+    return await run_blocking(db_executor, redis_db.try_acquire_notifications_job_run_lock, token)
 
 
 async def _run_push_passes(run_locked: bool) -> None:
