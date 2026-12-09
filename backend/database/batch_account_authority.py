@@ -154,7 +154,9 @@ def mutate_account_authority(
 def write_account_authority(transaction, reference, data, *, operation_id: str, preimage=None, merge=None, client=None):
     """Route an existing transaction after its other reads have completed."""
     if not account_authority_writer_enabled():
-        if legacy_projection_enabled() and in_privacy_scope(reference.id):
+        if legacy_projection_enabled() and in_privacy_scope(
+            reference.id, client=client or transaction._client, transaction=transaction
+        ):
             snapshot = preimage if preimage is not None else reference.get(transaction=transaction)
             project_legacy_authority(
                 transaction, client or transaction._client, reference, snapshot.to_dict() or {}, data, merge
@@ -171,7 +173,7 @@ def write_account_authority(transaction, reference, data, *, operation_id: str, 
 def merge_account_authority(client, reference, data, *, operation_id=None):
     """Route a standalone merge, preserving the single write when switched off."""
     authority_enabled = account_authority_writer_enabled()
-    if not authority_enabled and not (legacy_projection_enabled() and in_privacy_scope(reference.id)):
+    if not authority_enabled and not legacy_projection_enabled():
         _write_source(reference, reference, data, True)
         return None
 
@@ -182,9 +184,7 @@ def merge_account_authority(client, reference, data, *, operation_id=None):
     @firestore.transactional
     def commit(transaction):
         if not authority_enabled:
-            before = reference.get(transaction=transaction).to_dict() or {}
-            project_legacy_authority(transaction, client, reference, before, data, True)
-            _write_source(transaction, reference, data, True)
+            write_account_authority(transaction, reference, data, operation_id=stable_id, merge=True, client=client)
             return None
         return mutate_account_authority(transaction, reference, stable_id, data, client=client, merge=True)
 

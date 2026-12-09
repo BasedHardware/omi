@@ -14,6 +14,7 @@ spec:
       labels:
         {{- include "workerd.labels" . | nindent 8 }}
         service_name: workerd
+        omi_image_revision: {{ .Values.image.digest | trimPrefix "sha256:" | trunc 40 | quote }}
     spec:
       serviceAccountName: {{ .Release.Name }}
       automountServiceAccountToken: false
