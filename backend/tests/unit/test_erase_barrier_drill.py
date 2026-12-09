@@ -5,6 +5,8 @@ The drill's live path is exercised by the SCA-3883 runbook, not by this test.
 """
 
 from datetime import datetime, timedelta, timezone
+import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -154,3 +156,96 @@ def test_each_phase_selects_its_fault():
         'recovery': 'ack-loss',
         'wrong-pin': 'ack-loss',
     }
+
+
+def test_ack_loss_reports_the_commit_before_failing():
+    fake = FakeBarrier()
+    committed = []
+    drill.install_fault('recovery', fake, on_commit=lambda: committed.append(True))
+    with pytest.raises(FakeBarrier.EraseUnavailable):
+        fake._erase_at_worker('tenant', 'job', 'claim')
+    assert committed == [True]
+
+
+def fenced_marker() -> dict:
+    return {
+        drill.go_erase_db.ARMED_AT: NOW,
+        drill.go_erase_db.RECEIPT_AT: None,
+        drill.go_erase_db.WIPE_AT: None,
+        'wipe_status': 'running',
+    }
+
+
+def test_fenced_problems_requires_an_uncommitted_worker():
+    marker = fenced_marker()
+    unavailable = drill.barrier.EraseUnavailable('worker route unavailable')
+    assert drill.fenced_problems(marker, unavailable, False) == []
+    assert 'worker erased during the fence' in drill.fenced_problems(marker, unavailable, True)
+    assert any(
+        'availability' in problem
+        for problem in drill.fenced_problems(marker, drill.barrier.EraseRejected('nope'), False)
+    )
+
+
+def test_wrong_pin_requires_the_specific_mismatch():
+    marker = fenced_marker()
+    mismatch = drill.barrier.EraseRejected('Go queue erase recovery target does not match the intended queue')
+    assert drill.wrong_pin_problems(marker, mismatch, True) == []
+    assert any(
+        'pin mismatch' in problem
+        for problem in drill.wrong_pin_problems(marker, drill.barrier.EraseRejected('something else'), True)
+    )
+    assert any(
+        'did not reach' in problem
+        for problem in drill.wrong_pin_problems(marker, drill.barrier.EraseUnavailable('down'), True)
+    )
+    assert any('commit' in problem for problem in drill.wrong_pin_problems(marker, mismatch, False))
+
+
+def test_drill_owned_requires_both_fields():
+    marker = {drill.DRILL_OWNER_FIELD: drill.DRILL_OWNER, 'wipe_drill_tenant': 'erase-drill-a'}
+    assert drill.drill_owned(marker, 'erase-drill-a')
+    assert not drill.drill_owned(marker, 'erase-drill-b')
+    assert not drill.drill_owned({drill.DRILL_OWNER_FIELD: drill.DRILL_OWNER}, 'erase-drill-a')
+    assert not drill.drill_owned({}, 'erase-drill-a')
+
+
+def test_generation_is_not_reconciler_eligible():
+    fields = drill.generation_fields(NOW, 'token', 'drill-1', reuse=False)
+    # The serving reconciler reclaims only running markers with a stale
+    # wipe_running_at, so the drill must never write one.
+    assert 'wipe_running_at' not in fields
+    assert fields['wipe_job_id'] == 'drill-1'
+    assert fields[drill.DRILL_OWNER_FIELD] == drill.DRILL_OWNER
+    assert 'wipe_job_id' not in drill.generation_fields(NOW, 'token', 'drill-1', reuse=True)
+
+
+def test_billing_evidence_never_carries_the_value(monkeypatch):
+    monkeypatch.setattr(drill.stripe_utils, 'stripe', SimpleNamespace(api_key='sk_test'))
+    monkeypatch.setattr(drill.users_db, 'get_stripe_customer_id', lambda uid: 'cus_present')
+    monkeypatch.setattr(drill.users_db, 'get_existing_user_subscription', lambda uid: None)
+    monkeypatch.setattr(drill.stripe_utils, 'find_billable_app_subscription_ids', lambda uid: ['sub_1'])
+    monkeypatch.setattr(
+        drill.users_db,
+        'get_paypal_payment_details',
+        lambda uid: {'email': 'secret@example.com', 'url': 'https://paypal.example/secret'},
+    )
+    monkeypatch.setattr(drill.play_publisher, 'recoverable_play_purchase', lambda uid: None)
+    checks = drill._billing_checks('erase-drill-a')
+    blob = json.dumps(checks)
+    assert 'secret@example.com' not in blob
+    assert 'paypal.example' not in blob
+    assert checks['paypal']['detail'] == 'present'
+    assert checks['app_subscriptions']['detail'] == '1 present'
+
+
+def test_missing_stripe_credentials_fail_closed(monkeypatch):
+    monkeypatch.setattr(drill.stripe_utils, 'stripe', SimpleNamespace(api_key=''))
+    monkeypatch.setattr(drill.users_db, 'get_stripe_customer_id', lambda uid: None)
+    monkeypatch.setattr(drill.users_db, 'get_existing_user_subscription', lambda uid: None)
+    monkeypatch.setattr(drill.stripe_utils, 'find_billable_app_subscription_ids', lambda uid: [])
+    monkeypatch.setattr(drill.users_db, 'get_paypal_payment_details', lambda uid: None)
+    monkeypatch.setattr(drill.play_publisher, 'recoverable_play_purchase', lambda uid: None)
+    checks = drill._billing_checks('erase-drill-a')
+    assert checks['stripe_credentials']['ok'] is False
+    assert not all(item['ok'] for item in checks.values())

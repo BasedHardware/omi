@@ -23,6 +23,8 @@ tenant that is not `erase-drill-*`.
   workerd writer schema. They post the uid, row counts and the read-only queue receipt
   on SCA-3551 before the run. Do not pre-create an Auth user: preflight would fail
   (cleanup removes one if someone does).
+- The drill job has read access to Stripe. Preflight needs it to search app
+  subscriptions; without a key it fails closed rather than reporting "no billing".
 - The verified writer pin is in hand (`public`,
   `bc63e993453db16f561636213492641441614cc3334787ceca1c2d2bad530cda` as of the
   Dec 4 receipt). Re-derive it if the writer failed over, its address changed or the
@@ -55,12 +57,16 @@ python -m scripts.erase_barrier_drill preflight --tenant erase-drill-20261209-a
 
 Expected: `"clean": true` and every check absent — `deletion_marker`, `auth_user`,
 `user_document`, `conversations_documents`, `action_items_documents`,
-`screen_activity_documents`, `stripe_customer`, `stored_subscription`,
-`app_subscriptions`, `paypal`, `play_purchase`. An unreadable billing read is a
-failure, not a pass. `queue_rows` reports `unverified`; attach W1's queue receipt for
-`tenants`, `jobs` and `erasure` = 0/0/0.
+`screen_activity_documents`, `stripe_credentials`, `stripe_customer`,
+`stored_subscription`, `app_subscriptions`, `paypal`, `play_purchase`. An unreadable
+read, or a missing Stripe key, is a failure, not a pass. Evidence is presence-only:
+the harness never prints a customer id, subscription id, PayPal email or URL.
+`queue_rows` reports `unverified`; attach W1's queue receipt for `tenants`, `jobs` and
+`erasure` = 0/0/0.
 
 Stop if anything is non-zero. Never wipe a tenant that already held data or billing.
+A marker the harness does not own is also a failure: the harness refuses it and never
+adopts or overwrites a real deletion marker.
 
 ## Step 1 — route
 
@@ -85,8 +91,11 @@ unset, so neither route can satisfy the barrier. Expected: `ok: true`, marker
 (`running`), plus `assert_wipe_refused` proving `record(..., 'wipe')` refuses with
 `receipt missing`.
 
-Run the inverse within 15 minutes so the generation never matures into
-`overdue_pending` in the SLI and pages the deletion owner.
+The synthetic generation never writes `wipe_running_at`. The serving reconciler only
+reclaims a running marker whose `wipe_running_at` is stale, so the generation stays
+out of automatic reconciliation while it waits. Run the inverse within 15 minutes
+anyway, so the generation never matures into `overdue_pending` in the SLI and pages
+the deletion owner.
 
 ## Step 3 — inverse (same generation)
 
@@ -115,9 +124,12 @@ barrier must fall back to Postgres. Expected: `path: postgres`,
 python -m scripts.erase_barrier_drill drill --tenant erase-drill-20261209-a --phase wrong-pin
 ```
 
-The harness substitutes a well-formed but different pin. Expected: the barrier raises,
-no receipt and no wipe start, marker still fenced. A receipt here means the pin is not
-enforced — stop and do not arm.
+The harness substitutes a well-formed but different pin. Expected: `ok: true`,
+`worker_committed: true`, recovery rejected with the pin-mismatch message
+(`does not match the intended queue`), no receipt, no wipe start, and the marker still
+fenced. Any other rejection, or an unavailable recovery route, fails the phase: a
+generic failure is not proof that the pin is enforced. A receipt here means the pin is
+not enforced — stop and do not arm.
 
 ## Cleanup
 
@@ -127,9 +139,11 @@ enforced — stop and do not arm.
 python -m scripts.erase_barrier_drill cleanup --tenant erase-drill-20261209-a --confirm
 ```
 
-It settles a preserved gate, deletes the marker and gate, deletes the auth user and an
-empty user document, and refuses if any user subcollection is non-empty. It prints the
-queue SQL below; it does not write to the writer.
+It refuses any marker the harness does not own. It checks user subcollections
+**before** settling or deleting anything: if unexplained data exists, it refuses with
+the fences still in place. Only then does it settle a preserved gate, delete the
+drill-owned marker and gate, and delete the auth user and an empty user document. It
+prints the queue SQL below; it does not write to the writer.
 
 2. W1/Platform removes the queue rows and the erasure marker, then re-runs the counts:
 
@@ -141,7 +155,9 @@ DELETE FROM public.queue_erasure
 ```
 
 3. Remove the drill job and its job-level bindings. Leave the four activation secrets
-   and the listener as they are; arming uses them next.
+   and the listener as they are; arming uses them next. The account-authority writer
+   records privacy rows for the uid while the generation exists; they are inert once
+   the marker and gate are gone and cleanup does not delete them.
 
 4. Post-cleanup readback on SCA-3883/SCA-3551: preflight clean again, queue counts
    0/0/0, `read_go_queue_erase_sli` does not count the drill marker (it is gone), and

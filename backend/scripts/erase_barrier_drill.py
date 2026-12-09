@@ -38,13 +38,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import firebase_admin
 from firebase_admin import auth as firebase_auth
-from google.cloud import firestore
 from google.cloud.firestore_v1 import transactional
 
 from database import go_queue_erase as go_erase_db
 from database import legal_holds
 from database import users as users_db
 from database._client import get_firestore_client
+from database.batch_account_authority import write_account_authority
 from database.account_deletion_marker import (
     account_deletion_firestore_client,
     account_deletion_document,
@@ -63,6 +63,13 @@ MARKER_COLLECTION = 'account_deletions'
 GATE_COLLECTION = 'legal_hold_deletion_gates'
 USER_DATA_SUBCOLLECTIONS = ('conversations', 'action_items', 'screen_activity')
 PIN_PATTERN = re.compile(r'^[a-f0-9]{64}$')
+# A drill marker is only mutable by this harness when it carries both fields.
+# Any other marker belongs to a real deletion and must never be reused.
+DRILL_OWNER_FIELD = 'erase_drill_owner'
+DRILL_OWNER = 'erase-barrier-drill-v1'
+# The recovery route rejects a pin mismatch with this message. The wrong-pin
+# phase passes only on this evidence, never on a generic rejection.
+PIN_MISMATCH = 'does not match the intended queue'
 
 PHASES = ('route', 'fenced', 'inverse', 'recovery', 'wrong-pin')
 # Phase -> fault applied inside this process. ``route``/``inverse`` exercise the
@@ -141,57 +148,48 @@ def _first_document(uid: str, collection: str) -> str | None:
     return snapshot.id if snapshot is not None else None
 
 
-def _billing_checks(uid: str) -> dict[str, dict[str, Any]]:
-    def check(name: str, read: Callable[[], Any], *, absent: Callable[[Any], bool]) -> dict[str, Any]:
-        try:
-            value = read()
-        except Exception as error:  # unreadable billing is never "clean"
-            return {'ok': False, 'detail': f'unreadable: {type(error).__name__}'}
-        return {'ok': absent(value), 'detail': value if not absent(value) else None}
+def _presence(read: Callable[[], Any], *, counted: bool = False) -> dict[str, Any]:
+    """Presence-only evidence: never emit the stored value (payer email, URL or id)."""
+    try:
+        value = read()
+    except Exception as error:  # unreadable authority is never "clean"
+        return {'ok': False, 'detail': f'unreadable: {type(error).__name__}'}
+    present = bool(value) if counted else value is not None
+    if not present:
+        return {'ok': True, 'detail': None}
+    return {'ok': False, 'detail': f'{len(value)} present' if counted else 'present'}
 
+
+def _billing_checks(uid: str) -> dict[str, dict[str, Any]]:
+    try:
+        stripe_ready = bool(stripe_utils.stripe.api_key)
+    except Exception:
+        stripe_ready = False
     return {
-        'stripe_customer': check(
-            'stripe_customer', lambda: users_db.get_stripe_customer_id(uid), absent=lambda value: value is None
-        ),
-        'stored_subscription': check(
-            'stored_subscription',
-            lambda: users_db.get_existing_user_subscription(uid),
-            absent=lambda value: value is None,
-        ),
-        'app_subscriptions': check(
-            'app_subscriptions',
-            lambda: stripe_utils.find_billable_app_subscription_ids(uid),
-            absent=lambda value: not value,
-        ),
-        'paypal': check('paypal', lambda: users_db.get_paypal_payment_details(uid), absent=lambda value: value is None),
-        'play_purchase': check(
-            'play_purchase', lambda: play_publisher.recoverable_play_purchase(uid), absent=lambda value: value is None
-        ),
+        # The app-subscription search needs Stripe. Without a key it returns []
+        # and that must not be read as proof of no billing.
+        'stripe_credentials': {
+            'ok': stripe_ready,
+            'detail': None if stripe_ready else 'unreadable: stripe credentials missing',
+        },
+        'stripe_customer': _presence(lambda: users_db.get_stripe_customer_id(uid)),
+        'stored_subscription': _presence(lambda: users_db.get_existing_user_subscription(uid)),
+        'app_subscriptions': _presence(lambda: stripe_utils.find_billable_app_subscription_ids(uid), counted=True),
+        'paypal': _presence(lambda: users_db.get_paypal_payment_details(uid)),
+        'play_purchase': _presence(lambda: play_publisher.recoverable_play_purchase(uid)),
     }
 
 
 def preflight(uid: str) -> dict[str, Any]:
     """Read-only proof that the target has never held an account, data or billing."""
     uid = approved_tenant(uid)
-    checks: dict[str, dict[str, Any]] = {}
-
-    def record(name: str, read: Callable[[], Any], *, absent: Callable[[Any], bool]) -> None:
-        try:
-            value = read()
-        except Exception as error:
-            checks[name] = {'ok': False, 'detail': f'unreadable: {type(error).__name__}'}
-            return
-        checks[name] = {'ok': absent(value), 'detail': value if not absent(value) else None}
-
-    record('deletion_marker', lambda: read_account_deletion_marker(uid), absent=lambda value: value is None)
-    record('auth_user', lambda: _firebase_user(uid), absent=lambda value: value is None)
-    record('user_document', lambda: _user_document(uid).get().exists, absent=lambda value: value is False)
+    checks: dict[str, dict[str, Any]] = {
+        'deletion_marker': _presence(lambda: read_account_deletion_marker(uid)),
+        'auth_user': _presence(lambda: _firebase_user(uid)),
+        'user_document': _presence(lambda: True if _user_document(uid).get().exists else None),
+    }
     for collection in USER_DATA_SUBCOLLECTIONS:
-        record(
-            f'{collection}_documents',
-            lambda collection=collection: _first_document(uid, collection),
-            absent=lambda value: value is None,
-        )
+        checks[f'{collection}_documents'] = _presence(lambda collection=collection: _first_document(uid, collection))
     checks.update(_billing_checks(uid))
 
     return {
@@ -208,7 +206,7 @@ def preflight(uid: str) -> dict[str, Any]:
 # --------------------------------------------------------------------------- fault injection
 
 
-def install_fault(phase: str, module: Any = None) -> None:
+def install_fault(phase: str, module: Any = None, on_commit: Callable[[], None] | None = None) -> None:
     """Apply the phase's fault to the barrier module in this process only."""
     module = module or barrier
     fault = PHASE_FAULT.get(phase)
@@ -228,6 +226,8 @@ def install_fault(phase: str, module: Any = None) -> None:
 
         def ack_loss(uid: str, job_id: str, claim: str) -> None:
             real(uid, job_id, claim)  # the listener commits the erase
+            if on_commit is not None:
+                on_commit()
             raise module.EraseUnavailable('drill: acknowledgement lost after commit')
 
         module._erase_at_worker = ack_loss
@@ -263,18 +263,37 @@ def _claim(token: str) -> str:
     return go_erase_db.claim_fingerprint(token)
 
 
-@transactional
-def _seed_transaction(transaction: Any, ref: Any, token: str, reuse: bool) -> str:
-    snapshot = ref.get(transaction=transaction)
-    marker = (snapshot.to_dict() or {}) if snapshot.exists else {}
-    now = datetime.now(timezone.utc)
+def drill_owned(marker: dict[str, Any] | None, uid: str) -> bool:
+    """Only a marker written by this harness may be mutated or removed."""
+    return bool(marker) and marker.get(DRILL_OWNER_FIELD) == DRILL_OWNER and marker.get('wipe_drill_tenant') == uid
+
+
+def generation_fields(now: datetime, token: str, job_id: str, *, reuse: bool) -> dict[str, Any]:
+    """The synthetic generation. Never touch a field the harness cannot own.
+
+    ``wipe_running_at`` is deliberately absent: the serving reconciler only
+    reclaims a running marker whose timestamp is stale, so an unset timestamp
+    keeps this generation out of automatic reconciliation.
+    """
     fields: dict[str, Any] = {
         'wipe_status': 'running',
         'wipe_due_at': now - timedelta(seconds=1),
-        'wipe_running_at': now,
         go_erase_db.CLAIM: _claim(token),
         go_erase_db.CLAIM_EXPIRES_AT: None,
+        DRILL_OWNER_FIELD: DRILL_OWNER,
     }
+    if not reuse:
+        fields['wipe_job_id'] = job_id
+    return fields
+
+
+@transactional
+def _seed_transaction(transaction: Any, ref: Any, token: str, uid: str, reuse: bool, operation_id: str) -> str:
+    snapshot = ref.get(transaction=transaction)
+    marker = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    if snapshot.exists and not drill_owned(marker, uid):
+        raise DrillRefused('target has a deletion marker this harness does not own')
+    now = datetime.now(timezone.utc)
     if reuse:
         job_id = marker.get('wipe_job_id')
         if not isinstance(job_id, str) or not job_id:
@@ -282,27 +301,29 @@ def _seed_transaction(transaction: Any, ref: Any, token: str, reuse: bool) -> st
         if marker.get(go_erase_db.RECEIPT_AT) is not None or marker.get(go_erase_db.WIPE_AT) is not None:
             raise DrillRefused('inverse must replay the fenced generation, which already has a receipt or wipe')
     else:
-        if marker.get(go_erase_db.ARMED_AT) is not None and marker.get(go_erase_db.RECEIPT_AT) is None:
-            raise DrillRefused('an unfinished armed generation exists; run the inverse phase or cleanup first')
         job_id = f'drill-{now.strftime("%Y%m%dT%H%M%S")}-{uuid4().hex[:8]}'
-        fields.update(
-            {
-                'wipe_job_id': job_id,
-                go_erase_db.ARMED_AT: firestore.DELETE_FIELD,
-                go_erase_db.RECEIPT_AT: firestore.DELETE_FIELD,
-                go_erase_db.WIPE_AT: firestore.DELETE_FIELD,
-                go_erase_db.PATH: firestore.DELETE_FIELD,
-                go_erase_db.RECOVERY_QUEUE_ID: firestore.DELETE_FIELD,
-            }
-        )
-    transaction.set(ref, fields, merge=True)
+    fields = generation_fields(now, token, job_id, reuse=reuse)
+    fields['wipe_drill_tenant'] = uid
+    write_account_authority(
+        transaction, ref, fields, operation_id=operation_id, preimage=snapshot if snapshot.exists else None, merge=True
+    )
     return job_id
 
 
 def seed_generation(uid: str, token: str, *, reuse: bool) -> str:
     client = account_deletion_firestore_client()
     ref = account_deletion_document(uid, firestore_client=client)
-    return _seed_transaction(client.transaction(), ref, token, reuse)
+    existing = ref.get()
+    if existing.exists:
+        marker = existing.to_dict() or {}
+        if not drill_owned(marker, uid):
+            raise DrillRefused('target has a deletion marker this harness does not own')
+        if not reuse:
+            # A prior drill generation leaves its receipt in place. Start the new
+            # phase from an empty drill-owned marker so the barrier actually arms.
+            ref.delete()
+    operation_id = f'erase-drill:{uuid4().hex}'
+    return _seed_transaction(client.transaction(), ref, token, uid, reuse, operation_id)
 
 
 # --------------------------------------------------------------------------- assertions
@@ -342,6 +363,29 @@ def completed_failures(marker: dict[str, Any] | None, expect_path: str, pin: str
     return problems
 
 
+def fenced_problems(marker: dict[str, Any] | None, failure: BaseException | None, worker_committed: bool) -> list[str]:
+    problems = fenced_failures(marker)
+    if worker_committed:
+        problems.append('worker erased during the fence')
+    if not isinstance(failure, barrier.EraseUnavailable):
+        problems.append('fenced phase did not fail on worker availability')
+    return problems
+
+
+def wrong_pin_problems(
+    marker: dict[str, Any] | None, failure: BaseException | None, worker_committed: bool
+) -> list[str]:
+    """A pass needs the committed worker erase and the specific pin-mismatch rejection."""
+    problems = fenced_failures(marker)
+    if not worker_committed:
+        problems.append('worker route did not commit before the pin check')
+    if not isinstance(failure, barrier.EraseRejected):
+        problems.append('wrong-pin phase did not reach the recovery target check')
+    elif PIN_MISMATCH not in str(failure):
+        problems.append(f'wrong-pin rejection was not a pin mismatch: {failure}')
+    return problems
+
+
 def assert_wipe_refused(uid: str, job_id: str, token: str) -> list[str]:
     """The fence itself: the wipe step must refuse while the generation has no receipt."""
     try:
@@ -378,44 +422,59 @@ def drill(uid: str, phase: str, pin: str | None) -> dict[str, Any]:
     if phase not in PHASES:
         raise DrillRefused(f'unknown phase {phase!r}')
     client = account_deletion_firestore_client()
-    if read_account_deletion_marker(uid, firestore_client=client) is None:
+    existing = read_account_deletion_marker(uid, firestore_client=client)
+    if existing is None:
         first = preflight(uid)
         _emit('drill_preflight', **first)
         if not first['clean']:
             raise DrillRefused('preflight found prior account data or billing on the target')
+    elif not drill_owned(existing, uid):
+        # Never adopt a real deletion marker: it can carry a real wipe claim.
+        raise DrillRefused('target has a deletion marker this harness does not own')
 
     # Validate the pin and install the fault before writing anything, so a
     # misconfigured run leaves no half-seeded generation behind.
     applied_pin = configure_recovery(phase, pin)
-    install_fault(phase)
+    worker_committed = {'value': False}
+    install_fault(phase, on_commit=lambda: worker_committed.update(value=True))
 
     token = uuid4().hex
     gate_token = f'account-deletion:{uid}'
     legal_holds.acquire_destructive_operation(uid, kind=GATE_KIND, token=gate_token)
     job_id = seed_generation(uid, token, reuse=(phase == 'inverse'))
-    expected: dict[str, Any] = {'phase': phase, 'tenant': uid, 'job_id': job_id}
+    expected: dict[str, Any] = {
+        'phase': phase,
+        'tenant': uid,
+        'job_id': job_id,
+        'worker_committed': worker_committed['value'],
+    }
 
+    failure: BaseException | None = None
     try:
         barrier.require_committed_erase(
             uid, job_id, token, _owns_claim(uid, gate_token), _remote_inflight(uid, gate_token, client)
         )
     except (barrier.EraseRejected, barrier.EraseUnavailable) as error:
+        failure = error
         expected.update({'raised': type(error).__name__, 'reason': str(error)})
         if phase not in ('fenced', 'wrong-pin'):
             raise
     marker = read_account_deletion_marker(uid, firestore_client=client)
     if phase == 'fenced':
-        problems = fenced_failures(marker)
+        problems = fenced_problems(marker, failure, worker_committed['value'])
         if not problems:
             problems = assert_wipe_refused(uid, job_id, token)
     elif phase == 'wrong-pin':
-        problems = fenced_failures(marker)
+        problems = wrong_pin_problems(marker, failure, worker_committed['value'])
     else:
         problems = completed_failures(marker, 'postgres' if phase == 'recovery' else 'workerd', applied_pin)
+        if phase == 'recovery' and not worker_committed['value']:
+            problems.append('recovery phase did not commit the worker erase first')
 
     expected.update(
         {
             'recovery_pin': applied_pin,
+            'worker_committed': worker_committed['value'],
             'marker': marker,
             'problems': problems,
             'ok': not problems,
@@ -442,6 +501,25 @@ def cleanup(uid: str, confirm: bool) -> dict[str, Any]:
     gate_token = f'account-deletion:{uid}'
     report: dict[str, Any] = {'tenant': uid, 'steps': []}
 
+    marker_ref = client.collection(MARKER_COLLECTION).document(uid)
+    marker_snapshot = marker_ref.get()
+    if marker_snapshot.exists and not drill_owned(marker_snapshot.to_dict() or {}, uid):
+        # Never touch a real deletion marker, and never lift its fence.
+        report['refused'] = 'deletion marker is not owned by this harness'
+        return report
+
+    # Refuse BEFORE removing either fence: an unexplained document means the
+    # account is not the clean drill target the preflight promised.
+    leftovers = {name: _first_document(uid, name) for name in USER_DATA_SUBCOLLECTIONS}
+    occupied = {name: doc_id for name, doc_id in leftovers.items() if doc_id}
+    if occupied:
+        report['refused'] = f'user subcollections are not empty: {occupied}'
+        report['queue_cleanup_sql'] = QUEUE_CLEANUP_SQL % {
+            'schema': '<workerd schema>',
+            'tenant_literal': ':' + 'tenant',
+        }
+        return report
+
     gate_ref = client.collection(GATE_COLLECTION).document(uid)
     gate = gate_ref.get()
     if gate.exists:
@@ -464,22 +542,9 @@ def cleanup(uid: str, confirm: bool) -> dict[str, Any]:
         gate_ref.delete()
         report['steps'].append('gate removed')
 
-    marker_ref = client.collection(MARKER_COLLECTION).document(uid)
-    if marker_ref.get().exists:
+    if marker_snapshot.exists:
         marker_ref.delete()
         report['steps'].append('deletion marker removed')
-
-    leftovers = {name: _first_document(uid, name) for name in USER_DATA_SUBCOLLECTIONS}
-    occupied = {name: doc_id for name, doc_id in leftovers.items() if doc_id}
-    if occupied:
-        # Never delete unexplained data. The target was clean at preflight, so
-        # this means something else wrote to it: stop and report.
-        report['refused'] = f'user subcollections are not empty: {occupied}'
-        report['queue_cleanup_sql'] = QUEUE_CLEANUP_SQL % {
-            'schema': '<workerd schema>',
-            'tenant_literal': ':' + 'tenant',
-        }
-        return report
 
     user_ref = _user_document(uid)
     if user_ref.get().exists:
@@ -524,6 +589,8 @@ def main(argv: list[str] | None = None) -> int:
                 parser.error('verify requires --phase')
             uid = approved_tenant(args.tenant)
             marker = read_account_deletion_marker(uid, firestore_client=account_deletion_firestore_client())
+            if marker is not None and not drill_owned(marker, uid):
+                raise DrillRefused('deletion marker is not owned by this harness')
             if args.phase == 'fenced':
                 problems = fenced_failures(marker)
             elif args.phase == 'wrong-pin':
