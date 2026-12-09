@@ -1423,9 +1423,10 @@ class ProviderSttStage:
 
     def _reconcile(self, segment_id: str, job: dict, item: WorkItem, route: SttRoute) -> UnitOutcome:
         intent = job['provider_intent']
-        uri = self.artifacts.find_recovery_result(item, intent['token'])
-        if uri:
-            outcome = result_outcome(self.artifacts.load_result(item, uri))
+        recovered = self.artifacts.recover_result(item, intent['token'])
+        if recovered is not None:
+            uri, payload = recovered
+            outcome = result_outcome(payload)
             silence = outcome == 'silence'
             settled = self.protocol.settle(
                 segment_id,

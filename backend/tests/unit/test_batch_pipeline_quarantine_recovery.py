@@ -92,7 +92,7 @@ def setup(monkeypatch):
     artifacts = Mock()
     artifacts.fetch_audio.return_value = b'synthetic-only'
     artifacts.persist_recovery_result.return_value = 'gs://synthetic/recovered'
-    artifacts.find_recovery_result.return_value = None
+    artifacts.recover_result.return_value = None
     artifacts.load_result.return_value = {'synthetic': True}
     stt = Mock(return_value={'synthetic': True})
     recovery = QuarantineRecovery(store, artifacts, stt=stt, clock=lambda: 100)
@@ -184,7 +184,7 @@ def test_lost_storage_reply_reconciles_artifact_without_repeating_stt(setup):
     client, _, binding, artifacts, stt, recovery = setup
     artifacts.persist_recovery_result.side_effect = TimeoutError('synthetic')
     assert recovery.recover('bad', binding.owner_id) == 'result_held'
-    artifacts.find_recovery_result.return_value = 'gs://synthetic/recovered'
+    artifacts.recover_result.return_value = ('gs://synthetic/recovered', artifacts.load_result.return_value)
     assert recovery.recover('bad', binding.owner_id) == 'reconciled'
     assert stt.call_count == 1 and row(client)['state'] == 'result_ready'
     assert row(client)['ready_at'] > 0  # Re-entry restarts the bounded merge head wait.
@@ -337,8 +337,10 @@ def test_replacement_adopts_late_old_upload_without_recognizing_again(setup, arr
     assert recovery.recover('bad', binding.owner_id) == 'held'
     replacement = row(client)['recovery']['token']
     available = [arrival == 'before_delivery']
-    artifacts.find_recovery_result.side_effect = lambda item, token: (
-        'gs://synthetic/late-old-result' if token == old and available[0] else None
+    artifacts.recover_result.side_effect = lambda item, token: (
+        ('gs://synthetic/late-old-result', artifacts.load_result.return_value)
+        if token == old and available[0]
+        else None
     )
     if arrival == 'during_download':
 
@@ -416,7 +418,7 @@ def test_words_with_existing_result_never_requeues(setup, result):
     token = running_words(setup)
     recovery.clock = lambda: 901
     if result == 'object':
-        artifacts.find_recovery_result.return_value = 'gs://synthetic/recovered'
+        artifacts.recover_result.return_value = ('gs://synthetic/recovered', artifacts.load_result.return_value)
         assert recovery.recover('bad', binding.owner_id) == 'reconciled'
     else:
         row(client)['result'] = {'result_uri': 'gs://synthetic/existing'}
@@ -851,7 +853,7 @@ def test_running_dispatch_only_reconciles_and_never_reissues_provider(setup, mon
     enqueue = Mock()
     monkeypatch.setattr(module, 'enqueue_named_task', enqueue)
     assert recovery.dispatch('bad', binding.owner_id) == 'held'
-    artifacts.find_recovery_result.assert_called_once()
+    artifacts.recover_result.assert_called_once()
     artifacts.fetch_audio.assert_not_called()
     stt.assert_not_called()
     enqueue.assert_not_called()

@@ -645,6 +645,11 @@ body, media binding and gap count before using frames. Fresh, strict and
 deadline-bound inventory reads bypass this cache. See the
 [rollout and readback runbook](runbooks/private-sync-inventory-manifest-reuse.md).
 
+Four default-on Wave 1 controls cover playback LIST reuse, derived-bucket
+discovery, private-sync metadata, and staging recovery metadata. Each
+switch restores its preceding read path when set to false. See the
+[Wave 1 runtime switches](runbooks/private-sync-inventory-manifest-reuse.md#sca-4225-wave-1).
+
 ## Retained seal proof rules
 
 `RECORD_SEAL_REPAIR_FRESH_ENABLED` defaults true (`false`, `off`, or `0` disables
