@@ -10711,14 +10711,19 @@ coverage-wait key with an `envelope_v2:` prefix).
   answers `completed`, reason `source_alignment_settled`. Originals stay
   retained (no routine TTL; privacy erasure still deletes them and releases
   nothing twice). A wrong covered answer can cost transcript, never audio.
-- **Uncovered, record closed:** held as phase 1 (202, `processing`).
+- **Uncovered, record closed:** the route returns the retryable coverage
+  **503**, including on a memo hit. The server originals, pending obligations
+  and capacity reservations remain held. A retry reuses them and rechecks
+  coverage once the memo expires or the record units change. Existing
+  `bp_wh_` status readers continue to serve persisted receipts.
 - **Record open, or closed with a unit not yet committed:** never settled
   (`deferred_open_record`, `record_jobs_pending`). Without a prior handoff the
   upload takes the existing strict path, unchanged: an exact byte match still
   aliases, anything else gets the 503 that keeps phone custody. With one, the
   route answers that 503 directly. Either way the phone's retry settles once
   the record is closed and committed.
-- **Source positions present:** a positioned upload whose proof settles is
+- **Source positions present:** the route runs position proof reads only for
+  uploads in the active position settlement cohort. A positioned upload whose proof settles is
   answered by that proof before this check. When the proof is in settle mode
   but did not settle, or found a conflicting span, the envelope check never
   runs and never settles
@@ -10727,16 +10732,17 @@ coverage-wait key with an `envelope_v2:` prefix).
   unchanged: only a byte-identical match against committed record audio can
   alias and answer covered; anything else gets the 503 that keeps phone
   custody. A failed position proof never reaches an envelope settlement.
+- **Other filename layouts:** uploads whose names lack the structured
+  handoff header take the strict coverage path. Structured headers still
+  require valid frames before the handoff can commit.
 - **Partially covered bundle:** every file of the bundle must be covered; one
   uncovered file keeps the whole bundle held and the phone copy unreleased.
 - A privacy or authority change between handoff and settlement leaves the
   files held.
 
-Uncovered held originals are recovered by the phone, not the server: the 202
-`processing` receipt is non-terminal, so the phone keeps its WAL until the
-receipt settles, and until then nothing is released. Server-side transcription
-of uncovered spans (phase 2b) is not built; until it is, the switches stay off
-in production.
+The phone retains and retries uncovered WALs. Server-side transcription of
+uncovered spans (phase 2b) is not built; until it is, the switches stay off in
+production.
 
 **Shadow.** `RECORD_WAL_SETTLE_SHADOW_PERCENT` (default 0; 1/10/50/100 on
 backend-sync only, anything else 0) runs the v2 proof read-only on uploads the
@@ -10751,7 +10757,8 @@ count `omi_record_wal_settle_shadow_skipped_total`) with a 10 s wall clock.
 `omi_record_wal_handoff_settled_speech_seconds_total` the speech the record
 already heard. Transcribing uncovered gaps of held originals is not built yet;
 they hold capacity until erased. See the
-[settlement change note](listen_pusher_pipeline/changes/2026-11-30-record-wal-handoff-settlement.md).
+[settlement change note](listen_pusher_pipeline/changes/2026-11-30-record-wal-handoff-settlement.md)
+and the [retry and proof gating follow-up](listen_pusher_pipeline/changes/2026-12-08-record-wal-settlement-retry.md).
 
 ### Mobile server-batch reconnect grace
 

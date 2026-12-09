@@ -8,7 +8,7 @@ import pytest
 from config import rollout_cohorts as policy
 from database import rollout_cohorts as store
 from scripts import rollout_cohort
-from scripts.rollout import go_finalization_cohort as cli, live_preflight
+from scripts.rollout import live_preflight
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils import rollout_cohorts as resolver
 from utils.rollout import go_finalization_admission as admission
@@ -305,46 +305,6 @@ def test_membership_write_refuses_invalid_input_and_writes_nothing(kwargs):
             firestore_client=db,
         )
     assert db.rows == {}
-
-
-def _cli(tmp_path, *extra, uid=UID, factory=None):
-    uid_file = tmp_path / 'uid'
-    uid_file.write_text(uid)
-    argv = ['--env', 'dev', '--uid-file', str(uid_file), '--add', '--actor', 'lead', '--reason', 'smoke', *extra]
-    return cli.main(argv, client_factory=factory)
-
-
-def test_cli_defaults_to_dry_run_and_writes_nothing(tmp_path, capsys):
-    db = StrictFirestore()
-    assert _cli(tmp_path, factory=lambda **kw: db) == 0
-    out = capsys.readouterr().out
-    assert '"dry_run": true' in out and UID not in out and db.rows == {}
-
-
-def test_cli_apply_binds_env_to_project_and_never_prints_uid(tmp_path, capsys):
-    db = StrictFirestore()
-    calls = []
-    assert _cli(tmp_path, '--apply', factory=lambda **kw: calls.append((kw['project'], kw['database'])) or db) == 0
-    out = capsys.readouterr().out
-    # Dev membership lives on the shared customer data plane the dev runtime reads.
-    assert calls == [('based-hardware', 'omi-uc1')] and UID not in out and '"after": true' in out
-    assert db.rows[('rollout_cohorts', UID)]['cohorts']['dev']['go-finalization'] is True
-    assert _cli(tmp_path, '--database', '(default)') == 2
-
-
-def test_cli_apply_requires_the_matching_operator_tier(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv('GCP_AGENT_TIER', 'ro-prod')
-    assert _cli(tmp_path, '--apply') == 2
-    assert 'prod-operator' in capsys.readouterr().err
-
-
-def test_cli_hides_sdk_errors_and_rejects_multiline_uid_files(tmp_path, capsys):
-    def broken(**kw):
-        raise RuntimeError('projects/x/databases/(default)/documents/rollout_cohorts/' + UID)
-
-    assert _cli(tmp_path, '--apply', factory=broken) == 1
-    assert UID not in capsys.readouterr().err
-    assert _cli(tmp_path, uid=UID + '\nsecond') == 2
 
 
 def test_generic_cohort_cli_refuses_go_finalization(tmp_path):

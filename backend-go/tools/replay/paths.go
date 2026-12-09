@@ -77,7 +77,7 @@ func findBackend(configured, corpus string) (string, error) {
 	for _, root := range []string{cwd, filepath.Dir(corpus)} {
 		for dir := root; ; dir = filepath.Dir(dir) {
 			dirBackend := filepath.Join(dir, "backend")
-			if info, err := os.Stat(filepath.Join(dirBackend, "testing", "finalization_replay", "driver.py")); err == nil && info.Mode().IsRegular() {
+			if info, err := os.Stat(filepath.Join(dirBackend, "main.py")); err == nil && info.Mode().IsRegular() {
 				return filepath.EvalSymlinks(dirBackend)
 			}
 			if dir == filepath.Dir(dir) {
