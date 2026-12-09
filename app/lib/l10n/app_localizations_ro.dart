@@ -15906,7 +15906,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Tot nu e lumină? Încarcă-l câteva minute.';
 
   @override
-  String get pairingClosedCheckNear => 'Ține Omi lângă telefon, apoi încearcă din nou.';
+  String get pairingClosedCheckNear => 'Ține dispozitivul lângă telefon, apoi încearcă din nou.';
 
   @override
   String get pairingPickerClosed => 'Fereastra de asociere a fost închisă.';

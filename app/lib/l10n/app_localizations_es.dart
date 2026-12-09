@@ -15888,7 +15888,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get pairingClosedCheckCharge => '¿Sigue sin luz? Cárgalo unos minutos.';
 
   @override
-  String get pairingClosedCheckNear => 'Acerca Omi a tu teléfono y vuelve a intentarlo.';
+  String get pairingClosedCheckNear => 'Acerca tu dispositivo al teléfono y vuelve a intentarlo.';
 
   @override
   String get pairingPickerClosed => 'Se cerró la ventana de emparejamiento.';

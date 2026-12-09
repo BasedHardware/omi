@@ -15851,7 +15851,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Fortfarande inget ljus? Ladda den i några minuter.';
 
   @override
-  String get pairingClosedCheckNear => 'Håll Omi intill telefonen och försök igen.';
+  String get pairingClosedCheckNear => 'Håll enheten bredvid telefonen och försök igen.';
 
   @override
   String get pairingPickerClosed => 'Parkopplingsfönstret stängdes.';

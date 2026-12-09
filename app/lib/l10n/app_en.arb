@@ -19475,9 +19475,9 @@
     "@pairingClosedCheckCharge": {
         "description": "Checklist line 2 under 'The pairing window was closed.' No light means off or an empty battery."
     },
-    "pairingClosedCheckNear": "Hold Omi next to your phone, then try again.",
+    "pairingClosedCheckNear": "Hold your device next to your phone, then try again.",
     "@pairingClosedCheckNear": {
-        "description": "Checklist line 3 under 'The pairing window was closed.' Above the Try Again button."
+        "description": "Third checklist line after the pairing window closes. Asks the user to move their device near the phone before retrying."
     },
     "pairingPickerClosed": "The pairing window was closed.",
     "@pairingPickerClosed": {

@@ -15767,7 +15767,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get pairingClosedCheckCharge => 'ยังไม่มีไฟใช่ไหม ชาร์จไว้สักสองสามนาที';
 
   @override
-  String get pairingClosedCheckNear => 'วาง Omi ไว้ข้างโทรศัพท์ แล้วลองอีกครั้ง';
+  String get pairingClosedCheckNear => 'วางอุปกรณ์ไว้ข้างโทรศัพท์ แล้วลองอีกครั้ง';
 
   @override
   String get pairingPickerClosed => 'ปิดหน้าต่างจับคู่แล้ว';

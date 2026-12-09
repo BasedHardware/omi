@@ -4808,7 +4808,7 @@
     "firstMemoryListeningPhone": "आपके फ़ोन से सुन रहा है",
     "pairingClosedCheckLight": "कोई लाइट नहीं? इसे चालू करने के लिए बटन एक बार दबाएं।",
     "pairingClosedCheckCharge": "अब भी लाइट नहीं? इसे कुछ मिनट चार्ज करें।",
-    "pairingClosedCheckNear": "Omi को फ़ोन के पास रखें, फिर दोबारा कोशिश करें।",
+    "pairingClosedCheckNear": "अपने डिवाइस को फ़ोन के पास रखें, फिर दोबारा कोशिश करें।",
     "pairingPickerClosed": "पेयरिंग विंडो बंद हो गई।",
     "syncCardNoNewRecordings": "सिंक करने के लिए कोई नई रिकॉर्डिंग नहीं",
     "permissionPrimingLocationTitle": "याद रखें कि बातें कहाँ हुई थीं",

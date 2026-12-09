@@ -15834,7 +15834,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Ikka tuld pole? Lae seda paar minutit.';
 
   @override
-  String get pairingClosedCheckNear => 'Hoia Omit telefoni kõrval ja proovi uuesti.';
+  String get pairingClosedCheckNear => 'Hoia seadet telefoni kõrval ja proovi uuesti.';
 
   @override
   String get pairingPickerClosed => 'Sidumisaken suleti.';

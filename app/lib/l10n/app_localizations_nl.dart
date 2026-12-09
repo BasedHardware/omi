@@ -15885,7 +15885,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Nog steeds geen lampje? Laad hem een paar minuten op.';
 
   @override
-  String get pairingClosedCheckNear => 'Houd Omi naast je telefoon en probeer het opnieuw.';
+  String get pairingClosedCheckNear => 'Houd je apparaat naast je telefoon en probeer het opnieuw.';
 
   @override
   String get pairingPickerClosed => 'Het koppelvenster is gesloten.';

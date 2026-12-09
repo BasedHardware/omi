@@ -15970,7 +15970,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Wala pa ring ilaw? I-charge ito nang ilang minuto.';
 
   @override
-  String get pairingClosedCheckNear => 'Ilapit ang Omi sa iyong phone, saka subukan ulit.';
+  String get pairingClosedCheckNear => 'Ilapit ang iyong device sa telepono, pagkatapos ay subukan muli.';
 
   @override
   String get pairingPickerClosed => 'Isinara ang window ng pagpapares.';

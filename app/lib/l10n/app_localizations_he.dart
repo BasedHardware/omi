@@ -15724,7 +15724,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get pairingClosedCheckCharge => 'עדיין אין אור? טענו אותו לכמה דקות.';
 
   @override
-  String get pairingClosedCheckNear => 'החזיקו את Omi ליד הטלפון ונסו שוב.';
+  String get pairingClosedCheckNear => 'החזיקו את המכשיר ליד הטלפון ונסו שוב.';
 
   @override
   String get pairingPickerClosed => 'חלון הצימוד נסגר.';

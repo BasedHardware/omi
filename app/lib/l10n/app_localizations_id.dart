@@ -15855,7 +15855,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Masih tidak ada lampu? Isi daya beberapa menit.';
 
   @override
-  String get pairingClosedCheckNear => 'Dekatkan Omi ke ponsel, lalu coba lagi.';
+  String get pairingClosedCheckNear => 'Dekatkan perangkat Anda ke ponsel, lalu coba lagi.';
 
   @override
   String get pairingPickerClosed => 'Jendela pemasangan ditutup.';

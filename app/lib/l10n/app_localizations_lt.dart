@@ -15863,7 +15863,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Vis dar nešviečia? Pakraukite kelias minutes.';
 
   @override
-  String get pairingClosedCheckNear => 'Laikykite Omi prie telefono ir bandykite dar kartą.';
+  String get pairingClosedCheckNear => 'Priglauskite įrenginį prie telefono ir bandykite dar kartą.';
 
   @override
   String get pairingPickerClosed => 'Susiejimo langas uždarytas.';

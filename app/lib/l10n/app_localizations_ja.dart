@@ -15607,7 +15607,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingClosedCheckCharge => 'まだ点灯しませんか？数分間充電してください。';
 
   @override
-  String get pairingClosedCheckNear => 'Omiをスマートフォンのそばに置いて、もう一度お試しください。';
+  String get pairingClosedCheckNear => 'デバイスをスマートフォンの近くに置いて、もう一度お試しください。';
 
   @override
   String get pairingPickerClosed => 'ペアリング画面が閉じられました。';

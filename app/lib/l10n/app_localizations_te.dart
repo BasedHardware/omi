@@ -15906,7 +15906,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get pairingClosedCheckCharge => 'ఇంకా లైట్ లేదా? కొన్ని నిమిషాలు ఛార్జ్ చేయండి.';
 
   @override
-  String get pairingClosedCheckNear => 'Omiని ఫోన్ పక్కన ఉంచి మళ్లీ ప్రయత్నించండి.';
+  String get pairingClosedCheckNear => 'మీ పరికరాన్ని ఫోన్ పక్కన ఉంచి మళ్లీ ప్రయత్నించండి.';
 
   @override
   String get pairingPickerClosed => 'పెయిరింగ్ విండో మూసివేయబడింది.';

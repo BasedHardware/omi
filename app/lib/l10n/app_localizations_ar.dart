@@ -15752,7 +15752,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get pairingClosedCheckCharge => 'ما زال لا يوجد ضوء؟ اشحنه لبضع دقائق.';
 
   @override
-  String get pairingClosedCheckNear => 'ضع Omi بجوار هاتفك، ثم حاول مرة أخرى.';
+  String get pairingClosedCheckNear => 'ضع جهازك بجوار هاتفك، ثم حاول مرة أخرى.';
 
   @override
   String get pairingPickerClosed => 'تم إغلاق نافذة الاقتران.';

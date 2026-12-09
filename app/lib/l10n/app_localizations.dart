@@ -27909,10 +27909,10 @@ abstract class AppLocalizations {
   /// **'Still no light? Charge it for a few minutes.'**
   String get pairingClosedCheckCharge;
 
-  /// Checklist line 3 under 'The pairing window was closed.' Above the Try Again button.
+  /// Third checklist line after the pairing window closes. Asks the user to move their device near the phone before retrying.
   ///
   /// In en, this message translates to:
-  /// **'Hold Omi next to your phone, then try again.'**
+  /// **'Hold your device next to your phone, then try again.'**
   String get pairingClosedCheckNear;
 
   /// Status on the pairing screen after the user closed the system accessory picker without choosing a device.

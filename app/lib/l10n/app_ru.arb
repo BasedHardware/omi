@@ -4843,7 +4843,7 @@
     "firstMemoryListeningPhone": "Слушаем через телефон",
     "pairingClosedCheckLight": "Индикатор не горит? Нажмите кнопку один раз, чтобы включить устройство.",
     "pairingClosedCheckCharge": "Света всё ещё нет? Зарядите его несколько минут.",
-    "pairingClosedCheckNear": "Держите Omi рядом с телефоном и попробуйте снова.",
+    "pairingClosedCheckNear": "Поднесите устройство к телефону и попробуйте снова.",
     "pairingPickerClosed": "Окно сопряжения закрыто.",
     "syncCardNoNewRecordings": "Нет новых записей для синхронизации",
     "permissionPrimingLocationTitle": "Помните, где что происходило",
