@@ -15,5 +15,6 @@ had to merge `main` back in. Each catch-up re-ran the pre-push gate and a full C
   that file directly (for example `tests/unit/test_vad_cache_ttl_config.py`), so edit the contract section there
   when a contract changes.
 
-A note links to the contract section it changes. Notes are folded into the pipeline doc periodically, in one
-docs-only PR that deletes the folded notes.
+A note links to the contract section it changes. CI check `pipeline-change-notes-retention`
+(`.github/scripts/check_pipeline_change_notes_retention.py`) caps notes that no file outside this directory
+references and prints the `git rm` command for the oldest ones when the cap is exceeded.

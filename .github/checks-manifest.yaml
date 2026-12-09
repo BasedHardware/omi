@@ -1255,6 +1255,16 @@ checks:
     triggers: ["all"]
     lanes: ["local", "ci"]
     reason: "rollout scaffolding may require lifecycle headers"
+  - id: pipeline-change-notes-retention
+    command: ["python3", ".github/scripts/check_pipeline_change_notes_retention.py"]
+    triggers: ["backend/docs/listen_pusher_pipeline/changes/**", ".github/scripts/check_pipeline_change_notes_retention.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the changes/ README promised periodic folding that never ran: 476 notes in five weeks, 225 unreferenced pre-2026-11-25 notes pruned 2026-12-09; a fixed count cap (no calendar) keeps the pile bounded"
+  - id: pipeline-change-notes-retention-tests
+    command: ["python3", ".github/scripts/test_check_pipeline_change_notes_retention.py"]
+    triggers: [".github/scripts/check_pipeline_change_notes_retention.py", ".github/scripts/test_check_pipeline_change_notes_retention.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the change-note retention cap must keep counting only references outside changes/ and pruning oldest first"
   - id: version-prefixed-filename-tests
     command: ["python3", ".github/scripts/test_check_version_prefixed_filenames.py"]
     triggers: [".github/scripts/check_version_prefixed_filenames.py", ".github/scripts/test_check_version_prefixed_filenames.py", ".github/checks-manifest.yaml"]
