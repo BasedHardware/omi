@@ -1234,16 +1234,9 @@ class ProviderSttStage:
             if not settled:
                 vendor_metrics.late_result(plan.service, 'ignored')
                 return UnitOutcome('done', 'superseded')
-            vendor_metrics.attempt(
-                plan.service,
-                outcome,
-                0.0 if outcome in contracts.UNBILLED_OUTCOMES else audio,
-                language=route.language,
-                provider_reason=route.provider_reason,
-            )
-            vendor_metrics.overflow_attempt(
-                route, plan.service, 0.0 if outcome in contracts.UNBILLED_OUTCOMES else audio
-            )
+            billed = 0.0 if outcome in contracts.UNBILLED_OUTCOMES else audio
+            vendor_metrics.attempt(plan.service, outcome, billed, route=route)
+            vendor_metrics.overflow_attempt(route, plan.service, billed)
             if plan.failure is None:
                 self._record_attempt(plan.service, outcome, latency, duration)
             if settled == 'failover':
@@ -1275,13 +1268,7 @@ class ProviderSttStage:
             log_result_held('provider', stage, exception_type=type(error).__name__)
             return UnitOutcome('retry', 'dependency_warming', provider_reason=route.provider_reason)
         if settled:
-            vendor_metrics.attempt(
-                plan.service,
-                outcome,
-                0.0 if silence else duration,
-                language=route.language,
-                provider_reason=route.provider_reason,
-            )
+            vendor_metrics.attempt(plan.service, outcome, 0.0 if silence else duration, route=route)
             vendor_metrics.overflow_attempt(route, plan.service, 0.0 if silence else duration)
             if silence and plan.skip_vendor and plan.inspected and plan.inspected[2]:
                 vendor_metrics.short_speech_skip(plan.service, duration)
@@ -1480,13 +1467,7 @@ class ProviderSttStage:
             )
             if not settled:
                 return UnitOutcome('done', 'superseded')
-            vendor_metrics.attempt(
-                intent['service'],
-                VendorAttemptOutcome.ABANDONED,
-                sent,
-                language=route.language,
-                provider_reason=route.provider_reason,
-            )
+            vendor_metrics.attempt(intent['service'], VendorAttemptOutcome.ABANDONED, sent, route=route)
             vendor_metrics.overflow_attempt(route, intent['service'], sent)
             self._record_attempt(intent['service'], VendorAttemptOutcome.ABANDONED, None)
             if settled == 'failover':
@@ -1524,13 +1505,7 @@ class ProviderSttStage:
             log_result_held('provider', stage, exception_type=type(error).__name__)
             return UnitOutcome('retry', 'dependency_warming', provider_reason=route.provider_reason)
         if settled:
-            vendor_metrics.attempt(
-                intent['service'],
-                VendorAttemptOutcome.SILENCE,
-                0.0,
-                language=route.language,
-                provider_reason=route.provider_reason,
-            )
+            vendor_metrics.attempt(intent['service'], VendorAttemptOutcome.SILENCE, 0.0, route=route)
             if (intent.get('measured_vad_speech_seconds') or 0) > 0:
                 # A short-speech skip (spans under the threshold), not true silence.
                 vendor_metrics.short_speech_skip(intent['service'], item.duration_seconds)

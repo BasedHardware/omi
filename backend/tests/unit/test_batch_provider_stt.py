@@ -1807,9 +1807,7 @@ def test_an_abandoned_skipped_intent_settles_as_silence_without_billing(world, m
     before = _bucket_audio('modulate', 'eval_unsupported', 'unsupported_language')
     outcome = _silent_abandon(store, artifacts, vendor, health, 'p1', 200.0)
     assert outcome.reason == 'processed' and vendor.calls == 0
-    attempt.assert_called_once_with(
-        'modulate', VendorAttemptOutcome.SILENCE, 0.0, language=JA.language, provider_reason=JA.provider_reason
-    )
+    attempt.assert_called_once_with('modulate', VendorAttemptOutcome.SILENCE, 0.0, route=JA)
     assert _bucket_audio('modulate', 'eval_unsupported', 'unsupported_language') == before
     row = job(store, 'p1')
     assert row['state'] == 'result_ready'

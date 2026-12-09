@@ -124,7 +124,7 @@ _EVAL_LANGUAGES = frozenset({'zh', 'ja', 'ko', 'hi', 'ar', 'he'})
 _PROVIDER_REASONS = frozenset({'none', 'byok', 'unsupported_language'})
 
 
-def _language_bucket(language: str) -> str:
+def _language_bucket(language: object) -> str:
     code = normalized_stt_language(language.strip()) if isinstance(language, str) else ''
     if not code or code == 'multi':
         return 'other'
@@ -214,10 +214,16 @@ def attempt(
     outcome: VendorAttemptOutcome | str,
     audio_seconds: float,
     *,
-    language: str = '',
-    provider_reason: str = 'none',
+    language: object = '',
+    provider_reason: object = 'none',
+    route: object | None = None,
 ) -> None:
     try:
+        if route is not None:
+            if not language:
+                language = getattr(route, 'language', '') or ''
+            if provider_reason == 'none':
+                provider_reason = getattr(route, 'provider_reason', 'none') or 'none'
         ATTEMPTS.labels(
             provider=_vendor(provider), outcome=reason_label(ReasonFamily.VENDOR_ROUTE, outcome, VendorAttemptOutcome)
         ).inc()
