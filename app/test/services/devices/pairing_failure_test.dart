@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/bluetooth_readiness.dart';
@@ -5,6 +6,14 @@ import 'package:omi/services/devices/pairing_failure.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 
 void main() {
+  test('Turn On Bluetooth is offered on Android only while the adapter is not on', () {
+    expect(offerBluetoothTurnOn(TargetPlatform.android, BluetoothAdapterState.off), isTrue);
+    expect(offerBluetoothTurnOn(TargetPlatform.android, BluetoothAdapterState.unknown), isTrue);
+    // Accepted the shared dialog or flipped Quick Settings while the card was up.
+    expect(offerBluetoothTurnOn(TargetPlatform.android, BluetoothAdapterState.on), isFalse);
+    expect(offerBluetoothTurnOn(TargetPlatform.iOS, BluetoothAdapterState.off), isFalse);
+  });
+
   test('pairing blocks split Android location, Nearby devices, Bluetooth, and radio-off', () {
     expect(
       pairingBlockBeforeScan(

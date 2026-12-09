@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:omi/services/devices/bluetooth_readiness.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 
@@ -120,3 +121,7 @@ DeviceConnectFailureShownFailureReason connectFailureReason(Object error, {bool 
   }
   return DeviceConnectFailureShownFailureReason.unknown;
 }
+
+/// Android only, and only while the adapter is not on: an "on" adapter has nothing to turn on.
+bool offerBluetoothTurnOn(TargetPlatform platform, BluetoothAdapterState state) =>
+    platform == TargetPlatform.android && state != BluetoothAdapterState.on;

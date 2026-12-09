@@ -365,16 +365,21 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
               if (provider.pairingFailureReason != null && !provider.isConnected)
                 Padding(
                   padding: const EdgeInsets.all(OmiSpacing.lg),
-                  child: PairingFailureCard(
-                    key: ValueKey(provider.pairingFailureVersion),
-                    reason: provider.pairingFailureReason!,
-                    onDismiss: provider.dismissPairingFailure,
-                    onRetry: widget.onRescan,
-                    onOpenSettings: provider.pairingBlockNeedsSettings ? openAppSettings : null,
-                    onTurnOnBluetooth: defaultTargetPlatform == TargetPlatform.android
-                        ? () => turnOnBluetoothForPairing(BluetoothReadiness.instance)
-                        : null,
-                    onGuide: () => ConnectionGuideSheet.show(context),
+                  // Rebuilds on adapter changes: once Bluetooth is on (shared dialog, Quick Settings),
+                  // the card drops Turn On Bluetooth and leads with Try Again.
+                  child: ListenableBuilder(
+                    listenable: BluetoothReadiness.instance,
+                    builder: (context, _) => PairingFailureCard(
+                      key: ValueKey(provider.pairingFailureVersion),
+                      reason: provider.pairingFailureReason!,
+                      onDismiss: provider.dismissPairingFailure,
+                      onRetry: widget.onRescan,
+                      onOpenSettings: provider.pairingBlockNeedsSettings ? openAppSettings : null,
+                      onTurnOnBluetooth: offerBluetoothTurnOn(defaultTargetPlatform, BluetoothReadiness.instance.state)
+                          ? () => turnOnBluetoothForPairing(BluetoothReadiness.instance)
+                          : null,
+                      onGuide: () => ConnectionGuideSheet.show(context),
+                    ),
                   ),
                 ),
               if (visibleDevices.isNotEmpty) const SizedBox(height: 16),
