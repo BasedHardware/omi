@@ -9885,6 +9885,13 @@ upload. It is the oldest included file's age at send time, as an ASCII decimal
 integer in `0..86400000` milliseconds. Leading zeroes are accepted. An absent
 or malformed age produces no sample. The phone-age histogram uses the
 bounded `gate` from the upload trace, with `other` for an absent or malformed trace.
+When the selected WAL was released in this process, the client also sends
+`X-Omi-Upload-Hold-Duration-Ms` (seal to release) and
+`X-Omi-Upload-Post-Release-Wait-Ms` (release to send). Both use the WAL selected
+for the hold label, in the same millisecond range as hold age. An auth replay
+resamples release-to-send wait. A restarted client may omit both headers.
+The trace's `in_flight` label applies to a WAL that became ready during an active
+transfer pass.
 The optional `X-Omi-Upload-Recovered: 1` header labels a held file recovered
 from the phone journal. Both latency histograms expose `recovered="true"`
 for this exact value and `recovered="false"` for all other values, including
