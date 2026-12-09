@@ -12,7 +12,6 @@ from concurrent.futures import Future
 from dataclasses import replace
 from typing import Any
 from database.batch_privacy_attempt import with_batch_privacy_attempt
-from database.firestore_read_origin import read_origin
 
 from config.batch_pipeline import (
     MAX_PUBLISH_CONCURRENCY,
@@ -45,11 +44,12 @@ from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.scheduler import Scheduler
 from database.batch_pipeline_recovery_discovery import RecoveryCaller
 from utils.batch_pipeline.stage_timings import StageTimings
-from utils.executors import admission_executor, db_executor, run_blocking, sync_executor
+from utils.executors import admission_executor, create_task_with_read_origin, db_executor, run_blocking, sync_executor
 
 logger = logging.getLogger(__name__)
 
-# Constant Firestore read origins for the worker's own loops (closed set, never ids).
+# Constant Firestore read origins for the worker's own loops (closed set, never ids). Task creation
+# copies the context, so their reads stop recording 'unset'; run_blocking hands them on to threads.
 LANE_READ_ORIGIN = 'task:batch_worker_lane'
 MAINTENANCE_READ_ORIGIN = 'task:batch_worker_maintenance'
 
@@ -217,19 +217,17 @@ class Pump:
             halt.set()
 
         relaying = asyncio.create_task(relay())
-        # Task creation copies the context, so each loop's Firestore reads carry a constant origin
-        # (telemetry only) instead of 'unset'; run_blocking hands it on to executor threads.
         # Periodic recovery and queue sampling get their own cadence so no
         # lane spends a claim/publication window on them between flights.
-        with read_origin(MAINTENANCE_READ_ORIGIN):
-            maintaining = asyncio.create_task(self._maintain_loop(halt))
+        maintaining = create_task_with_read_origin(self._maintain_loop(halt), origin=MAINTENANCE_READ_ORIGIN)
         # Lane 0 stays strictly fresh-first; later lanes may borrow backfill
         # while every fresh shard is claimed (BATCH_PULL_BUSY_BORROW_ENABLED).
-        with read_origin(LANE_READ_ORIGIN):
-            lanes = [
-                asyncio.create_task(self._lane(halt, maintain=False, borrow_when_fresh_busy=index > 0))
-                for index in range(self.flights)
-            ]
+        lanes = [
+            create_task_with_read_origin(
+                self._lane(halt, maintain=False, borrow_when_fresh_busy=index > 0), origin=LANE_READ_ORIGIN
+            )
+            for index in range(self.flights)
+        ]
         try:
             await asyncio.wait(lanes, return_when=asyncio.FIRST_EXCEPTION)
         finally:
