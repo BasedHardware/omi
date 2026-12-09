@@ -165,6 +165,7 @@ class FinalPassResult(TypedDict, total=False):
     partial_resolution: str
     split_segments: int
     split_refusals: dict[str, int]
+    retry_after_seconds: int | None
 
 
 def record_final_pass_failure(outcome: str, **details) -> FinalPassResult:
@@ -618,6 +619,17 @@ def _defer(uid, conversation, requeue, outcome: str, **details) -> FinalPassResu
     return FinalPassResult(outcome=outcome, **details)
 
 
+def _retry_after_seconds(error):
+    response = getattr(error, 'response', None)
+    if response is None or getattr(response, 'status_code', None) != 429:
+        return None
+    value = response.headers.get('Retry-After')
+    try:
+        return max(1, int(value))
+    except (TypeError, ValueError):
+        return None
+
+
 def run_batch_final_pass(uid, conversation, receipt, *, load_prints, apply, requeue) -> FinalPassResult:
     """One terminal metric per invocation that runs or fails custody, never per segment.
 
@@ -654,6 +666,7 @@ def run_batch_final_pass(uid, conversation, receipt, *, load_prints, apply, requ
                 'deferred_transient',
                 **error_details(transient),
                 failing_unit=failure_context.unit,
+                retry_after_seconds=_retry_after_seconds(transient),
             )
         outcome = (
             error.outcome
@@ -741,7 +754,7 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
         owner_reserved=manual_owner_reserved(receipt),
         lane='batch',
         include_assignments=True,
-        diarizer_backend=HttpDiarizer('pyannote', reserve_attempt=reserve_attempt),
+        diarizer_backend=HttpDiarizer('pyannote', reserve_attempt=reserve_attempt, defer_admission_429=True),
         record_outcome=False,
     )
     if passed is None:

@@ -54,7 +54,7 @@ from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
-from utils.batch_pipeline import record_wal_duplicate, record_wal_settle_shadow
+from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
@@ -94,6 +94,7 @@ class _WaitResponse(JSONResponse):
     retry_coverage: tuple[str, str, int] | None = None
     coverage_wait: bool = False
     coverage_wait_conversation: str | None = None
+    handoff_held: bool = False
 
 
 # A failed read or write is not an intentional wait, even though it shares the same
@@ -523,20 +524,15 @@ async def registered_record_response(
         if coverage_recovery:
             response.headers[RECOVERY_HEADER] = 'retain'
         return response
-    duplicate_mode, shadow_slot = record_wal_duplicate.select(uid, content_id)
     position_proof = positioned and record_wal_duplicate.positions_enabled()
     if position_proof:
-        duplicate_mode = 'off'
-        if record_wal_duplicate.position_mode(uid) == 'settle':
-            duplicate_mode = 'settle'
-        elif record_wal_settle_enabled() and (
-            record_wal_handoff.handoff_enabled() or row.get('record_wal_handoff_present')
-        ):
-            # Only envelope settlement needs an out-of-cohort conflict check.
-            duplicate_mode = 'measure'
-    elif positioned:
-        claims = capture_claims
-    if duplicate_mode in ('settle', 'measure') and not prior and jobs and client_device_id and claims:
+        duplicate_mode = 'settle' if record_wal_duplicate.position_mode(uid) == 'settle' else 'off'
+        shadow_slot = None
+    else:
+        duplicate_mode, shadow_slot = record_wal_duplicate.select(uid, content_id)
+        if positioned:
+            claims = capture_claims
+    if duplicate_mode == 'settle' and not prior and jobs and client_device_id and claims:
         try:
             status = await record_wal_duplicate.evaluate(
                 *proof_args, paths, claims, duplicate_mode, positioned=position_proof
@@ -563,7 +559,8 @@ async def registered_record_response(
     )
     if isinstance(response, _WaitResponse) and response.coverage_wait:
         response.coverage_wait_conversation = conversation_id
-    if coverage_recovery and getattr(response, 'coverage_wait', False):
+    handoff_held = getattr(response, 'handoff_held', False)
+    if coverage_recovery and getattr(response, 'coverage_wait', False) and not handoff_held:
         try:
             held = await record_wal_handoff.handoff(
                 store=store,
@@ -586,10 +583,10 @@ async def registered_record_response(
             if held is not None:
                 handoff_committed()
                 return start_response(held)
-    if response.status_code == 503 and not prior:
+    if response.status_code == 503 and not prior and not handoff_held:
         await record_wal_settle_shadow.observe(uid=uid, row=row, paths=paths, jobs=jobs, store=store)
-    if duplicate_mode == 'shadow' and response.status_code == 503 and not prior and client_device_id:
-        await record_wal_duplicate.evaluate(*proof_args, paths, claims, 'shadow', shadow_slot)
+        if duplicate_mode == 'shadow' and client_device_id:
+            await record_wal_duplicate.evaluate(*proof_args, paths, claims, 'shadow', shadow_slot)
     await record_wal_sample.observe(
         store=store,
         uid=uid,
@@ -619,7 +616,9 @@ def _envelope_settlement_allowed(position_proof: bool, duplicate_mode: str, clai
     return not any(outcome == 'conflict' and seconds > 0 for (_, outcome), seconds in measured.items())
 
 
-async def _settlement_outcome(uid, conversation_id, content_id, paths, jobs, store) -> tuple[str, float]:
+async def _settlement_outcome(
+    uid, conversation_id, content_id, paths, jobs, store
+) -> tuple[str, float, str, str | None, tuple[int, int] | None]:
     """v2 proof for a committed hold. Uncovered outcomes are memoized under the
     coverage-wait key (same bytes, same record units); never raises."""
     try:
@@ -628,14 +627,14 @@ async def _settlement_outcome(uid, conversation_id, content_id, paths, jobs, sto
         if identity is not None:
             key = 'envelope_v2:' + _coverage_wait_key(uid, conversation_id, content_id, jobs, identity)
         if key is not None and await run_blocking(db_executor, cached_coverage_wait, key):
-            return 'memo_uncovered', 0.0
+            return 'memo_uncovered', 0.0, 'hit', key, identity
         outcome, speech = await record_wal_handoff.coverage(paths, jobs, store)
-        if key is not None and outcome in record_wal_handoff.record_wal_settle.UNCOVERED:
+        if key is not None and outcome in record_wal_settle.UNCOVERED:
             await run_blocking(db_executor, remember_coverage_wait, key)
-        return outcome, speech
+        return outcome, speech, 'miss' if key is not None else 'off', key, identity
     except Exception as error:
         logger.warning('event=record_wal_settle outcome=check_failed exception_type=%s', type(error).__name__)
-        return 'check_failed', 0.0
+        return 'check_failed', 0.0, 'off', None, None
 
 
 def _coverage_pending(uid, conversation_id, content, key, identity, *, memo):
@@ -708,11 +707,22 @@ async def _answer_registered_upload(
                 # The record is closed with every unit committed (checked above).
                 # Contract B29: the exact originals are committed before any
                 # decode, so a failed check below only leaves them held and pending.
-                outcome, speech = await _settlement_outcome(uid, conversation_id, content_id, paths, jobs, store)
+                outcome, speech, memo, key, identity = await _settlement_outcome(
+                    uid, conversation_id, content_id, paths, jobs, store
+                )
                 if await record_wal_handoff.settle(
                     store=store, uid=uid, held=held, outcome=outcome, speech_seconds=speech
                 ):
                     return covered_response()
+                if held.get('reason_code') == record_wal_handoff.receipts.PENDING_REASON or (
+                    outcome in record_wal_settle.UNCOVERED or outcome == 'memo_uncovered'
+                ):
+                    # A polling receipt cannot recheck coverage or retry a failed
+                    # check/settlement write. Keep the originals and their
+                    # reservation, and let the phone retry.
+                    response = _coverage_pending(uid, conversation_id, content, key, identity, memo=memo)
+                    response.handoff_held = True
+                    return response
             return start_response(held)
 
     if before_coverage is not None:

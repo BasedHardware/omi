@@ -494,7 +494,7 @@ class Audio:
     def fetch_audio(self, item):
         return b'synthetic'
 
-    def find_recovery_result(self, item, token):
+    def recover_result(self, item, token):
         return None
 
 

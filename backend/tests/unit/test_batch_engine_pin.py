@@ -28,7 +28,7 @@ def test_admission_and_merge_fences_follow_the_two_key_seal(owner, expected, adm
     assert read_pin(owner) == expected
     assert expected.admits_go is admit_go
     assert expected.merges_python is merge_python
-    if admit_go:
+    if expected.engine != 'python':
         with pytest.raises(GoAdmissionRequired) as refused:
             require_python_admission(owner)
         assert refused.value.pin == expected

@@ -149,20 +149,6 @@ routes:
       owner: backend
   - route_type: http
     method: POST
-    path: /v2/sync-backfill-sequencer/wake
-    policy:
-      review_status: reviewed
-      auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}
-      byok: not_applicable
-      rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}
-      timeout_class: default_method
-      surface: internal_task
-      visibility: internal
-      data_domain: sync_audio
-      deprecation: {state: active}
-      owner: backend
-  - route_type: http
-    method: POST
     path: /v2/app-review-config/sweep
     policy:
       review_status: reviewed
@@ -244,25 +230,6 @@ routes:
       visibility: internal
       data_domain: conversations
       deprecation: {state: active}
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v2/sync-backfill-sequencer/sweep
-    policy:
-      review_status: reviewed
-      auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: sync_job
-      surface: internal_task
-      visibility: internal
-      data_domain: sync_audio
-      deprecation:
-        state: active
       owner: backend
   - route_type: http
     method: GET
@@ -4932,10 +4899,6 @@ routes:
         state: active
 
       owner: backend
-  - {route_type: http, method: POST, path: /v2/sync-jobs/claim, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: sync_job, surface: internal_task, visibility: internal, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
-  - {route_type: http, method: POST, path: /v2/sync-jobs/heartbeat, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: sync_job, surface: internal_task, visibility: internal, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
-  - {route_type: http, method: POST, path: /v2/sync-jobs/complete, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: sync_job, surface: internal_task, visibility: internal, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
-  - {route_type: http, method: POST, path: /v2/sync-jobs/fail, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: sync_job, surface: internal_task, visibility: internal, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: POST, path: /v2/batch-pipeline/pull, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: sync_job, surface: internal_task, visibility: internal, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: POST, path: /v2/batch-pipeline/heartbeat, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: sync_job, surface: internal_task, visibility: internal, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: POST, path: /v2/batch-pipeline/complete, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: sync_job, surface: internal_task, visibility: internal, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
@@ -5070,20 +5033,6 @@ routes:
   - {route_type: http, method: POST, path: /v1/conversations-v3/sweep, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: sync_job, surface: internal_task, visibility: internal, data_domain: conversations, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: POST, path: /v1/conversations-v3/backfill, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: sync_job, surface: internal_task, visibility: internal, data_domain: conversations, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: POST, path: /v1/conversations-v3/legacy-users, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: sync_job, surface: internal_task, visibility: internal, data_domain: conversations, deprecation: {state: active}, owner: backend}}
-  - route_type: http
-    method: POST
-    path: /internal/finalization/sync-reference
-    policy:
-      review_status: reviewed
-      auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}
-      byok: not_applicable
-      rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}
-      timeout_class: listen_finalization
-      surface: internal_task
-      visibility: internal
-      data_domain: conversations
-      deprecation: {state: active}
-      owner: backend
   - {route_type: http, method: GET, path: "/v1/conversations/{conversation_id}/summary/wait", policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: conversations, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: POST, path: /v2/sync-local-files/receipts/wait, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: sync_job_poll, key_subject: uid, enforcement: fail_open, placement: handler}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: conversations, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: POST, path: /v2/batch-pipeline/commit-wake, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: default_method, surface: internal_task, visibility: internal, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}

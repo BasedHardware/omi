@@ -32,6 +32,7 @@ from config.batch_pipeline import (
 )
 from database.outbox import OutboxKind, outbox_for
 from database.batch_privacy_attempt import batch_privacy_attempt, with_batch_privacy_attempt
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from database.batch_pipeline_staging import reap
@@ -431,6 +432,12 @@ class Serving:
         for held_owner in list(self.merge.held_owners):
             try:
                 self.drain_owner_in_maintenance(held_owner)
+            except BatchPrivacyBlocked as error:
+                # The durable marker can re-offer this owner after the fence lifts.
+                self.merge.held_owners.discard(held_owner)
+                logging.getLogger(__name__).info(
+                    'event=batch_merge action=held_drain outcome=privacy_fenced reason=%s', error.reason.value
+                )
             except Exception as error:
                 logging.getLogger(__name__).error(
                     'event=batch_merge action=held_drain outcome=retry exception_type=%s', type(error).__name__

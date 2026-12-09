@@ -704,6 +704,7 @@ class Projector:
         serial lookup would have run, for the span the words predict. Returns
         (span, future), or None when the span cannot be predicted.
         """
+        from database.firestore_read_origin import carry_read_origin
         from utils.executors import db_executor
 
         try:
@@ -712,7 +713,7 @@ class Projector:
                 return None
             span = (int(part.capture_at), int(part.capture_at + max(float(word['timestamp'][1]) for word in words)))
             future = db_executor.submit(
-                conversations_db.get_closest_conversation_to_timestamps, binding.owner_id, *span
+                carry_read_origin(conversations_db.get_closest_conversation_to_timestamps), binding.owner_id, *span
             )
         except Exception:
             return None

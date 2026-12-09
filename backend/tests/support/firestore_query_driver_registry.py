@@ -248,7 +248,7 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.FirestoreStore.oldest': 'ce672d79f4c8c453f5096d0ff9a6a074277caff55c0ae5cb80900698125f0327',
     'database.batch_pipeline_store.FirestoreStore.due': '6082abc15cee6736e23fa3554fbaa74ce65f751082a884e67416eda0757bc5ea',
     'database.batch_pipeline_store.FirestoreTransaction.first_pending': '48a4a9544add4433487df790e5884203eec835b9f8b16ed977c4743b88b596ea',
-    'database.batch_pipeline_store.FirestoreTransaction.pending_page': 'b7bcced82f592d8f14f8cdae8f7bde59e27b63c90e165ec175b762e30876cb5c',
+    'database.batch_pipeline_store.FirestoreTransaction.pending_page': '3db149e26c3623c3c53e21d91df9cd241926dc225f270e7cfb417be615a4ce00',
     'database.batch_pipeline_store.FirestoreTransaction.fresh_first_pending': '3eda52b96735afad17b1471efc6e912998c1d9720a02fff4ce80260099bd7f59',
     'database.batch_pipeline_store.FirestoreTransaction.fresh_first_ready_pending': 'bd2a5ddf5a4c4b1d0bbc6145621622530adb9b1a158c13f8f1691fa2786725ec',
     'database.batch_pipeline_store.FirestoreTransaction.first_ready_pending': '9999bc14a1c88206f5d98e34284f7895c179c73ab563bf813b179faa417076ba',
@@ -275,8 +275,6 @@ BODY_DIGEST = {
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
-    # Re-reviewed: positional .where converted to filter=FieldFilter — same field/op/value shape.
-    'database.sync_backfill_sequencer._pending_for_uid': 'fc7bb91a5b03e84f63950c00ca896eaadcd97f055c571fac6a761e4d6bb4fa1d',
     # Re-reviewed: the post-commit task-list cache invalidation adds no query.
     'database.workstreams.FirestoreWorkstreams.import_links_documents': 'b8617ff18f7f89e8f9d0419e7fb30d4e3f6a3df98f49ba7aa138d318807482ea',
     # Re-reviewed: public size guard rename and correction-parent rejection add
@@ -3081,48 +3079,6 @@ _add(
     )
 )
 
-_add(
-    CoveredByEntry(
-        'database.sync_backfill_sequencer._first_pending',
-        covered_by=(
-            'database.sync_backfill_sequencer.claim_next',
-            'database.sync_backfill_sequencer.has_pending',
-            'database.sync_backfill_sequencer.pending_head',
-        ),
-        reason='configured pending probe observed inside the listed claim, inspection and presence consumers',
-    )
-)
-_add(
-    CoveredByEntry(
-        'database.sync_backfill_sequencer._pending_for_uid',
-        covered_by=(
-            'database.sync_backfill_sequencer.claim_next',
-            'database.sync_backfill_sequencer.waiting_sample',
-        ),
-        reason='returns a base query object; the terminal streams execute inside '
-        'claim_next/waiting_sample, so it never appears as a caller',
-        expect_observed=False,
-        body_digest=BODY_DIGEST['database.sync_backfill_sequencer._pending_for_uid'],
-    )
-)
-
-
-def _seed_sync_retirement(client, combo, trial):
-    client.documents['sync_backfill_pending/shape-job'] = {'uid': UID, 'job_id': 'shape-job', 'payload': {}}
-    if combo['epoch'] is not None:
-        client.documents[f'sync_backfill_sequencer/{UID}'] = {
-            'active_job_id': 'shape-job',
-            'active_epoch': 1,
-            'active_state': 'dispatching',
-            'active_payload': {},
-        }
-
-
-_SYNC_PROD = (
-    _stub('database.sync_backfill_sequencer.production_stage', True),
-    _stub('database.sync_redrive.enabled', False),
-)
-
 
 def _seed_go_status(client, combo, trial):
     # A cancelled receipt exits after the bounded lookup and needs no privacy reads.
@@ -3145,155 +3101,6 @@ _add(
     )
 )
 
-
-def _sync_order_trial(client, combo, trial):
-    client.backfill_newest_first = bool(trial % 2)
-
-
-def _sync_order_patch(client):
-    return unittest.mock.patch(
-        'database.sync_backfill_sequencer.newest_first', side_effect=lambda uid: client.backfill_newest_first
-    )
-
-
-def _seed_sync_preparation(client, combo, trial):
-    _sync_order_trial(client, combo, trial)
-    client.documents[f'sync_backfill_sequencer/{UID}'] = {
-        'active_job_id': 'shape-job',
-        'active_epoch': 1,
-        'active_state': 'running',
-    }
-
-
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.preparation_candidates',
-        base={'uid': UID, 'job_id': 'shape-job', 'epoch': 1},
-        trials=2,
-        setup=_seed_sync_preparation,
-        patchers=(
-            *_SYNC_PROD,
-            _sync_order_patch,
-            _stub('database.sync_backfill_sequencer.preparation_width', 4),
-            _stub('database.sync_backfill_sequencer.backlog_threshold', 8),
-        ),
-    )
-)
-
-
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.claim_next',
-        base={'uid': UID},
-        domains={'now': [None, T0], 'expected_job_id': [None, 'expected-job']},
-        trials=2,
-        setup=_sync_order_trial,
-        patchers=(*_SYNC_PROD, _sync_order_patch),
-    )
-)
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.due_owners',
-        domains={'now': [None, T0]},
-        neutrals={'limit': _LIMIT},
-        patchers=_SYNC_PROD,
-    )
-)
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.worker_candidates',
-        domains={'after_uid': [None, UID]},
-        neutrals={'limit': _LIMIT},
-        patchers=_SYNC_PROD,
-    )
-)
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.due_pending',
-        domains={'now': [None, T0]},
-        neutrals={'limit': _LIMIT},
-        patchers=_SYNC_PROD,
-    )
-)
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.repair_owner',
-        base={'uid': UID},
-        domains={'now': [None, T0], 'dry_run': [False, True]},
-        neutrals={'repair_window': (1800, 'staggering controls scheduling, not query filters')},
-        patchers=_SYNC_PROD,
-    )
-)
-_add(
-    CoveredByEntry(
-        'database.sync_backfill_sequencer._has_pending',
-        covered_by=(
-            'database.sync_backfill_sequencer.repair_owner',
-            'database.sync_backfill_sequencer.finish_job',
-            'database.sync_backfill_sequencer.retire_expired',
-            'database.sync_backfill_sequencer.defer_owner',
-        ),
-        reason='bounded presence/successor probes run within the fenced owning transactions',
-    )
-)
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.finish_job',
-        base={'uid': UID, 'job_id': 'shape-job', 'epoch': 1, 'outcome': 'completed'},
-        domains={'now': [None, T0]},
-        neutrals={'worker_token': (None, 'execution fencing does not change the pending-presence query')},
-        setup=_seed(f'sync_backfill_sequencer/{UID}', {'active_job_id': 'shape-job', 'active_epoch': 1}),
-        patchers=_SYNC_PROD,
-    )
-)
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.finish_expired_job',
-        base={'uid': UID, 'job_id': 'shape-job', 'epoch': 1, 'outcome': 'budget_chain_exhausted'},
-        domains={'now': [None, T0]},
-        setup=_seed(
-            f'sync_backfill_sequencer/{UID}',
-            {'active_job_id': 'shape-job', 'active_epoch': 1, 'lease_expires_at': T0},
-        ),
-        patchers=_SYNC_PROD,
-    )
-)
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.retire_expired',
-        base={'uid': UID, 'job_id': 'shape-job'},
-        domains={'now': [None, T0], 'epoch': [None, 1], 'allow_active_owner': [False, True]},
-        setup=_seed_sync_retirement,
-        patchers=_SYNC_PROD,
-    )
-)
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.defer_owner',
-        base={'uid': UID, 'seconds': 120},
-        domains={'now': [None, T0]},
-        setup=_seed(f'sync_backfill_sequencer/{UID}', {'epoch': 1}),
-        patchers=_SYNC_PROD,
-    )
-)
-for _sync_probe in ('pending_head', 'has_pending'):
-    _add(
-        DriverEntry(
-            f'database.sync_backfill_sequencer.{_sync_probe}',
-            base={'uid': UID},
-            trials=2,
-            setup=_sync_order_trial,
-            patchers=(*_SYNC_PROD, _sync_order_patch),
-        )
-    )
-_add(
-    DriverEntry(
-        'database.sync_backfill_sequencer.waiting_sample',
-        base={'uid': UID},
-        domains={'now': [None, T0]},
-        patchers=_SYNC_PROD,
-    )
-)
 
 _add(
     CoveredByEntry(

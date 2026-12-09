@@ -18,6 +18,7 @@ from google.api_core.exceptions import DeadlineExceeded
 from config.batch_conversation_speakers import batch_unit_scope, vendor_evidence_refused
 from utils.batch_pipeline import voice_centroids
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
+from utils.conversations.speaker_embed_order import longest_first
 from utils.conversations.speaker_resolution_inputs import batch_provider_keys
 from utils.speaker_tag_prompts.clips import pcm_to_wav
 from utils.observability.owner_recognition_diagnostics import batch_embedding, resolver_counts
@@ -189,7 +190,12 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
                 # The extractor must skip cached labels, while retaining their
                 # intervals as overlap exclusions. No extra model pass for a hit.
                 missing = [label for label in by_label if label not in hits]
-                allowed = set(missing[: max(0, max_attempts - result.attempted)])
+
+                # Under the attempt cap, embed the labels holding the most proven word speech.
+                def speech(label):
+                    return sum(w['timestamp'][1] - w['timestamp'][0] for w in by_label[label][0])
+
+                allowed = set(longest_first(missing, speech)[: max(0, max_attempts - result.attempted)])
                 if len(allowed) < len(missing):
                     resolver_counts(stop_reason='max_embeddings')
                 with measured('embedding_s'):

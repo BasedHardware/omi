@@ -19,7 +19,7 @@ from scripts.rollout_cohort_migration import migrate
 def main(argv=None, *, client_factory=None, live_reader=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--uid-file', type=Path, help='Private file containing one UID; never printed')
-    # go-finalization membership changes need an audit row: use scripts/rollout/go_finalization_cohort.py.
+    # go-finalization (retired, Wave B2) stays refused: never write an un-audited membership for it.
     parser.add_argument('--cohort', action='append', choices=sorted(set(COHORT_ENVS) - {'go-finalization'}))
     parser.add_argument('--project', choices=('based-hardware', 'based-hardware-dev'), required=True)
     parser.add_argument('--database', help='Firestore database ID (defaults to omi-uc1 for prod, (default) for dev)')

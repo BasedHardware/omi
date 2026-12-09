@@ -98,6 +98,7 @@ from utils.conversations.home_titles import (
 from utils.conversations import transcribing_hold
 from database.mcp_read_queries import MCP_CONVERSATION_CARD_FIELD_PATHS, MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS
 from database.quiet_check_retirement import restore_quiet_check_in_transaction, stop_quiet_check_for_conversation
+from database import firestore_write_equality
 from database import transcript_multipart, transcript_part_retirement, transcript_pointer
 from utils.home_feed import list_transcript
 from utils.home_feed.projection import DISPLAY_FIELDS, stamp as stamp_home_display
@@ -3617,7 +3618,7 @@ def update_conversation(
         from utils.conversations.v3.triggers import changed
 
         try:
-            changed(uid, conversation_id)
+            changed(uid, conversation_id, source='audio_rearm')
         except Exception as error:  # the write committed; opening the conversation rebuilds its pieces
             logger.warning('v3 audio re-arm deferred exception_type=%s', type(error).__name__)
     return True
@@ -3685,6 +3686,12 @@ def _update_conversation_once(uid, conversation_id, doc_ref, update_data, *, rec
     )
     if changes_visibility:
         home_visibility_index.stamp(prepared_data, doc_snapshot.to_dict())
+    try:
+        unchanged = bool(prepared_data) and firestore_write_equality.same_patch(current, prepared_data)
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        unchanged = False  # Transforms and other uncomparable values still use Firestore's write path.
+    if unchanged:
+        return doc_snapshot
     try:
         if expected_audio_files is None and not changes_visibility and not changes_transcript:
             doc_ref.update(prepared_data)
@@ -5622,7 +5629,7 @@ def update_conversation_segments(
         if v3_recording[0]:
             from utils.conversations.v3.triggers import changed
 
-            changed(uid, conversation_id)
+            changed(uid, conversation_id, source='speech_write')
     return result
 
 
@@ -6128,7 +6135,6 @@ def assign_sync_conversation(
     timing: bool = False,
     defer_index: Callable[[str, str, list[str]], None] | None = None,
     absorb_contained_processed_donor: bool = False,
-    can_pin_go_source: Callable[[], bool] | None = None,
 ):
     """Atomically choose, create or append a sync conversation; ``timing`` logs bounded sub-phases.
 
@@ -6139,7 +6145,7 @@ def assign_sync_conversation(
     from utils.conversations.recorded_time import write_span
 
     incoming = {**incoming, **write_span(incoming, arrival_at=datetime.now(timezone.utc))}
-    from utils.sync.assignment import SyncAssignmentCreateRequiresLookup, assign_in_transaction
+    from utils.sync.assignment import assign_in_transaction
     from config.sync_lineage import sync_lineage_resolve_enabled
     from utils.sync.intake_completion import log_assignment_observations
 
@@ -6183,7 +6189,7 @@ def assign_sync_conversation(
     attempted: dict[str, str] = {}
 
     @track_queue_transaction(firestore.transactional)
-    def assign(transaction, full_ids=frozenset(), *, try_source_create=False):
+    def assign(transaction, full_ids=frozenset()):
         clock.attempt()
         score_snapshots.clear()
         # Projection guards only read; after_assign only writes in this transaction.
@@ -6206,13 +6212,6 @@ def assign_sync_conversation(
             job = client.collection(f'batch_pipeline_{current_stage()}_jobs').document(segment)
             return (job.get(transaction=transaction).to_dict() or {},)
 
-        def capture_go_pin_authority():
-            from utils.sync.go_finalization import pin_authority
-
-            if can_pin_go_source is None or not can_pin_go_source():
-                return None
-            return pin_authority(transaction, client, uid)
-
         with clock.timed('plan'):
             planned = assign_in_transaction(
                 transaction,
@@ -6227,13 +6226,9 @@ def assign_sync_conversation(
                 live_candidate_ids=discovery.candidate_ids,
                 absorbed=absorbed,
                 absorb_contained_processed_donor=absorb_contained_processed_donor,
-                go_pin_authority=capture_go_pin_authority if can_pin_go_source is not None else None,
-                **({'try_source_create': True} if try_source_create else {}),
                 **({'record_obligations': record_obligations} if incoming.get('_batch_replace_live') else {}),
                 **discovery.plan_kwargs(),
             )
-        if try_source_create and not planned[1]:
-            raise SyncAssignmentCreateRequiresLookup()
         # Remember the candidate before the transaction commits.
         attempted['canonical'] = planned[0]['id']
         if after_assign is not None:
@@ -6261,11 +6256,6 @@ def assign_sync_conversation(
                     assign,
                     full_ids,
                     retry_contention=retry_contention,
-                    try_source_create=(
-                        can_pin_go_source is not None
-                        and processing_hold.enabled()
-                        and not (candidate_id or target_id or lineage_eligible or discovery.candidate_ids)
-                    ),
                 ),
                 lambda: attempted.get('canonical'),
                 discover_live_candidates,
@@ -6275,12 +6265,6 @@ def assign_sync_conversation(
         log_assignment_observations(conversation, lineage_eligible=lineage_eligible)
         output_ids = [conversation['id'], *(row['id'] for row, _ in conversation.get('_sync_size_rollover_rows', []))]
         retired_ids = {*output_ids, *absorbed}
-        hold = conversation.get(processing_hold.FIELD)
-        if created and isinstance(hold, dict) and hold.get(processing_hold.GO_CANDIDATE) is True:
-            # This assignment created a completed, held source. A listen quiet
-            # check needs an existing in-progress source. A stale wake for an
-            # earlier incarnation will recheck the current lifecycle before use.
-            retired_ids.discard(conversation['id'])
         for retired_id in sorted(retired_ids):
             stop_quiet_check_for_conversation(uid, retired_id, firestore_client=client)
         if defer_index is not None:
@@ -6525,14 +6509,8 @@ def complete_sync_processing_hold(
     *,
     automatic: bool = True,
     firestore_client: Any = None,
-    go_hold: dict | None = None,
-    go_source: Mapping[str, Any] | None = None,
 ) -> bool:
-    """Finish a hold after Python processing or transfer the owed work to Go.
-
-    Transfer clears the hold and writes the pending owner pin together.
-    A newer append wins and keeps its quiet window.
-    """
+    """Finish a hold after Python processing. A newer append wins and keeps its quiet window."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     user_ref = client.collection('users').document(uid)
     ref = user_ref.collection('conversations').document(conversation_id)
@@ -6540,10 +6518,10 @@ def complete_sync_processing_hold(
     deletion = client.collection('account_deletions').document(uid)
 
     @firestore.transactional
-    def finish(transaction, observed=None):
-        existing = observed if observed is not None else ref.get(transaction=transaction).to_dict() or {}
+    def finish(transaction):
+        existing = ref.get(transaction=transaction).to_dict() or {}
         if not python_owns_finalization(existing):
-            return False, False
+            return False
         deleting = deletion.get(transaction=transaction)
         deletion_status = normalize_account_deletion_status(
             marker_exists=deleting.exists, raw_status=(deleting.to_dict() or {}).get('wipe_status')
@@ -6554,60 +6532,13 @@ def complete_sync_processing_hold(
             or existing.get('deleted')
             or existing.get('sync_content_revision') != expected_revision
         ):
-            return False, False
-        state = dict(existing.get(processing_hold.FIELD) or {})
-        if go_hold is not None:
-            from models.finalization_owner import PIN_AUTHORITY_FIELD
-            from utils.sync.go_finalization import eligible_held_source, pin_authority
-
-            if (
-                type(expected_revision) is not int
-                or expected_revision <= 0
-                or state != go_hold
-                or not eligible_held_source(existing)
-                or user_ref.collection('deleted_conversations')
-                .document(conversation_id)
-                .get(transaction=transaction)
-                .exists
-            ):
-                return False, False
+            return False
         updates = processing_hold.settlement_patch(
             existing,
             snapshot,
             automatic=automatic,
-            for_go=go_hold is not None,
-            accepted=summary_delivery.ACCEPT_CONTEXT.get(),
         )
-        if go_hold is not None:
-            authority = pin_authority(transaction, client, uid)
-            if authority is None:
-                return False, False
-            updates[PIN_AUTHORITY_FIELD] = authority
-        if observed is None:
-            transaction.update(ref, updates)
-        else:
-            transaction.update(ref, updates, option=firestore.LastUpdateOption(observed['updated_at']))
-        return True, go_hold is None and state.get(processing_hold.GO_CANDIDATE) is True
+        transaction.update(ref, updates)
+        return True
 
-    if (
-        go_hold is not None
-        and go_source is not None
-        and go_source.get('id') == conversation_id
-        and go_source.get('owner_uid', uid) == uid
-        and isinstance(go_source.get('updated_at'), datetime)
-    ):
-        # The callback already read this exact source. Enroll both deletion
-        # authorities live and use the source's server version at commit.
-        try:
-            written, _ = run_transactional(client, finish, go_source)
-            return written
-        except (FailedPrecondition, NotFound):
-            # A concurrent metadata update can be compatible with the same
-            # hold. Re-evaluate the normal predicates against the current row.
-            pass
-    written, declined_go_pin = run_transactional(client, finish)
-    if declined_go_pin:
-        from utils.rollout.go_finalization_admission import record_admission
-
-        record_admission('python', 'pin_declined')
-    return written
+    return run_transactional(client, finish)

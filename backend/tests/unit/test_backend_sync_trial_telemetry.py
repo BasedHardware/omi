@@ -1,6 +1,7 @@
 """SCA-6161 backend-sync trial telemetry: profile, pending age, staging bytes, completions, refusals."""
 
 import inspect
+import json
 import logging
 import os
 import re
@@ -56,7 +57,6 @@ def test_go_finalization_signals_are_scraped_with_the_receiving_revision(profile
     endpoint = spec['endpoints'][0]
     assert (endpoint['port'], endpoint['path'], endpoint['interval']) == (9090, '/metrics', '120s')
     relabels = endpoint['metricRelabeling']
-    assert _kept('omi_finalization_admission_total', relabels)
     assert _kept('omi_conversation_finalization_dead_letter_total', relabels)
     for suffix in ('bucket', 'count', 'sum'):
         assert _kept(f'omi_closed_to_summary_seconds_{suffix}', relabels)
@@ -75,6 +75,14 @@ def test_trial_profile_keeps_the_live_pending_age_histogram():
     for suffix in ('bucket', 'count', 'sum'):
         assert _kept(f'omi_conversations_v3_live_pending_age_seconds_{suffix}', _relabels(TRIAL_PROFILE))
     assert _kept('omi_batch_pipeline_full_completions_total', _relabels(TRIAL_PROFILE))
+
+
+def test_batch_vendor_audio_by_bucket_is_declared_and_kept_on_sync():
+    name = 'omi_batch_pipeline_vendor_attempt_audio_seconds_by_bucket_total'
+    inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text())
+    assert name in inventory['declared_metrics']
+    assert _kept(name, _relabels(TRIAL_PROFILE))
+    assert _kept(name, _relabels(SYNC_PROFILE))
 
 
 def test_the_other_sync_services_keep_the_unchanged_profile():

@@ -88,7 +88,13 @@ from utils.batch_pipeline.intake_support import (
 )
 from utils.batch_pipeline.owner_cancel import cancelled_status
 from database.outbox import Outbox, OutboxKind, outbox_for
-from utils.batch_pipeline import fresh_class, go_engine, go_session_intake, gpu_overflow, live_receipt_overlap
+from utils.batch_pipeline import (
+    fresh_class,
+    go_engine,
+    go_session_intake,
+    gpu_overflow,
+    live_receipt_overlap,
+)
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.route_selection import select_route
 from utils.sync import lanes, legacy_dark
@@ -837,9 +843,7 @@ async def accept_upload(
         previous = await _coalescing_previous(store, previous, public_job_id, _coalescing_group)
         if previous.get('engine') == 'go' and previous.get('status') != 'owner_cancelled':
             future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-            # A bind is durable custody but may precede activation. Workerd's
-            # reconciliation owns it; a retry follows the first public handle.
-            return sync_content_in_progress_response(previous.get('job_id'))
+            return await go_session_intake.prior_go_response(uid, previous)
         refused = await _repair_prior_upload(
             store,
             previous,
@@ -941,6 +945,23 @@ async def accept_upload(
         user = snapshots['user']
         target = snapshots.get('conversations', {}).get(conversation_id) or {}
         user, target = _coalescing_language(user, target, _coalescing_group)
+        pin = await go_session_intake.enroll_external_owner(
+            uid,
+            store,
+            content_id,
+            pin,
+            previous,
+            mode,
+            policy,
+            exclusions=(
+                byok_enabled,
+                repair_job_id,
+                decode,
+                release,
+                _coalescing_group,
+                target.get('record_lane_owner'),
+            ),
+        )
         if pin.admits_go and not previous:
             if await run_blocking(db_executor, requires_python_byok, user):
                 return sync_unavailable_response()
@@ -964,6 +985,7 @@ async def accept_upload(
                 vendor_table=vendor_table,
                 unsupported=bool(repair_job_id or _coalescing_group is not None),
                 user=user,
+                content_id=content_id,
             )
         # Privacy authorization already loaded this row. Rollback may drain a
         # native owner here without adding an ownership-discovery read to dark
@@ -1242,7 +1264,13 @@ async def accept_upload(
                 language_decision, _ = await _classify_unit(memo, store, item, input_language, unit.wav)
             proof = _frozen_language_proof(input_language, language_decision)
             await _route_guarded_unit(
-                unit_routes, item.segment_id, proof['stt_language'], uid, policy, vendor_table, route_guarded_units
+                unit_routes,
+                item.segment_id,
+                proof['stt_language'],
+                uid,
+                policy,
+                vendor_table and mode is not LegacySyncMode.ON,
+                route_guarded_units,
             )
             repair_languages[item.segment_id] = proof
             packing.note(item.segment_id, unit, proof)
@@ -1397,6 +1425,7 @@ async def accept_upload(
             ),
         )
         if isinstance(outcome, EnginePin):
+            await go_session_intake.resume_external_handback(uid, store, outcome)
             # The pin changed after route selection. Retry with the new owner;
             # the Python admission transaction rolled back before any receipt.
             return sync_unavailable_response()
@@ -1782,16 +1811,16 @@ async def _route_guarded_unit(
     language: str,
     uid: str,
     policy: BatchUnitPolicy,
-    vendor_table: bool,
+    vendor_eligible: bool,
     enabled: bool,
 ) -> None:
     if enabled and language_class(language) != 'supported':
         unit_routes[segment_id] = await run_blocking(
-            db_executor, _guarded_unit_route, language, uid, policy, vendor_table
+            db_executor, _guarded_unit_route, language, uid, policy, vendor_eligible
         )
 
 
-def _guarded_unit_route(language: str, uid: str, policy: BatchUnitPolicy, vendor_table: bool) -> SttRoute:
+def _guarded_unit_route(language: str, uid: str, policy: BatchUnitPolicy, vendor_eligible: bool) -> SttRoute:
     # The batch model advertises "multi", but its worker rejects it. Use the
     # unavailable language code to select a multilingual vendor with auto LID.
     return select_route(
@@ -1799,7 +1828,7 @@ def _guarded_unit_route(language: str, uid: str, policy: BatchUnitPolicy, vendor
         byok=policy.provider_reason == 'byok',
         uid=uid,
         batch_percent=policy.batch_percent,
-        vendor_eligible=vendor_table,
+        vendor_eligible=vendor_eligible,
     ).route
 
 
