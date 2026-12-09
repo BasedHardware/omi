@@ -359,7 +359,11 @@ class AlwaysHealthy:
 MAX_BILLABLE_ATTEMPTS: Final = 2
 MAX_ATTEMPT_RECORDS: Final = 4
 UNBILLED_OUTCOMES: Final[frozenset[VendorAttemptOutcome]] = frozenset(
-    {VendorAttemptOutcome.RATE_LIMITED, VendorAttemptOutcome.CREDIT_REFUSAL}
+    {
+        VendorAttemptOutcome.RATE_LIMITED,
+        VendorAttemptOutcome.CREDIT_REFUSAL,
+        VendorAttemptOutcome.PAYLOAD_TOO_LARGE,
+    }
 )
 SUCCESS_OUTCOMES: Final[frozenset[VendorAttemptOutcome]] = frozenset(
     {VendorAttemptOutcome.OK, VendorAttemptOutcome.SILENCE}
@@ -372,6 +376,7 @@ FAILOVER_OUTCOMES: Final[frozenset[VendorAttemptOutcome]] = frozenset(
         VendorAttemptOutcome.TIMEOUT,
         VendorAttemptOutcome.RATE_LIMITED,
         VendorAttemptOutcome.CREDIT_REFUSAL,
+        VendorAttemptOutcome.PAYLOAD_TOO_LARGE,
         VendorAttemptOutcome.EMPTY_VALIDATED,
         VendorAttemptOutcome.INVALID_RESPONSE,
         VendorAttemptOutcome.ABANDONED,
@@ -484,6 +489,10 @@ def check_new_attempt(attempts: list[VendorAttempt], service: str) -> int:
         raise AttemptRefused('billable attempts exhausted')
     if any(attempt.service == service for attempt in billable):
         raise AttemptRefused('this vendor was already paid for this unit')
+    if any(
+        attempt.service == service and attempt.outcome is VendorAttemptOutcome.PAYLOAD_TOO_LARGE for attempt in attempts
+    ):
+        raise AttemptRefused('this vendor already rejected this unit as too large')
     return len(attempts) + 1
 
 
