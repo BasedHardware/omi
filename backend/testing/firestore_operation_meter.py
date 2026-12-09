@@ -1,4 +1,8 @@
-"""Per-case provider-token estimates and Firestore SDK operation counts."""
+"""Firestore SDK operation counts and privacy-read helpers.
+
+Extracted from the deleted ordinary-sync replay harness so the enrichment
+cost check and the batch replay proxy keep their counters.
+"""
 
 from __future__ import annotations
 
@@ -7,11 +11,23 @@ from contextvars import ContextVar
 from datetime import datetime
 from functools import lru_cache
 import json
+import sys
 from threading import Lock
 
 import grpc
 
-from testing.finalization_replay.read_sources import python_read_site
+
+def python_read_site():
+    frame = sys._getframe(1)
+    while frame:
+        module = frame.f_globals.get('__name__', '')
+        if module.split('.')[0] in {'database', 'utils', 'routers', 'llm_gateway', 'testing'} and module not in {
+            'database.firestore_document_probe',
+            __name__,
+        }:
+            return f'{module}::{frame.f_code.co_qualname}'
+        frame = frame.f_back
+    return ''
 
 _ACTIVE_STATE = None
 _ACTIVE_LOCK = Lock()
