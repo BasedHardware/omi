@@ -13,7 +13,6 @@ from openai import AsyncOpenAI, OpenAI
 from time import monotonic
 from typing import Any, TypeVar, cast
 
-import httpcore
 import httpx
 import tiktoken
 from jsonschema import ValidationError as JsonSchemaValidationError
@@ -693,7 +692,7 @@ GEMINI_EMBEDDINGS_AUTO_LANE_ID = 'omi:auto:gemini-embeddings'
 EMBEDDINGS_TIMEOUT_SECONDS = 30.0
 _OPENAI_EMBEDDING_CONNECT_ATTEMPTS = 3
 _OPENAI_EMBEDDING_CONNECT_BACKOFF_SECONDS = 0.05
-_OPENAI_EMBEDDING_CONNECT_ERRORS = (httpx.ConnectTimeout, httpx.ConnectError, httpcore.ConnectTimeout)
+_OPENAI_EMBEDDING_CONNECT_ERRORS = (httpx.ConnectTimeout, httpx.ConnectError)
 # text-embedding-3-large rejects a single input over 8192 tokens and a request
 # over 300_000 tokens with HTTP 400. The gateway forwards that 400. LangChain's
 # direct embeddings client already splits under these limits; this hop must too.
