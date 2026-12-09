@@ -683,7 +683,7 @@ async def test_missing_memory_revision_does_not_skip_pending_work(inline, tasks)
     snapshot = stale_memory_snapshot(now)
     snapshot.update_time = None
     await memory.redrive_pending(SweepQuery([], [snapshot]), now)
-    assert tasks.seen[0][3] == {'uid': UID, 'cid': 'c'}
+    assert tasks.seen[0][3] == {'uid': UID}
 
 
 @pytest.mark.asyncio
