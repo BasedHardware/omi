@@ -3905,8 +3905,27 @@ def read_lever_sources():
     return read_lever_manifest.collect_sources()
 
 
-def test_generated_read_lever_manifest_is_current_and_records_unresolved_sources():
-    generated = read_lever_manifest.build_manifest()
+@pytest.fixture(scope='module')
+def committed_evidence_day(read_lever_sources):
+    """Earliest committed lever expiry, so the unit suite never reads the wall clock.
+
+    Every committed entry sits inside the 0..7-day window on this day exactly when the entries span at
+    most 7 days, so the structural check stays. The live window is enforced by
+    `generate_read_lever_manifest.py --check` at renewal, not by every PR on the day the dates lapse.
+    """
+    policy, _, _ = read_lever_sources
+    return min(
+        (
+            date.fromisoformat(entry['expires'])
+            for entries in policy['lever_expiry'].values()
+            for entry in entries.values()
+        ),
+        default=date(2026, 11, 11),
+    )
+
+
+def test_generated_read_lever_manifest_is_current_and_records_unresolved_sources(committed_evidence_day):
+    generated = read_lever_manifest.build_manifest(today=committed_evidence_day)
     assert json.loads(read_lever_manifest.OUTPUT.read_text()) == generated
     assert read_lever_manifest.DEFAULT_PERCENTAGES['bpp_late_erasure_execute'] == 0
     assert all(surface['effective']['bpp_late_erasure_execute'] == 0 for surface in generated['surfaces'].values())
@@ -3941,7 +3960,9 @@ def test_generated_read_lever_manifest_is_current_and_records_unresolved_sources
 
 @pytest.mark.parametrize('lever', ['memory_list_index_window', 'people_scan_dedupe', 'finjob_candidate_queries', 'all'])
 @pytest.mark.parametrize('source', ['readme', 'base'])
-def test_read_lever_manifest_rejects_silently_resolved_readme_discrepancy(tmp_path, lever, source):
+def test_read_lever_manifest_rejects_silently_resolved_readme_discrepancy(
+    tmp_path, lever, source, committed_evidence_day
+):
     levers = read_lever_manifest.README_TRAIN_LEVERS if lever == 'all' else (lever,)
     kwargs = {}
     if source == 'readme':
@@ -3960,10 +3981,10 @@ def test_read_lever_manifest_rejects_silently_resolved_readme_discrepancy(tmp_pa
     # Real file extraction must detect resolution from either source, including
     # partial resolution of the triple, even though the unchanged note remains.
     with pytest.raises(ValueError, match='README and base now agree.*stale UNRESOLVED'):
-        read_lever_manifest.build_manifest(today=date(2026, 11, 11), **kwargs)
+        read_lever_manifest.build_manifest(today=committed_evidence_day, **kwargs)
 
 
-def test_read_lever_manifest_rejects_missing_note_while_readme_disagrees(monkeypatch):
+def test_read_lever_manifest_rejects_missing_note_while_readme_disagrees(monkeypatch, committed_evidence_day):
     notes = [
         note
         for note in read_lever_manifest.UNRESOLVED_NOTES
@@ -3971,29 +3992,31 @@ def test_read_lever_manifest_rejects_missing_note_while_readme_disagrees(monkeyp
     ]
     monkeypatch.setattr(read_lever_manifest, 'UNRESOLVED_NOTES', notes)
     with pytest.raises(ValueError, match='source disagreement requires its UNRESOLVED note'):
-        read_lever_manifest.build_manifest(today=date(2026, 11, 11))
+        read_lever_manifest.build_manifest(today=committed_evidence_day)
 
 
 @pytest.mark.parametrize('lever', ['memory_list_index_window', 'people_scan_dedupe', 'finjob_candidate_queries'])
 @pytest.mark.parametrize('mutation', ['missing', 'duplicate'])
-def test_read_lever_readme_comparison_rejects_missing_or_ambiguous_claims(tmp_path, lever, mutation):
+def test_read_lever_readme_comparison_rejects_missing_or_ambiguous_claims(
+    tmp_path, lever, mutation, committed_evidence_day
+):
     target = tmp_path / 'README.md'
     text = (ROOT / 'deploy/runtime_env/README.md').read_text()
     claim = f'`{lever}:0`'
     text = text.replace(claim, lever if mutation == 'missing' else f'{claim} {claim}')
     target.write_text(text)
     with pytest.raises(ValueError, match=f'exactly one historical train claim for {lever}'):
-        read_lever_manifest.build_manifest(today=date(2026, 11, 11), readme_path=target)
+        read_lever_manifest.build_manifest(today=committed_evidence_day, readme_path=target)
 
 
-def test_read_lever_evidence_metadata_lives_only_in_generator(read_lever_sources):
+def test_read_lever_evidence_metadata_lives_only_in_generator(read_lever_sources, committed_evidence_day):
     base = read_lever_manifest.composer._load_yaml(read_lever_manifest.composer.DEFAULT_BASE)
     assert set(base[read_lever_manifest.POLICY_KEY]) == {'lever_expiry'}
     policy, _, _ = read_lever_sources
     assert policy['reviewed_inheritance'] == read_lever_manifest.REVIEWED_INHERITANCE
     assert policy['unresolved_notes'] == read_lever_manifest.UNRESOLVED_NOTES
     # This inspects current source metadata; fixed-date expiry boundary cases are separate below.
-    generated = read_lever_manifest.build_manifest()
+    generated = read_lever_manifest.build_manifest(today=committed_evidence_day)
     assert generated['notes'] == [*read_lever_manifest.RESOLVED_NOTES, *read_lever_manifest.UNRESOLVED_NOTES]
     for surface, annotation in read_lever_manifest.REVIEWED_INHERITANCE.items():
         assert generated['surfaces'][surface]['inheritance'] == annotation
