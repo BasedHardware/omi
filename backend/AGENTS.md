@@ -36,7 +36,7 @@ Directory layout, the inter-service call map and per-service detail: [service ma
 
 Update the service map for inter-service call changes. For audio, transcription, conversation lifecycle (including advisory cross-device overlap links), speakers, or listen/pusher WebSocket changes, add a note under `docs/listen_pusher_pipeline/changes/` in the same PR (see its README); edit `docs/listen_pusher_pipeline.mdx` only for env/wire/payload contract changes.
 
-**Go port.** Python files listed in `backend-go/docs/port-map.yaml` are mirrored in `backend-go/`. A PR touching one runs the Python/Go finalization replay (`Backend Go Checks`), and its merge files a port or corpus task: port the behavior in the same PR or say in the PR body why Go needs no change.
+**Go port.** Python files listed in `backend-go/docs/port-map.yaml` are mirrored in `backend-go/`. A PR touching one runs `Backend Go Checks` (`make check`). Port the behavior in the same PR or say in the PR body why Go needs no change. The ordinary-sync Python/Go replay harness is deleted, so that check no longer replays it.
 
 ## Import Rules
 
