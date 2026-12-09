@@ -156,20 +156,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--revision', required=True)
     parser.add_argument('--expected-env-state', type=Path, required=True)
     args = parser.parse_args(argv)
+    manifest_env: Mapping[str, str] = {}
     try:
+        manifest_env = expected_env(json.loads(args.expected_env_state.read_text(encoding='utf-8')))
         errors = evaluate(
             json.loads(args.service.read_text(encoding='utf-8')),
             json.loads(args.iam_policy.read_text(encoding='utf-8')),
             revision=args.revision,
-            manifest_env=expected_env(json.loads(args.expected_env_state.read_text(encoding='utf-8'))),
+            manifest_env=manifest_env,
         )
     except (OSError, ValueError) as error:
         errors = [str(error)]
     for error in errors:
         print(f'ERROR [{SERVICE}]: {error}', file=sys.stderr)
     if not errors:
+        active = manifest_env.get('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED') == 'true'
+        expected_min = FIXED_INSTANCES if active else DARK_MIN_INSTANCES
+        contract = 'active' if active else 'dark'
         print(
-            f'{SERVICE}: internal ingress, no public invoker, fixed {FIXED_INSTANCES}/{FIXED_INSTANCES}, pump role, dark contract'
+            f'{SERVICE}: internal ingress, no public invoker, scale {expected_min}/{FIXED_INSTANCES}, pump role, {contract} contract'
         )
     return 1 if errors else 0
 

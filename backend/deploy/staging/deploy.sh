@@ -59,17 +59,16 @@ DEPLOY_LOG="${OMI_STAGING_DEPLOY_LOG:-$HOME/workspace/omi/data/run-2026-10-19-le
 # Prod-shaped concurrency, CPU and timeout. Staging owns its replica counts
 # and reads the backend and sync memory limits from the staging ops file.
 shape_flags() {
-  local sync_timeout memory concurrency
+  local sync_timeout memory
   case "$1" in
-    backend|backend-sync)
-      memory="$("$PY" "$REPO_ROOT/backend/scripts/ops_train.py" render-memory --env staging --service "$1-staging")" || return 1
-      sync_timeout=3600
-      concurrency=40
-      if [[ "$1" == backend-sync ]]; then
-        concurrency=20
-        sync_timeout="$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["backend-sync"])' "$REPO_ROOT/backend/config/cloud_run_request_timeouts.json")" || return 1
-      fi
-      echo "--concurrency=$concurrency --cpu=2 --memory=$memory --timeout=$sync_timeout --ingress=all"
+    backend)
+      memory="$("$PY" "$REPO_ROOT/backend/scripts/ops_train.py" render-memory --env staging --service "backend-staging")" || return 1
+      echo "--concurrency=40 --cpu=2 --memory=$memory --timeout=3600 --ingress=all"
+      ;;
+    backend-sync)
+      memory="$("$PY" "$REPO_ROOT/backend/scripts/ops_train.py" render-memory --env staging --service "backend-sync-staging")" || return 1
+      sync_timeout="$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["backend-sync"])' "$REPO_ROOT/backend/config/cloud_run_request_timeouts.json")" || return 1
+      echo "--concurrency=20 --cpu=2 --memory=$memory --timeout=$sync_timeout --ingress=all"
       ;;
     backend-sync-backfill) echo "--concurrency=6 --cpu=2 --memory=2Gi --timeout=1500 --ingress=all" ;;
     backend-integration) echo "--concurrency=80 --cpu=2 --memory=4Gi --ingress=all" ;;
