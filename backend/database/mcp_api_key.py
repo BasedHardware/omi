@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional, Sequence, Tuple, cast
 
 from google.api_core.exceptions import NotFound
 from google.cloud import firestore
+from google.cloud.firestore_v1.field_path import FieldPath
 
 import database.redis_db as redis_db
 import database.api_key_cache as api_key_cache
@@ -168,10 +169,6 @@ def _delete_mcp_memory_grant(
         .document(MCP_APP_KEY_MEMORY_GRANTS_DOC_ID)
     )
     try:
-        # Imported here like memory_app_key_grants: several suites stub
-        # google.cloud.firestore_v1 with a plain module.
-        from google.cloud.firestore_v1.field_path import FieldPath
-
         # The default app id is "mcp-api" and key ids are UUIDs, so both segments
         # contain hyphens. Unquoted, Firestore rejects the dotted path
         # ("Non-alphanum char in element with leading alpha: mcp-api") and the
