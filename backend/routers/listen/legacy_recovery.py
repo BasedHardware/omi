@@ -28,6 +28,8 @@ def _finishing(socket: Any) -> bool:
 async def failover_stt_socket(self: Any) -> bool:
     """Serialize monitor/send-path failover so only one replacement is adopted."""
     async with self._stt_failover_lock:
+        if owner.redial_suppressed(self):
+            return True
         if self._stt_recovery_exhausted:
             return False
         # Soniox drain_and_close() sets this before its final flush.  Treat a
