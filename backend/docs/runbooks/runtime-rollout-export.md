@@ -31,8 +31,8 @@ issue's go-ahead in the reason. Rollback: write
 `go-finalization=0` (a narrowing write, no preflight); the tooling never removes a name.
 
 Environments: the switch reads `_ramp.envs.<deployment_env>` while membership reads
-`cohorts.<rollout_environment>`, and the membership CLI writes only `prod` and `dev`.
-Rehearse explicit membership on dev.
+`cohorts.<rollout_environment>`. Membership writes are retired with the ordinary-sync
+cohort CLI; the generic cohort CLI still refuses `go-finalization`.
 
 The exporter uses the serving cache (30 seconds, existing pending/LKG rules),
 not a second Firestore reader. A scrape refreshes that cache even on an idle
