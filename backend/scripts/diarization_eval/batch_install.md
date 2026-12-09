@@ -156,7 +156,10 @@ is interrupted, recovery restores the checkpointed images while routing remains
 detached, verifies image parity, and only then restores shared routing. The
 checkpoint is refreshed to that verified routed revision after recovery, so a
 retry with an unavailable HPA metric leaves routing in place without replaying
-rollback. It is removed only after final HPA qualification and fallback
+rollback. If the runner stops before that refresh is saved, the next run
+recognizes a no-pending, image-matched fallback already Ready in both Services
+and the Gateway NEG, then refreshes the checkpoint without another Helm change.
+The checkpoint is removed only after final HPA qualification and fallback
 retirement succeed. A timeout,
 missing metric sample, unattached Gateway policy, or unavailable NEG/backend-service
 read fails the command and restores the shared fallback route if detach had

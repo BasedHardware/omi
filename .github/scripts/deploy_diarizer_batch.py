@@ -1039,25 +1039,37 @@ def deploy(
         )
 
     if checkpoint is not None and detached_revision_checkpoint is not None:
-        print("Recovering the interrupted final upgrade from its detached Helm checkpoint.")
-        fallback = _restore_detached_revision(
-            runner,
-            namespace,
-            release,
-            detached_revision_checkpoint,
-            monotonic=monotonic,
-            sleep=sleep,
+        primary = _deployment(runner, namespace, release) if fallback_is_live else None
+        route_already_restored = (
+            not pending_operation
+            and fallback_is_live
+            and primary is not None
+            and bool(_images(primary))
+            and _images(primary) == _images(fallback)
+            and _fallback_route_is_ready(runner, namespace, release, fallback)
         )
-        fallback = _restore_fallback_routing(
-            runner,
-            namespace,
-            release,
-            chart,
-            shared_values,
-            fallback,
-            monotonic=monotonic,
-            sleep=sleep,
-        )
+        if route_already_restored:
+            print("Found the verified routed fallback; refreshing its stale retirement checkpoint.")
+        else:
+            print("Recovering the interrupted final upgrade from its detached Helm checkpoint.")
+            fallback = _restore_detached_revision(
+                runner,
+                namespace,
+                release,
+                detached_revision_checkpoint,
+                monotonic=monotonic,
+                sleep=sleep,
+            )
+            fallback = _restore_fallback_routing(
+                runner,
+                namespace,
+                release,
+                chart,
+                shared_values,
+                fallback,
+                monotonic=monotonic,
+                sleep=sleep,
+            )
         routed_revision_checkpoint = _refresh_routed_revision_checkpoint(
             runner, release, namespace
         )

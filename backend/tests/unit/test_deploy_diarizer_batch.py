@@ -613,6 +613,21 @@ def test_recovered_route_checkpoint_prevents_replaying_rollback_when_metric_stay
     assert mutations_after_retry == mutations_after_recovery
 
 
+def test_stale_detached_checkpoint_recognizes_verified_route_without_helm_mutation():
+    runtime = FakeRuntime(external_metric_ready=False)
+    runtime.current_revision = 6
+    runtime.checkpoint_revision = 3
+    runtime.checkpoint_detached_revision = 4
+    runtime.routing_detached = False
+
+    with pytest.raises(RuntimeError, match="external HPA metric .* is empty or unavailable"):
+        deploy(runtime)
+
+    assert runtime.checkpoint_revision == runtime.current_revision
+    assert runtime.checkpoint_detached_revision is None
+    assert not any(call[:2] in (["helm", "upgrade"], ["helm", "rollback"]) for call in runtime.calls)
+
+
 @pytest.mark.parametrize("pending_final_revision", [False, True])
 def test_missing_fallback_with_checkpoint_rolls_back_before_retrying_retirement(pending_final_revision):
     runtime = FakeRuntime()
