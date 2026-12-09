@@ -45,12 +45,16 @@ void main() {
     socket.send(Uint8List.fromList([4, 5, 6]));
     await socket.flushNow();
 
-    // The retry call must have seen both the requeued and the newly
-    // captured audio — nothing was dropped while offline.
-    expect(provider.receivedCalls.last, [1, 2, 3, 4, 5, 6]);
+    // The retry sends the failed request again exactly as it was; the audio
+    // captured since follows in the next request. Nothing was dropped while offline.
+    expect(provider.receivedCalls.last, [1, 2, 3]);
     expect(listener.messages, hasLength(1));
     expect(socket.isBuffering, isFalse);
     expect(socket.bufferingSince, isNull);
+    expect(socket.bufferedBytes, 3);
+    await socket.flushNow();
+    expect(provider.receivedCalls.last, [4, 5, 6]);
+    expect(socket.bufferedBytes, 0);
   });
 
   test('a slow provider stays single-flight beyond the former polling timeout', () {
@@ -78,9 +82,10 @@ void main() {
       socket.flushNow();
       async.flushMicrotasks();
       expect(provider.calls, 2);
-      expect(provider.lastAudio, [1, 2, 3, 4]);
+      expect(provider.lastAudio, [1, 2, 3], reason: 'the failed request goes again as it was');
       expect(listener.messages, hasLength(1));
       expect(socket.isBuffering, isFalse);
+      expect(socket.bufferedBytes, 1);
       socket.stop();
       async.flushMicrotasks();
     });
@@ -120,10 +125,11 @@ void main() {
     socket.send(Uint8List.fromList([3]));
     await socket.flushNow();
 
+    // Each attempt is the same failed request; the audio captured meanwhile waits behind it.
     expect(provider.receivedCalls, [
       [1],
-      [1, 2],
-      [1, 2, 3],
+      [1],
+      [1],
     ]);
     expect(socket.bufferedBytes, 3);
   });
@@ -345,6 +351,37 @@ void main() {
     expect(socket.audioOffset, 5.0);
   });
 
+  test('a retry sends the bytes of the failed request, not a second transcode of its frames', () async {
+    final transcoder = _CountingTranscoder();
+    final provider = _FakeSttProvider()
+      ..enqueueError(const SttProviderFailure(SttFailureKind.retryable, 'http_503', statusCode: 503))
+      ..enqueueSuccess(hi)
+      ..enqueueSuccess(hi);
+    final socket = PurePollingSocket(
+      config: AudioPollingConfig(minBufferSizeBytes: 1, transcoder: transcoder),
+      sttProvider: provider,
+    );
+    socket.setListener(_FakeListener());
+    await socket.connect();
+
+    socket.send(Uint8List.fromList([1, 2]));
+    await socket.flushNow();
+    socket.send(Uint8List.fromList([3]));
+    await socket.flushNow();
+
+    // A stateful decoder (Opus) gives different audio the second time it sees the same frames.
+    expect(transcoder.calls, 1, reason: 'the failed request was not decoded again');
+    expect(provider.receivedCalls, [
+      [1, 2, 1],
+      [1, 2, 1],
+    ]);
+
+    await socket.flushNow();
+    expect(transcoder.calls, 2);
+    expect(provider.receivedCalls.last, [3, 2]);
+    expect(socket.bufferedBytes, 0);
+  });
+
   test('disconnect stops draining at the first failure instead of looping', () async {
     final provider = _FakeSttProvider()..alwaysThrow(Exception('still down'));
     final socket = PurePollingSocket(
@@ -409,6 +446,29 @@ void main() {
     // Newest audio survives; oldest was dropped.
     expect(provider.receivedCalls.last.last, 7);
   });
+}
+
+/// Stands in for a stateful decoder: its output carries how many times it has been called.
+class _CountingTranscoder implements IAudioTranscoder {
+  int calls = 0;
+
+  @override
+  Uint8List transcodeFrames(List<Uint8List> frames) {
+    calls++;
+    return Uint8List.fromList([for (final frame in frames) ...frame, calls]);
+  }
+
+  @override
+  Uint8List transcode(Uint8List audioData) => transcodeFrames([audioData]);
+
+  @override
+  String get outputFormat => 'test';
+
+  @override
+  String get mimeType => 'audio/test';
+
+  @override
+  String get fileExtension => 'test';
 }
 
 /// Never completes while [hang] is true; answers with a fixed segment once it is false.

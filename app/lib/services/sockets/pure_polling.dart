@@ -187,12 +187,20 @@ class PurePollingSocket implements IPureSocket {
 
   double get audioOffset => _audioOffsetSeconds;
 
-  int get _totalBufferBytes => _audioFrames.fold<int>(0, (sum, frame) => sum + frame.length);
+  // The request that last failed, kept exactly as it was sent. A retry sends these bytes again
+  // instead of transcoding the frames a second time: an Opus decoder's state has moved past them,
+  // so a second decode would not produce the same audio. Counted in the buffer; turned back into
+  // plain frames only when the buffer is over its cap and the oldest audio has to go.
+  ({List<Uint8List> frames, Uint8List audio})? _retry;
+
+  int get _totalBufferBytes =>
+      _audioFrames.fold<int>(0, (sum, frame) => sum + frame.length) +
+      (_retry?.frames.fold<int>(0, (sum, frame) => sum + frame.length) ?? 0);
 
   /// Sends the oldest buffered audio once. Returns true only when the provider accepted it.
   /// [force] skips the wait a failure set; the timer never forces.
   Future<bool> _flushBuffer({bool force = false}) async {
-    if (_audioFrames.isEmpty || _status != PurePollingStatus.connected) {
+    if ((_audioFrames.isEmpty && _retry == null) || _status != PurePollingStatus.connected) {
       return false;
     }
 
@@ -223,11 +231,15 @@ class PurePollingSocket implements IPureSocket {
     _isProcessing = true;
     final generation = _connectionGeneration;
 
-    final frames = _takeRequestFrames();
+    final retry = _retry;
+    _retry = null;
+    final frames = retry?.frames ?? _takeRequestFrames();
 
     Uint8List audioData;
 
-    if (config.transcoder != null) {
+    if (retry != null) {
+      audioData = retry.audio;
+    } else if (config.transcoder != null) {
       try {
         audioData = config.transcoder!.transcodeFrames(frames);
       } catch (e, trace) {
@@ -290,7 +302,8 @@ class PurePollingSocket implements IPureSocket {
       if (failure?.kind == SttFailureKind.rejected) {
         _dropRejectedFrames(frames, failure!);
       } else {
-        _requeueFrames(frames);
+        _retry = (frames: frames, audio: audioData);
+        _trimToCap();
       }
       if (e is LocalSttFailure) {
         localFailure = e;
@@ -377,11 +390,16 @@ class PurePollingSocket implements IPureSocket {
     });
   }
 
-  /// Puts frames that failed to transcribe back at the front of the buffer
-  /// (ahead of anything captured since the attempt started), trimming the
-  /// oldest audio if the combined buffer now exceeds [AudioPollingConfig.maxBufferBytes].
-  void _requeueFrames(List<Uint8List> frames) {
-    _audioFrames.insertAll(0, frames);
+  /// Trims the oldest audio once the buffer, the kept retry included, exceeds
+  /// [AudioPollingConfig.maxBufferBytes]. The retry is the oldest audio held, so it goes back to
+  /// the front of the frames first and is trimmed frame by frame like the rest.
+  void _trimToCap() {
+    if (_totalBufferBytes <= config.maxBufferBytes) return;
+    final retry = _retry;
+    if (retry != null) {
+      _audioFrames.insertAll(0, retry.frames);
+      _retry = null;
+    }
 
     var droppedBytes = 0;
     while (_totalBufferBytes > config.maxBufferBytes && _audioFrames.isNotEmpty) {
@@ -407,7 +425,7 @@ class PurePollingSocket implements IPureSocket {
     _bufferFlushTimer?.cancel();
 
     // One last attempt for what is buffered, a bounded request at a time, stopping at a failure.
-    while (_audioFrames.isNotEmpty && !_isProcessing) {
+    while ((_audioFrames.isNotEmpty || _retry != null) && !_isProcessing) {
       if (!await _flushBuffer(force: true)) break;
     }
     onDeviceUsage?.flush();
@@ -424,6 +442,7 @@ class PurePollingSocket implements IPureSocket {
     await disconnect();
     _bufferFlushTimer?.cancel();
     _audioFrames.clear();
+    _retry = null;
     _audioOffsetSeconds = 0;
     sttProvider.dispose();
   }
@@ -460,10 +479,10 @@ class PurePollingSocket implements IPureSocket {
   void send(dynamic message) {
     if (message is Uint8List) {
       _audioFrames.add(message);
-      if (localFailure != null) _requeueFrames([]);
+      if (localFailure != null) _trimToCap();
     } else if (message is List<int>) {
       _audioFrames.add(Uint8List.fromList(message));
-      if (localFailure != null) _requeueFrames([]);
+      if (localFailure != null) _trimToCap();
     } else {
       Logger.debug("[Polling] Unsupported message type: ${message.runtimeType}");
     }
