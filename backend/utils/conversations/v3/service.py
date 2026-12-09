@@ -77,7 +77,7 @@ from utils.conversations.v3 import (
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
-from utils.conversations.v3 import capture_device, capture_timezone
+from utils.conversations.v3 import capture_device, capture_timezone, owner_language
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -683,6 +683,7 @@ async def _reconcile_outlines(
     every_row_keyed = on_demand and len(by_lines) == len(cached)
     sources = None if on_demand else await run_blocking(db_executor, context.outline_sources, uid, groups)
     tz = await capture_timezone.outline_timezone(uid) if groups else timezone.utc
+    await owner_language.pin(uid, groups)  # titles and lines in the language of the notes written from them
     for group in groups:
         await _renew_lease(uid, key, token, clock)
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
