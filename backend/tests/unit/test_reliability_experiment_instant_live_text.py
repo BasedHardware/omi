@@ -86,23 +86,23 @@ def test_any_enabled_reads_each_name(monkeypatch):
 
 
 def test_off_a_refused_wake_enqueues_nothing_more(off, queue):
-    triggers.enqueue('u')
-    triggers.enqueue('u')
+    triggers.enqueue('u', source='speech_write')
+    triggers.enqueue('u', source='speech_write')
     assert [name for name, *_ in queue.created] == [minute_name()]
 
 
 def test_on_the_first_wake_of_a_minute_is_today_s_task_alone(on, queue):
-    triggers.enqueue('u')
+    triggers.enqueue('u', source='speech_write')
     assert queue.created == [
         (minute_name(), int(NOW.timestamp()), 'https://tasks.test/v1/conversations-v3/reconcile', {'uid': 'u'})
     ]
 
 
 def test_on_a_refused_wake_gets_one_follow_up_at_the_end_of_its_slot(on, queue):
-    triggers.enqueue('u')
-    triggers.enqueue('u')
+    triggers.enqueue('u', source='speech_write')
+    triggers.enqueue('u', source='speech_write')
     # A third write of the same slot shares the follow-up: it starts after all of them.
-    triggers.enqueue('u')
+    triggers.enqueue('u', source='speech_write')
     assert [(name, at) for name, at, *_ in queue.created] == [
         (minute_name(), int(NOW.timestamp())),
         (f'{minute_name()}-late-{SLOT_END}', SLOT_END),
@@ -111,8 +111,8 @@ def test_on_a_refused_wake_gets_one_follow_up_at_the_end_of_its_slot(on, queue):
 
 
 def test_on_a_write_in_a_later_slot_gets_its_own_follow_up(on, queue, monkeypatch):
-    triggers.enqueue('u')
-    triggers.enqueue('u')
+    triggers.enqueue('u', source='speech_write')
+    triggers.enqueue('u', source='speech_write')
     later = NOW + timedelta(seconds=15)
 
     class Later(datetime):
@@ -121,24 +121,24 @@ def test_on_a_write_in_a_later_slot_gets_its_own_follow_up(on, queue, monkeypatc
             return later
 
     monkeypatch.setattr(triggers, 'datetime', Later)
-    triggers.enqueue('u')
+    triggers.enqueue('u', source='speech_write')
     assert [at for _, at, *_ in queue.created] == [int(NOW.timestamp()), SLOT_END, SLOT_END + 15]
 
 
 def test_on_the_builder_s_scheduled_wakes_and_user_ends_never_chain(on, queue):
     scheduled = NOW + timedelta(seconds=5)
-    triggers.enqueue('u', at=scheduled)
+    triggers.enqueue('u', source='self_tail', at=scheduled)
     # The same minute name again, as a scheduled wake: refused, and left at that.
-    triggers.enqueue('u', at=scheduled)
-    triggers.enqueue('u', manual_end_id='cut')
-    triggers.enqueue('u', manual_end_id='cut')
+    triggers.enqueue('u', source='self_tail', at=scheduled)
+    triggers.enqueue('u', source='manual_end', manual_end_id='cut')
+    triggers.enqueue('u', source='manual_end', manual_end_id='cut')
     names = [name for name, *_ in queue.created]
     assert len(names) == 2 and not any('-late-' in name for name in names)
 
 
 def test_on_another_owner_s_minute_is_not_followed_up(on, queue):
-    triggers.enqueue('u')
-    triggers.enqueue('other')
+    triggers.enqueue('u', source='speech_write')
+    triggers.enqueue('other', source='speech_write')
     assert [name for name, *_ in queue.created] == [minute_name(), minute_name('other')]
 
 

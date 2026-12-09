@@ -241,7 +241,7 @@ def ingest_sync_conversation(
     if assigned.get('recording'):
         from utils.conversations.v3.triggers import changed
 
-        changed(uid, assigned['id'])
+        changed(uid, assigned['id'], source='sync_assign')
     size_bucket = assigned.pop('_sync_projected_size_bucket', None)
     record_sync_intake_outcome(created=created, projected_size_bucket=size_bucket)
     if created:

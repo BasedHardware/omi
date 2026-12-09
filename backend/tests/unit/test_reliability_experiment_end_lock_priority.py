@@ -496,7 +496,7 @@ async def test_on_a_background_pass_steps_aside_and_no_answered_stretch_is_asked
     assert yields('yielded') == yielded + 1
     assert metrics.RACES.labels(end_priority.YIELD_REASON)._value.get() == races + 1
     # The work it left is woken at the next minute, like a pass that lost a race.
-    assert len(wakes) == 1 and set(wakes[0]) == {'at'}
+    assert len(wakes) == 1 and set(wakes[0]) == {'at', 'source'} and wakes[0]['source'] == 'self_race'
     assert timedelta(seconds=59) < wakes[0]['at'] - before < timedelta(seconds=62)
 
     # The End's pass takes over: it asks the model only for the stretch nobody answered, and commits both.

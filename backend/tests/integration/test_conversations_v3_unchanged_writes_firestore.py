@@ -247,8 +247,8 @@ def test_already_pending_wake_racing_active_minute_keeps_durable_work(owner, con
 
     original_enqueue = triggers.enqueue
 
-    def enqueue(uid, *, manual_end_id=None):
-        return original_enqueue(uid, at=now, manual_end_id=manual_end_id)
+    def enqueue(uid, *, manual_end_id=None, source):
+        return original_enqueue(uid, at=now, manual_end_id=manual_end_id, source=source)
 
     with (
         patch.object(store, 'get_firestore_client', return_value=client),
@@ -257,14 +257,14 @@ def test_already_pending_wake_racing_active_minute_keeps_durable_work(owner, con
         patch.object(cloud_tasks, '_invoker_sa', return_value='test@example.test'),
         patch.object(api, 'create_task', side_effect=create_task),
     ):
-        triggers.enqueue(user.id)
+        triggers.enqueue(user.id, source='speech_write')
         loaded = store.recording_input(user.id, source.get())
         token = leases.acquire(user.id, 'builder', firestore_client=client)
         try:
             source.update({'transcript_segments': [{'id': 'new', 'start': 0, 'end': 1, 'text': 'new speech'}]})
             before = source.get()
             confirmed_paths.clear()
-            triggers.changed(user.id, source.id)
+            triggers.changed(user.id, source.id, source='speech_write')
             assert names[0] == names[1]
             assert confirmed_paths == []
             assert source.get().update_time == before.update_time
@@ -274,7 +274,7 @@ def test_already_pending_wake_racing_active_minute_keeps_durable_work(owner, con
             assert source.get().to_dict()['v3_pending'] is True
 
             confirmed_paths.clear()
-            triggers.changed(user.id, source.id, manual_end=True)
+            triggers.changed(user.id, source.id, source='manual_end', manual_end=True)
             assert 'conversations/live' in confirmed_paths
             assert source.get().to_dict()['v3_manual_end'] is True
             assert names[2].startswith(names[0] + '-end-')

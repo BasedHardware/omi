@@ -362,7 +362,9 @@ async def stream(
 async def _wake_created(uid):
     """The builder drain delivers the created fanout; a lost wake waits for the owner's next reconcile."""
     try:
-        await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + timedelta(minutes=1))
+        await run_blocking(
+            db_executor, enqueue, uid, source='processing_retry', at=datetime.now(timezone.utc) + timedelta(minutes=1)
+        )
     except Exception as error:
         logging.getLogger(__name__).warning(
             'event=v3_created_wake outcome=deferred exception_type=%s', type(error).__name__
