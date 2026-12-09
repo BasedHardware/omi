@@ -1,6 +1,10 @@
 import { BigQueryDate } from "@google-cloud/bigquery";
 import { getGcpBillingClient } from "@/lib/services/gcp-billing";
 import vendorBalanceQuery from "./vendor-balance-query.json";
+import {
+  readVendorBalanceRows,
+  VendorBalanceIdentityMismatch,
+} from "./vendor-balance-request.cjs";
 import { bigQueryFailure, WallSourceError } from "./wall-source-error";
 import {
   spendDailyQuery,
@@ -548,46 +552,20 @@ export async function fetchVendorBalanceHistory(
 ): Promise<VendorBalanceHistory> {
   const bq = getGcpBillingClient();
   if (!bq) throw vendorBalanceFailure("credential_unavailable");
-  const { configuration, location, projectId, servingPrincipal } =
-    vendorBalanceQuery;
-  const { query } = configuration;
   let rows: { history: string }[];
   try {
     // The production reader must use the project and identity in the contract.
     // Local development can continue using its explicitly configured ADC.
-    if (
+    const enforceIdentity =
       process.env.K_SERVICE === "omi-admin-dashboard" &&
-      process.env.GCP_BILLING_SA_JSON
-    ) {
-      const credentials = await bq.authClient.getCredentials();
-      if (
-        credentials.client_email !== servingPrincipal ||
-        bq.projectId !== projectId
-      )
-        throw vendorBalanceFailure("identity_mismatch");
-    }
-    const [job] = await bq.createJob({
-      location,
-      configuration: {
-        ...configuration,
-        query: {
-          ...query,
-          query: FINOPS_VENDOR_BALANCE_QUERY,
-          queryParameters: query.queryParameters.map((parameter) => ({
-            ...parameter,
-            parameterValue:
-              parameter.name === "today"
-                ? { value: today }
-                : parameter.name === "days" && days !== undefined
-                ? { value: String(days) }
-                : parameter.parameterValue,
-          })),
-        },
-      },
+      Boolean(process.env.GCP_BILLING_SA_JSON);
+    rows = await readVendorBalanceRows(bq, vendorBalanceQuery, today, {
+      days,
+      enforceIdentity,
     });
-    [rows] = await job.getQueryResults();
   } catch (error) {
-    if (error instanceof WallSourceError) throw error;
+    if (error instanceof VendorBalanceIdentityMismatch)
+      throw vendorBalanceFailure("identity_mismatch");
     const input = error as {
       message?: string;
       errors?: { message?: string }[];

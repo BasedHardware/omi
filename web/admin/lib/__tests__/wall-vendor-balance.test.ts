@@ -16,6 +16,8 @@ import {
   VENDOR_BALANCE_DARK_REASON,
 } from "../wall-finops";
 import { bigQueryFailure } from "../wall-source-error";
+import vendorBalanceQuery from "../vendor-balance-query.json";
+import { vendorBalanceRequest } from "../vendor-balance-request.cjs";
 
 const TABLES = [
   "omi_finops.vendor_balance_snapshot",
@@ -115,6 +117,23 @@ describe("fetchVendorBalanceHistory", () => {
             },
           ],
         },
+      },
+    });
+  });
+
+  it("renders the serving request for qualification with only the cache disabled", async () => {
+    state.createJob.mockResolvedValue([{ getQueryResults: async () => [[]] }]);
+    const today = "2026-11-08";
+    await fetchVendorBalanceHistory(today);
+    const [serving] = state.createJob.mock.calls[0];
+    const probe = vendorBalanceRequest(vendorBalanceQuery, today, {
+      uncached: true,
+    });
+    expect(serving).toEqual({
+      location: probe.location,
+      configuration: {
+        ...probe.configuration,
+        query: { ...probe.configuration.query, useQueryCache: true },
       },
     });
   });
