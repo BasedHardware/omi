@@ -268,9 +268,13 @@ def test_paid_event_is_applied_when_the_live_read_fails_or_the_guard_is_off(lane
             raise stripe.error.APIConnectionError('down')
 
         monkeypatch.setattr(payment.late_subscription_event.stripe.Subscription, 'retrieve', unavailable)
+    fallbacks = []
+    monkeypatch.setattr(payment.late_subscription_event, 'record_fallback', lambda **kwargs: fallbacks.append(kwargs))
     lane.event = event(EVENTS[1], 'active')
     assert run(lane) == {'status': 'success'}
     assert lane.current.plan == PlanType.plus
+    # A skipped guard is visible to ops, never silent.
+    assert [f['from_mode'] for f in fallbacks] == ([] if kill_switch else ['late_subscription_event_guard'])
 
 
 def test_retry_currently_repeats_writes_and_unlocks(lane):

@@ -10,6 +10,7 @@ import logging
 import stripe
 
 from config.refactor_modes import default_on
+from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,15 @@ def paid_snapshot_is_late(stripe_sub: dict) -> bool:
     try:
         live_status = stripe.Subscription.retrieve(subscription_id).get('status')
     except Exception as e:
-        logger.warning('Late subscription event check skipped: %s', type(e).__name__)
+        logger.warning('Late subscription event check skipped for %s: %s', subscription_id, type(e).__name__)
+        # The guard did not run: the event is applied as before (last delivery wins).
+        record_fallback(
+            component='webhook',
+            from_mode='late_subscription_event_guard',
+            to_mode='apply_event',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
         return False
     return isinstance(live_status, str) and live_status not in LIVE_PAID_STATUSES
