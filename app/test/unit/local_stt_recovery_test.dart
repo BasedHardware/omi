@@ -44,7 +44,7 @@ class SpeechThenSilence extends OnDeviceWhisperProvider {
   final offsets = <double>[];
   @override
   Future<SttTranscriptionResult?> transcribeChunk(Uint8List bytes,
-      {double audioOffsetSeconds = 0, String? language}) async {
+      {double audioOffsetSeconds = 0, String? language, int threads = OnDeviceWhisperProvider.decodeThreads}) async {
     offsets.add(audioOffsetSeconds);
     return offsets.length == 1
         ? SttTranscriptionResult(
