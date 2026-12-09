@@ -155,3 +155,59 @@ def test_dead_head_gpu_bypass_keeps_later_fresh_work_first():
     merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=2)
     assert merge.commit_next('heavy', 100)['segment_id'] == 'fresh'
     assert merge.commit_next('heavy', 100)['segment_id'] == 'gpu'
+
+
+def wide_held_prefix(provider_count, *, gpu=True, intervening=False):
+    store = dead_owner(gpu=gpu, intervening=intervening)
+    store.rows['jobs', 'dead-2'] = dict(store.rows['jobs', 'dead'], segment_id='dead-2')
+    for index in range(provider_count - 1):
+        segment = f'held-{index:04d}'
+        # Same capture timestamp forces pagination to use the segment ID tie-breaker.
+        store.rows['jobs', segment] = dict(store.rows['jobs', 'held'], segment_id=segment)
+    return store
+
+
+@pytest.mark.parametrize('providers', [34, 161])
+def test_gpu_bypass_crosses_wide_held_prefix(monkeypatch, providers):
+    store = wide_held_prefix(providers)
+    probe = Mock(wraps=store.ready_pending)
+    monkeypatch.setattr(store, 'ready_pending', probe)
+
+    entry = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=1).commit_next('heavy', 100)
+
+    assert entry['segment_id'] == 'gpu'
+    assert entry['head_wait_bypass'] is True
+    assert store.rows['jobs', 'gpu']['merge_pending'] is False
+    assert all(row['merge_pending'] for (table, key), row in store.rows.items() if table == 'jobs' and key != 'gpu')
+    assert probe.call_count == (1 if providers == 34 else 2)
+
+
+def test_gpu_bypass_refuses_unready_row_at_pending_index_35():
+    store = wide_held_prefix(33, intervening=True)
+    assert store.rows['jobs', 'unready']['state'] == 'leased'
+
+    assert OrderedMerge(store, head_wait_seconds=60, catch_up_depth=1).commit_next('heavy', 100) is None
+    assert store.rows['jobs', 'gpu']['merge_pending'] is True
+    assert not any(table == 'results' for table, _ in store.rows)
+
+
+@pytest.mark.parametrize('providers, pages', [(161, 2), (1280, 8)])
+def test_multi_page_gpu_probe_miss_opens_no_gpu_transaction(monkeypatch, providers, pages):
+    store = wide_held_prefix(providers, gpu=False)
+    run = Mock(wraps=store.run)
+    probe = Mock(wraps=store.ready_pending)
+    monkeypatch.setattr(store, 'run', run)
+    monkeypatch.setattr(store, 'ready_pending', probe)
+
+    assert OrderedMerge(store, head_wait_seconds=60, catch_up_depth=1).commit_next('heavy', 100) is None
+    assert probe.call_count == pages
+    assert run.call_count == 3
+
+
+def test_gpu_bypass_refuses_nominee_beyond_transaction_page_cap():
+    # Ready discovery excludes the two dead rows, so it still finds the GPU.
+    store = wide_held_prefix(1278)
+
+    assert OrderedMerge(store, head_wait_seconds=60, catch_up_depth=1).commit_next('heavy', 100) is None
+    assert store.rows['jobs', 'gpu']['merge_pending'] is True
+    assert not any(table == 'results' for table, _ in store.rows)

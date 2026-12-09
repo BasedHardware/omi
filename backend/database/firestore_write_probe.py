@@ -146,6 +146,8 @@ _WRITE_PLUMBING_MODULES = frozenset(
         # retry helper would otherwise be the first frame for every caller of it
         # (~50% of Cloud Run writes on 2026-11-01).
         'database.firestore_transaction_retry',
+        # Queue-flow tracking also wraps the SDK transaction through commit.
+        'utils.observability.queue_flow_transaction',
         # bind_firestore_client swaps the shared client's API methods for `bounded`,
         # so it was the first frame for ~42M writes/day (most of backend-sync) on 2026-11-25.
         'database.rpc_deadline',
