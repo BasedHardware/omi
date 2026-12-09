@@ -252,17 +252,19 @@ void main() {
   });
 
   test(
-    'foreign history, unknown rows and foreign capture journal fence ownership',
+    'foreign history and foreign capture journal fence ownership; ownerless rows do not',
     () async {
       await audio(name(now));
       await json('wals_backup.json', {
         'wals': [row('old.bin', 'owner-b')],
       });
       expect((await census()).orphans.single.classification, 'owner_unknown');
-      await json('wals_backup.json', {
-        'wals': [row('old.bin', null)],
-      });
-      expect((await census()).orphans.single.classification, 'owner_unknown');
+      for (final owner in [null, '', 'legacy']) {
+        await json('wals_backup.json', {
+          'wals': [row('old.bin', owner)],
+        });
+        expect((await census()).orphans.single.classification, 'recoverable', reason: 'owner $owner');
+      }
       await File('${dir.path}/wals_backup.json').delete();
       await json('capture_committed_foreign.json', []);
       expect((await census()).orphans.single.classification, 'owner_unknown');
@@ -338,7 +340,7 @@ void main() {
   });
 
   test(
-    'legal ownerless ring refs reserve files and leave phone ownership unproven',
+    'legal ownerless ring refs reserve files and do not block a proven owner',
     () async {
       await audio(name(now));
       await audio(name(now - 1));
@@ -360,7 +362,7 @@ void main() {
       final result = await census();
       expect(result.complete, isTrue);
       expect(result.orphans.length, 1);
-      expect(result.orphans.single.classification, 'owner_unknown');
+      expect(result.orphans.single.classification, 'recoverable');
     },
   );
 
@@ -3544,32 +3546,96 @@ void main() {
     },
   );
 
+  // SCA-7373 (David, 2026-12-09): ownerless legacy traces are no ownership
+  // evidence; only a different account's trace blocks automatic adoption.
+  Future<RecordingOrphanCensus> legacyCensus(String source) => captureRecordingCensus(
+        documents: dir.path,
+        memoryBuckets: {'active': []},
+        phoneSeconds: now,
+        currentOwner: 'owner-a',
+        legacyFiles: source == 'pending files' ? ['${dir.path}/${name(now - 1)}'] : [],
+        legacyJobs: source == 'jobs' ? jsonEncode({name(now - 1): 'old-job'}) : '',
+        corruptLegacyJobs: source == 'quarantined jobs' ? jsonEncode({name(now - 1): 'old-job'}) : '',
+      );
+
   for (final source in ['pending files', 'jobs', 'quarantined jobs']) {
     test(
-      'ownerless legacy $source prevents orphan adoption despite a current-owner row',
+      'ownerless legacy $source does not block adoption beside a current-owner row',
       () async {
         final orphan = await audio(name(now));
         await audio(name(now - 1));
-        final snapshot = await captureRecordingCensus(
-          documents: dir.path,
-          memoryBuckets: {'active': []},
-          phoneSeconds: now,
-          currentOwner: 'owner-a',
-          legacyFiles: source == 'pending files' ? ['${dir.path}/${name(now - 1)}'] : [],
-          legacyJobs: source == 'jobs' ? jsonEncode({name(now - 1): 'old-job'}) : '',
-          corruptLegacyJobs: source == 'quarantined jobs' ? jsonEncode({name(now - 1): 'old-job'}) : '',
-        );
+        final snapshot = await legacyCensus(source);
         expect(snapshot.complete, isTrue);
-        expect(snapshot.orphans.length, 1);
-        expect(snapshot.orphans.single.classification, 'owner_unknown');
+        expect(snapshot.orphans.length, 1, reason: 'the legacy reference still reserves its own file');
+        expect(snapshot.orphans.single.classification, 'recoverable');
         final bytes = await orphan.readAsBytes();
         final sync = await ledger(scan: () async => snapshot);
         await sync.recoverOrphanAudio();
-        expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+        // setUp's current-owner row is on-device-only history, so the adopted row is held.
+        final adopted = sync.testWals.singleWhere((w) => w.status == WalStatus.miss);
+        expect(adopted.holdForUser, isTrue);
         expect(await orphan.readAsBytes(), bytes);
       },
     );
+
+    test('a foreign account trace still blocks adoption beside ownerless legacy $source', () async {
+      await audio(name(now));
+      await audio(name(now - 1));
+      await json('wals_backup.json', {
+        'wals': [row('old.bin', 'owner-b')],
+      });
+      final snapshot = await legacyCensus(source);
+      expect(snapshot.complete, isTrue);
+      expect(snapshot.orphans.single.classification, 'owner_unknown');
+      final sync = await ledger(scan: () async => snapshot);
+      await sync.recoverOrphanAudio();
+      expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+    });
+
+    test('ownerless legacy $source without a current-owner index row proves no owner', () async {
+      await json('wals.json', {
+        'wals': [row('existing.bin', null)],
+      });
+      await audio(name(now));
+      await audio(name(now - 1));
+      final snapshot = await legacyCensus(source);
+      expect(snapshot.complete, isTrue);
+      expect(snapshot.orphans.single.classification, 'owner_unknown');
+    });
+
+    test('an incomplete census still blocks adoption beside ownerless legacy $source', () async {
+      await audio(name(now));
+      await audio(name(now - 1));
+      await File('${dir.path}/wals.json.corrupt-1').writeAsString('{');
+      final snapshot = await legacyCensus(source);
+      expect(snapshot.complete, isFalse);
+      expect(snapshot.orphans.where((f) => f.classification == 'recoverable'), isEmpty);
+      final sync = await ledger(scan: () async => snapshot);
+      await sync.recoverOrphanAudio();
+      expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+    });
   }
+
+  test('thousands of orphans beside one ownerless legacy preference row become recoverable', () async {
+    const orphans = 2000;
+    await audio(name(now - orphans));
+    for (var i = 0; i < orphans; i++) {
+      await audio(name(now - i));
+    }
+    final snapshot = await captureRecordingCensus(
+      documents: dir.path,
+      memoryBuckets: {'active': []},
+      phoneSeconds: now,
+      currentOwner: 'owner-a',
+      legacyFiles: ['${dir.path}/${name(now - orphans)}'],
+    );
+    expect(snapshot.complete, isTrue);
+    expect(snapshot.orphans.length, orphans);
+    expect(snapshot.orphans.map((f) => f.classification).toSet(), {'recoverable'});
+    final sync = await ledger(scan: () async => snapshot);
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.status == WalStatus.miss).length, orphanRecoveryPassCap);
+  });
 
   test(
     'adoption is batched, oldest first, capped, durable, idempotent and never changes audio',
