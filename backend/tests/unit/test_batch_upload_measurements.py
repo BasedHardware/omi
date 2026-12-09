@@ -478,9 +478,7 @@ def test_upload_metrics_forward_through_worker_multiprocess_exposition():
     assert b'worker_process="1"' in merged
 
 
-@pytest.mark.parametrize(
-    'profile', ['cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml', 'cloud_run_gmp_projection_pump.yaml']
-)
+@pytest.mark.parametrize('profile', ['cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'])
 @pytest.mark.parametrize(
     'metric',
     [

@@ -518,7 +518,7 @@ GOOGLE_OAUTH_SECRETS = '''\
         {"name": "MODULATE_API_KEY", "valueFrom": {"secretKeyRef": {"name": "MODULATE_API_KEY", "key": "latest"}}},
         {"name": "GOOGLE_MAPS_API_KEY", "valueFrom": {"secretKeyRef": {"name": "GOOGLE_MAPS_API_KEY", "key": "latest"}}},'''
 
-# POSTHOG_EVENTS_API_KEY is declared only for backend-integration and backend-projection-pump
+# POSTHOG_EVENTS_API_KEY is declared only for backend-integration
 # in deploy/runtime_env; deployed-state fixtures must scope it the same way.
 INTEGRATION_EVENTS_SECRET = (
     '        {"name": "POSTHOG_EVENTS_API_KEY", "valueFrom": {"secretKeyRef": '
@@ -1790,12 +1790,8 @@ def test_soniox_live_retirement_bindings_keep_recovery_gate_integration_only():
         holders = {name for name, service in services.items() if 'SONIOX_API_KEY' in service.get('secrets', {})}
         # Lead 2026-11-02 17:42Z: reuse the existing key and runtime identity for
         # live GPU retirement; the independent recovery gate remains integration-only.
-        # SCA-3120: the prod projection pump derives from integration and runs the same
-        # main.py startup, whose streaming STT validation requires the key.
         assert holders == (
-            {'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration', 'backend-projection-pump'}
-            if stage == 'prod'
-            else set()
+            {'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'} if stage == 'prod' else set()
         )
         assert services['backend-integration']['env']['BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED'][
             'value'
@@ -3893,10 +3889,7 @@ def test_guarded_long_recovery_stays_disabled_and_hours_are_inert():
     for stage in ('dev', 'prod'):
         services = manifest['environments'][stage]['cloud_run']['services']
         cap = 'BATCH_PIPELINE_GUARDED_LONG_RECOVERY_MAX_SECONDS'
-        # SCA-3120: the prod projection pump derives integration's env (serving is off there).
-        assert {name for name, service in services.items() if cap in service.get('env', {})} == (
-            {'backend-integration', 'backend-projection-pump'} if stage == 'prod' else {'backend-integration'}
-        )
+        assert {name for name, service in services.items() if cap in service.get('env', {})} == {'backend-integration'}
         assert services['backend-integration']['env'][cap] == {
             'value': '0',
             'category': 'ops_kill',
@@ -4292,11 +4285,7 @@ def test_allowance_intake_parking_is_bound_only_to_upload_roles(environment, mon
         service: [entry['value'] for entry in target['env'] if entry['name'] == 'BATCH_ALLOWANCE_INTAKE_PARK_ENABLED']
         for service, target in state['services'].items()
     }
-    expected = dict(ALLOWANCE_INTAKE_PARK_BY_SERVICE)
-    if environment == 'prod':
-        # SCA-3120: the projection pump derives integration's env; it takes no uploads (internal ingress).
-        expected['backend-projection-pump'] = ALLOWANCE_INTAKE_PARK_BY_SERVICE['backend-integration']
-    assert rendered == {service: [value] for service, value in expected.items()}
+    assert rendered == {service: [value] for service, value in ALLOWANCE_INTAKE_PARK_BY_SERVICE.items()}
 
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])
@@ -4304,8 +4293,8 @@ def test_legacy_period_billing_is_declared_off_on_every_reader(environment, monk
     """SCA-6157 (#26997) merges dark: the code default is on, so every reading role pins 'off'.
 
     backend-sync serves the GPU admission RPC; backend-integration serves provider STT, recovery,
-    the allowance-hold release and projection; the pump derives integration's env. backend and
-    backend-sync-backfill mount the same routers, so they are pinned too.
+    the allowance-hold release and projection. backend and backend-sync-backfill mount the same
+    routers, so they are pinned too.
     """
     config = _repo_manifest()['environments'][environment]
     state = render_cloud_run_state(config, monkeypatch)
@@ -4314,8 +4303,6 @@ def test_legacy_period_billing_is_declared_off_on_every_reader(environment, monk
         for service, target in state['services'].items()
     }
     assert set(rendered) >= {'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'}
-    if environment == 'prod':
-        assert 'backend-projection-pump' in rendered
     assert rendered == {service: ['off'] for service in rendered}
 
 
@@ -4330,8 +4317,7 @@ def test_post_seal_controls_are_rendered_on_every_cpu_reader(environment):
         'RECORD_SEAL_WAKE_PRESERVED_ENABLED',
     ]
     hosts = [config['gke']['backend-listen'], *config['cloud_run']['services'].values()]
-    # SCA-3120: prod adds the derived projection pump as a sixth reader.
-    assert len(hosts) == (6 if environment == 'prod' else 5)
+    assert len(hosts) == 5
     for host in hosts:
         for key in flags:
             value = 'false' if key in {'RECORD_FRESH_MERGE_ENABLED', 'RECORD_NOTES_EAGER_ENABLED'} else 'true'
@@ -4465,8 +4451,7 @@ def test_cloud_run_runtime_rejects_missing_listener_close_binding(
 def test_future_capture_clamp_respects_backend_and_backfill_preservation_pins(environment, enabled):
     config = _repo_manifest()['environments'][environment]
     hosts = {'backend-listen': config['gke']['backend-listen'], **config['cloud_run']['services']}
-    # SCA-3120: prod adds the derived projection pump as a sixth reader.
-    assert len(hosts) == (6 if environment == 'prod' else 5)
+    assert len(hosts) == 5
     renderer = runpy.run_path(str(RENDERER_SCRIPT), run_name='future_capture_staged_renderer')
     for name, host in hosts.items():
         # SCA-3555: backend keeps the live value until its SCA-3501 activation step.
@@ -4547,8 +4532,8 @@ def _listen_drift_manifest(validator, monkeypatch):
     return validator._get_env_config(manifest, 'prod')
 
 
-def test_pump_only_run_skips_listen_drift_but_checks_pump_drift(tmp_path, monkeypatch):
-    """SCA-3318: a pump-only selector scopes drift to the pump; 'all' still checks listen."""
+def test_every_selector_checks_listen_drift(tmp_path, monkeypatch):
+    """A Cloud Run selector never skips the GKE listen drift check."""
     validator = load_validator()
     config = _listen_drift_manifest(validator, monkeypatch)
     state = render_cloud_run_state(config, monkeypatch)
@@ -4558,15 +4543,5 @@ def test_pump_only_run_skips_listen_drift_but_checks_pump_drift(tmp_path, monkey
     def errors(service):
         return validator.validate_runtime_env(env='prod', cloud_run_state_path=path, cloud_run_service=service)
 
-    pump_only = errors('backend-projection-pump')
-    assert pump_only == [], [(e.scope, e.message) for e in pump_only]
     assert any(e.scope == 'gke/backend-listen' for e in errors('all'))
     assert any(e.scope == 'gke/backend-listen' for e in errors('backend-integration'))
-
-    pump_env = state['services']['backend-projection-pump']['env']
-    entry = next(e for e in pump_env if e.get('value') in ('true', 'false'))
-    entry['value'] = 'drifted'
-    path.write_text(json.dumps(state))
-    drifted = errors('backend-projection-pump')
-    assert drifted and all('gke/' not in e.scope for e in drifted), [(e.scope, e.message) for e in drifted]
-    assert any('backend-projection-pump' in e.scope for e in drifted), [(e.scope, e.message) for e in drifted]

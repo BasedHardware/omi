@@ -22,7 +22,6 @@ on:
       - '.github/actions/detect-changes/**'
       - '.github/actions/ci-tier/**'
       - '.github/actions/deploy-backend-stack/**'
-      - '.github/actions/deploy-projection-pump/**'
       - '.github/actions/sync-backfill-lifecycle/**'
       - '.github/actions/firestore-readiness/**'
       - '.github/actions/release-eligibility/action.yml'
