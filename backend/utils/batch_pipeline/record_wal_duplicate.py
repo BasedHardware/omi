@@ -85,18 +85,7 @@ def _inventory(request, attestation, budget, *, positioned=False):
 
 
 def _recheck(inventory, budget):
-    bucket = get_private_cloud_sync_bucket()
-    for media, manifest, _ in inventory.versions:
-        for obj in (media, manifest):
-            if type(obj.metageneration) is not int or obj.metageneration <= 0:
-                raise ValueError('duplicate WAL metadata generation missing')
-            budget.begin()
-            bucket.blob(obj.name).reload(
-                if_generation_match=obj.generation,
-                if_metageneration_match=obj.metageneration,
-                timeout=budget.timeout(2),
-                retry=None,
-            )
+    sample.recheck_manifest_inventory(inventory.versions, budget)
 
 
 def _qualify(matches, wal, claim, data, source_counts):

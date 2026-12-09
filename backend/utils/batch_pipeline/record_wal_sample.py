@@ -86,8 +86,18 @@ def _try_process_slot(slot: int) -> bool:
         return True
 
 
+def staged_provenance(path, *, normalize_names=False):
+    info = filename_provenance(str(path))
+    if normalize_names and info.get('codec') is None:
+        # Older drain names can carry the opus_fs320 variant or a clock suffix.
+        fields = Path(path).name.replace('_opus_fs320_', '_opus_', 1).split('_')
+        if len(fields) >= 7:
+            info = filename_provenance('_'.join([*fields[:6], fields[-1]]))
+    return info
+
+
 def read_staged_packets(
-    paths: Sequence[str], budget: ArtifactReadBudget, *, descriptors=None, positions=False
+    paths: Sequence[str], budget: ArtifactReadBudget, *, descriptors=None, positions=False, normalize_opus_names=False
 ) -> list[tuple[str, int, list[Packet]]]:
     if not 0 < len(paths) <= MAX_FILES:
         raise ArtifactReadLimit('WAL sample file count')
@@ -100,12 +110,7 @@ def read_staged_packets(
         if not 0 < size <= remaining:
             raise ArtifactReadLimit('WAL sample staged bytes')
         remaining -= size
-        info = filename_provenance(str(path))
-        if positions and 'format' in info and info.get('codec') is None:
-            # Older drain names can carry the opus_fs320 variant or a clock suffix.
-            fields = path.name.replace('_opus_fs320_', '_opus_', 1).split('_')
-            if len(fields) >= 7:
-                info = filename_provenance('_'.join([*fields[:6], fields[-1]]))
+        info = staged_provenance(path, normalize_names=positions or normalize_opus_names)
         pcm = positions and info.get('codec') == 'pcm16'
         packets = []
         if (info.get('format') == WAL_FORMAT or pcm) and info.get('channels') == 1:
@@ -330,6 +335,21 @@ def read_manifest_inventory(uid, cid, check_alternate_sources, budget, *, versio
         if not alternate and regional and regional != bucket.name:
             alternate = _has_chunks(bucket.client.bucket(regional), prefix, budget)
     return sorted(runs, key=lambda run: run[0].start), not alternate
+
+
+def recheck_manifest_inventory(versions, budget):
+    bucket = get_private_cloud_sync_bucket()
+    for media, manifest, _ in versions:
+        for obj in (media, manifest):
+            if type(obj.metageneration) is not int or obj.metageneration <= 0:
+                raise ValueError('live object metadata generation missing')
+            budget.begin()
+            bucket.blob(obj.name).reload(
+                if_generation_match=obj.generation,
+                if_metageneration_match=obj.metageneration,
+                timeout=budget.timeout(2),
+                retry=None,
+            )
 
 
 def _same_sealed_capture(row: Mapping[str, Any], current: Mapping[str, Any]) -> bool:
