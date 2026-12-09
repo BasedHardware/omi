@@ -143,6 +143,9 @@ def change_rule(api: Grafana, snapshot: dict, *, restore: bool) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=('dry-run', 'prepare', 'apply', 'restore'))
+    parser.add_argument(
+        '--rules-file', type=Path, default=RULES, help='Combined rule export next to the split alerts directory'
+    )
     parser.add_argument('--backup-file', type=Path)
     parser.add_argument('--source-sha')
     parser.add_argument('--source-run-id')
@@ -150,7 +153,7 @@ def main() -> int:
     if args.operation != 'dry-run' and not (args.backup_file and args.source_sha and args.source_run_id):
         parser.error('prepare, apply, and restore require --backup-file, --source-sha, and --source-run-id')
     try:
-        desired = reviewed_rule(load_rules(RULES)) if args.operation != 'restore' else None
+        desired = reviewed_rule(load_rules(args.rules_file)) if args.operation != 'restore' else None
         if args.operation == 'dry-run':
             print(f'Selected alert UID: {desired["uid"]}')
             return 0

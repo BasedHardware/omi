@@ -143,25 +143,26 @@ The scoped production apply and the other four UIDs are covered in
 
 Release qualifies a full lowercase source SHA reachable from `main`, with green
 required checks and an independent `REVIEW: SHIP` for that exact source SHA.
-Use a window without concurrent
-Grafana rule writers or UI edits. The legacy provisioning API has no
-conditional PUT.
+Use a window without concurrent Grafana rule writers or UI edits. The legacy
+provisioning API has no conditional PUT.
 
 Dispatch **Provision Grafana dashboards** on `main` with `environment=prod`,
 `scope=full`, `alert_scope=capture-retry-cap-shadow`, `alert_operation=apply`,
 and the qualified commit as `source_sha`. The workflow verifies that the
-source is reachable from the dispatch commit on `main`, then runs
-`python3 backend/scripts/provision_retry_cap_alert.py dry-run` from that
-source. The dry run selects only `omi-capture-retry-cap-shadow-7d` and
-refuses any change to its definition from `e7643c6d`. Release verifies the
-required checks and review before dispatch.
+source is reachable from the dispatch commit on `main`, then reads the
+pinned alert export and split definitions in a separate directory. The
+dispatch commit's provisioner takes that export through `--rules-file`.
+Its offline dry run selects only `omi-capture-retry-cap-shadow-7d` and
+refuses any change to its definition from `e7643c6d`. Release verifies
+the required checks and review before dispatch.
 
-The protected production job captures the raw live preimage and non-target
-fingerprints using the pinned provisioner and rule export. The artifact
-`capture-retry-cap-shadow-<run_id>` must upload
-before a PUT. The job then applies the one rule and reads it back against the
-reviewed definition and the non-target baseline. Retain the artifact with the
-release evidence before its 15-day expiry. Use a new dispatch for a fresh apply.
+The protected production job runs the dispatch commit's provisioner with the
+pinned rule export for preimage capture and apply. The artifact
+`capture-retry-cap-shadow-<run_id>` records the raw live preimage and
+non-target fingerprints and must upload before a PUT. The job then applies the
+one rule and reads it back against the reviewed definition and the non-target
+baseline. Retain the artifact with the release evidence before its 15-day
+expiry. Use a new dispatch for a fresh apply.
 
 Read back through the authenticated production Viewer credential. Verify the
 target's datasource is `gmp-cloud-run` and its expression matches
@@ -174,10 +175,11 @@ datasource and expression, and non-target change count in SCA-7377.
 
 Dispatch the same production scope on `main` with `alert_operation=restore`,
 the original apply's `source_run_id`, and the full pinned `source_sha` recorded
-in its preimage artifact. A completed
-apply with a failed job is eligible if it uploaded the backup. Restore verifies
-the source run and the artifact's identity and scope. It skips the PUT if the
-rule is already at its preimage, restores the captured definition if the applied
-definition is live, and stops on any other target drift. It then verifies the
-preimage and checks that non-target fingerprints match the pre-restore baseline.
+in its preimage artifact. A completed apply with a failed job is eligible if it
+uploaded the backup. Restore runs the dispatch commit's provisioner against the
+artifact and verifies the source run and the artifact's identity and scope. It
+skips the PUT if the rule is already at its preimage, restores the captured
+definition if the applied definition is live, and stops on any other target
+drift. It then verifies the preimage and checks that non-target fingerprints
+match the pre-restore baseline.
 Record the restore run and authenticated readback in SCA-7377.
