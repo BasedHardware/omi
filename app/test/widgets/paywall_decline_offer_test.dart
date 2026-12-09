@@ -287,7 +287,7 @@ void main() {
   });
 
   test('the server answer parses, and anything unknown is not in the test', () {
-    final parsed = PaywallDeclineOffer.fromJson({
+    final parsed = PaywallDeclineOffer.fromJson(const {
       'experiment': 'paywall-decline-offer',
       'arm': 'first_year_199',
       'new_owner_offer': {
@@ -302,9 +302,9 @@ void main() {
     });
     expect(parsed.arm, PaywallDeclineArm.firstYear);
     expect(parsed.newOwnerOffer?.state, NewOwnerOfferState.open);
-    expect(PaywallDeclineOffer.fromJson({'arm': 'long_trial', 'trial_days': 30}).trialDays, 30);
-    expect(PaywallDeclineOffer.fromJson({'arm': 'half_price'}).arm, isNull);
-    expect(PaywallDeclineOffer.fromJson({'experiment': 'paywall-decline-offer'}).arm, isNull);
+    expect(PaywallDeclineOffer.fromJson(const {'arm': 'long_trial', 'trial_days': 30}).trialDays, 30);
+    expect(PaywallDeclineOffer.fromJson(const {'arm': 'half_price'}).arm, isNull);
+    expect(PaywallDeclineOffer.fromJson(const {'experiment': 'paywall-decline-offer'}).arm, isNull);
   });
 
   test('the onboarding downsell sheet keeps its 30 days', () {
