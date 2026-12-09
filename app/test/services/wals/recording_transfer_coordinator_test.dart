@@ -637,6 +637,35 @@ void main() {
       expect(harness.drainedWalIds, ['wal-1', 'due-mobile-batch']);
     });
 
+    for (final background in [true, false]) {
+      test('a ready phone wake survives ${background ? 'backgrounding' : 'manual ring cancellation'}', () async {
+        final harness = _TransferHarness(backlog: ['file-1']);
+        addTearDown(harness.dispose);
+        final gate = harness.drainGate = Completer<void>();
+        final current = harness.coordinator.wake(WakeTrigger.startup);
+        await _settle();
+        expect(harness.drainPasses, 1);
+
+        harness.backlog.add('released-phone-wal');
+        unawaited(harness.coordinator.wake(WakeTrigger.mobileBatchReady));
+        if (background) {
+          unawaited(harness.coordinator.wake(WakeTrigger.userRetry));
+          harness.coordinator.setForeground(false);
+        } else {
+          unawaited(harness.coordinator.wake(WakeTrigger.manualRingUpload));
+          harness.coordinator.cancelManualRingSync();
+        }
+
+        harness.drainGate = null;
+        gate.complete();
+        await current;
+        await harness.coordinator.waitUntilIdle();
+        expect(harness.drainedWalIds, ['file-1', 'released-phone-wal']);
+        expect(harness.liveCaptureDrainPasses, 1);
+        expect(harness.maximumConcurrentDrains, 1);
+      });
+    }
+
     for (final trigger in [WakeTrigger.mobileBatchReady, WakeTrigger.periodic]) {
       test('${trigger.name}: a phone file that closes during the second background pass', () async {
         final harness = _TransferHarness(backlog: ['file-1']);
@@ -659,6 +688,9 @@ void main() {
         // The last file of the recording: nothing closes after it to wake the coordinator again.
         harness.backlog.add('file-3');
         unawaited(harness.coordinator.wake(trigger));
+        if (trigger == WakeTrigger.mobileBatchReady) {
+          unawaited(harness.coordinator.wake(WakeTrigger.manualRingUpload));
+        }
         harness.drainGate = null;
         secondGate.complete();
         await first;
@@ -674,6 +706,47 @@ void main() {
         }
       });
     }
+
+    test('the second background drain only claims ready wakes in its pending snapshot', () async {
+      final backlog = ['file-1'];
+      final drained = <String>[];
+      var snapshot = <String>[];
+      var pacedPasses = 0;
+      late final RecordingTransferCoordinator coordinator;
+
+      Future<RecordingTransferDrainResult> drain() async {
+        drained.addAll(snapshot);
+        backlog.removeWhere(snapshot.contains);
+        return const RecordingTransferDrainResult(attempted: true, failed: false, needsReconciliation: false);
+      }
+
+      coordinator = RecordingTransferCoordinator(
+        reconcile: () async {},
+        discover: () async {},
+        refreshPending: () async => snapshot = List.of(backlog),
+        drain: drain,
+        drainLiveCapture: drain,
+        autoUploadEnabled: () => true,
+        backlogPaced: () async {
+          if (++pacedPasses == 1) {
+            backlog.add('file-2');
+            unawaited(coordinator.wake(WakeTrigger.periodic));
+          } else {
+            backlog.add('released-after-refresh');
+            unawaited(coordinator.wake(WakeTrigger.mobileBatchReady));
+            unawaited(coordinator.wake(WakeTrigger.manualRingUpload));
+          }
+          return false;
+        },
+      );
+      addTearDown(coordinator.dispose);
+      coordinator.setForeground(false);
+
+      await coordinator.wake(WakeTrigger.periodic);
+      await coordinator.waitUntilIdle();
+      expect(drained, ['file-1', 'file-2', 'released-after-refresh']);
+      expect(pacedPasses, 2);
+    });
 
     test('startup resumes a pending backlog once without loss or duplication', () async {
       final sharedBacklog = <String>['pending-wal'];

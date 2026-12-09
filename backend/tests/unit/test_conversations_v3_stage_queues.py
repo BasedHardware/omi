@@ -23,8 +23,9 @@ import httpx  # noqa: E402
 import openai  # noqa: E402
 import pytest  # noqa: E402
 import yaml  # noqa: E402
-from fastapi import HTTPException, Request  # noqa: E402
+from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from google.api_core.exceptions import NotFound, ServiceUnavailable  # noqa: E402
+from google.protobuf.timestamp_pb2 import Timestamp  # noqa: E402
 
 from config import reliability_experiments, sync_reprocess  # noqa: E402
 from database import conversations_v3 as store, conversations_v3_leases as leases  # noqa: E402
@@ -615,7 +616,8 @@ async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(
 
 
 @pytest.mark.asyncio
-async def test_sweep_redrives_an_old_memory_marker_with_the_flag_off(monkeypatch, inline, tasks):
+@pytest.mark.parametrize('as_protobuf', [False, True])
+async def test_sweep_redrives_an_old_memory_marker_with_the_flag_off(monkeypatch, inline, tasks, as_protobuf):
     now = datetime.now(timezone.utc)
 
     class Clock(datetime):
@@ -628,9 +630,14 @@ async def test_sweep_redrives_an_old_memory_marker_with_the_flag_off(monkeypatch
     def doc(cid, age, **updates):
         path = f'users/{UID}/conversations/{cid}'
         row = derived(**writers.memory_patch('h1'))
+        updated_at = now - timedelta(minutes=age)
+        if as_protobuf:
+            stamp = Timestamp()
+            stamp.FromDatetime(updated_at)
+            updated_at = stamp
         return SimpleNamespace(
             reference=SimpleNamespace(path=path),
-            update_time=now - timedelta(minutes=age),
+            update_time=updated_at,
             to_dict=lambda: {**row, **updates},
         )
 
@@ -651,6 +658,50 @@ async def test_sweep_redrives_an_old_memory_marker_with_the_flag_off(monkeypatch
     assert redrive[3] == original[3] == {'uid': UID, 'cid': 'old'}
     assert redrive[2] != original[2] and duplicate[2] == redrive[2]
     assert redrives('redriven') == before + 1
+
+
+@pytest.mark.asyncio
+async def test_missing_memory_revision_does_not_skip_pending_work(inline, tasks):
+    now = datetime.now(timezone.utc)
+    snapshot = stale_memory_snapshot(now)
+    snapshot.update_time = None
+    await memory.redrive_pending(SweepQuery([], [snapshot]), now)
+    assert tasks.seen[0][3] == {'uid': UID, 'cid': 'c'}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('truncated', [False, True])
+async def test_legacy_user_task_reports_bounded_page(monkeypatch, inline, caplog, truncated):
+    def doc(uid, *, recording=False, derived=False, hour=0):
+        return SimpleNamespace(
+            reference=SimpleNamespace(path=f'users/{uid}/conversations/c'),
+            to_dict=lambda: {'created_at': AT + timedelta(hours=hour), 'recording': recording, 'v3_derived': derived},
+        )
+
+    rows = [doc('legacy'), doc('recording'), doc('recording', recording=True, hour=1), doc('derived', derived=True)]
+    if truncated:
+        rows += [rows[-1]] * (10000 - len(rows)) + [doc('sentinel')]
+    query = MagicMock()
+    query.where.return_value = query.select.return_value = query.limit.return_value = query
+    query.stream.return_value = iter(rows)
+    client = SimpleNamespace(collection_group=lambda _: query)
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: client)
+    gauge = MagicMock()
+    monkeypatch.setattr(service.metrics, 'NON_V3', gauge)
+
+    app = FastAPI()
+    app.include_router(route.router)
+    app.dependency_overrides[route.verify_cloud_tasks_oidc] = lambda: 0
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as http:
+        response = await http.post('/v1/conversations-v3/legacy-users')
+    assert response.status_code == 200
+    payload = response.json()
+    query.limit.assert_called_once_with(10001)
+    gauge.set.assert_called_once_with(1)
+    assert payload['active_legacy_users'] == 1
+    assert payload.get('truncated', False) is truncated
+    assert payload.get('lower_bound', False) is truncated
+    assert ('legacy_user_measurement_truncated' in caplog.text) is truncated
 
 
 def redrives(outcome):

@@ -1,4 +1,5 @@
 {{- include "workerd.validateErase" . }}
+{{- include "workerd.validateIntake" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -13,6 +14,7 @@ spec:
       labels:
         {{- include "workerd.labels" . | nindent 8 }}
         service_name: workerd
+        omi_image_revision: {{ .Values.image.digest | trimPrefix "sha256:" | trunc 40 | quote }}
     spec:
       serviceAccountName: {{ .Release.Name }}
       automountServiceAccountToken: false
@@ -21,11 +23,18 @@ spec:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
-      {{- if .Values.erase.enabled }}
+      {{- if or .Values.erase.enabled .Values.intake.enabled }}
       volumes:
+      {{- end }}
+      {{- if .Values.erase.enabled }}
         - name: erase-tls
           secret:
             secretName: {{ .Values.erase.tlsSecret | quote }}
+      {{- end }}
+      {{- if .Values.intake.enabled }}
+        - name: intake-tls
+          secret:
+            secretName: {{ .Values.intake.tlsSecret | quote }}
       {{- end }}
       containers:
         - name: workerd
@@ -61,15 +70,51 @@ spec:
             - {name: ERASE_TLS_KEY, value: /var/run/workerd-erase/tls.key}
             - {name: ERASE_FIRESTORE_PROJECT, value: {{ include "workerd.project" . | quote }}}
             - {name: ERASE_FIRESTORE_DATABASE, value: {{ .Values.firestoreDatabaseId | quote }}}
+            {{- end }}
+            {{- if .Values.intake.enabled }}
+            - {name: INTAKE_PORT, value: "10443"}
+            - {name: INTAKE_TLS_CERT, value: /var/run/workerd-intake/tls.crt}
+            - {name: INTAKE_TLS_KEY, value: /var/run/workerd-intake/tls.key}
+            - name: GO_BATCH_SESSION_EDGE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.intake.edgeSecret | quote }}
+                  key: GO_BATCH_SESSION_EDGE_KEY
+            - {name: GO_BATCH_SESSION_BUCKET, value: {{ .Values.intake.bucket | quote }}}
+            - {name: GO_BATCH_SESSION_NAMESPACE, value: {{ .Values.intake.namespace | quote }}}
+            - {name: GO_BATCH_COMPUTE_AUDIENCE, value: {{ .Values.intake.computeAudience | quote }}}
+            - {name: GO_BATCH_COMPUTE_SUBJECT, value: {{ .Values.intake.computeSubject | quote }}}
+            - {name: GO_BATCH_PRIVACY_SUBJECT, value: {{ .Values.intake.privacySubject | quote }}}
+            - {name: GO_BATCH_SESSION_SUMMARY_QUEUE, value: {{ .Values.intake.summaryQueue | quote }}}
+            - {name: GO_BATCH_SESSION_SUMMARY_HANDLER, value: {{ .Values.intake.summaryHandler | quote }}}
+            - {name: GO_BATCH_SESSION_SUMMARY_INVOKER, value: {{ .Values.intake.summaryInvoker | quote }}}
+            {{- range $key := list "MODULATE_API_KEY" "SONIOX_API_KEY" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: prod-omi-workerd-runtime
+                  key: {{ $key }}
+                  optional: true
+            {{- end }}
+            {{- end }}
+          {{- if or .Values.erase.enabled .Values.intake.enabled }}
           volumeMounts:
+            {{- if .Values.erase.enabled }}
             - {name: erase-tls, mountPath: /var/run/workerd-erase, readOnly: true}
             {{- end }}
+            {{- if .Values.intake.enabled }}
+            - {name: intake-tls, mountPath: /var/run/workerd-intake, readOnly: true}
+            {{- end }}
+          {{- end }}
 
           ports:
             - {name: health, containerPort: 8080}
             - {name: metrics, containerPort: 9090}
             {{- if .Values.erase.enabled }}
             - {name: erase, containerPort: 9443}
+            {{- end }}
+            {{- if .Values.intake.enabled }}
+            - {name: intake, containerPort: 10443}
             {{- end }}
           startupProbe:
             httpGet: {path: /ready, port: health}

@@ -351,3 +351,115 @@ def test_guard_policy_requires_rate_limited_log_weight(monkeypatch, tmp_path):
     monkeypatch.setattr(guard_eval, 'CONFIG', broken)
     with pytest.raises(KeyError):
         guard_eval.policy_for('backend')
+
+
+@pytest.mark.parametrize(
+    'wire, early, final',
+    [
+        (PLAN, [10, 50, 95], 100),
+        ('holdback-v1;backend-old;backend-old=70,backend-other=30;5;7200', [10, 50, 65], 70),
+        ('holdback-v1;backend-old;backend-old=12,backend-other=88;5;7200', [6, 7], 12),
+    ],
+)
+@pytest.mark.parametrize('failed_stage', [None, 'baseline', 'first', 'hold', 'final'])
+def test_scored_backend_uses_one_executor_and_restores_exact_inverse(wire, early, final, failed_stage):
+    plan = canary.decode_plan('backend', wire)
+    inverse = plan['inverse']
+    transport = FakeTransport(inverse)
+    seen = []
+    hold_minutes = []
+    guard_calls = []
+    receipts = []
+    clock = [NOW]
+
+    def sleep(seconds):
+        clock[0] += timedelta(seconds=seconds)
+
+    class Stage:
+        def capture(self, start, end):
+            assert transport.moves == []
+            assert end - start == timedelta(minutes=1)
+            if failed_stage == 'baseline':
+                raise RuntimeError('baseline missing')
+
+        def score(self, traffic, start, end):
+            assert traffic == transport.state.observed
+            assert end - start == timedelta(minutes=1)
+            assert end + timedelta(seconds=canary.STAGE_SETTLE_SECONDS) <= clock[0]
+            share = traffic['backend-new']
+            seen.append(share)
+            if share == early[-1]:
+                hold_minutes.append(start)
+                if failed_stage == 'hold' and len(hold_minutes) == 2:
+                    raise RuntimeError('score failed')
+            if failed_stage == 'first' or (failed_stage == 'final' and share == final):
+                raise RuntimeError('score failed')
+
+    def guard(service, candidate, donor, start, end):
+        guard_calls.append((start, end))
+        assert end == start + timedelta(seconds=plan['guard_seconds'])
+        assert hold_minutes == [start + timedelta(seconds=offset) for offset in range(0, plan['guard_seconds'], 60)]
+        assert clock[0] == end + timedelta(seconds=canary.SETTLE_SECONDS)
+        return 'PASS'
+
+    def promote():
+        return canary.promote(
+            'backend',
+            wire,
+            'backend-new',
+            transport,
+            guard,
+            floor_check=lambda _: True,
+            backend_stage=Stage(),
+            sleep=sleep,
+            now=lambda: clock[0],
+            on_promoted=receipts.append,
+        )
+
+    if failed_stage:
+        with pytest.raises(RuntimeError, match='missing|failed'):
+            promote()
+        assert transport.state.requested == inverse
+        assert receipts == []
+        if failed_stage == 'baseline':
+            assert transport.moves == []
+        elif failed_stage == 'first':
+            assert len(transport.moves) == 2
+        elif failed_stage == 'hold':
+            assert [move['backend-new'] for move in transport.moves[:-1]] == early
+            assert clock[0] == hold_minutes[0] + timedelta(minutes=2, seconds=canary.STAGE_SETTLE_SECONDS)
+            assert guard_calls == []
+        else:
+            assert seen[-1] == final
+    else:
+        assert promote()['backend-new'] == final
+        assert [move['backend-new'] for move in transport.moves] == [*early, final]
+        assert set(seen) == {*early, final}
+        assert len(guard_calls) == 1
+        assert len(receipts) == 1
+        for move in transport.moves:
+            assert move.get('backend-other') == inverse.get('backend-other')
+
+
+def test_backend_stage_rejects_cold_latency_and_requires_each_minute(monkeypatch):
+    guard = guard_eval.BackendStageGuard(lambda: None, 'backend-new', 'backend-old', {'backend-old': 100})
+    healthy_edge = guard_eval.Population(5000, 0, 0)
+    coverage = {'backend-old', 'backend-new'}
+    guard.baseline = (5000, 5000, 0), 20, healthy_edge
+    healthy = ({'backend-new': (500, 495, 0), 'backend-old': (4500, 4499, 0)}, 25, coverage, healthy_edge)
+    cold = ({'backend-new': (500, 494, 0), 'backend-old': (4500, 4499, 0)}, 25, coverage, healthy_edge)
+    monkeypatch.setattr(guard, 'read', lambda *_: [healthy])
+    guard.score({'backend-new': 10, 'backend-old': 90}, NOW, NOW + timedelta(minutes=1))
+    monkeypatch.setattr(guard, 'read', lambda *_: [healthy, cold])
+    with pytest.raises(RuntimeError, match='backend_stage_gate_failed'):
+        guard.score({'backend-new': 10, 'backend-old': 90}, NOW, NOW + timedelta(minutes=2))
+
+
+def test_backend_latency_does_not_count_a_bucket_crossing_five_seconds():
+    assert guard_eval.latency_buckets(
+        {
+            'bucketOptions': {'explicitBuckets': {'bounds': [1000, 4000, 6000]}},
+            'bucketCounts': ['1', '98', '1'],
+            'count': '100',
+        }
+    ) == (100, 99)

@@ -1108,8 +1108,10 @@ class WorkflowTests(unittest.TestCase):
         # No always(), continue-on-error, or second job can route around a failed gate.
         self.assertNotIn("continue-on-error", writer)
         self.assertEqual(set(self.workflow["jobs"]), {"deploy", "worker-env-rehearsal"})
-        self.assertEqual(self.workflow["jobs"]["deploy"]["if"], "inputs.mode != 'worker-env-only'")
-        self.assertEqual(self.workflow["jobs"]["worker-env-rehearsal"]["if"], "inputs.mode == 'worker-env-only'")
+        self.assertEqual(self.workflow["jobs"]["deploy"]["if"],
+                         "inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse'")
+        self.assertEqual(self.workflow["jobs"]["worker-env-rehearsal"]["if"],
+                         "inputs.mode == 'worker-env-only' || inputs.mode == 'worker-env-fixture-inverse'")
         immutable = self.step("Checkout immutable worker image-only control")
         self.assertEqual(immutable["with"]["ref"], "${{ github.workflow_sha }}")
         self.assertEqual(immutable["with"]["sparse-checkout"], "/.github/scripts/worker_image_only.py")
@@ -1348,7 +1350,8 @@ class WorkflowTests(unittest.TestCase):
     # is reviewed for writes (fail closed), whatever it calls.
     DRY_RUN_REACHABLE_RUN_STEPS = {
         ("worker-env-rehearsal", 0, "Validate production rehearsal inputs"): "ae4b47144b99818bc92ae2cb535648175bb1b99539e6c8705e0b3c4b3f5e7991",
-        ("worker-env-rehearsal", 4, "Rehearse forward and round-trip env patches"): "623237f73c54782db870ae6466dd5c64f494081b368f23f102c31a8f19df1785",
+        ("worker-env-rehearsal", 4, "Rehearse forward and round-trip env patches"): "33459ca849b925ab24d10ada83a624bbdf0b6108de3f4b3a6da819318254539a",
+        ("worker-env-rehearsal", 5, "Rehearse standalone inverse on isolated fixtures"): "e993745d9cc2eec7292be9c8d8b5aa433dce51f576f7a76896daad23da7b54f4",
         ("deploy", 0, "Validate Environment Input"): "711af0308a13de0d30d3f3cf74946f3a4ceed856df29f50398864ed3336f0d74",
         ("deploy", 1, "Delete huge unnecessary tools folder"): "5a5faacb04df5aab268eb9209ca091013f37c875222610c5a0ddd92bbd270e8a",
         ("deploy", 3, "Select merged production source and image tag"): "2d5c8dacc781541ea25633c34cbd21c0b5a58e9b8a5676c78517e3454face672",
@@ -1367,7 +1370,7 @@ class WorkflowTests(unittest.TestCase):
 
     # Workflow- and job-level execution context (env, defaults, permissions, container, environment) that
     # applies to every dry-run-reachable step; any edit fails here until reviewed.
-    DRY_RUN_CONTEXT_DIGEST = "ec6970a0b4fd295097ca36e02d09a1b5909ce89d5c5d977c1af6d231fa7caa2e"
+    DRY_RUN_CONTEXT_DIGEST = "965a82fb7fc7d60848ebbbb9b0c76f0fcd72f3ac9e5bf8261add5901a8c0effa"
 
     def context_digest(self):
         context = {
@@ -1390,7 +1393,7 @@ class WorkflowTests(unittest.TestCase):
     # Every uses: step reachable in dry-run mode, pinned by position and the sha256 of its uses, with, env, if
     # and id, so an input edit (a checkout ref, credentials target) fails here until reviewed.
     DRY_RUN_REACHABLE_USES_STEPS = {
-        ("worker-env-rehearsal", 1, "actions/checkout@v7"): "88c07c0e6acb57401069aa8cb9d4b2c09c99e69df7a32d02b288a201aaf005ad",
+        ("worker-env-rehearsal", 1, "actions/checkout@v7"): "72df2f15d2faa3a06324fbf3f4ef95390dc42b3b30f0677c28a46f8e60daa0b5",
         ("worker-env-rehearsal", 2, "google-github-actions/auth@v3"): "fdb0ab63e80305f3db43f54439d92eaeb648463deee32dc76e4e759e228c40c2",
         ("worker-env-rehearsal", 3, "google-github-actions/get-gke-credentials@v3"): "c1dc1460c63d046f396131565e5bed86793d6ebd77cdd0e0c60dc5ec979b4eb7",
         ("deploy", 2, "actions/checkout@v7"): "4fb614bb7e46760136a1991dd31d5e0934afebee07489e943bb30fa4bb1a189f",
@@ -1509,7 +1512,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertLess(names.index(gate), names.index(step["name"]))
         self.assertNotIn("continue-on-error", step)
 
-    INPUTS_DIGEST = "a259b5a2ad17ce7732f0c44367dfaa857c518a4f868aae9b8e6a43adfff74bb7"
+    INPUTS_DIGEST = "41cd3d87752a6c3761c6124a92a2351568098e353aaad917b4593d68777c1a90"
 
     def test_registry_read_reachable_in_dry_run_is_time_bounded(self):
         # The mode holds prod-train; a hung registry read must not hold it for the whole job cap.

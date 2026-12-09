@@ -17,8 +17,12 @@ def main() -> int:
     if not args.base:
         parser.error("--base must identify the PR base")
 
-    # Disabling rename detection includes both paths of a move across directories.
-    # NUL delimiters preserve filenames with newlines or other special characters.
+    # --no-renames keeps records as status/path pairs. Rename records are three
+    # fields, which this parser does not read. NUL delimiters preserve filenames
+    # with newlines or other special characters.
+    # Pure deletion-only diffs (changed_files == 0) may prune multiple archived
+    # directories; any PR that adds, modifies, or moves evidence stays under the
+    # single-directory cap across all touched slugs (including deletions).
     diff = subprocess.check_output(
         ["git", "diff", "--name-status", "-z", "--no-renames", "--end-of-options", f"{args.base}...HEAD", "--", EVIDENCE_ROOT]
     )
@@ -34,7 +38,7 @@ def main() -> int:
             changed_files += 1
 
     problems = []
-    if len(slugs) > 1:
+    if changed_files > 0 and len(slugs) > 1:
         directories = ", ".join(repr(slug) for slug in sorted(slugs))
         problems.append(f"touches {len(slugs)} top-level evidence directories (limit 1): {directories}")
     if changed_files > MAX_CHANGED_FILES:

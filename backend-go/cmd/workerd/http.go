@@ -50,7 +50,7 @@ func newServer(port int, handler http.Handler) *http.Server {
 }
 
 // serve owns the workers and their store after startup.
-func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.Workers, registry *prometheus.Registry, maintenance func(context.Context), register func(*http.ServeMux), extra ...*http.Server) error {
+func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.Workers, registry *prometheus.Registry, maintenance func(context.Context), register func(*http.ServeMux), extra ...tlsListener) error {
 	lifetime, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var maintenanceGroup sync.WaitGroup
@@ -62,7 +62,7 @@ func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.W
 		register(mux)
 	}
 	health := newServer(cfg.healthPort, mux)
-	if cfg.sessionHandler != nil {
+	if cfg.sessionHandler != nil && cfg.intake.port == 0 {
 		mux.Handle("/internal/batch/", cfg.sessionHandler)
 		health.ReadTimeout, health.WriteTimeout = 35*time.Second, 35*time.Second
 	}
@@ -71,10 +71,10 @@ func serve(ctx context.Context, cfg config, store *queue.Store, workers *queue.W
 	go listen(health, "health", ended)
 	go listen(metrics, "metrics", ended)
 	servers := []*http.Server{health, metrics}
-	for _, server := range extra {
-		if server != nil {
-			servers = append(servers, server)
-			go listenErase(server, cfg.erase, ended)
+	for _, listener := range extra {
+		if listener.server != nil {
+			servers = append(servers, listener.server)
+			go listener.listen(ended)
 		}
 	}
 
@@ -128,11 +128,18 @@ func listen(server *http.Server, name string, ended chan<- error) {
 	ended <- fmt.Errorf("%s listener failed: %w", name, err)
 }
 
-func listenErase(server *http.Server, cfg eraseConfig, ended chan<- error) {
-	err := server.ListenAndServeTLS(cfg.cert, cfg.key)
+type tlsListener struct {
+	server *http.Server
+	name   string
+	cert   string
+	key    string
+}
+
+func (l tlsListener) listen(ended chan<- error) {
+	err := l.server.ListenAndServeTLS(l.cert, l.key)
 	if errors.Is(err, http.ErrServerClosed) {
 		ended <- nil
 		return
 	}
-	ended <- fmt.Errorf("queue erase TLS listener failed: %w", err)
+	ended <- fmt.Errorf("%s TLS listener failed: %w", l.name, err)
 }

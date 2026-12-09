@@ -772,6 +772,7 @@ class Conversation(BaseModel):
     # Lazy processing (freemium cost cut): True when this desktop conversation was stored as a
     # raw transcript with no LLM enrichment yet — enrichment runs on first open
     # (get_conversation_by_id → process_conversation). Cleared once enriched.
+    idle_backlog: SkipJsonSchema[Optional[Dict[str, Any]]] = Field(default=None, exclude=True, repr=False)
     deferred: bool = False
     # Stored transcripts waiting for an explicit, budgeted backlog choice.
     processing_deferred: bool = False

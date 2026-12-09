@@ -37,8 +37,12 @@ type Intake struct {
 
 // UploadDetails holds upload metadata used for status polling.
 type UploadDetails struct {
-	Files int
-	Lane  string
+	// EngineEpoch comes from the authenticated edge request, even on a
+	// retry whose existing chunk still carries older metadata.
+	EngineEpoch int64
+	ContentID   string
+	Files       int
+	Lane        string
 	// Keys is the complete manifest when an upload arrives in several requests.
 	Keys []IdempotencyKey
 }

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-required-gate-budget-inside-wall-distribution",
+  "family": "ci-merge-integrity",
+  "violated_contract": "A required CI gate that bounds wall time must sit above the distribution of that wall, not inside it. When the bound is set at today's typical or worst-good wall, a shard that is healthy and unchanged fails whenever its runner is slower, and the gate reports a capacity regression that never happened: real selection growth and worker luck become indistinguishable.",
+  "canonical_prevention": "Measure the wall distribution across runs and across shards of one run before choosing the bound, and keep the planner's target separate from the gate. The shard-count target is gate x fraction, so move the fraction with the gate to hold the planning wall fixed while the gate gains headroom; that way PR shard counts, latency and cost stay put and only the tolerance moves. Record the measurement beside the value, keep per-file walls in the log for diagnosis, and pin the gate, the fraction and the job ceiling together in workflow contract tests so a raise cannot skip its ceiling arithmetic.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_workflow_contracts.py",
+    "scripts/ci/test_nightly_main_workflow.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/workflows/backend-unit-tests.yml",
+    "backend/scripts/backend_unit_sharding.py",
+    "backend/scripts/prepare_backend_unit_shards.sh"
+  ],
+  "status": "open"
+}

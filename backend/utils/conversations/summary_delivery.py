@@ -681,15 +681,15 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
         closed_latency = None
         if server_accepted is not None and isinstance(finished, datetime) and finished.timestamp() <= current:
             closed_latency = max(0, current - max(server_accepted, finished.timestamp()))
+        go_batch_latency = None
+        go_accepted = _timestamp(existing.get('go_batch_last_accepted_at'))
+        if go_accepted is not None and isinstance(finished, datetime) and finished.timestamp() <= current:
+            go_batch_latency = max(0, current - max(go_accepted, finished.timestamp()))
         ordinary_sync = (
             closed_latency is not None
-            and bool(existing.get('sync_content_revision'))
+            and not existing.get('sync_batch_session_id')
             and field(write.get('relevance_decision'), 'trigger') == 'sync_update'
-            and not existing.get('sync_merged_from')
-            and CUSTODY_FIELD not in existing
-            and python_owns_finalization(existing)
-            and not has_byok_keys()
-            and eligible_new_source(existing, status=write['status'])
+            and python_ordinary_sync_source(existing, status=write['status'])
         )
         return dict(
             lane=lane(existing),
@@ -697,6 +697,7 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
             present=rich,
             latency=max(0, current - accepted) if accepted is not None else None,
             closed_latency=closed_latency,
+            go_batch_latency=go_batch_latency,
             population='ordinary_sync' if ordinary_sync else 'other',
             # v3 rows publish a preview first; their notes commit owns the observation.
             processed=(
@@ -705,6 +706,18 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
             unsummarized=None if rich else 'discarded',
         )
     return None
+
+
+def python_ordinary_sync_source(row: Mapping[str, Any], *, status: str) -> bool:
+    """The source predicates common to processing attempts and completion metrics."""
+    return (
+        bool(row.get('sync_content_revision'))
+        and not row.get('sync_merged_from')
+        and CUSTODY_FIELD not in row
+        and python_owns_finalization(row)
+        and not has_byok_keys()
+        and eligible_new_source(row, status=status)
+    )
 
 
 def _timestamp(value: Any) -> float | None:
@@ -751,10 +764,23 @@ def emit(receipt: Row | None) -> None:
         LATENCY.labels(receipt['lane']).observe(receipt['latency'])
     if receipt['present'] and receipt.get('closed_latency') is not None:
         CLOSED_LATENCY.labels(receipt['lane'], 'python', receipt['population']).observe(receipt['closed_latency'])
+    if receipt['present'] and receipt.get('go_batch_latency') is not None:
+        CLOSED_LATENCY.labels(receipt['lane'], 'go', 'batch_session').observe(receipt['go_batch_latency'])
     if receipt['present']:
         observe_processed(receipt['lane'], receipt.get('processed'))
     elif receipt.get('unsummarized'):
         SETTLED_UNSUMMARIZED.labels(receipt['lane'], receipt['unsummarized']).inc()
+
+
+def drop_summary_memo(uid: str) -> None:
+    """Forget a request-scoped summary read after its transaction commits.
+
+    Importing the memo cache registers Prometheus series. Conversation imports
+    stay free of that until a summary write has actually committed.
+    """
+    from database.fsr_read_cache import forget_request_reads
+
+    forget_request_reads(uid)
 
 
 def emit_result(
@@ -762,7 +788,7 @@ def emit_result(
     changed: bool,
     receipt: Row | None,
     outcome: str | None,
-    invalidate: Callable[[str], None],
+    invalidate: Callable[[str], None] = drop_summary_memo,
     persisted: bool = True,
 ) -> None:
     """Preserve post-commit housekeeping and count only committed terminals."""

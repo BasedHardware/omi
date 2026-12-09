@@ -600,6 +600,220 @@ class Telemetry:
         return {revision: {status: value for status, value in counts.items()} for revision, counts in matched.items()}
 
 
+# The public backend target is also used by the API edge monitoring policies.
+BACKEND_EDGE = "custom-domains-api-omi-me-backend-49a4-be"
+BACKEND_LATENCY = "run.googleapis.com/request_latency/e2e_latencies"
+ACTIVE_INSTANCES = "run.googleapis.com/container/instance_count"
+# The production backend deploy action registers a 100-instance revision cap.
+BACKEND_INSTANCE_CAP = 100
+BACKEND_ACTIVE_LIMIT = BACKEND_INSTANCE_CAP * 90 // 100
+
+
+def backend_points(telemetry, metric, resource, labels, start, end, *, delta=True):
+    filters = [f'metric.type = "{metric}"', f'resource.type = "{resource}"']
+    filters += [f'{key} = "{value}"' for key, value in labels.items()]
+    params = {
+        "filter": " AND ".join(filters),
+        "interval.startTime": stamp(start),
+        "interval.endTime": stamp(end),
+        "view": "FULL",
+        "pageSize": 10000,
+    }
+    url = f"https://monitoring.googleapis.com/v3/projects/{telemetry.project}/timeSeries"
+    seen_tokens, seen_points = set(), set()
+    while telemetry.monitoring_pages_left:
+        telemetry.monitoring_pages_left -= 1
+        response = telemetry.request(url, params)
+        if response.get("executionErrors") or response.get("unreachable"):
+            raise ValueError("incomplete_backend_stage_metrics")
+        for series in response.get("timeSeries", []):
+            resource_labels = series["resource"]["labels"]
+            metric_labels = series["metric"]["labels"]
+            if (
+                series["resource"]["type"] != resource
+                or series["metric"]["type"] != metric
+                or any(
+                    (resource_labels if key.startswith("resource.") else metric_labels).get(key.rsplit(".", 1)[1])
+                    != value
+                    for key, value in labels.items()
+                )
+            ):
+                raise ValueError("unexpected_backend_stage_series")
+            series_key = tuple(sorted(resource_labels.items())), tuple(sorted(metric_labels.items()))
+            for point in series["points"]:
+                interval = point["interval"]
+                minute = parse_time(interval["endTime"])
+                key = series_key, minute
+                if not start < minute <= end or minute % 60 or key in seen_points:
+                    raise ValueError("unexpected_backend_stage_point")
+                seen_points.add(key)
+                if delta and parse_time(interval["startTime"]) != minute - 60:
+                    raise ValueError("unexpected_backend_stage_interval")
+                yield minute, resource_labels, metric_labels, point["value"]
+        token = response.get("nextPageToken")
+        if not token:
+            return
+        if token in seen_tokens:
+            raise ValueError("backend_stage_pagination_loop")
+        seen_tokens.add(token)
+        params["pageToken"] = token
+    raise ValueError("backend_stage_page_budget")
+
+
+def latency_buckets(distribution):
+    """Count only buckets whose upper bound proves every request took under 5s."""
+    options = distribution["bucketOptions"]
+    counts = [int(value) for value in distribution["bucketCounts"]]
+    total = int(distribution["count"])
+    if "explicitBuckets" in options:
+        bounds = options["explicitBuckets"]["bounds"]
+    elif "exponentialBuckets" in options:
+        buckets = options["exponentialBuckets"]
+        bounds = [buckets["scale"] * buckets["growthFactor"] ** i for i in range(buckets["numFiniteBuckets"] + 1)]
+    else:
+        buckets = options["linearBuckets"]
+        bounds = [buckets["offset"] + buckets["width"] * i for i in range(buckets["numFiniteBuckets"] + 1)]
+    if (
+        len(counts) > len(bounds) + 1
+        or sum(counts) != total
+        or any(value < 0 for value in counts)
+        or any(not math.isfinite(bound) for bound in bounds)
+        or any(b <= a for a, b in zip(bounds, bounds[1:]))
+    ):
+        raise ValueError("invalid_backend_latency_histogram")
+    return total, sum(value for value, upper in zip(counts, bounds) if upper <= 5000)
+
+
+def backend_stage_metrics(telemetry, revisions, start, end):
+    project = {"resource.labels.project_id": telemetry.project}
+    backend = {
+        **project,
+        "resource.labels.location": telemetry.region,
+        "resource.labels.service_name": "backend",
+    }
+    latency = {}
+    for revision in revisions:
+        labels = {**backend, "resource.labels.revision_name": revision}
+        requests, fast, errors = Counter(), Counter(), Counter()
+        for minute, _, metric, point in backend_points(
+            telemetry, BACKEND_LATENCY, "cloud_run_revision", labels, start, end
+        ):
+            total, below = latency_buckets(point["distributionValue"])
+            requests[minute] += total
+            fast[minute] += below
+            if 500 <= int(metric["response_code"]) < 600:
+                errors[minute] += total
+        latency[revision] = (requests, fast, errors)
+
+    active, observed_revisions = Counter(), {}
+    for minute, resource, _, point in backend_points(
+        telemetry,
+        ACTIVE_INSTANCES,
+        "cloud_run_revision",
+        {**backend, "metric.labels.state": "active"},
+        start,
+        end,
+        delta=False,
+    ):
+        instances = int(point["int64Value"])
+        if instances < 0:
+            raise ValueError("invalid_backend_instance_count")
+        active[minute] += instances
+        observed_revisions.setdefault(minute, set()).add(resource["revision_name"])
+
+    edge_requests, edge_errors = Counter(), Counter()
+    for minute, _, metric, point in backend_points(
+        telemetry,
+        "loadbalancing.googleapis.com/https/request_count",
+        "https_lb_rule",
+        {**project, "resource.labels.backend_target_name": BACKEND_EDGE},
+        start,
+        end,
+    ):
+        requests = int(point["int64Value"])
+        if requests < 0:
+            raise ValueError("invalid_backend_edge_count")
+        edge_requests[minute] += requests
+        status = int(metric["response_code"])
+        if status == 429 or 500 <= status < 600:
+            edge_errors[minute] += requests
+
+    return [
+        (
+            {
+                revision: (counts[minute], fast[minute], errors[minute])
+                for revision, (counts, fast, errors) in latency.items()
+            },
+            active[minute],
+            observed_revisions.get(minute, set()),
+            Population(edge_requests[minute], edge_errors[minute], 0),
+        )
+        for minute in range(start + 60, end + 1, 60)
+    ]
+
+
+class BackendStageGuard:
+    """Score exact post-convergence minutes using the saved pre-move baseline."""
+
+    def __init__(self, telemetry_factory, candidate, donor, inverse):
+        self.telemetry_factory = telemetry_factory
+        self.candidate = candidate
+        self.donor = donor
+        self.inverse = set(inverse)
+        self.policy = policy_for("backend")
+        self.baseline = None
+
+    def read(self, revisions, start, end):
+        return backend_stage_metrics(self.telemetry_factory(), revisions, int(start.timestamp()), int(end.timestamp()))
+
+    def capture(self, start, end):
+        ((arms, active, observed, edge),) = self.read((self.donor,), start, end)
+        if (
+            not self.inverse <= observed
+            or not 0 < active < BACKEND_ACTIVE_LIMIT
+            or min(arms[self.donor][0], edge.requests) < self.policy["minimum_requests"]
+        ):
+            raise RuntimeError("backend_stage_baseline_unproved")
+        self.baseline = arms[self.donor], active, edge
+
+    def score(self, traffic, start, end):
+        revisions = (self.candidate, self.donor) if self.donor in traffic else (self.candidate,)
+        baseline, baseline_active, baseline_edge = self.baseline
+        for offset, (arms, active, observed, edge) in enumerate(self.read(revisions, start, end), 1):
+            total, fast, errors = arms[self.candidate]
+            other_total, other_fast, other_errors = arms.get(self.donor, baseline)
+            report = {
+                "share": traffic[self.candidate],
+                "minute": int(start.timestamp()) + offset * 60,
+                "requests": total,
+                "requests_under_5s": fast,
+                "errors": errors,
+                "comparator_requests": other_total,
+                "comparator_under_5s": other_fast,
+                "comparator_errors": other_errors,
+                "edge_requests": edge.requests,
+                "edge_errors": edge.errors,
+                "active_instances": active,
+                "extra_active_instance_minutes": max(0, active - baseline_active),
+            }
+            print("BACKEND_STAGE " + json.dumps(report, sort_keys=True), file=sys.stderr)
+            if (
+                not set(traffic) <= observed
+                or not 0 < active < BACKEND_ACTIVE_LIMIT
+                or total < self.policy["minimum_requests"]
+                or fast * 100 < total * 99
+                or compare(
+                    Population(total, errors, 0),
+                    Population(other_total, other_errors, 0),
+                    self.policy,
+                    self.policy["alpha"],
+                )["verdict"]
+                != "PASS"
+                or compare(edge, baseline_edge, self.policy, self.policy["alpha"])["verdict"] != "PASS"
+            ):
+                raise RuntimeError("backend_stage_gate_failed")
+
+
 def read_window(
     service,
     candidate,

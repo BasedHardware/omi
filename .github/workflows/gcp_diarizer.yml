@@ -60,16 +60,17 @@ on:
         default: false
         type: boolean
       mode:
-        description: 'Production batch worker: publish an image, run a depth CAS, or rehearse the canonical env'
+        description: 'Production batch worker: publish an image, run a depth CAS, or rehearse the canonical env or fixture inverse'
         type: choice
         default: standard
         options:
           - standard
           - worker-depth-only
           - worker-env-only
+          - worker-env-fixture-inverse
           - publish-only
       worker_env_baseline:
-        description: 'Worker env mode only: JSON from worker_env_only.py inventory'
+        description: 'Worker env modes only: production inventory or approved fixture inverse baseline JSON'
         type: string
       depth_operation:
         description: 'Worker depth mode only: server rehearsal (plan), or rehearse and roll (apply)'
@@ -119,7 +120,7 @@ env:
 
 jobs:
   worker-env-rehearsal:
-    if: inputs.mode == 'worker-env-only'
+    if: inputs.mode == 'worker-env-only' || inputs.mode == 'worker-env-fixture-inverse'
     environment: prod
     permissions:
       contents: read
@@ -155,6 +156,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /.github/scripts/worker_env_only.py
+            /.github/scripts/worker_env_fixture_inverse.py
             /.github/scripts/worker_image_only.py
           sparse-checkout-cone-mode: false
 
@@ -172,6 +174,7 @@ jobs:
           cluster_name: prod-omi-gke
 
       - name: Rehearse forward and round-trip env patches
+        if: inputs.mode == 'worker-env-only'
         env:
           BASELINE: ${{ inputs.worker_env_baseline }}
         run: |
@@ -192,8 +195,29 @@ jobs:
           python3 .github/scripts/worker_env_only.py rehearse --baseline "$RUNNER_TEMP/worker-env-baseline.json" \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Rehearse standalone inverse on isolated fixtures
+        if: inputs.mode == 'worker-env-fixture-inverse'
+        env:
+          BASELINE: ${{ inputs.worker_env_baseline }}
+        run: |
+          set -euo pipefail
+          umask 077
+          {
+            echo '### Batch canonical env fixture inverse'
+            echo 'Deployer: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com'
+            printf 'Workflow SHA: %s | Run: %s | Attempt: %s\n' "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            echo '```json'
+          } >> "$GITHUB_STEP_SUMMARY"
+          close_receipt() {
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap close_receipt EXIT
+          printf '%s' "$BASELINE" > "$RUNNER_TEMP/worker-env-fixtures.json"
+          python3 .github/scripts/worker_env_fixture_inverse.py "$RUNNER_TEMP/worker-env-fixtures.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
   deploy:
-    if: inputs.mode != 'worker-env-only'
+    if: inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse'
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       contents: 'read'
@@ -569,25 +593,38 @@ jobs:
 
       - name: Deploy Diarizer to GKE cluster using Helm
         if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.preserve_live_worker != true && inputs.worker_dry_run != true
+        timeout-minutes: 95
         env:
           DEPLOY_NAMESPACE: ${{ vars.ENV }}-omi-backend
+          DEPLOY_ENV: ${{ vars.ENV }}
           TARGET_CHART: ${{ steps.target.outputs.chart }}
           TARGET_VALUES: ${{ steps.target.outputs.values_file }}
           TARGET_VALUES_OVERLAY: ${{ steps.target.outputs.values_overlay }}
           TARGET_RELEASE: ${{ steps.target.outputs.release_name }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.image_digest }}
         run: |
           if [[ "$SERVICE" == "batch-pipeline-worker" ]]; then
             helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
               -f "./$TARGET_VALUES" --set-string "image.digest=${{ steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}"
           elif [[ "$SERVICE" == "diarizer-batch" ]]; then
-            # Same invocation as the lead-only install (backend/scripts/diarization_eval/
-            # batch_install.md): base values with the batch overlay stacked on top, the
-            # published digest pinned and the tag explicitly emptied (the chart prefers
-            # a validated digest), atomic so a failed upgrade rolls the release back.
-            helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
-              -f "./$TARGET_VALUES" -f "./$TARGET_VALUES_OVERLAY" \
-              --set-string image.tag= --set-string "image.digest=${{ steps.build.outputs.image_digest }}" \
-              --atomic --wait --timeout 15m
+            if [[ "$DEPLOY_ENV" == "prod" ]]; then
+              # The helper qualifies the external HPA metric while the fallback
+              # still serves, preserves the live pod template through the detach
+              # and 900-second Gateway drain, then applies this run's digest.
+              python3 .github/scripts/deploy_diarizer_batch.py \
+                --release "$TARGET_RELEASE" --namespace "$DEPLOY_NAMESPACE" \
+                --chart "./$TARGET_CHART" --base-values "./$TARGET_VALUES" \
+                --steady-values "./$TARGET_VALUES_OVERLAY" \
+                --drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml \
+                --hpa-values ./backend/charts/diarizer/prod_omi_diarizer_batch_hpa_values.yaml \
+                --shared-values ./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml \
+                --image-digest "$IMAGE_DIGEST"
+            else
+              helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
+                -f "./$TARGET_VALUES" -f "./$TARGET_VALUES_OVERLAY" \
+                --set-string image.tag= --set-string "image.digest=$IMAGE_DIGEST" \
+                --atomic --wait --timeout 15m
+            fi
           else
             helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
               -f "./$TARGET_VALUES" --set-string "image.tag=${{ steps.vars.outputs.short_sha }}"

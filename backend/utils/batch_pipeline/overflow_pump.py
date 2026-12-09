@@ -1,6 +1,6 @@
 """GPU-capacity overflow to batch STT vendors: one rule for every recording (SCA-5986).
 
-A GPU-capable unit that has waited for the GPU longer than ``BATCH_VENDOR_OVERFLOW_ENTER_SECONDS``
+Outside idle allowance processing, a GPU-capable unit that has waited for the GPU longer than ``BATCH_VENDOR_OVERFLOW_ENTER_SECONDS``
 moves to a vendor, oldest first, whatever its priority. The GPU keeps serving in priority order;
 the vendors take whatever has waited longest. A vendor takes a unit only into a free fleet-wide
 in-flight slot (``VendorHealthService.reserve_slot``), so overflow can never send a vendor more than its
@@ -34,6 +34,7 @@ import logging
 import time
 from typing import Any, Callable, cast
 
+from config.batch_pipeline import Priority
 from config.batch_pipeline_vendor_overflow import overflow_enabled, thresholds
 from config.policy import BatchUnitPolicy
 from database.batch_pipeline_store import AGED_READY_SCAN_LIMIT, is_admissible_ready
@@ -78,6 +79,8 @@ def movable(job: dict, now: float, cutoff: float) -> bool:
     return (
         bool(job)
         and job.get('state') == 'ready'
+        and job.get('priority') != Priority.BACKLOG
+        and not job.get('idle_backlog')
         and isinstance(job.get(OVERFLOW_LANGUAGE_FIELD), str)
         and bool(job[OVERFLOW_LANGUAGE_FIELD])
         and (job.get('compute_decision') or {}).get('outcome') == 'unattempted'

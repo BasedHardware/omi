@@ -180,3 +180,24 @@ def test_v3_desktop_env_is_created_when_missing():
     COMPOSER['_apply_conversations_v3_stage'](env)
     assert env['desktop_backend']['env']['CONVERSATIONS_V3_STAGE']['value'] == 'beta'
     assert env['desktop_backend']['env']['CONVERSATIONS_V3']['value'] == 'off'
+
+
+def test_batch_step0_bindings_are_prod_only():
+    environments = COMPOSER['compose_manifest']()['environments']
+    staging = COMPOSER['compose_staging'](inputs={'STAGING_REDIS_HOST': '10.0.0.7'})
+    for name in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
+        prod = environments['prod']['cloud_run']['services'][name]
+        assert prod['secrets']['GO_BATCH_SESSION_EDGE_KEY'] == {'secret': 'go-batch-session-edge-key', 'version': '1'}
+        assert prod['secrets']['GO_BATCH_SESSION_UID_ALLOWLIST'] == {
+            'secret': 'go-batch-session-uid-allowlist',
+            'version': '1',
+        }
+        local = environments['dev']['cloud_run']['services'][name]
+        staged = staging['cloud_run']['services'][name]
+        for key in ('GO_BATCH_WORKERD_URL', 'GO_BATCH_WORKERD_AUDIENCE'):
+            assert prod['env'][key]['value'] == 'https://workerd-intake.internal.omi.me'
+            assert key not in local['env']
+            assert staged['env'][key]['value'] == ''
+        for key in ('GO_BATCH_SESSION_EDGE_KEY', 'GO_BATCH_SESSION_UID_ALLOWLIST'):
+            assert key not in staged['secrets']
+            assert key not in local['secrets']

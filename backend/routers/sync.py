@@ -53,7 +53,7 @@ from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
 from database.batch_privacy_attempt import with_batch_privacy_attempt
-from utils.batch_pipeline import go_session
+from utils.batch_pipeline import go_session_intake
 from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX as GO_BATCH_STATUS_PREFIX
 from utils.sync.go_batch_status import read_go_sync_job_status
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -882,6 +882,12 @@ async def sync_local_files_v2(
         None, alias='X-Omi-Upload-Journal-Recovery', include_in_schema=False
     ),
     x_omi_upload_hold_age_ms: Optional[str] = Header(None, alias='X-Omi-Upload-Hold-Age-Ms', include_in_schema=False),
+    x_omi_upload_hold_duration_ms: Optional[str] = Header(
+        None, alias='X-Omi-Upload-Hold-Duration-Ms', include_in_schema=False
+    ),
+    x_omi_upload_post_release_wait_ms: Optional[str] = Header(
+        None, alias='X-Omi-Upload-Post-Release-Wait-Ms', include_in_schema=False
+    ),
     end_id: Optional[str] = Query(None),
     x_app_build: Optional[str] = Header(None, alias='X-App-Build', include_in_schema=False),
     x_omi_upload_wal_seal_age_ms: Optional[List[str]] = Header(
@@ -1389,7 +1395,10 @@ async def sync_local_files_v2(
                 content={'code': 'sync_repair_bundle_changed', 'detail': 'Retain the original complete local upload'},
             )
 
-        routing_pin = await go_session.admission_pin(uid)
+        try:
+            routing_pin = await go_session_intake.admission_pin(uid)
+        except go_session_intake.GoAdmissionUnavailable:
+            return sync_unavailable_response()
         session_pin = routing_pin if routing_pin.admits_go else None
         if session_pin is not None and (byok_enabled or not session_log_configured()):
             return sync_unavailable_response()
@@ -1677,6 +1686,8 @@ async def sync_local_files_v2(
                         upload_recovered,
                         upload_trace=x_omi_upload_trace,
                         received_at=capture_received_at,
+                        hold_duration_ms=x_omi_upload_hold_duration_ms,
+                        post_release_wait_ms=x_omi_upload_post_release_wait_ms,
                     )
                 if checkpoint_id and batch_response.status_code < 300 and not intake_evidence.batch_accepted:
                     await end_checkpoint.observe_existing_upload(

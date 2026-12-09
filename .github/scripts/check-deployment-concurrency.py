@@ -794,7 +794,7 @@ SURFACE_WRITERS = {
     "gcp_parakeet.yml": {"": "deploy-gke-parakeet-prod"},
 }
 # Modes a surface writer declares; every one of them takes the surface lock.
-SURFACE_MODES = {"gcp_diarizer.yml": ("standard", "worker-depth-only", "worker-env-only")}
+SURFACE_MODES = {"gcp_diarizer.yml": ("standard", "worker-depth-only", "worker-env-only", "worker-env-fixture-inverse")}
 # Build-only lanes of a surface writer: (mode, service, group). They write no prod surface.
 SURFACE_BUILD_LANES = {
     "gcp_diarizer.yml": ("publish-only", "batch-pipeline-worker", "publish-batch-pipeline-worker-prod-BRANCH"),

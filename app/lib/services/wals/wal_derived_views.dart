@@ -158,8 +158,7 @@ class WalDerivedViews {
       for (final bucket in _buckets) {
         bucket.invalidate();
       }
-      _syncing = null;
-      _invalidatePendingWork();
+      _invalidatePendingViews();
       _refusalSummary = null;
     }
   }
@@ -188,8 +187,7 @@ class WalDerivedViews {
     for (var i = 0; i < _buckets.length; i++) {
       if (old.membership[i]) _buckets[i].update(w, false, sortChanged: false);
     }
-    _syncing = null;
-    _invalidatePendingWork();
+    _invalidatePendingViews();
     _refusalSummary = null;
   }
 
@@ -298,12 +296,13 @@ class WalDerivedViews {
       }
     }
     _entries[w] = next;
-    _syncing = null;
-    _invalidatePendingWork();
+    _invalidatePendingViews();
     _refusalSummary = null;
   }
 
-  void _invalidatePendingWork() {
+  void _invalidatePendingViews() {
+    _syncing = null;
+    _legacyPending = null;
     _pendingWork = null;
     _stalledUploads = null;
     _pendingWorkTimer?.cancel();
@@ -319,11 +318,12 @@ class WalDerivedViews {
   }
 
   List<Wal> _list(int bucket, {bool newest = false}) => _buckets[bucket].list(newest ? _newestFirst : _byOrder);
-  int get legacyPendingCount => _buckets[0].members.length;
+  int get legacyPendingCount => legacyPending.length;
   int get syncedCount => _buckets[1].members.length;
   int get corruptedCount => _buckets[2].members.length;
   int get deletableCount => _buckets[5].members.length;
-  List<Wal> get legacyPending => _list(0);
+  List<Wal>? _legacyPending;
+  List<Wal> get legacyPending => _legacyPending ??= List.unmodifiable(_visibleSyncRows(_list(0), _hidden.containsKey));
   List<Wal> get synced => _list(1);
   List<Wal> get corrupted => _list(2);
   List<Wal> get uploaded => _list(3, newest: true);

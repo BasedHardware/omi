@@ -58,7 +58,11 @@ from database.account_deletion_transitions import (
 from database.firestore_cache import CachePolicy, get_or_fetch, invalidate
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.batch_privacy_masked_writes import masked_writes_enabled
-from database.batch_go_privacy import legacy_projection_enabled, push_owner_privacy, write_user_with_projection
+from database.batch_go_privacy import (
+    legacy_projection_enabled,
+    push_owner_privacy,
+    write_user_with_projection,
+)
 from google.api_core.exceptions import NotFound
 from database.firestore_tier_context import invalidate_subscription, observe_subscription
 from database.person_aliases import (

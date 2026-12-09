@@ -12,11 +12,13 @@ import json
 import logging
 import uuid
 
-from utils.observability.queue_flow import record_queue_rows
+from config import batch_idle_backlog
 from config.referral_campaign import GRANT_FIELD, campaign_enabled
 from config.support_credit import FIELD as SUPPORT_CREDIT_FIELD, enabled as support_credit_enabled
 from database._client import get_data_plane_firestore_client
+from config.policy.kill_switches import kill_switch
 from database.batch_pipeline_allowance_hold import STATE, OWNERS, enabled, restore_retry
+from utils.observability.queue_flow import record_queue_rows
 from utils.batch_pipeline.scheduler import Scheduler
 from utils.referral_campaign import effective_subscription_payload
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -28,8 +30,8 @@ OWNER_BATCH_SIZE = 100
 OWNER_CHECK_CONCURRENCY = 32
 
 
-def generation(snapshot: dict, now: float) -> str:
-    """Effective authority and its reset periods, never usage counters or content."""
+def _authority_inputs(snapshot: dict, now: float) -> tuple[list, object]:
+    """Effective authority (never usage counters or content) and the optional support credit."""
     subscription = snapshot.get('subscription') or {}
     end = subscription.get('current_period_end')
     valid = isinstance(end, (int, float)) and end >= now
@@ -46,23 +48,71 @@ def generation(snapshot: dict, now: float) -> str:
         else None
     )
     effective = effective_subscription_payload(subscription, grant, now=clock)
-    # The backfill day cap never parks batch units (it is enforced at sync upload),
-    # so allowance holds reset with the month, as before the cap existed.
-    reset_period = clock.strftime('%Y-%m')
-    value = [subscription, valid, promotions, grant_authority, effective, reset_period]
     # A support grant or revoke changes the generation, so held work is
     # re-offered to admission at the owner's next check, not the next month.
     # Like promotions, the kill switch gates it: re-enabling re-offers once.
     # Appended only when present, so an owner with no credit keeps the exact
     # generation it had before the credit existed (no deploy-time re-offer wave).
     support_credit = (snapshot.get(SUPPORT_CREDIT_FIELD) or None) if support_credit_enabled() else None
-    if support_credit is not None:
-        value.append(support_credit)
+    return [subscription, valid, promotions, grant_authority, effective], support_credit
+
+
+def _digest(value: list) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def generation(snapshot: dict, now: float) -> str:
+    """Effective authority and its reset periods, never usage counters or content."""
+    value, support_credit = _authority_inputs(snapshot, now)
+    # The backfill day cap never parks batch units (it is enforced at sync upload),
+    # so allowance holds reset with the month, as before the cap existed.
+    value.append(datetime.fromtimestamp(now, timezone.utc).strftime('%Y-%m'))
+    if support_credit is not None:
+        value.append(support_credit)
+    return _digest(value)
+
+
+def authority(snapshot: dict, now: float) -> str:
+    """The generation's inputs except the usage month (SCA-6157).
+
+    Equal authority across a changed generation means only the month rolled
+    over. The generation hash itself is unchanged, so deploying this cannot
+    cause a re-offer wave.
+    """
+    value, support_credit = _authority_inputs(snapshot, now)
+    if support_credit is not None:
+        value.append(support_credit)
+    return _digest(value)
+
+
+def rollover_hold_enabled() -> bool:
+    """On unless off: a usage-month rollover alone does not release held audio.
+
+    David, 2026-12-01: over-allowance audio stays parked until the owner
+    chooses to process it. Plan, grant and support-credit changes still
+    release. ``off`` restores the monthly re-offer.
+    """
+    return kill_switch('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', log=False)
+
+
+class Entitlement(tuple):
+    """``(generation, allowed)`` that also carries the period-free ``authority``.
+
+    A plain 2-tuple from an injected resolver still works; it has no authority,
+    so the controller cannot tell a rollover apart and keeps releasing.
+    """
+
+    authority: str | None
+
+    def __new__(cls, current: str, allowed: bool, authority_value: str | None = None):
+        made = super().__new__(cls, (current, allowed))
+        made.authority = authority_value
+        return made
+
+
 class AllowanceHolds:
-    def __init__(self, store, entitlement):
+    def __init__(self, store, entitlement, *, idle_until=0.0):
+        self.idle_until = idle_until
         self.store = store
         # Returns (generation, eligible). Resolver failures raise, leaving the
         # generation unacknowledged, so a transport fault cannot strand a month.
@@ -151,27 +201,43 @@ class AllowanceHolds:
             # While draining an acknowledged generation, no repeated funded
             # allowance RPC per page. Dispatch still reauthorizes every unit.
             if not owner.get('draining'):
-                current, allowed = self.entitlement(owner['owner_id'], now, owner.get('generation'))
+                result = self.entitlement(owner['owner_id'], now, owner.get('generation'))
+                current, allowed = result
+                period_free = getattr(result, 'authority', None)
 
                 def acknowledge(tx):
                     row = tx.get(OWNERS, key)
                     if row.get('token') != token:
                         return None
                     changed = current != row.get('generation')
+                    # Same authority, different generation: only the usage month
+                    # rolled over. Acknowledge it without re-offering held audio.
+                    rollover = changed and period_free is not None and row.get('authority') == period_free
                     row.update(
                         generation=current,
-                        draining=changed and allowed,
+                        draining=changed and allowed and not (rollover and rollover_hold_enabled()),
                         after=None,
                         cutoff=now,
                         release_revision=row['revision'],
                     )
+                    if period_free is not None:
+                        row['authority'] = period_free
                     tx.put(OWNERS, key, row)
                     return row
 
                 owner = self.store.run(acknowledge)
                 if owner is None:
                     return 0
-            segments = self.store.allowance_page(key, owner.get('after'), page_size) if owner.get('draining') else []
+            idle = not owner.get('draining') and now < self.idle_until and batch_idle_backlog.enabled()
+            if idle:
+                page_size = min(page_size, batch_idle_backlog.RELEASE_PAGE)
+                segments = self.store.allowance_page(
+                    key, owner.get('idle_after'), page_size, before=batch_idle_backlog.capture_cutoff(now)
+                )
+            else:
+                segments = (
+                    self.store.allowance_page(key, owner.get('after'), page_size) if owner.get('draining') else []
+                )
             released, after = 0, owner.get('after')
             for segment in segments:
 
@@ -183,6 +249,12 @@ class AllowanceHolds:
                     if job.get('state') != STATE or job.get('owner_key') != key:
                         return None
                     cursor = [job['capture_at'], job['segment_id']]
+                    if idle:
+                        if not batch_idle_backlog.enabled():
+                            return cursor, False
+                        if (job.get('idle_backlog') or {}).get('releases', 0) >= 3:
+                            return cursor, None
+                        return cursor, Scheduler.release_backlog_in_transaction(tx, job, now)
                     # A new refusal in this generation must not be reoffered
                     # indefinitely while a large owner's earlier page drains.
                     if job['allowance_held_at'] > owner['cutoff']:
@@ -201,7 +273,12 @@ class AllowanceHolds:
                     after, changed = outcome
                     if not changed:
                         record_queue_rows('batch_allowance', 'noop')
-                    released += changed
+                    if changed is None:
+                        from utils.batch_pipeline.idle_promote import CHURN
+
+                        CHURN.inc()
+                    else:
+                        released += changed
 
             def finish(tx):
                 row = tx.get(OWNERS, key)
@@ -211,7 +288,12 @@ class AllowanceHolds:
                 if not row.get('held_count'):
                     row['active'] = False
                 row.update(
-                    after=after, draining=more, token='', lease_until=0.0, check_at=now if more else now + CHECK_SECONDS
+                    after=None if idle else after,
+                    idle_after=after if idle and more else None,
+                    draining=more and not idle,
+                    token='',
+                    lease_until=0.0,
+                    check_at=now if more else now + CHECK_SECONDS,
                 )
                 tx.put(OWNERS, key, row)
 
@@ -222,7 +304,7 @@ class AllowanceHolds:
             raise
 
 
-def entitlement(uid: str, now: float, previous: str | None) -> tuple[str, bool]:
+def entitlement(uid: str, now: float, previous: str | None) -> Entitlement:
     # Serving imports this controller before any owner needs entitlement IO.
     # Keep the billing/provider dependency graph at its admission boundary.
     from utils.stt_cap_dispatch import funded_allowance
@@ -238,9 +320,10 @@ def entitlement(uid: str, now: float, previous: str | None) -> tuple[str, bool]:
         raise RuntimeError('allowance owner unavailable')
     data = snapshot.to_dict()
     current = generation(data, now)
+    period_free = authority(data, now)
     if current == previous:
-        return current, False
+        return Entitlement(current, False, period_free)
     allowance = funded_allowance(uid, lane='batch', support_credit=data.get(SUPPORT_CREDIT_FIELD))
     if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
         raise RuntimeError('allowance unavailable')
-    return current, allowance.managed
+    return Entitlement(current, allowance.managed, period_free)

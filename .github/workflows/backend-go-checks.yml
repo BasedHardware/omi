@@ -9,7 +9,6 @@ on:
     paths:
       - "backend-go/**"
       - "backend/**/*.py"
-      - "backend/testing/finalization_replay/**"
       - ".github/scripts/go_port_tasks.py"
       - ".github/scripts/test_go_port_tasks.py"
       - ".github/workflows/backend-go-checks.yml"
@@ -26,7 +25,6 @@ on:
     paths:
       - "backend-go/**"
       - "backend/**/*.py"
-      - "backend/testing/finalization_replay/**"
       - ".github/scripts/go_port_tasks.py"
       - ".github/scripts/test_go_port_tasks.py"
       - ".github/workflows/backend-go-checks.yml"
@@ -55,21 +53,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      issues: write
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
     outputs:
-      # Main pushes publish tasks; keep their Go-check gate closed.
+      # Main pushes no longer publish replay follow-ups; keep their Go-check gate closed.
       go_changed: ${{ github.event_name == 'push' && 'false' || steps.scope.outputs.go_changed }}
       has_candidates: ${{ steps.scope.outputs.has_candidates }}
     steps:
@@ -144,95 +129,13 @@ jobs:
           candidates = [json.loads(line) for line in lines if line]
           Path(sys.argv[2]).write_text(json.dumps(candidates), encoding="utf-8")
           if candidates:
-              print(f"Found {len(candidates)} mapped Python PR(s) to replay")
+              print(f"Found {len(candidates)} mapped Python PR(s)")
           PY
           if [[ -s "$RUNNER_TEMP/port-candidates.ndjson" ]]; then
             echo "has_candidates=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Test the port generator and mapped paths
         run: python -m unittest discover -s .github/scripts -p test_go_port_tasks.py -v
-      - uses: actions/setup-go@v7
-        if: steps.scope.outputs.has_candidates == 'true'
-        with:
-          go-version-file: backend-go/go.mod
-          cache-dependency-path: backend-go/go.sum
-      - uses: actions/setup-java@v5
-        if: steps.scope.outputs.has_candidates == 'true'
-        with:
-          distribution: temurin
-          java-version: "21"
-      - name: Install firebase-tools
-        if: steps.scope.outputs.has_candidates == 'true'
-        run: npm install -g firebase-tools@15
-      - uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
-        if: steps.scope.outputs.has_candidates == 'true'
-        with:
-          # v7.4 resolves an exact version offline; 7.5 and later fetch the
-          # astral-sh/versions manifest on every install and hard-fail CI when
-          # that single request blips. Matches backend/Dockerfile UV_VERSION.
-          version: "0.11.13"
-          enable-cache: true
-          cache-dependency-glob: backend/pylock.toml
-      - name: Compare replay results at each merge and first parent
-        if: steps.scope.outputs.has_candidates == 'true'
-        env:
-          TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable
-        run: |
-          set -euo pipefail
-          generator="$GITHUB_WORKSPACE/.github/scripts/go_port_tasks.py"
-          replay="$GITHUB_WORKSPACE/backend-go/tools/replay/test.sh"
-          scratch=$(mktemp -d "$RUNNER_TEMP/go-port-replay.XXXXXXXX")
-          worktree="$scratch/worktree"
-          cleanup() {
-            if [[ -d "$worktree" ]]; then
-              git worktree remove --force "$worktree"
-            fi
-            rm -rf "$scratch"
-          }
-          trap cleanup EXIT
-
-          replay_at() {
-            local sha=$1
-            local reports="$scratch/$sha"
-            [[ ! -f "$reports/gaps.json" ]] || return 0
-            git worktree add --quiet --detach "$worktree" "$sha"
-            (
-              cd "$worktree/backend"
-              ./scripts/sync-python-deps.sh
-              .venv/bin/python -c "import tiktoken; tiktoken.encoding_for_model('text-embedding-3-large')"
-            )
-            # Use the current wrapper with the target tree's source and corpus.
-            # Older commits predate the wrapper's value-free report mode.
-            REPLAY_TASK_OUTPUT_DIR="$reports" "$replay" "$worktree/backend-go"
-            git worktree remove --force "$worktree"
-          }
-
-          : > "$scratch/tasks.ndjson"
-          while IFS= read -r candidate; do
-            pr=$(jq -r '.pr' <<< "$candidate")
-            sha=$(jq -r '.merge_sha' <<< "$candidate")
-            parent=$(git rev-parse "$sha^1")
-            title=$(jq -r '.title' <<< "$candidate")
-            changed_count=$(jq -r '.changed_files' <<< "$candidate")
-            replay_at "$parent"
-            replay_at "$sha"
-            python "$generator" --pr "$pr" --pr-title="$title" --merge-sha "$sha" --parent-sha "$parent" \
-              --changed-files "$changed_count" \
-              --oracle-report "$scratch/$sha/parity.json" \
-              --oracle-report "$scratch/$sha/gaps.json" \
-              --parent-report "$scratch/$parent/parity.json" \
-              --parent-report "$scratch/$parent/gaps.json" \
-              < "$RUNNER_TEMP/pr-$pr-files.json" >> "$scratch/tasks.ndjson"
-          done < "$RUNNER_TEMP/port-candidates.ndjson"
-          jq -s 'add // []' "$scratch/tasks.ndjson" > "$RUNNER_TEMP/go-port-tasks.json"
-      - name: Publish replay follow-ups
-        if: steps.scope.outputs.has_candidates == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          python .github/scripts/go_port_tasks.py --publish "$REPO" --summary "$GITHUB_STEP_SUMMARY" \
-            < "$RUNNER_TEMP/go-port-tasks.json"
 
   port-task-tests:
     if: >-
@@ -272,6 +175,17 @@ jobs:
           go_changed=$(python .github/scripts/go_port_tasks.py --scope-only --changed-files "$changed_count" < "$RUNNER_TEMP/pr-files.json")
           if [[ "$go_changed" == true ]]; then
             echo "go_changed=true" >> "$GITHUB_OUTPUT"
+          fi
+          mapped=$(python .github/scripts/go_port_tasks.py --mapped-only --changed-files "$changed_count" < "$RUNNER_TEMP/pr-files.json")
+          if jq -e 'length > 0' <<< "$mapped" > /dev/null; then
+            jq -r 'to_entries[] | .key as $family | .value[] | "::warning file=\(.),title=Go-mapped (\($family))::backend-go mirrors this file. Port the behavior in this PR or say in the PR body why Go needs no change."' <<< "$mapped"
+            {
+              echo "## Go-mapped Python files"
+              echo
+              echo "Listed in backend-go/docs/port-map.yaml. Backend Go Checks runs make check. The ordinary-sync replay harness is deleted, so this check does not replay it."
+              echo
+              jq -r 'to_entries[] | .key as $family | .value[] | "- `\(.)` (\($family))"' <<< "$mapped"
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Test the port generator and mapped paths
         run: python -m unittest discover -s .github/scripts -p test_go_port_tasks.py -v
@@ -329,23 +243,3 @@ jobs:
           TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable
           TEST_FIRESTORE_REQUIRED: "1"
         run: make check
-      - uses: actions/setup-python@v6
-        with:
-          python-version-file: backend/.python-version
-      - uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
-        with:
-          # v7.4 resolves an exact version offline; 7.5 and later fetch the
-          # astral-sh/versions manifest on every install and hard-fail CI when
-          # that single request blips. Matches backend/Dockerfile UV_VERSION.
-          version: "0.11.13"
-          enable-cache: true
-          cache-dependency-glob: backend/pylock.toml
-      - name: Install locked Python replay dependencies
-        working-directory: backend
-        run: |
-          ./scripts/sync-python-deps.sh
-          .venv/bin/python -c "import tiktoken; tiktoken.encoding_for_model('text-embedding-3-large')"
-      - name: Replay Python and Go finalization
-        env:
-          TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable
-        run: ./tools/replay/test.sh
