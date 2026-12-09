@@ -11,7 +11,7 @@ Verifies:
 Usage:
     cd backend && python -m tests.eval.test_proactive_tools_eval
 
-Requires OPENAI_API_KEY in environment.
+Requires OMI_PROACTIVE_EVAL_OPENAI_API_KEY in environment.
 """
 
 import json
@@ -19,15 +19,16 @@ import os
 import sys
 from typing import List, Dict, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 from langchain_openai import ChatOpenAI
 
 # ---------------------------------------------------------------------------
 # LLM clients
 # ---------------------------------------------------------------------------
-llm_mini = ChatOpenAI(model="gpt-4.1-mini")
-llm_judge = ChatOpenAI(model="gpt-5.1")
+_eval_key = SecretStr(os.environ["OMI_PROACTIVE_EVAL_OPENAI_API_KEY"])
+llm_mini = ChatOpenAI(model="gpt-4.1-mini", api_key=_eval_key)
+llm_judge = ChatOpenAI(model="gpt-5.1", api_key=_eval_key)
 
 
 # ---------------------------------------------------------------------------
