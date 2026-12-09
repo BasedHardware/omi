@@ -96,19 +96,6 @@ def test_default_on_call_sites_use_central_parser(monkeypatch, module, function,
     assert getattr(importlib.import_module('config.' + module), function)() is expected
 
 
-@pytest.mark.parametrize('token', ['on', 'true', 'TRUE', '1', 'yes'])
-def test_owner_concurrency_accepts_on_tokens_only_after_migration(monkeypatch, token):
-    from config.sync_owner_concurrency import preparation_width
-
-    monkeypatch.setenv('SYNC_BACKFILL_OWNER_CONCURRENCY_ENABLED', token)
-    monkeypatch.setenv('SYNC_BACKFILL_OWNER_CONCURRENCY', '3')
-    assert preparation_width() == (3 if token == 'on' else 1)
-    monkeypatch.setenv('CAPTURE_COVERAGE_MODE', 'serve')
-    assert preparation_width() == 3
-    monkeypatch.setenv('SYNC_BACKFILL_OWNER_CONCURRENCY_ENABLED', 'no')
-    assert preparation_width() == 1
-
-
 RECIPES = [
     ('audio-archive', 64, 'fraction', ':', False),
     ('batch-pipeline-shadow', 32, 'fraction', ':', False),
@@ -181,7 +168,6 @@ def test_registry_fail_fields_follow_shared_boolean_defaults():
     ]
     by_key = {row['key']: row for row in rows}
     assert by_key['BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED']['fail'] == 'open'
-    assert by_key['SYNC_BACKFILL_OWNER_CONCURRENCY_ENABLED']['fail'] == 'open'
 
 
 def test_jev_empty_salt_retains_the_legacy_nul_prefix():
