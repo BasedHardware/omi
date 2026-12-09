@@ -46,10 +46,11 @@ EXIT_REFUSED = 2
 _PS_CAP_SECONDS = 2.0
 # Verification reads are observations, not waits. They get a bounded budget of
 # their own after the shutdown deadline, so one stalled ps cannot turn a cleanup
-# that is already proven into a reported failure. A single `ps -axww -E` read
-# was measured stalling 2.7s once in ~800 reads here, and a stall of that size
-# cannot fit inside the reserve the wait phases leave behind.
-_PROOF_READ_SECONDS = 2.5
+# that is already proven into a reported failure. A single `ps -axww -E` read was
+# measured stalling 2.7s once in ~800 reads here, so one proof attempt must be
+# allowed to outlast that stall; a retry still fits inside the phase budget.
+_PROOF_ATTEMPT_SECONDS = 3.5
+_PROOF_READ_SECONDS = 5.0
 _PS_ATTEMPTS = 2
 
 _STOP = {"requested": False, "signal": signal.SIGTERM}
@@ -82,22 +83,24 @@ def _ps_timeout() -> float | None:
     """Timeout for one ps read. None means the read must not start.
 
     Waiting for an owned process to die is bounded by the shutdown deadline.
-    Reading the table is not a wait, so the final verification keeps its own
+    Reading the table is not a wait, so the final verification runs on its own
     bounded read budget: macOS `ps` occasionally stalls for seconds when it
-    meets a process in a transient state, and that transient read failure must
-    not be reported as a surviving process.
+    meets a process in a transient state, and that stall must not be reported as
+    a surviving process. The proof window, not the leftover wait time, is what
+    bounds a verification attempt.
     """
     now = time.monotonic()
     if _DEADLINE["at"] is None:
         return _PS_CAP_SECONDS
-    remaining = _DEADLINE["at"] - now
-    if remaining <= 0:
-        proof_until = _DEADLINE["proof_until"]
-        if proof_until is None:
-            return None
+    proof_until = _DEADLINE["proof_until"]
+    if proof_until is not None:
         remaining = proof_until - now
         if remaining <= 0:
             return None
+        return min(_PROOF_ATTEMPT_SECONDS, remaining)
+    remaining = _DEADLINE["at"] - now
+    if remaining <= 0:
+        return None
     return min(_PS_CAP_SECONDS, remaining)
 
 
@@ -106,8 +109,9 @@ def _ps(args: list[str], *, missing_ok: bool) -> bytes | None:
 
     A timed-out read is retried inside the remaining read budget. `ps -E` also
     exits nonzero after printing the rows it could read when another user's
-    environment is unreadable, so its exit status is not a veto over rows that
-    are present.
+    environment is unreadable, so a nonzero environment read keeps those rows
+    instead of discarding a table that is present. Reads that do not ask for the
+    environment stay strict: a nonzero exit means the table is unreadable.
     """
     for _ in range(_PS_ATTEMPTS):
         timeout = _ps_timeout()
@@ -125,7 +129,9 @@ def _ps(args: list[str], *, missing_ok: bool) -> bytes | None:
         except OSError:
             return None
         if completed.stdout:
-            return completed.stdout
+            if completed.returncode == 0 or "-E" in args:
+                return completed.stdout
+            return b"" if missing_ok else None
         if completed.returncode == 0:
             return b""
         return b"" if missing_ok else None

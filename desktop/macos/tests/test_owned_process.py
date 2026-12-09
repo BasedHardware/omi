@@ -521,11 +521,13 @@ raise SystemExit(2)
         """ps -E exits nonzero for another user's unreadable environment.
 
         The rows it did print are still evidence for processes this user owns,
-        so they are kept; an empty failing read still means "unreadable".
+        so they are kept. A read that does not ask for the environment stays
+        strict: nonzero means unreadable, even when it printed some rows.
         """
         mod = self._module("owned_process_nonzero")
         rows = b"    1     0     1\n  100     1   100\n"
         args = ["ps", "-axww", "-E", "-o", "pid=", "-o", "command="]
+        snapshot_args = ["ps", "-ax", "-o", "pid=", "-o", "ppid=", "-o", "pgid="]
         real_run = subprocess.run
         try:
             subprocess.run = lambda *a, **k: subprocess.CompletedProcess(args, 1, rows, b"denied")
@@ -533,10 +535,35 @@ raise SystemExit(2)
             subprocess.run = lambda *a, **k: subprocess.CompletedProcess(args, 1, b"", b"denied")
             self.assertIsNone(mod._ps(args, missing_ok=False))
             self.assertEqual(mod._ps(args, missing_ok=True), b"")
+            subprocess.run = lambda *a, **k: subprocess.CompletedProcess(snapshot_args, 1, rows, b"denied")
+            self.assertIsNone(mod._ps(snapshot_args, missing_ok=False))
             subprocess.run = lambda *a, **k: subprocess.CompletedProcess(args, 0, b"", b"")
             self.assertEqual(mod._ps(args, missing_ok=False), b"")
         finally:
             subprocess.run = real_run
+
+    def test_timed_out_proof_attempt_is_retried(self):
+        """A read that times out is retried on the proof read budget."""
+        mod = self._module("owned_process_timed_out")
+        receipt = self._settled_receipt(mod, "9c" * 16)
+        real_run = mod.subprocess.run
+        seen = {"tables": 0, "timeouts": 0}
+
+        def timed_out_once(args, **kwargs):
+            if args[:2] == ["ps", "-axww"]:
+                seen["tables"] += 1
+                if seen["tables"] == 2 and seen["timeouts"] == 0:
+                    seen["timeouts"] += 1
+                    raise subprocess.TimeoutExpired(args, kwargs.get("timeout"))
+            return real_run(args, **kwargs)
+
+        mod.subprocess.run = timed_out_once
+        try:
+            self.assertTrue(mod.reap(receipt, signal.SIGTERM, 0.2))
+        finally:
+            mod.subprocess.run = real_run
+        self.assertEqual(seen["timeouts"], 1)
+        self.assertEqual(seen["tables"], 3)
 
     def test_parent_death_during_startup(self):
         marker = f"owned-early-{os.getpid()}-{time.time_ns()}"
