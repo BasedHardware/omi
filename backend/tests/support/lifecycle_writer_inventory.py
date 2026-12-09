@@ -4688,15 +4688,6 @@ FIELD_SITES = {
         ('precache_audio_files', 'status', "'started'", ('audio_file_count', 'status')),
         ('precache_audio_files', 'status', "'started'", ('audio_file_count', 'status')),
     ],
-    'utils/sync/processing_hold.py': [
-        (
-            'settlement_patch',
-            'summary_due_at',
-            "existing.get('summary_due_at', accepted + summary_delivery.summary_deadline_seconds(existing))",
-            ('summary_due_at',),
-        ),
-        ('settlement_patch', 'summary_first_pending_at', 'accepted', ('summary_first_pending_at',)),
-    ],
     'utils/sync/retired_handle_ack.py': [
         (
             'get_retired_handle_ack.read',

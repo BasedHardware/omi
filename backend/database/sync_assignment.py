@@ -5,7 +5,6 @@ from typing import Any
 import os
 import time
 from google.cloud import firestore
-from google.api_core.exceptions import AlreadyExists
 import config.speaker_match_scores as match_scores
 from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD, OPEN_LOOP_EXTRACTIONS_FIELD
 
@@ -113,12 +112,9 @@ def run_sync_assignment(
     full_ids: frozenset[str],
     *,
     retry_contention: bool = False,
-    try_source_create: bool = False,
 ):
     from database.transcript_pointer import run_preloaded_transactional as run_transactional
     from database.firestore_transaction_retry import run_with_transaction_contention_retry
-
-    from utils.sync.assignment import SyncAssignmentCreateRequiresLookup
 
     use_sdk_retries = (
         not retry_contention
@@ -137,12 +133,6 @@ def run_sync_assignment(
             operation_name='sync_assignment',
         )
 
-    if try_source_create and not full_ids:
-        try:
-            return run(try_source_create=True)
-        except (AlreadyExists, SyncAssignmentCreateRequiresLookup):
-            # A rejected create leaves all assignment and index writes unapplied.
-            pass
     return run()
 
 
