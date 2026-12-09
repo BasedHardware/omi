@@ -185,6 +185,11 @@ worker:
   strictVadShadowPercent: 10
   apiUrl: https://backend-sync-hhibjajaja-uc.a.run.app
   audience: https://backend-sync-hhibjajaja-uc.a.run.app
+  # Go Batch compute lease client (SCA-4373): drains GPU-routed Go Batch chunks alongside Python.
+  # Rollback: goComputeEnabled: "0" (values-only Helm roll).
+  goComputeEnabled: "1"
+  goComputeUrl: https://workerd-intake.internal.omi.me
+  goComputeAudience: https://workerd-intake.internal.omi.me
   emptyAsrRecoveryEnabled: true
   emptyAsrDispositionEnabled: true
   headPriorityEnabled: true

@@ -1496,3 +1496,27 @@ def test_cpu_canary_refuses_balanced_pools():
         *CPU_CANARY_ON,
     )
     assert result.returncode != 0 and 'balancedPools off' in result.stderr
+
+
+def test_prod_renders_go_compute_polling_and_default_keeps_it_off():
+    default_result = render(*enabled_arguments())
+    assert default_result.returncode == 0, default_result.stderr
+    assert 'BATCH_PIPELINE_GO_COMPUTE_ENABLED' not in default_result.stdout
+
+    prod_result = render_prod()
+    assert prod_result.returncode == 0, prod_result.stderr
+    docs = [doc for doc in yaml.safe_load_all(prod_result.stdout) if doc]
+    env = env_by_name(by_name(docs, 'Deployment')['synthetic-worker'])
+    assert env['BATCH_PIPELINE_GO_COMPUTE_ENABLED']['value'] == '1'
+    assert env['BATCH_PIPELINE_GO_COMPUTE_URL']['value'] == 'https://workerd-intake.internal.omi.me'
+    assert env['BATCH_PIPELINE_GO_COMPUTE_AUDIENCE']['value'] == 'https://workerd-intake.internal.omi.me'
+
+    missing_url = render(*enabled_arguments(), '--set-string', 'worker.goComputeEnabled=1,worker.goComputeAudience=aud')
+    assert missing_url.returncode != 0 and 'worker.goComputeUrl is required' in missing_url.stderr
+
+    missing_aud = render(
+        *enabled_arguments(),
+        '--set-string',
+        'worker.goComputeEnabled=1,worker.goComputeUrl=https://workerd-intake.internal.omi.me',
+    )
+    assert missing_aud.returncode != 0 and 'worker.goComputeAudience is required' in missing_aud.stderr
