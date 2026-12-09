@@ -498,6 +498,33 @@ def test_gemini_embed_query_still_raises_when_the_gateway_owns_the_route(monkeyp
             clients.gemini_embed_query('q')
 
 
+@pytest.mark.asyncio
+async def test_gateway_embeddings_recovers_after_one_second_of_connection_refusals(monkeypatch):
+    now = 0.0
+    dial_times = []
+
+    async def advance_clock(delay):
+        nonlocal now
+        now += delay
+
+    def respond(request):
+        dial_times.append(now)
+        if now < 1.0:
+            raise httpx.ConnectError('gateway is restarting')
+        return httpx.Response(200, json={'data': [{'embedding': [0.5]}]})
+
+    monkeypatch.setattr(gateway_client, 'time', SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(gateway_client, 'random', SimpleNamespace(uniform=lambda low, high: low))
+    monkeypatch.setattr(asyncio, 'sleep', advance_clock)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(gateway_client, 'get_llm_gateway_client', lambda: client)
+        monkeypatch.setattr(gateway_client, 'get_llm_gateway_semaphore', lambda: asyncio.Semaphore(1))
+        assert await gateway_client.ainvoke_openai_embeddings_gateway(['document']) == [[0.5]]
+
+    assert len(dial_times) == 3
+    assert dial_times[1] < 1.0 <= dial_times[2]
+
+
 @pytest.mark.parametrize('async_call', [False, True])
 @pytest.mark.parametrize(
     'scenario', ['recover', 'client_error', 'server_error', 'expired', 'exhausted', 'read_timeout', 'query', 'mixed']

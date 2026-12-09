@@ -576,14 +576,14 @@ def entries():
             covered_by=('database.batch_pipeline_store.pending_page',),
             reason='thin store adapter delegates unchanged query arguments to the named query builder',
             expect_observed=False,
-            body_digest='b7bcced82f592d8f14f8cdae8f7bde59e27b63c90e165ec175b762e30876cb5c',
+            body_digest='3db149e26c3623c3c53e21d91df9cd241926dc225f270e7cfb417be615a4ce00',
         ),
         DriverEntry(
             'database.batch_pipeline_store.pending_page',
             base={'owner_key': 'owner-hash'},
-            domains={'namespace': namespaces},
+            domains={'namespace': namespaces, 'after': [None, (0.0, 'synthetic-cursor')]},
             neutrals={
-                'limit': (129, 'first_pending shape; only the bounded stale-head page size differs'),
+                'limit': (160, 'bounded pending prefix or continuation'),
                 'transaction': (None, 'transaction binding only, no shape change'),
             },
         ),

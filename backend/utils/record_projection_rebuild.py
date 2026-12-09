@@ -215,7 +215,7 @@ def _wake_v3(uid: str, cid: str) -> None:
     """Re-arm v3 for a repaired row; ``mark_pending`` skips anything that is not a live recording."""
     from utils.conversations.v3 import triggers as v3_triggers
 
-    v3_triggers.changed(uid, cid)
+    v3_triggers.changed(uid, cid, source='playback_rebuild')
 
 
 def run_sweep(*, budget, client, report):

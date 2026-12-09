@@ -34,7 +34,6 @@ from google.protobuf import timestamp_pb2
 from config.backend_sync_workers import is_staging_sync_service
 from database import speaker_evidence_verification as verification
 from utils.log_sanitizer import sanitize
-from utils.sync.backfill_order import direct_schedule_at
 
 logger = logging.getLogger(__name__)
 
@@ -532,7 +531,7 @@ def enqueue_sync_job(payload: Dict[str, Any], *, dispatch_attempt: int = 0, sche
         if sequencer_epoch is None or dispatch_attempt < 0:
             raise ValueError('sync job dispatch attempt requires a sequencer epoch and a positive value')
         task_id += f'-d{dispatch_attempt}'
-    _enqueue_sync_job_routed(payload, task_id, schedule_at if schedule_at is not None else direct_schedule_at(payload))
+    _enqueue_sync_job_routed(payload, task_id, schedule_at)
 
 
 def _enqueue_sync_job_routed(payload: Dict[str, Any], task_id: str, schedule_at: Optional[int]) -> None:
@@ -567,28 +566,6 @@ def enqueue_sync_job_budget_replacement(payload: Dict[str, Any], schedule_at: in
     if not sync_job_payload_keys_valid(payload):
         raise ValueError('sync job payload does not match the durable worker schema')
     _enqueue_sync_job_routed(payload, f"{payload['job_id']}-rb{schedule_at}", schedule_at)
-
-
-def enqueue_sync_uid_wake(uid: str, uid_hash: str, deadline: int) -> None:
-    """Wake a cutover-delayed UID without occupying a worker during the wait."""
-    handler = _handler_url()
-    if not handler.endswith('/v2/sync-jobs/run'):
-        raise RuntimeError('sync task handler URL is not the expected v2 route')
-    wake_url = handler.removesuffix('/v2/sync-jobs/run') + '/v2/sync-backfill-sequencer/wake'
-    # A backfill wake must not spend the fresh queue's dispatch budget new recordings need
-    # (2026-11-16 fresh-vs-backlog audit). Same handler; only the delivering queue moves.
-    queue = os.getenv('SYNC_TASKS_QUEUE', '')
-    backfill_queue = os.getenv('SYNC_BACKFILL_TASKS_QUEUE', '').strip()
-    if backfill_queue and is_sync_backfill_routing_enabled():
-        queue = backfill_queue
-    enqueue_named_task(
-        queue,
-        wake_url,
-        f'sbu-{uid_hash}-{deadline}',
-        {'uid': uid},
-        audience=_oidc_audience(),
-        schedule_at=deadline,
-    )
 
 
 def enqueue_audio_merge_job(payload: Dict[str, Any]) -> None:
