@@ -315,6 +315,14 @@ def _write_routed_revision_checkpoint(
     )
 
 
+def _refresh_routed_revision_checkpoint(
+    runner: Runner, release: str, namespace: str
+) -> int:
+    revision = _current_release_revision(runner, release, namespace)
+    _write_routed_revision_checkpoint(runner, release, namespace, revision)
+    return revision
+
+
 def _delete_routed_revision_checkpoint(runner: Runner, release: str, namespace: str) -> None:
     _run(
         runner,
@@ -1050,6 +1058,10 @@ def deploy(
             monotonic=monotonic,
             sleep=sleep,
         )
+        routed_revision_checkpoint = _refresh_routed_revision_checkpoint(
+            runner, release, namespace
+        )
+        detached_revision_checkpoint = None
         fallback_is_live = True
         detached_checkpoint_recovered = True
     elif fallback_is_live:
@@ -1233,6 +1245,7 @@ def deploy(
                     monotonic=monotonic,
                     sleep=sleep,
                 )
+                _refresh_routed_revision_checkpoint(runner, release, namespace)
             except Exception as restore_error:
                 raise RuntimeError(
                     f"drain failed ({drain_error}); fallback route restoration failed ({restore_error})"
@@ -1278,6 +1291,7 @@ def deploy(
                     monotonic=monotonic,
                     sleep=sleep,
                 )
+                _refresh_routed_revision_checkpoint(runner, release, namespace)
             except Exception as restore_error:
                 raise RuntimeError(
                     "steady rollout failed "

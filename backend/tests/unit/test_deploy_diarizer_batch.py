@@ -585,8 +585,32 @@ def test_final_hpa_failure_restores_detached_images_before_routing_fallback(monk
     assert runtime.rollback_revision == 4
     assert runtime.deployments[FALLBACK]["spec"]["replicas"] == 1
     assert not runtime.routing_detached
-    assert runtime.checkpoint_revision == 3
-    assert runtime.checkpoint_detached_revision == 4
+    assert runtime.checkpoint_revision == runtime.current_revision
+    assert runtime.checkpoint_detached_revision is None
+
+
+def test_recovered_route_checkpoint_prevents_replaying_rollback_when_metric_stays_missing(monkeypatch):
+    monkeypatch.setattr(deploy_batch, "HPA_WAIT_SECONDS", 20)
+    runtime = FakeRuntime(fail_hpa_after_final=True)
+    elapsed = [0.0]
+    sleep = lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds)
+
+    with pytest.raises(TimeoutError, match="has not reported the external queue metric"):
+        deploy(runtime, monotonic=lambda: elapsed[0], sleep=sleep)
+
+    assert runtime.checkpoint_revision == runtime.current_revision
+    assert runtime.checkpoint_detached_revision is None
+    mutations_after_recovery = [
+        call for call in runtime.calls if call[:2] in (["helm", "upgrade"], ["helm", "rollback"])
+    ]
+
+    runtime.external_metric_ready = False
+    runtime.external_metric_reads = 0
+    with pytest.raises(RuntimeError, match="external HPA metric .* is empty or unavailable"):
+        deploy(runtime, monotonic=lambda: elapsed[0], sleep=sleep)
+
+    mutations_after_retry = [call for call in runtime.calls if call[:2] in (["helm", "upgrade"], ["helm", "rollback"])]
+    assert mutations_after_retry == mutations_after_recovery
 
 
 @pytest.mark.parametrize("pending_final_revision", [False, True])

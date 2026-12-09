@@ -154,8 +154,10 @@ routed Helm revision in a namespaced checkpoint ConfigMap, then records the
 detached Helm revision before starting the final image upgrade. If that upgrade
 is interrupted, recovery restores the checkpointed images while routing remains
 detached, verifies image parity, and only then restores shared routing. The
-checkpoint is removed only after final HPA qualification and fallback retirement
-succeed. A timeout,
+checkpoint is refreshed to that verified routed revision after recovery, so a
+retry with an unavailable HPA metric leaves routing in place without replaying
+rollback. It is removed only after final HPA qualification and fallback
+retirement succeed. A timeout,
 missing metric sample, unattached Gateway policy, or unavailable NEG/backend-service
 read fails the command and restores the shared fallback route if detach had
 begun and live image parity still holds. If the images differ, it refuses to
