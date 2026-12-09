@@ -300,6 +300,24 @@ async def test_worker_merges_multiple_equal_timestamp_pages_without_drops_or_dou
     assert harness.scheduled == []  # Repeated durable sweeps drive the pages.
 
 
+async def test_worker_observes_the_oldest_held_audio_it_examined(monkeypatch, job_harness):
+    """The scheduler's paid-only age comes from the rows the worker already read."""
+
+    def page(uid, kind, cursor):
+        if kind == 'audio':
+            return [
+                ('audio', snapshot('newest', listed_at=900, state='held', seconds=10)),
+                ('audio', snapshot('oldest', listed_at=100, state='held', seconds=10)),
+            ]
+        return [('text', snapshot('text', started_at=1, state='processing', units=1))]
+
+    monkeypatch.setattr(worker, '_page', page)
+    seen = []
+    await worker.run('synthetic', observe=seen.append)
+    # Text rows carry a started_at, not a hold clock, so they never set the paid age.
+    assert seen == [100.0]
+
+
 async def test_flags_off_worker_does_not_read_or_schedule(monkeypatch):
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'false')
     monkeypatch.setenv('LADDER_V1_BUDGET_ENFORCEMENT_ENABLED', 'false')
