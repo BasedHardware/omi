@@ -5,7 +5,6 @@
     "backend/utils/llm/trends.py",
     "backend/utils/memory/canonical_kg_promotion.py",
     "backend/utils/memory/legacy_backfill_inventory.py",
-    "backend/utils/memory/projections.py",
-    "backend/utils/other/task.py"
+    "backend/utils/memory/projections.py"
   ]
 }
