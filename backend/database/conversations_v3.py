@@ -1,8 +1,5 @@
-"""Bounded v3 reads and transaction-fenced leases/claims.
-
-Only lifecycle calls commit_projection. Speech uses the existing conversation
-codec; cached outlines are encrypted. Nothing is cleared after a lost race.
-"""
+"""Bounded v3 reads and transaction-fenced leases/claims; only lifecycle calls commit_projection.
+Speech uses the existing conversation codec; cached outlines are encrypted; nothing is cleared after a lost race."""
 
 import copy
 import hashlib

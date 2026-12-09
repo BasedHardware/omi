@@ -1,9 +1,5 @@
 """Atomic sync intake and conservative, speaker-independent relevance policy.
-
-The assignment index contains only interval metadata, never transcript text.
-Firestore retries the whole read/append/write operation on contention. There is
-no expiring lock that lets a late worker overwrite a newer transcript.
-"""
+Index holds interval metadata only; Firestore retries on contention with no expiring lock."""
 
 from copy import deepcopy
 from dataclasses import dataclass

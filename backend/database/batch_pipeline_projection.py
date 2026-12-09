@@ -413,12 +413,8 @@ class ProjectionStore:
             # Retire the due entry in the same write. An in-flight dispatcher settles its own token.
             if session.entry.get(outbox.TOKEN_FIELD) is None and outbox.due_obligation(segment_id, session.entry):
                 completion.update(outbox.metadata(None, None, 'completed'))
-            # A replayed acknowledge (the row is already completed, its delivery stamp sticky) would bill
-            # writes that change nothing; session.prepare read both rows in this transaction.
             if not stored_matches(session.entry, completion):
                 transaction.update(session.result_ref, completion)
-            # The delivered-share sampler reads jobs, not results: a unit whose
-            # projection never completes still has an admission row there.
             delivery = {'delivered_at': delivered_at, 'delivered_in_target': delivered_in_target}
             if not stored_matches(session.job, delivery):
                 transaction.update(session.job_ref, delivery)
