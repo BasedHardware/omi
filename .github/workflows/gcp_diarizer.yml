@@ -584,14 +584,16 @@ jobs:
               -f "./$TARGET_VALUES" --set-string "image.digest=${{ steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}"
           elif [[ "$SERVICE" == "diarizer-batch" ]]; then
             if [[ "$DEPLOY_ENV" == "prod" ]]; then
-              # The helper leaves the live fallback image and pod template untouched
-              # through the Service detach and 900-second Gateway drain. Only then
-              # does it apply this run's new digest and remove the fallback.
+              # The helper qualifies the external HPA metric while the fallback
+              # still serves, preserves the live pod template through the detach
+              # and 900-second Gateway drain, then applies this run's digest.
               python3 .github/scripts/deploy_diarizer_batch.py \
                 --release "$TARGET_RELEASE" --namespace "$DEPLOY_NAMESPACE" \
                 --chart "./$TARGET_CHART" --base-values "./$TARGET_VALUES" \
                 --steady-values "./$TARGET_VALUES_OVERLAY" \
                 --drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml \
+                --hpa-values ./backend/charts/diarizer/prod_omi_diarizer_batch_hpa_values.yaml \
+                --shared-values ./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml \
                 --image-digest "$IMAGE_DIGEST"
             else
               helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
@@ -714,12 +716,21 @@ jobs:
               echo "::error::production steady release still contains $fallback after the completed drain"
               exit 1
             fi
-            min_replicas="$(kubectl -n "$DEPLOY_NAMESPACE" get "hpa/$TARGET_RELEASE" \
-              --request-timeout=30s -o jsonpath='{.spec.minReplicas}')"
-            if [[ "$min_replicas" != "1" ]]; then
-              echo "::error::production batch HPA minimum is $min_replicas, expected the one-replica floor"
+            hpa_json="$(kubectl -n "$DEPLOY_NAMESPACE" get "hpa/$TARGET_RELEASE" \
+              --request-timeout=30s -o json)"
+            if ! jq -e --arg metric omi_diarization_v2_queue_depth_max '
+              .spec.minReplicas == 1 and
+              any(.spec.metrics[]?; .type == "External" and .external.metric.name == $metric) and
+              any(.status.conditions[]?; .type == "ScalingActive" and .status == "True")
+            ' <<<"$hpa_json" >/dev/null; then
+              echo "::error::production batch HPA is missing its one-replica floor, external queue metric, or ScalingActive=True"
               exit 1
             fi
+            kubectl get --raw "/apis/external.metrics.k8s.io/v1beta1/namespaces/$DEPLOY_NAMESPACE/omi_diarization_v2_queue_depth_max" \
+              --request-timeout=30s | jq -e '.items | length > 0' >/dev/null || {
+                echo "::error::production batch external queue metric is empty after rollout"
+                exit 1
+              }
           fi
           # The T4 stockout fallback keeps its operator-set replicas across upgrades;
           # when it is serving, it must roll out the same digest too.

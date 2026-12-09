@@ -4,6 +4,7 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+from copy import deepcopy
 
 import pytest
 
@@ -55,11 +56,15 @@ class FakeRuntime:
         neg_reattach_at=None,
         policy_apply_after=2,
         missing_queue_pods=(),
+        external_metric_ready=True,
+        external_metric_empty_after=None,
+        hpa_active_after=1,
+        change_fallback_on_render=False,
     ):
         current_image = "gcr.io/omi/diarizer@sha256:" + "b" * 64
         self.deployments = {
-            PRIMARY: deployment("primary", PRIMARY, current_image),
-            FALLBACK: deployment("fallback", FALLBACK, fallback_image or current_image, fallback_replicas),
+            PRIMARY: deployment(PRIMARY, PRIMARY, current_image),
+            FALLBACK: deployment(FALLBACK, FALLBACK, fallback_image or current_image, fallback_replicas),
         }
         self.pod_list = [pod("primary-0", "10.0.0.1", PRIMARY)]
         if fallback_replicas:
@@ -73,12 +78,31 @@ class FakeRuntime:
         self.policy_apply_after = policy_apply_after
         self.policy_backend_reads = 0
         self.policy_applied = False
+        self.external_metric_ready = external_metric_ready
+        self.external_metric_empty_after = external_metric_empty_after
+        self.external_metric_reads = 0
+        self.hpa_active_after = hpa_active_after
+        self.hpa_reads = 0
+        self.hpa_overlay_applied = False
+        self.change_fallback_on_render = change_fallback_on_render
         self.routing_detached = False
         self.calls = []
 
     def run(self, argv, **kwargs):
         self.calls.append(argv)
         stdout = ""
+        if argv[:3] == ["helm", "get", "values"]:
+            stdout = "{}\n"
+        elif argv[:2] == ["helm", "template"]:
+            rendered = [deepcopy(item) for item in self.deployments.values()]
+            if self.change_fallback_on_render and any(
+                "prod_omi_diarizer_batch_drain_values.yaml" in item for item in argv
+            ):
+                rendered[1]["spec"]["template"]["metadata"]["labels"]["changed"] = "true"
+            stdout = "\n---\n".join(json.dumps(item) for item in rendered)
+        elif argv[:2] == ["kubectl", "create"] and "--dry-run=client" in argv:
+            documents = [json.loads(document) for document in kwargs["input"].split("---") if document.strip()]
+            stdout = "\n".join(json.dumps(document) for document in documents)
         if argv[:2] == ["helm", "upgrade"] and any(
             "prod_omi_diarizer_batch_drain_values.yaml" in item for item in argv
         ):
@@ -86,9 +110,45 @@ class FakeRuntime:
             self.routing_detached = True
             if self.change_fallback_on_drain:
                 self.deployments[FALLBACK]["spec"]["template"]["metadata"]["labels"]["changed"] = "true"
+        if argv[:2] == ["helm", "upgrade"] and any("prod_omi_diarizer_batch_hpa_values.yaml" in item for item in argv):
+            self.hpa_overlay_applied = True
+        if argv[:2] == ["helm", "upgrade"] and any("image.digest=" in item for item in argv):
+            self.hpa_overlay_applied = True
+        if argv[:2] == ["helm", "upgrade"] and any(
+            "prod_omi_diarizer_batch_shared_values.yaml" in item for item in argv
+        ):
+            self.routing_detached = False
         if argv[:3] == ["kubectl", "get", "deployment"]:
             value = self.deployments.get(argv[3])
             stdout = json.dumps(value) if value else ""
+        elif argv[:3] == ["kubectl", "get", "hpa"]:
+            self.hpa_reads += 1
+            metric_enabled = self.hpa_overlay_applied or any("image.digest=" in item for item in argv)
+            stdout = json.dumps(
+                {
+                    "spec": {
+                        "minReplicas": 1,
+                        "metrics": (
+                            [
+                                {
+                                    "type": "External",
+                                    "external": {"metric": {"name": deploy_batch.EXTERNAL_HPA_METRIC}},
+                                }
+                            ]
+                            if metric_enabled
+                            else []
+                        ),
+                    },
+                    "status": {
+                        "conditions": [
+                            {
+                                "type": "ScalingActive",
+                                "status": "True" if self.hpa_reads >= self.hpa_active_after else "False",
+                            }
+                        ]
+                    },
+                }
+            )
         elif argv[:3] == ["kubectl", "get", "pods"]:
             selector = argv[argv.index("-l") + 1]
             instance = selector.split(",", 1)[0].split("=", 1)[1]
@@ -122,17 +182,26 @@ class FakeRuntime:
                 }
             )
         elif argv[:3] == ["kubectl", "get", "--raw"]:
-            assert "/custom.metrics.k8s.io/" in argv[3]
-            items = [
-                {
-                    "describedObject": {"kind": "Pod", "name": name},
-                    "value": str(value),
-                }
-                for name, value in self.queue_values.items()
-                if name not in self.missing_queue_pods
-            ]
+            if "/external.metrics.k8s.io/" in argv[3]:
+                self.external_metric_reads += 1
+                available = self.external_metric_ready and (
+                    self.external_metric_empty_after is None
+                    or self.external_metric_reads < self.external_metric_empty_after
+                )
+                items = [{"value": "0"}] if available else []
+            else:
+                assert "/custom.metrics.k8s.io/" in argv[3]
+                items = [
+                    {
+                        "describedObject": {"kind": "Pod", "name": name},
+                        "value": str(value),
+                    }
+                    for name, value in self.queue_values.items()
+                    if name not in self.missing_queue_pods
+                ]
             stdout = json.dumps({"items": items})
         elif argv[:4] == ["gcloud", "compute", "backend-services", "list"]:
+            assert f"--regions={deploy_batch.GCP_REGION}" in argv
             stdout = json.dumps(
                 [
                     {
@@ -147,6 +216,7 @@ class FakeRuntime:
                 ]
             )
         elif argv[:4] == ["gcloud", "compute", "backend-services", "describe"]:
+            assert f"--region={deploy_batch.GCP_REGION}" in argv
             self.policy_backend_reads += 1
             effective_drain = 900 if self.policy_backend_reads >= self.policy_apply_after else 0
             self.policy_applied = effective_drain == 900
@@ -170,8 +240,10 @@ def deploy(runtime, *, monotonic=lambda: 0.0, sleep=lambda _: None):
         namespace="prod-omi-backend",
         chart="./backend/charts/diarizer",
         base_values="./backend/charts/diarizer/prod_omi_diarizer_values.yaml",
-        steady_values="./backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml",
+        steady_values=("./backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml",),
         drain_values="./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml",
+        hpa_values="./backend/charts/diarizer/prod_omi_diarizer_batch_hpa_values.yaml",
+        shared_values="./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml",
         image_digest=DIGEST,
         runner=runtime.run,
         monotonic=monotonic,
@@ -185,14 +257,18 @@ def test_serving_fallback_stays_on_old_image_until_neg_detach_queue_and_drain_fi
     deploy(runtime, monotonic=lambda: elapsed[0], sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds))
 
     helm_calls = [call for call in runtime.calls if call[0:2] == ["helm", "upgrade"]]
-    assert len(helm_calls) == 3
+    assert len(helm_calls) == 4
     assert "--reuse-values" in helm_calls[0]
     assert "gateway.connectionDrainingSeconds=900" in helm_calls[0]
     assert "--reuse-values" in helm_calls[1]
-    assert "./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml" in helm_calls[1]
-    assert not any("image.digest=" in item or "image.tag=" in item for item in helm_calls[1])
-    assert "--reuse-values" not in helm_calls[2]
-    assert f"image.digest={DIGEST}" in helm_calls[2]
+    assert "./backend/charts/diarizer/prod_omi_diarizer_batch_hpa_values.yaml" in helm_calls[1]
+    assert "--reuse-values" in helm_calls[2]
+    assert "./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml" in helm_calls[2]
+    assert not any("image.digest=" in item or "image.tag=" in item for item in helm_calls[2])
+    assert not any("prod_omi_diarizer_values.yaml" in item for item in helm_calls[2])
+    assert not any("prod_omi_diarizer_batch_values.yaml" in item for item in helm_calls[2])
+    assert "--reuse-values" not in helm_calls[3]
+    assert f"image.digest={DIGEST}" in helm_calls[3]
     policy_get = next(i for i, call in enumerate(runtime.calls) if call[:3] == ["kubectl", "get", "gcpbackendpolicy"])
     backend_confirm = max(
         i for i, call in enumerate(runtime.calls) if call[:4] == ["gcloud", "compute", "backend-services", "describe"]
@@ -201,7 +277,12 @@ def test_serving_fallback_stays_on_old_image_until_neg_detach_queue_and_drain_fi
     assert runtime.policy_backend_reads >= 3
     assert elapsed[0] >= deploy_batch.CONNECTION_DRAIN_SECONDS + 80
     assert runtime.calls.index(helm_calls[1]) < runtime.calls.index(helm_calls[2])
-    raw_path = next(call[3] for call in runtime.calls if call[:3] == ["kubectl", "get", "--raw"])
+    assert runtime.calls.index(helm_calls[2]) < runtime.calls.index(helm_calls[3])
+    raw_path = next(
+        call[3]
+        for call in runtime.calls
+        if call[:3] == ["kubectl", "get", "--raw"] and "/custom.metrics.k8s.io/" in call[3]
+    )
     assert "/custom.metrics.k8s.io/" in raw_path
     assert "queue_depth_max" not in raw_path
 
@@ -228,8 +309,57 @@ def test_changed_fallback_template_refuses_to_start_the_drain_wait():
     with pytest.raises(RuntimeError, match="pod template"):
         deploy(runtime)
     helm_calls = [call for call in runtime.calls if call[0:2] == ["helm", "upgrade"]]
-    assert len(helm_calls) == 2
-    assert not any(call[:3] == ["kubectl", "get", "--raw"] for call in runtime.calls)
+    assert len(helm_calls) == 4
+    assert any("prod_omi_diarizer_batch_shared_values.yaml" in item for item in helm_calls[-1])
+    assert not any(
+        call[:3] == ["kubectl", "get", "--raw"] and "/custom.metrics.k8s.io/" in call[3] for call in runtime.calls
+    )
+
+
+def test_rendered_drain_overlay_template_change_is_rejected_before_selector_upgrade():
+    runtime = FakeRuntime(change_fallback_on_render=True)
+    with pytest.raises(RuntimeError, match="rendered fallback pod template"):
+        deploy(runtime)
+    helm_calls = [call for call in runtime.calls if call[0:2] == ["helm", "upgrade"]]
+    assert len(helm_calls) == 2  # policy and HPA qualification only
+    assert not any(any("prod_omi_diarizer_batch_drain_values.yaml" in item for item in call) for call in helm_calls)
+
+
+def test_empty_external_hpa_metric_refuses_before_changing_serving_release():
+    runtime = FakeRuntime(external_metric_ready=False)
+    with pytest.raises(RuntimeError, match="external HPA metric .* is empty or unavailable"):
+        deploy(runtime)
+    assert not any(call[:2] == ["helm", "upgrade"] for call in runtime.calls)
+
+
+def test_inactive_hpa_refuses_service_detach_while_fallback_is_still_routed(monkeypatch):
+    monkeypatch.setattr(deploy_batch, "HPA_WAIT_SECONDS", 20)
+    runtime = FakeRuntime(hpa_active_after=100)
+    elapsed = [0.0]
+    with pytest.raises(TimeoutError, match="HPA is not ScalingActive"):
+        deploy(
+            runtime,
+            monotonic=lambda: elapsed[0],
+            sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
+        )
+    helm_calls = [call for call in runtime.calls if call[0:2] == ["helm", "upgrade"]]
+    assert len(helm_calls) == 2  # policy and HPA stages; no Service selector change
+    assert not runtime.routing_detached
+
+
+def test_hpa_metric_loss_during_drain_restores_fallback_route(monkeypatch):
+    monkeypatch.setattr(deploy_batch, "HPA_WAIT_SECONDS", 20)
+    runtime = FakeRuntime(external_metric_empty_after=3)
+    elapsed = [0.0]
+    with pytest.raises(TimeoutError, match="HPA is not ScalingActive"):
+        deploy(
+            runtime,
+            monotonic=lambda: elapsed[0],
+            sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
+        )
+    helm_calls = [call for call in runtime.calls if call[0:2] == ["helm", "upgrade"]]
+    assert "./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml" in helm_calls[-1]
+    assert not runtime.routing_detached
 
 
 def test_nonzero_fallback_queue_times_out_without_removing_fallback():
@@ -241,8 +371,9 @@ def test_nonzero_fallback_queue_times_out_without_removing_fallback():
             runtime, monotonic=lambda: elapsed[0], sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds)
         )
     helm_calls = [call for call in runtime.calls if call[0:2] == ["helm", "upgrade"]]
-    assert len(helm_calls) == 2
-    assert "./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml" in helm_calls[1]
+    assert len(helm_calls) == 4
+    assert "./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml" in helm_calls[2]
+    assert "./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml" in helm_calls[3]
 
 
 def test_missing_fallback_queue_sample_fails_closed():
@@ -250,7 +381,8 @@ def test_missing_fallback_queue_sample_fails_closed():
     with pytest.raises(RuntimeError, match="missing samples for fallback-0"):
         deploy(runtime)
     helm_calls = [call for call in runtime.calls if call[0:2] == ["helm", "upgrade"]]
-    assert len(helm_calls) == 2
+    assert len(helm_calls) == 4
+    assert "./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml" in helm_calls[3]
 
 
 def test_fallback_neg_membership_must_disappear_before_drain_timer_starts():

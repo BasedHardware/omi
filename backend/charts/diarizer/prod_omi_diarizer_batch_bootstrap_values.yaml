@@ -12,6 +12,7 @@ nodeSelector:
 autoscaling:
   maxReplicas: 17
 warmFallback:
+  routeThroughService: false
   # Temporary rollout-only fallback; the steady production overlay disables it.
   enabled: true
   maxTotalReplicas: 18

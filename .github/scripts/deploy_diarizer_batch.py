@@ -8,22 +8,37 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 from typing import Callable, Sequence
 
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 QUEUE_METRIC = "omi_diarization_v2_queue_depth"
+EXTERNAL_HPA_METRIC = "omi_diarization_v2_queue_depth_max"
 NEG_STATUS_ANNOTATION = "cloud.google.com/neg-status"
 GCP_PROJECT = "based-hardware"
+GCP_REGION = "us-central1"
 CONNECTION_DRAIN_SECONDS = 900
 QUEUE_WAIT_SECONDS = 1800
 POLICY_WAIT_SECONDS = 300
 POLICY_POLL_SECONDS = 10
+HPA_WAIT_SECONDS = 300
+FALLBACK_ROUTE_WAIT_SECONDS = 300
 
 
-def _run(runner: Runner, argv: Sequence[str], *, capture: bool = False) -> subprocess.CompletedProcess[str]:
-    return runner(list(argv), check=True, text=True, capture_output=capture)
+def _run(
+    runner: Runner,
+    argv: Sequence[str],
+    *,
+    capture: bool = False,
+    input_text: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    kwargs = {"check": True, "text": True, "capture_output": capture}
+    if input_text is not None:
+        kwargs["input"] = input_text
+    return runner(list(argv), **kwargs)
 
 
 def _deployment(runner: Runner, namespace: str, name: str) -> dict | None:
@@ -47,6 +62,105 @@ def _images(deployment: dict) -> tuple[tuple[str, str], ...]:
 
 def _template(deployment: dict) -> str:
     return json.dumps(deployment["spec"]["template"], sort_keys=True, separators=(",", ":"))
+
+
+def _json_documents(value: str) -> list[dict]:
+    decoder = json.JSONDecoder()
+    documents = []
+    offset = 0
+    while offset < len(value):
+        while offset < len(value) and value[offset].isspace():
+            offset += 1
+        if offset == len(value):
+            break
+        document, offset = decoder.raw_decode(value, offset)
+        if not isinstance(document, dict):
+            raise RuntimeError("kubectl manifest conversion returned a non-object")
+        documents.append(document)
+    return documents
+
+
+def _rendered_deployments(
+    runner: Runner,
+    release: str,
+    chart: str,
+    namespace: str,
+    values: Sequence[str],
+) -> dict[str, dict]:
+    argv = ["helm", "template", release, chart, "--namespace", namespace]
+    for value_file in values:
+        argv.extend(("--values", value_file))
+    argv.extend(("--show-only", "templates/deployment.yaml"))
+    rendered = _run(runner, argv, capture=True)
+    converted = _run(
+        runner,
+        ["kubectl", "create", "--dry-run=client", "--namespace", namespace, "-f", "-", "-o", "json"],
+        capture=True,
+        input_text=rendered.stdout,
+    )
+    deployments = {
+        item.get("metadata", {}).get("name"): item
+        for item in _json_documents(converted.stdout)
+        if item.get("kind") == "Deployment" and item.get("metadata", {}).get("name")
+    }
+    if not deployments:
+        raise RuntimeError("rendered chart contains no Deployments; keeping the fallback")
+    return deployments
+
+
+def _rendered_fields_match_live(rendered: object, live: object) -> bool:
+    """Require every explicitly rendered field to match the live API object."""
+    if isinstance(rendered, dict):
+        return isinstance(live, dict) and all(
+            key in live and _rendered_fields_match_live(value, live[key])
+            for key, value in rendered.items()
+        )
+    if isinstance(rendered, list):
+        return (
+            isinstance(live, list)
+            and len(rendered) == len(live)
+            and all(_rendered_fields_match_live(a, b) for a, b in zip(rendered, live))
+        )
+    return rendered == live
+
+
+def _assert_drain_preserves_fallback_template(
+    runner: Runner,
+    release: str,
+    namespace: str,
+    chart: str,
+    drain_values: str,
+    fallback: dict,
+) -> None:
+    live_values = _run(
+        runner,
+        ["helm", "get", "values", release, "--namespace", namespace, "--all", "--output", "yaml"],
+        capture=True,
+    )
+    with tempfile.TemporaryDirectory(prefix="diarizer-drain-values-") as directory:
+        live_values_path = Path(directory) / "live-values.yaml"
+        live_values_path.write_text(live_values.stdout)
+        live_values_file = str(live_values_path)
+        before = _rendered_deployments(runner, release, chart, namespace, (live_values_file,))
+        after = _rendered_deployments(
+            runner, release, chart, namespace, (live_values_file, drain_values)
+        )
+    fallback_name = fallback.get("metadata", {}).get("name")
+    rendered_before = before.get(fallback_name)
+    rendered_after = after.get(fallback_name)
+    if not rendered_before or not rendered_after:
+        raise RuntimeError("drain render omitted the serving fallback; keeping it")
+    rendered_template = rendered_after.get("spec", {}).get("template")
+    live_template = fallback.get("spec", {}).get("template")
+    if not isinstance(rendered_template, dict) or not isinstance(live_template, dict):
+        raise RuntimeError("drain render or live fallback has no pod template; keeping it")
+    if _template(rendered_before) != _template(rendered_after):
+        raise RuntimeError("drain overlay changes the rendered fallback pod template; keeping it")
+    if not _rendered_fields_match_live(
+        rendered_template,
+        live_template,
+    ):
+        raise RuntimeError("drain render differs from the live fallback pod template; keeping it")
 
 
 def _upgrade(
@@ -115,6 +229,149 @@ def _queue_is_empty(runner: Runner, namespace: str, deployments: Sequence[dict])
             "queue-depth metric is missing samples for " + ", ".join(missing) + "; keeping the fallback"
         )
     return all(samples[pod_name] == 0 for pod_name in expected_pods)
+
+
+def _external_hpa_metric_available(runner: Runner, namespace: str) -> bool:
+    path = (
+        f"/apis/external.metrics.k8s.io/v1beta1/namespaces/{namespace}/"
+        f"{EXTERNAL_HPA_METRIC}"
+    )
+    try:
+        result = _run(
+            runner,
+            ["kubectl", "get", "--raw", path, "--request-timeout=30s"],
+            capture=True,
+        )
+    except subprocess.CalledProcessError:
+        return False
+    items = json.loads(result.stdout).get("items", [])
+    for item in items:
+        try:
+            value = Decimal(str(item["value"]))
+        except (KeyError, ArithmeticError, ValueError):
+            continue
+        if value.is_finite():
+            return True
+    return False
+
+
+def _hpa_uses_external_metric_and_is_active(hpa: dict) -> bool:
+    uses_metric = any(
+        metric.get("type") == "External"
+        and metric.get("external", {}).get("metric", {}).get("name") == EXTERNAL_HPA_METRIC
+        for metric in hpa.get("spec", {}).get("metrics", [])
+    )
+    scaling_active = any(
+        condition.get("type") == "ScalingActive" and condition.get("status") == "True"
+        for condition in hpa.get("status", {}).get("conditions", [])
+    )
+    return uses_metric and scaling_active
+
+
+def _wait_for_hpa_active(
+    runner: Runner,
+    namespace: str,
+    release: str,
+    *,
+    monotonic: Callable[[], float],
+    sleep: Callable[[float], None],
+    timeout_seconds: int = HPA_WAIT_SECONDS,
+) -> None:
+    deadline = monotonic() + timeout_seconds
+    while True:
+        hpa_result = _run(
+            runner,
+            [
+                "kubectl",
+                "get",
+                "hpa",
+                release,
+                "-n",
+                namespace,
+                "--request-timeout=30s",
+                "-o",
+                "json",
+            ],
+            capture=True,
+        )
+        hpa = json.loads(hpa_result.stdout)
+        if _hpa_uses_external_metric_and_is_active(hpa) and _external_hpa_metric_available(
+            runner, namespace
+        ):
+            return
+        now = monotonic()
+        if now >= deadline:
+            raise TimeoutError(
+                "the diarizer batch HPA is not ScalingActive on a nonempty external queue metric"
+            )
+        sleep(min(POLICY_POLL_SECONDS, deadline - now))
+
+
+def _wait_for_fallback_routed(
+    runner: Runner,
+    namespace: str,
+    release: str,
+    fallback: dict,
+    *,
+    monotonic: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> None:
+    deadline = monotonic() + FALLBACK_ROUTE_WAIT_SECONDS
+    gateway_service = f"{release}-gw"
+    while True:
+        fallback_pods = _pods(runner, namespace, fallback)
+        fallback_names = {pod.get("metadata", {}).get("name") for pod in fallback_pods}
+        fallback_names.discard(None)
+        fallback_ips = {
+            pod.get("status", {}).get("podIP") for pod in fallback_pods
+        }
+        fallback_ips.discard(None)
+        if fallback_names and fallback_ips:
+            regular_names, _ = _service_endpoint_targets(runner, namespace, release)
+            gateway_names, _ = _service_endpoint_targets(runner, namespace, gateway_service)
+            neg_has_fallback = _gateway_neg_has_fallback(
+                runner, namespace, gateway_service, fallback_pods
+            )
+            if (
+                fallback_names <= regular_names
+                and fallback_names <= gateway_names
+                and neg_has_fallback
+            ):
+                print("Fallback endpoints are routed through both Services and the Gateway NEG again.")
+                return
+        now = monotonic()
+        if now >= deadline:
+            raise TimeoutError("fallback did not reattach to both Services and Gateway NEG")
+        sleep(min(POLICY_POLL_SECONDS, deadline - now))
+
+
+def _restore_fallback_routing(
+    runner: Runner,
+    namespace: str,
+    release: str,
+    chart: str,
+    shared_values: str,
+    fallback: dict,
+    *,
+    monotonic: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> None:
+    _upgrade(
+        runner,
+        release,
+        chart,
+        namespace,
+        values=(shared_values,),
+        reuse_values=True,
+    )
+    _wait_for_fallback_routed(
+        runner,
+        namespace,
+        release,
+        fallback,
+        monotonic=monotonic,
+        sleep=sleep,
+    )
 
 
 def _service_endpoint_targets(runner: Runner, namespace: str, service: str) -> tuple[set[str], set[str]]:
@@ -201,7 +458,7 @@ def _gateway_drain_timeout_applied(
             "compute",
             "backend-services",
             "list",
-            "--global",
+            f"--regions={GCP_REGION}",
             "--format=json",
             f"--project={GCP_PROJECT}",
             "--quiet",
@@ -234,7 +491,7 @@ def _gateway_drain_timeout_applied(
                 "backend-services",
                 "describe",
                 name,
-                "--global",
+                f"--region={GCP_REGION}",
                 "--format=json",
                 f"--project={GCP_PROJECT}",
                 "--quiet",
@@ -387,8 +644,10 @@ def deploy(
     namespace: str,
     chart: str,
     base_values: str,
-    steady_values: str,
+    steady_values: Sequence[str],
     drain_values: str,
+    hpa_values: str,
+    shared_values: str,
     image_digest: str,
     runner: Runner = subprocess.run,
     monotonic: Callable[[], float] = time.monotonic,
@@ -400,6 +659,18 @@ def deploy(
     fallback_name = f"{release}-fallback"
     fallback = _deployment(runner, namespace, fallback_name)
     if fallback and int(fallback.get("spec", {}).get("replicas") or 0) > 0:
+        _wait_for_fallback_routed(
+            runner,
+            namespace,
+            release,
+            fallback,
+            monotonic=monotonic,
+            sleep=sleep,
+        )
+        if not _external_hpa_metric_available(runner, namespace):
+            raise RuntimeError(
+                f"external HPA metric {EXTERNAL_HPA_METRIC} is empty or unavailable; keeping the fallback"
+            )
         primary = _deployment(runner, namespace, release)
         if not primary:
             raise RuntimeError("fallback exists without the primary deployment; refusing production rollout")
@@ -435,44 +706,128 @@ def deploy(
             sleep=sleep,
         )
 
-        # Keep the prior image and pod spec while the Services detach the fallback.
+        # Switch and qualify the new HPA signal while the fallback is still
+        # routed. A missing adapter rule or inactive HPA must stop before detach.
         _upgrade(
             runner,
             release,
             chart,
             namespace,
-            values=(base_values, steady_values, drain_values),
+            values=(hpa_values,),
             reuse_values=True,
         )
-        primary_after = _deployment(runner, namespace, release)
-        fallback_after = _deployment(runner, namespace, fallback_name)
-        if not primary_after or not fallback_after or int(fallback_after.get("spec", {}).get("replicas") or 0) < 1:
-            raise RuntimeError("fallback was not retained during the routing drain")
-        if _images(primary_after) != old_images or _images(fallback_after) != old_fallback_images:
-            raise RuntimeError("routing drain changed a live diarizer image; refusing fallback deletion")
-        if _template(fallback_after) != original_template:
-            raise RuntimeError("routing drain changed the fallback pod template; refusing fallback deletion")
-
-        _wait_for_drain(
+        _wait_for_hpa_active(
             runner,
             namespace,
             release,
-            primary_after,
-            fallback_after,
             monotonic=monotonic,
             sleep=sleep,
         )
 
+        # Render the routing-only overlay against the effective live Helm values
+        # and reject any pod-template delta before it reaches the API server.
+        _assert_drain_preserves_fallback_template(
+            runner,
+            release,
+            namespace,
+            chart,
+            drain_values,
+            fallback,
+        )
+
+        # Keep the prior image and pod spec while the Services detach the fallback.
+        try:
+            _upgrade(
+                runner,
+                release,
+                chart,
+                namespace,
+                values=(drain_values,),
+                reuse_values=True,
+            )
+            primary_after = _deployment(runner, namespace, release)
+            fallback_after = _deployment(runner, namespace, fallback_name)
+            if (
+                not primary_after
+                or not fallback_after
+                or int(fallback_after.get("spec", {}).get("replicas") or 0) < 1
+            ):
+                raise RuntimeError("fallback was not retained during the routing drain")
+            if _images(primary_after) != old_images or _images(fallback_after) != old_fallback_images:
+                raise RuntimeError("routing drain changed a live diarizer image; refusing fallback deletion")
+            if _template(fallback_after) != original_template:
+                raise RuntimeError("routing drain changed the fallback pod template; refusing fallback deletion")
+
+            _wait_for_drain(
+                runner,
+                namespace,
+                release,
+                primary_after,
+                fallback_after,
+                monotonic=monotonic,
+                sleep=sleep,
+            )
+            _wait_for_hpa_active(
+                runner,
+                namespace,
+                release,
+                monotonic=monotonic,
+                sleep=sleep,
+            )
+        except Exception as drain_error:
+            try:
+                _restore_fallback_routing(
+                    runner,
+                    namespace,
+                    release,
+                    chart,
+                    shared_values,
+                    fallback,
+                    monotonic=monotonic,
+                    sleep=sleep,
+                )
+            except Exception as restore_error:
+                raise RuntimeError(
+                    f"drain failed ({drain_error}); fallback route restoration failed ({restore_error})"
+                ) from drain_error
+            raise
+
     # A new installation or an already-drained release has no serving fallback.
     # Only this final stage applies the newly published image and steady values.
-    _upgrade(
-        runner,
-        release,
-        chart,
-        namespace,
-        values=(base_values, steady_values),
-        sets=(("image.tag", ""), ("image.digest", image_digest)),
-    )
+    try:
+        _upgrade(
+            runner,
+            release,
+            chart,
+            namespace,
+            values=(base_values, *steady_values),
+            sets=(("image.tag", ""), ("image.digest", image_digest)),
+        )
+        _wait_for_hpa_active(
+            runner,
+            namespace,
+            release,
+            monotonic=monotonic,
+            sleep=sleep,
+        )
+    except Exception as rollout_error:
+        if fallback and int(fallback.get("spec", {}).get("replicas") or 0) > 0:
+            try:
+                _restore_fallback_routing(
+                    runner,
+                    namespace,
+                    release,
+                    chart,
+                    shared_values,
+                    fallback,
+                    monotonic=monotonic,
+                    sleep=sleep,
+                )
+            except Exception as restore_error:
+                raise RuntimeError(
+                    f"steady rollout failed ({rollout_error}); fallback route restoration failed ({restore_error})"
+                ) from rollout_error
+        raise
 
 
 def main() -> int:
@@ -481,8 +836,10 @@ def main() -> int:
     parser.add_argument("--namespace", required=True)
     parser.add_argument("--chart", required=True)
     parser.add_argument("--base-values", required=True)
-    parser.add_argument("--steady-values", required=True)
+    parser.add_argument("--steady-values", action="append", required=True)
     parser.add_argument("--drain-values", required=True)
+    parser.add_argument("--hpa-values", required=True)
+    parser.add_argument("--shared-values", required=True)
     parser.add_argument("--image-digest", required=True)
     args = parser.parse_args()
     try:
@@ -493,6 +850,8 @@ def main() -> int:
             base_values=args.base_values,
             steady_values=args.steady_values,
             drain_values=args.drain_values,
+            hpa_values=args.hpa_values,
+            shared_values=args.shared_values,
             image_digest=args.image_digest,
         )
     except (subprocess.CalledProcessError, RuntimeError, TimeoutError, ValueError, json.JSONDecodeError) as error:

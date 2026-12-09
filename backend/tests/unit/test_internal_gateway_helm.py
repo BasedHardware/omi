@@ -428,3 +428,161 @@ def test_batch_bootstrap_keeps_old_service_selectors_until_warm_floor_is_ready()
     assert (
         next(obj for obj in rollback if obj and obj['kind'] == 'HorizontalPodAutoscaler')['spec']['maxReplicas'] == 18
     )
+
+
+def test_batch_shared_overlay_routes_both_services_to_ready_fallback(tmp_path):
+    directory = CHARTS / 'diarizer'
+    values = tmp_path / 'live-bootstrap-values.yaml'
+    values.write_text(
+        yaml.safe_dump(
+            {
+                'warmFallback': {
+                    'enabled': True,
+                    'routeThroughService': False,
+                    'maxTotalReplicas': 18,
+                    'nodeSelector': {
+                        'service': 'diarizer-batch',
+                        'env': 'prod',
+                        'cloud.google.com/gke-nodepool': 'diarizer-batch-pool-v2',
+                        'cloud.google.com/gke-provisioning': 'standard',
+                    },
+                }
+            }
+        ),
+        encoding='utf-8',
+    )
+    args = ['helm', 'template', 'prod-omi-diarizer-batch', str(directory), '--namespace', 'prod-omi-backend']
+    args += ['-f', str(directory / 'prod_omi_diarizer_values.yaml')]
+    args += ['-f', str(directory / 'prod_omi_diarizer_batch_values.yaml')]
+    args += ['-f', str(directory / 'prod_omi_diarizer_batch_bootstrap_values.yaml')]
+    args += ['-f', str(values), '-f', str(directory / 'prod_omi_diarizer_batch_shared_values.yaml')]
+    args += ['--set-string', 'image.tag=shared-route-contract']
+    objects = [obj for obj in yaml.safe_load_all(subprocess.check_output(args, text=True)) if obj]
+    primary = next(
+        obj for obj in objects if obj['kind'] == 'Deployment' and obj['metadata']['name'] == 'prod-omi-diarizer-batch'
+    )
+    fallback = next(
+        obj
+        for obj in objects
+        if obj['kind'] == 'Deployment' and obj['metadata']['name'] == 'prod-omi-diarizer-batch-fallback'
+    )
+    services = [obj for obj in objects if obj['kind'] == 'Service']
+    assert len(services) == 2
+    expected = {
+        'app.kubernetes.io/name': 'diarizer',
+        'omi.ai/diarizer-batch-route': 'prod',
+    }
+    for service in services:
+        assert service['spec']['selector'] == expected
+        for pod_template in (primary['spec']['template'], fallback['spec']['template']):
+            assert all(pod_template['metadata']['labels'].get(key) == value for key, value in expected.items())
+
+
+def test_batch_hpa_qualification_overlay_uses_only_the_external_max_metric():
+    directory = CHARTS / 'diarizer'
+    args = ['helm', 'template', 'prod-omi-diarizer-batch', str(directory)]
+    for filename in (
+        'prod_omi_diarizer_values.yaml',
+        'prod_omi_diarizer_batch_values.yaml',
+        'prod_omi_diarizer_batch_hpa_values.yaml',
+    ):
+        args += ['-f', str(directory / filename)]
+    args += ['--set-string', 'image.tag=hpa-contract']
+    objects = [obj for obj in yaml.safe_load_all(subprocess.check_output(args, text=True)) if obj]
+    hpa = next(obj for obj in objects if obj['kind'] == 'HorizontalPodAutoscaler')
+    assert hpa['spec']['minReplicas'] == 1
+    assert hpa['spec']['maxReplicas'] == 5
+    assert hpa['spec']['metrics'] == [
+        {
+            'type': 'External',
+            'external': {
+                'metric': {'name': 'omi_diarization_v2_queue_depth_max'},
+                'target': {'type': 'Value', 'value': '1.5'},
+            },
+        }
+    ]
+
+
+def test_spot_drain_and_steady_overlays_preserve_the_17_plus_1_cap(tmp_path):
+    directory = CHARTS / 'diarizer'
+    prefix = ['helm', 'template', 'prod-omi-diarizer-batch', str(directory), '--namespace', 'prod-omi-backend']
+    common = [
+        'prod_omi_diarizer_values.yaml',
+        'prod_omi_diarizer_batch_values.yaml',
+    ]
+    transition_args = list(prefix)
+    for filename in common + [
+        'prod_omi_diarizer_batch_bootstrap_values.yaml',
+        'prod_omi_diarizer_batch_spot_hpa_values.yaml',
+        'prod_omi_diarizer_batch_spot_drain_values.yaml',
+    ]:
+        transition_args += ['-f', str(directory / filename)]
+    transition_args += ['--set-string', 'image.tag=spot-transition-contract']
+    transition = [obj for obj in yaml.safe_load_all(subprocess.check_output(transition_args, text=True)) if obj]
+    transition_hpa = next(obj for obj in transition if obj['kind'] == 'HorizontalPodAutoscaler')
+    transition_fallback = next(
+        obj for obj in transition if obj['kind'] == 'Deployment' and obj['metadata']['name'].endswith('-fallback')
+    )
+    assert transition_hpa['spec']['minReplicas'] == 1
+    assert transition_hpa['spec']['maxReplicas'] == 17
+    assert transition_hpa['spec']['metrics'][0]['external']['metric']['name'] == 'omi_diarization_v2_queue_depth_max'
+    assert transition_fallback['spec']['replicas'] == 1
+
+    steady_args = list(prefix)
+    for filename in common + ['prod_omi_diarizer_batch_spot_steady_values.yaml']:
+        steady_args += ['-f', str(directory / filename)]
+    steady_args += ['--set-string', 'image.tag=spot-steady-contract']
+    steady = [obj for obj in yaml.safe_load_all(subprocess.check_output(steady_args, text=True)) if obj]
+    steady_hpa = next(obj for obj in steady if obj['kind'] == 'HorizontalPodAutoscaler')
+    assert steady_hpa['spec']['minReplicas'] == 1
+    assert steady_hpa['spec']['maxReplicas'] == 18
+    assert not any(obj['kind'] == 'Deployment' and obj['metadata']['name'].endswith('-fallback') for obj in steady)
+
+
+def test_rollback_prepare_routes_warm_fallback_and_final_state_keeps_primary_on_demand():
+    directory = CHARTS / 'diarizer'
+    base = ['helm', 'template', 'prod-omi-diarizer-batch', str(directory), '--namespace', 'prod-omi-backend']
+    common = ['prod_omi_diarizer_values.yaml', 'prod_omi_diarizer_batch_values.yaml']
+    prepare_args = list(base)
+    for filename in common + ['prod_omi_diarizer_batch_rollback_prepare_values.yaml']:
+        prepare_args += ['-f', str(directory / filename)]
+    prepare_args += ['--set-string', 'image.tag=rollback-prepare-contract']
+    prepare = [obj for obj in yaml.safe_load_all(subprocess.check_output(prepare_args, text=True)) if obj]
+    prepare_hpa = next(obj for obj in prepare if obj['kind'] == 'HorizontalPodAutoscaler')
+    prepare_fallback = next(
+        obj for obj in prepare if obj['kind'] == 'Deployment' and obj['metadata']['name'].endswith('-fallback')
+    )
+    assert prepare_hpa['spec']['minReplicas'] == 1
+    assert prepare_hpa['spec']['maxReplicas'] == 17
+    assert (
+        prepare_fallback['spec']['template']['spec']['nodeSelector']['cloud.google.com/gke-nodepool']
+        == 'diarizer-batch-pool'
+    )
+    service_selectors = [obj['spec']['selector'] for obj in prepare if obj['kind'] == 'Service']
+    assert len(service_selectors) == 2
+    assert all(
+        selector
+        == {
+            'app.kubernetes.io/name': 'diarizer',
+            'omi.ai/diarizer-batch-route': 'prod',
+        }
+        for selector in service_selectors
+    )
+
+    final_args = list(base)
+    for filename in common + ['prod_omi_diarizer_batch_rollback_steady_values.yaml']:
+        final_args += ['-f', str(directory / filename)]
+    final_args += ['--set-string', 'image.tag=rollback-final-contract']
+    final = [obj for obj in yaml.safe_load_all(subprocess.check_output(final_args, text=True)) if obj]
+    final_hpa = next(obj for obj in final if obj['kind'] == 'HorizontalPodAutoscaler')
+    final_primary = next(
+        obj for obj in final if obj['kind'] == 'Deployment' and obj['metadata']['name'] == 'prod-omi-diarizer-batch'
+    )
+    assert final_hpa['spec']['maxReplicas'] == 18
+    assert final_hpa['spec']['minReplicas'] == 1
+    assert final_primary['spec']['template']['spec']['nodeSelector'] == {
+        'service': 'diarizer-batch',
+        'env': 'prod',
+        'cloud.google.com/gke-nodepool': 'diarizer-batch-pool',
+    }
+    assert not any(obj['kind'] == 'Deployment' and obj['metadata']['name'].endswith('-fallback') for obj in final)

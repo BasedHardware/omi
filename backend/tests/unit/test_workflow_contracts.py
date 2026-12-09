@@ -1646,7 +1646,7 @@ def test_gcp_diarizer_batch_deploys_dedicated_release_like_the_runbook():
     assert '"$SERVICE" == "diarizer-batch"' in verify_step["run"]
     assert "rollout_timeout=900s" in verify_step["run"]
     assert "production steady release still contains" in verify_step["run"]
-    assert "expected the one-replica floor" in verify_step["run"]
+    assert "one-replica floor, external queue metric, or ScalingActive=True" in verify_step["run"]
 
 
 def test_gcp_diarizer_verify_rollout_asserts_the_digest_helm_deploys():

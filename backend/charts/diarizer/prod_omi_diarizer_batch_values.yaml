@@ -52,6 +52,7 @@ strategy:
     maxSurge: 1
 warmFallback:
   enabled: false
+  routeThroughService: false
 # Only the primary Deployment is selected by the existing ClusterIP and Gateway Service.
 podLabels:
   omi.ai/diarizer-batch-route: prod
