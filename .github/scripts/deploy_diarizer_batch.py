@@ -252,6 +252,43 @@ def _current_release_revision(runner: Runner, release: str, namespace: str) -> i
     return revision
 
 
+def _pending_upgrade_previous_revision(
+    runner: Runner, release: str, namespace: str
+) -> int | None:
+    result = _run(
+        runner,
+        [
+            "helm",
+            "history",
+            release,
+            "--namespace",
+            namespace,
+            "--max",
+            "2",
+            "--output",
+            "json",
+        ],
+        capture=True,
+    )
+    history = json.loads(result.stdout)
+    if not isinstance(history, list) or not history:
+        raise RuntimeError("could not inspect Helm history before fallback route recovery")
+    latest = max(history, key=lambda item: int(item.get("revision", 0)))
+    if latest.get("status") not in {"pending-install", "pending-upgrade", "pending-rollback"}:
+        return None
+    latest_revision = int(latest["revision"])
+    previous = [
+        item
+        for item in history
+        if int(item.get("revision", 0)) < latest_revision and item.get("status") == "deployed"
+    ]
+    if not previous:
+        raise RuntimeError(
+            "Helm has a pending operation and no previously deployed revision to restore the fallback route"
+        )
+    return int(max(previous, key=lambda item: int(item["revision"]))["revision"])
+
+
 def _rollback_to_revision(runner: Runner, release: str, namespace: str, revision: int) -> None:
     _run(
         runner,
@@ -835,22 +872,6 @@ def deploy(
     fallback = _deployment(runner, namespace, fallback_name)
     routed_revision: int | None = None
     if fallback and int(fallback.get("spec", {}).get("replicas") or 0) > 0:
-        if not _fallback_route_is_ready(runner, namespace, release, fallback):
-            print("Found an interrupted detach; restoring the shared route before restarting the drain.")
-            _restore_fallback_routing(
-                runner,
-                namespace,
-                release,
-                chart,
-                shared_values,
-                fallback,
-                monotonic=monotonic,
-                sleep=sleep,
-            )
-        if not _external_hpa_metric_available(runner, namespace):
-            raise RuntimeError(
-                f"external HPA metric {EXTERNAL_HPA_METRIC} is empty or unavailable; keeping the fallback"
-            )
         primary = _deployment(runner, namespace, release)
         if not primary:
             raise RuntimeError("fallback exists without the primary deployment; refusing production rollout")
@@ -858,6 +879,39 @@ def deploy(
         old_fallback_images = _images(fallback)
         if not old_images or old_images != old_fallback_images:
             raise RuntimeError("primary and serving fallback images differ; refusing to change live routing")
+        if not _fallback_route_is_ready(runner, namespace, release, fallback):
+            pending_previous_revision = _pending_upgrade_previous_revision(
+                runner, release, namespace
+            )
+            if pending_previous_revision is not None:
+                print(
+                    "Found an interrupted Helm detach; rolling back to the previous revision and verifying shared routing."
+                )
+                _restore_routed_revision(
+                    runner,
+                    namespace,
+                    release,
+                    pending_previous_revision,
+                    fallback,
+                    monotonic=monotonic,
+                    sleep=sleep,
+                )
+            else:
+                print("Found an interrupted detach; restoring the shared route before restarting the drain.")
+                _restore_fallback_routing(
+                    runner,
+                    namespace,
+                    release,
+                    chart,
+                    shared_values,
+                    fallback,
+                    monotonic=monotonic,
+                    sleep=sleep,
+                )
+        if not _external_hpa_metric_available(runner, namespace):
+            raise RuntimeError(
+                f"external HPA metric {EXTERNAL_HPA_METRIC} is empty or unavailable; keeping the fallback"
+            )
         original_template = _template(fallback)
 
         # Reuse the live release's values so this policy-only upgrade leaves both

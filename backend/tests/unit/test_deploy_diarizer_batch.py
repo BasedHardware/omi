@@ -103,6 +103,7 @@ class FakeRuntime:
         self.routing_detached = False
         self.current_revision = 1
         self.rollback_revision = None
+        self.pending_helm_operation = False
         self.initial_fallback = deepcopy(self.deployments[FALLBACK])
         self.calls = []
 
@@ -114,7 +115,15 @@ class FakeRuntime:
         if argv[:3] == ["helm", "get", "values"]:
             stdout = "{}\n"
         elif argv[:2] == ["helm", "history"]:
-            stdout = json.dumps([{"revision": self.current_revision}])
+            if self.pending_helm_operation:
+                stdout = json.dumps(
+                    [
+                        {"revision": self.current_revision - 1, "status": "deployed"},
+                        {"revision": self.current_revision, "status": "pending-upgrade"},
+                    ]
+                )
+            else:
+                stdout = json.dumps([{"revision": self.current_revision, "status": "deployed"}])
         elif argv[:2] == ["helm", "template"]:
             rendered = [deepcopy(item) for item in self.deployments.values()]
             if self.change_fallback_on_render and any(
@@ -145,6 +154,7 @@ class FakeRuntime:
         if argv[:2] == ["helm", "rollback"]:
             self.rollback_revision = int(argv[3])
             self.current_revision += 1
+            self.pending_helm_operation = False
             self.deployments[FALLBACK] = deepcopy(self.initial_fallback)
             self.deployments[FALLBACK]["spec"]["replicas"] = 1
             self.routing_detached = False
@@ -360,6 +370,29 @@ def test_interrupted_detach_restores_shared_routing_before_restarting_drain():
     assert "./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml" in helm_calls[-2]
     assert runtime.calls.index(helm_calls[0]) < runtime.calls.index(helm_calls[1])
     assert elapsed[0] >= deploy_batch.CONNECTION_DRAIN_SECONDS
+
+
+def test_pending_detach_rolls_back_to_previous_deployed_revision_before_route_recovery():
+    runtime = FakeRuntime(neg_detach_after=3, policy_apply_after=3)
+    runtime.routing_detached = True
+    runtime.current_revision = 4
+    runtime.pending_helm_operation = True
+    elapsed = [0.0]
+    deploy(runtime, monotonic=lambda: elapsed[0], sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds))
+
+    rollback_call = next(call for call in runtime.calls if call[:2] == ["helm", "rollback"])
+    assert rollback_call[3] == "3"
+    assert runtime.rollback_revision == 3
+    assert not runtime.pending_helm_operation
+    assert elapsed[0] >= deploy_batch.CONNECTION_DRAIN_SECONDS
+
+
+def test_interrupted_detach_refuses_image_mismatch_before_route_recovery():
+    runtime = FakeRuntime(fallback_image="gcr.io/omi/diarizer@sha256:" + "c" * 64)
+    runtime.routing_detached = True
+    with pytest.raises(RuntimeError, match="images differ"):
+        deploy(runtime)
+    assert not any(call[:2] in (["helm", "upgrade"], ["helm", "rollback"]) for call in runtime.calls)
 
 
 def test_resource_quantity_rendering_matches_live_kubernetes_quantity_strings():

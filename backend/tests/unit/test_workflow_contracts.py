@@ -1651,6 +1651,11 @@ def test_gcp_diarizer_batch_deploys_dedicated_release_like_the_runbook():
     assert "def _wait_for_steady_release(" in deploy_helper
     assert "_wait_for_steady_release(" in deploy_helper[deploy_helper.index("def deploy(") :]
     assert "production steady release still contains" in deploy_helper
+    runbook = (BACKEND_DIR / "scripts/diarization_eval/batch_install.md").read_text(encoding="utf-8")
+    manual_helper_index = runbook.index("python3 .github/scripts/deploy_diarizer_batch.py")
+    manual_diagnostics = runbook[manual_helper_index : runbook.index("```", manual_helper_index)]
+    assert "|| true" in manual_diagnostics
+    assert "jq -e" not in manual_diagnostics
 
 
 def test_gcp_diarizer_verify_rollout_asserts_the_digest_helm_deploys():

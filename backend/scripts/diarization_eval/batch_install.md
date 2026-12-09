@@ -137,23 +137,18 @@ test "$(kubectl config current-context)" = "$context"
 test "$(gcloud config get project)" = "based-hardware"
 : "${BATCH_IMAGE_DIGEST:?required published sha256 digest}"
 python3 .github/scripts/deploy_diarizer_batch.py --release prod-omi-diarizer-batch --namespace prod-omi-backend --chart ./backend/charts/diarizer --base-values ./backend/charts/diarizer/prod_omi_diarizer_values.yaml --steady-values ./backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml --drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml --hpa-values ./backend/charts/diarizer/prod_omi_diarizer_batch_hpa_values.yaml --shared-values ./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml --image-digest "$BATCH_IMAGE_DIGEST"
-kubectl --context "$context" -n prod-omi-backend get hpa/prod-omi-diarizer-batch -o json | jq -e '
-  .spec.minReplicas == 1 and
-  any(.spec.metrics[]?; .type == "External" and .external.metric.name == "omi_diarization_v2_queue_depth_max") and
-  any(.status.currentMetrics[]?; .type == "External" and .external.metric.name == "omi_diarization_v2_queue_depth_max") and
-  any(.status.conditions[]?; .type == "ScalingActive" and .status == "True")'
-kubectl --context "$context" get --raw \
-  /apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/omi_diarization_v2_queue_depth_max \
-  --request-timeout=30s | jq -e '.items | length > 0'
-fallback="$(kubectl --context "$context" -n prod-omi-backend get deployment/prod-omi-diarizer-batch-fallback --ignore-not-found -o name)"
-test -z "$fallback"
+echo "The helper succeeded; following HPA, fallback, and Service reads are diagnostic only."
+kubectl --context "$context" -n prod-omi-backend get hpa/prod-omi-diarizer-batch -o yaml || true
+kubectl --context "$context" -n prod-omi-backend get deployment/prod-omi-diarizer-batch-fallback --ignore-not-found -o yaml || true
 for service in prod-omi-diarizer-batch prod-omi-diarizer-batch-gw; do
-  kubectl --context "$context" -n prod-omi-backend get service "$service" -o json | jq -e '.spec.selector["app.kubernetes.io/instance"] == "prod-omi-diarizer-batch" and .spec.selector["omi.ai/diarizer-batch-route"] == "prod"'
+  kubectl --context "$context" -n prod-omi-backend get service "$service" -o yaml || true
 done
 ```
 
-The helper returns success only after the HPA reports the external metric in
-`status.currentMetrics`, is `ScalingActive`, and the fallback is retired. A timeout, missing metric sample,
+The helper returns success only after the HPA reports the one-replica floor and
+external metric in `status.currentMetrics`, the external sample is available,
+`ScalingActive` is true, and the fallback is retired. It detects and recovers an
+interrupted Helm detach before a fresh drain. A timeout, missing metric sample,
 unattached Gateway policy, or unavailable NEG/backend-service read fails the
 command and restores the shared fallback route if detach had begun. The steady
 install command below is the direct install path only when no serving fallback
