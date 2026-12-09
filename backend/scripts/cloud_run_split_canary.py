@@ -477,7 +477,7 @@ def promote(
     def guard_window(current, duration, start):
         end = start + timedelta(seconds=duration)
         settled_at = end + timedelta(seconds=SETTLE_SECONDS)
-        sleep(math.ceil((settled_at - clock()).total_seconds()))
+        sleep(max(0, math.ceil((settled_at - clock()).total_seconds())))
         assert_guard_traffic(current)
         if clock() < settled_at:
             raise RuntimeError('guard_window_not_settled')
@@ -489,19 +489,12 @@ def promote(
             if verdict not in VERDICT_EXIT:
                 raise RuntimeError('invalid_guard_verdict')
             raise RuntimeError(f'holdback_guard_{verdict.lower()}' if verdict != 'TRIP' else 'holdback_guard_tripped')
-        if backend_stage is not None:
-            # Recheck the whole hold-back, not just the first minute.
-            while start < end:
-                stop = min(end, start + timedelta(minutes=30))
-                backend_stage.score(current.requested, start, stop)
-                start = stop
-            unchanged = assert_guard_traffic(current)
         return unchanged
 
     def score_minute(current, start):
         end = start + timedelta(minutes=1)
         settled_at = end + timedelta(seconds=STAGE_SETTLE_SECONDS)
-        sleep(math.ceil((settled_at - clock()).total_seconds()))
+        sleep(max(0, math.ceil((settled_at - clock()).total_seconds())))
         if clock() < settled_at:
             raise RuntimeError('backend_stage_window_not_settled')
         assert_guard_traffic(current)
@@ -526,9 +519,11 @@ def promote(
             for share in early_shares:
                 current = move(current, share)
                 current = score_minute(current, next_minute())
-            held = move(current, holdback_share)
+            current = move(current, holdback_share)
             hold_start = next_minute()
-            current = guard_window(score_minute(held, hold_start), plan['guard_seconds'], hold_start)
+            for offset in range(0, plan['guard_seconds'], 60):
+                current = score_minute(current, hold_start + timedelta(seconds=offset))
+            current = guard_window(current, plan['guard_seconds'], hold_start)
             promoted = move(current, final_share)
             promoted = score_minute(promoted, next_minute())
         else:
