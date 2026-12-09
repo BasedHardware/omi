@@ -148,10 +148,55 @@ static void test_sd_power_fsm(void)
     assert(fsm.state == OMI_SD_SHUTDOWN);
 }
 
+/* #27239: WAKE high at every entry with no voice -> give up on AAD for the boot. */
+static void test_mic_aad_false_wake_limit(void)
+{
+    struct omi_mic_aad_fsm fsm;
+    omi_mic_aad_fsm_init(&fsm, 10000, 60000, 2, 0);
+    assert(omi_mic_aad_on_started(&fsm, 0));
+
+    /* One false wake, then real voice: streak resets, AAD stays allowed. */
+    assert(omi_mic_aad_begin_sleep(&fsm, false, 10000));
+    assert(omi_mic_aad_finish_sleep(&fsm, true));
+    assert(omi_mic_aad_begin_wake(&fsm));
+    assert(omi_mic_aad_finish_wake(&fsm, true, 10100));
+    assert(!omi_mic_aad_on_audio_window(&fsm, true, false, 11000));
+    assert(!fsm.aad_disabled);
+
+    /* Two false wakes in a row with only silence between them. */
+    assert(omi_mic_aad_begin_sleep(&fsm, false, 21000));
+    assert(omi_mic_aad_finish_sleep(&fsm, true));
+    assert(!fsm.aad_disabled);
+    assert(omi_mic_aad_begin_wake(&fsm));
+    assert(omi_mic_aad_finish_wake(&fsm, true, 21100));
+    assert(!omi_mic_aad_on_audio_window(&fsm, false, false, 30000));
+    assert(omi_mic_aad_begin_sleep(&fsm, false, 41200));
+    assert(omi_mic_aad_finish_sleep(&fsm, true));
+    assert(fsm.aad_disabled);
+
+    /* Wake once more, then never sleep again however long it stays quiet. */
+    assert(omi_mic_aad_begin_wake(&fsm));
+    assert(omi_mic_aad_finish_wake(&fsm, true, 41300));
+    assert(!omi_mic_aad_on_audio_window(&fsm, false, false, 1000000));
+    assert(!omi_mic_aad_begin_sleep(&fsm, false, 1000000));
+
+    /* A limit of 0 never disables, it only backs off. */
+    omi_mic_aad_fsm_init(&fsm, 10000, 60000, 0, 0);
+    assert(omi_mic_aad_on_started(&fsm, 0));
+    for (int i = 0; i < 10; i++) {
+        int64_t t = (int64_t) (i + 1) * 100000;
+        assert(omi_mic_aad_begin_sleep(&fsm, false, t));
+        assert(omi_mic_aad_finish_sleep(&fsm, true));
+        assert(omi_mic_aad_begin_wake(&fsm));
+        assert(omi_mic_aad_finish_wake(&fsm, true, t));
+    }
+    assert(!fsm.aad_disabled);
+}
+
 static void test_mic_aad_fsm(void)
 {
     struct omi_mic_aad_fsm fsm;
-    omi_mic_aad_fsm_init(&fsm, 10000, 60000, 1000);
+    omi_mic_aad_fsm_init(&fsm, 10000, 60000, 0, 1000);
     assert(fsm.state == OMI_MIC_OFF);
     assert(omi_mic_aad_on_started(&fsm, 1000));
     assert(omi_mic_aad_is_active(&fsm));
@@ -287,6 +332,7 @@ int main(void)
     test_link_tx_fsm();
     test_sd_power_fsm();
     test_mic_aad_fsm();
+    test_mic_aad_false_wake_limit();
     test_button_fsm();
     test_watchdog_supervisor();
     puts("state machines: link_tx, sd_power, mic_aad, button, watchdog_supervisor passed");

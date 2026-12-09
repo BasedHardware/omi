@@ -298,9 +298,10 @@ int mic_start()
     {
         k_spinlock_key_t key = k_spin_lock(&mic_aad_lock);
 #ifdef CONFIG_OMI_ENABLE_T5838_AAD
-        omi_mic_aad_fsm_init(&mic_aad_fsm, CONFIG_OMI_VAD_HOLD_MS, 60000U, k_uptime_get());
+        omi_mic_aad_fsm_init(
+            &mic_aad_fsm, CONFIG_OMI_VAD_HOLD_MS, 60000U, CONFIG_OMI_AAD_FALSE_WAKE_LIMIT, k_uptime_get());
 #else
-        omi_mic_aad_fsm_init(&mic_aad_fsm, 10000U, 60000U, k_uptime_get());
+        omi_mic_aad_fsm_init(&mic_aad_fsm, 10000U, 60000U, 0U, k_uptime_get());
 #endif
         (void) omi_mic_aad_on_started(&mic_aad_fsm, k_uptime_get());
         k_spin_unlock(&mic_aad_lock, key);
@@ -442,11 +443,17 @@ static void enter_hw_aad(void)
     bool wake_high = (gpio_pin_get_dt(&aad_wake) != 0);
     {
         k_spinlock_key_t key = k_spin_lock(&mic_aad_lock);
+        bool was_disabled = mic_aad_fsm.aad_disabled;
         bool ok = omi_mic_aad_finish_sleep(&mic_aad_fsm, wake_high);
+        bool now_disabled = !was_disabled && mic_aad_fsm.aad_disabled;
         k_spin_unlock(&mic_aad_lock, key);
         if (!ok) {
             /* Shutdown began during AAD entry: do not arm WAKE or touch SD. */
             return;
+        }
+        if (now_disabled) {
+            LOG_WRN("AAD: WAKE high at entry %d times in a row; hardware AAD off until reboot",
+                    CONFIG_OMI_AAD_FALSE_WAKE_LIMIT);
         }
     }
     atomic_set(&aad_in_sleep, 1);
