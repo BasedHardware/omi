@@ -161,7 +161,10 @@ Future<PaywallDeclineOffer?> getPaywallDeclineOffer() async {
       body: '',
     );
     if (response == null || response.statusCode != 200) return null;
-    return PaywallDeclineOffer.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+    final generated = wire.GeneratedPaywallDeclineOfferResponse.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+    return PaywallDeclineOffer.fromWire(generated);
   } catch (_) {
     return null;
   }

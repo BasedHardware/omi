@@ -2,6 +2,8 @@
 // (POST /v1/payments/paywall-decline-offer, backend/utils/paywall_decline_offer.py).
 import 'package:flutter/foundation.dart';
 
+import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
+
 import 'package:omi/models/new_owner_offer.dart';
 
 /// The decline-moment arms. The server assigns them; the app never picks one.
@@ -39,6 +41,10 @@ class PaywallDeclineOffer {
 
   /// With [PaywallDeclineArm.firstYear]: the reader's own new-owner window.
   final NewOwnerOffer? newOwnerOffer;
+
+  /// From the generated wire model of the server's answer.
+  factory PaywallDeclineOffer.fromWire(wire.GeneratedPaywallDeclineOfferResponse response) =>
+      PaywallDeclineOffer.fromJson(response.toJson());
 
   /// Anything this build does not understand reads as not in the test.
   factory PaywallDeclineOffer.fromJson(Map<String, dynamic> json) {
