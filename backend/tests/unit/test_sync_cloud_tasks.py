@@ -1223,6 +1223,7 @@ def _load_sync_router_for_fast_path():
         'database.sync_ledger',
         'database.legal_holds',
         'database.sync_empty_recovery',
+        'database.sync_backfill_sequencer',
         'database.firestore_read_metrics',
         'firebase_admin',
         'google',
@@ -1274,6 +1275,8 @@ def _load_sync_router_for_fast_path():
         'utils.sync.files',
         'utils.sync.playback',
         'utils.sync.backfill',
+        'utils.sync.uid_sequencer',
+        'utils.sync.backfill_cutover',
         'utils.sync.content_id',
         'utils.speaker_assignment',
         'utils.speaker_permissions',
@@ -1416,6 +1419,9 @@ def _load_sync_router_for_fast_path():
     sys.modules['database.sync_ledger'].release_sync_content_claim_after_job_retired = MagicMock()
     sys.modules['database.sync_ledger'].mark_sync_content_completed = MagicMock()
     sys.modules['database.sync_ledger'].try_mark_sync_content_side_effect = MagicMock(return_value=True)
+    sys.modules['database.sync_backfill_sequencer'].enabled = MagicMock(return_value=False)
+    sys.modules['database'].sync_backfill_sequencer = sys.modules['database.sync_backfill_sequencer']
+    sys.modules['utils.sync'].uid_sequencer = sys.modules['utils.sync.uid_sequencer']
     sys.modules['utils.sync.backfill'].release_backfill_slot = MagicMock()
     sys.modules['utils.sync.backfill'].reserve_backfill_speech = MagicMock(
         return_value=MagicMock(allowed=True, reason=None, retry_after=None)
