@@ -683,13 +683,8 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
             closed_latency = max(0, current - max(server_accepted, finished.timestamp()))
         ordinary_sync = (
             closed_latency is not None
-            and bool(existing.get('sync_content_revision'))
             and field(write.get('relevance_decision'), 'trigger') == 'sync_update'
-            and not existing.get('sync_merged_from')
-            and CUSTODY_FIELD not in existing
-            and python_owns_finalization(existing)
-            and not has_byok_keys()
-            and eligible_new_source(existing, status=write['status'])
+            and python_ordinary_sync_source(existing, status=write['status'])
         )
         return dict(
             lane=lane(existing),
@@ -705,6 +700,18 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
             unsummarized=None if rich else 'discarded',
         )
     return None
+
+
+def python_ordinary_sync_source(row: Mapping[str, Any], *, status: str) -> bool:
+    """The source predicates common to processing attempts and completion metrics."""
+    return (
+        bool(row.get('sync_content_revision'))
+        and not row.get('sync_merged_from')
+        and CUSTODY_FIELD not in row
+        and python_owns_finalization(row)
+        and not has_byok_keys()
+        and eligible_new_source(row, status=status)
+    )
 
 
 def _timestamp(value: Any) -> float | None:

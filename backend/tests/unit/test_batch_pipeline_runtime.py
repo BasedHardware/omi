@@ -197,7 +197,7 @@ def test_firestore_probe_is_served_by_every_child_before_parent_merge():
     from database.firestore_document_probe import FIRESTORE_BILLED_READS, FIRESTORE_BILLED_READS_BY_CALLER
 
     FIRESTORE_BILLED_READS.labels('other', 'query', 'unattributed').inc(7)
-    FIRESTORE_BILLED_READS_BY_CALLER.labels('other', 'query', 'tests:batch_export').inc(7)
+    FIRESTORE_BILLED_READS_BY_CALLER.labels('other', 'query', 'tests:batch_export', 'other', 'other').inc(7)
     pages = []
     for index in range(2):
         registry = CollectorRegistry()

@@ -121,3 +121,32 @@ def test_empty_ordinary_sync_notes_use_python_discard_rule(monkeypatch, texts):
     assert minimum['title'] == ''
     assert minimum['discarded'] is True
     assert minimum['reason'] == 'empty_transcript'
+
+
+def test_reference_attribution_starts_after_operation_validation_and_counts_fence(monkeypatch):
+    from database.firestore_workload import Workload, current_workload
+    from routers import sync_finalization_reference as reference
+
+    req = reference.ReferenceRequest(
+        owner='synthetic-owner',
+        conversation='synthetic-conversation',
+        job='synthetic-job',
+        revision=1,
+        queue_epoch=1,
+        sync_revision=1,
+        operation='op_' + '0' * 40,
+        step='meeting',
+    )
+    seen = []
+
+    def refuse(*_args, **_kwargs):
+        seen.append(current_workload())
+        return 'ownership_changed', None
+
+    monkeypatch.setattr(reference, '_read_or_reserve', refuse)
+    assert reference._adapt(None, req).status_code == 400
+    assert seen == []
+    req.operation = req.expected_operation()
+    assert reference._adapt(None, req).status_code == 409
+    assert seen == [Workload.GO_ORDINARY_SYNC]
+    assert current_workload() is Workload.OTHER
