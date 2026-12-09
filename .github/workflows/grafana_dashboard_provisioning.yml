@@ -151,7 +151,11 @@ jobs:
               [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Retry-cap alert requires a full lowercase source_sha' >&2; exit 1; }
               case "$ALERT_OPERATION" in
                 apply)
-                  [[ "$SOURCE_SHA" == "$GITHUB_SHA" ]] || { echo 'Dispatch SHA differs from the qualified source_sha' >&2; exit 1; }
+                  if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+                    git fetch --no-tags --unshallow origin "$GITHUB_SHA"
+                  fi
+                  git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA" || { echo 'source_sha must be reachable from the main dispatch commit' >&2; exit 1; }
+                  git checkout --detach "$SOURCE_SHA"
                   python3 backend/scripts/provision_retry_cap_alert.py dry-run
                   ;;
                 restore)
@@ -337,14 +341,23 @@ jobs:
           python3 backend/scripts/provision_page_alarms.py apply \
             --source-sha "$GITHUB_SHA" --source-run-id "$GITHUB_RUN_ID" \
             --backup-file "$RUNNER_TEMP/sca-2116-page-alarms.json"
+      - name: Check out the pinned retry-cap apply source
+        if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'capture-retry-cap-shadow' && inputs.alert_operation == 'apply'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          path: retry-cap-source
+          persist-credentials: false
       - name: Capture the retry-cap alert preimage
         if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'capture-retry-cap-shadow' && inputs.alert_operation == 'apply'
+        working-directory: retry-cap-source
         env:
           MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
           python3 backend/scripts/provision_retry_cap_alert.py prepare \
-            --source-sha "$GITHUB_SHA" --source-run-id "$GITHUB_RUN_ID" \
+            --source-sha "$SOURCE_SHA" --source-run-id "$GITHUB_RUN_ID" \
             --backup-file "$RUNNER_TEMP/capture-retry-cap-shadow.json"
       - name: Preserve the retry-cap preimage before any rule write
         if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'capture-retry-cap-shadow' && inputs.alert_operation == 'apply'
@@ -356,27 +369,32 @@ jobs:
           retention-days: 15
       - name: Apply only the retry-cap shadow alert
         if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'capture-retry-cap-shadow' && inputs.alert_operation == 'apply'
+        working-directory: retry-cap-source
         env:
           MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
           python3 backend/scripts/provision_retry_cap_alert.py apply \
-            --source-sha "$GITHUB_SHA" --source-run-id "$GITHUB_RUN_ID" \
+            --source-sha "$SOURCE_SHA" --source-run-id "$GITHUB_RUN_ID" \
             --backup-file "$RUNNER_TEMP/capture-retry-cap-shadow.json"
       - name: Verify the backup came from a completed main dispatch
         if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && (inputs.alert_scope == 'sca-2116-page-alarms' || inputs.alert_scope == 'capture-retry-cap-shadow') && inputs.alert_operation == 'restore'
         env:
           GH_TOKEN: ${{ github.token }}
+          ALERT_SCOPE: ${{ inputs.alert_scope }}
           SOURCE_SHA: ${{ inputs.source_sha }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
         run: |
           set -euo pipefail
           workflow="repos/$GITHUB_REPOSITORY/actions/workflows/grafana_dashboard_provisioning.yml"
           workflow_id="$(gh api "$workflow" --jq .id)"
+          # Retry-cap restore verifies the pinned SHA in the downloaded preimage.
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID" |
-            jq -e --arg workflow_id "$workflow_id" --arg repo "$GITHUB_REPOSITORY" --arg sha "$SOURCE_SHA" '
+            jq -e --arg workflow_id "$workflow_id" --arg repo "$GITHUB_REPOSITORY" --arg sha "$SOURCE_SHA" --arg scope "$ALERT_SCOPE" '
               (.workflow_id | tostring) == $workflow_id and .head_repository.full_name == $repo
-              and .head_branch == "main" and .head_sha == $sha and .event == "workflow_dispatch"
+              and .head_branch == "main" and .event == "workflow_dispatch"
+              and ($scope == "capture-retry-cap-shadow" or .head_sha == $sha)
               and .status == "completed"
             ' >/dev/null
       - name: Download the selected SCA-2116 apply backup
