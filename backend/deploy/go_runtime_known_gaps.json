@@ -36,21 +36,6 @@
       "key": "go-env-undeclared|cloud_run|GO_QUEUE_ERASE_RECOVERY_SCHEMA",
       "issue": "SCA-4373",
       "why": "Erase recovery needs the queue schema beside GO_QUEUE_ERASE_RECOVERY_DATABASE_URL; prod does not declare it."
-    },
-    {
-      "key": "go-env-undeclared|batch-pipeline-worker|BATCH_PIPELINE_GO_COMPUTE_ENABLED",
-      "issue": "SCA-4373",
-      "why": "The GPU worker's Go compute switch is not declared by the batch-pipeline-worker chart."
-    },
-    {
-      "key": "go-env-undeclared|batch-pipeline-worker|BATCH_PIPELINE_GO_COMPUTE_URL",
-      "issue": "SCA-4373",
-      "why": "The GPU worker's Go compute endpoint is not declared by the batch-pipeline-worker chart."
-    },
-    {
-      "key": "go-env-undeclared|batch-pipeline-worker|BATCH_PIPELINE_GO_COMPUTE_AUDIENCE",
-      "issue": "SCA-4373",
-      "why": "The GPU worker's Go compute OIDC audience is not declared by the batch-pipeline-worker chart."
     }
   ]
 }

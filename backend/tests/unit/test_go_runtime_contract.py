@@ -65,13 +65,14 @@ def test_checked_in_tree_matches_known_gaps(repo):
 
 def test_tonights_gaps_are_detected_and_tracked(repo):
     violations = contract.evaluate(repo)
-    for key in (GSA_KEY, SONIOX_OPTIONAL, 'workerd-vendor-key-optional|prod|MODULATE_API_KEY', ERASE_URL, COMPUTE_URL):
+    for key in (GSA_KEY, SONIOX_OPTIONAL, 'workerd-vendor-key-optional|prod|MODULATE_API_KEY', ERASE_URL):
         assert key in violations
+    assert COMPUTE_URL not in violations  # resolved by PR #27841
     gaps, errors = contract.load_gaps(_read(repo, contract.KNOWN_GAPS))
     assert not errors
     issues = {gap.key: gap.issue for gap in gaps}
     assert issues[GSA_KEY] == 'SCA-3883'
-    assert issues[SONIOX_OPTIONAL] == issues[ERASE_URL] == issues[COMPUTE_URL] == 'SCA-4373'
+    assert issues[SONIOX_OPTIONAL] == issues[ERASE_URL] == 'SCA-4373'
 
 
 # Invariant 1: workerd Workload Identity.
@@ -181,9 +182,8 @@ def test_mounted_env_reads_literal_and_range_items():
 
 
 def test_removing_an_env_gap_fails(repo):
-    for key in (ERASE_URL, COMPUTE_URL):
-        report = contract.check(_without_gap(repo, key))
-        assert key in report.unexpected
+    report = contract.check(_without_gap(repo, ERASE_URL))
+    assert ERASE_URL in report.unexpected
 
 
 def test_new_go_env_read_must_be_declared(repo):
@@ -203,19 +203,26 @@ def test_declaring_cloud_run_env_makes_the_gap_entry_stale(repo):
 
 
 def test_declaring_gpu_worker_env_makes_the_gap_entry_stale(repo):
+    new_env = 'BATCH_PIPELINE_GO_COMPUTE_NEW_KEY'
+    new_gap_key = f'go-env-undeclared|batch-pipeline-worker|{new_env}'
+    py_path = 'backend/config/go_batch.py'
+    py_with_read = _read(repo, py_path) + f"\n_ = os.getenv('{new_env}')\n"
+    gaps_data = json.loads(_read(repo, contract.KNOWN_GAPS))
+    gaps_data['gaps'].append({'key': new_gap_key, 'issue': 'SCA-4373', 'why': 'synthetic test gap'})
+    gaps_with_entry = json.dumps(gaps_data)
+
     # Adding a key only in prod values (without template wiring) must NOT clear the gap.
     values_path = f'{contract.GPU_WORKER_CHART}/prod_omi_batch-pipeline-worker_values.yaml'
-    unwired = _read(repo, values_path) + '\ngoComputeEnv:\n  BATCH_PIPELINE_GO_COMPUTE_URL: https://compute.internal\n'
-    assert COMPUTE_URL not in _stale_keys(contract.check(_with(repo, **{values_path: unwired})))
+    unwired = _read(repo, values_path) + f'\ngoComputeEnv:\n  {new_env}: https://compute.internal\n'
+    sources_unwired = _with(repo, **{py_path: py_with_read, contract.KNOWN_GAPS: gaps_with_entry, values_path: unwired})
+    assert new_gap_key not in _stale_keys(contract.check(sources_unwired))
 
     # Wiring the env item into templates/deployment.yaml clears the gap (making the entry stale).
     template_path = f'{contract.GPU_WORKER_CHART}/templates/deployment.yaml'
-    wired = (
-        _read(repo, template_path)
-        + '\n            - {name: BATCH_PIPELINE_GO_COMPUTE_URL, value: "https://compute.internal"}\n'
-    )
-    report = contract.check(_with(repo, **{template_path: wired}))
-    assert COMPUTE_URL in _stale_keys(report)
+    wired = _read(repo, template_path) + f'\n            - {{name: {new_env}, value: "https://compute.internal"}}\n'
+    sources_wired = _with(repo, **{py_path: py_with_read, contract.KNOWN_GAPS: gaps_with_entry, template_path: wired})
+    report = contract.check(sources_wired)
+    assert new_gap_key in _stale_keys(report)
 
 
 def test_checks_manifest_runs_contract_on_backend_go_prs(repo):
@@ -226,9 +233,10 @@ def test_checks_manifest_runs_contract_on_backend_go_prs(repo):
 
 
 def test_comment_mentions_do_not_declare_gpu_worker_env(repo):
+    new_env = 'BATCH_PIPELINE_GO_COMPUTE_COMMENT_ONLY'
     template = f'{contract.GPU_WORKER_CHART}/templates/deployment.yaml'
-    sources = _with(repo, **{template: _read(repo, template) + '\n# BATCH_PIPELINE_GO_COMPUTE_URL comes later\n'})
-    assert 'BATCH_PIPELINE_GO_COMPUTE_URL' not in contract.gpu_worker_declared(sources)
+    sources = _with(repo, **{template: _read(repo, template) + f'\n# {new_env} comes later\n'})
+    assert new_env not in contract.gpu_worker_declared(sources)
 
 
 def test_python_env_reads_cover_every_access_form():
