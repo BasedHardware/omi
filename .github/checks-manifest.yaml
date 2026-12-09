@@ -1322,6 +1322,16 @@ checks:
     triggers: [".github/scripts/check_pipeline_change_notes_retention.py", ".github/scripts/test_check_pipeline_change_notes_retention.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the change-note retention cap must keep counting only references outside changes/ and pruning oldest first"
+  - id: pipeline-docs
+    command: ["python3", ".github/scripts/check_pipeline_docs.py"]
+    triggers: ["backend/docs/listen_pusher_pipeline.mdx", "backend/docs/listen_pusher_pipeline/**", "config/feature-flags.yaml", "backend/AGENTS.md", "backend/docs/**/*.md", ".github/scripts/check_pipeline_docs.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the pipeline doc grew from 40 KB to 773 KB in three months with no budget; index and topic docs carry byte budgets that ratchet down, and every anchor into them must resolve"
+  - id: pipeline-docs-tests
+    command: ["python3", ".github/scripts/test_check_pipeline_docs.py"]
+    triggers: [".github/scripts/check_pipeline_docs.py", ".github/scripts/test_check_pipeline_docs.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "budget, index-completeness and anchor rules must keep failing on a fixture that violates each"
   - id: version-prefixed-filename-tests
     command: ["python3", ".github/scripts/test_check_version_prefixed_filenames.py"]
     triggers: [".github/scripts/check_version_prefixed_filenames.py", ".github/scripts/test_check_version_prefixed_filenames.py", ".github/checks-manifest.yaml"]
