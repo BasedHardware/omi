@@ -1603,6 +1603,9 @@ class LiveConversationController:
         return _LifecyclePlan(action, conversation, renewed, notify_close)
 
     async def _lifecycle_act(self, conversation_id: str, plan: '_LifecyclePlan') -> bool:
+        background_stt = getattr(getattr(self.host, 'receiver', None), 'background_stt', None)
+        if background_stt is not None:
+            background_stt.note_coverage(conversation_id, plan.row if plan.action is None else None)
         if plan.action == 'close':
             self.host.state.active = False
             self.host.state.close_code = 1013
