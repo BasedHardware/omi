@@ -16460,16 +16460,8 @@ class AppLocalizationsVi extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Không có gì đang chờ xử lý';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Đang chờ gia hạn số phút';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Được xử lý miễn phí sau khi số phút của bạn được gia hạn vào $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Được xử lý miễn phí sau $date';
   }
 
   @override

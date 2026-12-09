@@ -16584,16 +16584,8 @@ class AppLocalizationsTa extends AppLocalizations {
   String get heldProcessNothingWaiting => 'செயலாக்க எதுவும் காத்திருக்கவில்லை';
 
   @override
-  String get onTheWayCloudHeldTitle => 'நிமிடங்கள் புதுப்பிக்கக் காத்திருக்கிறது';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '$date அன்று நிமிடங்கள் புதுப்பிக்கப்பட்டதும் இலவசமாகச் செயலாக்கப்படும்';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date-க்குப் பிறகு இலவசமாகச் செயலாக்கப்படும்';
   }
 
   @override

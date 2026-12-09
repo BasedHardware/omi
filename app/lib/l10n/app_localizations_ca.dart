@@ -16540,16 +16540,8 @@ class AppLocalizationsCa extends AppLocalizations {
   String get heldProcessNothingWaiting => 'No hi ha res pendent de processar';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Esperant que es renovin els teus minuts';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Es processarà gratis després que es renovin els teus minuts el $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Es processarà gratis després del $date';
   }
 
   @override

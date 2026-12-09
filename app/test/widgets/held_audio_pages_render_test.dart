@@ -435,7 +435,7 @@ void main() {
             ]);
         await tester.pump(const Duration(milliseconds: 600));
         expect(find.byKey(const Key('activity_held_held-dec-1')), findsOneWidget);
-        expect(find.textContaining('Processes free after Jan 1'), findsNWidgets(2));
+        expect(find.textContaining('Waiting for processing'), findsNWidgets(2));
         if (exhausted) {
           expect(find.text('Upgrade'), findsNWidgets(2));
           analytics.expectSingle(_allowanceEvent, {'source': 'held_recording', ..._heldAudioEventProperties});

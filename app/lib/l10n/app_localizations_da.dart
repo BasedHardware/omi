@@ -16450,16 +16450,8 @@ class AppLocalizationsDa extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Intet venter på at blive behandlet';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Venter på, at dine minutter fornyes';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Behandles gratis, når dine minutter fornyes den $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Behandles gratis efter $date';
   }
 
   @override

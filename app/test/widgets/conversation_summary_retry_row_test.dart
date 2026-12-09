@@ -183,7 +183,6 @@ void main() {
       });
 
   testWidgets('an authoritative allowance hold is labeled in a conversation card before any retry', (tester) async {
-    // Captured Nov 16: it processes free after the minutes renew on Dec 1 (contract v5).
     await withClock(Clock.fixed(DateTime.utc(2026, 11, 20)), () async {
       await _pumpRow(tester,
           conversation: ServerConversation.fromJson({
@@ -193,7 +192,7 @@ void main() {
     });
     final l10n = _l10n(tester);
     expect(find.text(l10n.summaryTranscriptionPendingTitle), findsOneWidget);
-    expect(find.text(l10n.heldProcessesFreeAfter('Dec 1')), findsOneWidget);
+    expect(find.text(l10n.processingDeferred), findsOneWidget);
     expect(_retryButton, findsNothing);
     expect(_indicator, findsNothing);
   });

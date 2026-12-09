@@ -16332,16 +16332,8 @@ class AppLocalizationsHe extends AppLocalizations {
   String get heldProcessNothingWaiting => 'אין דבר שממתין לעיבוד';
 
   @override
-  String get onTheWayCloudHeldTitle => 'ממתין לחידוש הדקות שלך';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'יעובד בחינם לאחר חידוש הדקות שלך ב-$date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'יעובד בחינם אחרי $date';
   }
 
   @override

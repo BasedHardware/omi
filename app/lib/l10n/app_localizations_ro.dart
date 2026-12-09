@@ -16530,16 +16530,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nu există nimic în așteptare pentru procesare';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Se așteaptă reînnoirea minutelor';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Se procesează gratuit după reînnoirea minutelor pe $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Procesare gratuită după $date';
   }
 
   @override

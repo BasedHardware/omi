@@ -16504,16 +16504,8 @@ class AppLocalizationsNl extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Er staat niets klaar om te verwerken';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Wachten tot je minuten zijn vernieuwd';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Wordt gratis verwerkt nadat je minuten op $date zijn vernieuwd';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Wordt gratis verwerkt na $date';
   }
 
   @override

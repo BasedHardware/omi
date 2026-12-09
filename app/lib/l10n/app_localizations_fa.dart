@@ -16453,16 +16453,8 @@ class AppLocalizationsFa extends AppLocalizations {
   String get heldProcessNothingWaiting => 'چیزی برای پردازش در انتظار نیست';
 
   @override
-  String get onTheWayCloudHeldTitle => 'در انتظار تمدید دقایق شما';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'پس از تمدید دقایق شما در $date، رایگان پردازش می‌شود';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'پس از $date رایگان پردازش می‌شود';
   }
 
   @override

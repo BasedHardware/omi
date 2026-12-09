@@ -370,7 +370,7 @@ void main() {
     });
   });
 
-  testWidgets('On the Way: kept and held audio, and when each held day processes free', (tester) async {
+  testWidgets('On the Way: kept and held audio, with a status for each day', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final sync = _FakeSync([
         _kept(DateTime(2026, 12, 2, 8), 50 * 60),
@@ -391,7 +391,7 @@ void main() {
       expect(find.text('3h 5m waiting'), findsOneWidget);
       // The cloud card describes the held uploads; no second row repeats them.
       expect(find.byKey(const Key('on_the_way_allowance_held')), findsNothing);
-      expect(find.text('Processes free after Jan 1'), findsOneWidget);
+      expect(find.text('Waiting for processing'), findsOneWidget);
       expect(find.text('Processing'), findsOneWidget);
       await _shot(tester, '09-on-the-way-held-and-kept');
     });
@@ -404,6 +404,7 @@ void main() {
       addTearDown(usage.dispose);
       await _pump(tester, OnTheWayPage(multiFileSync: true, clock: () => _now), sync: sync, usage: usage, page: true);
       expect(find.text('Not transcribed yet'), findsOneWidget);
+      expect(find.text('Waiting for processing'), findsOneWidget);
       expect(
           find.text(
               'Unclaimed audio stays on our servers for 60 days. Your phone keeps a local copy.\nUpgrade to start processing right away.'),

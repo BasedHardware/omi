@@ -16378,16 +16378,8 @@ class AppLocalizationsTh extends AppLocalizations {
   String get heldProcessNothingWaiting => 'ไม่มีรายการรอประมวลผล';
 
   @override
-  String get onTheWayCloudHeldTitle => 'รอนาทีของคุณต่ออายุ';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'ประมวลผลฟรีหลังจากนาทีของคุณต่ออายุในวันที่ $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'ประมวลผลฟรีหลัง $date';
   }
 
   @override

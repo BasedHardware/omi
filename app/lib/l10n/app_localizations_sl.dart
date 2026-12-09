@@ -16486,16 +16486,8 @@ class AppLocalizationsSl extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nič ne čaka na obdelavo';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Čakanje na obnovitev minut';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Brezplačna obdelava po obnovitvi minut $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Brezplačna obdelava po $date';
   }
 
   @override

@@ -16209,16 +16209,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get heldProcessNothingWaiting => '処理待ちの録音はありません';
 
   @override
-  String get onTheWayCloudHeldTitle => '今月の利用分の更新待ち';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '$dateに今月の利用分が更新された後、無料で処理されます';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date以降、無料で処理されます';
   }
 
   @override

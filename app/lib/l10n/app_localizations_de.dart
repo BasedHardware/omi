@@ -16587,16 +16587,8 @@ class AppLocalizationsDe extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nichts wartet auf die Verarbeitung';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Wartet auf die Erneuerung deiner Minuten';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Wird kostenlos verarbeitet, sobald deine Minuten am $date erneuert werden';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Wird nach dem $date kostenlos verarbeitet';
   }
 
   @override

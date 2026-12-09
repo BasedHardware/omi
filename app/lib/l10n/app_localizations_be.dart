@@ -16498,16 +16498,8 @@ class AppLocalizationsBe extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Няма запісаў, якія чакаюць апрацоўкі';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Чакае абнаўлення вашых хвілін';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Бясплатная апрацоўка пачнецца пасля абнаўлення хвілін $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Бясплатная апрацоўка пачнецца пасля $date';
   }
 
   @override

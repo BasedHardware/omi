@@ -16452,16 +16452,8 @@ class AppLocalizationsEt extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Töötlemist ootavaid salvestisi pole';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Ootab sinu minutite uuenemist';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Töödeldakse tasuta pärast sinu minutite uuenemist $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Töödeldakse tasuta pärast $date';
   }
 
   @override

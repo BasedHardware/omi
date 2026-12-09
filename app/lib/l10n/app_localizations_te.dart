@@ -16523,16 +16523,8 @@ class AppLocalizationsTe extends AppLocalizations {
   String get heldProcessNothingWaiting => 'ప్రాసెస్ చేయడానికి ఏదీ వేచి లేదు';
 
   @override
-  String get onTheWayCloudHeldTitle => 'మీ నిమిషాలు రీసెట్ అయ్యే వరకు వేచి ఉంది';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '$dateన మీ నిమిషాలు రీసెట్ అయిన తర్వాత ఉచితంగా ప్రాసెస్ అవుతుంది';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date తర్వాత ఉచితంగా ప్రాసెస్ అవుతుంది';
   }
 
   @override

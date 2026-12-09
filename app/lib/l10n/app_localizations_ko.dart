@@ -16217,16 +16217,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get heldProcessNothingWaiting => '처리 대기 중인 항목이 없습니다';
 
   @override
-  String get onTheWayCloudHeldTitle => '분량 갱신 대기 중';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '$date에 분량이 갱신된 후 무료로 처리됩니다';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date 이후 무료로 처리됩니다';
   }
 
   @override

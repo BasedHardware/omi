@@ -18,7 +18,14 @@
     {
       "file": "003-mobile-ios-on-the-way-waiting.png",
       "platform": "mobile-ios",
-      "description": "On the Way shows the retention notice when only per-upload hold data is available.",
+      "description": "On the Way shows 60-day retention and the day row says Waiting for processing.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-activity-held-rows.png",
+      "platform": "mobile-ios",
+      "description": "Two held rows in Activity show Waiting for processing and offer Process Now.",
       "captured_by": "agent",
       "source": "visual-audit"
     }

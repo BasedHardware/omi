@@ -16515,16 +16515,8 @@ class AppLocalizationsBg extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Няма нищо в изчакване за обработка';
 
   @override
-  String get onTheWayCloudHeldTitle => 'В изчакване на подновяването на минутите ви';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Ще бъде обработен безплатно след подновяване на минутите ви на $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Ще бъде обработен безплатно след $date';
   }
 
   @override

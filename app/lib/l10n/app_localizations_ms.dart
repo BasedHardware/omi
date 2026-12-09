@@ -16498,16 +16498,8 @@ class AppLocalizationsMs extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Tiada apa-apa yang menunggu untuk diproses';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Menunggu minit anda diperbaharui';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Diproses secara percuma selepas minit anda diperbaharui pada $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Diproses secara percuma selepas $date';
   }
 
   @override

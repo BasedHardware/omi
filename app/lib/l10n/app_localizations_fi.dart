@@ -16464,16 +16464,8 @@ class AppLocalizationsFi extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Mitään ei odota käsittelyä';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Odotetaan minuuttiesi uusiutumista';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Käsitellään maksutta, kun minuuttisi uusiutuvat $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Käsitellään maksutta $date jälkeen';
   }
 
   @override

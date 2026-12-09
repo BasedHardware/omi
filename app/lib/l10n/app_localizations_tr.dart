@@ -16470,16 +16470,8 @@ class AppLocalizationsTr extends AppLocalizations {
   String get heldProcessNothingWaiting => 'İşlenecek bekleyen kayıt yok';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Dakikalarınızın yenilenmesi bekleniyor';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Dakikalarınız $date tarihinde yenilendikten sonra ücretsiz işlenir';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date sonrasında ücretsiz işlenir';
   }
 
   @override

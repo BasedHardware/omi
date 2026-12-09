@@ -16517,16 +16517,8 @@ class AppLocalizationsHu extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nincs feldolgozásra váró felvétel';
 
   @override
-  String get onTheWayCloudHeldTitle => 'A perceid megújulására vár';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'A perceid megújulása után, $date dátumától ingyen dolgozzuk fel';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date után ingyen dolgozzuk fel';
   }
 
   @override

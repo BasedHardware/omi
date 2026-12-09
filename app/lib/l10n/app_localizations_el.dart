@@ -16575,16 +16575,8 @@ class AppLocalizationsEl extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Δεν υπάρχει κάτι σε αναμονή για επεξεργασία';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Σε αναμονή της ανανέωσης των λεπτών σας';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Θα υποβληθεί σε επεξεργασία δωρεάν μόλις ανανεωθούν τα λεπτά σας στις $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Θα υποβληθεί σε επεξεργασία δωρεάν μετά τις $date';
   }
 
   @override

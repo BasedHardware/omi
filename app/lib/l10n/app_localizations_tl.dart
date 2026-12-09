@@ -16592,16 +16592,8 @@ class AppLocalizationsTl extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Walang naghihintay iproseso';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Naghihintay mag-renew ang minutes mo';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Ipoproseso nang libre kapag nag-renew ang minutes mo sa $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Ipoproseso nang libre pagkatapos ng $date';
   }
 
   @override

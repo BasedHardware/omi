@@ -20351,22 +20351,9 @@
     "@heldProcessNothingWaiting": {
         "description": "Toast after Process when the server has no waiting audio (already processed or deleted)."
     },
-    "onTheWayCloudHeldTitle": "Waiting for your minutes to renew",
-    "@onTheWayCloudHeldTitle": {
-        "description": "On the Way row title: uploaded recordings wait in the cloud until the monthly minutes renew. Tapping opens the plans."
-    },
     "cloudHeldAudioStatus": "Processes free after your minutes renew on {date}",
     "@cloudHeldAudioStatus": {
         "description": "Status line on the 'waiting' card and on a waiting conversation: the uploaded audio is processed at no cost after the monthly minutes renew. {date} is the renewal date, a short date like 'Jan 1'.",
-        "placeholders": {
-            "date": {
-                "type": "String"
-            }
-        }
-    },
-    "heldProcessesFreeAfter": "Processes free after {date}",
-    "@heldProcessesFreeAfter": {
-        "description": "Short status on a conversation row, an Activity row, and a day row on On the Way: the recording waits in the cloud and is processed at no cost after the monthly minutes renew. {date} is a short date like 'Jan 1'.",
         "placeholders": {
             "date": {
                 "type": "String"

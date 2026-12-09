@@ -16483,16 +16483,8 @@ class AppLocalizationsLt extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nėra laukiančių įrašų, kuriuos būtų galima apdoroti';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Laukiama, kol atsinaujins minutės';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Nemokamai apdorojama, kai $date atnaujinamos jūsų minutės';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Nemokamai apdorojama po $date';
   }
 
   @override

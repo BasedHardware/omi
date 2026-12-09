@@ -16493,16 +16493,8 @@ class AppLocalizationsLv extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nav ierakstu, kas gaidītu apstrādi';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Gaida minūšu atjaunošanu';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Bezmaksas apstrāde pēc minūšu atjaunošanas $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Bezmaksas apstrāde pēc $date';
   }
 
   @override

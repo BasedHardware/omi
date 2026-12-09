@@ -274,9 +274,7 @@ void main() {
 }
 
 void _heldAllowanceGroup() {
-  // SCA-6157 C (contract v5): held cloud audio processes free once its capture month has closed,
-  // after the minutes renew on the 1st; the row also offers the way out.
-  testWidgets('uploads parked behind the monthly allowance wait for minutes, never Transcribing', (tester) async {
+  testWidgets('uploads held by the monthly allowance show a waiting status', (tester) async {
     final renewal = DateTime(2026, 11, 1).millisecondsSinceEpoch ~/ 1000;
     await _pump(tester, [
       _wal(DateTime(2026, 10, 18, 8, 15), 40 * 60, WalStatus.uploaded)..allowanceHeldUntil = renewal,
@@ -287,8 +285,8 @@ void _heldAllowanceGroup() {
         find.text(
             'Unclaimed audio stays on our servers for 60 days. Your phone keeps a local copy.\nUpgrade to start processing right away.'),
         findsOneWidget);
-    expect(_dayTexts(tester, '2026-10-18').last, 'Processes free after Nov 1');
-    expect(_dayTexts(tester, '2026-10-17').last, isNot('Processes free after Nov 1'));
+    expect(_dayTexts(tester, '2026-10-18').last, 'Waiting for processing');
+    expect(_dayTexts(tester, '2026-10-17').last, isNot('Waiting for processing'));
   });
 
   testWidgets('a held date already past shows no allowance row', (tester) async {

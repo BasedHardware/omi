@@ -16450,16 +16450,8 @@ class AppLocalizationsBn extends AppLocalizations {
   String get heldProcessNothingWaiting => 'প্রসেস করার জন্য কিছু অপেক্ষায় নেই';
 
   @override
-  String get onTheWayCloudHeldTitle => 'আপনার মিনিট রিনিউ হওয়ার অপেক্ষায়';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '$date-এ আপনার মিনিট রিনিউ হলে বিনামূল্যে এটি প্রসেস হবে';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date-এর পরে বিনামূল্যে প্রসেস হবে';
   }
 
   @override

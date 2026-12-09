@@ -16475,16 +16475,8 @@ class AppLocalizationsId extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Tidak ada yang menunggu untuk diproses';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Menunggu menit Anda diperbarui';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Diproses gratis setelah menit Anda diperbarui pada $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Diproses gratis setelah $date';
   }
 
   @override
