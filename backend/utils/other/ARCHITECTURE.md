@@ -12,6 +12,7 @@ source files.
 | --- | --- | --- |
 | Auth and account lifecycle at the HTTP/WS boundary | `endpoints.py` | `get_current_user_uid`, token verification, account-deletion and cutover gates that every router depends on. This is the package's only load-bearing import for request handling. |
 | Object storage | `storage.py` | GCS bucket access, public URL derivation, owner-scoped write gate, per-user deletion sweep, audio decode helpers. |
+| Audio discovery | `gcs_audio_discovery.py`, `gcs_read_reuse.py` | Encoded and raw chunk inventory, playback source proof, and bounded read reuse within an authorized operation. |
 | Local dev storage adapter | `local_storage.py` | Filesystem stand-in for `storage.py` used only by the owned local dev harness; never selected in a deployed image. |
 | Chat file attachments | `chat_file.py` | Provider upload/expiry of files attached to chat turns, and the typed errors the chat route maps to user-facing failures. |
 | Daily summary job | `notifications.py` | The scheduled daily-summary job: per-user fan-out, isolation, budgets, checkpoint cursor, FCM send, `day_summary` webhook. |

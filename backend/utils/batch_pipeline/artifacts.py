@@ -26,7 +26,7 @@ from utils.batch_pipeline import voice_centroids
 from utils.batch_pipeline.source_audio import MAGIC as RECORD_MAGIC, materialize, read_reference
 from config.record_wal_storage import canonical_regional_bucket
 from config.refactor_modes import default_on
-from utils.other.gcs_read_reuse import ReadMemo, REPLACEMENT_CALLS, avoided
+from utils.other.gcs_read_reuse import ReadMemo, REPLACEMENT_CALLS, WAVE1_EVENTS, avoided
 from utils.batch_pipeline.upload_policy import (
     UPLOAD_CHUNK_BYTES,
     UPLOAD_TIMEOUT,
@@ -53,6 +53,13 @@ class ProtectionContext:
             raise ValueError('cloud batch processing requires standard or enhanced protection')
         if type(self.generation) is not int or self.generation < 0:
             raise ValueError('invalid privacy generation')
+
+
+@dataclass
+class RecoveryObservation:
+    """Fresh metadata owned by a single staged recovery call."""
+
+    blob: Any
 
 
 class ArtifactStore:
@@ -233,7 +240,17 @@ class ArtifactStore:
         self._unchanged(item, context)
         return None
 
-    def _read(self, item: WorkItem, uri: str, kind: str, limit: int, *, read_budget=None, observed=None) -> bytes:
+    def _read(
+        self,
+        item: WorkItem,
+        uri: str,
+        kind: str,
+        limit: int,
+        *,
+        read_budget=None,
+        observed=None,
+        reuse_change='staging_metadata',
+    ) -> bytes:
         context = self._authorize(item, read_budget)
         if item.privacy_generation is None or context.generation != item.privacy_generation:
             raise PermissionError('batch artifacts require the admitted privacy generation')
@@ -250,6 +267,8 @@ class ArtifactStore:
                 timeout=read_budget.timeout(30) if read_budget is not None else 30,
                 retry=None,
             )
+            if observed is not None:
+                observed.blob = blob
             return blob.size
 
         def download(size, metageneration=None):
@@ -266,23 +285,28 @@ class ArtifactStore:
                 retry=None,
             )
 
-        metageneration = getattr(observed, 'metageneration', None)
+        listed = observed.blob if observed is not None else None
+        metageneration = getattr(listed, 'metageneration', None)
         if (
             default_on('BATCH_ARTIFACT_METADATA_REUSE_ENABLED')
-            and observed is not None
+            and listed is not None
             and type(metageneration) is int
             and metageneration > 0
-            and observed.name == name
-            and observed.generation == generation
-            and observed.size is not None
+            and listed.name == name
+            and listed.generation == generation
+            and listed.size is not None
         ):
             try:
-                sealed = download(observed.size, metageneration)
+                sealed = download(listed.size, metageneration)
             except PreconditionFailed:
-                REPLACEMENT_CALLS.labels('staging_metadata', 'payload').inc()
-                sealed = download(reload_size())
+                WAVE1_EVENTS.labels(reuse_change, 'retry').inc()
+                WAVE1_EVENTS.labels(reuse_change, 'fallback').inc()
+                REPLACEMENT_CALLS.labels(reuse_change, 'metadata').inc()
+                size = reload_size()
+                REPLACEMENT_CALLS.labels(reuse_change, 'payload').inc()
+                sealed = download(size)
             else:
-                avoided('staging_metadata', 'metadata')
+                avoided(reuse_change, 'metadata')
         else:
             sealed = download(reload_size())
         if read_budget is not None:
@@ -433,7 +457,7 @@ class ArtifactStore:
         body = json.dumps(payload, allow_nan=False, separators=(',', ':')).encode()
         return self._write(item, 'results', body, RESULT_LIMIT, result_key=token)
 
-    def find_recovery_result(self, item: WorkItem, token: str) -> str | None:
+    def recover_result(self, item: WorkItem, token: str) -> tuple[str, dict[str, Any]] | None:
         if not re.fullmatch(r'[0-9a-f]{32}', token):
             raise ValueError('bounded recovery token required')
         context = self.authorize(item)
@@ -448,12 +472,29 @@ class ArtifactStore:
         uri = f'gs://{self.bucket_name}/{name}#{int(blob.generation)}'
         # Authenticate the owner, admitted clocks, generation and encrypted body
         # before acknowledging an upload whose successful reply was lost.
-        self.load_result(item, uri, _observed=blob)
-        return uri
+        observed = RecoveryObservation(blob)
+        self.load_result(item, uri, _observed=observed)
+        if default_on('BATCH_STAGING_RECOVERY_METADATA_REUSE_ENABLED'):
+            # The consumer still reads and authorizes its own payload. Reuse
+            # only the size/version observation made by this recovery lookup.
+            payload = self.load_result(item, uri, _observed=observed, _reuse_change='staging_recovery_metadata')
+        else:
+            payload = self.load_result(item, uri)
+        return uri, payload
 
-    def load_result(self, item: WorkItem, uri: str, *, read_budget=None, _observed=None) -> dict[str, Any]:
+    def load_result(
+        self, item: WorkItem, uri: str, *, read_budget=None, _observed=None, _reuse_change='staging_metadata'
+    ) -> dict[str, Any]:
         payload = json.loads(
-            self._read(item, uri, 'results', RESULT_LIMIT, read_budget=read_budget, observed=_observed)
+            self._read(
+                item,
+                uri,
+                'results',
+                RESULT_LIMIT,
+                read_budget=read_budget,
+                observed=_observed,
+                reuse_change=_reuse_change,
+            )
         )
         if not isinstance(payload, dict):
             raise ValueError('batch result must be a JSON object')

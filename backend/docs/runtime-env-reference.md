@@ -31,3 +31,8 @@ LLM gateway resilience: `OMI_LLM_GATEWAY_CONNECT_TIMEOUT_SECONDS` (default `3`),
 ## Runtime env contract
 
 Runtime env contract: keep `backend/deploy/runtime_env.yaml` aligned with GKE Helm values and Cloud Run runtime env; run `backend/scripts/pre-deploy-check.sh` after backend runtime env or deploy workflow changes. The backend deploy must validate the exact JSON state emitted by `render_backend_runtime_env.py --state-output`, and any Cloud Run export/replace editor must preserve those literal values before apply. The `llm_gateway` manifest section owns the release, ingress, and static-address identity; a reserved address alone is never an endpoint contract. Gateway-mode promotion requires the control-plane gate plus `probe-llm-gateway-from-cloud-run.sh` before Cloud Run revisions are created.
+
+Playback and batch staging have four optional GCS read controls. The service
+defaults each to on when its environment value is absent. Set the applicable
+variable to `false` to restore that read path. The switches, counter labels and
+verification are in the [SCA-4225 Wave 1 runbook](runbooks/private-sync-inventory-manifest-reuse.md#sca-4225-wave-1).
