@@ -578,7 +578,8 @@ def test_unconfirmed_gap_is_not_lost_to_fuzzy_append_on_a_finished_card():
     assert [s['text'] for s in rebuilt['transcript_segments'] if s['id'] == 'copy-0'] == [with_gap]
 
 
-def test_estimated_part_and_its_gap_join_the_live_owner_after_publication():
+@pytest.mark.parametrize('bridge', [False, True])
+def test_verified_part_and_its_gap_join_the_live_owner_after_publication(bridge):
     phrase = 'Our van collected every package outside the warehouse on Tuesday'
     trusted = live(
         (2, 8, phrase),
@@ -599,6 +600,17 @@ def test_estimated_part_and_its_gap_join_the_live_owner_after_publication():
         v3_receipt_file='e' * 64,
         claims=[],
     )
+    if bridge:
+        trusted['client_device_id'] = wal['client_device_id'] = None
+        for segment in trusted['transcript_segments']:
+            segment['speaker_id_scope'] = 'final:batch:live'
+        wal.pop('v3_receipt_file')
+        wal.update(
+            sync_live_target=False, sync_bridge_pending={'target_id': 'live'}, clock='device', capture_time_trust=None
+        )
+        wal['transcript_segments'][0].update(start=14.3, end=20.3)
+    for row in (trusted, wal):
+        row['audio_files'] = [dict(id=row['id'], duration=100, started_at=T0)]
     recordings = {r['id']: r for r in (trusted, wal)}
     card = planner.build('synthetic', window_of(trusted), recordings)
     card['status'] = 'completed'
@@ -611,6 +623,12 @@ def test_estimated_part_and_its_gap_join_the_live_owner_after_publication():
     result = planner.build('synthetic', window, recordings, card)
     assert [s['text'] for s in result['transcript_segments'] if s['id'] == 'copy-0'] == ['downstairs']
     assert result['_v3_claims']['copy']
+    assert {p['recording_id'] for p in result['recording_pieces']} == {'live', 'copy'}
+    for rid, claims in result['_v3_claims'].items():
+        recordings[rid]['claims'] = [dict(span, conversation_id=cid) for span in claims]
+    again = planner.build('synthetic', window, recordings, dict(result, status='completed'))
+    for field in ('transcript_segments', 'recording_pieces', '_v3_claims'):
+        assert again[field] == result[field]
 
 
 def test_uncorroborated_receipt_exact_repeat_shows_once():
@@ -639,3 +657,144 @@ def test_uncorroborated_receipt_exact_repeat_shows_once():
     assert sorted(s['text'] for s in card['transcript_segments']) == sorted(
         [text, 'Can you send the deck today to Alice']
     )
+
+
+@pytest.mark.parametrize(
+    'case',
+    [
+        'bound',
+        'no_device',
+        'device',
+        'lock',
+        'target',
+        'missing',
+        'contradictory',
+        'off',
+        'nonoverlap',
+        'deleted',
+        'unrelated',
+        'ambiguous',
+    ],
+)
+def test_bridge_requires_target_partition_and_corroboration(monkeypatch, case):
+    from utils.conversations.v3 import receipt_copy
+
+    shared = dict(source='omi', client_device_id=None if case == 'no_device' else 'phone', clock='device')
+    phrase = 'eight distinct words help identify exactly one shared passage'
+    if case == 'ambiguous':
+        phrase = ' '.join(['repeat'] * 12)
+    target = rec(
+        'live', seg(0, 4, phrase, 'final:batch:a'), sync_live_target=True, record_lane_owner='batch_live_v1', **shared
+    )
+    spoken = (
+        'an unrelated sentence has different words in this recording' if case == 'unrelated' else phrase
+    ) + ' downstairs'
+    wal = copy(
+        (12.3, 16.3, spoken),
+        scope='final:batch:b',
+        sync_live_target=False,
+        sync_bridge_pending={'target_id': 'live'},
+        **shared,
+    )
+    if case == 'device':
+        wal['client_device_id'] = None
+    elif case == 'lock':
+        wal['is_locked'] = True
+    elif case == 'target':
+        wal['sync_bridge_pending']['target_id'] = 'another'
+    elif case == 'contradictory':
+        wal.update(clock='imported', capture_time_trust='untrusted', v3_receipt_file='a' * 64)
+        wal['sync_bridge_pending']['target_id'] = 'absent'
+    elif case == 'missing':
+        wal['sync_bridge_pending'] = {}
+    elif case == 'off':
+        monkeypatch.setenv(sync_repeats.SYNC_REPEAT_DEDUPE_ENV, 'off')
+    elif case == 'nonoverlap':
+        target['finished_at'] = wal['started_at']
+    elif case == 'deleted':
+        target['deleted_spans'] = [{'start': 0, 'end': 4}]
+    lines = [
+        dict(
+            conversation_id=row['id'],
+            start=T0 + timedelta(seconds=s['start']),
+            end=T0 + timedelta(seconds=s['end']),
+            text=s['text'],
+            segment=s,
+        )
+        for row in (target, wal)
+        for s in row['transcript_segments']
+    ]
+    visible = receipt_copy.shown(lines, {'live': target, 'copy': wal})
+    assert visible[-1]['text'] == ('downstairs' if case in ('bound', 'no_device') else spoken)
+
+
+def test_late_same_device_wal_with_null_bridge_and_receipt_with_null_bridge():
+    """Firestore documents carry explicit sync_bridge_pending=None; both estimated receipts and late
+    same-device non-live WAL copies (after bridge expiry) must still corroborate against live."""
+    from utils.conversations.v3 import receipt_copy
+
+    phrase = 'eight distinct words help identify exactly one shared passage'
+    shared = dict(source='omi', client_device_id='ios_de60a999', clock='device')
+    live_row = rec(
+        'live',
+        seg(0, 4, phrase, 'final:batch:a'),
+        sync_live_target=True,
+        record_lane_owner='batch_live_v1',
+        sync_bridge_pending=None,
+        **shared,
+    )
+    late_wal = copy(
+        (12.3, 16.3, phrase + ' downstairs'),
+        scope='final:batch:b',
+        sync_live_target=False,
+        record_lane_owner=None,
+        sync_bridge_pending=None,
+        **shared,
+    )
+    est_receipt = copy(
+        (24.0, 28.0, phrase + ' upstairs'),
+        scope='final:batch:c',
+        clock='imported',
+        capture_time_trust='untrusted',
+        v3_receipt_file='a' * 64,
+        sync_bridge_pending=None,
+        source='omi',
+        client_device_id='ios_de60a999',
+    )
+    for wal_row, expected in ((late_wal, 'downstairs'), (est_receipt, 'upstairs')):
+        lines = [
+            dict(
+                conversation_id=row['id'],
+                start=T0 + timedelta(seconds=s['start']),
+                end=T0 + timedelta(seconds=s['end']),
+                text=s['text'],
+                segment=s,
+            )
+            for row in (live_row, wal_row)
+            for s in row['transcript_segments']
+        ]
+        visible = receipt_copy.shown(lines, {'live': live_row, 'copy': wal_row})
+        assert visible[-1]['text'] == expected
+
+
+@pytest.mark.parametrize('bridge', [True, False])
+def test_uncorroborated_device_wal_copy_keeps_fuzzy_duplicate_rule(bridge):
+    """Panel F1 on #27771: a same-device WAL copy with one mid-line substitution (no 8-word anchor)
+    must stay subject to outline's >=0.92 whole-line duplicate drop instead of entering unconfirmed."""
+    live_text = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike'
+    copy_text = 'alpha bravo charlie delta echo foxtrot golf hotelX india juliet kilo lima mike'
+    shared = dict(source='omi', client_device_id='ios_de60a999', clock='device')
+    live_row = live((0, 6, live_text), sync_live_target=True, record_lane_owner='batch_live_v1', **shared)
+    wal_row = dict(
+        copy(
+            (0.2, 6.2, copy_text),
+            scope='final:batch:wal',
+            sync_live_target=False,
+            record_lane_owner=None,
+            sync_bridge_pending={'target_id': 'live'} if bridge else None,
+            **shared,
+        ),
+        id='wal',
+    )
+    card = planner.build('synthetic', window_of(live_row, wal_row), {'live': live_row, 'wal': wal_row})
+    assert [s['text'] for s in card['transcript_segments']] == [live_text]

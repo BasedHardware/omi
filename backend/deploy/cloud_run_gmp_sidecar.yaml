@@ -11,8 +11,8 @@ spec:
   endpoints:
     - port: 9090
       path: /metrics
-      # margin-20: halve shared-profile ingestion; rollback 30s.
-      interval: 60s
+      # Wave 1 margin: match GKE listen/pusher 120s bulk interval; rollback 60s.
+      interval: 120s
       timeout: 10s
       metricRelabeling:
         - action: keep

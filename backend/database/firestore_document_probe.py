@@ -75,6 +75,7 @@ from prometheus_client import Counter
 
 from database.firestore_tier_context import current_tier
 from database.firestore_read_origin import current_read_origin
+from database.firestore_workload import current_workload
 from database.plane_leak_probe import record_plane_leak
 from database.privacy_check_metrics import current_read_caller as current_privacy_read_caller
 from utils.observability.firestore_request_reads import trace_request_reads
@@ -137,7 +138,7 @@ FIRESTORE_BILLED_READS_BY_CALLER = Counter(
     'Billed-equivalent Firestore reads by collection, kind, and bounded call site. '
     'caller is module:function or other. Distinct caller values are capped; '
     'overflow increments omi_firestore_caller_label_overflow_total.',
-    ['collection', 'kind', 'caller'],
+    ['collection', 'kind', 'caller', 'engine', 'population'],
 )
 
 
@@ -686,7 +687,7 @@ def _record(
     except Exception:
         pass  # Attribution must never affect a read or the existing counters.
     try:
-        FIRESTORE_BILLED_READS_BY_CALLER.labels(collection=pattern, kind=kind, caller=caller).inc(amount)
+        FIRESTORE_BILLED_READS_BY_CALLER.labels(pattern, kind, caller, *current_workload().value).inc(amount)
     except Exception:
         logger.warning('firestore document read probe failed to record', exc_info=True)
 

@@ -297,8 +297,6 @@ class DrillWorld:
             'BATCH_VENDOR_HELD_REDRIVE_SECONDS',
             'BATCH_VENDOR_HELD_STALE_GRACE_SECONDS',
             'BATCH_VENDOR_HEALTH_THRESHOLDS',
-            'BATCH_VENDOR_ROUTING_UID_ALLOWLIST',
-            'BATCH_VENDOR_ROUTING_SHADOW_PERCENT',
             'BATCH_PIPELINE_MERGE_HEAD_WAIT_SECONDS',
         ):
             mp.delenv(name, raising=False)

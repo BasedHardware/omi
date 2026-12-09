@@ -13,6 +13,7 @@ from google.cloud import firestore
 import httpx
 
 from database import users as users_db
+from database.firestore_workload import Workload, classify_python_sync_workload, firestore_workload
 from database._client import get_data_plane_firestore_client
 from database.batch_account_authority_schema import PRIVACY_COLLECTION, data_protection_denies
 from database.conversation_effect_fence import require_active_account
@@ -149,6 +150,7 @@ def eligible_held_source(row: dict) -> bool:
     )
 
 
+@firestore_workload(Workload.OTHER)
 def admit_ready_hold(uid: str, conversation_id: str, row: dict) -> None:
     """Handoff an eligible hold after the callback's existing readiness check."""
     from utils.conversations.summary_delivery import PROCESS_CONTEXT
@@ -292,11 +294,13 @@ def hold_source(
 ) -> tuple[dict[str, Any] | None, bool, Callable[[dict[str, Any]], dict[str, Any]]]:
     """Read the callback source and defer its display title during scheduling."""
     from utils.conversations.home_titles import neutralize_minimum_title, user_zone_provider
-    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT, python_ordinary_sync_source
 
     context = PROCESS_CONTEXT.get()
     defer_title = not force and bool(context and context.get('sync_hold'))
     row, completed = callback_source(uid, conversation_id, force=force, defer_home_title=defer_title)
+    if not force and not completed and row and python_ordinary_sync_source(row, status='completed'):
+        classify_python_sync_workload()
 
     def render_title(current: dict[str, Any]) -> dict[str, Any]:
         # A redirected or bridged source is hydrated by its own reader.

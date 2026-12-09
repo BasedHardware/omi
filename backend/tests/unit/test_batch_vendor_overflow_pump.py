@@ -759,3 +759,22 @@ def test_per_audio_minute_bounds_are_validated():
         health_config.parse_settings({'latency_open_per_audio_min_s': 1.0, 'latency_degraded_per_audio_min_s': 2.0})
     settings = health_config.parse_settings({'vendors': {'modulate': {'latency_degraded_per_audio_min_s': 20}}})
     assert settings.for_vendor('modulate').latency_degraded_per_audio_min_s == 20.0
+
+
+@pytest.mark.parametrize('priority', [Priority.BACKLOG, Priority.DEEP])
+def test_idle_release_never_buys_an_overflow_slot(store, priority):
+    gpu_unit(store, 'idle', OWNERS[0], enqueued_at=NOW - ENTER - 100, priority=Priority.DEEP)
+
+    def stage_idle_job(tx):
+        job = tx.get('jobs', 'idle')
+        job['priority'] = priority
+        if priority == Priority.DEEP:
+            job['idle_backlog'] = {'period': '2026-11'}
+        tx.put('jobs', 'idle', job)
+
+    store.run(stage_idle_job)
+    outbox = Outbox()
+    result = run(store, outbox, health(), in_cohort=lambda _: pytest.fail('idle job reached vendor selection'))
+    assert result.settled == 1 and result.moved == 0
+    assert not outbox.enqueued
+    assert 'overflow_due_at' not in store.get('jobs', 'idle')

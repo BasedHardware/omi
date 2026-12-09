@@ -7,8 +7,8 @@ set -euo pipefail
 
 mode="${UNIT_MODE:?}"
 max_shards=8
-step_budget_seconds="${BACKEND_UNIT_STEP_BUDGET_SECONDS:-900}"
-target_fraction="${BACKEND_UNIT_SHARD_TARGET_FRACTION:-0.8}"
+step_budget_seconds="${BACKEND_UNIT_STEP_BUDGET_SECONDS:-1200}"
+target_fraction="${BACKEND_UNIT_SHARD_TARGET_FRACTION:-0.6}"
 worker_lanes="$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '4')"
 if ! [[ "$worker_lanes" =~ ^[1-9][0-9]*$ ]]; then
   worker_lanes=4
@@ -105,7 +105,11 @@ PY
       echo "Changed-path shard plan: $plan"
       target_met="$(python3 -c 'import json, sys; print(str(json.load(sys.stdin)["target_met"]).lower())' <<<"$plan")"
       if [[ "$target_met" != true ]]; then
-        warning="Estimated backend unit shard wall still exceeds the 720s sizing target at eight shards; the existing 900s gate remains authoritative."
+        # Name the numbers that actually drove the plan: the target is
+        # budget x fraction, and both are env-tunable, so a hard-coded
+        # sentence would lie the moment either moves.
+        target_seconds="$(python3 -c 'import sys; print(f"{float(sys.argv[1]) * float(sys.argv[2]):.0f}")' "$step_budget_seconds" "$target_fraction")"
+        warning="Estimated backend unit shard wall still exceeds the ${target_seconds}s sizing target at ${max_shards} shards; the existing ${step_budget_seconds}s gate remains authoritative."
         echo "::warning title=Backend unit shard estimate::$warning"
         if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
           printf '> **Warning:** %s\n\n' "$warning" >> "$GITHUB_STEP_SUMMARY"

@@ -129,6 +129,12 @@ environments:
           BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
             value: 'off'
             category: ops_kill
+          BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+            value: 'off'
+            category: ops_kill
+          BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+            value: 'off'
+            category: ops_kill
           BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
@@ -1157,6 +1163,12 @@ environments:
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
               value: 'off'
               category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
+              category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
               value: 'false'
@@ -1571,6 +1583,12 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
               value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
@@ -2004,6 +2022,12 @@ environments:
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
               value: 'off'
               category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
+              value: 'off'
+              category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
               value: 'false'
@@ -2404,6 +2428,12 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
               value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {category: rollout, value: 'false'}
@@ -3105,6 +3135,12 @@ environments:
               key: RECORD_TOKEN_LEASE_DEPLOYED_AT
             category: rollout
           BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+            value: 'off'
+            category: ops_kill
+          BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+            value: 'off'
+            category: ops_kill
+          BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
             value: 'off'
             category: ops_kill
           BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
@@ -4190,6 +4226,12 @@ environments:
             SCREEN_FRAME_SIGNING_SECRET:
               secret: SCREEN_FRAME_SIGNING_SECRET
               version: latest
+            GO_BATCH_SESSION_EDGE_KEY:
+              secret: go-batch-session-edge-key
+              version: '1'
+            GO_BATCH_SESSION_UID_ALLOWLIST:
+              secret: go-batch-session-uid-allowlist
+              version: '1'
             GO_QUEUE_ERASE_RECOVERY_DATABASE_URL:
               secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
               version: '2'
@@ -4362,6 +4404,12 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
               value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
@@ -4563,6 +4611,12 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            GO_BATCH_WORKERD_URL:
+              value: https://workerd-intake.internal.omi.me
+              category: service_discovery
+            GO_BATCH_WORKERD_AUDIENCE:
+              value: https://workerd-intake.internal.omi.me
+              category: service_auth
             OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
             LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
@@ -4916,6 +4970,12 @@ environments:
             GOOGLE_MAPS_API_KEY:
               secret: GOOGLE_MAPS_API_KEY
               version: latest
+            GO_BATCH_SESSION_EDGE_KEY:
+              secret: go-batch-session-edge-key
+              version: '1'
+            GO_BATCH_SESSION_UID_ALLOWLIST:
+              secret: go-batch-session-uid-allowlist
+              version: '1'
             GO_QUEUE_ERASE_RECOVERY_DATABASE_URL:
               secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
               version: '2'
@@ -5035,6 +5095,12 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
               value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
@@ -5244,6 +5310,12 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            GO_BATCH_WORKERD_URL:
+              value: https://workerd-intake.internal.omi.me
+              category: service_discovery
+            GO_BATCH_WORKERD_AUDIENCE:
+              value: https://workerd-intake.internal.omi.me
+              category: service_auth
             OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
             LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
@@ -5596,6 +5668,12 @@ environments:
             OMI_LLM_GATEWAY_SERVICE_TOKEN:
               secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
               version: latest
+            GO_BATCH_SESSION_EDGE_KEY:
+              secret: go-batch-session-edge-key
+              version: '1'
+            GO_BATCH_SESSION_UID_ALLOWLIST:
+              secret: go-batch-session-uid-allowlist
+              version: '1'
             GO_QUEUE_ERASE_RECOVERY_DATABASE_URL:
               secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
               version: '2'
@@ -5721,6 +5799,12 @@ environments:
               value: 'false'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
               value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
@@ -5907,6 +5991,12 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            GO_BATCH_WORKERD_URL:
+              value: https://workerd-intake.internal.omi.me
+              category: service_discovery
+            GO_BATCH_WORKERD_AUDIENCE:
+              value: https://workerd-intake.internal.omi.me
+              category: service_auth
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
@@ -6253,6 +6343,12 @@ environments:
             OMI_LLM_GATEWAY_SERVICE_TOKEN:
               secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
               version: latest
+            GO_BATCH_SESSION_EDGE_KEY:
+              secret: go-batch-session-edge-key
+              version: '1'
+            GO_BATCH_SESSION_UID_ALLOWLIST:
+              secret: go-batch-session-uid-allowlist
+              version: '1'
             GO_QUEUE_ERASE_RECOVERY_DATABASE_URL:
               secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
               version: '2'
@@ -6368,6 +6464,12 @@ environments:
               value: 'false'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
               value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {category: rollout, value: 'true'}
@@ -6523,6 +6625,12 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            GO_BATCH_WORKERD_URL:
+              value: https://workerd-intake.internal.omi.me
+              category: service_discovery
+            GO_BATCH_WORKERD_AUDIENCE:
+              value: https://workerd-intake.internal.omi.me
+              category: service_auth
             OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
             LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
@@ -6962,6 +7070,12 @@ environments:
               value: 'false'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
+              value: 'off'
+              category: ops_kill
+            BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
               value: 'off'
               category: ops_kill
             BATCH_PIPELINE_SERVING_ENABLED: {category: rollout, value: 'false'}
@@ -7422,6 +7536,10 @@ environments:
           - HOSTED_DIARIZATION_API_URL
           - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
           - GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+          - GO_BATCH_SESSION_EDGE_KEY
+          - GO_BATCH_SESSION_UID_ALLOWLIST
+          - GO_BATCH_WORKERD_URL
+          - GO_BATCH_WORKERD_AUDIENCE
           - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED
           - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT
           - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED

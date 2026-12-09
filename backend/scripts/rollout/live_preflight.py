@@ -920,17 +920,15 @@ class Prover:
         if ramp:
             metric = 'omi_runtime_percent'
             selector = metric + '{name=' + json.dumps(key) + '}'
+            series = sum(sample['age'] <= SCRAPE_STALE_SECONDS for sample in self.metric_latest(selector))
         elif metrics:
-            metric = selector = metrics[0]
-        else:
-            selector = None
-            if 'ramp' in row:
-                print(f'RAMP_PREFLIGHT NOTE metric_unparsed key={key}')
-        if selector:
-            samples = self.metric(selector)
-            series = sum(any(v != 0 for v in points) for points in samples)
-            if not series:
-                return False, 'metric_dead', {'key': key, 'metric': metric, 'window': '30m'}
+            metric = metrics[0]
+            series = sum(any(v != 0 for v in points) for points in self.metric(metric))
+        elif 'ramp' in row:
+            print(f'RAMP_PREFLIGHT NOTE metric_unparsed key={key}')
+        if (ramp or metrics) and not series:
+            window = {'max_sample_age_seconds': SCRAPE_STALE_SECONDS} if ramp else {'window': '30m'}
+            return False, 'metric_dead', {'key': key, 'metric': metric, **window}
         oldest = serving[0]
         for commit in serving[1:]:
             if self.ancestor(commit, oldest):

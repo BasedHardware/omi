@@ -58,11 +58,11 @@ COUNTER_SAMPLES = {
     ),
     'omi_firestore_billed_reads_by_caller_total': (
         FIRESTORE_BILLED_READS_BY_CALLER,
-        ('collection', 'kind', 'caller'),
+        ('collection', 'kind', 'caller', 'engine', 'population'),
     ),
     'omi_firestore_billed_writes_by_caller_total': (
         FIRESTORE_BILLED_WRITES_BY_CALLER,
-        ('collection', 'op', 'caller'),
+        ('collection', 'op', 'caller', 'engine', 'population'),
     ),
     'omi_firestore_billed_writes_by_origin_total': (
         FIRESTORE_BILLED_WRITES_BY_ORIGIN,

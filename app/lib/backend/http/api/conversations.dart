@@ -1569,8 +1569,10 @@ Future<UploadFilesResult> uploadLocalFilesV2(
             if (SharedPreferencesUtil().uid != owner) {
               throw const SyncUploadHttpException(401, 'Upload account changed');
             }
+            final holdEnabled = MobileBatchUploadHoldGate.enabled();
             return {
-              ...UploadTrace.instance.holdHeadersAtSend(uploadTrace, holdEnabled: MobileBatchUploadHoldGate.enabled()),
+              ...UploadTrace.instance.holdHeadersAtSend(uploadTrace, holdEnabled: holdEnabled),
+              ...UploadTrace.instance.holdSplitHeadersAtSend(uploadTrace, holdEnabled: holdEnabled),
               ...UploadTrace.instance.measurementHeadersAtSend(uploadTrace),
             };
           },

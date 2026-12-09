@@ -82,7 +82,6 @@ import 'package:omi/services/capture/live_finalize_gate.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/services/capture/speaker_suggestions.dart';
-import 'package:omi/services/experiments/client_refactor_flags.dart';
 import 'package:omi/services/capture/manual_live_labels.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
@@ -1085,6 +1084,7 @@ class CaptureController extends ChangeNotifier
   final Set<_ConversationClose> _pendingProcessCloses = {};
   int _conversationCustodyEpoch = 0;
   bool _lastPublishedSocketCustomStt = false;
+  bool _lastPublishedSocketOnDeviceLiveStt = false;
 
   /// Only durable stamping is ordered here; confirmation/recovery runs outside the chain.
   Future<void>? _pendingFinalizeAndStamp;
@@ -2119,6 +2119,7 @@ class CaptureController extends ChangeNotifier
       _socket = socket;
       _liveSocketIdentity = (uid: _preferences.uid, recordingId: activeRecordingId, token: sessionToken);
       _lastPublishedSocketCustomStt = socket.customSttMode;
+      _lastPublishedSocketOnDeviceLiveStt = _transcribingOnPhone || _transcribingOnPhoneAtCap;
       _localPreview.socketPublished(declared: socket.localPreview, send: _sendPendantToSocket);
       _beginWedgeSession(socket);
       _lockedPark
@@ -4458,7 +4459,10 @@ class CaptureController extends ChangeNotifier
         if (close.sessionStartSeconds > 0 && conversationId != null) {
           if (saved != null && close.phone is LocalWalSyncImpl) {
             await _confirmSessionTranscript(close.sessionStartSeconds, saved, close.segmentArrivals,
-                close: close, needsRepair: close.needsRepair, allowTranscriptCoverageFallback: close.customStt);
+                close: close,
+                needsRepair: close.needsRepair,
+                allowTranscriptCoverageFallback: close.customStt,
+                allowOnDeviceLiveCoverage: close.onDeviceLiveStt);
           } else {
             unawaited(_autoSyncSessionWals());
           }

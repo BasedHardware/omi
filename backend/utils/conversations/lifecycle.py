@@ -690,7 +690,11 @@ def reacquire_deferred_processing(uid: str, conversation_id: str, admitted_at: d
 
 
 def recover_deferred_processing_failure(
-    uid: str, conversation_id: str, *, expected_admitted_at: datetime | None = None
+    uid: str,
+    conversation_id: str,
+    *,
+    expected_admitted_at: datetime | None = None,
+    expected_idle_open_at: datetime | None = None,
 ) -> bool:
     """Atomically re-arm deferred enrichment and expose a non-spinning terminal.
 
@@ -698,7 +702,9 @@ def recover_deferred_processing_failure(
     partial recovery write cannot strand a row in ``processing`` while the
     stale sweep intentionally excludes deferred conversations.
     """
-    return jobs_db.recover_deferred_processing_failure(uid, conversation_id, expected_admitted_at=expected_admitted_at)
+    return jobs_db.recover_deferred_processing_failure(
+        uid, conversation_id, expected_admitted_at=expected_admitted_at, expected_idle_open_at=expected_idle_open_at
+    )
 
 
 def begin_merge(uid: str, conversation_id: str) -> bool:

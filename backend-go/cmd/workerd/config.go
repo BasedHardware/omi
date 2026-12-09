@@ -25,6 +25,7 @@ type config struct {
 	sessionHandler                       http.Handler
 	policy                               queue.Config
 	erase                                eraseConfig
+	intake                               intakeConfig
 	gateway                              llmgateway.Config
 	databaseURL                          string
 	firestoreProject                     string
@@ -96,6 +97,9 @@ func readConfig(lookup lookupEnv, migrate bool) (config, error) {
 		return config{}, err
 	}
 	if err := cfg.readEraseConfig(lookup); err != nil {
+		return config{}, err
+	}
+	if err := cfg.readIntakeConfig(lookup); err != nil {
 		return config{}, err
 	}
 	return cfg, nil

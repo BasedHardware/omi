@@ -683,13 +683,8 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
             closed_latency = max(0, current - max(server_accepted, finished.timestamp()))
         ordinary_sync = (
             closed_latency is not None
-            and bool(existing.get('sync_content_revision'))
             and field(write.get('relevance_decision'), 'trigger') == 'sync_update'
-            and not existing.get('sync_merged_from')
-            and CUSTODY_FIELD not in existing
-            and python_owns_finalization(existing)
-            and not has_byok_keys()
-            and eligible_new_source(existing, status=write['status'])
+            and python_ordinary_sync_source(existing, status=write['status'])
         )
         return dict(
             lane=lane(existing),
@@ -705,6 +700,18 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
             unsummarized=None if rich else 'discarded',
         )
     return None
+
+
+def python_ordinary_sync_source(row: Mapping[str, Any], *, status: str) -> bool:
+    """The source predicates common to processing attempts and completion metrics."""
+    return (
+        bool(row.get('sync_content_revision'))
+        and not row.get('sync_merged_from')
+        and CUSTODY_FIELD not in row
+        and python_owns_finalization(row)
+        and not has_byok_keys()
+        and eligible_new_source(row, status=status)
+    )
 
 
 def _timestamp(value: Any) -> float | None:
@@ -757,12 +764,23 @@ def emit(receipt: Row | None) -> None:
         SETTLED_UNSUMMARIZED.labels(receipt['lane'], receipt['unsummarized']).inc()
 
 
+def drop_summary_memo(uid: str) -> None:
+    """Forget a request-scoped summary read after its transaction commits.
+
+    Importing the memo cache registers Prometheus series. Conversation imports
+    stay free of that until a summary write has actually committed.
+    """
+    from database.fsr_read_cache import forget_request_reads
+
+    forget_request_reads(uid)
+
+
 def emit_result(
     uid: str,
     changed: bool,
     receipt: Row | None,
     outcome: str | None,
-    invalidate: Callable[[str], None],
+    invalidate: Callable[[str], None] = drop_summary_memo,
     persisted: bool = True,
 ) -> None:
     """Preserve post-commit housekeeping and count only committed terminals."""

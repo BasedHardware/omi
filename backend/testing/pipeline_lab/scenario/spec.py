@@ -214,7 +214,7 @@ AUDIO_SPAN_TOLERANCE = 0.05
 CHECK_FIELDS = (
     'recordings', 'recordings_include', 'visible', 'on_home', 'manual_end', 'hidden_reason', 'min_words', 'kind',
     'titled', 'has_notes', 'home_titled', 'home_has_notes', 'holders', 'speakers', 'max_words', 'lines',
-    'memory_runs', 'memory_final', 'summary_owed', 'rewrites',
+    'memory_runs', 'memory_final', 'summary_owed', 'rewrites', 'piece_sources', 'passage_counts',
 )  # fmt: skip
 COUNT_FIELDS = ('min_words', 'max_words', 'lines', 'memory_runs', 'rewrites')
 # ``speakers`` expect keys: a minimum on a rate, a maximum on a rate or count, and the voice count.
@@ -231,7 +231,7 @@ BOOL_FIELDS = (
     'visible', 'on_home', 'manual_end', 'titled', 'has_notes', 'home_titled', 'home_has_notes', 'memory_final',
     'summary_owed',
 )  # fmt: skip
-RECORDING_FIELDS = ('fast_finish', 'route', 'route_reason', 'lid_probes', 'gpu_refused')
+RECORDING_FIELDS = ('claims', 'fast_finish', 'route', 'route_reason', 'lid_probes', 'gpu_refused')
 ROUTE_FIELDS = ('route', 'route_reason', 'lid_probes', 'gpu_refused')  # what STT routing decided (audio_file only)
 ROUTE_NAMES = ('parakeet', 'multilingual', 'mixed')  # stt_routing/routing.py PARAKEET, MULTILINGUAL, MIXED
 QUEUE_FIELDS = ('created', 'ran', 'retries', 'refused', 'dropped')
@@ -278,6 +278,8 @@ class Recording:
     appends_to: Optional[str] = None  # sync: the earlier fragment whose recording this file lands on
     audio_file: Optional[str] = None  # absolute path; ``lines`` are filled from its cassette at run time
 
+    bridge_target: Optional[str] = None
+    batch_scope: bool = False
     receipt_file: Optional[str] = None  # sync: parts decoded from this one original WAL
 
     @property
@@ -641,7 +643,14 @@ def _recording(
     if not isinstance(raw, Mapping):
         raise ScenarioError(f'{where}: expected an object')
     allowed = ('id', 'origin', 'audio', 'speech', 'audio_file', 'session')
-    allowed += ('sealed_at', 'transcript_at') if lane == 'batch' else ('arrives_at', 'appends_to', 'receipt_file')
+    if 'batch_scope' in raw and not isinstance(raw['batch_scope'], bool):
+        raise ScenarioError(f'{where}.batch_scope: true or false')
+    allowed += ('batch_scope',)
+    allowed += (
+        ('sealed_at', 'transcript_at')
+        if lane == 'batch'
+        else ('arrives_at', 'appends_to', 'receipt_file', 'bridge_target')
+    )
     _keys(raw, allowed, where)
     label = _label(raw.get('id'), where + '.id')
     origin = raw.get('origin')
@@ -679,6 +688,8 @@ def _recording(
             session=raw.get('session'),
             arrives_at=arrives,
             audio_file=audio_file,
+            bridge_target=_label(raw['bridge_target'], where) if 'bridge_target' in raw else None,
+            batch_scope=raw.get('batch_scope', False),
             appends_to=raw.get('appends_to'),
             receipt_file=_label(raw['receipt_file'], where + '.receipt_file') if 'receipt_file' in raw else None,
         )
@@ -695,6 +706,7 @@ def _recording(
         audio,
         lines,
         session=raw.get('session'),
+        batch_scope=raw.get('batch_scope', False),
         sealed_at=sealed,
         transcript_at=landed,
         audio_file=audio_file,
@@ -732,11 +744,19 @@ def _check(raw: Any, where: str, labels: set[str], has_finish: bool, taps: int =
     for key in BOOL_FIELDS + ('discarded',):
         if key in fields and not isinstance(fields[key], bool):
             raise ScenarioError(f'{where}.{key}: true or false')
-    for key in ('recordings', 'recordings_include'):
+    for key in ('recordings', 'recordings_include', 'piece_sources'):
         if key in fields:
             value = fields[key]
             if not isinstance(value, list) or not value or any(v not in labels for v in value):
                 raise ScenarioError(f'{where}.{key}: a list of declared recording labels')
+    if 'passage_counts' in fields:
+        counts = fields['passage_counts']
+        if not isinstance(counts, dict) or not counts or not all(isinstance(k, str) and k.strip() for k in counts):
+            raise ScenarioError(f'{where}.passage_counts: expected nonempty scripted phrases')
+        for count in counts.values():
+            _count(count, where + '.passage_counts')
+    if 'claims' in fields:
+        _count(fields['claims'], where + '.claims')
     if 'speakers' in fields:
         fields['speakers'] = _speaker_expect(fields['speakers'], where + '.speakers')
     for key in COUNT_FIELDS + (QUEUE_FIELDS if target_key == 'queue' else ()):
@@ -1142,6 +1162,10 @@ def parse_scenario(raw: Any, *, path: Optional[str] = None) -> Scenario:
     if len({r.label.lower() for r in recordings}) != len(recordings):
         raise ScenarioError('recording ids must be unique across recordings and sync, ignoring case')
     for rec in recordings:
+        if rec.bridge_target and not any(
+            r.label == rec.bridge_target and r.lane == 'batch' and r.origin == rec.origin for r in recordings
+        ):
+            raise ScenarioError(f'sync {rec.label}: bridge_target must name a live recording from the same origin')
         target = next((r for r in recordings if r.label == rec.appends_to), None)
         if rec.appends_to is not None and not (
             target is not None

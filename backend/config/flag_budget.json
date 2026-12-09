@@ -678,16 +678,6 @@
       "review_by": "2026-12-06",
       "reason": "Retain the dated rollout control while the cohort ramp and environment fallback retirement are pending on SCA-3850"
     },
-    "BATCH_VENDOR_ROUTING_SHADOW_PERCENT": {
-      "owner": "Pipeline / Omi Control Owners (Sol)",
-      "review_by": "2026-12-06",
-      "reason": "budget disposition or reviewed removal pending on SCA-3850"
-    },
-    "BATCH_VENDOR_ROUTING_UID_ALLOWLIST": {
-      "owner": "Pipeline / Omi Control Owners (Sol)",
-      "review_by": "2026-12-06",
-      "reason": "budget disposition or reviewed removal pending on SCA-3850"
-    },
     "BUCKET_AUDIO_DERIVED": {
       "seeded": "2026-10-25"
     },
@@ -1394,10 +1384,38 @@
       "owner": "Goal: Pipeline / GPU efficiency",
       "review_by": "2026-12-31",
       "reason": "Per-client MPS device memory cap required before 3 processes per L4; SCA-5987"
+    },
+    "BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED": {
+      "owner": "batch-pipeline",
+      "review_by": "2027-02-01",
+      "registry": "config/feature-flags.yaml"
+    },
+    "BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED": {
+      "owner": "batch-pipeline",
+      "review_by": "2027-02-01",
+      "registry": "config/feature-flags.yaml"
+    },
+    "BATCH_IDLE_BACKLOG_OPEN_EXEMPT": {
+      "owner": "batch-pipeline",
+      "review_by": "2027-02-01",
+      "registry": "config/feature-flags.yaml"
+    },
+    "BATCH_IDLE_BACKLOG_LLM_MODE": {
+      "owner": "batch-pipeline",
+      "review_by": "2027-02-01",
+      "registry": "config/feature-flags.yaml"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",
   "retired": {
+    "BATCH_VENDOR_ROUTING_SHADOW_PERCENT": {
+      "on": "2026-12-08",
+      "replaced_by": null
+    },
+    "BATCH_VENDOR_ROUTING_UID_ALLOWLIST": {
+      "on": "2026-12-08",
+      "replaced_by": null
+    },
     "BATCH_PIPELINE_SHADOW_LANGUAGE_ONLY": {
       "on": "2026-11-09",
       "replaced_by": null

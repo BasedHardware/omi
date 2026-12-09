@@ -1267,6 +1267,7 @@ def test_persisted_batch_authority_survives_rollbacks_and_mixed_live_segments(mo
     before = [s.model_dump() for s in conv.transcript_segments]
     assert stage.resolve_speakers_for_processing('synthetic', conv)
     assert [s.model_dump() for s in conv.transcript_segments] == before
+    assert conv.owner_recognition_diagnostics['current_resolver']['gate'] == 'batch_authoritative'
     assert conv.speaker_resolution.status == ('unavailable' if mixed else 'capture')
     resolver.assert_not_called()
 
@@ -1526,6 +1527,8 @@ def test_serve_refuses_only_windows_touching_an_inventory_dispute(
 
 def test_serve_with_nothing_reconciled_still_refuses_the_recording(monkeypatch):
     monkeypatch.setenv('SPEAKER_EVIDENCE_MODE', 'serve')
+    metadata = {}
+    monkeypatch.setattr(stage.owner_diagnostics, 'resolver_counts', lambda **fields: metadata.update(fields))
     reasons = []
     monkeypatch.setattr(stage, 'resolver_reason', reasons.append)
     seen = []
@@ -1537,10 +1540,13 @@ def test_serve_with_nothing_reconciled_still_refuses_the_recording(monkeypatch):
     )
     assert session is None and seen == []
     assert reasons == ['inventory_pair_mismatch']
+    assert metadata['inventory_mode'] == 'per_window' and metadata['inventory_predicate'] == 'unreconciled_extent'
 
 
 def test_outside_the_serve_cohort_a_count_mismatch_refuses_globally(monkeypatch):
     monkeypatch.setenv('SPEAKER_EVIDENCE_MODE', 'shadow')
+    metadata = {}
+    monkeypatch.setattr(stage.owner_diagnostics, 'resolver_counts', lambda **fields: metadata.update(fields))
     reasons = []
     monkeypatch.setattr(stage, 'resolver_reason', reasons.append)
     seen = []
@@ -1556,6 +1562,7 @@ def test_outside_the_serve_cohort_a_count_mismatch_refuses_globally(monkeypatch)
     )
     assert session is None and seen == []
     assert reasons == ['inventory_count_mismatch']
+    assert metadata['inventory_mode'] == 'strict' and (metadata['expected_count'], metadata['actual_count']) == (2, 1)
 
 
 @pytest.mark.parametrize('mode,widened', [('serve', True), ('shadow', False)])
@@ -1646,3 +1653,28 @@ def test_owner_comparison_receipt_abstains_on_incompatible_owner_dimension_and_n
         )
         is True
     )
+
+
+def test_strict_inventory_reports_first_failed_pair_predicate(monkeypatch):
+    monkeypatch.setenv('SPEAKER_EVIDENCE_MODE', 'shadow')
+    metadata = {}
+    monkeypatch.setattr(stage.owner_diagnostics, 'resolver_counts', lambda **fields: metadata.update(fields))
+    _per_window_session(monkeypatch, [_span_chunk('a', 100.0, 10)], [])
+    pending, placements = _windows((101.0, 104.0))
+    manifest = _manifest((200.0, 10))
+    manifest[0]['recording_id'] = 'other'
+    assert (
+        stage._verified_read_session(
+            'u1', SimpleNamespace(id='c1', transcript_segments=[]), manifest, pending, placements, float('inf')
+        )
+        is None
+    )
+    assert metadata['inventory_predicate'] == 'timestamp_diff'
+    assert metadata['recording_id_mismatch'] == 1
+
+
+def test_final_record_bypass_is_distinct_from_global_disable(monkeypatch):
+    monkeypatch.setattr(stage, 'authoritative_for', lambda _: True)
+    conversation = _conversation([0], scopes=['final:session'])
+    stage.resolve_speakers_for_processing('synthetic', conversation, final_pass_runner=lambda *a, **kw: None)
+    assert conversation.owner_recognition_diagnostics['current_resolver']['gate'] == 'final_record_bypass'

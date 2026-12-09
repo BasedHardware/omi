@@ -324,6 +324,28 @@ names this cohort as the `allowance_held` hold: 53 days plus the 7-day margin
 equals the day-60 delete. Watch `omi_batch_allowance_held_units` between
 rollovers.
 
+## Idle processing of closed capture months
+
+Install the priority-3 control and staging-age indexes before rolling the
+backend. The backend owns admission, projection, first-open policy and the
+release leader. Roll workers after the backend, with the rollover hold, idle
+backlog and idle promotion switches set to `off`. Release coordinates
+activation after Pipeline design approval and the Firestore cost owner's
+authorization for the rollover stock.
+
+After ten minutes of UTC rollover skew protection, the leader can move 25 held units per owner to BACKLOG when fresh plus recent demand is below 64, deep demand is below 32 and BACKLOG depth is below 5,000. A pull with spare capacity can start at most eight idle leases after the ordinary queues have been checked. A flight of BACKLOG leases uses the deep-flight timer.
+
+The usage ledger preserves a sealed legacy billing month and otherwise
+attributes idle speech to its closed capture month. The previous closed UTC
+month is the fallback when both capture and staging clocks are invalid. The
+retention promotion counter records that case with reason `invalid_clocks`. An
+invalid staging clock with a valid current-month capture stays held and is
+counted. The independent day-45 retention guard checks every ten minutes.
+
+The default LLM mode is `title_emoji_full_on_open`. Change `BATCH_IDLE_BACKLOG_LLM_MODE` to `deterministic`, `title_emoji`, or `full` for newly created projections. Existing projections retain their mode. Set `BATCH_IDLE_BACKLOG_OPEN_EXEMPT=off` to restore the ordinary funding check at first open.
+
+Set `BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED=off` on backend and workers to stop release and idle pulls. Promotion continues unless `BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED=off`. Before reverting the code, disable both switches, allow outstanding leases to settle and run `python scripts/batch_idle_backlog_repark.py --stage prod` from the backend. For the pre-deploy day-45 count, use `--day45-census held` and `--day45-census backlog`. Give both legs the same private `--checkpoint PATH`. Each invocation reads at most 100 projected metadata documents and outputs cumulative counts for that leg. Stop each leg at `done`, or stop both at `day_limit` or a failed page. Each checkpoint limits the whole run to 20,000 pages per UTC day. Age is relative to census start; the changing membership describes the scan window. The default prints a bounded ready-page count and the pre-December held count. With operator approval, repeat with `--apply` until the ring is empty.
+
 ## Legacy (pre-December) stock (SCA-6157, December 2026)
 
 At 2026-12-01T00:00Z the month rollover changed every owner's generation and the

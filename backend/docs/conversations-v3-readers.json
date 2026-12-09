@@ -71,6 +71,10 @@
     "policy": "storage",
     "reason": "Reads authority fields from an exact source inside its derived-write transaction."
   },
+  "backend/database/conversation_idle_policy.py:collection": {
+    "policy": "storage",
+    "reason": "Checks the stored idle processing receipt on one owner-scoped conversation and atomically claims its single automatic title attempt."
+  },
   "backend/database/conversation_finalization_jobs.py:collection": {
     "policy": "both",
     "reason": "Explicit capture, recording, sync, finalization, custody, export or lifecycle-metadata storage exception."

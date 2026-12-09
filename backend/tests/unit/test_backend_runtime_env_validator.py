@@ -763,6 +763,8 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
                 'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S',
                 'PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED',
                 'BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED',
+                'BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED',
+                'BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED',
                 'BATCH_INPUT_EXPIRING_ENABLED',
                 'BATCH_PROJECTION_OUTBOX',
                 'DREAM_AGENT_ELIGIBILITY',

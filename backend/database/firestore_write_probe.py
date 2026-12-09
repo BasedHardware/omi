@@ -62,6 +62,7 @@ from prometheus_client import Counter
 
 from database.firestore_document_probe import call_site, collection_pattern
 from database.firestore_read_origin import current_read_origin
+from database.firestore_workload import Workload, current_workload
 from database.plane_leak_probe import record_plane_leak
 
 logger = logging.getLogger(__name__)
@@ -91,7 +92,7 @@ FIRESTORE_BILLED_WRITES_BY_CALLER = Counter(
     'omi_firestore_billed_writes_by_caller_total',
     'Billed-equivalent Firestore writes by collection, op, and bounded call site. '
     'caller is module:function or other; overflow increments omi_firestore_write_caller_label_overflow_total.',
-    ['collection', 'op', 'caller'],
+    ['collection', 'op', 'caller', 'engine', 'population'],
 )
 
 
@@ -179,8 +180,8 @@ _PROBE_MARK = '_omi_write_probe'
 _ATTRIBUTION_OPS = {'merge': 'set', 'transform': 'update'}
 
 
-WriteAttribution = tuple[str, str]
-UNATTRIBUTED_WRITE = (_OTHER, 'unset')
+WriteAttribution = tuple[str, str, Workload]
+UNATTRIBUTED_WRITE = (_OTHER, 'unset', Workload.OTHER)
 bulk_write_attribution: ContextVar[dict[tuple[str, ...], WriteAttribution] | None] = ContextVar(
     'firestore_bulk_write_attribution', default=None
 )
@@ -258,7 +259,7 @@ def _record(writes: Iterable[Any], caller: str) -> None:
                 origin = current_read_origin()
             except Exception:
                 origin = 'unset'
-            fallback = (caller, origin)
+            fallback = (caller, origin, current_workload())
         else:
             # Commit-boundary patches can append companion writes. Attribute
             # those to a common submitter when the entire batch has one.
@@ -273,14 +274,14 @@ def _record(writes: Iterable[Any], caller: str) -> None:
             tally[key] = tally.get(key, 0) + 1
     except Exception:
         return
-    for (collection, op, database, (write_caller, origin)), amount in tally.items():
+    for (collection, op, database, (write_caller, origin, workload)), amount in tally.items():
         try:
             FIRESTORE_BILLED_WRITES.labels(collection=collection, op=op, database=database).inc(amount)
         except Exception:
             _warn_record_failure()
         attribution_op = _ATTRIBUTION_OPS.get(op, op)
         try:
-            FIRESTORE_BILLED_WRITES_BY_CALLER.labels(collection=collection, op=attribution_op, caller=write_caller).inc(
+            FIRESTORE_BILLED_WRITES_BY_CALLER.labels(collection, attribution_op, write_caller, *workload.value).inc(
                 amount
             )
         except Exception:

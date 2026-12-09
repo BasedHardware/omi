@@ -276,13 +276,14 @@ class SimStore:
         )
         return [key for _, key in rows[: max(1, min(limit, 100))]]
 
-    def allowance_page(self, owner_key: str | None, after, limit: int) -> list[str]:
+    def allowance_page(self, owner_key: str | None, after, limit: int, *, before=None) -> list[str]:
         rows = sorted(
             (row['capture_at'], key)
             for (table, key), row in self.rows.items()
             if table == 'jobs'
             and row.get('state') == 'allowance_held'
             and (owner_key is None or row['owner_key'] == owner_key)
+            and (before is None or row['capture_at'] < before)
             and (after is None or (row['capture_at'], key) > tuple(after))
         )
         return [key for _, key in rows[: max(1, min(limit, 100))]]
@@ -392,7 +393,7 @@ class SimStore:
     ) -> list[str]:
         from config.batch_pipeline import control_candidate_fanout
 
-        if priority not in (0, 1, 2) or pool not in {'batch', 'live'}:
+        if priority not in (0, 1, 2, 3) or pool not in {'batch', 'live'}:
             raise ValueError('bounded priority and pool required')
         prefix = f'p{priority}_'
         rows = [(self.rows['control', key], key) for key in self._controls]
@@ -664,7 +665,7 @@ class SimStore:
         return owners
 
     def service_frontier(self, priority: int) -> float:
-        if priority not in (0, 1, 2):
+        if priority not in (0, 1, 2, 3):
             raise ValueError('bounded priority required')
         name = f'p{priority}_service'
         values = [self.rows[('control', key)][name] for key in self._controls if name in self.rows[('control', key)]]

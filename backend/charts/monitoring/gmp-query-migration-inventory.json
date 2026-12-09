@@ -627,6 +627,33 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum(increase(omi_batch_idle_backlog_promoted_total[24h]))",
+      "file": "alerts/batch-idle-backlog.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_idle_backlog_promoted_total"
+      ],
+      "owner_title": "Idle backlog needed retention promotion",
+      "owner_uid": "omi-batch-idle-promoted",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(omi_batch_held_oldest_age_seconds{leg=\"idle_backlog\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200)))",
+      "file": "alerts/batch-idle-backlog.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_held_oldest_age_seconds",
+        "omi_batch_timeliness_observed_at_seconds"
+      ],
+      "owner_title": "Idle backlog input reached 50 days",
+      "owner_uid": "omi-batch-idle-50d",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "max(omi_batch_held_oldest_age_seconds{leg=\"staged_input\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200)))",
       "file": "alerts/batch-input-retention.json",
       "issues": [],
@@ -7161,7 +7188,7 @@
   ],
   "counts": {
     "explicit_bridge": 22,
-    "query_consumers": 463
+    "query_consumers": 465
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

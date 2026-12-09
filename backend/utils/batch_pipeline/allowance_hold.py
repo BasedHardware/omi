@@ -12,12 +12,13 @@ import json
 import logging
 import uuid
 
-from utils.observability.queue_flow import record_queue_rows
+from config import batch_idle_backlog
 from config.referral_campaign import GRANT_FIELD, campaign_enabled
 from config.support_credit import FIELD as SUPPORT_CREDIT_FIELD, enabled as support_credit_enabled
 from database._client import get_data_plane_firestore_client
 from config.policy.kill_switches import kill_switch
 from database.batch_pipeline_allowance_hold import STATE, OWNERS, enabled, restore_retry
+from utils.observability.queue_flow import record_queue_rows
 from utils.batch_pipeline.scheduler import Scheduler
 from utils.referral_campaign import effective_subscription_payload
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -110,7 +111,8 @@ class Entitlement(tuple):
 
 
 class AllowanceHolds:
-    def __init__(self, store, entitlement):
+    def __init__(self, store, entitlement, *, idle_until=0.0):
+        self.idle_until = idle_until
         self.store = store
         # Returns (generation, eligible). Resolver failures raise, leaving the
         # generation unacknowledged, so a transport fault cannot strand a month.
@@ -226,7 +228,16 @@ class AllowanceHolds:
                 owner = self.store.run(acknowledge)
                 if owner is None:
                     return 0
-            segments = self.store.allowance_page(key, owner.get('after'), page_size) if owner.get('draining') else []
+            idle = not owner.get('draining') and now < self.idle_until and batch_idle_backlog.enabled()
+            if idle:
+                page_size = min(page_size, batch_idle_backlog.RELEASE_PAGE)
+                segments = self.store.allowance_page(
+                    key, owner.get('idle_after'), page_size, before=batch_idle_backlog.capture_cutoff(now)
+                )
+            else:
+                segments = (
+                    self.store.allowance_page(key, owner.get('after'), page_size) if owner.get('draining') else []
+                )
             released, after = 0, owner.get('after')
             for segment in segments:
 
@@ -238,6 +249,12 @@ class AllowanceHolds:
                     if job.get('state') != STATE or job.get('owner_key') != key:
                         return None
                     cursor = [job['capture_at'], job['segment_id']]
+                    if idle:
+                        if not batch_idle_backlog.enabled():
+                            return cursor, False
+                        if (job.get('idle_backlog') or {}).get('releases', 0) >= 3:
+                            return cursor, None
+                        return cursor, Scheduler.release_backlog_in_transaction(tx, job, now)
                     # A new refusal in this generation must not be reoffered
                     # indefinitely while a large owner's earlier page drains.
                     if job['allowance_held_at'] > owner['cutoff']:
@@ -256,7 +273,12 @@ class AllowanceHolds:
                     after, changed = outcome
                     if not changed:
                         record_queue_rows('batch_allowance', 'noop')
-                    released += changed
+                    if changed is None:
+                        from utils.batch_pipeline.idle_promote import CHURN
+
+                        CHURN.inc()
+                    else:
+                        released += changed
 
             def finish(tx):
                 row = tx.get(OWNERS, key)
@@ -266,7 +288,12 @@ class AllowanceHolds:
                 if not row.get('held_count'):
                     row['active'] = False
                 row.update(
-                    after=after, draining=more, token='', lease_until=0.0, check_at=now if more else now + CHECK_SECONDS
+                    after=None if idle else after,
+                    idle_after=after if idle and more else None,
+                    draining=more and not idle,
+                    token='',
+                    lease_until=0.0,
+                    check_at=now if more else now + CHECK_SECONDS,
                 )
                 tx.put(OWNERS, key, row)
 

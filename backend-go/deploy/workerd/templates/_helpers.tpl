@@ -48,3 +48,32 @@ capabilities:
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{- define "workerd.validateIntake" -}}
+{{- $intake := .Values.intake -}}
+{{- if not (kindIs "bool" $intake.enabled) -}}
+{{- fail "intake.enabled must be a boolean" -}}
+{{- end -}}
+{{- if $intake.enabled -}}
+{{- if or (ne .Release.Name "prod-omi-workerd") (ne .Values.environment "prod") (ne .Values.firestoreDatabaseId "omi-uc1") -}}
+{{- fail "intake requires prod-omi-workerd with firestoreDatabaseId=omi-uc1" -}}
+{{- end -}}
+{{- if not (regexMatch "^[0-9]{1,3}(\\.[0-9]{1,3}){3}$" $intake.loadBalancerIP) -}}
+{{- fail "intake.loadBalancerIP requires the reserved internal IPv4 address" -}}
+{{- end -}}
+{{- range $name := list $intake.tlsSecret $intake.edgeSecret -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" $name) -}}
+{{- fail "intake.tlsSecret and intake.edgeSecret require Kubernetes Secret names" -}}
+{{- end -}}
+{{- end -}}
+{{- if or (ne $intake.bucket "based-hardware-batch-pipeline-staging") (ne $intake.namespace "batch_pipeline_prod") -}}
+{{- fail "intake requires the production Batch staging bucket and namespace" -}}
+{{- end -}}
+{{- if or (not (hasPrefix "https://" $intake.computeAudience)) (not (regexMatch "^[0-9]{1,32}$" $intake.computeSubject)) (not (regexMatch "^[0-9]{1,32}$" $intake.privacySubject)) (eq $intake.computeSubject $intake.privacySubject) -}}
+{{- fail "intake requires an HTTPS OIDC audience and distinct numeric compute and privacy subjects" -}}
+{{- end -}}
+{{- if or (not (regexMatch "^projects/based-hardware/locations/[^/]+/queues/[^/]+$" $intake.summaryQueue)) (not (hasPrefix "https://" $intake.summaryHandler)) (not (hasSuffix "@based-hardware.iam.gserviceaccount.com" $intake.summaryInvoker)) -}}
+{{- fail "intake requires a production summary queue, HTTPS handler and invoker service account" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

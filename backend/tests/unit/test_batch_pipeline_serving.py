@@ -1249,7 +1249,8 @@ def test_allowance_hold_tick_uses_maintenance_lease_and_full_batch(monkeypatch):
     assert service.tick_allowance_holds() == controller.tick.return_value
     assert service.tick_allowance_holds() == 0
 
-    factory.assert_called_once_with(service.store, serving.entitlement)
+    # Idle backlog is off here, so no idle window is open (SCA-6157 D).
+    factory.assert_called_once_with(service.store, serving.entitlement, idle_until=0.0)
     assert service._maintenance_leader.call_count == 2
     assert service._leads.call_count == 2
     controller.tick.assert_called_once()

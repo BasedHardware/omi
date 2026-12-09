@@ -100,6 +100,14 @@ void main() {
       final old = _wal(9);
       expect(policy.select([old], nowSeconds: _now, sizeOf: size, protectedIds: {old.id}), isEmpty);
     });
+
+    test('confirmed live onDeviceOnly backups keep the 24h confirmation grace even under cap or low-disk pressure', () {
+      final freshOnDevice = _wal(2, confirmedDaysAgo: 0.1, offset: 1)..onDeviceOnly = true;
+      final gracedOnDevice = _wal(2, confirmedDaysAgo: 1.5, offset: 2)..onDeviceOnly = true;
+      const tight = LocalAudioRetention(capBytes: 0, lowDiskEnabled: true);
+      final chosen = tight.select([freshOnDevice, gracedOnDevice], nowSeconds: _now, sizeOf: size, freeBytes: 0);
+      expect(chosen, [gracedOnDevice]);
+    });
   });
 
   test('remote tuning is clamped defensively; anything unreadable keeps the defaults', () {

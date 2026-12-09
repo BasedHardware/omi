@@ -1771,33 +1771,21 @@ def _collect_visible_conversation_page(
     return rows
 
 
-def _drop_summary_memo(uid: str) -> None:
-    """Forget a request-scoped summary read after its transaction commits.
-
-    Importing the memo cache registers Prometheus series. Conversation imports
-    stay free of that until a summary write has actually committed.
-    """
-    from database.fsr_read_cache import forget_request_reads
-
-    forget_request_reads(uid)
-
-
 @set_data_protection_level(data_arg_name='conversation_data')
 @prepare_for_write(
     data_arg_name='conversation_data', prepare_func=partial(_prepare_conversation_for_write, allow_offload=False)
 )
 @after_write('conversations')
 def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
+    from database.conversation_idle_policy import preserve_idle_processing_write
     from database.conversation_processing_result import privacy_neutral_update
     from database.recurring_voice_privacy import filter_processing_write
 
     # `updated_at` is Firestore document metadata exposed by reads, never an
     # application-owned field to replay into a later write.
     conversation_data.pop('updated_at', None)
-    if 'audio_base64_url' in conversation_data:
-        del conversation_data['audio_base64_url']
-    if 'photos' in conversation_data:
-        del conversation_data['photos']
+    conversation_data.pop('audio_base64_url', None)
+    conversation_data.pop('photos', None)
 
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_data['id'])
@@ -1816,6 +1804,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         summary_changed = False
         ledger_stages = ()
         write_data = copy.deepcopy(conversation_data)
+        idle_automatic = write_data.pop('_idle_automatic', False)
+        write_data.pop('idle_backlog', None)
         write_data.pop('record_audio_partial', None)
         # Capture-group membership has one writer (database.capture_groups).
         write_data.pop(CAPTURE_GROUP_FIELD, None)
@@ -1824,6 +1814,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         if getattr(existing_snapshot, 'exists', False):
             existing = existing_snapshot.to_dict() or {}
             if existing.get('deleted'):
+                return
+            if idle_automatic and not preserve_idle_processing_write(existing, write_data):
                 return
             multipart = transcript_multipart.is_multipart(existing.get('transcript_segments'))
             if multipart and existing.get('is_locked'):
@@ -1908,6 +1900,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
                 transaction.set(conversation_ref, stamped, merge=True)
             return
 
+        if idle_automatic:
+            return
         write_data.setdefault('has_photos', False)
         _quality_processing_notes(uid, write_data, {})
         _stage_notes_identity(transaction, user_ref, write_data, {})
@@ -1937,7 +1931,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
             firestore_client=db,
         )
     stop_quiet_check_for_conversation(uid, conversation_data['id'], firestore_client=db)
-    summary_delivery.emit_result(uid, summary_changed, summary_receipt, delivery_outcome, _drop_summary_memo)
+    summary_delivery.emit_result(uid, summary_changed, summary_receipt, delivery_outcome)
     invalidate_people_stats_cache(uid)
     _sync_conversation_search_index(uid, conversation_data['id'])
 
@@ -2018,15 +2012,14 @@ def persist_processing_result_with_lifecycle(
     existing row onto ``completed``. It must not raise; the persist outcome is
     independent of observers.
     """
+    from database.conversation_idle_policy import preserve_idle_processing_write
     from database.conversations_v3_fence import permits, wake_repairs
     from database.conversation_processing_result import privacy_neutral_update, stamp_native_visibility
     from database.recurring_voice_privacy import filter_processing_write
 
     conversation_data.pop('updated_at', None)
-    if 'audio_base64_url' in conversation_data:
-        del conversation_data['audio_base64_url']
-    if 'photos' in conversation_data:
-        del conversation_data['photos']
+    conversation_data.pop('audio_base64_url', None)
+    conversation_data.pop('photos', None)
 
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_data['id'])
@@ -2059,6 +2052,8 @@ def persist_processing_result_with_lifecycle(
         notes_refresh_state_write = None
         ledger_stages = ()
         write_data = copy.deepcopy(conversation_data)
+        idle_automatic = write_data.pop('_idle_automatic', False)
+        write_data.pop('idle_backlog', None)
         evidence_refresh = write_data.pop('_notes_evidence_reprocess', False)
         # Capture-group membership has one writer (database.capture_groups).
         write_data.pop(CAPTURE_GROUP_FIELD, None)
@@ -2081,6 +2076,8 @@ def persist_processing_result_with_lifecycle(
             return declined('missing')
 
         existing = existing_snapshot.to_dict() or {}
+        if idle_automatic and not preserve_idle_processing_write(existing, write_data):
+            return declined('idle_policy_changed')
         if not python_owns_finalization(existing):
             return declined('foreign_owner')
         multipart = transcript_multipart.is_multipart(existing.get('transcript_segments'))
@@ -2414,7 +2411,7 @@ def persist_processing_result_with_lifecycle(
     if persisted and terminal_refusal is not None:
         _record_terminal_claim_refusal(*terminal_refusal)
     stop_quiet_check_for_conversation(uid, conversation_data['id'], firestore_client=db)
-    summary_delivery.emit_result(uid, summary_changed, summary_receipt, delivery_outcome, _drop_summary_memo, persisted)
+    summary_delivery.emit_result(uid, summary_changed, summary_receipt, delivery_outcome, persisted=persisted)
     if persisted:
         invalidate_people_stats_cache(uid)
     if persisted or stale_sync_revision:
@@ -2469,7 +2466,7 @@ def create_conversation_if_absent_with_lifecycle(uid: str, conversation_data: di
     if not created:
         _sync_conversation_search_index(uid, conversation_data['id'])
         return False
-    summary_delivery.emit_result(uid, summary_changed, summary_receipt, delivery_outcome, _drop_summary_memo)
+    summary_delivery.emit_result(uid, summary_changed, summary_receipt, delivery_outcome)
     invalidate_people_stats_cache(uid)
     _sync_conversation_search_index(uid, conversation_data['id'])
     return True

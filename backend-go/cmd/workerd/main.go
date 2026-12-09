@@ -79,7 +79,7 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 		store.Close()
 		return errors.New("could not verify PostgreSQL queue schema; check connectivity and migration state")
 	}
-	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store, logger)
+	maintenance, err := openFinalizationRuntime(ctx, startup, cfg, store, logger, newFinalizationFirestoreAccounting(registry))
 	if err != nil {
 		endStartup()
 		store.Close()
@@ -100,6 +100,13 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 		}
 		defer sessionLog.close()
 		cfg.sessionHandler = sessionLog.handler
+	}
+
+	intake, err := openIntakeServer(cfg.intake, cfg.sessionHandler)
+	if err != nil {
+		endStartup()
+		store.Close()
+		return err
 	}
 
 	eraseServer, closeErase, err := openEraseServer(startup, cfg, store, logger)
@@ -132,7 +139,7 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 			mux.Handle("POST "+finalizationStatusPath, status)
 		}
 		maintenance.registerSyncFinalizationControls(mux, cfg, idtoken.Validate)
-	}, eraseServer)
+	}, tlsListener{server: eraseServer, name: "queue erase", cert: cfg.erase.cert, key: cfg.erase.key}, intake)
 }
 
 // workerParent stays live when the signal context is cancelled. Drain cancels

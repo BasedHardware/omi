@@ -172,9 +172,10 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             # conversations; a partial erasure or TTL can leave a unit without
             # it. Projection already copes with a missing intake; admission
             # prices from the unit's own durable duration instead (below).
+            idle = bool(job.get('idle_backlog'))
             intake_missing = not intake
             duration = 0.0
-            if intake_missing:
+            if intake_missing and not idle:
                 unevaluated = INTAKE_MISSING
                 # The upload total is gone with its intake; the unit's own
                 # audio length is a durable upper bound for its speech. Without
@@ -193,7 +194,9 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             allow_reason = 'scope_disabled'
             # The unlimited_v2 backfill day cap is enforced only at sync upload
             # admission, so a batch unit never parks on it in staging.
-            if await stage('scope', cap_dispatch_enabled, job['owner_id'], 'batch'):
+            if idle:
+                allow_reason = 'idle_backlog'
+            elif await stage('scope', cap_dispatch_enabled, job['owner_id'], 'batch'):
                 permitted, reason = await stage(
                     'funding',
                     batch_admission,
@@ -226,7 +229,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             # Without its intake a unit's lane is unknown (fresh catch-up also
             # leases at RECENT), so it gets the fresh checks and, unless its
             # priority proves it fresh, the backfill reservation as well.
-            if fresh_lane or intake_missing:
+            if not idle and (fresh_lane or intake_missing):
                 # Known overshoot, intentionally unchanged: these fair-use reads
                 # are check-then-act with no reservation, and the meter advances
                 # only at projection, so in-flight audio is invisible. Each
@@ -241,7 +244,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                     retries[segment] = await stage('retry_day', retry_after_next_utc_day)
                     held_reason[segment] = 'daily_audio_ceiling'
                     continue
-            if not fresh_lane:
+            if not idle and not fresh_lane:
                 # Speech is unknown before GPU VAD. Reserve an upper bound
                 # once per content key using the exact existing Redis guard.
                 if not intake_missing:
@@ -275,7 +278,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                     return False
                 latest['compute_admission_token'] = token
                 latest['compute_decision'] = {'reason': allow_reason, 'outcome': 'allowed', 'at': current}
-                if legacy is not None:
+                if not idle and legacy is not None and stamped_period(latest) is None:
                     # Never cleared once recorded: audio admitted as legacy stays on its capture month.
                     latest[LEGACY_PERIOD_FIELD] = legacy
                 latest.pop('last_policy_hold', None)  # an allow ends the parked hold
@@ -287,12 +290,14 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             if await stage('seal', store.run, seal):
                 allowed.append(segment)
                 retries.pop(segment, None)
+                if idle:
+                    continue
                 observations.append(
                     (
                         job['owner_id'],
                         segment,
                         job.get('duration_seconds', 0),
-                        legacy or stamped or intake.get('usage_period'),
+                        stamped or legacy or intake.get('usage_period'),
                     )
                 )
             else:
