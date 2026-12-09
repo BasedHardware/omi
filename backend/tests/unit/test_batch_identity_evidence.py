@@ -346,3 +346,20 @@ def test_stage_exhaustion_records_elapsed_time(original, monkeypatch, units):
         assert diag['reason'] == 'read_budget'
     assert diag['scopes_count'] == units
     assert not calls and not cache and not result.speaker_resolution.owner_profile_compared
+
+
+def test_attempt_cap_embeds_the_label_with_the_most_speech_first(original):
+    from utils.batch_pipeline.projection_segments import projection_segments
+
+    lane, _, calls = original
+    # A short backchannel label precedes the long turn in word order.
+    lane.payload['words'] = [dict(word='Yeah.', timestamp=[0.2, 1.4]), dict(word='Long turn.', timestamp=[1.8, 7.8])]
+    lane.payload['diarization'] = {
+        'turns': [dict(start=0, end=1.6, speaker='SPEAKER_00'), dict(start=1.6, end=8, speaker='SPEAKER_01')]
+    }
+    lane.conversation.transcript_segments = [
+        s for item in lane.items.values() for s in projection_segments(item, lane.binding, lane.payload)
+    ]
+    assert stage.resolve_speakers_for_processing(UID, lane.conversation, max_embedding_attempts=1)
+    # One attempt: the 6s label, not the 1.2s backchannel listed first.
+    assert len(calls) == 1 and len(calls[0]) > 5 * 32000
