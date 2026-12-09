@@ -16498,6 +16498,13 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Аудиото за кое не сте побарале обработка останува на нашите сервери 60 дена. Вашиот телефон чува локална копија.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Надградете го планот за обработката да започне веднаш.';
+
+  @override
   String get cloudHeldAudioBody =>
       'Обработката сега ги користи минутите за овој месец, почнувајќи од најновите снимки.';
 

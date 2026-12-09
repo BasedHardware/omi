@@ -4941,6 +4941,8 @@
     "useThisMonthsMinutes": "使用本月分钟数",
     "phoneKeptUploadStarted": "正在使用本月分钟数上传",
     "cloudHeldAudioTitle": "{duration} 正在等待",
+    "cloudHeldAudioRetention": "你尚未请求处理的音频会在我们的服务器上保留 60 天。你的手机会保留一份本地副本。",
+    "cloudHeldAudioUpgradeNow": "升级套餐即可立即开始处理。",
     "cloudHeldAudioBody": "立即处理将使用本月分钟数，并优先处理最新录音。",
     "cloudHeldAudioProcessing": "正在处理",
     "heldProcessStarted": "正在处理 {duration}",

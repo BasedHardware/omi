@@ -4976,6 +4976,8 @@
     "useThisMonthsMinutes": "Использовать минуты этого месяца",
     "phoneKeptUploadStarted": "Загрузка с использованием минут этого месяца",
     "cloudHeldAudioTitle": "Ожидает: {duration}",
+    "cloudHeldAudioRetention": "Аудио, для которого вы не запрашивали обработку, хранится на наших серверах 60 дней. На телефоне остаётся локальная копия.",
+    "cloudHeldAudioUpgradeNow": "Повысьте тариф, чтобы обработка началась сразу.",
     "cloudHeldAudioBody": "Обработка сейчас расходует минуты этого месяца, начиная с самых новых записей.",
     "cloudHeldAudioProcessing": "Обработка",
     "heldProcessStarted": "Обрабатывается {duration}",

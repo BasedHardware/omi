@@ -16349,6 +16349,13 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'เสียงที่คุณยังไม่ได้ขอให้ประมวลผลจะเก็บไว้บนเซิร์ฟเวอร์ของเราเป็นเวลา 60 วัน โทรศัพท์ของคุณจะเก็บสำเนาไว้ในเครื่อง';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'อัปเกรดแพ็กเกจเพื่อเริ่มประมวลผลทันที';
+
+  @override
   String get cloudHeldAudioBody => 'ประมวลผลตอนนี้จะใช้นาทีของเดือนนี้ โดยเริ่มจากรายการใหม่ที่สุด';
 
   @override

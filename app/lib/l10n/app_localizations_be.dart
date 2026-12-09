@@ -16468,6 +16468,13 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Аўдыя, апрацоўку якога вы не запусцілі, захоўваецца на нашых серверах 60 дзён. Ваш тэлефон захоўвае лакальную копію.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Перайдзіце на вышэйшы тарыф, каб адразу пачаць апрацоўку.';
+
+  @override
   String get cloudHeldAudioBody =>
       'Апрацоўка зараз выкарыстоўвае хвіліны гэтага месяца, пачынаючы з самых новых запісаў.';
 

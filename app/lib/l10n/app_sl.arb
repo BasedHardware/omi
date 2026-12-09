@@ -12447,6 +12447,8 @@
     "useThisMonthsMinutes": "Uporabi minute za ta mesec",
     "phoneKeptUploadStarted": "Nalaganje z uporabo minut za ta mesec",
     "cloudHeldAudioTitle": "{duration} čaka",
+    "cloudHeldAudioRetention": "Zvok, za katerega niste zahtevali obdelave, ostane na naših strežnikih 60 dni. Telefon obdrži lokalno kopijo.",
+    "cloudHeldAudioUpgradeNow": "Nadgradite naročnino, da se obdelava začne takoj.",
     "cloudHeldAudioBody": "Obdelava zdaj porabi minute za ta mesec, najprej najnovejše posnetke.",
     "cloudHeldAudioProcessing": "Obdelava",
     "heldProcessStarted": "Obdelava {duration}",

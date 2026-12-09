@@ -16463,6 +16463,13 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Audio, kuru neesi lūdzis apstrādāt, mūsu serveros tiek glabāts 60 dienas. Tālrunī paliek lokāla kopija.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Jauniniet plānu, lai apstrādi sāktu uzreiz.';
+
+  @override
   String get cloudHeldAudioBody =>
       'Apstrādājot tagad, tiek izmantotas šī mēneša minūtes, sākot ar jaunākajiem ierakstiem.';
 

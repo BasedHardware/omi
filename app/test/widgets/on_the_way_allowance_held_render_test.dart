@@ -126,7 +126,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     // SCA-6157 C (contract v5): held audio processes free after the minutes renew on the 1st.
-    expect(find.text('Waiting for your minutes to renew'), findsOneWidget);
+    expect(find.text('Not transcribed yet'), findsOneWidget);
     expect(find.text('Processes free after Dec 1'), findsNWidgets(2));
     if (_evidence.isNotEmpty) {
       await tester.runAsync(() async {

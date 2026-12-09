@@ -16479,6 +16479,13 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'El audio que no hayas solicitado procesar se conserva en nuestros servidores durante 60 días. Tu teléfono guarda una copia local.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Mejora tu plan para iniciar el procesamiento de inmediato.';
+
+  @override
   String get cloudHeldAudioBody => 'Procesar ahora usa los minutos de este mes, empezando por lo más reciente.';
 
   @override

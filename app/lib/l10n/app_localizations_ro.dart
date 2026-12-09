@@ -16500,6 +16500,13 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Înregistrările pentru care nu ai cerut procesarea rămân pe serverele noastre timp de 60 de zile. Telefonul tău păstrează o copie locală.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Treci la un abonament superior ca să începi procesarea imediat.';
+
+  @override
   String get cloudHeldAudioBody =>
       'Procesarea acum folosește minutele din această lună, începând cu cele mai noi înregistrări.';
 

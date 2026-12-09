@@ -16488,6 +16488,13 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Azok a hangfelvételek, amelyek feldolgozását nem kérted, 60 napig maradnak a szervereinken. A telefonod megőrzi a helyi másolatot.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Válts magasabb csomagra az azonnali feldolgozáshoz.';
+
+  @override
   String get cloudHeldAudioBody => 'Az azonnali feldolgozás e havi perceket használ, a legújabb felvételekkel kezdve.';
 
   @override

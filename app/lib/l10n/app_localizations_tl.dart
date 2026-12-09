@@ -16563,6 +16563,13 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Mananat sa aming mga server nang 60 araw ang audio na hindi mo hiniling na iproseso. May lokal na kopya sa iyong telepono.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'I-upgrade ang iyong plano para masimulan agad ang pagproseso.';
+
+  @override
   String get cloudHeldAudioBody => 'Gumagamit ng minutes ngayong buwan ang Iproseso Ngayon; pinakabago muna.';
 
   @override

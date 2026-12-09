@@ -16331,6 +16331,13 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'يبقى الصوت الذي لم تطلب معالجته على خوادمنا لمدة 60 يومًا. يحتفظ هاتفك بنسخة محلية.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'رقِّ خطتك لبدء المعالجة فورًا.';
+
+  @override
   String get cloudHeldAudioBody => 'تستخدم المعالجة الآن دقائق هذا الشهر، بدءًا بالأحدث.';
 
   @override

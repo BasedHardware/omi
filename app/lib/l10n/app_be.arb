@@ -12447,6 +12447,8 @@
     "useThisMonthsMinutes": "Выкарыстаць хвіліны гэтага месяца",
     "phoneKeptUploadStarted": "Загрузка з выкарыстаннем хвілін гэтага месяца",
     "cloudHeldAudioTitle": "{duration} чакае",
+    "cloudHeldAudioRetention": "Аўдыя, апрацоўку якога вы не запусцілі, захоўваецца на нашых серверах 60 дзён. Ваш тэлефон захоўвае лакальную копію.",
+    "cloudHeldAudioUpgradeNow": "Перайдзіце на вышэйшы тарыф, каб адразу пачаць апрацоўку.",
     "cloudHeldAudioBody": "Апрацоўка зараз выкарыстоўвае хвіліны гэтага месяца, пачынаючы з самых новых запісаў.",
     "cloudHeldAudioProcessing": "Апрацоўваецца",
     "heldProcessStarted": "Апрацоўваецца {duration}",

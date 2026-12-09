@@ -4941,6 +4941,8 @@
     "useThisMonthsMinutes": "Käytä tämän kuun minuutit",
     "phoneKeptUploadStarted": "Ladataan tämän kuun minuuteilla",
     "cloudHeldAudioTitle": "{duration} odottaa",
+    "cloudHeldAudioRetention": "Ääni, jonka käsittelyä et ole pyytänyt, säilyy palvelimillamme 60 päivää. Puhelimesi säilyttää paikallisen kopion.",
+    "cloudHeldAudioUpgradeNow": "Päivitä tilauksesi, niin käsittely alkaa heti.",
     "cloudHeldAudioBody": "Käsittely nyt käyttää tämän kuun minuutteja, uusimmat ensin.",
     "cloudHeldAudioProcessing": "Käsitellään",
     "heldProcessStarted": "Käsitellään {duration}",

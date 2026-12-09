@@ -16421,6 +16421,13 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'যে অডিও প্রক্রিয়া করার অনুরোধ করেননি, তা আমাদের সার্ভারে ৬০ দিন থাকে। আপনার ফোনে একটি স্থানীয় কপি থাকে।';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'এখনই প্রক্রিয়া শুরু করতে প্ল্যান আপগ্রেড করুন।';
+
+  @override
   String get cloudHeldAudioBody => 'এখন প্রসেস করলে এই মাসের মিনিট খরচ হবে, সবচেয়ে নতুন রেকর্ডিং আগে।';
 
   @override

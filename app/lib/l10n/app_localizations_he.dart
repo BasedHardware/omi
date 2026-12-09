@@ -16304,6 +16304,12 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention => 'שמע שלא ביקשת לעבד נשמר בשרתים שלנו למשך 60 יום. הטלפון שלך שומר עותק מקומי.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'אפשר לשדרג את המינוי כדי להתחיל בעיבוד מיד.';
+
+  @override
   String get cloudHeldAudioBody => 'עיבוד עכשיו מנצל את דקות החודש, מההקלטות החדשות ביותר.';
 
   @override

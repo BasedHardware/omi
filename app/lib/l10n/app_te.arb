@@ -12447,6 +12447,8 @@
     "useThisMonthsMinutes": "ఈ నెల నిమిషాలు ఉపయోగించండి",
     "phoneKeptUploadStarted": "ఈ నెల నిమిషాలతో అప్‌లోడ్ చేస్తోంది",
     "cloudHeldAudioTitle": "{duration} వేచి ఉంది",
+    "cloudHeldAudioRetention": "ప్రాసెస్ చేయమని మీరు కోరని ఆడియో మా సర్వర్‌లలో 60 రోజుల పాటు ఉంటుంది. మీ ఫోన్‌లో స్థానిక కాపీ ఉంటుంది.",
+    "cloudHeldAudioUpgradeNow": "ప్రాసెసింగ్‌ను వెంటనే ప్రారంభించడానికి మీ ప్లాన్‌ను అప్‌గ్రేడ్ చేయండి.",
     "cloudHeldAudioBody": "ఇప్పుడే ప్రాసెస్ చేస్తే ఈ నెల నిమిషాలు ఉపయోగించబడతాయి; ముందుగా కొత్త రికార్డింగ్‌లు ప్రాసెస్ అవుతాయి.",
     "cloudHeldAudioProcessing": "ప్రాసెస్ చేస్తోంది",
     "heldProcessStarted": "{duration} ప్రాసెస్ అవుతోంది",

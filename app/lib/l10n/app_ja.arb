@@ -4941,6 +4941,8 @@
     "useThisMonthsMinutes": "今月分を使う",
     "phoneKeptUploadStarted": "今月分を使ってアップロード中",
     "cloudHeldAudioTitle": "{duration} 待機中",
+    "cloudHeldAudioRetention": "処理をリクエストしていない音声は、サーバーに60日間保存されます。スマートフォンにはローカルコピーが残ります。",
+    "cloudHeldAudioUpgradeNow": "プランをアップグレードすると、すぐに処理が始まります。",
     "cloudHeldAudioBody": "今すぐ処理すると今月分を使い、新しい録音から順に処理します。",
     "cloudHeldAudioProcessing": "処理中",
     "heldProcessStarted": "{duration}を処理中",

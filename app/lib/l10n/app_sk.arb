@@ -4941,6 +4941,8 @@
     "useThisMonthsMinutes": "Použiť minúty na tento mesiac",
     "phoneKeptUploadStarted": "Nahrávanie s použitím minút na tento mesiac",
     "cloudHeldAudioTitle": "Čaká sa: {duration}",
+    "cloudHeldAudioRetention": "Zvuk, o ktorého spracovanie ste nepožiadali, zostáva na našich serveroch 60 dní. V telefóne zostáva miestna kópia.",
+    "cloudHeldAudioUpgradeNow": "Prejdite na vyšší program a spracovanie sa začne okamžite.",
     "cloudHeldAudioBody": "Spracovanie teraz použije minúty na tento mesiac, najnovšie nahrávky ako prvé.",
     "cloudHeldAudioProcessing": "Spracováva sa",
     "heldProcessStarted": "Spracúva sa {duration}",

@@ -16435,6 +16435,13 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Ääni, jonka käsittelyä et ole pyytänyt, säilyy palvelimillamme 60 päivää. Puhelimesi säilyttää paikallisen kopion.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Päivitä tilauksesi, niin käsittely alkaa heti.';
+
+  @override
   String get cloudHeldAudioBody => 'Käsittely nyt käyttää tämän kuun minuutteja, uusimmat ensin.';
 
   @override

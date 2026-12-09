@@ -4976,6 +4976,8 @@
     "useThisMonthsMinutes": "Bu Ayın Dakikalarını Kullan",
     "phoneKeptUploadStarted": "Bu ayın dakikaları kullanılarak yükleniyor",
     "cloudHeldAudioTitle": "{duration} bekliyor",
+    "cloudHeldAudioRetention": "İşlenmesini istemediğiniz ses kayıtları sunucularımızda 60 gün kalır. Telefonunuz yerel bir kopyayı saklar.",
+    "cloudHeldAudioUpgradeNow": "İşlemeyi hemen başlatmak için planınızı yükseltin.",
     "cloudHeldAudioBody": "Şimdi İşle, bu ayın dakikalarını kullanır; önce en yeniler işlenir.",
     "cloudHeldAudioProcessing": "İşleniyor",
     "heldProcessStarted": "{duration} işleniyor",

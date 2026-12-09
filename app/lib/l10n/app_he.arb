@@ -12447,6 +12447,8 @@
     "useThisMonthsMinutes": "השתמש בדקות של החודש",
     "phoneKeptUploadStarted": "מעלה באמצעות דקות החודש",
     "cloudHeldAudioTitle": "{duration} בהמתנה",
+    "cloudHeldAudioRetention": "שמע שלא ביקשת לעבד נשמר בשרתים שלנו למשך 60 יום. הטלפון שלך שומר עותק מקומי.",
+    "cloudHeldAudioUpgradeNow": "אפשר לשדרג את המינוי כדי להתחיל בעיבוד מיד.",
     "cloudHeldAudioBody": "עיבוד עכשיו מנצל את דקות החודש, מההקלטות החדשות ביותר.",
     "cloudHeldAudioProcessing": "העיבוד מתבצע",
     "heldProcessStarted": "מעבד {duration}",

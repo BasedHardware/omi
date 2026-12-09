@@ -16469,6 +16469,13 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Audio yang belum anda minta untuk diproses disimpan pada pelayan kami selama 60 hari. Telefon anda menyimpan salinan setempat.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Naik taraf pelan anda untuk memulakan pemprosesan dengan segera.';
+
+  @override
   String get cloudHeldAudioBody => 'Proses sekarang menggunakan minit bulan ini, bermula dengan rakaman terkini.';
 
   @override

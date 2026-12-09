@@ -4941,6 +4941,8 @@
     "useThisMonthsMinutes": "Izmantot šī mēneša minūtes",
     "phoneKeptUploadStarted": "Augšupielāde, izmantojot šī mēneša minūtes",
     "cloudHeldAudioTitle": "Gaida {duration}",
+    "cloudHeldAudioRetention": "Audio, kuru neesi lūdzis apstrādāt, mūsu serveros tiek glabāts 60 dienas. Tālrunī paliek lokāla kopija.",
+    "cloudHeldAudioUpgradeNow": "Jauniniet plānu, lai apstrādi sāktu uzreiz.",
     "cloudHeldAudioBody": "Apstrādājot tagad, tiek izmantotas šī mēneša minūtes, sākot ar jaunākajiem ierakstiem.",
     "cloudHeldAudioProcessing": "Apstrāde",
     "heldProcessStarted": "Apstrādā {duration}",

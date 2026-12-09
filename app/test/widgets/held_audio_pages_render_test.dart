@@ -298,7 +298,8 @@ void main() {
                 expect(find.text('Processing'), findsOneWidget);
                 expect(find.text('Process Now'), findsNothing);
               } else {
-                expect(find.text('Processes free after your minutes renew on Jan 1'), findsOneWidget);
+                expect(find.text('Unclaimed audio stays on our servers for 60 days. Your phone keeps a local copy.'),
+                    findsOneWidget);
                 expect(find.text('Process Now'), remaining > 0 ? findsOneWidget : findsNothing);
               }
             }
@@ -387,18 +388,18 @@ void main() {
         ]);
         expect(find.byKey(const Key('conversation_detail_held_recording')), findsOneWidget);
         expect(find.text('Upgrade'), findsOneWidget);
+        expect(
+            find.text(
+                'Unclaimed audio stays on our servers for 60 days. Your phone keeps a local copy.\nUpgrade to start processing right away.'),
+            findsOneWidget);
         if (exhausted) {
           expect(find.text('Process Now'), findsNothing);
           analytics.expectSingle(_allowanceEvent, {'source': 'held_recording_detail', ..._heldAudioEventProperties});
         } else {
-          expect(
-              find.text("Processes free after your minutes renew on Jan 1. Process it now with this month's minutes, "
-                  'or upgrade.'),
-              findsOneWidget);
           expect(find.text('Process Now'), findsOneWidget);
           expect(analytics.propertiesOf(_allowanceEvent), isEmpty);
-          await _shot(tester, 'conversation-detail-process-now', dark);
         }
+        await _shot(tester, exhausted ? 'conversation-detail-exhausted' : 'conversation-detail-process-now', dark);
       });
     });
 

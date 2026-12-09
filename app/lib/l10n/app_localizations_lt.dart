@@ -16454,6 +16454,13 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Garso įrašai, kurių neprašėte apdoroti, mūsų serveriuose saugomi 60 dienų. Telefone lieka vietinė kopija.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Atnaujinkite planą, kad apdorojimas prasidėtų iš karto.';
+
+  @override
   String get cloudHeldAudioBody => 'Apdorojant dabar naudojamos šio mėnesio minutės, pradedant nuo naujausių įrašų.';
 
   @override

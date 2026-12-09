@@ -4941,6 +4941,8 @@
     "useThisMonthsMinutes": "Minuten van deze maand gebruiken",
     "phoneKeptUploadStarted": "Uploaden met de minuten van deze maand",
     "cloudHeldAudioTitle": "{duration} in de wachtrij",
+    "cloudHeldAudioRetention": "Audio waarvoor je geen verwerking hebt aangevraagd, blijft 60 dagen op onze servers staan. Je telefoon bewaart een lokale kopie.",
+    "cloudHeldAudioUpgradeNow": "Upgrade je abonnement om de verwerking meteen te starten.",
     "cloudHeldAudioBody": "Nu verwerken gebruikt de minuten van deze maand, te beginnen met de nieuwste opnames.",
     "cloudHeldAudioProcessing": "Wordt verwerkt",
     "heldProcessStarted": "{duration} wordt verwerkt",

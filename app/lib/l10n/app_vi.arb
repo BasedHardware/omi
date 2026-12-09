@@ -4941,6 +4941,8 @@
     "useThisMonthsMinutes": "Dùng số phút của tháng này",
     "phoneKeptUploadStarted": "Đang tải lên bằng số phút của tháng này",
     "cloudHeldAudioTitle": "{duration} đang chờ",
+    "cloudHeldAudioRetention": "Âm thanh bạn chưa yêu cầu xử lý được lưu trên máy chủ của chúng tôi trong 60 ngày. Điện thoại của bạn giữ một bản sao cục bộ.",
+    "cloudHeldAudioUpgradeNow": "Nâng cấp gói để bắt đầu xử lý ngay.",
     "cloudHeldAudioBody": "Xử lý ngay sẽ dùng số phút của tháng này, bắt đầu từ bản ghi mới nhất.",
     "cloudHeldAudioProcessing": "Đang xử lý",
     "heldProcessStarted": "Đang xử lý {duration}",

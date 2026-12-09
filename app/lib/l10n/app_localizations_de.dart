@@ -16557,6 +16557,13 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Audio, für das du keine Verarbeitung angefordert hast, bleibt 60 Tage auf unseren Servern. Dein Handy behält eine lokale Kopie.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Wechsle zu einem höheren Tarif, um die Verarbeitung sofort zu starten.';
+
+  @override
   String get cloudHeldAudioBody =>
       '„Jetzt verarbeiten“ nutzt die Minuten dieses Monats, beginnend mit den neuesten Aufnahmen.';
 

@@ -4941,6 +4941,8 @@
     "useThisMonthsMinutes": "Kasuta selle kuu minuteid",
     "phoneKeptUploadStarted": "Laadimine selle kuu minutite arvelt",
     "cloudHeldAudioTitle": "{duration} ootel",
+    "cloudHeldAudioRetention": "Heli, mille töötlemist sa pole taotlenud, säilib meie serverites 60 päeva. Telefonis säilib kohalik koopia.",
+    "cloudHeldAudioUpgradeNow": "Töötlemise kohe alustamiseks vali kõrgem pakett.",
     "cloudHeldAudioBody": "Kohe töötlemine kasutab selle kuu minuteid, alustades uusimatest.",
     "cloudHeldAudioProcessing": "Töötlemine",
     "heldProcessStarted": "Töödeldakse {duration}",

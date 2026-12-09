@@ -16482,6 +16482,13 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Аудио, для которого вы не запрашивали обработку, хранится на наших серверах 60 дней. На телефоне остаётся локальная копия.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Повысьте тариф, чтобы обработка началась сразу.';
+
+  @override
   String get cloudHeldAudioBody => 'Обработка сейчас расходует минуты этого месяца, начиная с самых новых записей.';
 
   @override

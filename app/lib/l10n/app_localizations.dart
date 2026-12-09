@@ -28893,6 +28893,18 @@ abstract class AppLocalizations {
   /// **'{duration} waiting'**
   String cloudHeldAudioTitle(String duration);
 
+  /// Explains the server retention period and local phone copy for free-tier audio already uploaded and waiting for processing.
+  ///
+  /// In en, this message translates to:
+  /// **'Unclaimed audio stays on our servers for 60 days. Your phone keeps a local copy.'**
+  String get cloudHeldAudioRetention;
+
+  /// Shown next to an Upgrade action that releases allowance-held cloud audio for immediate processing.
+  ///
+  /// In en, this message translates to:
+  /// **'Upgrade to start processing right away.'**
+  String get cloudHeldAudioUpgradeNow;
+
   /// Line on the 'waiting' card under the status, shown when monthly minutes remain: the Process Now button spends them, newest recordings first.
   ///
   /// In en, this message translates to:

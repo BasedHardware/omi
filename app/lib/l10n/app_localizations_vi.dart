@@ -16431,6 +16431,13 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Âm thanh bạn chưa yêu cầu xử lý được lưu trên máy chủ của chúng tôi trong 60 ngày. Điện thoại của bạn giữ một bản sao cục bộ.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Nâng cấp gói để bắt đầu xử lý ngay.';
+
+  @override
   String get cloudHeldAudioBody => 'Xử lý ngay sẽ dùng số phút của tháng này, bắt đầu từ bản ghi mới nhất.';
 
   @override

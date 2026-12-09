@@ -176,9 +176,8 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                 OmiSettingsGroup(children: [
                   OmiSettingsRow(
                     key: const Key('on_the_way_allowance_held'),
-                    title: l.onTheWayCloudHeldTitle,
-                    subtitle:
-                        l.onTheWayCloudHeldSubtitle(heldFreeDateLabel(dates.localeName, heldFreeProcessingDate(now))),
+                    title: l.summaryTranscriptionPendingTitle,
+                    subtitle: '${l.cloudHeldAudioRetention}\n${l.cloudHeldAudioUpgradeNow}',
                     onTap: () => openHeldAudioPlans(context),
                   ),
                 ]),

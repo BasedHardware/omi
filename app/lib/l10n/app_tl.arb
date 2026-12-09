@@ -12447,6 +12447,8 @@
     "useThisMonthsMinutes": "Gamitin ang Minutes Ngayong Buwan",
     "phoneKeptUploadStarted": "Ina-upload gamit ang minutes ngayong buwan",
     "cloudHeldAudioTitle": "{duration} ang naghihintay",
+    "cloudHeldAudioRetention": "Mananat sa aming mga server nang 60 araw ang audio na hindi mo hiniling na iproseso. May lokal na kopya sa iyong telepono.",
+    "cloudHeldAudioUpgradeNow": "I-upgrade ang iyong plano para masimulan agad ang pagproseso.",
     "cloudHeldAudioBody": "Gumagamit ng minutes ngayong buwan ang Iproseso Ngayon; pinakabago muna.",
     "cloudHeldAudioProcessing": "Pinoproseso",
     "heldProcessStarted": "Pinoproseso ang {duration}",

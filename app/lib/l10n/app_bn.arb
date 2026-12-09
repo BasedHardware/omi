@@ -12447,6 +12447,8 @@
     "useThisMonthsMinutes": "এই মাসের মিনিট ব্যবহার করুন",
     "phoneKeptUploadStarted": "এই মাসের মিনিট ব্যবহার করে আপলোড হচ্ছে",
     "cloudHeldAudioTitle": "{duration} অপেক্ষায়",
+    "cloudHeldAudioRetention": "যে অডিও প্রক্রিয়া করার অনুরোধ করেননি, তা আমাদের সার্ভারে ৬০ দিন থাকে। আপনার ফোনে একটি স্থানীয় কপি থাকে।",
+    "cloudHeldAudioUpgradeNow": "এখনই প্রক্রিয়া শুরু করতে প্ল্যান আপগ্রেড করুন।",
     "cloudHeldAudioBody": "এখন প্রসেস করলে এই মাসের মিনিট খরচ হবে, সবচেয়ে নতুন রেকর্ডিং আগে।",
     "cloudHeldAudioProcessing": "প্রসেস হচ্ছে",
     "heldProcessStarted": "{duration} প্রসেস হচ্ছে",

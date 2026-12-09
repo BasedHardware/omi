@@ -282,8 +282,11 @@ void _heldAllowanceGroup() {
       _wal(DateTime(2026, 10, 18, 8, 15), 40 * 60, WalStatus.uploaded)..allowanceHeldUntil = renewal,
       _wal(DateTime(2026, 10, 17, 10), 20 * 60, WalStatus.uploaded),
     ]);
-    expect(find.text('Waiting for your minutes to renew'), findsOneWidget);
-    expect(find.text('Processes free after Nov 1, or upgrade to process it now'), findsOneWidget);
+    expect(find.text('Not transcribed yet'), findsOneWidget);
+    expect(
+        find.text(
+            'Unclaimed audio stays on our servers for 60 days. Your phone keeps a local copy.\nUpgrade to start processing right away.'),
+        findsOneWidget);
     expect(_dayTexts(tester, '2026-10-18').last, 'Processes free after Nov 1');
     expect(_dayTexts(tester, '2026-10-17').last, isNot('Processes free after Nov 1'));
   });

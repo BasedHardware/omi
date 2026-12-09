@@ -16432,6 +16432,13 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Lyd du ikke har bedt om å få behandlet, lagres på serverne våre i 60 dager. Telefonen beholder en lokal kopi.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Oppgrader for å starte behandlingen med én gang.';
+
+  @override
   String get cloudHeldAudioBody => 'Behandle nå bruker månedens minutter, med de nyeste opptakene først.';
 
   @override

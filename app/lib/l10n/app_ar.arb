@@ -4941,6 +4941,8 @@
     "useThisMonthsMinutes": "استخدم دقائق هذا الشهر",
     "phoneKeptUploadStarted": "جارٍ الرفع باستخدام دقائق هذا الشهر",
     "cloudHeldAudioTitle": "{duration} قيد الانتظار",
+    "cloudHeldAudioRetention": "يبقى الصوت الذي لم تطلب معالجته على خوادمنا لمدة 60 يومًا. يحتفظ هاتفك بنسخة محلية.",
+    "cloudHeldAudioUpgradeNow": "رقِّ خطتك لبدء المعالجة فورًا.",
     "cloudHeldAudioBody": "تستخدم المعالجة الآن دقائق هذا الشهر، بدءًا بالأحدث.",
     "cloudHeldAudioProcessing": "جارٍ المعالجة",
     "heldProcessStarted": "جارٍ معالجة {duration}",

@@ -16434,6 +16434,13 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'ज्या ऑडिओवर प्रक्रिया करण्याची विनंती तुम्ही केली नाही, तो आमच्या सर्व्हरवर ६० दिवस राहतो. तुमच्या फोनवर त्याची स्थानिक प्रत राहते.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'प्रक्रिया लगेच सुरू करण्यासाठी तुमचा प्लॅन अपग्रेड करा.';
+
+  @override
   String get cloudHeldAudioBody =>
       'आत्ताच प्रक्रिया केल्यास या महिन्याची मिनिटे वापरली जातील; सर्वात नवीन रेकॉर्डिंग आधी.';
 

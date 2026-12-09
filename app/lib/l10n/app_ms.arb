@@ -4941,6 +4941,8 @@
     "useThisMonthsMinutes": "Gunakan Minit Bulan Ini",
     "phoneKeptUploadStarted": "Memuat naik menggunakan minit bulan ini",
     "cloudHeldAudioTitle": "{duration} menunggu",
+    "cloudHeldAudioRetention": "Audio yang belum anda minta untuk diproses disimpan pada pelayan kami selama 60 hari. Telefon anda menyimpan salinan setempat.",
+    "cloudHeldAudioUpgradeNow": "Naik taraf pelan anda untuk memulakan pemprosesan dengan segera.",
     "cloudHeldAudioBody": "Proses sekarang menggunakan minit bulan ini, bermula dengan rakaman terkini.",
     "cloudHeldAudioProcessing": "Sedang diproses",
     "heldProcessStarted": "Memproses {duration}",

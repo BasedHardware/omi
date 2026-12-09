@@ -181,7 +181,7 @@ void main() {
     final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
 
     expect(find.byKey(const Key('conversation_detail_held_recording')), findsOneWidget);
-    expect(find.text(l10n.heldConversationBody('Dec 1')), findsOneWidget);
+    expect(find.text('${l10n.cloudHeldAudioRetention}\n${l10n.cloudHeldAudioUpgradeNow}'), findsOneWidget);
     await tester.tap(find.text(l10n.processNow));
     await tester.pump();
     await tester.pump();
@@ -219,7 +219,7 @@ void main() {
     final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
 
     expect(find.byKey(const Key('conversation_detail_held_recording')), findsOneWidget);
-    expect(find.text(l10n.cloudHeldAudioStatus('Dec 1')), findsOneWidget);
+    expect(find.text(l10n.cloudHeldAudioRetention), findsOneWidget);
     expect(find.text(l10n.retry), findsNothing);
     expect(find.text(l10n.upgrade), findsNothing);
 

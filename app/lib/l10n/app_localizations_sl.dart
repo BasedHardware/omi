@@ -16457,6 +16457,13 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Zvok, za katerega niste zahtevali obdelave, ostane na naših strežnikih 60 dni. Telefon obdrži lokalno kopijo.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Nadgradite naročnino, da se obdelava začne takoj.';
+
+  @override
   String get cloudHeldAudioBody => 'Obdelava zdaj porabi minute za ta mesec, najprej najnovejše posnetke.';
 
   @override

@@ -4941,6 +4941,8 @@
     "useThisMonthsMinutes": "Naudoti šio mėnesio minutes",
     "phoneKeptUploadStarted": "Įkeliama naudojant šio mėnesio minutes",
     "cloudHeldAudioTitle": "Laukia {duration}",
+    "cloudHeldAudioRetention": "Garso įrašai, kurių neprašėte apdoroti, mūsų serveriuose saugomi 60 dienų. Telefone lieka vietinė kopija.",
+    "cloudHeldAudioUpgradeNow": "Atnaujinkite planą, kad apdorojimas prasidėtų iš karto.",
     "cloudHeldAudioBody": "Apdorojant dabar naudojamos šio mėnesio minutės, pradedant nuo naujausių įrašų.",
     "cloudHeldAudioProcessing": "Apdorojama",
     "heldProcessStarted": "Apdorojama {duration}",

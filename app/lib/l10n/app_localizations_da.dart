@@ -16421,6 +16421,13 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Lyd, du ikke har bedt om at få behandlet, gemmes på vores servere i 60 dage. Din telefon beholder en lokal kopi.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Opgrader for at starte behandlingen med det samme.';
+
+  @override
   String get cloudHeldAudioBody => 'Behandl nu bruger denne måneds minutter, med de nyeste optagelser først.';
 
   @override

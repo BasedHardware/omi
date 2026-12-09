@@ -4976,6 +4976,8 @@
     "useThisMonthsMinutes": "Utiliser les minutes de ce mois-ci",
     "phoneKeptUploadStarted": "Envoi avec les minutes de ce mois-ci",
     "cloudHeldAudioTitle": "{duration} en attente",
+    "cloudHeldAudioRetention": "L’audio dont tu n’as pas demandé le traitement est conservé sur nos serveurs pendant 60 jours. Ton téléphone en conserve une copie locale.",
+    "cloudHeldAudioUpgradeNow": "Passe à une offre supérieure pour lancer le traitement immédiatement.",
     "cloudHeldAudioBody": "Traiter maintenant utilise les minutes de ce mois-ci, en commençant par les plus récents.",
     "cloudHeldAudioProcessing": "Traitement en cours",
     "heldProcessStarted": "Traitement de {duration}",

@@ -4941,6 +4941,8 @@
     "useThisMonthsMinutes": "Usa i minuti di questo mese",
     "phoneKeptUploadStarted": "Caricamento con i minuti di questo mese",
     "cloudHeldAudioTitle": "{duration} in attesa",
+    "cloudHeldAudioRetention": "L’audio per cui non hai richiesto l’elaborazione resta sui nostri server per 60 giorni. Il telefono ne conserva una copia locale.",
+    "cloudHeldAudioUpgradeNow": "Passa a un piano superiore per avviare subito l’elaborazione.",
     "cloudHeldAudioBody": "Elabora ora usando i minuti di questo mese, a partire dalle registrazioni più recenti.",
     "cloudHeldAudioProcessing": "Elaborazione in corso",
     "heldProcessStarted": "Elaborazione di {duration}",

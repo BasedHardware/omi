@@ -4983,6 +4983,8 @@
     "useThisMonthsMinutes": "Brug denne måneds minutter",
     "phoneKeptUploadStarted": "Uploader med denne måneds minutter",
     "cloudHeldAudioTitle": "{duration} venter",
+    "cloudHeldAudioRetention": "Lyd, du ikke har bedt om at få behandlet, gemmes på vores servere i 60 dage. Din telefon beholder en lokal kopi.",
+    "cloudHeldAudioUpgradeNow": "Opgrader for at starte behandlingen med det samme.",
     "cloudHeldAudioBody": "Behandl nu bruger denne måneds minutter, med de nyeste optagelser først.",
     "cloudHeldAudioProcessing": "Behandler",
     "heldProcessStarted": "Behandler {duration}",

@@ -16442,6 +16442,13 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'جس آڈیو پر کارروائی کی درخواست آپ نے نہیں کی، وہ ہمارے سرورز پر 60 دن رہتی ہے۔ آپ کا فون ایک مقامی کاپی محفوظ رکھتا ہے۔';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'فوری کارروائی شروع کرنے کے لیے اپنا پلان اپ گریڈ کریں۔';
+
+  @override
   String get cloudHeldAudioBody => 'ابھی پروسیس کرنے سے اس ماہ کے منٹس استعمال ہوں گے، پہلے سب سے نئی ریکارڈنگز۔';
 
   @override

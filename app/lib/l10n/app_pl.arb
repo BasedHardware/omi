@@ -4976,6 +4976,8 @@
     "useThisMonthsMinutes": "Wykorzystaj minuty z tego miesiąca",
     "phoneKeptUploadStarted": "Przesyłanie z użyciem minut z tego miesiąca",
     "cloudHeldAudioTitle": "{duration} oczekuje",
+    "cloudHeldAudioRetention": "Nagrania, których przetworzenia nie zlecono, są przechowywane na naszych serwerach przez 60 dni. Telefon zachowuje lokalną kopię.",
+    "cloudHeldAudioUpgradeNow": "Przejdź na wyższy plan, aby przetwarzanie rozpoczęło się od razu.",
     "cloudHeldAudioBody": "Przetwarzanie teraz zużyje minuty z tego miesiąca, zaczynając od najnowszych nagrań.",
     "cloudHeldAudioProcessing": "Przetwarzanie",
     "heldProcessStarted": "Przetwarzanie {duration}",

@@ -16479,6 +16479,13 @@ class AppLocalizationsPl extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Nagrania, których przetworzenia nie zlecono, są przechowywane na naszych serwerach przez 60 dni. Telefon zachowuje lokalną kopię.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Przejdź na wyższy plan, aby przetwarzanie rozpoczęło się od razu.';
+
+  @override
   String get cloudHeldAudioBody =>
       'Przetwarzanie teraz zużyje minuty z tego miesiąca, zaczynając od najnowszych nagrań.';
 

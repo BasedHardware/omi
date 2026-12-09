@@ -16155,6 +16155,12 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention => '你尚未请求处理的音频会在我们的服务器上保留 60 天。你的手机会保留一份本地副本。';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => '升级套餐即可立即开始处理。';
+
+  @override
   String get cloudHeldAudioBody => '立即处理将使用本月分钟数，并优先处理最新录音。';
 
   @override

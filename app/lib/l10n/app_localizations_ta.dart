@@ -16554,6 +16554,13 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'செயலாக்குமாறு நீங்கள் கோராத ஆடியோ எங்கள் சேவையகங்களில் 60 நாட்கள் இருக்கும். உங்கள் ஃபோனில் அதன் உள்ளூர் நகல் இருக்கும்.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'செயலாக்கத்தை உடனே தொடங்க உங்கள் திட்டத்தை மேம்படுத்துங்கள்.';
+
+  @override
   String get cloudHeldAudioBody =>
       'இப்போது செயலாக்கினால் இந்த மாத நிமிடங்கள் பயன்படுத்தப்படும்; புதிய பதிவுகள் முதலில் செயலாக்கப்படும்.';
 

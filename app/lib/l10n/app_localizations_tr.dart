@@ -16441,6 +16441,13 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'İşlenmesini istemediğiniz ses kayıtları sunucularımızda 60 gün kalır. Telefonunuz yerel bir kopyayı saklar.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'İşlemeyi hemen başlatmak için planınızı yükseltin.';
+
+  @override
   String get cloudHeldAudioBody => 'Şimdi İşle, bu ayın dakikalarını kullanır; önce en yeniler işlenir.';
 
   @override

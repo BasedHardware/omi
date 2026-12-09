@@ -16423,6 +16423,13 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Heli, mille töötlemist sa pole taotlenud, säilib meie serverites 60 päeva. Telefonis säilib kohalik koopia.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Töötlemise kohe alustamiseks vali kõrgem pakett.';
+
+  @override
   String get cloudHeldAudioBody => 'Kohe töötlemine kasutab selle kuu minuteid, alustades uusimatest.';
 
   @override

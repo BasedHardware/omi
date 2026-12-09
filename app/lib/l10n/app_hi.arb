@@ -4941,6 +4941,8 @@
     "useThisMonthsMinutes": "इस महीने के मिनट इस्तेमाल करें",
     "phoneKeptUploadStarted": "इस महीने के मिनटों से अपलोड हो रहा है",
     "cloudHeldAudioTitle": "{duration} इंतज़ार में",
+    "cloudHeldAudioRetention": "जिस ऑडियो को प्रोसेस करने का अनुरोध आपने नहीं किया है, वह हमारे सर्वर पर 60 दिनों तक रहता है। आपके फ़ोन पर उसकी एक स्थानीय कॉपी रहती है।",
+    "cloudHeldAudioUpgradeNow": "तुरंत प्रोसेसिंग शुरू करने के लिए अपना प्लान अपग्रेड करें।",
     "cloudHeldAudioBody": "अभी प्रोसेस करने पर इस महीने के मिनट इस्तेमाल होंगे, सबसे नई रिकॉर्डिंग पहले।",
     "cloudHeldAudioProcessing": "प्रोसेस हो रहा है",
     "heldProcessStarted": "{duration} प्रोसेस हो रहा है",

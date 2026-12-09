@@ -16427,6 +16427,13 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String get cloudHeldAudioRetention =>
+      'Zvuk, jehož zpracování jste nevyžádali, zůstává na našich serverech 60 dní. Telefon uchovává místní kopii.';
+
+  @override
+  String get cloudHeldAudioUpgradeNow => 'Přejděte na vyšší tarif a zpracování začne hned.';
+
+  @override
   String get cloudHeldAudioBody => 'Zpracování nyní využije minuty na tento měsíc, nejnovější nahrávky jako první.';
 
   @override

@@ -20306,6 +20306,14 @@
             }
         }
     },
+    "cloudHeldAudioRetention": "Unclaimed audio stays on our servers for 60 days. Your phone keeps a local copy.",
+    "@cloudHeldAudioRetention": {
+        "description": "Explains the server retention period and local phone copy for free-tier audio already uploaded and waiting for processing."
+    },
+    "cloudHeldAudioUpgradeNow": "Upgrade to start processing right away.",
+    "@cloudHeldAudioUpgradeNow": {
+        "description": "Shown next to an Upgrade action that releases allowance-held cloud audio for immediate processing."
+    },
     "cloudHeldAudioBody": "Process now uses this month's minutes, newest first.",
     "@cloudHeldAudioBody": {
         "description": "Line on the 'waiting' card under the status, shown when monthly minutes remain: the Process Now button spends them, newest recordings first."

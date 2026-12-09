@@ -575,9 +575,7 @@ class GetAppsWidgets extends StatelessWidget {
               // until then this month's minutes can process this conversation now (§4, by conversation).
               final capturedAt = conversation.startedAt ?? conversation.createdAt;
               final started = heldFreeProcessingStarted(capturedAt, clock.now());
-              final date = heldFreeDateLabel(OmiDateFormat.of(context).localeName, heldFreeProcessingDate(capturedAt));
               if (!started && usage != null && usage.hasAllowanceLeft) {
-                // The body offers "…or upgrade": a free plan that can see plans gets the button.
                 final plan = usage.subscription?.subscription.plan;
                 final canUpgrade = upgradeMinutes != null ||
                     (usage.showSubscriptionUI && plan != null && !plan.isPaid && !plan.isUnknown);
@@ -585,7 +583,9 @@ class GetAppsWidgets extends StatelessWidget {
                   child: _SummaryWaitingNotice(
                     key: const Key('conversation_detail_held_recording'),
                     title: l.summaryTranscriptionPendingTitle,
-                    body: l.heldConversationBody(date),
+                    body: canUpgrade
+                        ? '${l.cloudHeldAudioRetention}\n${l.cloudHeldAudioUpgradeNow}'
+                        : l.cloudHeldAudioRetention,
                     actionLabel: l.processNow,
                     onAction: () => processHeldAudioWithMinutes(context, conversationId: conversation.id),
                     secondaryLabel: canUpgrade ? l.upgrade : null,
@@ -601,8 +601,10 @@ class GetAppsWidgets extends StatelessWidget {
                   source: AllowanceBlockShownSource.heldRecordingDetail,
                   child: _SummaryWaitingNotice(
                     key: const Key('conversation_detail_held_recording'),
-                    title: l.summaryTranscriptionPendingTitle,
-                    body: started ? l.cloudHeldAudioProcessing : l.cloudHeldAudioStatus(date),
+                    title: started ? l.cloudHeldAudioProcessing : l.summaryTranscriptionPendingTitle,
+                    body: offersUpgrade
+                        ? '${l.cloudHeldAudioRetention}\n${l.cloudHeldAudioUpgradeNow}'
+                        : l.cloudHeldAudioRetention,
                     actionLabel: offersUpgrade ? l.upgrade : null,
                     onAction: offersUpgrade ? upgrade : null,
                   ),

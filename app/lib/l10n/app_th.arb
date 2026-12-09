@@ -4941,6 +4941,8 @@
     "useThisMonthsMinutes": "ใช้นาทีของเดือนนี้",
     "phoneKeptUploadStarted": "กำลังอัปโหลดโดยใช้นาทีของเดือนนี้",
     "cloudHeldAudioTitle": "{duration} รอประมวลผล",
+    "cloudHeldAudioRetention": "เสียงที่คุณยังไม่ได้ขอให้ประมวลผลจะเก็บไว้บนเซิร์ฟเวอร์ของเราเป็นเวลา 60 วัน โทรศัพท์ของคุณจะเก็บสำเนาไว้ในเครื่อง",
+    "cloudHeldAudioUpgradeNow": "อัปเกรดแพ็กเกจเพื่อเริ่มประมวลผลทันที",
     "cloudHeldAudioBody": "ประมวลผลตอนนี้จะใช้นาทีของเดือนนี้ โดยเริ่มจากรายการใหม่ที่สุด",
     "cloudHeldAudioProcessing": "กำลังประมวลผล",
     "heldProcessStarted": "กำลังประมวลผล {duration}",
