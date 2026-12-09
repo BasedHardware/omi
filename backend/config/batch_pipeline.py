@@ -486,11 +486,6 @@ RECOVERY_DISPATCH_INTERVAL_DEFAULT = 5.0
 RECOVERY_DISPATCH_INTERVAL_MAX = 60.0
 
 
-def inline_quarantine_sweep_enabled() -> bool:
-    """Keep the inline scan unless Release disables it alongside a dedicated dispatcher."""
-    return os.getenv('BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED', '').strip().lower() != 'false'
-
-
 def recovery_dispatch_interval_seconds() -> float:
     """Ship-on: serving dispatches quarantine recovery on its own short loop.
 

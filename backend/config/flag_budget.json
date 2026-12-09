@@ -441,11 +441,6 @@
     "BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS": {
       "seeded": "2026-10-25"
     },
-    "BATCH_PIPELINE_INLINE_QUARANTINE_SWEEP_ENABLED": {
-      "owner": "Goal: Pipeline",
-      "review_by": "2026-12-23",
-      "reason": "SCA-7495: reversible removal of the duplicate periodic quarantine scan"
-    },
     "BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS": {
       "owner": "Goal: Pipeline",
       "review_by": "2026-12-14",

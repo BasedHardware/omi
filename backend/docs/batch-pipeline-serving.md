@@ -1036,11 +1036,12 @@ daily audio ceiling) and never draw on the backfill speech budget.
 ### Recovery dispatch loop
 
 `BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS` (default `5`; `off` or
-`<= 0` dispatches only from the serving pass): the serving runtime runs the
-quarantine recovery sweep on its own loop beside the serving pass, on the
-maintenance leader only. The pass (maintenance, projection sweep, then a
-20-second sleep) had put quarantine -> recovery prepared at p50 52 s and p95
-97 s. A per-instance lock keeps the pass and the loop from scanning at once.
+`<= 0` dispatches from the serving pass): with a positive interval, the
+dedicated loop owns the periodic quarantine recovery sweep on the maintenance
+leader. The pass (maintenance, projection sweep, then a 20-second sleep) had
+put quarantine -> recovery prepared at p50 52 s and p95 97 s. The authenticated
+reconcile endpoint can still request a pass. A per-instance lock keeps
+concurrent callers from scanning at once.
 The candidate scan restarts after a short page; resuming after the last ID of
 a short page skipped every earlier candidate, new quarantines included, for a
 whole pass.
