@@ -655,6 +655,13 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          GO_BATCH_SESSION_EDGE_KEY: &batch_session_edge_key
+            secret: go-batch-session-edge-key
+            version: '1'
+          # Private Step 0 cohort. Provision version 1 with the single approved UID before merge.
+          GO_BATCH_SESSION_UID_ALLOWLIST: &batch_session_uid_allowlist
+            secret: go-batch-session-uid-allowlist
+            version: '1'
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: &workerd_erase_recovery_v2
             secret: GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
             version: '2'
@@ -713,6 +720,8 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          GO_BATCH_WORKERD_URL: &batch_workerd_url {value: 'https://workerd-intake.internal.omi.me', category: service_discovery}
+          GO_BATCH_WORKERD_AUDIENCE: &batch_workerd_audience {value: 'https://workerd-intake.internal.omi.me', category: service_auth}
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
@@ -1214,6 +1223,8 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
+          GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
           # Nik-only allowlist for #26771 (one owner tag), widening is Nik's call.
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
@@ -1235,6 +1246,8 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          GO_BATCH_WORKERD_URL: *batch_workerd_url
+          GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
@@ -1709,6 +1722,8 @@ overlay:
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync-backfill:
         secrets:
+          GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
+          GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
           # Nik-only allowlist for #26771 (one owner tag), widening is Nik's call.
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
@@ -1761,6 +1776,8 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          GO_BATCH_WORKERD_URL: *batch_workerd_url
+          GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
@@ -2192,6 +2209,8 @@ overlay:
       backend-integration:
         # Approved recovery-only binding; op1 pre-binds and verifies access before deploy.
         secrets:
+          GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
+          GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
           # Nik-only allowlist for #26771 (one owner tag), widening is Nik's call.
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
@@ -2228,6 +2247,8 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          GO_BATCH_WORKERD_URL: *batch_workerd_url
+          GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
@@ -2616,6 +2637,10 @@ overlay:
         # These logging controls are carried by integration only; strip them from the inherited pump env.
         forbidden_env:
         - GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+        - GO_BATCH_SESSION_EDGE_KEY
+        - GO_BATCH_SESSION_UID_ALLOWLIST
+        - GO_BATCH_WORKERD_URL
+        - GO_BATCH_WORKERD_AUDIENCE
         - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED
         - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT
         - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED

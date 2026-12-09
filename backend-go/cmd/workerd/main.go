@@ -102,6 +102,13 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 		cfg.sessionHandler = sessionLog.handler
 	}
 
+	intake, err := openIntakeServer(cfg.intake, cfg.sessionHandler)
+	if err != nil {
+		endStartup()
+		store.Close()
+		return err
+	}
+
 	eraseServer, closeErase, err := openEraseServer(startup, cfg, store, logger)
 	endStartup()
 	if err != nil {
@@ -132,7 +139,7 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 			mux.Handle("POST "+finalizationStatusPath, status)
 		}
 		maintenance.registerSyncFinalizationControls(mux, cfg, idtoken.Validate)
-	}, eraseServer)
+	}, tlsListener{server: eraseServer, name: "queue erase", cert: cfg.erase.cert, key: cfg.erase.key}, intake)
 }
 
 // workerParent stays live when the signal context is cancelled. Drain cancels

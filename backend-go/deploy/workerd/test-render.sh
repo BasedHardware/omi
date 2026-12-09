@@ -46,6 +46,52 @@ if render "${erase[@]}" --set-string firestoreDatabaseId= >/dev/null 2>&1 ||
   exit 1
 fi
 
+# Batch intake is prod-only, private, and can coexist with erase.
+[[ "$disabled" != *INTAKE_PORT* && "$disabled" != *GO_BATCH_SESSION_EDGE_KEY* && "$disabled" != *'-intake'* ]]
+intake=(--set intake.enabled=true --set-string intake.loadBalancerIP=172.16.160.90
+  --set-string intake.tlsSecret=prod-omi-workerd-intake-tls --set-string intake.edgeSecret=prod-omi-workerd-batch-edge
+  --set-string intake.bucket=based-hardware-batch-pipeline-staging --set-string intake.namespace=batch_pipeline_prod
+  --set-string intake.computeAudience=https://workerd-intake.internal.omi.me
+  --set-string intake.computeSubject=123456 --set-string intake.privacySubject=654321
+  --set-string intake.summaryQueue=projects/based-hardware/locations/us-central1/queues/enrichment
+  --set-string intake.summaryHandler=https://fixture.run.app/v2/enrichment/run
+  --set-string intake.summaryInvoker=fixture@based-hardware.iam.gserviceaccount.com)
+intake_render="$(render "${erase[@]}" "${intake[@]}")"
+for fragment in 'name: prod-omi-workerd-intake' 'loadBalancerIP: "172.16.160.90"' 'targetPort: intake' 'targetPort: erase' \
+    'secretName: "prod-omi-workerd-intake-tls"' 'name: "prod-omi-workerd-batch-edge"' 'key: GO_BATCH_SESSION_EDGE_KEY' \
+    'name: INTAKE_PORT, value: "10443"' 'name: GO_BATCH_SESSION_NAMESPACE, value: "batch_pipeline_prod"' \
+    'GO_BATCH_COMPUTE_AUDIENCE' 'GO_BATCH_PRIVACY_SUBJECT' 'GO_BATCH_SESSION_SUMMARY_INVOKER'; do
+  [[ "$intake_render" == *"$fragment"* ]] || { echo "intake render missing $fragment" >&2; exit 1; }
+done
+[[ "$(grep -c 'networking.gke.io/load-balancer-type: "Internal"' <<<"$intake_render")" == 2 ]]
+if render "${intake[@]}" --set-string intake.edgeSecret= >/dev/null 2>&1 ||
+   render "${intake[@]}" --set-string intake.privacySubject=123456 >/dev/null 2>&1 ||
+   render --set-string intake.enabled=false >/dev/null 2>&1 ||
+   helm template dev-omi-workerd "$chart" --namespace dev-omi-backend --set-string "image.digest=$digest" \
+     "${intake[@]}" >/dev/null 2>&1; then
+  echo 'intake accepted invalid protected configuration' >&2
+  exit 1
+fi
+
+transition="$chart/check-intake-transition.sh"
+off='{}'
+on='{"intake":{"enabled":true,"loadBalancerIP":"172.16.160.90","computeSubject":"123456"}}'
+changed='{"intake":{"enabled":true,"loadBalancerIP":"172.16.160.90","computeSubject":"654321"}}'
+bash "$transition" install "" "$off" "$on"
+bash "$transition" install "" "$on" "$on"
+bash "$transition" rollback "" "$on" "$on"
+bash "$transition" rollback true "$on" "$off"
+bash "$transition" restore "" "$on" "$on"
+bash "$transition" restore "" "$on" "$off"
+if bash "$transition" install "" "$on" "$off" >/dev/null 2>&1 ||
+   bash "$transition" install "" "$on" "$changed" >/dev/null 2>&1 ||
+   bash "$transition" rollback "" "$on" "$off" >/dev/null 2>&1 ||
+   bash "$transition" rollback true "$off" "$on" >/dev/null 2>&1 ||
+   bash "$transition" restore "" "$on" "$changed" >/dev/null 2>&1; then
+  echo 'intake transition allowed unsafe enable, removal or change' >&2
+  exit 1
+fi
+
 for switch in migration.enabled; do
   if result="$(render --set-string "$switch=false" 2>&1)" ||
       [[ "$result" != *"$switch:"* || "$result" != *boolean* ]]; then

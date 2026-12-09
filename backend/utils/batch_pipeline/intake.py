@@ -88,7 +88,7 @@ from utils.batch_pipeline.intake_support import (
 )
 from utils.batch_pipeline.owner_cancel import cancelled_status
 from database.outbox import Outbox, OutboxKind, outbox_for
-from utils.batch_pipeline import fresh_class, go_engine, go_session, gpu_overflow, live_receipt_overlap
+from utils.batch_pipeline import fresh_class, go_engine, go_session_intake, gpu_overflow, live_receipt_overlap
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.route_selection import select_route
 from utils.sync import lanes, legacy_dark
@@ -884,7 +884,10 @@ async def accept_upload(
                 return completed
         pin = routing_pin
         if pin is None:
-            pin = await go_session.admission_pin(uid, store)
+            try:
+                pin = await go_session_intake.admission_pin(uid, store)
+            except go_session_intake.GoAdmissionUnavailable:
+                return sync_unavailable_response()
         if pin.admits_go and (byok_enabled or not session_log_configured()):
             return sync_unavailable_response()
         phase = 'ownership_fence'
