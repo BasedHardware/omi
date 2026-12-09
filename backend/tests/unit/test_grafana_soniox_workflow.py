@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import types
 from pathlib import Path
 
 import pytest
@@ -336,9 +337,12 @@ def test_retry_cap_validation_runs_offline(overrides, expected):
         assert expected in result.stderr
 
 
-def test_retry_cap_apply_uses_only_a_source_reachable_from_the_dispatch(tmp_path, isolated_git_env):
+RETRY_CAP_UID = 'omi-capture-retry-cap-shadow-7d'
+
+
+def retry_cap_origin(tmp_path, isolated_git_env):
+    """Build an origin whose main tip changes and then restores the retry-cap definition."""
     origin = tmp_path / 'origin'
-    checkout = tmp_path / 'checkout'
     origin.mkdir()
 
     def git(cwd, *args):
@@ -359,20 +363,11 @@ def test_retry_cap_apply_uses_only_a_source_reachable_from_the_dispatch(tmp_path
 
     git(origin, 'init', '-q', '-b', 'main')
     git(origin, 'config', 'uploadpack.allowFilter', 'true')
-    rules_file = Path('backend/charts/monitoring/alert-rules.json')
+    monitoring = Path('backend/charts/monitoring')
+    rules_file = monitoring / 'alert-rules.json'
     (origin / rules_file).parent.mkdir(parents=True)
     shutil.copyfile(WORKFLOW.parents[2] / rules_file, origin / rules_file)
-    alerts = rules_file.parent / 'alerts'
-    shutil.copytree(WORKFLOW.parents[2] / alerts, origin / alerts)
-    git(origin, 'add', 'backend')
-    git(origin, 'commit', '-qm', 'Reviewed alert definitions without executable code')
-    pinned = git(origin, 'rev-parse', 'HEAD')
-    git(origin, 'switch', '-qc', 'unmerged')
-    git(origin, 'commit', '--allow-empty', '-qm', 'Unmerged alert source')
-    unmerged = git(origin, 'rev-parse', 'HEAD')
-    git(origin, 'switch', '-q', 'main')
-    # Only the dispatch checkout has code, and only the pin has the definitions.
-    git(origin, 'rm', '-qr', 'backend')
+    shutil.copytree(WORKFLOW.parents[2] / monitoring / 'alerts', origin / monitoring / 'alerts')
     for path in (
         'backend/scripts/provision_retry_cap_alert.py',
         'backend/scripts/provision_monitoring_alerts.py',
@@ -384,22 +379,86 @@ def test_retry_cap_apply_uses_only_a_source_reachable_from_the_dispatch(tmp_path
         (origin / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(WORKFLOW.parents[2] / path, origin / path)
     git(origin, 'add', 'backend')
-    git(origin, 'commit', '-qm', 'Main dispatch commit')
-    dispatch = git(origin, 'rev-parse', 'HEAD')
-    git(tmp_path, 'clone', '-q', '--depth=1', '--no-single-branch', origin.as_uri(), str(checkout))
+    git(origin, 'commit', '-qm', 'Reviewed alert definitions with the provisioner')
+    pinned = git(origin, 'rev-parse', 'HEAD')
+    git(origin, 'switch', '-qc', 'unmerged')
+    git(origin, 'commit', '--allow-empty', '-qm', 'Unmerged alert source')
+    unmerged = git(origin, 'rev-parse', 'HEAD')
+    git(origin, 'switch', '-q', 'main')
 
-    refused = run_retry_cap_validation(checkout, GITHUB_SHA=dispatch, SOURCE_SHA=unmerged)
+    def retitle(title):
+        # main keeps the combined export and the split source in step.
+        for relative in (rules_file, monitoring / 'alerts' / 'batch-queue-safety.json'):
+            path = origin / relative
+            rules = json.loads(path.read_text())
+            next(rule for rule in rules if rule['uid'] == RETRY_CAP_UID)['title'] = title
+            path.write_text(json.dumps(rules, indent=2) + '\n')
+            git(origin, 'add', str(relative))
+        git(origin, 'commit', '-qm', f'Retry-cap title: {title}')
+        return git(origin, 'rev-parse', 'HEAD')
+
+    reviewed = json.loads((origin / rules_file).read_text())
+    original = next(rule for rule in reviewed if rule['uid'] == RETRY_CAP_UID)['title']
+    changed = retitle('Changed on main after the pin')
+    restored = retitle(original)
+    return types.SimpleNamespace(
+        origin=origin, git=git, pinned=pinned, unmerged=unmerged, changed=changed, restored=restored
+    )
+
+
+def shallow_retry_cap_checkout(origin_state, tmp_path, name, dispatch):
+    """Clone main's tip shallowly, then put the dispatch checkout on `dispatch` like actions/checkout."""
+    checkout = tmp_path / name
+    origin_state.git(
+        tmp_path, 'clone', '-q', '--depth=1', '--no-single-branch', origin_state.origin.as_uri(), str(checkout)
+    )
+    if dispatch != origin_state.restored:
+        origin_state.git(checkout, 'fetch', '-q', '--depth=1', 'origin', dispatch)
+        origin_state.git(checkout, 'checkout', '-q', '--detach', dispatch)
+    return checkout
+
+
+def test_retry_cap_apply_uses_only_a_source_reachable_from_the_dispatch(tmp_path, isolated_git_env):
+    origin_state = retry_cap_origin(tmp_path, isolated_git_env)
+    rules_file = Path('backend/charts/monitoring/alert-rules.json')
+
+    refused = run_retry_cap_validation(
+        shallow_retry_cap_checkout(origin_state, tmp_path, 'unmerged', origin_state.restored),
+        GITHUB_SHA=origin_state.restored,
+        SOURCE_SHA=origin_state.unmerged,
+    )
     assert refused.returncode != 0
     assert 'source_sha must be reachable from the main dispatch commit' in refused.stderr
     assert 'Selected alert UID:' not in refused.stdout
-    assert git(checkout, 'rev-parse', 'HEAD') == dispatch
 
-    # Repeat from a fresh shallow checkout so the accepted ancestor also exercises the history fetch.
-    accepted_checkout = tmp_path / 'accepted'
-    git(tmp_path, 'clone', '-q', '--depth=1', origin.as_uri(), str(accepted_checkout))
-    accepted = run_retry_cap_validation(accepted_checkout, GITHUB_SHA=dispatch, SOURCE_SHA=pinned)
+    # A fresh shallow checkout makes the accepted ancestor exercise the history fetch.
+    accepted_checkout = shallow_retry_cap_checkout(origin_state, tmp_path, 'accepted', origin_state.restored)
+    accepted = run_retry_cap_validation(
+        accepted_checkout, GITHUB_SHA=origin_state.restored, SOURCE_SHA=origin_state.pinned
+    )
     assert accepted.returncode == 0, accepted.stderr
     assert accepted.stdout.strip() == 'Selected alert UID: omi-capture-retry-cap-shadow-7d'
-    assert git(accepted_checkout, 'rev-parse', 'HEAD') == dispatch
-    assert not (accepted_checkout / rules_file).exists()
+    assert origin_state.git(accepted_checkout, 'rev-parse', 'HEAD') == origin_state.restored
     assert (accepted_checkout / 'retry-cap-source' / rules_file).is_file()
+
+
+def test_retry_cap_apply_refuses_a_pinned_definition_the_dispatch_commit_changed(tmp_path, isolated_git_env):
+    origin_state = retry_cap_origin(tmp_path, isolated_git_env)
+    checkout = shallow_retry_cap_checkout(origin_state, tmp_path, 'changed', origin_state.changed)
+
+    # The pin still passes the merged definition gate; only the dispatch commit's copy moved.
+    refused = run_retry_cap_validation(checkout, GITHUB_SHA=origin_state.changed, SOURCE_SHA=origin_state.pinned)
+    assert refused.returncode != 0
+    assert f'{RETRY_CAP_UID}: pinned definition differs from the dispatch commit definition' in refused.stderr
+    assert 'Selected alert UID:' not in refused.stdout
+    assert origin_state.git(checkout, 'rev-parse', 'HEAD') == origin_state.changed
+
+
+def test_retry_cap_validation_compares_the_pin_with_the_dispatch_commit_definition():
+    validate = step_by_name(load_workflow()['jobs']['validate']['steps'], 'Validate alert scope and operation')
+    lines = [line.strip() for line in validate['run'].splitlines()]
+    dry_run = lines.index('python3 backend/scripts/provision_retry_cap_alert.py dry-run \\')
+    assert lines[dry_run + 1 : dry_run + 3] == [
+        '--rules-file retry-cap-source/backend/charts/monitoring/alert-rules.json \\',
+        '--dispatch-rules-file backend/charts/monitoring/alert-rules.json',
+    ]

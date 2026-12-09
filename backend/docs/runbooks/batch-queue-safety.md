@@ -153,8 +153,11 @@ source is reachable from the dispatch commit on `main`, then reads the
 pinned alert export and split definitions in a separate directory. The
 dispatch commit's provisioner takes that export through `--rules-file`.
 Its offline dry run selects only `omi-capture-retry-cap-shadow-7d` and
-refuses any change to its definition from `e7643c6d`. Release verifies
-the required checks and review before dispatch.
+refuses any change to its definition from `e7643c6d`. Validation then
+compares the pinned definition with the dispatch commit's own export and
+refuses the apply when they differ, so pin a commit whose definition
+`main` still carries. Release verifies the required checks and review
+before dispatch.
 
 The protected production job runs the dispatch commit's provisioner with the
 pinned rule export for preimage capture and apply. The artifact
