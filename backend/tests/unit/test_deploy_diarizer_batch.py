@@ -77,6 +77,7 @@ class FakeRuntime:
             PRIMARY: deployment(PRIMARY, PRIMARY, current_image),
             FALLBACK: deployment(FALLBACK, FALLBACK, fallback_image or current_image, fallback_replicas),
         }
+        self.initial_primary = deepcopy(self.deployments[PRIMARY])
         self.pod_list = [pod("primary-0", "10.0.0.1", PRIMARY)]
         if fallback_replicas:
             self.pod_list.append(pod("fallback-0", "10.0.0.2", FALLBACK))
@@ -109,6 +110,7 @@ class FakeRuntime:
         self.rollback_revision = None
         self.pending_helm_operation = False
         self.checkpoint_revision = None
+        self.checkpoint_detached_revision = None
         self.checkpoint_history = []
         self.initial_fallback = deepcopy(self.deployments[FALLBACK])
         self.calls = []
@@ -123,9 +125,12 @@ class FakeRuntime:
         elif argv[:2] == ["kubectl", "apply"]:
             checkpoint = json.loads(kwargs["input"])
             self.checkpoint_revision = int(checkpoint["data"]["routedRevision"])
-            self.checkpoint_history.append(self.checkpoint_revision)
+            detached_revision = checkpoint["data"].get("detachedRevision")
+            self.checkpoint_detached_revision = int(detached_revision) if detached_revision else None
+            self.checkpoint_history.append((self.checkpoint_revision, self.checkpoint_detached_revision))
         elif argv[:3] == ["kubectl", "delete", "configmap"]:
             self.checkpoint_revision = None
+            self.checkpoint_detached_revision = None
         elif argv[:2] == ["helm", "history"]:
             if self.pending_helm_operation:
                 stdout = json.dumps(
@@ -171,13 +176,17 @@ class FakeRuntime:
             self.rollback_revision = int(argv[3])
             self.current_revision += 1
             self.pending_helm_operation = False
+            self.deployments[PRIMARY] = deepcopy(self.initial_primary)
             self.deployments[FALLBACK] = deepcopy(self.initial_fallback)
             self.deployments[FALLBACK]["spec"]["replicas"] = 1
-            self.routing_detached = False
+            self.routing_detached = self.rollback_revision == self.checkpoint_detached_revision
             self.final_rollout_applied = False
         if argv[:3] == ["kubectl", "get", "configmap"]:
             if self.checkpoint_revision is not None:
-                stdout = json.dumps({"data": {"routedRevision": str(self.checkpoint_revision)}})
+                data = {"routedRevision": str(self.checkpoint_revision)}
+                if self.checkpoint_detached_revision is not None:
+                    data["detachedRevision"] = str(self.checkpoint_detached_revision)
+                stdout = json.dumps({"data": data})
         elif argv[:3] == ["kubectl", "get", "deployment"]:
             value = self.deployments.get(argv[3])
             stdout = json.dumps(value) if value else ""
@@ -339,8 +348,9 @@ def test_serving_fallback_stays_on_old_image_until_neg_detach_queue_and_drain_fi
 
     helm_calls = [call for call in runtime.calls if call[0:2] == ["helm", "upgrade"]]
     assert len(helm_calls) == 4
-    assert runtime.checkpoint_history == [3]
+    assert runtime.checkpoint_history == [(3, None), (3, 4)]
     assert runtime.checkpoint_revision is None
+    assert runtime.checkpoint_detached_revision is None
     checkpoint_write = next(index for index, call in enumerate(runtime.calls) if call[:2] == ["kubectl", "apply"])
     assert checkpoint_write < runtime.calls.index(helm_calls[2])
     assert "--reuse-values" in helm_calls[0]
@@ -562,7 +572,7 @@ def test_stale_scaling_active_without_current_external_metric_refuses_detach(mon
     assert not runtime.routing_detached
 
 
-def test_final_hpa_failure_rolls_back_to_captured_routed_revision(monkeypatch):
+def test_final_hpa_failure_restores_detached_images_before_routing_fallback(monkeypatch):
     monkeypatch.setattr(deploy_batch, "HPA_WAIT_SECONDS", 20)
     runtime = FakeRuntime(fail_hpa_after_final=True)
     elapsed = [0.0]
@@ -572,10 +582,11 @@ def test_final_hpa_failure_rolls_back_to_captured_routed_revision(monkeypatch):
             monotonic=lambda: elapsed[0],
             sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
         )
-    assert runtime.rollback_revision == 3
+    assert runtime.rollback_revision == 4
     assert runtime.deployments[FALLBACK]["spec"]["replicas"] == 1
     assert not runtime.routing_detached
     assert runtime.checkpoint_revision == 3
+    assert runtime.checkpoint_detached_revision == 4
 
 
 @pytest.mark.parametrize("pending_final_revision", [False, True])
@@ -594,6 +605,43 @@ def test_missing_fallback_with_checkpoint_rolls_back_before_retrying_retirement(
     assert first_helm_call[3] == "3"
     assert runtime.rollback_revision == 3
     assert runtime.checkpoint_revision is None
+
+
+def test_partial_final_upgrade_recovers_images_while_detached_before_restoring_route():
+    runtime = FakeRuntime()
+    runtime.current_revision = 5
+    runtime.pending_helm_operation = True
+    runtime.routing_detached = True
+    runtime.checkpoint_revision = 3
+    runtime.checkpoint_detached_revision = 4
+    runtime.deployments[PRIMARY]["spec"]["template"]["spec"]["containers"][0]["image"] = (
+        "gcr.io/omi/diarizer@sha256:" + "c" * 64
+    )
+    elapsed = [0.0]
+
+    deploy(
+        runtime,
+        monotonic=lambda: elapsed[0],
+        sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
+    )
+
+    rollback = next(call for call in runtime.calls if call[:2] == ["helm", "rollback"])
+    assert rollback[3] == "4"
+    route_restore = next(
+        index
+        for index, call in enumerate(runtime.calls)
+        if call[:2] == ["helm", "upgrade"]
+        and "./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml" in call
+    )
+    resumed_drain = next(
+        index
+        for index, call in enumerate(runtime.calls)
+        if call[:2] == ["helm", "upgrade"]
+        and "./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml" in call
+    )
+    assert runtime.calls.index(rollback) < route_restore < resumed_drain
+    assert runtime.checkpoint_revision is None
+    assert FALLBACK not in runtime.deployments
 
 
 def test_hpa_metric_loss_during_drain_restores_fallback_route(monkeypatch):

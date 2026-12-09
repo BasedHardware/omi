@@ -125,10 +125,11 @@ still route through the fallback, then retires it in stages:
    detachment, rerun the helper; it restores and verifies shared routing before
    qualifying the HPA and starting a fresh full drain.
 
-The standard production workflow runs these stages automatically. Manual
-deployments with a serving fallback must use the same helper from the merged
-checkout; do not split the policy, HPA qualification, Service detach, NEG wait,
-queue wait, and final image upgrade into separate Helm commands.
+The standard production workflow runs these stages automatically. Every manual
+batch install or upgrade must use the same helper from the merged checkout,
+including when no serving fallback currently exists. Do not split the policy,
+HPA qualification, Service detach, NEG wait, queue wait, and final image upgrade
+into separate Helm commands.
 
 ```bash
 set -euo pipefail
@@ -149,31 +150,20 @@ The helper returns success only after the HPA reports the one-replica floor and
 external metric in `status.currentMetrics`, the external sample is available,
 `ScalingActive` is true, and the fallback is retired. It detects and recovers an
 interrupted retirement before a fresh drain. Before detachment it persists the
-routed Helm revision in a namespaced checkpoint ConfigMap, which it removes only
-after final HPA qualification and fallback retirement succeed. A timeout,
+routed Helm revision in a namespaced checkpoint ConfigMap, then records the
+detached Helm revision before starting the final image upgrade. If that upgrade
+is interrupted, recovery restores the checkpointed images while routing remains
+detached, verifies image parity, and only then restores shared routing. The
+checkpoint is removed only after final HPA qualification and fallback retirement
+succeed. A timeout,
 missing metric sample, unattached Gateway policy, or unavailable NEG/backend-service
 read fails the command and restores the shared fallback route if detach had
 begun and live image parity still holds. If the images differ, it refuses to
 reattach the fallback.
-The steady install command below is the direct install path only when no serving
-fallback Deployment exists.
-
-The chart supports a validated digest, which takes precedence over tag. Pin the
-successful image build's published `sha256:<64 lowercase hex>` digest:
-
-```bash
-# Set BATCH_IMAGE_DIGEST to the successful GitHub run's published image digest.
-: "${BATCH_IMAGE_DIGEST:?required published sha256 digest}"
-helm --kube-context gke_based-hardware_us-central1_prod-omi-gke \
-  -n prod-omi-backend upgrade --install prod-omi-diarizer-batch backend/charts/diarizer \
-  -f backend/charts/diarizer/prod_omi_diarizer_values.yaml \
-  -f backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml \
-  --set-string image.tag= --set-string image.digest="$BATCH_IMAGE_DIGEST" --atomic --wait --timeout 15m
-kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
-  rollout status deployment/prod-omi-diarizer-batch --timeout=900s
-kubectl --context gke_based-hardware_us-central1_prod-omi-gke get --raw \
-  '/apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/omi_diarization_v2_queue_depth_max'
-```
+The chart supports a validated digest, which takes precedence over tag. Use the
+successful image build's published `sha256:<64 lowercase hex>` digest with the
+helper above for new installs and steady releases as well; its no-fallback path
+performs the steady install while retaining checkpoint and HPA qualification.
 
 Before cohort enablement require: one Ready pod on the dedicated pool; the programmed
 shared Gateway address equals its reservation; adapter values describe that pod with a fresh

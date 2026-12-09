@@ -258,7 +258,7 @@ def _routed_revision_checkpoint_name(release: str) -> str:
 
 def _read_routed_revision_checkpoint(
     runner: Runner, release: str, namespace: str
-) -> int | None:
+) -> tuple[int, int | None] | None:
     result = _run(
         runner,
         [
@@ -278,22 +278,35 @@ def _read_routed_revision_checkpoint(
         return None
     config_map = json.loads(result.stdout)
     try:
-        revision = int(config_map["data"]["routedRevision"])
+        data = config_map["data"]
+        revision = int(data["routedRevision"])
+        detached_revision = (
+            int(data["detachedRevision"]) if data.get("detachedRevision") else None
+        )
     except (KeyError, TypeError, ValueError) as error:
         raise RuntimeError("routed-revision checkpoint is malformed; refusing rollout recovery") from error
     if revision < 1:
         raise RuntimeError("routed-revision checkpoint is invalid; refusing rollout recovery")
-    return revision
+    if detached_revision is not None and detached_revision < 1:
+        raise RuntimeError("detached-revision checkpoint is invalid; refusing rollout recovery")
+    return revision, detached_revision
 
 
 def _write_routed_revision_checkpoint(
-    runner: Runner, release: str, namespace: str, revision: int
+    runner: Runner,
+    release: str,
+    namespace: str,
+    routed_revision: int,
+    detached_revision: int | None = None,
 ) -> None:
+    data = {"routedRevision": str(routed_revision)}
+    if detached_revision is not None:
+        data["detachedRevision"] = str(detached_revision)
     checkpoint = {
         "apiVersion": "v1",
         "kind": "ConfigMap",
         "metadata": {"name": _routed_revision_checkpoint_name(release)},
-        "data": {"routedRevision": str(revision)},
+        "data": data,
     }
     _run(
         runner,
@@ -556,6 +569,29 @@ def _wait_for_fallback_routed(
         sleep(min(POLICY_POLL_SECONDS, deadline - now))
 
 
+def _wait_for_fallback_detached(
+    runner: Runner,
+    namespace: str,
+    release: str,
+    fallback: dict,
+    *,
+    monotonic: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> None:
+    deadline = monotonic() + FALLBACK_ROUTE_WAIT_SECONDS
+    while True:
+        fallback_pods = _pods(runner, namespace, fallback)
+        if not _gateway_neg_has_fallback(
+            runner, namespace, f"{release}-gw", fallback_pods
+        ):
+            print("Fallback endpoints remain detached from both Services and the Gateway NEG.")
+            return
+        now = monotonic()
+        if now >= deadline:
+            raise TimeoutError("fallback reattached while restoring the detached Helm revision")
+        sleep(min(POLICY_POLL_SECONDS, deadline - now))
+
+
 def _restore_fallback_routing(
     runner: Runner,
     namespace: str,
@@ -609,6 +645,35 @@ def _restore_routed_revision(
     if not _images(primary_now) or _images(primary_now) != _images(fallback_now):
         raise RuntimeError("routed Helm revision restored mismatched primary and fallback images")
     _wait_for_fallback_routed(
+        runner,
+        namespace,
+        release,
+        fallback_now,
+        monotonic=monotonic,
+        sleep=sleep,
+    )
+    return fallback_now
+
+
+def _restore_detached_revision(
+    runner: Runner,
+    namespace: str,
+    release: str,
+    revision: int,
+    *,
+    monotonic: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> dict:
+    _rollback_to_revision(runner, release, namespace, revision)
+    primary_now = _deployment(runner, namespace, release)
+    fallback_now = _deployment(runner, namespace, f"{release}-fallback")
+    if not primary_now or not fallback_now:
+        raise RuntimeError("detached Helm revision did not restore both diarizer deployments")
+    if int(fallback_now.get("spec", {}).get("replicas") or 0) < 1:
+        raise RuntimeError("detached Helm revision did not retain a serving fallback replica")
+    if not _images(primary_now) or _images(primary_now) != _images(fallback_now):
+        raise RuntimeError("detached Helm revision restored mismatched primary and fallback images")
+    _wait_for_fallback_detached(
         runner,
         namespace,
         release,
@@ -946,10 +1011,14 @@ def deploy(
         raise ValueError("image digest must be sha256:<64 lowercase hex>")
 
     fallback_name = f"{release}-fallback"
-    routed_revision_checkpoint = _read_routed_revision_checkpoint(runner, release, namespace)
+    checkpoint = _read_routed_revision_checkpoint(runner, release, namespace)
+    routed_revision_checkpoint = checkpoint[0] if checkpoint else None
+    detached_revision_checkpoint = checkpoint[1] if checkpoint else None
     fallback = _deployment(runner, namespace, fallback_name)
     routed_revision: int | None = None
+    detached_revision: int | None = None
     fallback_is_live = bool(fallback and int(fallback.get("spec", {}).get("replicas") or 0) > 0)
+    detached_checkpoint_recovered = False
 
     # Check the durable checkpoint and Helm's operation state before deciding
     # that the fallback Deployment is absent or already routed. Final retirement
@@ -961,7 +1030,29 @@ def deploy(
             runner, release, namespace
         )
 
-    if fallback_is_live:
+    if checkpoint is not None and detached_revision_checkpoint is not None:
+        print("Recovering the interrupted final upgrade from its detached Helm checkpoint.")
+        fallback = _restore_detached_revision(
+            runner,
+            namespace,
+            release,
+            detached_revision_checkpoint,
+            monotonic=monotonic,
+            sleep=sleep,
+        )
+        fallback = _restore_fallback_routing(
+            runner,
+            namespace,
+            release,
+            chart,
+            shared_values,
+            fallback,
+            monotonic=monotonic,
+            sleep=sleep,
+        )
+        fallback_is_live = True
+        detached_checkpoint_recovered = True
+    elif fallback_is_live:
         primary = _deployment(runner, namespace, release)
         if not primary:
             raise RuntimeError("fallback exists without the primary deployment; refusing production rollout")
@@ -970,7 +1061,7 @@ def deploy(
         if not old_images or old_images != old_fallback_images:
             raise RuntimeError("primary and serving fallback images differ; refusing to change live routing")
 
-    if routed_revision_checkpoint is not None:
+    if not detached_checkpoint_recovered and routed_revision_checkpoint is not None:
         if not fallback_is_live or pending_operation or not _fallback_route_is_ready(
             runner, namespace, release, fallback
         ):
@@ -983,7 +1074,7 @@ def deploy(
                 monotonic=monotonic,
                 sleep=sleep,
             )
-    elif fallback_is_live:
+    elif not detached_checkpoint_recovered and fallback_is_live:
         if pending_operation:
             if pending_previous_revision is None:
                 raise RuntimeError(
@@ -1122,6 +1213,14 @@ def deploy(
                 monotonic=monotonic,
                 sleep=sleep,
             )
+            detached_revision = _current_release_revision(runner, release, namespace)
+            _write_routed_revision_checkpoint(
+                runner,
+                release,
+                namespace,
+                routed_revision,
+                detached_revision,
+            )
         except Exception as drain_error:
             try:
                 _restore_fallback_routing(
@@ -1159,19 +1258,30 @@ def deploy(
             sleep=sleep,
         )
     except Exception as rollout_error:
-        if routed_revision is not None and fallback and int(fallback.get("spec", {}).get("replicas") or 0) > 0:
+        if detached_revision is not None and fallback and int(fallback.get("spec", {}).get("replicas") or 0) > 0:
             try:
-                _restore_routed_revision(
+                fallback = _restore_detached_revision(
                     runner,
                     namespace,
                     release,
-                    routed_revision,
+                    detached_revision,
+                    monotonic=monotonic,
+                    sleep=sleep,
+                )
+                _restore_fallback_routing(
+                    runner,
+                    namespace,
+                    release,
+                    chart,
+                    shared_values,
+                    fallback,
                     monotonic=monotonic,
                     sleep=sleep,
                 )
             except Exception as restore_error:
                 raise RuntimeError(
-                    f"steady rollout failed ({rollout_error}); rollback to routed revision failed ({restore_error})"
+                    "steady rollout failed "
+                    f"({rollout_error}); staged recovery to the routed fallback failed ({restore_error})"
                 ) from rollout_error
         raise
     _delete_routed_revision_checkpoint(runner, release, namespace)
