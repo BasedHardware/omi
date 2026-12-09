@@ -13,7 +13,9 @@ from typing import Callable, Sequence
 
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
-QUEUE_METRIC = "omi_diarization_v2_queue_depth_max"
+QUEUE_METRIC = "omi_diarization_v2_queue_depth"
+NEG_STATUS_ANNOTATION = "cloud.google.com/neg-status"
+GCP_PROJECT = "based-hardware"
 CONNECTION_DRAIN_SECONDS = 900
 QUEUE_WAIT_SECONDS = 1800
 
@@ -66,19 +68,156 @@ def _upgrade(
     _run(runner, argv)
 
 
-def _queue_is_empty(runner: Runner, namespace: str) -> bool:
-    path = f"/apis/external.metrics.k8s.io/v1beta1/namespaces/{namespace}/{QUEUE_METRIC}"
+def _pods(runner: Runner, namespace: str, deployment: dict) -> list[dict]:
+    labels = deployment.get("spec", {}).get("selector", {}).get("matchLabels", {})
+    if not labels:
+        raise RuntimeError("deployment has no matchLabels selector; keeping the fallback")
+    selector = ",".join(f"{key}={value}" for key, value in sorted(labels.items()))
+    result = _run(
+        runner,
+        ["kubectl", "get", "pods", "-n", namespace, "-l", selector, "-o", "json"],
+        capture=True,
+    )
+    items = json.loads(result.stdout).get("items", [])
+    return [
+        pod
+        for pod in items
+        if (pod.get("status", {}).get("phase") or "") not in {"Succeeded", "Failed"}
+    ]
+
+
+def _queue_is_empty(runner: Runner, namespace: str, deployments: Sequence[dict]) -> bool:
+    expected_pods = {
+        pod.get("metadata", {}).get("name")
+        for deployment in deployments
+        for pod in _pods(runner, namespace, deployment)
+    }
+    expected_pods.discard(None)
+    if not expected_pods:
+        raise RuntimeError("primary and fallback have no live pods to verify; keeping the fallback")
+
+    path = (
+        f"/apis/custom.metrics.k8s.io/v1beta1/namespaces/{namespace}"
+        f"/pods/*/{QUEUE_METRIC}"
+    )
     result = _run(runner, ["kubectl", "get", "--raw", path], capture=True)
     items = json.loads(result.stdout).get("items", [])
-    if not items:
-        raise RuntimeError("queue-depth metric returned no samples; keeping the fallback")
-    values = [Decimal(str(item["value"])) for item in items]
-    return all(value == 0 for value in values)
+    samples: dict[str, Decimal] = {}
+    for item in items:
+        pod_name = item.get("describedObject", {}).get("name")
+        if pod_name:
+            samples[pod_name] = Decimal(str(item["value"]))
+    missing = sorted(expected_pods - samples.keys())
+    if missing:
+        raise RuntimeError(
+            "queue-depth metric is missing samples for " + ", ".join(missing) + "; keeping the fallback"
+        )
+    return all(samples[pod_name] == 0 for pod_name in expected_pods)
+
+
+def _service_endpoint_targets(runner: Runner, namespace: str, service: str) -> tuple[set[str], set[str]]:
+    result = _run(
+        runner,
+        [
+            "kubectl",
+            "get",
+            "endpointslices",
+            "-n",
+            namespace,
+            "-l",
+            f"kubernetes.io/service-name={service}",
+            "-o",
+            "json",
+        ],
+        capture=True,
+    )
+    pods: set[str] = set()
+    addresses: set[str] = set()
+    for endpoint_slice in json.loads(result.stdout).get("items", []):
+        for endpoint in endpoint_slice.get("endpoints", []):
+            name = endpoint.get("targetRef", {}).get("name")
+            if name:
+                pods.add(name)
+            addresses.update(endpoint.get("addresses", []))
+    return pods, addresses
+
+
+def _gateway_neg_has_fallback(
+    runner: Runner,
+    namespace: str,
+    gateway_service: str,
+    fallback_pods: Sequence[dict],
+) -> bool:
+    fallback_names = {pod.get("metadata", {}).get("name") for pod in fallback_pods}
+    fallback_names.discard(None)
+    fallback_ips = {pod.get("status", {}).get("podIP") for pod in fallback_pods}
+    fallback_ips.discard(None)
+    if not fallback_names or not fallback_ips:
+        raise RuntimeError("fallback pods or pod IPs are missing; keeping the fallback")
+
+    gateway_pods, gateway_ips = _service_endpoint_targets(runner, namespace, gateway_service)
+    service_pods, service_ips = _service_endpoint_targets(
+        runner, namespace, gateway_service.removesuffix("-gw")
+    )
+    if (fallback_names & (gateway_pods | service_pods)) or (fallback_ips & (gateway_ips | service_ips)):
+        return True
+
+    service_result = _run(
+        runner,
+        ["kubectl", "get", "service", gateway_service, "-n", namespace, "-o", "json"],
+        capture=True,
+    )
+    service = json.loads(service_result.stdout)
+    annotations = service.get("metadata", {}).get("annotations", {})
+    raw_status = annotations.get(NEG_STATUS_ANNOTATION)
+    if not raw_status:
+        return True
+    status = json.loads(raw_status)
+    groups = status.get("network_endpoint_groups")
+    zones = status.get("zones")
+    if not isinstance(groups, dict) or not groups or not isinstance(zones, list) or not zones:
+        raise RuntimeError("Gateway Service NEG status is incomplete; keeping the fallback")
+
+    for zone in zones:
+        for group in groups.values():
+            result = _run(
+                runner,
+                [
+                    "gcloud",
+                    "compute",
+                    "network-endpoint-groups",
+                    "list-network-endpoints",
+                    group,
+                    f"--zone={zone}",
+                    "--format=json",
+                    f"--project={GCP_PROJECT}",
+                    "--quiet",
+                ],
+                capture=True,
+            )
+            endpoints = json.loads(result.stdout)
+            if isinstance(endpoints, dict):
+                endpoints = endpoints.get("items")
+            if not isinstance(endpoints, list):
+                raise RuntimeError("Gateway NEG endpoint listing returned an unexpected response")
+            endpoint_ips: set[str] = set()
+            for item in endpoints:
+                endpoint = item.get("networkEndpoint", item)
+                address = endpoint.get("ipAddress")
+                if not address:
+                    raise RuntimeError("Gateway NEG endpoint has no IP address; keeping the fallback")
+                endpoint_ips.add(address)
+            if fallback_ips & endpoint_ips:
+                return True
+    return False
 
 
 def _wait_for_drain(
     runner: Runner,
     namespace: str,
+    release: str,
+    primary: dict,
+    fallback: dict,
     *,
     monotonic: Callable[[], float],
     sleep: Callable[[float], None],
@@ -86,18 +225,32 @@ def _wait_for_drain(
     timeout_seconds: int = QUEUE_WAIT_SECONDS,
 ) -> None:
     started = monotonic()
-    drain_deadline = started + drain_seconds
     timeout = started + timeout_seconds
+    drain_deadline: float | None = None
     while True:
-        empty = _queue_is_empty(runner, namespace)
+        fallback_pods = _pods(runner, namespace, fallback)
+        detached = not _gateway_neg_has_fallback(runner, namespace, f"{release}-gw", fallback_pods)
         now = monotonic()
-        if empty and now >= drain_deadline:
+        if detached and drain_deadline is None:
+            drain_deadline = now + drain_seconds
+            print(f"Gateway NEG no longer contains fallback endpoints; starting the {drain_seconds}-second drain.")
+        if drain_deadline is not None:
+            empty = _queue_is_empty(runner, namespace, (primary, fallback))
+        else:
+            empty = False
+        now = monotonic()
+        if empty and drain_deadline is not None and now >= drain_deadline:
             print(f"Queue depth is zero and the {drain_seconds}-second connection drain elapsed.")
             return
         remaining = timeout - now
         if remaining <= 0:
-            raise TimeoutError("queue did not reach zero within 30 minutes; keeping the fallback")
-        reason = "queue depth is nonzero" if not empty else "waiting for the Gateway connection-drain window"
+            raise TimeoutError("fallback did not detach and drain within 30 minutes; keeping the fallback")
+        if drain_deadline is None:
+            reason = "fallback endpoints remain attached to the Gateway"
+        elif not empty:
+            reason = "a primary or fallback pod has nonzero queue depth"
+        else:
+            reason = "waiting for the Gateway connection-drain window"
         print(f"Retaining the fallback: {reason}.")
         sleep(min(30, remaining))
 
@@ -155,7 +308,7 @@ def deploy(
                 "wait",
                 "--namespace",
                 namespace,
-                "--for=condition=Accepted",
+                "--for=condition=Attached",
                 f"gcpbackendpolicy/{release}-gw",
                 "--timeout=5m",
             ],
@@ -179,7 +332,15 @@ def deploy(
         if _template(fallback_after) != original_template:
             raise RuntimeError("routing drain changed the fallback pod template; refusing fallback deletion")
 
-        _wait_for_drain(runner, namespace, monotonic=monotonic, sleep=sleep)
+        _wait_for_drain(
+            runner,
+            namespace,
+            release,
+            primary_after,
+            fallback_after,
+            monotonic=monotonic,
+            sleep=sleep,
+        )
 
     # A new installation or an already-drained release has no serving fallback.
     # Only this final stage applies the newly published image and steady values.

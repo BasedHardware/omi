@@ -15,59 +15,119 @@ assert SPEC and SPEC.loader
 SPEC.loader.exec_module(deploy_batch)
 
 DIGEST = "sha256:" + "a" * 64
+PRIMARY = "prod-omi-diarizer-batch"
+FALLBACK = "prod-omi-diarizer-batch-fallback"
+GATEWAY = PRIMARY + "-gw"
 
 
-def deployment(name, image="gcr.io/omi/diarizer@sha256:" + "b" * 64, replicas=1):
+def deployment(name, instance, image="gcr.io/omi/diarizer@sha256:" + "b" * 64, replicas=1):
+    labels = {"app.kubernetes.io/instance": instance, "app.kubernetes.io/name": "diarizer"}
     return {
         "kind": "Deployment",
         "metadata": {"name": name},
         "spec": {
             "replicas": replicas,
+            "selector": {"matchLabels": labels},
             "template": {
-                "metadata": {"labels": {"app": name}},
+                "metadata": {"labels": labels},
                 "spec": {"containers": [{"name": "diarizer", "image": image}]},
             },
         },
     }
 
 
+def pod(name, ip, instance):
+    return {
+        "metadata": {"name": name, "labels": {"app.kubernetes.io/instance": instance}},
+        "status": {"phase": "Running", "podIP": ip},
+    }
+
+
 class FakeRuntime:
-    def __init__(self, *, fallback_replicas=1, fallback_image=None, queue_empty=True, change_fallback_on_drain=False):
+    def __init__(
+        self,
+        *,
+        fallback_replicas=1,
+        fallback_image=None,
+        queue_empty=True,
+        change_fallback_on_drain=False,
+        neg_detach_after=1,
+        missing_queue_pods=(),
+    ):
         current_image = "gcr.io/omi/diarizer@sha256:" + "b" * 64
         self.deployments = {
-            "prod-omi-diarizer-batch": deployment("primary", current_image),
-            "prod-omi-diarizer-batch-fallback": deployment(
-                "fallback", fallback_image or current_image, fallback_replicas
-            ),
+            PRIMARY: deployment("primary", PRIMARY, current_image),
+            FALLBACK: deployment("fallback", FALLBACK, fallback_image or current_image, fallback_replicas),
         }
-        self.queue_empty = queue_empty
+        self.pod_list = [pod("primary-0", "10.0.0.1", PRIMARY)]
+        if fallback_replicas:
+            self.pod_list.append(pod("fallback-0", "10.0.0.2", FALLBACK))
+        self.queue_values = {item["metadata"]["name"]: (0 if queue_empty else 2) for item in self.pod_list}
+        self.missing_queue_pods = set(missing_queue_pods)
         self.change_fallback_on_drain = change_fallback_on_drain
+        self.neg_detach_after = neg_detach_after
+        self.neg_reads = 0
+        self.routing_detached = False
         self.calls = []
 
     def run(self, argv, **kwargs):
         self.calls.append(argv)
         stdout = ""
-        if (
-            self.change_fallback_on_drain
-            and argv[:2] == ["helm", "upgrade"]
-            and any("prod_omi_diarizer_batch_drain_values.yaml" in item for item in argv)
+        if argv[:2] == ["helm", "upgrade"] and any(
+            "prod_omi_diarizer_batch_drain_values.yaml" in item for item in argv
         ):
-            self.deployments["prod-omi-diarizer-batch-fallback"]["spec"]["template"]["metadata"]["labels"][
-                "changed"
-            ] = "true"
+            self.routing_detached = True
+            if self.change_fallback_on_drain:
+                self.deployments[FALLBACK]["spec"]["template"]["metadata"]["labels"]["changed"] = "true"
         if argv[:3] == ["kubectl", "get", "deployment"]:
-            name = argv[3]
-            value = self.deployments.get(name)
+            value = self.deployments.get(argv[3])
             stdout = json.dumps(value) if value else ""
+        elif argv[:3] == ["kubectl", "get", "pods"]:
+            selector = argv[argv.index("-l") + 1]
+            instance = selector.split(",", 1)[0].split("=", 1)[1]
+            stdout = json.dumps(
+                {
+                    "items": [
+                        item
+                        for item in self.pod_list
+                        if item["metadata"]["labels"]["app.kubernetes.io/instance"] == instance
+                    ]
+                }
+            )
+        elif argv[:3] == ["kubectl", "get", "endpointslices"]:
+            service = argv[argv.index("-l") + 1].split("=", 1)[1]
+            names = ["primary-0"]
+            if not self.routing_detached:
+                names.append("fallback-0")
+            endpoint_ips = {"primary-0": ["10.0.0.1"], "fallback-0": ["10.0.0.2"]}
+            endpoints = [{"targetRef": {"name": name}, "addresses": endpoint_ips[name]} for name in names]
+            stdout = json.dumps({"items": [{"endpoints": endpoints}] if service in {PRIMARY, GATEWAY} else []})
+        elif argv[:3] == ["kubectl", "get", "service"]:
+            status = {"network_endpoint_groups": {"8080": "prod-diarizer-neg"}, "zones": ["us-central1-a"]}
+            stdout = json.dumps({"metadata": {"annotations": {deploy_batch.NEG_STATUS_ANNOTATION: json.dumps(status)}}})
         elif argv[:3] == ["kubectl", "get", "--raw"]:
-            sample = "0" if self.queue_empty else "2"
-            stdout = json.dumps({"items": [{"value": sample}]})
+            assert "/custom.metrics.k8s.io/" in argv[3]
+            items = [
+                {
+                    "describedObject": {"kind": "Pod", "name": name},
+                    "value": str(value),
+                }
+                for name, value in self.queue_values.items()
+                if name not in self.missing_queue_pods
+            ]
+            stdout = json.dumps({"items": items})
+        elif argv[:4] == ["gcloud", "compute", "network-endpoint-groups", "list-network-endpoints"]:
+            self.neg_reads += 1
+            endpoints = [{"networkEndpoint": {"ipAddress": "10.0.0.1"}}]
+            if not self.routing_detached or self.neg_reads < self.neg_detach_after:
+                endpoints.append({"networkEndpoint": {"ipAddress": "10.0.0.2"}})
+            stdout = json.dumps(endpoints)
         return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
 
 
 def deploy(runtime, *, monotonic=lambda: 0.0, sleep=lambda _: None):
     deploy_batch.deploy(
-        release="prod-omi-diarizer-batch",
+        release=PRIMARY,
         namespace="prod-omi-backend",
         chart="./backend/charts/diarizer",
         base_values="./backend/charts/diarizer/prod_omi_diarizer_values.yaml",
@@ -80,8 +140,8 @@ def deploy(runtime, *, monotonic=lambda: 0.0, sleep=lambda _: None):
     )
 
 
-def test_serving_fallback_stays_on_old_image_until_drain_window_finishes():
-    runtime = FakeRuntime()
+def test_serving_fallback_stays_on_old_image_until_neg_detach_queue_and_drain_finish():
+    runtime = FakeRuntime(neg_detach_after=3)
     elapsed = [0.0]
     deploy(runtime, monotonic=lambda: elapsed[0], sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds))
 
@@ -95,9 +155,13 @@ def test_serving_fallback_stays_on_old_image_until_drain_window_finishes():
     assert "--reuse-values" not in helm_calls[2]
     assert f"image.digest={DIGEST}" in helm_calls[2]
     policy_wait = next(i for i, call in enumerate(runtime.calls) if call[:2] == ["kubectl", "wait"])
+    assert "--for=condition=Attached" in runtime.calls[policy_wait]
     assert runtime.calls.index(helm_calls[0]) < policy_wait < runtime.calls.index(helm_calls[1])
-    assert elapsed[0] >= deploy_batch.CONNECTION_DRAIN_SECONDS
+    assert elapsed[0] >= deploy_batch.CONNECTION_DRAIN_SECONDS + 60
     assert runtime.calls.index(helm_calls[1]) < runtime.calls.index(helm_calls[2])
+    raw_path = next(call[3] for call in runtime.calls if call[:3] == ["kubectl", "get", "--raw"])
+    assert "/custom.metrics.k8s.io/" in raw_path
+    assert "queue_depth_max" not in raw_path
 
 
 def test_release_without_live_fallback_uses_the_steady_upgrade_directly():
@@ -126,13 +190,33 @@ def test_changed_fallback_template_refuses_to_start_the_drain_wait():
     assert not any(call[:3] == ["kubectl", "get", "--raw"] for call in runtime.calls)
 
 
-def test_nonzero_queue_times_out_without_removing_fallback():
-    runtime = FakeRuntime(queue_empty=False)
+def test_nonzero_fallback_queue_times_out_without_removing_fallback():
+    runtime = FakeRuntime(queue_empty=True)
+    runtime.queue_values["fallback-0"] = 2
     elapsed = [0.0]
-    with pytest.raises(TimeoutError, match="keeping the fallback"):
+    with pytest.raises(TimeoutError, match="did not detach and drain"):
         deploy(
             runtime, monotonic=lambda: elapsed[0], sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds)
         )
     helm_calls = [call for call in runtime.calls if call[0:2] == ["helm", "upgrade"]]
     assert len(helm_calls) == 2
     assert "./backend/charts/diarizer/prod_omi_diarizer_batch_drain_values.yaml" in helm_calls[1]
+
+
+def test_missing_fallback_queue_sample_fails_closed():
+    runtime = FakeRuntime(missing_queue_pods={"fallback-0"})
+    with pytest.raises(RuntimeError, match="missing samples for fallback-0"):
+        deploy(runtime)
+    helm_calls = [call for call in runtime.calls if call[0:2] == ["helm", "upgrade"]]
+    assert len(helm_calls) == 2
+
+
+def test_fallback_neg_membership_must_disappear_before_drain_timer_starts():
+    runtime = FakeRuntime(neg_detach_after=10_000)
+    elapsed = [0.0]
+    with pytest.raises(TimeoutError, match="did not detach and drain"):
+        deploy(
+            runtime, monotonic=lambda: elapsed[0], sleep=lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds)
+        )
+    assert elapsed[0] == deploy_batch.QUEUE_WAIT_SECONDS
+    assert not any(call[0:2] == ["helm", "upgrade"] and f"image.digest={DIGEST}" in call for call in runtime.calls)

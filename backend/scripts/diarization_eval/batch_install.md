@@ -100,7 +100,7 @@ diarization request. Retire it in stages:
 
 1. Before using the PR chart, use the currently deployed chart revision with
    `--reuse-values` to set `gateway.connectionDrainingSeconds=900`. Wait until
-   the `prod-omi-diarizer-batch-gw` GCPBackendPolicy is accepted and has no
+   the `prod-omi-diarizer-batch-gw` GCPBackendPolicy is attached and has no
    reconciliation errors. This programs connection draining while the existing
    Services and fallback remain unchanged.
 2. Before detaching Services, record the primary and fallback container images
@@ -109,18 +109,22 @@ diarization request. Retire it in stages:
    transition keeps the existing image and fallback pod template while both
    Services switch to the primary Deployment. The standard workflow checks
    those images and the fallback pod template after this stage.
-3. Wait until `omi_diarization_v2_queue_depth_max` is zero and at least
-   900 seconds have elapsed since the Service selector change. The standard
-   workflow polls for both conditions and keeps the fallback running on timeout.
+3. Wait until the fallback pod IPs have disappeared from the Gateway Service's
+   actual zonal NEG endpoint lists. Start the 900-second connection-drain window
+   only after that observation, and require zero queue depth for every primary
+   and fallback pod using the per-pod `omi_diarization_v2_queue_depth` metric.
+   The standard workflow polls for all conditions and keeps the fallback running
+   on timeout or a missing metric sample.
 4. Only after the drain is complete, apply the steady production values below
    with the new image digest. They remove the fallback Deployment while
    preserving the one-replica HPA floor and primary-only Service selectors.
 
 The standard production workflow runs these stages automatically for an active
-fallback: it applies the policy-only upgrade, waits for Accepted, keeps the
-current image and pod template through Service detachment, waits for zero queue
-depth and the full drain window, then deploys the new digest. The manual commands
-below use the currently deployed chart for the first policy-only step.
+fallback: it applies the policy-only upgrade, waits for Attached, keeps the
+current image and pod template through Service detachment, confirms the fallback
+is absent from the Gateway NEG, waits for zero per-pod queue depth and the full
+drain window, then deploys the new digest. The manual commands below use the
+currently deployed chart for the first policy-only step.
 
 For step 1, use the current main chart before the PR's chart changes are applied:
 
@@ -130,7 +134,7 @@ helm --kube-context gke_based-hardware_us-central1_prod-omi-gke \
   --reuse-values --set gateway.connectionDrainingSeconds=900 \
   --atomic --wait --timeout 15m
 kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
-  wait --for=condition=Accepted gcpbackendpolicy/prod-omi-diarizer-batch-gw --timeout=5m
+  wait --for=condition=Attached gcpbackendpolicy/prod-omi-diarizer-batch-gw --timeout=5m
 kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
   get gcpbackendpolicy prod-omi-diarizer-batch-gw -o yaml
 ```
@@ -140,6 +144,7 @@ transition with `--reuse-values` and no image override. This keeps the fallback
 pod template unchanged while the Services detach it:
 
 ```bash
+set -euo pipefail
 : "${BATCH_IMAGE_DIGEST:?required published sha256 digest}"
 primary_image="$(kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
   get deployment/prod-omi-diarizer-batch -o jsonpath='{.spec.template.spec.containers[0].image}')"
@@ -160,18 +165,61 @@ test "$(kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-om
 test "$(kubectl --context gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend \
   get deployment/prod-omi-diarizer-batch-fallback -o json | jq -cS '.spec.template' | shasum -a 256 | awk '{print $1}')" = "$fallback_template"
 
-drain_deadline=$((SECONDS + 900))
-queue_deadline=$((SECONDS + 1800))
-while (( SECONDS < queue_deadline )); do
-  queue="$(kubectl --context gke_based-hardware_us-central1_prod-omi-gke get --raw \
-    '/apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/omi_diarization_v2_queue_depth_max' \
-    | jq -er '[.items[].value | tonumber] | if length > 0 then max else error end')"
-  if [[ "$queue" == "0" ]] && (( SECONDS >= drain_deadline )); then
+context=gke_based-hardware_us-central1_prod-omi-gke
+fallback_ips="$(kubectl --context "$context" -n prod-omi-backend \
+  get pods -l app.kubernetes.io/instance=prod-omi-diarizer-batch-fallback -o json \
+  | jq -er '[.items[].status.podIP | select(. != null)] | if length > 0 then .[] else error("fallback pod IP missing") end')"
+neg_deadline=$((SECONDS + 1800))
+neg_detached=false
+while (( SECONDS < neg_deadline )); do
+  neg_status="$(kubectl --context "$context" -n prod-omi-backend \
+    get service/prod-omi-diarizer-batch-gw -o json \
+    | jq -er '.metadata.annotations["cloud.google.com/neg-status"] | fromjson')"
+  neg_refs="$(jq -er '.zones[] as $zone | .network_endpoint_groups[] as $name | "\($zone) \($name)"' <<< "$neg_status")"
+  attached=false
+  while read -r zone neg; do
+    endpoint_ips="$(gcloud compute network-endpoint-groups list-network-endpoints "$neg" \
+      --zone="$zone" --project=based-hardware --format=json \
+      | jq -r '(.items // .)[] | (.networkEndpoint.ipAddress // .ipAddress // empty)')"
+    while read -r fallback_ip; do
+      if grep -Fqx "$fallback_ip" <<< "$endpoint_ips"; then
+        attached=true
+      fi
+    done <<< "$fallback_ips"
+  done <<< "$neg_refs"
+  if [[ "$attached" == false ]]; then
+    neg_detached=true
     break
   fi
   sleep 30
 done
-test "$queue" = "0"
+test "$neg_detached" = true
+
+# Start the timer only after the Gateway NEG no longer contains fallback IPs.
+drain_deadline=$((SECONDS + 900))
+queue_deadline=$((SECONDS + 1800))
+expected_pods="$(kubectl --context "$context" -n prod-omi-backend \
+  get pods -l 'app.kubernetes.io/instance in (prod-omi-diarizer-batch,prod-omi-diarizer-batch-fallback)' -o json \
+  | jq -ce '[.items[] | select(.status.phase != "Failed" and .status.phase != "Succeeded") | .metadata.name] | if length > 0 then . else error("no batch pods found") end')"
+drain_complete=false
+while (( SECONDS < queue_deadline )); do
+  queue="$(kubectl --context "$context" get --raw \
+    '/apis/custom.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/pods/*/omi_diarization_v2_queue_depth' \
+    | jq -er --argjson expected "$expected_pods" '
+        [.items[] | {name: .describedObject.name, value: (.value | tonumber)}] as $samples
+        | [$samples[] | select(.name as $name | ($expected | index($name)) != null)] as $target
+        | ($expected - [$target[].name]) as $missing
+        | if ($missing | length) > 0 then error("missing per-pod queue samples")
+          elif any($target[]; .value != 0) then "nonzero"
+          else "0"
+          end')"
+  if [[ "$queue" == "0" ]] && (( SECONDS >= drain_deadline )); then
+    drain_complete=true
+    break
+  fi
+  sleep 30
+done
+test "$drain_complete" = true
 
 # Retire the fallback and roll the new image only after the drain above.
 helm --kube-context gke_based-hardware_us-central1_prod-omi-gke \
