@@ -21,6 +21,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'storefront_plans_content_test.dart' as renders;
+import '../helpers/render_shells.dart' as shells;
 
 StorefrontTier _plan(PlanStorefront data, String planId) => data.tiers.firstWhere((tier) => tier.planId == planId);
 
@@ -223,6 +224,52 @@ void main() {
     expect(entry, findsNothing);
     expect(buy, findsNothing);
     await renders.capture(tester, '002-mobile-ios-storefront-prepaid-active');
+  });
+
+  testWidgets('storefront identifies prepaid-only entry and gives truthful discount refusal', (tester) async {
+    final usage = _Usage();
+    addTearDown(usage.dispose);
+    usage.debugSetSubscription(_prepaidOffer());
+    final received = <String>[];
+    prepaidCodeRedeemer = (code) => redeemPrepaidCode(code, send: (request) async {
+          expect(Uri.parse(request.url).path, '/v1/payments/prepaid-code/redeem');
+          received.add((jsonDecode(request.body) as Map<String, dynamic>)['code'] as String);
+          return http.Response(jsonEncode({'detail': 'not_prepaid'}), 400);
+        });
+    addTearDown(() => prepaidCodeRedeemer = redeemPrepaidCode);
+    await tester.runAsync(shells.loadFonts);
+    await shells.pumpRenderApp(
+      tester,
+      Scaffold(
+        body: Align(
+          alignment: Alignment.bottomCenter,
+          child: _Host(PlanStorefront.fromJson(renders.fixture('single_plan_omi_pro'))),
+        ),
+      ),
+      includeDefaultProviders: false,
+      providers: [ChangeNotifierProvider<UsageProvider>.value(value: usage)],
+    );
+    expect(find.text('Redeem a prepaid code'), findsOneWidget);
+    expect(find.text('Have a code?'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('prepaid_code_entry')));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('prepaid_code_field'));
+    await tester.enterText(field, 'OMI-DISCOUNT-FIXTURE');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+    await tester.pumpAndSettle();
+    expect(received, ['OMI-DISCOUNT-FIXTURE']);
+    expect(find.text('Only fully prepaid codes can be redeemed here.'), findsOneWidget);
+    expect(find.textContaining('Use it when you choose a plan'), findsNothing);
+    expect(find.text('OMI-DISCOUNT-FIXTURE'), findsOneWidget);
+    expect(find.byKey(const ValueKey('prepaid_code_success')), findsNothing);
+    expect(usage.checkedOutPrice, isNull);
+    await shells.captureRenderFrame(tester, '004-mobile-ios-storefront-discount-refusal',
+        outputDir: renders.evidence, pixelRatio: 2);
+    await tester.enterText(field, 'OMI-PREPAID-FIXTURE');
+    await tester.pump();
+    expect(find.text('Only fully prepaid codes can be redeemed here.'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('dismissed redemption keeps checkout unavailable until the response arrives', (tester) async {

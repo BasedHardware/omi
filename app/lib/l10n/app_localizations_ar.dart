@@ -14535,6 +14535,16 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'سنوي: $monthly شهريًا في السنة الأولى';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'يُدفع سنويًا: $price للسنة الأولى، ثم $yearly سنويًا';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'الخطة نفسها، بدفعة واحدة في السنة';
 
   @override
@@ -14546,10 +14556,23 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'السنة الأولى';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly شهريًا، $price تُدفع سنويًا';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'المستحق اليوم';
 
   @override
   String get yearlySwitchRenews => 'يتجدد في';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date بسعر $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'يشمل رصيدًا عن بقية هذا الشهر.';
@@ -15508,6 +15531,12 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'تم تقديم الطلب. تحقق من بريدك الإلكتروني للاطلاع على التأكيد.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'استرداد رمز مدفوع مسبقًا';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'يمكن هنا استرداد الرموز المدفوعة بالكامل مسبقًا فقط.';
 
   @override
   String get prepaidCodeEntry => 'لديك رمز؟';
@@ -17044,4 +17073,13 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'حسنًا. الجمعة الساعة 10 متاح. اتصل بنا قبل الأربعاء وسنحجزه لك.';
+
+  @override
+  String get captureCheckSttKey => 'تحقّق من مفتاح API';
+
+  @override
+  String get captureSttAudioRefused => 'بعض الصوت بلا نص مكتوب';
+
+  @override
+  String get capturePhoneWarm => 'الهاتف دافئ، إيقاف مؤقت';
 }

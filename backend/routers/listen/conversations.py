@@ -322,7 +322,19 @@ class LiveConversationController:
             allow_server_batch=server_batch_request_eligible(self.host, existing_capture=True),
         )
 
-    async def _resume_continuation(self, pointer: dict[str, str]) -> bool:
+    async def _close_if_unowned_batch_capture(self) -> bool:
+        if not getattr(self.host, 'server_batch_only', False) or server_batch_owned(
+            self.host.batch_record_capture or {}
+        ):
+            return False
+        # A provider-free socket needs durable capture ownership. Reconnect re-reads admission.
+        self.host.state.close_code = 1013
+        self.host.state.active = False
+        await self.host.request.websocket.close(code=1013, reason='Capture policy changed; reconnect')
+        return True
+
+    async def _resume_continuation(self, pointer: dict[str, str]) -> bool | None:
+        """Return True on adoption, False to roll over, or None when the socket closes."""
         binding = await self.host.persistence.call(
             lifecycle_service.open_live_recording_session,
             self.host.request.uid,
@@ -352,8 +364,10 @@ class LiveConversationController:
             language=server_batch_continuation_language(self.host, existing),
         ):
             return False
-        self.host.recording_session_id = pointer['recording_session_id']
         self.host.batch_record_capture = capture_snapshot(existing)
+        if await self._close_if_unowned_batch_capture():
+            return None
+        self.host.recording_session_id = pointer['recording_session_id']
         if not await self._claim_batch_producer(binding['conversation_id'], existing):
             return False
         await self._persist_policy_and_arm_quiet_check(binding['conversation_id'])
@@ -703,7 +717,7 @@ class LiveConversationController:
             if previous_id and active_scope:
                 carry_from = (previous_id, active_scope)
             continuation = None if supersede else await self._continuation()
-            if continuation and await self._resume_continuation(continuation):
+            if continuation and (await self._resume_continuation(continuation)) is not False:
                 return
         self.host.recording_session_id = select_recording_session_id(
             client_conversation_id=self.host.client_conversation_id,
@@ -779,6 +793,8 @@ class LiveConversationController:
                     await self.create_new_in_progress_conversation(rollover=True, supersede=supersede)
                     return
                 self.host.batch_record_capture = capture_snapshot(existing)
+                if await self._close_if_unowned_batch_capture():
+                    return
                 if not await self._claim_batch_producer(conversation_id, existing):
                     await self.create_new_in_progress_conversation(rollover=True, supersede=supersede)
                     return
@@ -923,14 +939,7 @@ class LiveConversationController:
                 read_site=FirestoreReadSite.LISTEN_CLIENT_ID_PROBE,
             )
             self.host.batch_record_capture = capture_snapshot(stored) if stored else None
-        if getattr(self.host, 'server_batch_only', False) and not server_batch_owned(
-            self.host.batch_record_capture or {}
-        ):
-            # A privacy/ownership change cannot leave a provider-free socket on an
-            # unowned generation. Reconnect re-reads consent and restores live admission.
-            self.host.state.close_code = 1013
-            self.host.state.active = False
-            await request.websocket.close(code=1013, reason='Capture policy changed; reconnect')
+        if await self._close_if_unowned_batch_capture():
             return
         if not server_batch_capture_compatible(self.host, self.host.batch_record_capture or {}):
             await self.create_new_in_progress_conversation(rollover=True, supersede=supersede)
@@ -938,16 +947,20 @@ class LiveConversationController:
         if rollover and not supersede:
             proposed = {'conversation_id': conversation_id, 'recording_session_id': self.host.recording_session_id}
             adopted = await self._continuation(proposed)
-            if adopted and adopted != proposed and await self._resume_continuation(adopted):
-                # The winner is revalidated before deleting our unexposed loser.
-                # A racing content write or lock still defeats deletion.
-                await self.host.persistence.call(
-                    lifecycle_service.delete_empty_recording_conversation,
-                    request.uid,
-                    proposed['conversation_id'],
-                    proposed['recording_session_id'],
-                )
-                return
+            if adopted and adopted != proposed:
+                resumed = await self._resume_continuation(adopted)
+                if resumed is None:
+                    return
+                if resumed:
+                    # The winner is revalidated before deleting our unexposed loser.
+                    # A racing content write or lock still defeats deletion.
+                    await self.host.persistence.call(
+                        lifecycle_service.delete_empty_recording_conversation,
+                        request.uid,
+                        proposed['conversation_id'],
+                        proposed['recording_session_id'],
+                    )
+                    return
         pointer_required = bool(supersede and self.host.client_conversation_id and not self.host.is_multi_channel)
         if not pointer_required:
             await self.host.persistence.call(redis_db.set_in_progress_conversation_id, request.uid, conversation_id)
@@ -1164,6 +1177,8 @@ class LiveConversationController:
             await self.create_new_in_progress_conversation(rollover=True)
             return None
         self.host.batch_record_capture = capture_snapshot(existing)
+        if await self._close_if_unowned_batch_capture():
+            return None
         if not await self._claim_batch_producer(existing['id'], existing):
             await self.create_new_in_progress_conversation(rollover=True)
             return None

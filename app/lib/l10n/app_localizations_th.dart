@@ -14548,6 +14548,16 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'รายปี: ปีแรกเดือนละ $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'เรียกเก็บรายปี: ปีแรก $price จากนั้นปีละ $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'แพ็กเกจเดิม จ่ายปีละครั้ง';
 
   @override
@@ -14559,10 +14569,23 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'ปีแรก';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return 'เดือนละ $monthly ปีละ $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'ชำระวันนี้';
 
   @override
   String get yearlySwitchRenews => 'ต่ออายุ';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date ที่ $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'รวมเครดิตสำหรับช่วงที่เหลือของเดือนนี้แล้ว';
@@ -15522,6 +15545,12 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'สั่งซื้อแล้ว ตรวจสอบอีเมลเพื่อดูการยืนยัน';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'แลกรหัสแบบชำระล่วงหน้า';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'ที่นี่สามารถแลกได้เฉพาะรหัสที่ชำระเงินล่วงหน้าเต็มจำนวนแล้วเท่านั้น';
 
   @override
   String get prepaidCodeEntry => 'มีโค้ดไหม?';
@@ -17064,4 +17093,13 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ';
+
+  @override
+  String get captureCheckSttKey => 'ตรวจสอบ API key';
+
+  @override
+  String get captureSttAudioRefused => 'เสียงบางส่วนยังไม่ได้ถอดความ';
+
+  @override
+  String get capturePhoneWarm => 'โทรศัพท์ร้อน พักชั่วคราว';
 }
