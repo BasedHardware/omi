@@ -699,3 +699,166 @@ def test_same_plan_yearly_without_switch_now_is_still_scheduled_for_the_period_e
     mocks.schedule_create.assert_called_once_with(from_subscription="sub_monthly")
     mocks.schedule_modify.assert_called_once()
     mocks.modify.assert_not_called()
+
+
+# Switch price test (utils/yearly_switch_price_test.py): only its first-year arm gets the coupon, its
+# holdout cannot switch, and the coupon charge is still the previewed amount at the previewed date.
+_FY_DUE = _YS_DUE - 7091
+_FY_COUPON = SimpleNamespace(valid=True, duration="once", percent_off=None, currency="usd", amount_off=7091)
+
+
+def _fy_patches(router, stack, arm, coupon=_FY_COUPON):
+    from utils import yearly_switch_price_test as price_test
+
+    stack.enter_context(patch.object(price_test, "arm", return_value=arm))
+    stack.enter_context(
+        patch.object(
+            router.stripe.Price,
+            "retrieve",
+            return_value=SimpleNamespace(currency="usd", unit_amount=26991, recurring=SimpleNamespace(interval="year")),
+        )
+    )
+    return stack.enter_context(patch.object(price_test.stripe.Coupon, "retrieve", return_value=coupon))
+
+
+def _fy_switched():
+    switched = MagicMock()
+    switched.to_dict.return_value = _ys_stripe_sub(
+        current_period_start=_YS_NOW,
+        current_period_end=_YS_NOW + 365 * 86400,
+        items={"data": [{"id": "si_monthly", "price": {"id": "price_uy", "recurring": {"interval": "year"}}}]},
+    )
+    return switched
+
+
+def _fy_invoice():
+    return _ys_invoice(amount_due=_FY_DUE, discounts=["di_fy"], total_discount_amounts=[{"amount": 7091}])
+
+
+def test_first_year_arm_switch_charges_the_previewed_amount_with_the_coupon_once(payment_router):
+    router = payment_router
+    _ys_stored(router)
+    with (
+        _ys_patches(router, _ys_stripe_sub(), {"return_value": _fy_switched()}, _fy_invoice()) as mocks,
+        ExitStack() as s,
+    ):
+        _fy_patches(router, s, "first_year_199")
+        request = _ys_request(router, expected_amount_due=_FY_DUE, first_year_offer=True)
+        result = router.upgrade_subscription_endpoint(request, uid="u1")
+
+    assert result["status"] == "success"
+    assert mocks.preview.call_args.kwargs["discounts"] == [{"coupon": "omi-yearly-switch-first-year-199"}]
+    mocks.modify.assert_called_once_with(
+        "sub_monthly",
+        items=[{"id": "si_monthly", "price": "price_uy"}],
+        proration_behavior="always_invoice",
+        payment_behavior="error_if_incomplete",
+        metadata={
+            "uid": "u1",
+            "sub_type": "unlimited_v2",
+            "omi_yearly_switch": "in_app",
+            "omi_yearly_switch_arm": "first_year_199",
+            "omi_monthly_paid_days": "40",
+        },
+        proration_date=_YS_PRORATION,
+        idempotency_key=f"omi-yearly-switch-sub_monthly-{_YS_PRORATION}-omi-yearly-switch-first-year-199",
+        discounts=[{"coupon": "omi-yearly-switch-first-year-199"}],
+    )
+    mocks.schedule_create.assert_not_called()
+
+
+@pytest.mark.parametrize("arm", [None, "control", "holdout"])
+def test_only_the_first_year_arm_can_ask_for_the_coupon(payment_router, arm):
+    router = payment_router
+    _ys_stored(router)
+    with _ys_patches(router, _ys_stripe_sub(), {"return_value": MagicMock()}, _fy_invoice()) as mocks, ExitStack() as s:
+        _fy_patches(router, s, arm)
+        with pytest.raises(router.HTTPException) as exc_info:
+            request = _ys_request(router, expected_amount_due=_FY_DUE, first_year_offer=True)
+            router.upgrade_subscription_endpoint(request, uid="u1")
+
+    assert exc_info.value.status_code == 409
+    mocks.preview.assert_not_called()
+    mocks.modify.assert_not_called()
+    router.users_db.update_user_subscription.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "coupon",
+    [
+        SimpleNamespace(valid=False, duration="once", percent_off=None, currency="usd", amount_off=7091),
+        SimpleNamespace(valid=True, duration="forever", percent_off=None, currency="usd", amount_off=7091),
+        SimpleNamespace(valid=True, duration="once", percent_off=None, currency="usd", amount_off=9000),
+        SimpleNamespace(valid=True, duration="once", percent_off=50, currency=None, amount_off=None),
+    ],
+)
+def test_a_coupon_that_does_not_make_the_first_year_199_is_never_applied(payment_router, coupon):
+    router = payment_router
+    _ys_stored(router)
+    with _ys_patches(router, _ys_stripe_sub(), {"return_value": MagicMock()}, _fy_invoice()) as mocks, ExitStack() as s:
+        _fy_patches(router, s, "first_year_199", coupon)
+        with pytest.raises(router.HTTPException) as exc_info:
+            request = _ys_request(router, expected_amount_due=_FY_DUE, first_year_offer=True)
+            router.upgrade_subscription_endpoint(request, uid="u1")
+
+    assert exc_info.value.status_code == 409
+    mocks.modify.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "request_over,invoice",
+    [
+        ({"expected_amount_due": _YS_DUE}, None),  # saw the full price, the coupon preview differs
+        ({"expected_amount_due": _FY_DUE}, _ys_invoice(amount_due=_FY_DUE)),  # no discount on the preview
+        (  # a second discount next to the coupon
+            {"expected_amount_due": _FY_DUE},
+            _ys_invoice(amount_due=_FY_DUE, discounts=["di_fy", "di_x"], total_discount_amounts=[{"amount": 7591}]),
+        ),
+        ({"expected_amount_due": _FY_DUE, "promotion_code": "SAVE20"}, None),
+        ({"expected_amount_due": _FY_DUE, "switch_now": False}, None),
+    ],
+)
+def test_the_first_year_switch_charges_only_the_coupon_preview(payment_router, request_over, invoice):
+    router = payment_router
+    _ys_stored(router)
+    with (
+        _ys_patches(router, _ys_stripe_sub(), {"return_value": MagicMock()}, invoice or _fy_invoice()) as mocks,
+        ExitStack() as s,
+    ):
+        _fy_patches(router, s, "first_year_199")
+        with pytest.raises(router.HTTPException) as exc_info:
+            router.upgrade_subscription_endpoint(_ys_request(router, first_year_offer=True, **request_over), uid="u1")
+
+    assert exc_info.value.status_code == 409
+    mocks.modify.assert_not_called()
+    mocks.schedule_create.assert_not_called()
+
+
+def test_the_holdout_cannot_switch_now_but_keeps_the_scheduled_plan_change(payment_router):
+    router = payment_router
+    _ys_stored(router)
+    with _ys_patches(router, _ys_stripe_sub(), {"return_value": MagicMock()}) as mocks, ExitStack() as s:
+        _fy_patches(router, s, "holdout")
+        with pytest.raises(router.HTTPException) as exc_info:
+            router.upgrade_subscription_endpoint(_ys_request(router), uid="u1")
+        assert exc_info.value.status_code == 409
+        mocks.modify.assert_not_called()
+
+        mocks.schedule_create.return_value = SimpleNamespace(id="sub_sched_new")
+        result = router.upgrade_subscription_endpoint(router.UpgradeSubscriptionRequest(price_id="price_uy"), uid="u1")
+    assert result["schedule_id"] == "sub_sched_new"
+
+
+@pytest.mark.parametrize("arm", ["control", "first_year_199"])
+def test_full_price_switch_attributes_only_the_control_arm(payment_router, arm):
+    router = payment_router
+    _ys_stored(router)
+    with _ys_patches(router, _ys_stripe_sub(), {"return_value": _fy_switched()}) as mocks, ExitStack() as s:
+        coupon = _fy_patches(router, s, arm)
+        router.upgrade_subscription_endpoint(_ys_request(router), uid="u1")
+
+    coupon.assert_not_called()
+    kwargs = mocks.modify.call_args.kwargs
+    assert "discounts" not in kwargs and "discounts" not in mocks.preview.call_args.kwargs
+    assert kwargs["metadata"].get("omi_yearly_switch_arm") == ("control" if arm == "control" else None)
+    assert kwargs["idempotency_key"] == f"omi-yearly-switch-sub_monthly-{_YS_PRORATION}"

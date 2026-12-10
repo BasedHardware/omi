@@ -54,20 +54,11 @@ OMI_JOURNEY_FAILURE_REASON_TOTAL = cast(
         ['journey', 'reason'],
     ),
 )
-# Explicit members: every reason child exists at zero before the first failure.
-OMI_JOURNEY_FAILURE_REASON_TOTAL.labels(journey='chat_response', reason=ChatResponseFailureReason.UNKNOWN.value)
-OMI_JOURNEY_FAILURE_REASON_TOTAL.labels(journey='chat_response', reason=ChatResponseFailureReason.IDLE_TIMEOUT.value)
-OMI_JOURNEY_FAILURE_REASON_TOTAL.labels(journey='chat_response', reason=ChatResponseFailureReason.SETUP_TIMEOUT.value)
-OMI_JOURNEY_FAILURE_REASON_TOTAL.labels(journey='chat_response', reason=ChatResponseFailureReason.TIMEOUT.value)
-OMI_JOURNEY_FAILURE_REASON_TOTAL.labels(journey='chat_response', reason=ChatResponseFailureReason.PROVIDER_ERROR.value)
-OMI_JOURNEY_FAILURE_REASON_TOTAL.labels(
-    journey='chat_response', reason=ChatResponseFailureReason.PROVIDER_REFUSAL.value
-)
-OMI_JOURNEY_FAILURE_REASON_TOTAL.labels(journey='chat_response', reason=ChatResponseFailureReason.EMPTY_ANSWER.value)
-OMI_JOURNEY_FAILURE_REASON_TOTAL.labels(journey='chat_response', reason=ChatResponseFailureReason.STREAM_FAILURE.value)
-OMI_JOURNEY_FAILURE_REASON_TOTAL.labels(
-    journey='chat_response', reason=ChatResponseFailureReason.PERSISTENCE_FAILURE.value
-)
+for chat_failure_reason in ChatResponseFailureReason:
+    OMI_JOURNEY_FAILURE_REASON_TOTAL.labels(
+        journey='chat_response',
+        reason=reason_label(ReasonFamily.JOURNEY_FAILURE, chat_failure_reason, ChatResponseFailureReason),
+    )
 _OUTCOMES = frozenset({'success', 'failure', 'cancelled', 'stale'})
 _RECONCILIATION_OUTCOMES = frozenset({'requeued', 'enqueue_failed'})
 

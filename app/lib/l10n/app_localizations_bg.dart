@@ -14668,6 +14668,16 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Годишно: $monthly/мес. през първата година';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Плаща се годишно: $price за първата година, след това $yearly на година';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Същият план, плащане веднъж годишно';
 
   @override
@@ -14679,10 +14689,23 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Първа година';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/мес., $price годишно';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Дължимо днес';
 
   @override
   String get yearlySwitchRenews => 'Подновяване';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date за $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Включва кредит за остатъка от този месец.';
@@ -15644,6 +15667,12 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Поръчката е направена. Проверете имейла си за потвърждението.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Активиране на предплатен код';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Тук могат да се активират само изцяло предплатени кодове.';
 
   @override
   String get prepaidCodeEntry => 'Имате код?';
@@ -17212,4 +17241,13 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим.';
+
+  @override
+  String get captureCheckSttKey => 'Проверка на API ключа';
+
+  @override
+  String get captureSttAudioRefused => 'Част от аудиото не е транскрибирана';
+
+  @override
+  String get capturePhoneWarm => 'Телефонът е топъл, пауза';
 }

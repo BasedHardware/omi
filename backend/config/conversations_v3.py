@@ -200,6 +200,13 @@ def absorb_late_speech_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_ABSORB_LATE_SPEECH')
 
 
+def pending_capture_hold_enabled() -> bool:
+    """Default on. An automatic stretch does not lock while a capture beside it still owes its transcript
+    (``v3/pending_hold.py``), so its speech joins the card instead of starting one seconds later. Off restores the
+    plain lock delay."""
+    return default_on('CONVERSATIONS_V3_PENDING_CAPTURE_HOLD')
+
+
 def sitdown_at_default_enabled() -> bool:
     """Default on. Sit-down cutting (gap marks, ``outline.SITDOWN_RULE``, ``planner._join_sitdown``) applies at the
     default five-minute silence gap too, not only above it: topic turns inside one continuous stretch stay one
