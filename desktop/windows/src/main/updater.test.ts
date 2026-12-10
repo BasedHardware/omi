@@ -68,6 +68,19 @@ afterAll(() => {
 })
 
 describe('updater feed and beta channel wiring', () => {
+  it('never starts when the self-hosted build sets MAIN_VITE_OMI_UPDATER_DISABLED=1', async () => {
+    // A feed update would replace a private-inference build with the stock app.
+    vi.stubEnv('MAIN_VITE_OMI_UPDATER_DISABLED', '1')
+    try {
+      initAutoUpdater(() => null, 'win32')
+      expect(autoUpdater.on).not.toHaveBeenCalled()
+      expect(autoUpdater.setFeedURL).not.toHaveBeenCalled()
+      expect(await checkForUpdatesNow()).toEqual({ status: 'unsupported', version: '1.0.0' })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('stays Windows-only and switches immutable feeds on live beta changes', async () => {
     vi.useFakeTimers()
 

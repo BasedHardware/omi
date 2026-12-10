@@ -158,5 +158,14 @@ export function buildUserPrompt(
     prompt +=
       'Look for memories to extract (system facts about the user, or interesting wisdom from others).'
   }
+  // Numbered keys, not a compound sentence: small vision models follow the first
+  // instruction of a multi-question prompt and silently drop the rest, and the
+  // responseSchema alone never reaches them as prompt text.
+  prompt +=
+    '\n\nRespond with only a JSON object with exactly these keys:\n' +
+    '1) has_new_memory: true if you extracted a memory, otherwise false\n' +
+    '2) memories: at most 1 item, each with content (max 15 words), category ("system" or "interesting"), source_app, and confidence (0.0-1.0)\n' +
+    '3) context_summary: brief summary of what the user is looking at\n' +
+    "4) current_activity: high-level description of the user's current activity"
   return prompt
 }

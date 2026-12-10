@@ -19,6 +19,7 @@ import { deleteCloudConversation } from '../lib/conversations/mutations'
 import { isLocalConversationId, isPendingConversationId } from '../lib/conversationId'
 import { invalidateConversationsCache } from '../lib/pageCache'
 import { toast } from '../lib/toast'
+import { isSelfHosted } from '../lib/selfHosted'
 import type {
   App as AppEntry,
   Conversation as ServerConversation,
@@ -733,37 +734,41 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
               </section>
             )}
 
-            {/* Try with Apps — always rendered */}
-            <section className="surface-card p-6">
-              <h2 className="section-label mb-3">Try with Apps</h2>
-              {apps.length === 0 ? (
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-xs text-text-tertiary">
-                    Run an Omi app over this conversation for extra insights.
-                  </p>
-                  <button
-                    onClick={openAppPicker}
-                    className="shrink-0 rounded-lg border border-border px-3 py-1.5 text-xs text-white transition-colors hover:bg-white/10"
-                  >
-                    Browse apps
-                  </button>
-                </div>
-              ) : (
-                <div className="flex gap-2 overflow-x-auto pb-1">
-                  {apps.slice(0, 12).map((a) => (
+            {/* Try with Apps — hidden on a self-hosted build: the marketplace is not served there */}
+            {!isSelfHosted() && (
+              <section className="surface-card p-6">
+                <h2 className="section-label mb-3">Try with Apps</h2>
+                {apps.length === 0 ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-xs text-text-tertiary">
+                      Run an Omi app over this conversation for extra insights.
+                    </p>
                     <button
-                      key={a.id}
-                      onClick={() => onReprocess(a.id)}
-                      disabled={reprocessing}
-                      className="w-40 shrink-0 rounded-xl border border-border bg-white/[0.04] p-3 text-left transition-colors hover:bg-white/10 disabled:opacity-40"
+                      onClick={openAppPicker}
+                      className="shrink-0 rounded-lg border border-border px-3 py-1.5 text-xs text-white transition-colors hover:bg-white/10"
                     >
-                      <p className="truncate text-xs font-medium text-white">{a.name}</p>
-                      <p className="mt-0.5 truncate text-[10px] text-text-quaternary">{a.author}</p>
+                      Browse apps
                     </button>
-                  ))}
-                </div>
-              )}
-            </section>
+                  </div>
+                ) : (
+                  <div className="flex gap-2 overflow-x-auto pb-1">
+                    {apps.slice(0, 12).map((a) => (
+                      <button
+                        key={a.id}
+                        onClick={() => onReprocess(a.id)}
+                        disabled={reprocessing}
+                        className="w-40 shrink-0 rounded-xl border border-border bg-white/[0.04] p-3 text-left transition-colors hover:bg-white/10 disabled:opacity-40"
+                      >
+                        <p className="truncate text-xs font-medium text-white">{a.name}</p>
+                        <p className="mt-0.5 truncate text-[10px] text-text-quaternary">
+                          {a.author}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
 
             {actionItems.length > 0 && (
               <section className="surface-card p-6">

@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Self-hosted builds: the capture, glow and insight-toast windows now carry the same renderer CSP hook as the main window (VITE_CONNECT_SRC_EXTRA), so the Firebase sign-in refresh in those windows is no longer blocked by Content Security Policy against a private backend."
+  ]
+}

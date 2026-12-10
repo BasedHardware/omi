@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Self-hosted background assistant requests allow up to 120 seconds for inference."
+  ]
+}

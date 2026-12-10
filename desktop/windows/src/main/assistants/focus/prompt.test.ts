@@ -126,14 +126,23 @@ describe('buildFocusPrompt', () => {
     ])
     expect(prompt).toContain('ACTIVE GOALS:\n1. Ship it')
     expect(prompt).toContain('Recent activity (oldest to newest):')
-    expect(prompt.endsWith('Now analyze this new screenshot:')).toBe(true)
+    expect(prompt.endsWith('4) message: short coaching message, 100 characters max')).toBe(true)
   })
 
   it('still ends with the instruction when there is no context or history', () => {
     // Time context always exists, so the block is never fully empty — but history
     // can be, and the closing line must always be last.
     const prompt = buildFocusPrompt(ctx(), [])
-    expect(prompt.endsWith('Now analyze this new screenshot:')).toBe(true)
+    expect(prompt.endsWith('4) message: short coaching message, 100 characters max')).toBe(true)
     expect(prompt).not.toContain('Recent activity')
+  })
+
+  it('asks for every response key by number — small vision models drop the questions a compound sentence hides', () => {
+    const prompt = buildFocusPrompt(ctx(), [])
+    expect(prompt).toContain('Respond with only a JSON object with exactly these keys:')
+    expect(prompt).toContain('1) status: "focused" or "distracted"')
+    expect(prompt).toContain('2) app_or_site:')
+    expect(prompt).toContain('3) description:')
+    expect(prompt).toContain('4) message:')
   })
 })

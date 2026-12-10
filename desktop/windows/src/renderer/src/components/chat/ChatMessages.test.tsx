@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, cleanup, fireEvent, screen } from '@testing-library/react'
 import { ChatMessages } from './ChatMessages'
-import type { ChatMsg } from '../../hooks/useChat'
+import { CHAT_STREAM_TIMEOUT_COPY, type ChatMsg } from '../../hooks/useChat'
 import type { ChatEvidenceReferenceEnvelope } from '../../../../shared/knowledgeLedger'
 
 // Render markdown as plain text — we only care about the copy affordance here,
@@ -76,6 +76,20 @@ describe('ChatMessages copy button', () => {
       expect(button.className).not.toMatch(/\b[mp][rl]-1\b/)
     }
   )
+})
+
+it('offers a retry button for a timed-out turn', () => {
+  const onRetry = vi.fn()
+  render(
+    <ChatMessages
+      messages={[assistant(CHAT_STREAM_TIMEOUT_COPY)]}
+      sending={false}
+      variant="overlay"
+      onRetry={onRetry}
+    />
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Retry message' }))
+  expect(onRetry).toHaveBeenCalledOnce()
 })
 
 describe('ChatMessages [overlay] — pending spinner', () => {

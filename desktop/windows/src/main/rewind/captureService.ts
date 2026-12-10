@@ -215,5 +215,6 @@ export function updateRewindSettings(next: RewindSettings): void {
 }
 
 export function getRewindSettings(): RewindSettings {
+  settings = getPersistedRewindSettings()
   return settings
 }

@@ -13,6 +13,7 @@ import {
   Info,
   type LucideIcon
 } from 'lucide-react'
+import { isSelfHosted } from '../../lib/selfHosted'
 
 export type SettingsTabId =
   | 'general'
@@ -28,7 +29,9 @@ export type SettingsTabId =
   | 'advanced'
   | 'about'
 
-export const SETTINGS_TABS: { id: SettingsTabId; label: string; Icon: LucideIcon }[] = [
+export type SettingsTab = { id: SettingsTabId; label: string; Icon: LucideIcon }
+
+const ALL_SETTINGS_TABS: SettingsTab[] = [
   { id: 'general', label: 'General', Icon: SettingsIcon },
   { id: 'memories', label: 'Memories', Icon: Brain },
   { id: 'agents', label: 'Agents', Icon: Bot },
@@ -42,3 +45,9 @@ export const SETTINGS_TABS: { id: SettingsTabId; label: string; Icon: LucideIcon
   { id: 'advanced', label: 'Advanced', Icon: SlidersHorizontal },
   { id: 'about', label: 'About', Icon: Info }
 ]
+
+// Plan/billing data lives on Omi's cloud — a self-hosted build hides the tab
+// instead of showing a "Plan unavailable" panel that can never load.
+export function getSettingsTabs(): SettingsTab[] {
+  return isSelfHosted() ? ALL_SETTINGS_TABS.filter((t) => t.id !== 'plan-usage') : ALL_SETTINGS_TABS
+}

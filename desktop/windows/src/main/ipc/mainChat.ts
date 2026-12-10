@@ -266,8 +266,10 @@ export async function runMainChatTurn(
   const chatId = args.chatId?.trim() || 'default'
   let capturedRunId: string | null = null
   let unsubscribe: () => void = () => {}
+  const startedAt = Date.now()
 
   try {
+    console.debug(`[mainChat] turn started request=${requestId}`)
     // Cold-start gate: refuse before the auth relay has wired the signed-in owner.
     // pi-mono managed cloud requires a Firebase session anyway, so ownerId still at
     // the shared DEFAULT_LOCAL_OWNER_ID means either not-signed-in or the relay has
@@ -356,12 +358,20 @@ export async function runMainChatTurn(
         if (event.type !== 'run.queued' || event.runId === null) return
         if (parsePayload(event).clientId !== clientId) return
         capturedRunId = event.runId
+        console.debug(
+          `[mainChat] turn event request=${requestId} type=accepted elapsed=${Date.now() - startedAt}ms`
+        )
         emit({ type: 'accepted', requestId, runId: capturedRunId })
         return
       }
       if (event.runId !== capturedRunId) return
       const projected = projectKernelEvent(event, requestId, capturedRunId)
-      if (projected) emit(projected)
+      if (projected) {
+        console.debug(
+          `[mainChat] turn event request=${requestId} type=${projected.type} elapsed=${Date.now() - startedAt}ms`
+        )
+        emit(projected)
+      }
       if (TERMINAL_RUN_EVENT_TYPES.has(event.type)) unsubscribe()
     })
 
@@ -374,6 +384,9 @@ export async function runMainChatTurn(
       systemPrompt: DESKTOP_CHAT_SYSTEM_PROMPT,
       adapterId: MAIN_CHAT_ADAPTER_ID
     })
+    console.debug(
+      `[mainChat] turn settled request=${requestId} status=${result.terminalStatus} elapsed=${Date.now() - startedAt}ms`
+    )
 
     const evidence = parseKernelEvidence(result.run.resultJson)
     return {
@@ -391,6 +404,7 @@ export async function runMainChatTurn(
     // itself resolves with terminalStatus 'failed' rather than throwing. Surface a
     // terminal event either way so a subscribed renderer stops waiting.
     const message = error instanceof Error ? error.message : String(error)
+    console.debug(`[mainChat] turn failed request=${requestId} elapsed=${Date.now() - startedAt}ms`)
     emit({
       type: 'run_finished',
       requestId,
@@ -412,6 +426,12 @@ export async function runMainChatTurn(
 }
 
 export function registerMainChatHandlers(): void {
+  ipcMain.on('chat:plannerDebug', (_e, message: unknown) => {
+    if (typeof message === 'string') {
+      console.debug(`[actionPlanner] ${message.slice(0, 4000)}`)
+    }
+  })
+
   ipcMain.handle(
     'mainChat:send',
     (_e, args: MainChatSendArgs): Promise<MainChatResult> => runMainChatTurn(args, broadcast)

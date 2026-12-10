@@ -61,6 +61,7 @@ export function AboutTab(): React.JSX.Element {
   const [checking, setChecking] = useState(false)
   const [checkMsg, setCheckMsg] = useState<string | null>(null)
   const [beta, setBeta] = useState<boolean | null>(null)
+  const [updatesEnabled, setUpdatesEnabled] = useState(true)
 
   useEffect(() => {
     void window.omi?.getAppVersion?.().then((v) => {
@@ -74,6 +75,7 @@ export function AboutTab(): React.JSX.Element {
       if (p?.version) setPending(p.version)
     })
     void window.omi?.getBetaUpdatesOptIn?.().then((v) => setBeta(!!v))
+    void window.omi?.updatesEnabled?.().then((enabled) => setUpdatesEnabled(enabled !== false))
     return window.omi?.onUpdateReady?.((info) => setPending(info.version))
   }, [])
 
@@ -164,57 +166,61 @@ export function AboutTab(): React.JSX.Element {
         </div>
       </SettingRow>
 
-      <SettingRow
-        icon={RefreshCw}
-        title="Software updates"
-        subtitle="Omi updates itself in the background and installs the next time you restart."
-        keywords="update upgrade version check for updates release"
-        note={checkMsg && <p className="text-xs text-white/60">{checkMsg}</p>}
-        control={
-          <button
-            type="button"
-            onClick={() => void checkForUpdates()}
-            disabled={checking}
-            className="rounded-md border border-white/15 px-3 py-1.5 text-xs text-white transition-colors hover:bg-white/10 disabled:opacity-40"
-          >
-            {checking ? 'Checking…' : 'Check for updates'}
-          </button>
-        }
-      />
-
-      <SettingRow
-        icon={FlaskConical}
-        dot={beta ? 'on' : 'off'}
-        title="Receive beta updates"
-        subtitle="Get pre-release versions early. Beta builds get new features first but may be less stable. Turn off to stay on stable releases."
-        keywords="beta prerelease pre-release channel early access insider unstable updates test"
-        control={
-          <Toggle
-            on={!!beta}
-            onChange={(on) => void toggleBeta(on)}
-            disabled={beta === null}
-            label="Receive beta updates"
+      {updatesEnabled && (
+        <>
+          <SettingRow
+            icon={RefreshCw}
+            title="Software updates"
+            subtitle="Omi updates itself in the background and installs the next time you restart."
+            keywords="update upgrade version check for updates release"
+            note={checkMsg && <p className="text-xs text-white/60">{checkMsg}</p>}
+            control={
+              <button
+                type="button"
+                onClick={() => void checkForUpdates()}
+                disabled={checking}
+                className="rounded-md border border-white/15 px-3 py-1.5 text-xs text-white transition-colors hover:bg-white/10 disabled:opacity-40"
+              >
+                {checking ? 'Checking…' : 'Check for updates'}
+              </button>
+            }
           />
-        }
-      />
 
-      {pending && (
-        <SettingRow
-          icon={Download}
-          dot="on"
-          title="Update ready"
-          subtitle={`Version ${pending} is ready. Restart Omi to apply it.`}
-          keywords="update upgrade restart version release ready"
-          control={
-            <button
-              type="button"
-              onClick={() => void restartToUpdate()}
-              className="rounded-md bg-white px-3 py-1.5 text-xs font-medium text-black transition-opacity hover:opacity-90"
-            >
-              Restart to update
-            </button>
-          }
-        />
+          <SettingRow
+            icon={FlaskConical}
+            dot={beta ? 'on' : 'off'}
+            title="Receive beta updates"
+            subtitle="Get pre-release versions early. Beta builds get new features first but may be less stable. Turn off to stay on stable releases."
+            keywords="beta prerelease pre-release channel early access insider unstable updates test"
+            control={
+              <Toggle
+                on={!!beta}
+                onChange={(on) => void toggleBeta(on)}
+                disabled={beta === null}
+                label="Receive beta updates"
+              />
+            }
+          />
+
+          {pending && (
+            <SettingRow
+              icon={Download}
+              dot="on"
+              title="Update ready"
+              subtitle={`Version ${pending} is ready. Restart Omi to apply it.`}
+              keywords="update upgrade restart version release ready"
+              control={
+                <button
+                  type="button"
+                  onClick={() => void restartToUpdate()}
+                  className="rounded-md bg-white px-3 py-1.5 text-xs font-medium text-black transition-opacity hover:opacity-90"
+                >
+                  Restart to update
+                </button>
+              }
+            />
+          )}
+        </>
       )}
     </>
   )

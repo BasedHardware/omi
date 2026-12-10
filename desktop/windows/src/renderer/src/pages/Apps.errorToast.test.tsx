@@ -51,6 +51,8 @@ function seedGrid(): void {
 }
 
 beforeEach(() => {
+  // Marketplace path — see the note in Apps.cacheFirst.test.tsx.
+  vi.stubEnv('VITE_SELF_HOSTED', '')
   getMock.mockReset()
   postMock.mockReset()
   toastMock.mockReset()
@@ -61,6 +63,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.unstubAllEnvs()
 })
 
 function renderApps(): void {

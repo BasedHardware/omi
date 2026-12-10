@@ -1,6 +1,6 @@
 import { memo, useState } from 'react'
-import { Check, Copy } from 'lucide-react'
-import type { ChatMsg } from '../../hooks/useChat'
+import { Check, Copy, RefreshCw } from 'lucide-react'
+import { CHAT_STREAM_TIMEOUT_COPY, type ChatMsg } from '../../hooks/useChat'
 import { RevealMarkdown } from './RevealMarkdown'
 import { ChatAttachmentStrip } from './ChatAttachmentStrip'
 import { OmiThinkingSpinner } from './OmiThinkingSpinner'
@@ -92,12 +92,14 @@ const MessageRow = memo(function MessageRow({
   m,
   isLast,
   sending,
-  variant
+  variant,
+  onRetry
 }: {
   m: ChatMsg
   isLast: boolean
   sending: boolean
   variant: 'main' | 'overlay'
+  onRetry?: () => void
 }): React.JSX.Element | null {
   const cls = BUBBLE[variant]
   const compact = variant === 'overlay'
@@ -147,6 +149,16 @@ const MessageRow = memo(function MessageRow({
         <div className="whitespace-pre-wrap">{m.content}</div>
       )}
       {canCopy ? <CopyMessageButton text={m.content} role={m.role} compact={compact} /> : null}
+      {m.role === 'assistant' && m.content === CHAT_STREAM_TIMEOUT_COPY && onRetry ? (
+        <button
+          type="button"
+          className="mt-1 inline-flex items-center gap-1 text-xs text-white/60 hover:text-white"
+          onClick={onRetry}
+          aria-label="Retry message"
+        >
+          <RefreshCw size={12} aria-hidden="true" /> Retry
+        </button>
+      ) : null}
     </>
   )
 
@@ -182,11 +194,13 @@ const MessageRow = memo(function MessageRow({
 export function ChatMessages({
   messages,
   sending,
-  variant
+  variant,
+  onRetry
 }: {
   messages: ChatMsg[]
   sending: boolean
   variant: 'main' | 'overlay'
+  onRetry?: () => void
 }): React.JSX.Element {
   return (
     <>
@@ -197,6 +211,7 @@ export function ChatMessages({
           isLast={i === messages.length - 1}
           sending={sending}
           variant={variant}
+          onRetry={onRetry}
         />
       ))}
     </>

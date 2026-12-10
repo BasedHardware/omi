@@ -19,7 +19,7 @@ import { FOCUS_RESPONSE_SCHEMA, parseScreenAnalysis, type ScreenAnalysis } from 
 // Focus stays on the PT model: small payloads, and the lane earns its cost
 // (CTR 1.275%, one of the best) — see modelPins.test.ts for the reservation ratchet.
 export const MODEL = 'gemini-2.5-flash'
-const REQUEST_TIMEOUT_MS = 30_000
+export const REQUEST_TIMEOUT_MS = import.meta.env.MAIN_VITE_SELF_HOSTED === '1' ? 120_000 : 30_000
 /** 3 attempts total. Mac's backoff, exactly: 2s then 8s. */
 const RETRY_DELAYS_MS = [2_000, 8_000]
 

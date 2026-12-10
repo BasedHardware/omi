@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Self-hosted builds (VITE_SELF_HOSTED=1) no longer dead-end the chat when the desktop-automation planner fails to produce a valid plan — the message now falls through to a normal chat answer, exactly like any non-action message. \"Reply with …\" style messages are also no longer mistaken for automation commands on any build."
+  ]
+}

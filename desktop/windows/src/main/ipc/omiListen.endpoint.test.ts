@@ -1,8 +1,18 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import WebSocket from 'ws'
 import { buildListenEndpoint, shouldSendKeepalive, isSocketStale } from './omiListen'
 
 describe('buildListenEndpoint', () => {
+  it('roots every mode at VITE_OMI_LISTEN_WS_BASE when a self-hosted build sets it', () => {
+    vi.stubEnv('VITE_OMI_LISTEN_WS_BASE', 'ws://stt.internal.example:8787/')
+    try {
+      expect(buildListenEndpoint('ptt', 'en')).toMatch(/^ws:\/\/stt\.internal\.example:8787\/v2\/voice-message\/transcribe-stream\?/)
+      expect(buildListenEndpoint('conversation', 'en')).toMatch(/^ws:\/\/stt\.internal\.example:8787\/v4\/listen\?/)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('conversation mode hits /v4/listen with the full pipeline params', () => {
     const url = buildListenEndpoint('conversation', 'en')
     expect(url).toContain('/v4/listen')

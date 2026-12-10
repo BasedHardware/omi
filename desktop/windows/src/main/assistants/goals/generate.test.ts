@@ -264,6 +264,15 @@ describe('createCandidateWith (phase 2 — write)', () => {
 })
 
 describe('generateSuggestionText — proxy transport', () => {
+  it('selects 120 seconds for self-hosted builds', async () => {
+    vi.stubEnv('MAIN_VITE_SELF_HOSTED', '1')
+    vi.resetModules()
+    const { REQUEST_TIMEOUT_MS } = await import('./generate')
+    expect(REQUEST_TIMEOUT_MS).toBe(120_000)
+    vi.unstubAllEnvs()
+    vi.resetModules()
+  })
+
   it('sends the bounded goals attribution headers through the shared transport', async () => {
     h.fetch.mockResolvedValueOnce({
       ok: true,

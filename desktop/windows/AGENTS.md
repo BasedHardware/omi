@@ -43,7 +43,8 @@ for this alone. **Node pin:** `>=22.19.0 <23` (`.nvmrc`; 24+ fails pretest).
   auto-detected — see `docs/release-pipeline.md`) and `--publish never`
   outside the release workflow.
 - **Manual E2E / smoke / soak scripts** (`test:e2e:*`, `smoke:*`, `soak*`,
-  `orb:*`, `verify:*` in `package.json`): a large surface CI does **not** run —
+  `orb:*`, `verify:*`, `test:selfhost*` in `package.json`): a large
+  surface CI does **not** run —
   these are the maintainer's day-to-day verification toolkit for things CI
   can't reach (live ASR, agent spawning, OAuth flows, Rewind semantics). Specs
   live under `e2e/`. Run the relevant one manually before shipping a change

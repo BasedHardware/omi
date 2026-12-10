@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, X } from 'lucide-react'
 import { getCalendarStatus, type CalendarStatus } from '../../../../lib/calendarConnect'
+import { isSelfHosted } from '../../../../lib/selfHosted'
 import { getXSession } from '../../../../lib/xSession'
 import type { XStatus } from '../../../../../../shared/types'
 import { TrayTile } from './TrayTile'
@@ -67,6 +68,8 @@ export function ConnectTray(props: ConnectTrayCallbacks): React.JSX.Element {
   const [calendar, setCalendar] = useState<CalendarStatus>({ connected: false })
   const canceled = useRef(false)
   useEffect(() => {
+    // Self-hosted builds hide the Calendar tile (Omi-side OAuth) — skip the probe.
+    if (isSelfHosted()) return
     canceled.current = false
     getCalendarStatus()
       .then((s) => !canceled.current && setCalendar(s))
@@ -83,6 +86,8 @@ export function ConnectTray(props: ConnectTrayCallbacks): React.JSX.Element {
   const [xConnected, setXConnected] = useState(false)
   const xCanceled = useRef(false)
   useEffect(() => {
+    // Same self-hosted skip for the X status probe (tile hidden below).
+    if (isSelfHosted()) return
     xCanceled.current = false
     void (async () => {
       const session = await getXSession()
@@ -117,23 +122,29 @@ export function ConnectTray(props: ConnectTrayCallbacks): React.JSX.Element {
             <ColumnCard>
               <ColumnHeader title="Connect data" subtitle="Sources Omi learns from." />
               <div className="flex flex-col gap-2.5">
-                <TrayTile
-                  title="Calendar"
-                  brand="calendar"
-                  connected={calendar.connected}
-                  onClick={() => onOpenSource('calendar')}
-                />
+                {/* Calendar and X need Omi-side OAuth — hidden on self-hosted
+                    builds. Sticky Notes reads locally and stays. */}
+                {!isSelfHosted() && (
+                  <TrayTile
+                    title="Calendar"
+                    brand="calendar"
+                    connected={calendar.connected}
+                    onClick={() => onOpenSource('calendar')}
+                  />
+                )}
                 <TrayTile
                   title="Sticky Notes"
                   brand="sticky"
                   onClick={() => onOpenSource('sticky')}
                 />
-                <TrayTile
-                  title="X (Twitter)"
-                  brand="x"
-                  connected={xConnected}
-                  onClick={() => onOpenSource('x')}
-                />
+                {!isSelfHosted() && (
+                  <TrayTile
+                    title="X (Twitter)"
+                    brand="x"
+                    connected={xConnected}
+                    onClick={() => onOpenSource('x')}
+                  />
+                )}
                 <TrayTile title="Omi Device" brand="omi" onClick={onOpenDevice} />
                 <TrayTile
                   title="More"
@@ -157,18 +168,33 @@ export function ConnectTray(props: ConnectTrayCallbacks): React.JSX.Element {
               />
               <div className="flex flex-col gap-2.5">
                 <TrayTile title="Ask Omi" brand="omi" onClick={onAskOmi} />
-                <TrayTile
-                  title="Claude / Claude Code"
-                  brand="claude"
-                  onClick={() => onOpenExport('claude')}
-                />
-                <TrayTile
-                  title="ChatGPT / Codex"
-                  brand="chatgpt"
-                  onClick={() => onOpenExport('chatgpt')}
-                />
-                <TrayTile title="OpenClaw" brand="openclaw" onClick={() => onOpenExport('openclaw')} />
-                <TrayTile title="Hermes" brand="hermes" onClick={() => onOpenExport('hermes')} />
+                {/* The four destination tiles drill into Omi's hosted MCP
+                    connectors — hidden on self-hosted builds. The "More" list
+                    (local Notion/Obsidian/Markdown exports) stays. */}
+                {!isSelfHosted() && (
+                  <>
+                    <TrayTile
+                      title="Claude / Claude Code"
+                      brand="claude"
+                      onClick={() => onOpenExport('claude')}
+                    />
+                    <TrayTile
+                      title="ChatGPT / Codex"
+                      brand="chatgpt"
+                      onClick={() => onOpenExport('chatgpt')}
+                    />
+                    <TrayTile
+                      title="OpenClaw"
+                      brand="openclaw"
+                      onClick={() => onOpenExport('openclaw')}
+                    />
+                    <TrayTile
+                      title="Hermes"
+                      brand="hermes"
+                      onClick={() => onOpenExport('hermes')}
+                    />
+                  </>
+                )}
                 <TrayTile
                   title="More"
                   plus

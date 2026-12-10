@@ -103,7 +103,13 @@ Skip conversation sidebars, inboxes, lists, overviews, public/group requests not
 
 Existing tasks are supplied with the screen context. For a new task, set relation=new and related_id to an empty string. If it is an unchanged duplicate, set relation=duplicate and its active task ID. For a meaningful change to an active task, set relation=refines and its active task ID. If the screen proves an active task is done, set relation=completes, its active task ID, and capture_kind=already_done. Never invent IDs. Staged tasks count as duplicates and have no relation ID. The application will only stage genuinely new tasks.
 
-Use a verb-first English title of 6–15 words naming a person, project, or concrete deliverable. Set deadline to yyyy-MM-dd only when stated or clearly implied, resolved from today's date, never in the past; otherwise use an empty string. Return at most eight tasks. Keep description under 64 characters, evidence empty, and both summaries under 96 characters. Report owner, concrete_deliverable, public_broadcast, direct_mention, ownership_confidence, tags, source_category, and source_subcategory from visible evidence. Do not infer facts hidden by the screenshot.`
+Use a verb-first English title of 6–15 words naming a person, project, or concrete deliverable. Set deadline to yyyy-MM-dd only when stated or clearly implied, resolved from today's date, never in the past; otherwise use an empty string. Return at most eight tasks. Keep description under 64 characters, evidence empty, and both summaries under 96 characters. Report owner, concrete_deliverable, public_broadcast, direct_mention, ownership_confidence, tags, source_category, and source_subcategory from visible evidence. Do not infer facts hidden by the screenshot.
+
+The JSON object has exactly these numbered parts:
+1) screen_kind: one of "open_conversation", "open_email_or_document", "list_or_overview", "other"
+2) tasks: up to 8 items, each an object with the keys title, description, deadline, priority, confidence, relation, related_id, evidence, capture_kind, owner, concrete_deliverable, public_broadcast, direct_mention, ownership_confidence, tags, source_category, source_subcategory
+3) context_summary: what the screen shows, under 96 characters
+4) current_activity: what the user is doing, under 96 characters`
 
 const RESPONSE_SCHEMA = {
   type: 'OBJECT',

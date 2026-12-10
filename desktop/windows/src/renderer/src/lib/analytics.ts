@@ -1,16 +1,18 @@
 // Mirrors the macOS desktop app's PostHogManager: best-effort analytics sent to
-// the same PostHog project via its HTTP ingestion API (no SDK needed). The project
-// key is a publishable client key — safe to embed, exactly as the desktop app
-// hardcodes it. Every call is fire-and-forget and never blocks or surfaces errors.
+// a PostHog project via its HTTP ingestion API (no SDK needed). The project key
+// is a publishable client key, supplied only through VITE_POSTHOG_KEY (.env.example
+// ships Omi's production key). Unset or blank disables analytics entirely — no
+// fallback, so a self-hosted build sends nothing. Every call is fire-and-forget
+// and never blocks or surfaces errors.
 import { auth } from './firebase'
 
 // Host is intentionally fixed to the CSP connect-src allowlist in renderer HTML.
 // A VITE_POSTHOG_HOST override would silently fail under Chromium if it diverged.
 const POSTHOG_HOST = 'https://us.i.posthog.com'
-const POSTHOG_KEY =
-  (import.meta.env.VITE_POSTHOG_KEY as string) || 'phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y'
+const POSTHOG_KEY = (import.meta.env.VITE_POSTHOG_KEY as string) || ''
 
 export function trackEvent(event: string, properties: Record<string, unknown> = {}): void {
+  if (!POSTHOG_KEY) return
   const distinctId = auth.currentUser?.uid ?? 'anonymous'
   void fetch(`${POSTHOG_HOST}/i/v0/e/`, {
     method: 'POST',

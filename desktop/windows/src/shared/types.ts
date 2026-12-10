@@ -1212,6 +1212,8 @@ export type OmiBridgeApi = {
   /** Manually trigger an update check (Settings → About "Check for updates").
    *  Inert in unpackaged dev (returns `unsupported`). */
   checkForUpdates: () => Promise<UpdateCheckResult>
+  /** False on a build that opted out of the auto-updater. About hides its update controls then. */
+  updatesEnabled: () => Promise<boolean>
   /** Whether "Receive beta updates" (the pre-release/beta channel) is on. */
   getBetaUpdatesOptIn: () => Promise<boolean>
   /** Opt in/out of beta (pre-release) updates. Persisted; the updater flips its
@@ -1266,6 +1268,8 @@ export type OmiBridgeApi = {
    *  final outcome. Streaming progress arrives via onMainChatEvent, keyed by runId
    *  (and tagged with the caller's requestId). DARK: no renderer consumer yet. */
   mainChatSend: (args: MainChatSendArgs) => Promise<MainChatResult>
+  /** Write bounded planner diagnostics through the main-process logger. */
+  chatPlannerDebug: (message: string) => void
   /** Request cancellation of an in-flight main-chat run. Resolves true when the
    *  kernel accepted the cancellation. */
   mainChatCancel: (runId: string) => Promise<boolean>

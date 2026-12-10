@@ -70,6 +70,7 @@ import {
   CHAT_NOT_READY_INTERIM,
   CHAT_NOT_READY_FINAL,
   CHAT_STREAM_TIMEOUT_MS,
+  SELF_HOSTED_CHAT_FIRST_EVENT_TIMEOUT_MS,
   CHAT_STREAM_TIMEOUT_COPY
 } from './useChat'
 import { CHAT_BUSY_RETRY_INTERIM } from '../lib/chat/chatRetry'
@@ -109,7 +110,10 @@ beforeEach(() => {
     mainChatCancel: cancelSpy
   }
 })
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  vi.unstubAllEnvs()
+})
 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
 
@@ -957,6 +961,23 @@ describe('useChat — pi_mono per-turn watchdog', () => {
       expect(saveSpy.mock.calls[0][0]).toMatchObject({ sender: 'human' })
       expect(speakSpy).not.toHaveBeenCalled()
       expect(result.current.quotaCheckSeq).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('self-hosted: recovers when no chat event arrives within 60 seconds', async () => {
+    vi.useFakeTimers()
+    vi.stubEnv('VITE_SELF_HOSTED', '1')
+    try {
+      const result = await mountFake()
+      await act(async () => {
+        void result.current.send('What machines run my Omi inference?')
+        await pumpToSend()
+        await vi.advanceTimersByTimeAsync(SELF_HOSTED_CHAT_FIRST_EVENT_TIMEOUT_MS + 1)
+      })
+      expect(lastAssistant(result.current.history)?.content).toBe(CHAT_STREAM_TIMEOUT_COPY)
+      expect(result.current.sending).toBe(false)
     } finally {
       vi.useRealTimers()
     }
