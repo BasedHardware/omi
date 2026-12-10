@@ -350,3 +350,5 @@ def test_listen_requests_guard_counts_only_successful_upgrades(env):
     rules = [rule for rule in config['rules']['external'] if rule['name']['as'] == 'backend_listen_requests_per_pod']
     assert len(rules) == 1
     assert 'response_code="101"' in rules[0]['metricsQuery']
+    # With no upgrade samples the ratio has no series; zero keeps the HPA computing.
+    assert rules[0]['metricsQuery'].rstrip().endswith('or vector(0)')
