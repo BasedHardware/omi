@@ -222,3 +222,10 @@ def test_attribution_never_raises():
 
     assert attribution.attribute(Hostile()) == ('other', 'unknown', 'attribution_error', '-')
     assert attribution.attribute(object()) == ('exception', 'unknown', 'unmarked', '-')
+
+
+def test_reason_vocabulary_covers_every_live_wait_reason():
+    from utils.batch_pipeline.live_upload import RecordUploadWait
+
+    assert {reason.value for reason in RecordUploadWait} <= attribution.REASONS
+    assert attribution.bounded_reason('not_a_reason') == 'unknown'

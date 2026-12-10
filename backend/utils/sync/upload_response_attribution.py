@@ -80,6 +80,39 @@ BODY_CODES = frozenset(
     }
 )
 
+# The whole reason label vocabulary: typed body codes, the live record-wait reasons
+# (``live_upload.RecordUploadWait``, pinned by a test), the marked limiter and custody
+# exits, and the fallbacks. ``bounded_reason`` folds anything else to ``unknown``.
+REASONS = BODY_CODES | frozenset(
+    {
+        'accepted',
+        'alias_conflict',
+        'alias_write_failed',
+        'artifact_lookup_failed',
+        'audio_coverage_unproven',
+        'content_receipt_conflict',
+        'coverage_check_failed',
+        'coverage_limiter_unavailable',
+        'custody_begin_unavailable',
+        'custody_finish_unavailable',
+        'custody_not_durable',
+        'owner_claim_raced',
+        'owner_context_mismatch',
+        'receipt_status_missing',
+        'receipt_status_read_failed',
+        'record_jobs_missing',
+        'reservation_pending',
+        'target_unresolved',
+        UNKNOWN,
+    }
+)
+
+
+def bounded_reason(token: object) -> str:
+    """Closed reason vocabulary: a member of ``REASONS``, else ``unknown``."""
+    return token if isinstance(token, str) and token in REASONS else UNKNOWN
+
+
 RESPONSES = Counter(
     'omi_sync_upload_responses_total',
     'Final answers on the sync upload POST routes, one per request, by bounded reason (SCA-3376)',
@@ -163,9 +196,11 @@ class Observation:
             pass
         try:
             status, reason, branch, memo = attribute(answer)
-            RESPONSES.labels(route=self.route, status=status, reason=reason, branch=branch, memo=memo).inc()
+            RESPONSES.labels(
+                route=self.route, status=status, reason=bounded_reason(reason), branch=branch, memo=memo
+            ).inc()
             if reads:
-                FIRESTORE_READS.labels(route=self.route, status=status, reason=reason).inc(reads)
+                FIRESTORE_READS.labels(route=self.route, status=status, reason=bounded_reason(reason)).inc(reads)
         except Exception:  # noqa: BLE001
             pass
 
