@@ -102,8 +102,11 @@ func planRecord(in RecordPlanInput, read recordReader) (rules.AssignmentPlan, er
 	consulted := false
 	for round := 0; ; round++ {
 		target := rows["conversations/"+in.Binding.TargetID]
-		if !consulted && truthy(target["discarded"]) && read.obligation != nil {
+		if !consulted && truthy(target["discarded"]) {
 			consulted = true
+			if read.obligation == nil {
+				return rules.AssignmentPlan{}, rules.AssignmentError("record_obligation_missing")
+			}
 			restore, err := read.obligation()
 			if err != nil {
 				return rules.AssignmentPlan{}, err
@@ -136,7 +139,8 @@ func planRecord(in RecordPlanInput, read recordReader) (rules.AssignmentPlan, er
 type RecordRequest struct {
 	Plan RecordPlanInput
 	// Obligation is the registration job document (collection, ID) reread when
-	// the target is discarded (conversations.py:6208-6212). Empty skips it.
+	// the target is discarded (conversations.py:6208-6212). Required whenever
+	// the target is discarded; an omitted obligation fails closed.
 	Obligation []string
 }
 
@@ -227,11 +231,13 @@ func (s SessionWriter) recordFields(owner string, stored, planned map[string]any
 	}
 	fields := map[string]any{}
 	for key, next := range planned {
-		if previous, ok := logical[key]; !ok || !reflect.DeepEqual(previous, next) {
-			fields[key] = next
+		normalized := wireValue(next)
+		if previous, ok := logical[key]; !ok || !reflect.DeepEqual(previous, normalized) {
+			fields[key] = normalized
 		}
 	}
 	fields["data_protection_level"] = value[string](logical, "data_protection_level")
+	_, transcriptChanged := fields[transcriptField]
 	r := encoder{codec: s.Codec, owner: owner, now: s.Clock.Now(), summaryLane: "batch"}
 	remove, err := r.protect(fields, stored)
 	if err != nil {
@@ -240,6 +246,37 @@ func (s SessionWriter) recordFields(owner string, stored, planned map[string]any
 	for _, field := range remove {
 		fields[field] = nil
 	}
+	if transcriptChanged {
+		fields["home_list_transcript"] = nil
+		fields["home_list_transcript_source_version"] = nil
+	}
 	fields[clientProcessingField] = docstore.DeleteField
 	return fields, nil
+}
+
+// wireValue converts typed rule slices (such as []rules.AssignmentRow) into
+// the []any / map[string]any shapes that decode() and protect() expect.
+func wireValue(value any) any {
+	switch v := value.(type) {
+	case []map[string]any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = wireValue(item)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = wireValue(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = wireValue(item)
+		}
+		return out
+	default:
+		return value
+	}
 }

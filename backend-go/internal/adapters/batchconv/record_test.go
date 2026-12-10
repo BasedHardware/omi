@@ -2,6 +2,7 @@ package batchconv
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"testing"
@@ -9,6 +10,9 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/batchcompare"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -115,6 +119,7 @@ func TestRecordReplacementPythonParity(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
+			var err error
 			binding := RecordBinding{TargetID: c.Binding.TargetID, SegmentIDs: c.Binding.SegmentIDs,
 				Native: c.Binding.Native, Partial: c.Binding.Partial}
 			media := oracleMedia(c)
@@ -294,5 +299,92 @@ func TestReplaceRecordWritesOnceUnderTheFence(t *testing.T) {
 	}
 	if _, err := writer.ReplaceRecord(ctx, a, request); err == nil || ops["record/write"] != 1 {
 		t.Fatalf("tombstoned record accepted a write: %v %v", err, ops)
+	}
+}
+
+func TestRecordFieldsEncodesPlannedTranscriptAndFailsClosedWithoutObligation(t *testing.T) {
+	t.Parallel()
+	const owner = "record-owner"
+	start := time.Unix(1700000400, 0).UTC()
+	binding := RecordBinding{TargetID: "record", SegmentIDs: []string{"unit"}, Native: true}
+	unit := RecordUnit{CaptureAt: float64(start.Unix()), Duration: 6}
+
+	// F2: A discarded target with no obligation reader must fail closed so a
+	// pending restore cannot be bypassed by omitting RecordRequest.Obligation.
+	discardedRow := map[string]any{
+		"id": "record", "status": "completed", "data_protection_level": "standard", "record_lane_owner": "batch_live_v1",
+		"started_at": start, "created_at": start, "finished_at": start.Add(5 * time.Second), "source": "omi",
+		"discarded": true, "relevance_decision": map[string]any{"verdict": "discard", "decided_by": "rule"},
+		"sync_content_revision": int64(3),
+	}
+	_, err := planRecord(RecordPlanInput{
+		OwnerID: owner, Binding: binding, Span: RecordSpan(binding, unit),
+		Incoming: recordTestIncoming(t, owner, unit.CaptureAt, "Batch words."),
+		Now: start.Add(time.Hour), ArrivalAt: start.Add(time.Hour),
+		Policy: rules.AssignmentPolicy{RecordedTime: true, VendorTurns: true, ManualEndMarker: true},
+	}, recordReader{document: func(path string) (rules.AssignmentRow, error) {
+		if path == "conversations/record" {
+			return maps.Clone(discardedRow), nil
+		}
+		return nil, nil
+	}})
+	if !errors.Is(err, rules.AssignmentError("record_obligation_missing")) {
+		t.Fatalf("discarded target without obligation = %v, want record_obligation_missing", err)
+	}
+
+	// F1 + F3: recordFields must convert []rules.AssignmentRow to []any before
+	// protect() so standard & enhanced sealing succeed without the emulator,
+	// and must invalidate home_list_transcript when transcript_segments changes.
+	for _, level := range []string{"standard", "enhanced"} {
+		t.Run(level, func(t *testing.T) {
+			t.Parallel()
+			stored := map[string]any{
+				"id": "record", "status": "completed", "data_protection_level": level, "record_lane_owner": "batch_live_v1",
+				"started_at": start, "created_at": start, "finished_at": start.Add(5 * time.Second), "source": "omi",
+				"sync_content_revision": int64(3), "client_processing": map[string]any{"state": "stale"},
+				"home_list_transcript": "stale preview", "home_list_transcript_source_version": int64(1),
+				"transcript_segments": []any{map[string]any{"id": "provisional", "text": "provisional", "start": 1.5, "end": 4.5,
+					"speaker": "SPEAKER_00", "speaker_id": int64(4), "is_user": false, "person_id": nil}},
+			}
+			plan, err := planRecord(RecordPlanInput{
+				OwnerID: owner, Binding: binding, Span: RecordSpan(binding, unit),
+				Incoming: recordTestIncoming(t, owner, unit.CaptureAt, "Batch words."),
+				Now: start.Add(time.Hour), ArrivalAt: start.Add(time.Hour),
+				Policy: rules.AssignmentPolicy{RecordedTime: true, VendorTurns: true, ManualEndMarker: true},
+			}, recordReader{document: func(path string) (rules.AssignmentRow, error) {
+				if path == "conversations/record" {
+					return maps.Clone(stored), nil
+				}
+				return nil, nil
+			}})
+			if err != nil {
+				t.Fatalf("planRecord: %v", err)
+			}
+			write := plan.Changes["conversations/record"]
+			writer := SessionWriter{Codec: crypt.New("0123456789abcdef0123456789abcdef"), Clock: clock.Fixed{T: start.Add(time.Hour)}}
+			fields, err := writer.recordFields(owner, stored, write.Fields)
+			if err != nil {
+				t.Fatalf("recordFields(%s): %v", level, err)
+			}
+			if fields[clientProcessingField] != docstore.DeleteField {
+				t.Fatalf("client_processing = %#v, want DeleteField", fields[clientProcessingField])
+			}
+			if val, ok := fields["home_list_transcript"]; !ok || val != nil {
+				t.Fatalf("home_list_transcript = %#v (ok=%v), want nil", val, ok)
+			}
+			if val, ok := fields["home_list_transcript_source_version"]; !ok || val != nil {
+				t.Fatalf("home_list_transcript_source_version = %#v (ok=%v), want nil", val, ok)
+			}
+			merged := maps.Clone(stored)
+			maps.Copy(merged, fields)
+			decoded, err := decode(writer.Codec, owner, merged)
+			if err != nil {
+				t.Fatalf("decode(%s): %v", level, err)
+			}
+			segments := asSegments(decoded[transcriptField])
+			if len(segments) != 1 || value[string](asMap(segments[0]), "text") != "Batch words." {
+				t.Fatalf("decoded segments(%s) = %#v", level, segments)
+			}
+		})
 	}
 }
