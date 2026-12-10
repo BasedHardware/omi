@@ -176,6 +176,7 @@ class MeetingLink {
 
 enum DeviceCalendarSyncResult { synced, partial, throttled, inFlight, notConnected, noPermission, unavailable, failed }
 
+typedef DeviceCalendarReconciler = Future<bool> Function(Map<String, dynamic> body, {bool Function()? canSend});
 typedef DeviceCalendarInvoke = Future<Object?> Function(String method, [Object? arguments]);
 typedef DeviceCalendarMeetingPoster = Future<CalendarMeetingPostOutcome> Function(Map<String, dynamic> payload,
     {bool Function()? canSend});
@@ -198,6 +199,7 @@ class DeviceCalendarService {
   static final DeviceCalendarService _instance = DeviceCalendarService._(
     invoke: _invokeChannel,
     postMeeting: postCalendarMeeting,
+    reconcile: reconcileDeviceCalendarMeetings,
     isAvailable: () => Platform.isIOS || Platform.isAndroid,
     calendarSource: () => Platform.isIOS ? 'ios_calendar' : 'android_calendar',
     now: DateTime.now,
@@ -208,11 +210,13 @@ class DeviceCalendarService {
   DeviceCalendarService._({
     required DeviceCalendarInvoke invoke,
     required DeviceCalendarMeetingPoster postMeeting,
+    required DeviceCalendarReconciler reconcile,
     required bool Function() isAvailable,
     required String Function() calendarSource,
     required DateTime Function() now,
   })  : _invoke = invoke,
         _postMeeting = postMeeting,
+        _reconcile = reconcile,
         _isAvailable = isAvailable,
         _calendarSource = calendarSource,
         _now = now;
@@ -221,6 +225,7 @@ class DeviceCalendarService {
   factory DeviceCalendarService.forTesting({
     required DeviceCalendarInvoke invoke,
     required DeviceCalendarMeetingPoster postMeeting,
+    DeviceCalendarReconciler? reconcile,
     bool available = true,
     String calendarSource = 'ios_calendar',
     DateTime Function()? now,
@@ -228,6 +233,7 @@ class DeviceCalendarService {
       DeviceCalendarService._(
         invoke: invoke,
         postMeeting: postMeeting,
+        reconcile: reconcile ?? (_, {canSend}) async => true,
         isAvailable: () => available,
         calendarSource: () => calendarSource,
         now: now ?? DateTime.now,
@@ -239,6 +245,7 @@ class DeviceCalendarService {
 
   final DeviceCalendarInvoke _invoke;
   final DeviceCalendarMeetingPoster _postMeeting;
+  final DeviceCalendarReconciler _reconcile;
   final bool Function() _isAvailable;
   final String Function() _calendarSource;
   final DateTime Function() _now;
@@ -428,6 +435,18 @@ class DeviceCalendarService {
         ),
       );
       if (!isCurrent()) return DeviceCalendarSyncResult.failed;
+      // The snapshot is complete for the window, so the server can mark future meetings the
+      // device no longer has. Best effort: a failure leaves them until the next sync.
+      try {
+        await _reconcile({
+          'calendar_source': source,
+          'window_start': now.toUtc().toIso8601String(),
+          'window_end': now.add(Duration(days: futureDays)).toUtc().toIso8601String(),
+          'live_event_ids': liveIds.toList(),
+        }, canSend: isCurrent);
+      } catch (e) {
+        Logger.debug('Device calendar reconcile failed: ${e.runtimeType}');
+      }
       await state.save();
       if (failed == 0) return DeviceCalendarSyncResult.synced;
       return failed == pending.length ? DeviceCalendarSyncResult.failed : DeviceCalendarSyncResult.partial;

@@ -205,6 +205,32 @@ def test_device_calendar_search_matches_title_notes_and_participants(calendar_to
     assert 'Lunch' not in result
 
 
+def test_search_pages_past_the_newest_page_to_an_older_match(calendar_tools, store):
+    _google_disconnected(calendar_tools)
+    store.integrations['device_calendar'] = {'connected': True}
+    store.meetings = [_meeting(f'Sync {i}', _hour(-2 - i)) for i in range(250)]
+    store.meetings.append(_meeting('Offsite with Riley', _hour(-24 * 30)))
+
+    result = _run(calendar_tools, search_query='Riley')
+
+    assert 'Offsite with Riley' in result
+    assert len(store.list_calls) == 2
+
+
+def test_events_removed_from_the_device_are_not_returned(calendar_tools, store):
+    _google_disconnected(calendar_tools)
+    store.integrations['device_calendar'] = {'connected': True}
+    store.meetings = [
+        _meeting('Standup', _hour(3)),
+        _meeting('Canceled dinner', _hour(5), removed_at=_hour(0)),
+    ]
+
+    result = _run(calendar_tools)
+
+    assert 'Standup' in result
+    assert 'Canceled dinner' not in result
+
+
 def test_not_connected_message_kept_when_no_calendar_is_connected(calendar_tools, store):
     _google_disconnected(calendar_tools)
     store.meetings = [_meeting('Standup', _hour(3))]

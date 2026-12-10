@@ -177,6 +177,41 @@ def list_meetings(
     return meetings
 
 
+def mark_device_meetings_removed(
+    uid: str,
+    calendar_source: str,
+    start_date: datetime,
+    end_date: datetime,
+    live_event_ids: set[str],
+    now: datetime,
+    scan_limit: int = 500,
+) -> int:
+    """Tombstone ``calendar_source`` meetings starting in the window whose event the device no longer has.
+
+    Sets ``removed_at`` (never deletes); a later upsert of the same event clears it. Returns the count marked.
+    """
+    query = (
+        _get_meetings_collection(uid)
+        .where(filter=FieldFilter('start_time', '>=', _to_utc(start_date)))
+        .where(filter=FieldFilter('start_time', '<=', _to_utc(end_date)))
+        .limit(scan_limit)
+    )
+    batch = db.batch()
+    marked = 0
+    for doc in query.stream():
+        raw: object = doc.to_dict()
+        data: Dict[str, Any] = cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
+        if data.get('calendar_source') != calendar_source or data.get('removed_at'):
+            continue
+        if str(data.get('calendar_event_id') or '') in live_event_ids:
+            continue
+        batch.update(doc.reference, {'removed_at': now})
+        marked += 1
+    if marked:
+        batch.commit()
+    return marked
+
+
 def delete_meeting(uid: str, meeting_id: str) -> None:
     """Delete a calendar meeting"""
     _get_meetings_collection(uid).document(meeting_id).delete()
@@ -219,6 +254,8 @@ def get_meetings_in_time_range(uid: str, start_time: datetime, end_time: datetim
     for doc in query.stream():
         raw: object = doc.to_dict()
         data: Dict[str, Any] = cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
+        if data.get('removed_at'):
+            continue
         data['id'] = doc.id
         meetings.append(data)
 

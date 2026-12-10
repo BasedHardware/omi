@@ -41,3 +41,24 @@ Future<CalendarMeetingPostOutcome> postCalendarMeeting(Map<String, dynamic> payl
       return CalendarMeetingPostOutcome.failed;
   }
 }
+
+/// Sends the device's complete event-ID snapshot for one window so the server can mark
+/// future meetings the device no longer has (deleted, canceled, deselected). True when accepted.
+Future<bool> reconcileDeviceCalendarMeetings(Map<String, dynamic> body, {bool Function()? canSend}) async {
+  final result = await executeApi<void>(
+    request: ApiRequest(
+      url: '${Env.apiBaseUrl}v1/calendar/meetings/reconcile',
+      method: 'POST',
+      body: jsonEncode(body),
+    ),
+    canSend: canSend,
+    decode: (_) {},
+  );
+  switch (result) {
+    case ApiSuccess<void>():
+      return true;
+    case ApiFailure<void>(:final problem):
+      Logger.debug('reconcileDeviceCalendarMeetings error ${problem.kind} ${problem.statusCode}');
+      return false;
+  }
+}

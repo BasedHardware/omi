@@ -53,6 +53,15 @@ class _FakeServer {
     posts.add(payload);
     return reply(payload);
   }
+
+  final List<Map<String, dynamic>> reconciles = [];
+  bool reconcileOk = true;
+
+  Future<bool> reconcile(Map<String, dynamic> body, {bool Function()? canSend}) async {
+    reconciles.add(body);
+    if (!reconcileOk) throw StateError('offline');
+    return true;
+  }
 }
 
 Map<String, Object?> _event(String id, String calendarId, DateTime start, {String title = 'Sync', Object? extra}) => {
@@ -77,6 +86,7 @@ void main() {
       DeviceCalendarService.forTesting(
         invoke: native.invoke,
         postMeeting: server.post,
+        reconcile: server.reconcile,
         available: available,
         calendarSource: source,
         now: () => now,
@@ -216,6 +226,20 @@ void main() {
       server.reply = (_) => CalendarMeetingPostOutcome.stored;
       expect(await service().syncUpcomingMeetingsToBackend(force: true), DeviceCalendarSyncResult.synced);
       expect(server.posts.map((p) => p['calendar_event_id']), ['w0']);
+    });
+
+    test('sends the complete future snapshot so removed events can be marked', () async {
+      await service().syncUpcomingMeetingsToBackend();
+      final body = server.reconciles.single;
+      expect(body['calendar_source'], 'ios_calendar');
+      expect(body['window_start'], now.toUtc().toIso8601String());
+      expect(body['window_end'], now.add(const Duration(days: 14)).toUtc().toIso8601String());
+      expect((body['live_event_ids'] as List).toSet(), {'w0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'p1'});
+
+      native.events.removeWhere((e) => e['calendarEventId'] == 'p1');
+      server.reconcileOk = false;
+      expect(await service().syncUpcomingMeetingsToBackend(force: true), DeviceCalendarSyncResult.synced);
+      expect((server.reconciles.last['live_event_ids'] as List).contains('p1'), isFalse);
     });
 
     test('a different account starts with no fingerprints', () async {

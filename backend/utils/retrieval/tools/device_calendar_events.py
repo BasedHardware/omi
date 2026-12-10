@@ -9,6 +9,7 @@ event dicts so the shared renderer formats both sources the same way.
 All functions are blocking (Firestore) and must be called through ``run_blocking``.
 """
 
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -16,10 +17,14 @@ import database.calendar_meetings as calendar_db
 import database.users as users_db
 from utils.conversations.datetime_utils import coerce_utc_datetime
 
+logger = logging.getLogger(__name__)
+
 DEVICE_CALENDAR_KEY = 'device_calendar'
 DEVICE_CALENDAR_SOURCES = frozenset({'ios_calendar', 'android_calendar'})
-# One bounded read per tool call: the phone syncs about two weeks of events at a time.
+# Page size and page cap per tool call. A search pages back through the whole range
+# (up to the cap) so an older match is not hidden behind the newest page.
 DEVICE_MEETING_SCAN_LIMIT = 200
+DEVICE_MEETING_MAX_PAGES = 10
 
 
 def device_calendar_connected(uid: str) -> bool:
@@ -94,6 +99,27 @@ def event_start(event: Dict[str, Any]) -> datetime:
     return parsed or datetime.min.replace(tzinfo=timezone.utc)
 
 
+def _scan_meetings(uid: str, time_min: datetime, time_max: datetime, *, paginate: bool) -> Iterable[Dict[str, Any]]:
+    """Meetings in range, newest first; one page unless ``paginate``, then up to the page cap."""
+    seen: set = set()
+    end = time_max
+    for _ in range(DEVICE_MEETING_MAX_PAGES if paginate else 1):
+        page = calendar_db.list_meetings(uid, start_date=time_min, end_date=end, limit=DEVICE_MEETING_SCAN_LIMIT)
+        fresh = [meeting for meeting in page if meeting.get('id') not in seen]
+        for meeting in fresh:
+            seen.add(meeting.get('id'))
+            yield meeting
+        if len(page) < DEVICE_MEETING_SCAN_LIMIT or not fresh:
+            return
+        oldest = coerce_utc_datetime(page[-1].get('start_time'))
+        if oldest is None:
+            return
+        # Inclusive boundary: meetings sharing the oldest start are re-read and skipped by id.
+        end = oldest
+    if paginate:
+        logger.info('device calendar search stopped at %d pages', DEVICE_MEETING_MAX_PAGES)
+
+
 def read_device_events(
     uid: str,
     time_min: datetime,
@@ -109,9 +135,10 @@ def read_device_events(
     """
     if not device_calendar_connected(uid):
         return None
-    meetings = calendar_db.list_meetings(uid, start_date=time_min, end_date=time_max, limit=DEVICE_MEETING_SCAN_LIMIT)
     events: List[Dict[str, Any]] = []
-    for meeting in meetings:
+    for meeting in _scan_meetings(uid, time_min, time_max, paginate=bool(search_query)):
+        if meeting.get('removed_at'):
+            continue
         if device_only and meeting.get('calendar_source') not in DEVICE_CALENDAR_SOURCES:
             continue
         if search_query and not _matches(meeting, search_query):
