@@ -280,8 +280,10 @@ def find_refunded_canceled_subscriptions(api_key: str, since: int, now: int) -> 
         data: list[dict[str, Any]] = page.get("data", [])
         for refund in data:
             charge: Any = refund.get("charge")
-            invoice: Any = charge.get("invoice") if isinstance(charge, dict) else None
-            subscription_id: Any = invoice.get("subscription") if isinstance(invoice, dict) else None
+            invoice: Any = cast(dict[str, Any], charge).get("invoice") if isinstance(charge, dict) else None
+            subscription_id: Any = (
+                cast(dict[str, Any], invoice).get("subscription") if isinstance(invoice, dict) else None
+            )
             if not isinstance(subscription_id, str) or subscription_id in seen or not charge_fully_refunded(charge):
                 continue
             seen.add(subscription_id)

@@ -31,13 +31,13 @@ def charge_fully_refunded(charge: Any) -> bool:
     return type(amount) is int and amount > 0 and type(refunded) is int and refunded == amount
 
 
-def _bills_period(invoice: Mapping, period_end: int) -> bool:
+def _bills_period(invoice: Mapping[str, Any], period_end: int) -> bool:
     # The plan line and any mid-period upgrade line both end at the subscription's period end.
     lines = (invoice.get('lines') or {}).get('data') or []
     return any((line.get('period') or {}).get('end') == period_end for line in lines)
 
 
-def payments_fully_refunded(paid_invoices: Iterable[Mapping], period_end: int) -> bool:
+def payments_fully_refunded(paid_invoices: Iterable[Mapping[str, Any]], period_end: int) -> bool:
     """The rule itself, over a subscription's paid invoices with ``charge`` expanded. No IO."""
     paid = [
         invoice
@@ -47,7 +47,7 @@ def payments_fully_refunded(paid_invoices: Iterable[Mapping], period_end: int) -
     return bool(paid) and all(charge_fully_refunded(invoice.get('charge')) for invoice in paid)
 
 
-def period_fully_refunded(stripe_sub: Mapping) -> bool:
+def period_fully_refunded(stripe_sub: Mapping[str, Any]) -> bool:
     """Whether every payment for the subscription's current period was fully refunded.
 
     Stripe IO: call off the event loop. A read failure raises, so the webhook is retried rather
@@ -68,7 +68,7 @@ def refunded_subscription_id(charge_id: str) -> str | None:
     """
     try:
         charge = stripe.Charge.retrieve(charge_id, expand=['invoice'])
-    except stripe.error.InvalidRequestError as e:
+    except stripe.InvalidRequestError as e:
         if e.code == 'resource_missing':
             return None
         raise
