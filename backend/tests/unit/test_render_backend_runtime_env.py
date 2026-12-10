@@ -1028,19 +1028,24 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
         ('GO_BATCH_SESSION_EDGE_KEY', 'go-batch-session-edge-key', '1'),
         ('GO_BATCH_SESSION_UID_ALLOWLIST', 'go-batch-session-uid-allowlist', '1'),
     }
+    # #28052: the Superwall custom store events key, version 1, on the roles that report Stripe lifecycle
+    # events (the API webhook, the first-report task handler); the projection pump inherits it from integration.
+    superwall_key = ('SUPERWALL_CUSTOM_STORE_API_KEY', 'SUPERWALL_CUSTOM_STORE_API_KEY', '1')
     pinned = {
         ('services', 'backend'): {
             (_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'),
             settle_older,
             locked_owners,
             recovery_dsn,
+            superwall_key,
         }
         | batch_step0,
         **{
             ('services', name): {settle_older, locked_owners, recovery_dsn} | batch_step0
-            for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration')
+            for name in ('backend-sync', 'backend-sync-backfill')
         },
-        ('services', 'backend-projection-pump'): {settle_older, locked_owners},
+        ('services', 'backend-integration'): {settle_older, locked_owners, recovery_dsn, superwall_key} | batch_step0,
+        ('services', 'backend-projection-pump'): {settle_older, locked_owners, superwall_key},
     }
     prod = _MANIFEST['environments']['prod']
     for kind, baseline in (('services', service_baseline), ('jobs', job_baseline)):
