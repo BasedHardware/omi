@@ -8,6 +8,7 @@ last-delivery-wins.
 """
 
 import logging
+from typing import Any
 
 import stripe
 
@@ -65,7 +66,7 @@ def resolve_stale_paid_snapshot(stripe_sub: dict) -> dict | None:
     if stripe_sub.get('status') not in LIVE_PAID_STATUSES or not isinstance(subscription_id, str):
         return None
     try:
-        live = stripe.Subscription.retrieve(subscription_id).to_dict()
+        live: Any = stripe.Subscription.retrieve(subscription_id).to_dict()
     except Exception as e:
         return _fail_open(
             'unavailable', 'Late subscription event check skipped for %s: %s', subscription_id, type(e).__name__
