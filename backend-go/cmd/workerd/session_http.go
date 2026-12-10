@@ -38,6 +38,8 @@ type sessionHTTP struct {
 	// byok admits uploads whose owner proof claims BYOK funding. When false
 	// (the GO_BATCH_SESSION_BYOK=off kill switch) they are refused with 403.
 	byok bool
+	// nativeRecord admits the native_record and wal kinds (GO_BATCH_SESSION_NATIVE_RECORD).
+	nativeRecord bool
 }
 
 type sessionAudioWire struct {
@@ -54,6 +56,7 @@ type sessionAdmissionWire struct {
 	ContentID string                   `json:"content_id,omitempty"`
 	Keys      []session.IdempotencyKey `json:"chunk_keys"`
 	Chunks    []sessionAudioWire       `json:"chunks"`
+	sessionRecordWire
 }
 
 // sessionOwnerProof is the signed edge claim. Funding is only present on an
@@ -147,6 +150,11 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 			return
 		}
 	}
+	kind, refusal := wire.recordDetails(s.nativeRecord, wire.Chunks)
+	if refusal != 0 {
+		batchComputeError(w, refusal)
+		return
+	}
 	input, spans, validationErr := s.admissionChunks(wire.Chunks, proof.funding)
 	if validationErr != nil {
 		batchComputeError(w, http.StatusUnprocessableEntity)
@@ -157,7 +165,8 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 	var receipt session.UploadReceipt
 	upload := func() error {
 		var err error
-		receipt, err = s.intake.AdmitUpload(ctx, uid, input, session.UploadDetails{Files: wire.Files, Lane: wire.Lane, Keys: wire.Keys, EngineEpoch: wire.Chunks[0].Meta.EngineEpoch, ContentID: wire.ContentID})
+		receipt, err = s.intake.AdmitUpload(ctx, uid, input, session.UploadDetails{Files: wire.Files, Lane: wire.Lane, Keys: wire.Keys, EngineEpoch: wire.Chunks[0].Meta.EngineEpoch, ContentID: wire.ContentID,
+			Kind: kind, RecordRanges: wire.RecordRanges, Finish: wire.Finish})
 		return err
 	}
 	err := s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload)

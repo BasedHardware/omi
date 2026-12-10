@@ -152,6 +152,35 @@ registry still requires the complete set of serving ports.
 | F10. One notes POST across a lost response and a retryable bare 404 during recovery | `TestF10WorkerdRecoversNotesThroughKeyedGateway` |
 | F10. The durable creation time enforces the paid replay cutoff | `TestF10WorkerdRefusesPaidSubmissionAtOriginalJobCutoff` |
 
+## Native recording sessions
+
+`GO_BATCH_SESSION_NATIVE_RECORD` is `on` or `off`; unset or empty is `off`.
+Startup and `workerd preflight` refuse any other value. While it is off, the
+session admission route admits external uploads exactly as before and answers
+403 to a well-formed `native_record` or `wal` admission. Malformed record
+evidence is 422 whatever the setting: an unknown `kind`, `record_ranges` or
+`finish` on an external upload, a record kind without ranges, a `finish` on a
+kind other than `native_record` or naming no listed seal, or a native chunk
+without a trusted conversation target.
+
+When it is on, admission passes `kind`, `record_ranges` and `finish` to the
+session log. A `native_record` session binds the recording conversation it
+names and replaces each settled chunk's span through
+`batchconv.ReplaceRecord`; other kinds publish on the existing session path.
+A finished, drained recording publishes without the debounce, and a promotion
+pass records its Finish once the published revision covers every chunk, so it
+summarizes without the idle wait. A replacement that needs a rollover writes
+nothing, leaves the revision unpublished and is parked for ten minutes
+(`omi_go_batch_session_steps_total{phase="publish",outcome="handoff"}`).
+
+| Rule | Test |
+| --- | --- |
+| Default off; closed values at startup and in preflight | `TestNativeRecordGateIsClosedValuedInConfigAndPreflight` |
+| Record kinds refused while off; external uploads unchanged; malformed evidence is 422 | `TestSessionAdmissionRefusesRecordKindsWhileOffAndKeepsExternalUploads` |
+| Admission, settlement, replacement without the debounce, one promotion | `TestNativeRecordPublishesWithoutDebounceAndPromotesOnce` |
+| A newer Finish or a reseal reopens promotion; an older one is ignored | `TestNativeFinishOrderingReopensPromotionOnlyForNewerFinish` |
+| A rollover writes nothing and is parked | `TestNativeRecordRolloverParksWithoutAnyWrite` |
+
 ## Ordinary sync finalization status
 
 Fresh ordinary sync admission uses the Python rollout cohort and its durable

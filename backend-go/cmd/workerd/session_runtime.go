@@ -35,10 +35,13 @@ type sessionRuntime struct {
 	steps   *prometheus.CounterVec
 	purger  sessionPurger
 	writer  batchconv.SessionWriter
-	outbox  batchfollow.SessionOutbox
-	gpu     sessionGPU
-	vendors map[session.Route]sessionVendor
-	close   func()
+	records *recordPublisher
+	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
+	nativeRecord bool
+	outbox       batchfollow.SessionOutbox
+	gpu          sessionGPU
+	vendors      map[session.Route]sessionVendor
+	close        func()
 }
 
 func migrateSession(ctx context.Context, databaseURL string) error {
@@ -97,6 +100,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	vendors := sessionVendors(lookup, logger)
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(key), vendor: vendors, byok: byok, admitUpload: privacy.Admit,
+		nativeRecord:  cfg.nativeRecord,
 		intake:        session.Intake{Queue: q, Store: store, Objects: objects},
 		observeIntake: func(outcome string) { intakes.WithLabelValues(outcome).Inc() }}
 	compute := batchComputeEndpoint{compute: gpu, pullChunks: gpu.pull,
@@ -125,7 +129,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		closeRuntime()
 		return nil, err
 	}
-	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
+	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger}
+	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, records: records,
+		nativeRecord: cfg.nativeRecord, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
 }
 
 func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.Store) (operations, intakes, steps *prometheus.CounterVec) {
@@ -144,11 +150,12 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	store.ObserveCompleted = func(outcome string, count int) { units.WithLabelValues(outcome).Add(float64(count)) }
 	steps = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_session_steps_total",
 		Help: "Go Batch session publication and summary dispatch attempts by result."}, []string{"phase", "outcome"})
-	for _, phase := range []string{"publish", "summarize"} {
+	for _, phase := range []string{"publish", "summarize", "promote"} {
 		for _, outcome := range []string{"ok", "error"} {
 			steps.WithLabelValues(phase, outcome)
 		}
 	}
+	steps.WithLabelValues("publish", "handoff")
 	registry.MustRegister(operations, intakes, units, steps)
 	return operations, intakes, steps
 }
@@ -249,6 +256,9 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 		})
 	}
 	group.Go(func() { s.tick(ctx, logger, "summary", 10*time.Second, s.summarize) })
+	if s.nativeRecord {
+		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })
+	}
 	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.store.ExpireAuthorized) })
 	group.Go(func() { s.tick(ctx, logger, "privacy_purge", 15*time.Second, s.purger.pass) })
 	group.Go(func() {
@@ -285,6 +295,9 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 	}
 	var passErr error
 	for _, target := range targets {
+		if s.records.skip(target, now) {
+			continue
+		}
 		work, cancel := context.WithTimeout(ctx, 4*time.Second)
 		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
 			return scope.Subject(work, "session.publish", target.ID, func() error {
@@ -292,10 +305,15 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 				if err != nil || refused {
 					return err
 				}
-				return s.store.Publish(work, scope.Admitting(), target.ID, now, s.writer)
+				return s.store.Publish(work, scope.Admitting(), target.ID, now, s.records.writer)
 			})
 		})
 		cancel()
+		if errors.Is(err, batchconv.ErrRecordRollover) {
+			s.records.park(target, now)
+			s.observeHandoff()
+			continue
+		}
 		if !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrAbsent) {
 			s.observeStep("publish", err)
 			passErr = errors.Join(passErr, err)
