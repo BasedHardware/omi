@@ -16038,7 +16038,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get homeLockedSubtitle => 'Güvenle saklandı · okumak için kilidini açın';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Kotanız yenilenene kadar güvenle saklandı';
+  String get homeLockedSubtitleNoPlans => 'Güvenle saklandı · İşlemek için yükseltin';
 
   @override
   String get homeTakingLonger => 'Normalden daha uzun sürüyor';
@@ -16441,6 +16441,18 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'İşlenmeyi bekliyor';
+
+  @override
+  String get heldAudioWaitingStatus => 'İşlenmeyi bekliyor';
+
+  @override
+  String get heldAudioKeptNotice => 'Telefonunuza kaydedildi. Sunucularımız bunu 60 gün saklar.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Şimdi işlemek için yükseltin';
+
+  @override
   String get cloudHeldAudioBody => 'Şimdi İşle, bu ayın dakikalarını kullanır; önce en yeniler işlenir.';
 
   @override
@@ -16463,16 +16475,8 @@ class AppLocalizationsTr extends AppLocalizations {
   String get heldProcessNothingWaiting => 'İşlenecek bekleyen kayıt yok';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Dakikalarınızın yenilenmesi bekleniyor';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Dakikalarınız $date tarihinde yenilendikten sonra ücretsiz işlenir';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date sonrasında ücretsiz işlenir';
   }
 
   @override

@@ -16051,7 +16051,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get homeLockedSubtitle => 'Saugiai išsaugoti · atrakinkite, kad skaitytumėte';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Saugiai išsaugoti, kol atstatomas jūsų limitas';
+  String get homeLockedSubtitleNoPlans => 'Saugiai išsaugoti · pereikite prie aukštesnio plano apdorojimui';
 
   @override
   String get homeTakingLonger => 'Trunka ilgiau nei įprasta';
@@ -16454,6 +16454,18 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Laukiama apdorojimo';
+
+  @override
+  String get heldAudioWaitingStatus => 'Laukiama apdorojimo';
+
+  @override
+  String get heldAudioKeptNotice => 'Išsaugota jūsų telefone. Mūsų serveriai jį saugo 60 dienų.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Atnaujinkite, kad apdorotumėte dabar';
+
+  @override
   String get cloudHeldAudioBody => 'Apdorojant dabar naudojamos šio mėnesio minutės, pradedant nuo naujausių įrašų.';
 
   @override
@@ -16476,16 +16488,8 @@ class AppLocalizationsLt extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nėra laukiančių įrašų, kuriuos būtų galima apdoroti';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Laukiama, kol atsinaujins minutės';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Nemokamai apdorojama, kai $date atnaujinamos jūsų minutės';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Nemokamai apdorojama po $date';
   }
 
   @override

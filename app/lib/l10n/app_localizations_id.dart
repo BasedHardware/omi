@@ -16042,7 +16042,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get homeLockedSubtitle => 'Tersimpan aman · buka kunci untuk membaca';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Tersimpan aman hingga kuota Anda direset';
+  String get homeLockedSubtitleNoPlans => 'Tersimpan aman · upgrade paket untuk memprosesnya';
 
   @override
   String get homeTakingLonger => 'Memakan waktu lebih lama dari biasanya';
@@ -16446,6 +16446,18 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Menunggu pemrosesan';
+
+  @override
+  String get heldAudioWaitingStatus => 'Menunggu pemrosesan';
+
+  @override
+  String get heldAudioKeptNotice => 'Tersimpan di ponsel Anda. Server kami menyimpannya selama 60 hari.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Upgrade untuk memproses sekarang';
+
+  @override
   String get cloudHeldAudioBody => 'Proses Sekarang menggunakan menit bulan ini, dimulai dari rekaman terbaru.';
 
   @override
@@ -16468,16 +16480,8 @@ class AppLocalizationsId extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Tidak ada yang menunggu untuk diproses';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Menunggu menit Anda diperbarui';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Diproses gratis setelah menit Anda diperbarui pada $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Diproses gratis setelah $date';
   }
 
   @override

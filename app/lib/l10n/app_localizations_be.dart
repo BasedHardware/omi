@@ -16064,7 +16064,7 @@ class AppLocalizationsBe extends AppLocalizations {
   String get homeLockedSubtitle => 'Надзейна захавана · разблакуйце, каб прачытаць';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Надзейна захавана, пакуль не абновіцца ваш ліміт';
+  String get homeLockedSubtitleNoPlans => 'Захавана бяспечна · абнавіце для апрацоўкі';
 
   @override
   String get homeTakingLonger => 'Займае больш часу, чым звычайна';
@@ -16468,6 +16468,18 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Чакае апрацоўкі';
+
+  @override
+  String get heldAudioWaitingStatus => 'Чакае апрацоўкі';
+
+  @override
+  String get heldAudioKeptNotice => 'Захавана на вашым тэлефоне. Нашы серверы трымаюць яго 60 дзён.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Абнавіце, каб апрацаваць зараз';
+
+  @override
   String get cloudHeldAudioBody =>
       'Апрацоўка зараз выкарыстоўвае хвіліны гэтага месяца, пачынаючы з самых новых запісаў.';
 
@@ -16491,16 +16503,8 @@ class AppLocalizationsBe extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Няма запісаў, якія чакаюць апрацоўкі';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Чакае абнаўлення вашых хвілін';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Бясплатная апрацоўка пачнецца пасля абнаўлення хвілін $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Бясплатная апрацоўка пачнецца пасля $date';
   }
 
   @override

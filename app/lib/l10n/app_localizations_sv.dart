@@ -16036,7 +16036,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get homeLockedSubtitle => 'Sparas säkert · lås upp för att läsa';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Sparas säkert tills din gräns nollställs';
+  String get homeLockedSubtitleNoPlans => 'Förvaras säkert · uppgradera för att bearbeta';
 
   @override
   String get homeTakingLonger => 'Tar längre tid än vanligt';
@@ -16438,6 +16438,18 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Väntar på bearbetning';
+
+  @override
+  String get heldAudioWaitingStatus => 'Väntar på bearbetning';
+
+  @override
+  String get heldAudioKeptNotice => 'Sparad på din telefon. Våra servrar behåller den i 60 dagar.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Uppgradera för att bearbeta nu';
+
+  @override
   String get cloudHeldAudioBody => 'Bearbeta nu använder månadens minuter, med de senaste inspelningarna först.';
 
   @override
@@ -16460,16 +16472,8 @@ class AppLocalizationsSv extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Inget väntar på att bearbetas';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Väntar på att dina minuter förnyas';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Bearbetas gratis när dina minuter förnyas den $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Bearbetas gratis efter $date';
   }
 
   @override

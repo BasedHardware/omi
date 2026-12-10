@@ -16138,7 +16138,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get homeLockedSubtitle => 'Ασφαλώς αποθηκευμένη · ξεκλειδώστε για ανάγνωση';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Ασφαλώς αποθηκευμένη μέχρι να ανανεωθεί το όριό σας';
+  String get homeLockedSubtitleNoPlans => 'Διατηρούνται με ασφάλεια · αναβαθμίστε για επεξεργασία';
 
   @override
   String get homeTakingLonger => 'Αργεί περισσότερο από το συνηθισμένο';
@@ -16545,6 +16545,18 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Σε αναμονή επεξεργασίας';
+
+  @override
+  String get heldAudioWaitingStatus => 'Σε αναμονή επεξεργασίας';
+
+  @override
+  String get heldAudioKeptNotice => 'Αποθηκευμένο στο τηλέφωνό σας. Οι διακομιστές μας το διατηρούν για 60 ημέρες.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Αναβαθμίστε για άμεση επεξεργασία';
+
+  @override
   String get cloudHeldAudioBody =>
       'Η επεξεργασία τώρα χρησιμοποιεί τα λεπτά αυτού του μήνα, ξεκινώντας από τις νεότερες ηχογραφήσεις.';
 
@@ -16568,16 +16580,8 @@ class AppLocalizationsEl extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Δεν υπάρχει κάτι σε αναμονή για επεξεργασία';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Σε αναμονή της ανανέωσης των λεπτών σας';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Θα υποβληθεί σε επεξεργασία δωρεάν μόλις ανανεωθούν τα λεπτά σας στις $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Θα υποβληθεί σε επεξεργασία δωρεάν μετά τις $date';
   }
 
   @override
