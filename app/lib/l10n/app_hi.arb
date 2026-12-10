@@ -5137,5 +5137,11 @@
     "homeSampleConversationTask": "शुक्रवार 10 बजे पक्का करने के लिए बुधवार तक डेंटल क्लिनिक को कॉल करें",
     "homeSampleConversationLine1": "नमस्ते, डेंटल क्लिनिक से बोल रहे हैं। हमें आपकी गुरुवार की सफाई का समय बदलना होगा।",
     "homeSampleConversationLine2": "शुक्रवार चल सकता है। मैं देखकर आपको वापस कॉल करता हूं।",
-    "homeSampleConversationLine3": "ठीक है। शुक्रवार 10 बजे खाली है। बुधवार तक कॉल करें, हम इसे रख लेंगे।"
+    "homeSampleConversationLine3": "ठीक है। शुक्रवार 10 बजे खाली है। बुधवार तक कॉल करें, हम इसे रख लेंगे।",
+    "captureCheckSttKey": "Check API key",
+    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
+    "captureSttAudioRefused": "Some audio not transcribed",
+    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
+    "capturePhoneWarm": "Phone warm, pausing",
+    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
 }

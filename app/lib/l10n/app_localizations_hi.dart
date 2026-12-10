@@ -17127,4 +17127,25 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'ठीक है। शुक्रवार 10 बजे खाली है। बुधवार तक कॉल करें, हम इसे रख लेंगे।';
+
+  @override
+  String get captureCheckSttKey => 'Check API key';
+
+  @override
+  String get captureCheckSttKeyDetail =>
+      'Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.';
+
+  @override
+  String get captureSttAudioRefused => 'Some audio not transcribed';
+
+  @override
+  String get captureSttAudioRefusedDetail =>
+      'Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.';
+
+  @override
+  String get capturePhoneWarm => 'Phone warm, pausing';
+
+  @override
+  String get capturePhoneWarmDetail =>
+      'Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.';
 }

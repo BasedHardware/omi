@@ -5172,5 +5172,11 @@
     "homeSampleConversationTask": "Ligar para o consultório dentário até quarta para confirmar sexta às 10",
     "homeSampleConversationLine1": "Olá, aqui é do consultório dentário. Precisamos remarcar sua limpeza de quinta-feira.",
     "homeSampleConversationLine2": "Sexta pode dar certo. Vou ver e ligo de volta.",
-    "homeSampleConversationLine3": "Claro. Sexta às 10 está livre. Ligue até quarta e seguramos para você."
+    "homeSampleConversationLine3": "Claro. Sexta às 10 está livre. Ligue até quarta e seguramos para você.",
+    "captureCheckSttKey": "Check API key",
+    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
+    "captureSttAudioRefused": "Some audio not transcribed",
+    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
+    "capturePhoneWarm": "Phone warm, pausing",
+    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
 }

@@ -12643,5 +12643,11 @@
     "homeSampleConversationTask": "Позвати стоматолошку ординацију до среде и потврдити петак у 10",
     "homeSampleConversationLine1": "Добар дан, овде стоматолошка ординација. Морамо да померимо ваше чишћење у четвртак.",
     "homeSampleConversationLine2": "Петак би могао да одговара. Проверићу и позвати вас.",
-    "homeSampleConversationLine3": "Може. Петак у 10 је слободан. Позовите до среде и задржаћемо га."
+    "homeSampleConversationLine3": "Може. Петак у 10 је слободан. Позовите до среде и задржаћемо га.",
+    "captureCheckSttKey": "Check API key",
+    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
+    "captureSttAudioRefused": "Some audio not transcribed",
+    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
+    "capturePhoneWarm": "Phone warm, pausing",
+    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
 }

@@ -5137,5 +5137,11 @@
     "homeSampleConversationTask": "Truca a la clínica dental abans de dimecres per confirmar divendres a les 10",
     "homeSampleConversationLine1": "Hola, et truquem de la clínica dental. Hem de canviar la teva neteja de dijous.",
     "homeSampleConversationLine2": "Divendres em podria anar bé. Ho miro i us torno a trucar.",
-    "homeSampleConversationLine3": "D'acord. Divendres a les 10 està lliure. Truca'ns abans de dimecres i te'l guardem."
+    "homeSampleConversationLine3": "D'acord. Divendres a les 10 està lliure. Truca'ns abans de dimecres i te'l guardem.",
+    "captureCheckSttKey": "Check API key",
+    "captureCheckSttKeyDetail": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
+    "captureSttAudioRefused": "Some audio not transcribed",
+    "captureSttAudioRefusedDetail": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
+    "capturePhoneWarm": "Phone warm, pausing",
+    "capturePhoneWarmDetail": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue."
 }

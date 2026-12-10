@@ -1,0 +1,14 @@
+{"strings": [
+  {"key": "captureCheckSttKey", "en": "Check API key",
+   "description": "Short status on the recording screen and Home live card (must fit one line): the user's own custom speech-to-text service rejected its API key or address, so live transcription is waiting. Audio is still being kept."},
+  {"key": "captureCheckSttKeyDetail", "en": "Your custom speech-to-text service turned down its API key or address. Omi keeps your audio on this phone and tries again every minute. Check the key and address in Settings › Transcription.",
+   "description": "Explanation sheet behind the 'Check API key' status on the Home live card. 'Settings › Transcription' names the app's settings path; keep the › separator."},
+  {"key": "captureSttAudioRefused", "en": "Some audio not transcribed",
+   "description": "Short status on the recording screen and Home live card (must fit one line): the user's custom speech-to-text service refused a piece of audio, so that piece has no live transcript. Recording continues."},
+  {"key": "captureSttAudioRefusedDetail", "en": "Your custom speech-to-text service refused part of this recording, so that part has no live transcript. Omi keeps recording and sends the next part as usual.",
+   "description": "Explanation sheet behind the 'Some audio not transcribed' status on the Home live card."},
+  {"key": "capturePhoneWarm", "en": "Phone warm, pausing",
+   "description": "Short status on the recording screen and Home live card (must fit one line): on-device transcription is briefly paused because the phone is hot. Audio is still being kept."},
+  {"key": "capturePhoneWarmDetail", "en": "Your phone is warm, so Omi pauses on-device transcription for a few minutes to let it cool. Your audio is kept and transcribed once it can continue.",
+   "description": "Explanation sheet behind the 'Phone warm, pausing' status on the Home live card."}
+]}
