@@ -150,6 +150,7 @@ departures that land here:
 | --- | --- | --- | --- |
 | D10 config-read-once | Env read at import and per call (`backend/main.py:139,170-172`) | `b.Env` records every key; `apid -print-env` prints them by unit | `TestPrintEnvListsEveryKeyAUnitReads` (`cmd/apid/main_test.go`) |
 | D4 one implementation per mechanism | The admin-key check exists in `utils/admin_key.py:8` and per-router copies | One authenticator per `AuthClass`, wired once in `auth.go` | `TestEveryWiredAuthClassHasOneAuthenticator` (`cmd/apid/auth_test.go`) |
+| A1 undecided verifier | A certificate fetch failure inside `verify_token` is not an `InvalidIdTokenError`, so it leaves `_resolve_current_user_uid` unhandled (`backend/utils/other/endpoints.py:356-360`) | The Firebase authenticator answers `503 {"detail":{"code":"auth_unavailable","retryable":true}}` with `Retry-After: 1`, reason `auth_unavailable`; it never accepts and never reports a good token as invalid | `TestFirebaseUserAnswersAsPythonsUserDependencyDoes` (`cmd/apid/auth_test.go`), cases "keys unavailable" and "caller cancelled" |
 | registration | One literal every router edits (`backend/app_roles.py:187`) | One file per unit, generated list | `TestMountListIsFresh`; `tools/mountgen` tests |
 
 ## Decision
@@ -181,6 +182,13 @@ checker has never seen. No existing rule is relaxed.
 5. **Docs** (`docs.go`): the unit root `internal/api/<dir>` needs a README (as a family does)
    and `docs/ports/<unit>/DESIGN.md` containing Markdown headings `Implicit state` and
    `Crash and race table` (case-insensitive). `<unit>` matches `<dir>` ignoring hyphens.
+
+6. **A platform package may import its own `rules` subpackage** (`roles.go`). This is the one
+   widening of an existing rule, made when `gp-01-apix`'s stubs were merged: its brief puts the
+   shell's pure parts in `internal/platform/apix/rules`, and the platform rule refused every
+   `rules` import. The queue already has the same allowance; the `rules` role still holds that
+   package to pure standard library, and another platform package's rules stay refused.
+   Rollback: revert the commit and have `apix` inline its rules.
 
 `checkReaderUse` is **not** widened: `ReadGlobal` and `ScanGlobal` are methods of
 `docstore.Store`, not of the unfenced `Reader`, so no new package needs the reader.
@@ -290,9 +298,33 @@ Structural, as the brief requires:
 
 - one fixture test per archcheck rule above that fails without the rule (`tools/archcheck`);
 - `TestMountListIsFresh` and `tools/mountgen`'s own tests;
-- the ownership check run against a scratch branch that strays outside its Owns: command and
-  output are appended below when run;
+- the ownership check run against a scratch commit that strays outside its Owns (below);
 - `make check` green on `go-port/integration` with the reference unit `edge` mounted.
+
+### Ownership check, demonstrated (2026-12-10)
+
+The scratch commit `afb82a8a817` was built with Git plumbing on top of
+`origin/lane/gp-19-folders` (`28fbc64a417`) and never pushed. It adds one file inside the
+lane's Owns (`backend-go/internal/api/folders/extra.go`) and edits two outside it.
+
+```
+$ backend-go/docs/ports/integration/ownscheck.sh gp-19-folders afb82a8a817f1083d4120b33e147811b3018924d
+REFUSED gp-19-folders: outside its Owns: backend-go/cmd/apid/units_gen.go
+REFUSED gp-19-folders: outside its Owns: backend-go/go.mod
+exit=1
+```
+
+Rewritten history, with `seen.tsv` holding the scratch commit as the lane's last seen head
+and the lane's real head offered:
+
+```
+$ backend-go/docs/ports/integration/ownscheck.sh gp-19-folders 28fbc64a4179b27198f8a87482f90f9c90d60251
+REFUSED gp-19-folders: history rewritten: afb82a8a817f1083d4120b33e147811b3018924d (last seen) is not an ancestor of 28fbc64a4179b27198f8a87482f90f9c90d60251
+exit=1
+```
+
+The same script accepts the eleven lane branches pushed at that time except
+`wave0-cloud-harness`, which carries its own copy of `backend-go/parity/units.json`.
 
 ETA: 7 hours of lane time for steps 1 to 5 (archcheck 2.5, mountgen and `cmd/apid` 2.5 once
 `gp-01-apix`'s types are merged, shared additions 1, DESIGN and registry 1), then about 0.75
