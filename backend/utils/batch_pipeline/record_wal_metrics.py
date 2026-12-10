@@ -23,10 +23,57 @@ def deactivate():
 
 
 answers = Counter('omi_record_wal_handoff_answers_total', 'WAL custody answers', ['outcome'])
-pending = _SampleGauge('omi_record_wal_handoff_pending_files', 'Reserved/unsettled WAL originals; capped at 10001')
+settlements = Counter(
+    'omi_record_wal_handoff_settlements_total',
+    'Phase 2 settlement decisions for held WAL originals, by closed outcome',
+    ['outcome'],
+)
+settled_speech_seconds = Counter(
+    'omi_record_wal_handoff_settled_speech_seconds_total',
+    'Phone-copy speech seconds proven heard by the record at settlement',
+)
+pending = _SampleGauge('omi_record_wal_handoff_pending_files', 'Exact count of reserved/unsettled WAL originals')
 pending_bytes = _SampleGauge('omi_record_wal_handoff_pending_bytes', 'Reserved WAL bytes including crash orphans')
 capacity_refusals = Counter(
     'omi_record_wal_handoff_capacity_refusals_total', 'WAL admission stopped by pending quota', ['scope']
+)
+settle_shadow = Counter(
+    'omi_record_wal_settle_shadow_total',
+    'Read-only settle-proof shadow on strict-path uploads: v1 (level) and v2 (level + shape) outcomes',
+    ['v1', 'v2'],
+)
+settle_shadow_skipped = Counter(
+    'omi_record_wal_settle_shadow_skipped_total', 'Settle-proof shadow skipped: another shadow was running'
+)
+settle_shadow_fetch_bytes = Counter(
+    'omi_record_wal_settle_shadow_fetch_bytes_total', 'Record-unit bytes fetched by the settle-proof shadow'
+)
+settle_shadow_seconds = Counter(
+    'omi_record_wal_settle_shadow_seconds_total', 'Wall seconds spent in the settle-proof shadow'
+)
+# Packet-hash diff verdicts (SCA-5807). Named under omi_record_wal_handoff_ so the
+# restricted backend-sync scrape profile keeps them with the other handoff series.
+packet_diff = Counter(
+    'omi_record_wal_handoff_packet_diff_total',
+    'Packet-hash diff verdicts on fresh strict-path coverage checks, by mode and closed state (or skipped_busy)',
+    ['mode', 'state'],
+)
+packet_diff_audio_seconds = Counter(
+    'omi_record_wal_handoff_packet_diff_audio_seconds_total',
+    'Uploaded WAL audio seconds the packet-hash diff found matched or unmatched in live custody',
+    ['mode', 'outcome'],
+)
+# Shadow evidence for removing the decoded-PCM check: what it answered beside each verdict.
+packet_diff_pcm = Counter(
+    'omi_record_wal_handoff_packet_diff_pcm_total',
+    'Decoded-PCM coverage answer beside each packet-hash diff verdict',
+    ['state', 'pcm'],
+)
+packet_diff_seconds = Counter(
+    'omi_record_wal_handoff_packet_diff_seconds_total', 'Wall seconds spent in the packet-hash diff'
+)
+packet_diff_fetch_bytes = Counter(
+    'omi_record_wal_handoff_packet_diff_fetch_bytes_total', 'Live manifest bytes fetched by the packet-hash diff'
 )
 age = _SampleGauge('omi_record_wal_handoff_oldest_age_seconds', 'Age of oldest unsettled original')
 sampled_at = Gauge('omi_record_wal_handoff_sampled_at_seconds', 'Last successful durable backlog sample')

@@ -197,7 +197,7 @@ def test_firestore_probe_is_served_by_every_child_before_parent_merge():
     from database.firestore_document_probe import FIRESTORE_BILLED_READS, FIRESTORE_BILLED_READS_BY_CALLER
 
     FIRESTORE_BILLED_READS.labels('other', 'query', 'unattributed').inc(7)
-    FIRESTORE_BILLED_READS_BY_CALLER.labels('other', 'query', 'tests:batch_export').inc(7)
+    FIRESTORE_BILLED_READS_BY_CALLER.labels('other', 'query', 'tests:batch_export', 'other', 'other').inc(7)
     pages = []
     for index in range(2):
         registry = CollectorRegistry()
@@ -421,7 +421,8 @@ def test_startup_pins_precision_reuses_segmentation_and_owns_one_gpu(monkeypatch
     assert calls == startup_calls
 
 
-def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch):
+@pytest.mark.parametrize('missing_go_setting', [None, 'URL', 'AUDIENCE'])
+def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch, caplog, missing_go_setting):
     captured = {}
     model_worker = SimpleNamespace()
     monkeypatch.setattr(runtime, 'load_worker', lambda artifacts: model_worker)
@@ -431,6 +432,11 @@ def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch):
     monkeypatch.delenv('BATCH_PIPELINE_WORKER_PIPELINE_DEPTH', raising=False)
     monkeypatch.delenv('BATCH_PIPELINE_STAGE_PROFILING_ENABLED', raising=False)
     monkeypatch.delenv('OMI_ENV_STAGE', raising=False)
+    monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_ENABLED', '1' if missing_go_setting else '0')
+    monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_URL', 'https://workerd.invalid')
+    monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_AUDIENCE', 'workerd-test')
+    if missing_go_setting:
+        monkeypatch.setenv('BATCH_PIPELINE_GO_COMPUTE_' + missing_go_setting, ' ')
 
     class Pump:
         def __init__(self, scheduler, worker, **kwargs):
@@ -442,10 +448,7 @@ def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch):
             assert captured['timings'] is model_worker.timings is captured['worker'].timings
             snapshot = captured['capacity']()
             assert snapshot.available_slots == 4 and snapshot.max_item_seconds == 3600
-            assert (
-                not snapshot.shared_with_live
-                and snapshot.limits(snapshot.observed_at, shared_live_enabled=False)[0] == 4
-            )
+            assert snapshot.limits(snapshot.observed_at)[0] == 4
             stop.set()
 
     monkeypatch.setattr(runtime, 'Pump', Pump)
@@ -454,6 +457,7 @@ def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch):
     asyncio.run(runtime.run_process(object(), object(), registry, state))
     assert not state.ready and captured['batch_size'] == 4
     assert captured['flights'] == 2
+    assert ('Go batch compute disabled' in caplog.text) == bool(missing_go_setting)
     # Profiling defaults off outside the dev stage: no histogram is registered.
     assert 'omi_batch_pipeline_stage_seconds' not in [metric.name for metric in registry.collect()]
 
@@ -492,12 +496,12 @@ def test_worker_pipeline_depth_ships_on_and_one_restores_serial_pump(monkeypatch
     assert worker_pipeline_depth() == expected
 
 
-def test_process_refuses_shared_live_before_model_startup(monkeypatch):
+def test_process_refuses_retired_shared_live_pool_kind_before_model_startup(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_POOL_KIND', 'shared_live')
     monkeypatch.delenv('BATCH_PIPELINE_UNIT_SECONDS', raising=False)
     monkeypatch.delenv('BATCH_PIPELINE_PADDED_SECONDS', raising=False)
     monkeypatch.setattr(runtime, 'load_worker', lambda *a: pytest.fail('shared-live loaded local GPU models'))
-    with pytest.raises(ValueError, match='dedicated'):
+    with pytest.raises(ValueError, match='unknown GPU pool kind'):
         asyncio.run(runtime.run_process(object(), object(), CollectorRegistry(), runtime.RuntimeState()))
 
 

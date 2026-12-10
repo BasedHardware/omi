@@ -5,6 +5,7 @@
     python scripts/omi_flags.py show KEY
     python scripts/omi_flags.py preview KEY --active --rollout 5 --platforms ios
     python scripts/omi_flags.py set KEY --rollout 25 --reason "ramp to 25%"
+    python scripts/omi_flags.py set KEY --rollout 0 --reason "rollback" --dry-run
     python scripts/omi_flags.py set KEY --inactive --reason "kill"
     python scripts/omi_flags.py delete KEY --reason "hand back to PostHog"
     python scripts/omi_flags.py history KEY
@@ -13,7 +14,8 @@
 Target: ``--project``/``--database`` or ``OMI_FLAGS_FIRESTORE_PROJECT``/``OMI_FLAGS_FIRESTORE_DATABASE``.
 Writes need the flag project's writer identity (``prod-operator`` tier for prod).
 Only ``kind: posthog`` registry keys can be written; registry ``surfaces`` are
-copied onto the rule. ``experiment`` rows stay on PostHog. ``--mirror-posthog``
+copied onto the rule. ``experiment`` rows stay on PostHog unless their PostHog
+role is ``readout`` (assigned here, PostHog holds the results). ``--mirror-posthog``
 also patches the matching PostHog row (single unconditioned group only) so
 released clients that still read PostHog agree. Runbook:
 ``backend/docs/runbooks/omi-flags.md``.
@@ -23,11 +25,13 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import hashlib
 import json
 import os
 import socket
 import sys
 import urllib.request
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from typing import Any
 
@@ -66,10 +70,15 @@ def load_registry(path: Path = REGISTRY_PATH) -> dict[str, dict[str, Any]]:
 
 
 def registry_entry(registry: dict[str, dict[str, Any]], key: str) -> dict[str, Any]:
+    # A `readout` experiment is assigned here; its PostHog row only holds the Experiment results view.
+    if ((registry.get(key) or {}).get('posthog') or {}).get('role') == 'readout':
+        return registry[key]
     entry = registry.get(key)
     if entry is None:
         raise FlagCliError(f'{key}: not a kind: posthog flag in config/feature-flags.yaml')
-    if entry.get('lifecycle') == 'experiment':
+    # An experiment with a PostHog row stays there until it concludes; one registered without a row
+    # (`posthog.row: absent`) only ever lived in this store, which is the only store new clients read.
+    if entry.get('lifecycle') == 'experiment' and (entry.get('posthog') or {}).get('row') != 'absent':
         raise FlagCliError(f'{key}: experiments stay on PostHog until they conclude')
     return entry
 
@@ -197,6 +206,44 @@ def _print(value: Any) -> None:
     print(json.dumps(value, indent=2, sort_keys=True, default=str))
 
 
+def _print_set_receipt(
+    client: Any,
+    key: str,
+    rule: dict[str, Any],
+    reason: str,
+    current: dict[str, Any] | None,
+    mirror: tuple[int, dict[str, Any]] | None,
+) -> None:
+    target = store.store_target()
+    if target is None:
+        raise FlagCliError('set --project or OMI_FLAGS_FIRESTORE_PROJECT')
+    project, database = target
+    try:
+        plan = store.plan_rule_write(client, key, rule, actor=_actor(), reason=reason, expected=current)
+    except store.StaleRuleError:
+        raise FlagCliError(f'{key}: flag state changed while planning; rerun to re-check it') from None
+    prefix = f'projects/{project}/databases/{database}/documents'
+    writes = [
+        {'operation': 'set', 'document_path': f'{prefix}/{ref.path}', 'fields': fields} for ref, fields in plan.writes
+    ]
+    encoded = json.dumps(writes, sort_keys=True, separators=(',', ':'), default=str, allow_nan=False).encode('utf-8')
+    receipt = {
+        'dry_run': True,
+        'project': project,
+        'database': database,
+        'document_path': writes[0]['document_path'],
+        'before': plan.before,
+        'after': writes[0]['fields'],
+        'previous_version': plan.previous_version,
+        'version': plan.version,
+        'writes': writes,
+        'writes_sha256': hashlib.sha256(encoded).hexdigest(),
+    }
+    if mirror is not None:
+        receipt['posthog_patch'] = {'path': f'feature_flags/{mirror[0]}/', 'body': mirror[1]}
+    _print(receipt)
+
+
 def _targeting_changes(args: argparse.Namespace) -> dict[str, Any]:
     return {
         'active': True if args.active else (False if args.inactive else None),
@@ -251,18 +298,26 @@ def cmd_set(args: argparse.Namespace) -> None:
     rule['deny_uids'] = sorted((set(rule['deny_uids']) | set(args.deny or ())) - set(args.undeny or ()))
     if args.mirror_posthog and rule['platforms']:
         raise FlagCliError('platform targeting cannot be mirrored to PostHog')
+    if args.mirror_posthog and (entry.get('posthog') or {}).get('role') == 'readout':
+        raise FlagCliError(f'{args.key}: its PostHog row is a results view that stays at 0%; nothing to mirror')
     widening = live_preflight.widens_exposure(current, rule)
     reason = live_preflight.override_reason(args.reason, args.accept_not_live)
     if widening:
-        live_preflight.require(args.key, rule['rollout_percentage'], args.accept_not_live)
-    _print({'before': current, 'after': rule})
+        with redirect_stdout(sys.stderr) if args.dry_run else nullcontext():
+            live_preflight.require(args.key, rule['rollout_percentage'], args.accept_not_live)
+    if not args.dry_run:
+        _print({'before': current, 'after': rule})
     mirror = None
     if args.mirror_posthog:
         row = posthog_rows().get(args.key)
         if row is None:
             raise FlagCliError(f'{args.key}: no PostHog row to mirror')
         mirror = (row['id'], posthog_mirror_body(row, rule))
-        _print({'posthog_patch': mirror[1]})
+        if not args.dry_run:
+            _print({'posthog_patch': mirror[1]})
+    if args.dry_run:
+        _print_set_receipt(client, args.key, rule, reason, current, mirror)
+        return
     if not args.yes and input('write? [y/N] ').strip().lower() != 'y':
         print('aborted')
         return
@@ -349,6 +404,7 @@ def main(argv: list[str] | None = None) -> int:
     p_set.add_argument('--accept-not-live')
     p_set.add_argument('--reason', required=True)
     p_set.add_argument('--yes', action='store_true')
+    p_set.add_argument('--dry-run', action='store_true', help='print a JSON write receipt without writing or prompting')
     p_del = sub.add_parser('delete')
     p_del.add_argument('key')
     p_del.add_argument('--reason', required=True)

@@ -4,6 +4,7 @@ import hashlib
 import random
 import uuid
 
+from utils.observability.queue_flow import record_queue_rows
 from database.outbox_cas import mutate
 
 MAX_ATTEMPTS = 4
@@ -28,7 +29,7 @@ def terminal_plan(old, counts, token):
     from utils.observability.reasons import BatchFinalPassOutcome, ReasonFamily, reason_label
 
     row, counts = dict(old), dict(counts)
-    for field in ('terminal_pending', 'repair_after', 'due_at'):
+    for field in ('terminal_pending', 'repair_after', 'due_at', 'retry_after_until'):
         row.pop(field, None)
     if old['outcome'] != 'skipped_ineligible':
         outcome = (
@@ -45,6 +46,10 @@ def claim_plan(old, token, *, now, direct=False):
         return old, ('stale', None)
     if old['outcome']:
         return old, ('terminal', old) if old.get('terminal_pending') else ('stale', None)
+    if direct and old.get('retry_after_until', 0) > now:
+        # A new synchronous delivery must honor the diarizer's Retry-After even
+        # though direct claims may otherwise bypass the ordinary queue backoff.
+        return old, ('early', old)
     if not direct and old['due_at'] > now:
         row = {**old, 'token': uuid.uuid4().hex}
         return row, ('early', row)
@@ -67,6 +72,7 @@ def claim_plan(old, token, *, now, direct=False):
         'lease_until': now + (DIRECT_LEASE_SECONDS if direct else LEASE_SECONDS),
         'repair_after': now + (DIRECT_LEASE_SECONDS if direct else LEASE_SECONDS),
     }
+    row.pop('retry_after_until', None)
     return row, ('claimed', row)
 
 
@@ -112,6 +118,8 @@ class FinalPassRetries:
             return row, (row, True)
 
         row, created = self._mutate(key, create)
+        if created:
+            record_queue_rows('speaker_final_pass', 'in')
         return key, row, created
 
     def start_direct(self, uid, conversation_id, scope_key, dispatch, *, now):
@@ -119,7 +127,8 @@ class FinalPassRetries:
 
         def start(old):
             if old:
-                return claim_plan(old, old['token'], now=now, direct=True)
+                updated, claim = claim_plan(old, old['token'], now=now, direct=True)
+                return updated, (*claim, False)
             # The first synchronous attempt does not spend one of the four
             # subsequent claims. Hold custody through canonical persistence.
             row = dict(
@@ -135,15 +144,22 @@ class FinalPassRetries:
                 lease=uuid.uuid4().hex,
                 outcome=None,
             )
-            return row, ('claimed', row)
+            return row, ('claimed', row, True)
 
-        state, row = self._mutate(key, start)
+        state, row, created = self._mutate(key, start)
+        if created:
+            record_queue_rows('speaker_final_pass', 'in')
+        elif state in ('stale', 'early'):
+            record_queue_rows('speaker_final_pass', 'noop')
         return key, state, row
 
     def claim(self, key, token, *, now):
-        return self._mutate(key, lambda old: claim_plan(old, token, now=now))
+        state, row = self._mutate(key, lambda old: claim_plan(old, token, now=now))
+        if state in ('stale', 'early'):
+            record_queue_rows('speaker_final_pass', 'noop')
+        return state, row
 
-    def settle(self, key, claim, outcome, *, now):
+    def settle(self, key, claim, outcome, *, now, retry_after_seconds=None):
         def finish(old):
             if not old or old['outcome'] or old['lease'] != claim['lease'] or old['token'] != claim['token']:
                 return old, None
@@ -154,13 +170,20 @@ class FinalPassRetries:
                 retry = False
             row = {**old, 'lease': None, 'lease_until': 0}
             if retry:
-                due = now + backoff(old['attempts'])
+                delay = backoff(old['attempts'])
+                if retry_after_seconds is not None:
+                    delay = max(delay, retry_after_seconds)
+                due = now + delay
                 row.update(token=uuid.uuid4().hex, due_at=due, repair_after=due + REPAIR_SECONDS)
+                if retry_after_seconds is not None:
+                    row['retry_after_until'] = now + retry_after_seconds
+                else:
+                    row.pop('retry_after_until', None)
             else:
                 # Keep a content-free reporting obligation until a fenced
                 # reporter takes it. A lost settlement reply must not strand it.
                 row.update(outcome=terminal, terminal_pending=True, repair_after=now + REPAIR_SECONDS)
-                for field in ('due_at', 'uid', 'conversation_id', 'dispatch'):
+                for field in ('due_at', 'retry_after_until', 'uid', 'conversation_id', 'dispatch'):
                     row.pop(field, None)
             return row, row
 
@@ -179,19 +202,23 @@ class FinalPassRetries:
 
         @firestore.transactional
         def report(transaction):
-            old = receipt.get(transaction=transaction, retry=None, timeout=3).to_dict()
+            snapshot = receipt.get(transaction=transaction, retry=None, timeout=3)
+            old = snapshot.to_dict()
             if not old or old['token'] != token or not old.get('terminal_pending'):
-                return False
+                return False, None
             counts = counter.get(transaction=transaction, retry=None, timeout=3).to_dict() or {}
             plan = terminal_plan(old, counts, token)
             if plan is None:
-                return False
+                return False, None
             row, counts = plan
             transaction.set(receipt, row)
             transaction.set(counter, counts)
-            return True
+            return True, getattr(snapshot, 'create_time', None)
 
-        return report(self._client().transaction(max_attempts=1))
+        reported, accepted_at = report(self._client().transaction(max_attempts=1))
+        if reported:
+            record_queue_rows('speaker_final_pass', 'done', accepted_at=accepted_at)
+        return reported
 
     def terminal_counts(self):
         # Fixed-size read, even after all completed receipts leave the repair

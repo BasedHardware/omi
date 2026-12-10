@@ -70,6 +70,8 @@ extension DeviceChunkPersistence on LocalWalSync {
           downloadRingId: ringId,
           downloadSeqStart: start,
           downloadSeqEnd: end,
+          ringPosition:
+              WalSourcePositions.enabled ? WalRingPosition(ringId, start, 0, List.filled(end - start, 0)) : null,
           downloadFileBytes: data.length,
           fileSha256: sha256.convert(data).toString());
       await addExternalWal(marker, admittedGeneration: admittedGeneration);
@@ -100,9 +102,14 @@ extension DeviceChunkPersistence on LocalWalSync {
     int? downloadRingId,
     int? downloadSeqStart,
     int? downloadSeqEnd,
+    List<int>? recordFrameCounts,
+    String? recordingSessionId,
     // Phone-only custody for audio the on-device runner transcribes. Both fields are stamped so
     // repairLegacyImportedCustody keeps the flag and no upload path ever selects the chunk.
     bool phoneOnly = false,
+    // Legacy windowed ring chunks carry no ring id but need a file digest so a
+    // content receipt can be validated (legacy_ring_receipts.dart).
+    bool stampFileDigest = false,
   }) async {
     if (frames.isEmpty) throw StateError('refusing to persist an empty chunk');
     final data = encodeWalFrames(frames);
@@ -131,6 +138,7 @@ extension DeviceChunkPersistence on LocalWalSync {
         } while (await File('${dir.path}/$name').exists());
       }
       await File('${dir.path}/$name').writeAsBytes(data, flush: true);
+      PhoneWorkCounters.walWritten += data.length;
       final fps = source.codec.getFramesPerSecond();
       final wal = Wal(
           codec: codec ?? source.codec,
@@ -145,11 +153,15 @@ extension DeviceChunkPersistence on LocalWalSync {
           seconds: seconds ?? (fps > 0 ? frames.length ~/ fps : 0),
           totalFrames: frames.length,
           originalStorage: originalStorage,
+          recordingSessionId: recordingSessionId,
           downloadRingId: downloadRingId,
           downloadSeqStart: downloadSeqStart,
           downloadSeqEnd: downloadSeqEnd,
+          ringPosition: downloadRingId != null && recordFrameCounts != null && WalSourcePositions.enabled
+              ? WalRingPosition(downloadRingId, downloadSeqStart!, 0, recordFrameCounts)
+              : null,
           downloadFileBytes: downloadRingId != null ? data.length : null,
-          fileSha256: downloadRingId != null ? sha256.convert(data).toString() : null,
+          fileSha256: downloadRingId != null || stampFileDigest ? sha256.convert(data).toString() : null,
           clockRun: clockRun,
           onDeviceOnly: phoneOnly,
           capturedOnDeviceOnly: phoneOnly ? true : null);

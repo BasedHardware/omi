@@ -390,6 +390,7 @@ def _prepare_routed(
                     lid=lid.decision,
                     self_lid=self_lid.language,
                     legacy_file_seconds=file_seconds,
+                    legacy_sync=inputs.legacy_sync,
                 )
             except routing.PendingSelfLid:
                 waiting = True

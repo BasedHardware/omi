@@ -16,7 +16,6 @@ def _warm_formatter_imports():
         'utils.conversations.transcript_for_llm',
         'utils.conversations.render',
         'utils.conversations.mcp_transcript_search',
-        'utils.episodes.incremental',
         'utils.review',
         'utils.mcp_server.helpers',
     ):
@@ -118,7 +117,6 @@ def test_every_transcript_boundary_rejects_high_raw_ids(monkeypatch):
     from utils.conversations.shared_chat import build_bounded_transcript
     from utils.conversations.smart_merge_state import transcript_lines
     from utils.conversations.transcript_chunks import build_transcript_chunks
-    from utils.episodes import incremental, moment_render
     from utils.mcp_server.helpers import conversation_participants, bounded_transcript_segments
     from utils import review
 
@@ -131,7 +129,6 @@ def test_every_transcript_boundary_rejects_high_raw_ids(monkeypatch):
     )
     monkeypatch.setattr(llm, 'get_user_name', lambda *_a, **_kw: 'David')
     monkeypatch.setattr(llm, 'serving_for', lambda *_a: False)
-    monkeypatch.setattr(incremental, 'shadow_or_serve', lambda *_a: False)
     monkeypatch.setattr(render, 'get_user_name', lambda *_a, **_kw: 'David')
     monkeypatch.setattr(
         review.conversations,
@@ -171,8 +168,6 @@ def test_every_transcript_boundary_rejects_high_raw_ids(monkeypatch):
         'action_labels': json.dumps(llm.conversation_action_item_speaker_labels('uid', conversation)),
         'evidence_notes': evidence_compact,
         'evidence_map': json.dumps(evidence_map),
-        'live_notes_and_titles': incremental.render_moment(rows, owner_name='David').text,
-        'moment_packet': moment_render.render_segments(rows)[0],
         'review': review_item.model_dump_json(),
         'task_review': task_review.model_dump_json(),
         'api_speaker_names': json.dumps([s['speaker_name'] for s in payload['transcript_segments']]),
@@ -186,24 +181,6 @@ def test_every_transcript_boundary_rejects_high_raw_ids(monkeypatch):
     }
     for site, output in outputs.items():
         assert '378' not in output and '379' not in output and 'SPEAKER_' not in output, (site, output)
-
-
-def test_live_moments_keep_the_episode_order_and_bound_the_ledger(monkeypatch):
-    from utils.episodes import incremental
-
-    monkeypatch.setattr(incremental, 'shadow_or_serve', lambda *_a: False)
-    first = incremental.render_moment(
-        [dict(row(378), end=5), dict(row(379), end=5)], conversation_id='c', voice_order=[]
-    )
-    second = incremental.render_moment([dict(row(379), end=5)], conversation_id='c', voice_order=first.voice_order)
-    assert second.text == 'Speaker B: hello'
-    assert first.voice_order == second.voice_order
-    flooded = incremental.render_moment(
-        [row(n) for n in range(400, 430)], conversation_id='c', voice_order=first.voice_order
-    )
-    assert len(flooded.voice_order) <= 9
-    assert 'Others' in flooded.text
-    assert all('378' not in token and '379' not in token for token in second.voice_order)
 
 
 def test_many_known_people_do_not_trigger_unnamed_guard(monkeypatch):
@@ -228,33 +205,6 @@ def test_manual_segment_binding_wins_without_promoting_the_cluster():
     )
     display = display_participants(rows, names={'ada': 'Ada'}, evidence=evidence)
     assert [display.label(r) for r in rows] == ['Ada', 'Speaker A']
-
-
-def test_old_live_state_and_model_output_cannot_replay_raw_ids():
-    import json
-    from datetime import datetime, timezone
-    from utils.episodes.state import render_state, parse_update
-    from utils.episodes.service import to_wire
-
-    now = datetime(2026, 10, 1, tzinfo=timezone.utc)
-    episode = {
-        'id': 'episode',
-        'started_at': now,
-        'title': 'Speaker 379 mentions plans',
-        'bullets': ['Speaker 378 paid'],
-        'people': ['Speaker 379'],
-        'speaker_display_order': ['opaque-internal'],
-        'moments': [{'id': 'moment', 'conversation_id': 'c', 'started_at': now, 'heading': 'Speaker 378 speaks'}],
-    }
-    replay = render_state(episode)
-    wire = json.dumps(to_wire(episode), default=str)
-    parsed = parse_update(
-        json.dumps({'title': 'Speaker 379 mentions plans', 'people': ['Speaker 378'], 'bullets': ['Speaker 378 paid']}),
-        known_item_ids=[],
-    )
-    assert parsed.title == 'a speaker mentions plans' and parsed.people == []
-    assert all('378' not in text and '379' not in text and 'opaque-internal' not in text for text in (replay, wire))
-    assert episode['title'] == 'Speaker 379 mentions plans'  # no historical write
 
 
 def test_evidence_packet_and_transcript_share_the_capped_keyspace():

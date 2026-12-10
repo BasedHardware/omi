@@ -118,7 +118,7 @@ void main() {
 
     expect(find.text('Uploads by itself. Conversations fill in as it lands.'), findsOneWidget);
     expect(_dayTexts(tester, '2026-10-18'), ['Today', '2 recordings · 6m', 'Uploading']);
-    expect(_dayTexts(tester, '2026-10-17'), ['Yesterday', '1 recording · 20m', 'Uploaded, awaiting server']);
+    expect(_dayTexts(tester, '2026-10-17'), ['Yesterday', '1 recording · 20m', 'Transcribing']);
     // Uploads go oldest first: the oldest waiting day is next, the rest wait their turn.
     expect(_dayTexts(tester, '2026-10-16').last, 'Queued');
     expect(_dayTexts(tester, '2026-10-14').last, 'Next');
@@ -129,6 +129,33 @@ void main() {
       tester.getTopLeft(find.byKey(const Key('on_the_way_footnote'))).dy,
       greaterThan(tester.getTopLeft(_day('2026-10-14')).dy),
     );
+  });
+
+  testWidgets('a copy the server answers with the record wait is not a day, Next or Queued', (tester) async {
+    Wal refused(DateTime start, int seconds) => _wal(start, seconds, WalStatus.miss)
+      ..noteRecordWait(nowSeconds: _now.millisecondsSinceEpoch ~/ 1000, longestServerHint: true);
+    await _pump(tester, [
+      refused(DateTime(2026, 10, 7, 9), 40 * 60),
+      refused(DateTime(2026, 10, 12, 9), 25 * 60),
+      // One recording the server has not answered that way still waits its turn.
+      _wal(DateTime(2026, 10, 16, 14), 10 * 60, WalStatus.miss),
+    ]);
+
+    expect(_day('2026-10-07'), findsNothing);
+    expect(_day('2026-10-12'), findsNothing);
+    expect(_dayTexts(tester, '2026-10-16'), ['Fri, Oct 16', '1 recording · 10m', 'Next']);
+    expect(find.text('Queued'), findsNothing);
+  });
+
+  testWidgets('only record-wait copies left: nothing is listed as on its way', (tester) async {
+    await _pump(tester, [
+      _wal(DateTime(2026, 10, 7, 9), 40 * 60, WalStatus.miss)
+        ..noteRecordWait(nowSeconds: _now.millisecondsSinceEpoch ~/ 1000, longestServerHint: false),
+    ]);
+
+    expect(find.byKey(const Key('on_the_way_days')), findsNothing);
+    expect(find.text('Next'), findsNothing);
+    expect(find.text('Queued'), findsNothing);
   });
 
   testWidgets('offline, the line says it uploads once back online', (tester) async {
@@ -144,7 +171,7 @@ void main() {
           rejectionReason: WalUploadRejection.invalidCaptureTime),
       _wal(DateTime(2026, 10, 15, 9), 60, WalStatus.unsupportedAudio),
     ]);
-    expect(_dayTexts(tester, '2026-10-18'), ['Today', '1 recording · 4m', 'Uploaded, awaiting server']);
+    expect(_dayTexts(tester, '2026-10-18'), ['Today', '1 recording · 4m', 'Transcribing']);
     expect(_day('2026-10-15'), findsNothing);
     expect(find.textContaining('need attention'), findsNothing);
     expect(find.text('Try Again'), findsNothing);
@@ -164,6 +191,18 @@ void main() {
     expect(_day('1985-09-05'), findsNothing);
     expect(find.textContaining('1985'), findsNothing);
     expect(_dayTexts(tester, 'undated'), ['No date', '1 recording · 3m', 'Next']);
+  });
+
+  testWidgets('future recordings join No date with duration while legitimate days remain', (tester) async {
+    await _pump(tester, [
+      _wal(DateTime(2050, 3, 5, 8), 180, WalStatus.miss),
+      _wal(DateTime(2029, 11, 6, 11), 120, WalStatus.miss),
+      _wal(_now.subtract(const Duration(hours: 1)), 240, WalStatus.uploaded),
+    ]);
+    expect(_day('2050-03-05'), findsNothing);
+    expect(_day('2029-11-06'), findsNothing);
+    expect(_dayTexts(tester, 'undated'), ['No date', '2 recordings · 5m', 'Next']);
+    expect(_dayTexts(tester, '2026-10-18'), ['Today', '1 recording · 4m', 'Transcribing']);
   });
 
   testWidgets('a wearable source outlives its exhausted phone copy and is still counted', (tester) async {
@@ -235,16 +274,22 @@ void main() {
 }
 
 void _heldAllowanceGroup() {
-  testWidgets('uploads parked behind the monthly allowance say when and how, never Transcribing', (tester) async {
+  testWidgets('uploads held by the monthly allowance show a waiting status', (tester) async {
     final renewal = DateTime(2026, 11, 1).millisecondsSinceEpoch ~/ 1000;
     await _pump(tester, [
       _wal(DateTime(2026, 10, 18, 8, 15), 40 * 60, WalStatus.uploaded)..allowanceHeldUntil = renewal,
       _wal(DateTime(2026, 10, 17, 10), 20 * 60, WalStatus.uploaded),
     ]);
-    expect(find.text('Will process on Nov 1 when your minutes renew'), findsOneWidget);
-    expect(find.text('Or process them right away with a plan upgrade'), findsOneWidget);
-    expect(_dayTexts(tester, '2026-10-18').last, 'Processes Nov 1');
-    expect(_dayTexts(tester, '2026-10-17').last, isNot('Processes Nov 1'));
+    final notice = find.byKey(const Key('on_the_way_allowance_held'));
+    expect(find.descendant(of: notice, matching: find.text('Waiting to process')), findsOneWidget);
+    expect(find.descendant(of: notice, matching: find.text('Saved on your phone. Our servers keep it 60\u00a0days.')),
+        findsOneWidget);
+    // The whole row opens the plans; no trailing label squeezes the notice.
+    expect(find.descendant(of: notice, matching: find.text('Upgrade')), findsNothing);
+    expect(find.textContaining('Processes free'), findsNothing);
+    expect(find.textContaining('Nov 1'), findsNothing);
+    expect(_dayTexts(tester, '2026-10-18').last, 'Waiting to process');
+    expect(_dayTexts(tester, '2026-10-17').last, isNot('Waiting to process'));
   });
 
   testWidgets('a held date already past shows no allowance row', (tester) async {

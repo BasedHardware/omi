@@ -832,6 +832,48 @@ void main() {
       monitor.dispose();
     });
 
+    test('a pendant that pauses audio in silence is not declared on a quiet link', () async {
+      final monitor = makeMonitor(withRetry: true);
+      monitor.onCaptureSessionConnected(deviceId: 'pendant-9', source: 'omi', audioPausesInSilence: true);
+      monitor.onBleIngressBytes('pendant-9', 4000);
+
+      now = now.add(const Duration(minutes: 30));
+      monitor.runConnectedWatchdog();
+      await pumpEventQueue();
+
+      expect(forEvent('Capture Wedge Detected'), isEmpty);
+      expect(retriedDevices, isEmpty);
+      expect(monitor.visiblePrompt, isNull);
+      monitor.dispose();
+    });
+
+    test('a pendant that pauses audio in silence is not declared when silent since connect', () async {
+      final monitor = makeMonitor(withRetry: true);
+      monitor.onCaptureSessionConnected(deviceId: 'pendant-9', source: 'omi', audioPausesInSilence: true);
+
+      now = now.add(const Duration(hours: 2));
+      monitor.runConnectedWatchdog();
+      await pumpEventQueue();
+
+      expect(forEvent('Capture Wedge Detected'), isEmpty);
+      expect(retriedDevices, isEmpty);
+      monitor.dispose();
+    });
+
+    test('a pendant that pauses audio in silence still declares bytes sent without a transcript', () async {
+      final monitor = makeMonitor(withRetry: true);
+      final handle =
+          monitor.onCaptureSessionConnected(deviceId: 'pendant-9', source: 'omi', audioPausesInSilence: true);
+      monitor.onSocketBytesSent(handle, 640);
+
+      now = now.add(CaptureWedgeMonitor.connectedNoTranscriptWindow);
+      monitor.runConnectedWatchdog();
+      await pumpEventQueue();
+
+      expect(forEvent('Capture Wedge Detected').single['trigger'], CaptureWedgeMonitor.triggerBytesSentNoTranscript);
+      monitor.dispose();
+    });
+
     test('ingress bytes resuming before five minutes do not declare', () async {
       final monitor = makeMonitor(withRetry: true);
       connectedSession(monitor);

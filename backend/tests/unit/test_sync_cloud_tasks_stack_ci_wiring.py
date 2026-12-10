@@ -20,9 +20,20 @@ from utils.cloud_tasks import DISPATCH_DEADLINE_SECONDS, SYNC_JOB_TASK_PAYLOAD_K
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
-# Keep in lockstep with test_listen_pusher_stack_ci_wiring._BOUNDED_APT_GET:
-# unbounded apt-get is the hang that previously burned this job's timeout.
-_BOUNDED_APT_GET = 'sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10'
+# Keep in lockstep with test_listen_pusher_stack_ci_wiring: unbounded apt-get is
+# the hang that previously burned this job's timeout, and the install must not
+# read the runner's own apt sources - ubuntu-26.04 image 20261207.23.1 can boot
+# with an empty /etc/apt/sources.list.d/ubuntu.sources
+# (actions/runner-images#15501), which fails the install with "no installation
+# candidate". Each step generates its source list and passes an apt config that
+# disables /etc/apt/sources.list.d.
+_APT_ACQUIRE_BOUNDS = '-o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10'
+_REDIS_APT_CONFIG = '-c "$RUNNER_TEMP/redis-apt.conf"'
+_REDIS_APT_UPDATE = f'sudo apt-get {_REDIS_APT_CONFIG} {_APT_ACQUIRE_BOUNDS} update'
+_REDIS_APT_INSTALL = (
+    f'sudo env DEBIAN_FRONTEND=noninteractive apt-get {_REDIS_APT_CONFIG} '
+    f'{_APT_ACQUIRE_BOUNDS} install --yes redis-server'
+)
 
 
 def test_concurrent_lease_probe_holds_stt_instead_of_deferred_full_processing():
@@ -61,9 +72,9 @@ def test_sync_cloud_tasks_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -
 
     assert 'timeout-minutes: 25' in job
     assert 'needs: scope' in job
-    assert "if: needs.scope.outputs.applies == 'true'" in job
+    assert "github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true'" in job
     assert 'uses: actions/setup-python@v6' in job
-    assert 'uses: astral-sh/setup-uv@ecd24dd710f2fb0dca1693a67af11fc4a5c5ec84' in job
+    assert 'uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a' in job
     assert 'uv venv .venv' in job
     assert 'uv pip sync pylock.toml --python .venv/bin/python' in job
     assert 'uses: actions/setup-node@v7' in job
@@ -72,8 +83,9 @@ def test_sync_cloud_tasks_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -
     assert 'npm ci --ignore-scripts' in job
     assert 'uses: actions/setup-java@v5' in job
     assert "java-version: '21'" in job
-    assert f'{_BOUNDED_APT_GET} update' in job
-    assert f'{_BOUNDED_APT_GET} install --yes redis-server' in job
+    assert _REDIS_APT_UPDATE in job
+    assert _REDIS_APT_INSTALL in job
+    assert 'Dir::Etc::sourceparts "-"' in job
     assert 'timeout-minutes: 5' in job
     assert 'npm run test:sync-cloud-tasks-stack:emulator' in job
 

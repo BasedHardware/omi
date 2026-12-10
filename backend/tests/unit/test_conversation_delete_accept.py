@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
@@ -20,12 +21,15 @@ from fastapi.testclient import TestClient
 
 from database import conversation_batch_purge_jobs as purge_jobs
 from database import conversation_tombstones, legal_holds
+from database.account_deletion_projection_fence import ACCOUNT_DELETION_COLLECTION
 from routers import conversations
 from routers import users as users_router
 from utils import cloud_tasks
 from utils.conversations import deletion_batch_purge
+from utils.memory.memory_system import CanonicalApplyStateUnavailable, ensure_canonical_apply_control_state
 from utils.other import storage
 from utils.support import holds
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_conversation_delete_gate_wait import (  # noqa: F401 - fixtures
     GATE_PATH,
     HOLD_PATH,
@@ -97,6 +101,12 @@ def _advance(client, seconds):
 def plane(monkeypatch, gate_client):
     """One in-memory Firestore for rows, tombstones, obligations, the gate and the hold."""
     client = gate_client
+
+    def document(path):
+        collection, document_id = path.split('/', 1)
+        return client.collection(collection).document(document_id)
+
+    monkeypatch.setattr(client, 'document', document, raising=False)
     monkeypatch.setattr(conversation_tombstones, 'db', client)
     monkeypatch.setattr(conversation_tombstones, '_in_transaction', lambda _c, body: body(_Transaction(client)))
     monkeypatch.setattr('database._client.get_firestore_client', lambda: client)
@@ -307,6 +317,57 @@ def test_account_deletion_supersedes_an_accepted_delete(plane, cascade):
     assert _erasure(plane, 'c1') is None
 
 
+@pytest.mark.parametrize('race', [False, True])
+def test_account_deletion_projection_fence_holds_erasure(plane, cascade, monkeypatch, race):
+    plane.docs[GATE_PATH] = _gate_doc()
+    assert _accept_behind_peer(cascade).status_code == 204
+    plane.docs.pop(GATE_PATH)
+    deletion_batch_purge.reconcile_conversation_batch_purges()
+    job, generation, _ = cascade.sent[-1]
+    marker_path = f'{ACCOUNT_DELETION_COLLECTION}/{UID}'
+    marker = {'wipe_status': 'running'}
+    if not race:
+        plane.docs[marker_path] = marker
+
+    def erase(uid, _cid, _sources):
+        # The marker arrives after preflight but before canonical apply.
+        plane.docs[marker_path] = marker
+        client = StrictFirestore({(ACCOUNT_DELETION_COLLECTION, uid): marker})
+        ensure_canonical_apply_control_state(uid, db_client=client)
+        pytest.fail('canonical apply crossed the deletion fence')
+
+    eraser = MagicMock(side_effect=erase)
+    monkeypatch.setattr(conversations, 'erase_accepted_conversation', eraser)
+    cascade.app.include_router(users_router.router)
+    cascade.app.dependency_overrides[users_router.verify_conversation_batch_purge_cloud_tasks_oidc] = lambda: 0
+    before = purge_jobs._now()
+    with TestClient(cascade.app) as client:
+        response = client.post(
+            '/v1/conversations/deletion-batch-purges/run',
+            json={'job_id': job, 'generation': generation, 'kind': 'erasure'},
+        )
+    assert response.status_code == 200 and response.json()['outcome'] == 'held'
+    assert eraser.call_count == int(race)
+    owed = _erasure(plane, 'c1')
+    assert owed['last_outcome'] == 'held' and owed['lease_until'] is None
+    assert owed['due_at'] >= before + timedelta(seconds=purge_jobs.HOLD_RECHECK_SECONDS)
+    assert _hidden(plane, 'c1') and _tombstone(plane, 'c1') and not cascade.erased
+
+
+@pytest.mark.parametrize('failure', ['unreadable', 'malformed'])
+def test_canonical_apply_state_failures_still_fail_erasure(plane, cascade, failure):
+    plane.docs[GATE_PATH] = _gate_doc()
+    assert _accept_behind_peer(cascade).status_code == 204
+    plane.docs.pop(GATE_PATH)
+    deletion_batch_purge.reconcile_conversation_batch_purges()
+    job, generation, _ = cascade.sent[-1]
+    eraser = MagicMock(side_effect=CanonicalApplyStateUnavailable(f'canonical apply control state is {failure}'))
+    with pytest.raises(CanonicalApplyStateUnavailable, match=failure):
+        purge_jobs.run_erasure_job(job, generation, erase=eraser)
+    assert _erasure(plane, 'c1')['last_outcome'] == 'failed'
+    assert _hidden(plane, 'c1') and not cascade.erased
+
+
 def test_reconciler_redrives_a_lost_erasure_task_and_an_old_consumer_cannot_drop_it(plane, cascade):
     plane.docs[GATE_PATH] = _gate_doc()
     assert _accept_behind_peer(cascade).status_code == 204
@@ -485,6 +546,99 @@ def test_free_gate_keeps_the_synchronous_cascade(plane, cascade):
     assert response.status_code == 204
     assert cascade.erased == ['c1'] and _erasure(plane, 'c1') is None
     assert plane.docs.get(f'{purge_jobs.COLLECTION}/{purge_jobs.job_id(UID, "c1")}')  # batch purge armed
+
+
+def test_response_audio_purge_is_owed_before_the_204_and_settled_once_it_succeeds(plane, cascade, monkeypatch):
+    owed_when_purged = []
+
+    def purge(uid, conversation_id, *, source_ids):
+        owed_when_purged.append(_erasure(plane, conversation_id))
+
+    monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', purge)
+    response = _accept_behind_peer(cascade)
+    assert response.status_code == 204 and response.headers['X-Omi-Delete-Outcome'] == 'tombstoned'
+    # Armed before the response, due only after the redrive delay; the successful purge retired it.
+    (owed,) = owed_when_purged
+    assert owed['audio_purge_revision'] and owed['due_at'] > purge_jobs._now()
+    assert _erasure(plane, 'c1') is None
+    assert 'erasure_armed' not in _tombstone(plane, 'c1')
+
+
+@pytest.mark.parametrize('loss', ['purge_failed', 'worker_lost'])
+def test_unfinished_response_audio_purge_stays_owed_and_the_runner_erases_it(plane, cascade, monkeypatch, loss):
+    from database.account_deletion_operational_holds import StoragePrefixPurgeError
+
+    attempts = []
+
+    def purge_fails_once(uid, conversation_id, *, source_ids):
+        attempts.append(conversation_id)
+        if len(attempts) == 1:
+            raise StoragePrefixPurgeError('owner storage list failed in sync: backendError')
+
+    monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', purge_fails_once)
+    if loss == 'worker_lost':
+        attempts.append('lost')  # the worker exits after the 204, before the background purge runs
+        monkeypatch.setattr(conversations, '_delete_privacy_audio_after_response', lambda *a, **k: None)
+    response = _accept_behind_peer(cascade)
+    assert response.status_code == 204 and _conversation_path('c1') not in plane.docs
+    assert _erasure(plane, 'c1') is not None  # the row is gone; its audio is owed, not only logged
+
+    assert _drain_erasures(plane, cascade, passes=1)[0] == []  # not due before the redrive delay
+    _advance(plane, conversations.AUDIO_PURGE_REDRIVE_SECONDS)
+    outcomes, _ = _drain_erasures(plane, cascade, passes=1)
+    assert outcomes == ['erased'] and _erasure(plane, 'c1') is None
+    assert len(attempts) == 2 and attempts[-1] == 'c1'
+
+
+def test_delete_answers_503_when_the_audio_purge_cannot_be_owed(plane, cascade, monkeypatch):
+    monkeypatch.setattr(
+        conversation_tombstones, 'owe_audio_purge', MagicMock(side_effect=ValueError('transaction exhausted'))
+    )
+    response = _accept_behind_peer(cascade)
+    assert response.status_code == 503
+    assert plane.docs.get(_conversation_path('c1')) is not None  # nothing acknowledged; a retry deletes it
+    conversations.delete_privacy_conversation_audio.assert_not_called()
+
+
+def test_settle_leaves_a_later_or_wider_arm_owed(plane):
+    first = conversation_tombstones.owe_audio_purge(UID, 'c1', source_ids=['a'], due_in_seconds=600)
+    second = conversation_tombstones.owe_audio_purge(UID, 'c1', source_ids=['b'], due_in_seconds=600)
+    assert not conversation_tombstones.settle_audio_purge(UID, 'c1', revision=first, source_ids=['a'])
+    assert not conversation_tombstones.settle_audio_purge(UID, 'c1', revision=second, source_ids=['b'])
+    assert _erasure(plane, 'c1')['audio_source_ids'] == ['a', 'b']
+    assert conversation_tombstones.settle_audio_purge(UID, 'c1', revision=second, source_ids=['a', 'b'])
+    assert _erasure(plane, 'c1') is None
+
+
+def test_audio_purge_cannot_retire_a_full_cascade_obligation(plane):
+    revision = conversation_tombstones.owe_audio_purge(UID, 'c1', source_ids=['a'], due_in_seconds=600)
+    assert revision is not None
+    conversation_tombstones.accept_deletion(UID, 'c1')
+
+    assert conversation_tombstones.owe_audio_purge(UID, 'c1', source_ids=['a'], due_in_seconds=600) is None
+    assert not conversation_tombstones.settle_audio_purge(UID, 'c1', revision=revision, source_ids=['a'])
+    assert _erasure(plane, 'c1')['audio_source_ids'] == ['a']
+
+
+def test_audio_purge_cannot_retire_a_job_with_an_active_lease(plane):
+    revision = conversation_tombstones.owe_audio_purge(UID, 'c1', source_ids=[], due_in_seconds=600)
+    assert revision is not None
+    owed = _erasure(plane, 'c1')
+    owed['lease_until'] = datetime.now(timezone.utc) + timedelta(seconds=60)
+
+    assert not conversation_tombstones.settle_audio_purge(UID, 'c1', revision=revision, source_ids=[])
+    assert _erasure(plane, 'c1') is not None
+
+
+def test_failed_response_audio_purge_without_dispatch_only_logs(plane, cascade, monkeypatch):
+    from database.account_deletion_operational_holds import StoragePrefixPurgeError
+
+    monkeypatch.setattr(
+        conversations, 'delete_privacy_conversation_audio', MagicMock(side_effect=StoragePrefixPurgeError('x'))
+    )
+    monkeypatch.setattr(conversations, 'accepts_conversation_deletes', lambda: False)
+    assert _accept_behind_peer(cascade).status_code == 204
+    assert _erasure(plane, 'c1') is None  # dev/local: nothing would ever dispatch it
 
 
 @pytest.mark.parametrize('accepted', [False, True], ids=['response-cleanup', 'accepted-eraser'])

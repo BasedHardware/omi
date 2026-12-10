@@ -1,5 +1,35 @@
 # Workerd deployment
 
+## Session log privacy and staging retention
+
+The Python privacy writers send one best-effort HTTPS notice after commit.
+Set `GO_BATCH_WORKERD_URL` to the private workerd origin and
+`GO_BATCH_WORKERD_AUDIENCE` to the same audience as workerd's
+`GO_BATCH_COMPUTE_AUDIENCE`. Set `GO_BATCH_PRIVACY_SUBJECT` to the numeric
+Google service-account subject of the Python privacy writer. Keep the compute
+worker's subject separate because the privacy endpoint can queue deletions.
+`BATCH_GO_PRIVACY_PUSH_ENABLED=false` disables the notices. Workerd still
+refreshes owners with active or unpublished chunks every 10 minutes, using one
+hashed `batch_pipeline_privacy` document per owner. Keep the
+`go_owner_key` single-field index enabled. Run the workerd migration before
+turning on the session listener.
+
+Purge processing targets completion within one hour. In Managed Prometheus,
+alert when the oldest pending purge reaches 24 hours:
+
+```promql
+max(omi_session_privacy_oldest_pending_purge_age_seconds) >= 86400
+```
+
+In `GO_BATCH_SESSION_BUCKET`, set a GCS lifecycle **Delete** rule with
+**Age = 7 days** and
+`matchesPrefix = ["batch-pipeline/<GO_BATCH_SESSION_NAMESPACE>/session-staging/"]`.
+This prefix contains only session audio and results. Apply the rule to all
+object versions. Verify bucket soft delete and retention settings with the
+storage owner so they do not extend the staging deletion deadline. Check the
+effective lifecycle configuration before enabling intake. This rule is the hard
+stop for staged objects, including results written by a late external worker.
+
 ## Development
 
 The chart follows the backend GKE Helm pattern with a digest-pinned image, pod probes
@@ -89,8 +119,8 @@ backend-go/deploy/workerd/release-identity.sh --digest "$WORKERD_DIGEST" --ref <
 ```
 
 The object is `{backend_go_tree, digest, helm_version, rendered_sha256}`. Pass exactly the `-f` files
-that the matching `helm upgrade --install` passes after `values-prod.yaml`. That means none for
-the baseline install below, and the Release values file for the intake activation. Each install
+that the matching `helm upgrade --install` passes after `values-prod.yaml`. The baseline install
+uses no additional values. Each install
 then has its own identity. `--verify-image` refuses a digest whose `omi.workerd.backend-go-tree`
 label is not `backend_go_tree`. An image published before tree labels passes only when its revision
 label is the exact `--ref` commit. `--check-worktree` refuses unless this checkout's `backend-go/`
@@ -135,59 +165,15 @@ the pinned digest. Port-forward the Deployment on 8080 and 9090 and check `/heal
 and `/metrics`. Verify that the `PodMonitoring` targets are healthy and both
 `omi_queue_stranded_jobs` and `omi_queue_stranded_oldest_due_seconds` are scraped.
 
-### Enable and verify private intake when Release has approval
+### Firestore workload identity
 
-The chart follows the prod diarizer's regional internal Gateway and HTTPRoute pattern.
-It uses a dedicated HTTPS listener because the prod ML Gateway listens on HTTP. Reserve
-a regional internal IP for the Gateway in the GKE VPC, configure private DNS for its exact
-hostname, and provision a same-namespace Kubernetes TLS Secret with a matching certificate
-trusted by the Cloud Run producer. Verify private VPC egress and regional reachability from
-that producer. Provision a dedicated GKE workload identity with Firestore transaction access
-to `based-hardware`, and bind the named Kubernetes service account `prod-omi-workerd` to it.
-[GKE Gateway capabilities](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/gatewayclass-capabilities#httproute)
-
-Apply an additional Release values file with these settings, using the actual provisioned
-names. Keep the pinned digest and production values from the install above.
-
-| Helm value | Release input |
-| --- | --- |
-| `intake.enabled` | `true` |
-| `intake.hostname` | Exact private DNS hostname |
-| `intake.addressName` | Reserved regional private address resource name |
-| `intake.tlsSecretName` | Kubernetes TLS Secret name |
-| `intake.audience` | The exact token audience, use the private HTTPS origin |
-| `intake.caller` | Full runtime service-account email of the Cloud Run notifier |
-| `intake.firestoreServiceAccount` | Dedicated GKE workload's Google service-account email |
-
-Verify `Gateway` is Programmed, the `HTTPRoute` reports Accepted and ResolvedRefs for the
-HTTPS listener, and the Service backend is healthy on `/ready`. From the real Cloud Run
-producer, verify private DNS and TLS, then check that an unsigned POST yields 403 and a
-GET to the exact path yields 405. For each signed probe, use a token minted for the
-configured audience by the allowed runtime service account and a receipt from an
-already-bound fixture in that worker's Firestore project. Release must approve the
-fixture for that environment. It must use a dedicated test account and synthetic data,
-with both the conversation's `episode_id` and its `episode_links` binding already
-populated. Never use customer data. Expect 200 with no writes on replay. Verify that
-requests to a wrong host or path are unrouted. After Release approval, set the producer's `SYNC_EPISODE_INTAKE_ORIGIN` to the
-private HTTPS origin and `WORKER_EPISODE_INTAKE_AUDIENCE` to the value used by workerd. Run
-the eligible Python sync intake flow and verify 200, 204 or an expected stale 409.
-Record responses and metrics without logging tokens, receipts or tenant IDs.
-
-### Roll back
-
-Clear the Python notifier's origin and audience, then apply the baseline chart with
-`intake.enabled=false` to withdraw the route and remove server intake configuration.
-If the worker image also needs reverting, use the last known healthy digest with the
-baseline chart and repeat the rollout and metrics checks. Verify that digest accepts the
-current migration checksums before switching. If there is no compatible prior image,
-leave intake off and fix forward. Preserve the queue database and its rows.
+If workerd needs Firestore, set `firestoreServiceAccount` to its provisioned Google service account. Move the existing identity from `intake.firestoreServiceAccount` to this value when upgrading from the private intake chart.
 
 ### First ordinary finalization cohort
 
 Parallel full finalization can duplicate document writes, integrations and paid calls.
 Go queue guards and keyed model operations deduplicate Go retries. Python has its own
-finalization path. This release keeps Python as sole finalization owner. The intake route
-only repairs an existing binding selected by Python.
+finalization path. This release keeps Python as sole finalization owner.
 
 A future first cohort is one explicitly allowlisted owner on the eligible ordinary sync
 producer. It requires all serving ports, a shared per-conversation ownership fence across
@@ -195,6 +181,47 @@ producers and consumers, and a bounded drain plus fenced handback. To revert tha
 close Go admission, drain or reconcile in-flight work and paid effects, then atomically
 return outstanding conversations to Python under the same fence. Python resumes those
 conversations only after handback. Keep the remainder of traffic on Python throughout.
+
+### Protected queue-erase listener
+
+Keep finalization admission at zero during setup. Release provisions the reserved internal
+IPv4 address and private DNS reachable from the Cloud Run VPC. The DNS name must match a
+certificate trusted by the executor. Mount its `tls.crt` and `tls.key` from a TLS Secret in
+`prod-omi-backend`. Set the protected GitHub Environment variables
+`WORKERD_ERASE_INTERNAL_IP`, `WORKERD_ERASE_TLS_SECRET`, `WORKERD_ERASE_AUDIENCE`,
+and `WORKERD_ERASE_CALLER_SUBJECT` (the executor service account's numeric subject). Enable
+the listener for `workerd-install` with `WORKERD_ERASE_ENABLED=true`. Include this exact
+mapping as the additional release values when computing the identity:
+
+```yaml
+erase:
+  enabled: true
+  loadBalancerIP: "<reserved internal IPv4>"
+  tlsSecret: "<TLS Secret name>"
+  audience: "<approved OIDC audience>"
+  callerSubject: "<executor service-account numeric subject>"
+```
+
+The Service exposes TLS on port 443 through the internal load balancer. Verification must
+read both `FIRESTORE_DATABASE_ID` and `ERASE_FIRESTORE_DATABASE` as `omi-uc1`. Confirm the
+private HTTPS route and the authenticated synthetic erase before applying the separate Python
+activation. The production overlay prepares recovery DSN secret version 2 with the erase flag
+off. For activation, bind the reviewed endpoint `/internal/v1/tenant-erase`, audience,
+recovery schema and queue fingerprint on the Python executor. Then set the environment-level
+`go_queue_erase_required: true`, regenerate the runtime manifest, deploy and verify every
+deletion runtime as described in [the account-deletion runbook](../../docs/account-deletion-erase.md).
+
+For rollback after arming, close and drain Go admission and finish armed deletions before
+deploying `go_queue_erase_required: false`. Verify the flag on all deletion runtimes and drain
+in-flight work from their older revisions. Release can then clear `WORKERD_ERASE_ENABLED`
+and set `WORKERD_ERASE_ROLLBACK_DISARMED=true` for the protected rollback to the recorded
+pre-listener Helm revision. While the listener is enabled, install and rollback must
+preserve its IP, TLS Secret, audience and caller subject. To change any of them, use
+the same executor disarm and listener-off rollback, then install and verify the new
+listener before arming the executor again. Clear the rollback variable after the
+rollback. If no prior
+revision exists, Release uses the reviewed first-install removal procedure after the same
+disarm checks.
 
 ## Chart render tests
 

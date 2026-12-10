@@ -25,9 +25,11 @@ import 'package:omi/backend/schema/person.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/capture_policy.dart';
+import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/conversation_cache_decode.dart';
+import 'package:omi/utils/conversation_cache_encode.dart';
 import 'package:omi/env/physical_qualification.dart';
 
 part 'preferences_memory_deletes.dart';
@@ -37,6 +39,16 @@ typedef CapturePolicyBridge = Future<Object?> Function(String method, Map<String
 class SharedPreferencesUtil {
   static final SharedPreferencesUtil _instance = SharedPreferencesUtil._internal();
   static SharedPreferences? _preferences;
+  static SharedPreferences? get rawPreferences => _preferences;
+
+  static Future<void> enqueueLegacyPauseUpdate(
+    Future<void> Function(SharedPreferences? prefs, bool muted) update,
+  ) {
+    final op = _capturePolicyQueue.then((_) => update(_preferences, _capturePolicyCache.muted));
+    _capturePolicyQueue = op.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return op;
+  }
+
   static FlutterSecureStorage? _secureStorage;
   final _deviceChanges = StreamController<void>.broadcast(sync: true);
   Stream<void> get deviceChanges => _deviceChanges.stream;
@@ -114,6 +126,7 @@ class SharedPreferencesUtil {
     _mirrorNativeAuthToken = mirrorNativeAuthToken ?? Platform.isAndroid;
     await _loadCapturePolicy();
     await _reconcileNativeCapturePolicy();
+    await LegacyPauseWindowStore.reconcileOnStartup(_preferences, muted: _capturePolicyCache.muted);
     if (secureStorage != null) {
       _secureStorage = secureStorage;
       _testSecureFallback = null;
@@ -378,6 +391,7 @@ class SharedPreferencesUtil {
         if (!persisted) {
           throw StateError('Failed to persist capture policy revision ${requested.revision}');
         }
+        if (muted) await LegacyPauseWindowStore.recordPolicyTransition(_preferences, muted: true);
 
         if (nativeMuteFailure != null) {
           Error.throwWithStackTrace(nativeMuteFailure.$1, nativeMuteFailure.$2);
@@ -409,6 +423,7 @@ class SharedPreferencesUtil {
         if (_capturePolicyNextRevision == requested.revision) {
           _capturePolicyCache = requested;
         }
+        if (!muted) await LegacyPauseWindowStore.recordPolicyTransition(_preferences, muted: false);
         return requested;
       } catch (error) {
         // Never let a failed unmute publish an unmuted policy. Preserve a
@@ -694,19 +709,10 @@ class SharedPreferencesUtil {
 
   set backgroundModeEnabled(bool value) => saveBool('backgroundModeEnabled', value);
 
-  // Batch (offline) capture mode: when on, BLE audio is stored to local .bin files
-  // by the native layer instead of being transcribed in real time. Mutually
-  // exclusive with the realtime transcription socket (see CaptureProvider).
+  // Retired Transcribe Later (batch) mode; read natively. Always off after [retireTranscribeLater].
   bool get batchModeEnabled => getBool('batchModeEnabled');
 
   set batchModeEnabled(bool value) => saveBool('batchModeEnabled', value);
-
-  // Phone-mic batch capture marker. false = explicit Transcribe Later (files
-  // named audio_omibatchphone_...), true = automatic offline fallback (files
-  // named audio_omibatchphoneauto_...). Read natively as flutter.phoneBatchAuto.
-  bool get phoneBatchAuto => getBool('phoneBatchAuto');
-
-  set phoneBatchAuto(bool value) => saveBool('phoneBatchAuto', value);
 
   // Transcribe Later: one-shot flag — when set, the native writer finalizes the
   // current file and starts a fresh one (manual "New recording" cut), then clears it.
@@ -719,6 +725,15 @@ class SharedPreferencesUtil {
   bool get batchModeSuspendedForOnboarding => getBool('batchModeSuspendedForOnboarding');
 
   set batchModeSuspendedForOnboarding(bool value) => saveBool('batchModeSuspendedForOnboarding', value);
+
+  /// Transcribe Later is retired (SCA-4440): turns the opt-in off once, before capture starts. What it
+  /// kept stays held by its file marker (`BatchRecordingInfo.holdForUser`). Returns whether it was on.
+  bool retireTranscribeLater() {
+    final wasOn = batchModeEnabled || batchModeSuspendedForOnboarding;
+    if (batchModeEnabled) batchModeEnabled = false;
+    if (batchModeSuspendedForOnboarding) batchModeSuspendedForOnboarding = false;
+    return wasOn;
+  }
 
   // Double tap behavior: 0 = end conversation (default), 1 = pause/mute, 2 = star ongoing conversation
   int get doubleTapAction => getInt('doubleTapAction');
@@ -965,10 +980,6 @@ class SharedPreferencesUtil {
   bool get onboardingCompleted => getBool('onboardingCompleted');
   set onboardingCompleted(bool value) => saveBool('onboardingCompleted', value);
 
-  bool get permissionsCompleted => getBool('permissionsCompleted');
-
-  set permissionsCompleted(bool value) => saveBool('permissionsCompleted', value);
-
   bool get aiConsentGiven => getBool('aiConsentGiven');
 
   set aiConsentGiven(bool value) => saveBool('aiConsentGiven', value);
@@ -1046,6 +1057,32 @@ class SharedPreferencesUtil {
     }
   }
 
+  /// The on-phone audio policy (ruling David 2026-11-29). [localAudioRecent] keeps the last 7 days
+  /// of confirmed audio, up to 2 GB, so recent conversations play from the phone. Empty is the
+  /// legacy behaviour (Auto-Remove Synced Copies) that upgraded installs keep. "Always" is
+  /// [unlimitedLocalStorageEnabled], under either policy.
+  static const localAudioRecent = 'recent';
+  String get localAudioRetention => getString('localAudioRetention');
+  set localAudioRetention(String value) => saveString('localAudioRetention', value);
+
+  /// The 7-day / 2 GB policy governs this install's confirmed audio ("Always" is off).
+  bool get localAudioRecentPolicy => localAudioRetention == localAudioRecent && !unlimitedLocalStorageEnabled;
+
+  /// New installs only: decided on the first launch that runs this build, like
+  /// [migrateAutoRemoveSyncedCopiesDefault]. Not yet onboarded means a new install, which gets the
+  /// 7-day policy; an onboarded install is an upgrade and keeps its current behaviour.
+  Future<void> migrateLocalAudioRetentionDefault() async {
+    const markerKey = 'localAudioRetentionDefaultMigrated';
+    final prefs = _preferences;
+    if (prefs == null) return;
+    if (prefs.getBool(markerKey) ?? false) return;
+    if (!(prefs.getBool('onboardingCompleted') ?? false)) {
+      // Policy first, marker second, so a crash re-runs instead of half-applying.
+      if (!await prefs.setString('localAudioRetention', localAudioRecent)) return;
+    }
+    await prefs.setBool(markerKey, true);
+  }
+
   /// Retention window, in days, for synced phone-local copies.
   int get autoRemoveSyncedCopiesDays => getInt('autoRemoveSyncedCopiesDays', defaultValue: 30);
 
@@ -1075,10 +1112,15 @@ class SharedPreferencesUtil {
 
   set discardedOnlyExplained(bool value) => saveBool('discardedOnlyExplained', value);
 
-  /// When Home last showed the switch-to-yearly row (ms since epoch); it shows at most every 30 days.
-  int get yearlySwitchHomeShownAt => getInt('yearlySwitchHomeShownAt');
+  /// Home's sample conversation is gone for good for [ownerUid] on this device: dismissed, or a real
+  /// conversation arrived. No account means retired.
+  bool homeSampleConversationRetired(String ownerUid) =>
+      ownerUid.isEmpty || getBool(_userScopedKey('homeSampleConversationRetired', ownerUid));
 
-  set yearlySwitchHomeShownAt(int value) => saveInt('yearlySwitchHomeShownAt', value);
+  Future<void> retireHomeSampleConversation(String ownerUid) async {
+    if (ownerUid.isEmpty) return;
+    await saveBool(_userScopedKey('homeSampleConversationRetired', ownerUid), true);
+  }
 
   // Show short conversations - default is false (hidden)
   bool get showShortConversations => getBool('showShortConversations', defaultValue: false);
@@ -1207,21 +1249,29 @@ class SharedPreferencesUtil {
   set preferredSummarizationAppId(String value) => saveString('preferredSummarizationAppId', value);
 
   List<ServerConversation> get cachedConversations {
-    if (getBool('migratedMemories')) {
-      final cachedMemories = getStringList('cachedMemories');
-      if (cachedMemories.isNotEmpty) {
-        cachedConversations = _decodeCachedList('cachedMemories', (json) => ServerConversation.fromJson(json));
-        saveBool('migratedMemories', true);
-      }
-    }
+    final ownerUid = uid;
+    if (ownerUid.isEmpty || cachedConversationsOwner != ownerUid) return [];
     return _excludeConfirmedConversationDeletes(_decodeCachedList('cachedConversations', ServerConversation.fromJson));
   }
 
   set cachedConversations(List<ServerConversation> value) {
     _cachedConversationsGeneration++;
-    final conversations = _excludeConfirmedConversationDeletes(value).map((row) => jsonEncode(row.toJson())).toList();
+    final conversations = encodeConversationCacheSnapshot(_excludeConfirmedConversationDeletes(value));
     saveStringList('cachedConversations', conversations);
+    saveString(_cachedConversationsOwnerKey, uid);
   }
+
+  /// The account [cachedConversations] holds rows for. Every writer sets it after the rows, so a
+  /// write a kill cut short leaves the previous stamp or none, and Home shows the skeleton rather
+  /// than rows of an account that may no longer be signed in.
+  static const String _cachedConversationsOwnerKey = 'cachedConversationsOwner';
+
+  String get cachedConversationsOwner => getString(_cachedConversationsOwnerKey);
+
+  /// Whether Home can count on rows for [ownerUid] before reading them. True only for a cache this
+  /// account wrote: one from before accounts were stamped, or another account's, is not.
+  bool hasCachedConversationsFor(String ownerUid) =>
+      ownerUid.isNotEmpty && cachedConversationsOwner == ownerUid && getStringList('cachedConversations').isNotEmpty;
 
   /// Bumped by every cache write and by [clear]; an older background write
   /// never lands over a newer write or a sign-out clear.
@@ -1232,6 +1282,23 @@ class SharedPreferencesUtil {
   static final _confirmedConversationDeletes = <String>{};
 
   int get conversationCacheSession => _conversationCacheReadSession;
+
+  /// Equal (`==`) between two reads only if [cachedConversations] would return the same rows: every
+  /// write stores a new list object, the counters cover clear and init, and the owner's persisted
+  /// evictions are the deletion filter's input.
+  Object get cachedConversationsRevision {
+    final ownerUid = uid;
+    final p = _preferences;
+    return (
+      _cachedConversationsGeneration,
+      _conversationCacheReadSession,
+      ownerUid,
+      p?.get(_conversationCacheEvictionKey(ownerUid)),
+      p?.get('cachedConversations'),
+      p?.get('cachedMemories'),
+      p?.get('migratedMemories'),
+    );
+  }
 
   bool isConversationDeleteConfirmed(String id) => _confirmedConversationDeletes.contains(id);
 
@@ -1256,19 +1323,30 @@ class SharedPreferencesUtil {
   /// Restore full history off the UI isolate. A cleared/replaced account never
   /// receives an old completion; a racing cache write gets one fresh attempt.
   /// The synchronous getter remains available to compatibility-only callers.
-  Future<List<ServerConversation>> loadCachedConversations() async {
+  Future<List<ServerConversation>> loadCachedConversations({String? expectedOwnerUid}) async {
     final session = _conversationCacheReadSession;
     final ownerUid = uid;
+    bool current() {
+      final expectedOwner = expectedOwnerUid;
+      return session == _conversationCacheReadSession &&
+          uid == ownerUid &&
+          (expectedOwner == null || (expectedOwner == ownerUid && hasCachedConversationsFor(expectedOwner)));
+    }
+
+    if (!current()) return [];
     for (var attempt = 0; attempt < 2; attempt++) {
       final generation = _cachedConversationsGeneration;
-      final legacy = getBool('migratedMemories') && getStringList('cachedMemories').isNotEmpty;
+      // The legacy cache has no account stamp. Only the compatibility reader may migrate it;
+      // production Home reads request an owner and must use the stamped snapshot only.
+      final legacy =
+          expectedOwnerUid == null && getBool('migratedMemories') && getStringList('cachedMemories').isNotEmpty;
       final key = legacy ? 'cachedMemories' : 'cachedConversations';
       final encoded = List<String>.of(getStringList(key));
       var decoded = await offUiIsolate(() => decodeConversationCacheSnapshot(encoded),
           size: encoded.fold<int>(0, (size, value) => size + value.length),
           threshold: cachedConversationsBackgroundDecodeThreshold,
           debugName: 'conversation_cache_decode');
-      if (session != _conversationCacheReadSession || uid != ownerUid) return [];
+      if (!current()) return [];
       if (generation != _cachedConversationsGeneration) {
         if (legacy) return []; // Never retry an old migration over a newer cache writer.
         continue;
@@ -1281,7 +1359,7 @@ class SharedPreferencesUtil {
         // write/clear after its await too.
         final migrationGeneration = generation + 1;
         await cacheConversations(decoded.conversations);
-        if (session != _conversationCacheReadSession || uid != ownerUid) return [];
+        if (!current()) return [];
         if (_cachedConversationsGeneration != migrationGeneration) return [];
         // The old getter reads the just-written modern wire form. Preserve
         // that normalization instead of returning pre-round-trip legacy rows.
@@ -1290,12 +1368,13 @@ class SharedPreferencesUtil {
             size: normalized.fold<int>(0, (size, value) => size + value.length),
             threshold: cachedConversationsBackgroundDecodeThreshold,
             debugName: 'conversation_cache_decode');
-        if (session != _conversationCacheReadSession || uid != ownerUid) return [];
+        if (!current()) return [];
         if (_cachedConversationsGeneration != migrationGeneration) return [];
         await saveBool('migratedMemories', true);
-        if (session != _conversationCacheReadSession || uid != ownerUid) return [];
+        if (!current()) return [];
         if (_cachedConversationsGeneration != migrationGeneration) return [];
       }
+      if (!current()) return [];
       return _excludeConfirmedConversationDeletes(decoded.conversations);
     }
     // Concurrent live rows are reconciled by the provider. Never publish a
@@ -1307,20 +1386,32 @@ class SharedPreferencesUtil {
   static int cachedConversationsBackgroundEncodeThreshold = 20;
 
   /// Same as the [cachedConversations] setter, but encodes a large list off the
-  /// UI isolate. The cache holds full transcripts and is refreshed on resume.
+  /// UI isolate. Rows are stored as Home draws them, without transcripts.
   Future<void> cacheConversations(List<ServerConversation> value) async {
     final generation = ++_cachedConversationsGeneration;
     final session = _conversationCacheReadSession;
     final ownerUid = uid;
+    bool current() => session == _conversationCacheReadSession && uid == ownerUid;
     final snapshot = List<ServerConversation>.of(_excludeConfirmedConversationDeletes(value));
-    final encoded = await offUiIsolate(() => [for (final c in snapshot) jsonEncode(c.toJson())],
+    final encoded = await offUiIsolate(() => encodeConversationCacheSnapshot(snapshot),
         size: snapshot.length,
         threshold: cachedConversationsBackgroundEncodeThreshold,
         debugName: 'conversation_cache_encode');
-    if (generation != _cachedConversationsGeneration || session != _conversationCacheReadSession || uid != ownerUid) {
+    if (generation != _cachedConversationsGeneration || !current()) return;
+    // Remove the old account's stamp before replacing the shared rows. If the app stops after
+    // this point, the rows are unowned and cannot be painted by either account.
+    if (cachedConversationsOwner.isNotEmpty) {
+      if (!await remove(_cachedConversationsOwnerKey) || cachedConversationsOwner.isNotEmpty) {
+        return;
+      }
+    }
+    if (generation != _cachedConversationsGeneration || !current()) return;
+    if (!await saveStringList('cachedConversations', encoded) ||
+        generation != _cachedConversationsGeneration ||
+        !current()) {
       return;
     }
-    await saveStringList('cachedConversations', encoded);
+    if (ownerUid.isNotEmpty) await saveString(_cachedConversationsOwnerKey, ownerUid);
   }
 
   /// Removes a confirmed deletion from both the current cache and any legacy
@@ -1514,6 +1605,12 @@ class SharedPreferencesUtil {
     saveString('speaker_label_last_used_ms', jsonEncode(value));
   }
 
+  /// The conversation player's speed (1×, 1.5× or 2×), kept across conversations. Any other stored
+  /// value plays at 1×.
+  double get playbackSpeed => getDouble('playbackSpeed', defaultValue: 1.0);
+
+  set playbackSpeed(double value) => saveDouble('playbackSpeed', value);
+
   /// The one-time "label all speakers, then tap Done" tip has been shown on this install.
   bool get speakerLabelingTipShown => getBool('speakerLabelingTipShown');
 
@@ -1605,7 +1702,17 @@ class SharedPreferencesUtil {
     calendarEnabled = false;
     _preferences?.remove('cachedMemories');
     if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey('cachedMemories', ownerUid));
+    if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey(_yourDaysCacheKey, ownerUid));
+    _preferences?.remove(_cachedConversationsOwnerKey);
   }
+
+  static const String _yourDaysCacheKey = 'yourDaysCache';
+
+  /// Your days' last answer for [ownerUid]: recap previews and day counts (JSON), never transcripts.
+  String yourDaysCache(String ownerUid) => getString(_userScopedKey(_yourDaysCacheKey, ownerUid));
+
+  Future<bool> setYourDaysCache(String ownerUid, String value) =>
+      saveString(_userScopedKey(_yourDaysCacheKey, ownerUid), value);
 
   String _userScopedKey(String baseKey, String ownerUid) => '$baseKey:$ownerUid';
 

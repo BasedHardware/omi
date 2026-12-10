@@ -110,6 +110,9 @@ class DayStats {
   final int? watchingMinutes;
   final int? proactiveMoments;
 
+  /// Mac screen estimate per clock hour of the recap window. Empty on older recaps.
+  final List<HourMinutes> watchingByHour;
+
   DayStats({
     this.totalConversations = 0,
     this.totalDurationMinutes = 0,
@@ -118,6 +121,7 @@ class DayStats {
     this.actionItemsCreated,
     this.watchingMinutes,
     this.proactiveMoments,
+    this.watchingByHour = const [],
   });
 
   factory DayStats.fromJson(Map<String, dynamic> json) {
@@ -133,6 +137,11 @@ class DayStats {
       actionItemsCreated: generated.actionItemsCreated,
       watchingMinutes: generated.watchingMinutes,
       proactiveMoments: generated.proactiveMoments,
+      watchingByHour: generated.watchingByHour
+              ?.where((h) => h.hour != null)
+              .map((h) => HourMinutes(hour: h.hour!.toLocal(), minutes: h.minutes ?? 0))
+              .toList() ??
+          const [],
     );
   }
 
@@ -174,6 +183,40 @@ class LocationPin {
   }
 }
 
+class HourMinutes {
+  final DateTime hour;
+  final int minutes;
+
+  const HourMinutes({required this.hour, required this.minutes});
+}
+
+/// One conversation a recap summarized, as stored on the recap.
+class RecapConversationRef {
+  final String id;
+  final String title;
+  final String emoji;
+  final DateTime? startedAt;
+  final int durationSeconds;
+
+  const RecapConversationRef({
+    required this.id,
+    this.title = '',
+    this.emoji = '',
+    this.startedAt,
+    this.durationSeconds = 0,
+  });
+
+  factory RecapConversationRef.fromGenerated(wire.GeneratedDailySummaryConversationRef generated) {
+    return RecapConversationRef(
+      id: generated.id ?? '',
+      title: generated.title ?? '',
+      emoji: generated.emoji ?? '',
+      startedAt: generated.startedAt?.toLocal(),
+      durationSeconds: generated.durationSeconds ?? 0,
+    );
+  }
+}
+
 class DailySummary {
   final String id;
   final String date; // YYYY-MM-DD
@@ -206,6 +249,14 @@ class DailySummary {
   // Locations
   final List<LocationPin> locations;
 
+  /// What the recap covers: everything since the previous recap. Null on older,
+  /// calendar-day recaps.
+  final DateTime? windowStart;
+  final DateTime? windowEnd;
+
+  /// The conversations the recap summarized. Empty on older recaps.
+  final List<RecapConversationRef> conversationRefs;
+
   DailySummary({
     required this.id,
     required this.date,
@@ -222,6 +273,9 @@ class DailySummary {
     this.knowledgeNuggets = const [],
     this.memoriesLearned = const [],
     this.locations = const [],
+    this.windowStart,
+    this.windowEnd,
+    this.conversationRefs = const [],
   });
 
   factory DailySummary.fromJson(Map<String, dynamic> json) {
@@ -265,8 +319,20 @@ class DailySummary {
               .toList() ??
           [],
       locations: generated.locations?.map(LocationPin.fromGenerated).toList() ?? [],
+      windowStart: generated.windowStart?.toLocal(),
+      windowEnd: generated.windowEnd?.toLocal(),
+      conversationRefs: generated.conversationRefs
+              ?.map(RecapConversationRef.fromGenerated)
+              .where((ref) => ref.id.isNotEmpty)
+              .toList() ??
+          [],
     );
   }
+
+  bool get hasWindow => windowStart != null && windowEnd != null;
+
+  /// The count the recap's conversation list shows: what it summarized when known.
+  int get conversationCount => conversationRefs.isNotEmpty ? conversationRefs.length : stats.totalConversations;
 
   String get formattedDate {
     final parts = date.split('-');

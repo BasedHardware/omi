@@ -9,55 +9,63 @@ import (
 )
 
 func compareObservations(python, goRun *observation) []difference {
-	diffs, _ := compareObservationsForRun(
+	return compareObservationsForRun(
 		python,
 		goRun,
 		generatedHomeTokenCounts([]replayCase{{Python: python}}, false),
 		generatedHomeTokenCounts([]replayCase{{Go: goRun}}, true),
 	)
-	return diffs
 }
 
-func compareObservationsForRun(python, goRun *observation, pythonTokens, goTokens map[string]int) ([]difference, map[string]attachMemoCheck) {
+func compareObservationsForRun(python, goRun *observation, pythonTokens, goTokens map[string]int) []difference {
 	diffs := []difference{}
-	terminalChecks := terminalMemoChecks(python, goRun)
 	compareValue(&diffs, "/status", python.Status, goRun.Status)
 	compareAdmissions(&diffs, python, goRun)
-	compareDocuments(&diffs, python, goRun, terminalChecks)
+	compareDocuments(&diffs, python, goRun)
 	compareObject(&diffs, "/effects", python.Effects, goRun.Effects)
 	compareObject(&diffs, "/provider_calls", countProviderCalls(python.ProviderCalls), countProviderCalls(goRun.ProviderCalls))
 	compareObject(&diffs, "/webhooks", webhookGroups(python), webhookGroups(goRun))
 	pythonFinalization, goFinalization := finalizationBeforeErasure(&diffs, python, goRun)
 	pairedErasure := pythonFinalization != python && goFinalization != goRun
 	if !pairedErasure {
+		if python.BeforeErasure == nil && goRun.BeforeErasure == nil && python.Effects["erasure"] == nil && goRun.Effects["erasure"] == nil {
+			reviewAssignmentIndexPresence(diffs, python, goRun)
+		}
 		reviewSpeakerDifferences(&diffs, pythonFinalization, goFinalization)
+		reviewClearedSummarySeenBy(diffs, python, goRun, nil, nil)
 	}
 	reviewRuledSyncWrites(&diffs, python, goRun)
-	applyComparisonRules(diffs, python, goRun, pythonTokens, goTokens, terminalChecks == nil)
+	applyComparisonRules(diffs, python, goRun, pythonTokens, goTokens)
 	if pairedErasure {
 		reviewPostErasurePrivacy(diffs, python, goRun, pythonFinalization, goFinalization)
+		if !batchPrivacyWithinBudget(python, goRun) {
+			addDifference(&diffs, "/go/firestore_operations/batch_pipeline_privacy_document_after_erasure", "invalid_operations")
+		}
 		preWipe := []difference{}
-		compareDocuments(&preWipe, pythonFinalization, goFinalization, nil)
+		compareDocuments(&preWipe, pythonFinalization, goFinalization)
+		reviewAssignmentIndexPresence(preWipe, pythonFinalization, goFinalization)
 		reviewSpeakerDifferences(&preWipe, pythonFinalization, goFinalization)
 		reviewRuledSyncWrites(&preWipe, pythonFinalization, goFinalization)
 		pyPreTokens := homeTokenCountsForView(pythonTokens, python, pythonFinalization)
 		goPreTokens := homeTokenCountsForView(goTokens, goRun, goFinalization)
-		applyComparisonRules(preWipe, pythonFinalization, goFinalization, pyPreTokens, goPreTokens, true)
-		validateTimestampEvidence(&preWipe, "python", pythonFinalization)
-		validateTimestampEvidence(&preWipe, "go", goFinalization)
+		applyComparisonRules(preWipe, pythonFinalization, goFinalization, pyPreTokens, goPreTokens)
+		if python.Derived != nil && goRun.Derived != nil {
+			reviewClearedSummarySeenBy(preWipe, pythonFinalization, goFinalization, python.Derived, goRun.Derived)
+		}
+		validateActiveTimestampEvidence(&preWipe, "python", pythonFinalization)
+		validateActiveTimestampEvidence(&preWipe, "go", goFinalization)
 		validateHomeTokenEvidence(&preWipe, "python", pythonFinalization, pyPreTokens)
 		validateHomeTokenEvidence(&preWipe, "go", goFinalization, goPreTokens)
 		validateBinding(&preWipe, "/python", pythonFinalization, false)
 		validateBinding(&preWipe, "/go", goFinalization, true)
-		validateEpisodeAttachMemoEvidence(&preWipe, pythonFinalization, goFinalization)
 		validateReviewedGoOnlyFields(&preWipe, pythonFinalization, goFinalization)
 		for _, diff := range preWipe {
 			diff.Path = "/before_erasure" + diff.Path
 			diffs = append(diffs, diff)
 		}
 	}
-	validateTimestampEvidence(&diffs, "python", python)
-	validateTimestampEvidence(&diffs, "go", goRun)
+	validateActiveTimestampEvidence(&diffs, "python", python)
+	validateActiveTimestampEvidence(&diffs, "go", goRun)
 	validateBatchPrivacyEvidence(&diffs, "python", pythonFinalization)
 	validateBatchPrivacyEvidence(&diffs, "go", goFinalization)
 	validateBatchPrivacyPair(&diffs, pythonFinalization, goFinalization)
@@ -65,49 +73,40 @@ func compareObservationsForRun(python, goRun *observation, pythonTokens, goToken
 	validateHomeTokenEvidence(&diffs, "go", goRun, goTokens)
 	validateBinding(&diffs, "/python", python, false)
 	validateBinding(&diffs, "/go", goRun, true)
-	if terminalChecks == nil {
-		validateEpisodeAttachMemoEvidence(&diffs, python, goRun)
-	} else {
-		for _, side := range []string{"python", "go"} {
-			if check := terminalChecks[side]; !check.Valid {
-				diffs = append(diffs, difference{Path: "/" + side + "/episode_attach_memo", Kind: "invalid_binding", FailureReason: check.FailureReason})
-			}
-		}
-	}
 	validateReviewedGoOnlyFields(&diffs, python, goRun)
-	return diffs, terminalChecks
+	return diffs
 }
 
-func compareDocuments(diffs *[]difference, python, goRun *observation, terminalChecks map[string]attachMemoCheck) {
-	compareValue(diffs, "/conversation", python.Document, goConversation(goRun))
-	compareDerivedDocuments(diffs, python, goRun)
-	if terminalChecks != nil {
-		filtered := (*diffs)[:0]
-		for _, diff := range *diffs {
-			if episodeAttachMemoField(diff.Path, python) && episodeAttachMemoField(diff.Path, goRun) {
-				continue
-			}
-			filtered = append(filtered, diff)
+func compareDocuments(diffs *[]difference, python, goRun *observation) {
+	pyView, goView := withoutRetiredEpisodes(python), withoutRetiredEpisodes(goRun)
+	pyDoc, goDoc := pyView.Document, goConversation(&goView)
+	pyEpisode, goEpisode := objectField(pyDoc, "episode_id"), objectField(goDoc, "episode_id")
+	if pyFields, ok := pyDoc.(map[string]any); ok && pyEpisode != nil && goEpisode == nil {
+		if goFields, ok := goDoc.(map[string]any); ok {
+			pyFields, goFields = maps.Clone(pyFields), maps.Clone(goFields)
+			delete(pyFields, "episode_id")
+			delete(goFields, "episode_id")
+			pyDoc, goDoc = pyFields, goFields
 		}
-		*diffs = filtered
 	}
-	if terminalChecks == nil {
-		validateGoAttachMemoEvidence(diffs, goRun)
+	compareValue(diffs, "/conversation", pyDoc, goDoc)
+	if goEpisode != nil && equalReplayValue(pyEpisode, goEpisode) {
+		addDifference(diffs, "/conversation/episode_id", "unexpected_retired_field")
 	}
+	compareDerivedDocuments(diffs, &pyView, &goView)
 }
 
-func applyComparisonRules(diffs []difference, python, goRun *observation, pythonTokens, goTokens map[string]int, compareAttachMemo bool) {
+func applyComparisonRules(diffs []difference, python, goRun *observation, pythonTokens, goTokens map[string]int) {
 	for i := range diffs {
 		diff := &diffs[i]
-		if compareAttachMemo && diff.Reason == "" {
-			diff.Reason = approvedEpisodeAttachMemoDifference(diff.Path, python, goRun)
-		}
-		if compareAttachMemo && diff.Reason == "" && goRun.EpisodeAttachMemoExpected && !goRun.EpisodeAttachMemoValid &&
-			episodeAttachMemoField(diff.Path, goRun) {
-			diff.FailureReason = "go_attach_memo_invalid"
+		if diff.Reason == "" {
+			diff.Reason = approvedSettledOutboxDifference(diff.Path, python, goRun)
 		}
 		switch diff.Kind {
 		case "different_value":
+			if diff.Reason == "" && diff.Path == "/conversation/structured/emoji" && emptyDiscardEmojis(python, goRun) {
+				diff.Reason = emptyDiscardEmojiReason
+			}
 			if diff.Reason == "" {
 				diff.Reason = approvedTimestampDifference(diff.Path, python, goRun)
 			}
@@ -173,41 +172,6 @@ func compareAdmissions(diffs *[]difference, python, goRun *observation) {
 		}
 		*diffs = append(*diffs, diff)
 	}
-}
-
-func validateGoAttachMemoEvidence(diffs *[]difference, goRun *observation) {
-	if goRun == nil || goRun.EpisodeAttachMemoValid {
-		return
-	}
-	conversation, conversationOK := goRun.Document.(map[string]any)
-	needsMemo := conversationOK && hasDocumentField(conversation, "episode_id") &&
-		conversation["transcript_segments"] != nil
-	linkPath := "users/" + goRun.OwnerID + "/episode_links/" + goRun.ConversationID
-	link := goRun.Derived[linkPath]
-	var hasMemo, hasLiveMemo bool
-	for _, field := range []string{"attach_revision", "attach_completed", "attach_finalized", "attach_owner_id"} {
-		hasMemo = hasMemo || hasDocumentField(link, field)
-		hasLiveMemo = hasLiveMemo || objectField(link, field) != nil
-	}
-	if !hasLiveMemo {
-		switch goRun.EpisodeAttachMemoFailureReason {
-		case "missing_transcript", "transcript_decode_failed", "discarded_without_memo", "content_key_unavailable":
-			// An unkeyable row may omit its memo. A stored memo still needs proof.
-			return
-		}
-	}
-	if !hasMemo && !needsMemo {
-		return
-	}
-	for _, diff := range *diffs {
-		if episodeAttachMemoField(diff.Path, goRun) {
-			return
-		}
-	}
-	path := "/go/derived_documents/" + escapePointer(linkPath) + "/attach_memo_evidence"
-	*diffs = append(*diffs, difference{
-		Path: path, Kind: "invalid_binding", FailureReason: goRun.EpisodeAttachMemoFailureReason,
-	})
 }
 
 // A bound Go fanout key is validated against its own queue and job.
@@ -282,7 +246,7 @@ func validateAdmissionBinding(diffs *[]difference, side string, run *observation
 	if ids.Job == "" || ids.Fanout == "" || run.QueueFanout != ids.Fanout {
 		addDifference(diffs, side+"/admitted", "invalid_binding")
 	}
-	if run.Document != nil && documentField(run, "finalization_job_id") != ids.Job {
+	if run.Document != nil && documentField(run, "finalization_job_id") != ids.Job && (!goSide || !unreadableFoldedStatusBinds(run)) {
 		addDifference(diffs, side+"/conversation/finalization_job_id", "invalid_binding")
 	}
 	if actual := documentField(run, "fanout_key"); (actual != nil || goSide && len(run.Webhooks) > 0) && actual != ids.Fanout {

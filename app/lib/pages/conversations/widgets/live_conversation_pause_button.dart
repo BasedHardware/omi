@@ -10,23 +10,20 @@ import 'package:omi/pages/conversations/widgets/live_capture_card.dart';
 import 'package:omi/pages/conversations/widgets/live_conversation_end_button.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/widgets/footer_glass.dart';
 
 /// Pauses the capture, or resumes one the reader paused: the action of Home's live card.
 Future<void> toggleCapturePause(BuildContext context, CaptureProvider provider) async {
-  final phone = provider.liveCaptureSource == 'phone';
   try {
     OmiHaptics.medium();
     if (provider.isPaused) {
-      await provider.resumeCapture();
-      if (phone && !provider.isPaused) PlatformManager.instance.analytics.phoneMicRecordingStarted();
+      await provider.resumeCapture(source: CaptureMuteSource.liveBar);
     } else {
-      await provider.pauseCapture();
-      if (phone) PlatformManager.instance.analytics.phoneMicRecordingStopped();
+      await provider.pauseCapture(source: CaptureMuteSource.liveBar);
     }
   } catch (_) {
     // Say so rather than leave an unhandled future.
@@ -38,12 +35,7 @@ Future<void> toggleCapturePause(BuildContext context, CaptureProvider provider) 
         onAction: () => toggleCapturePause(context, provider),
       );
     }
-    return;
   }
-  PlatformManager.instance.analytics.recordingMuteToggled(
-    isMuted: provider.isPaused,
-    recordingType: phone ? 'phone_mic' : 'device',
-  );
 }
 
 /// Experimental design: Pause at the start of a live conversation's bar, opposite End. A frosted
@@ -58,11 +50,10 @@ class LiveConversationPauseButton extends StatelessWidget {
 
   /// A pause the reader chose, as Home's live card reads it.
   static bool readerPaused(CaptureProvider capture) {
-    final source = capture.liveCaptureSource;
-    if (source != null && source != 'phone') {
+    if (capture.liveCaptureSource != null) {
       return capture.isPaused && capture.recordingState == RecordingState.pause;
     }
-    return capture.isPhoneMicPaused || capture.isPaused;
+    return capture.isPaused;
   }
 
   static bool _available(CaptureProvider capture) {

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 
@@ -7,12 +8,12 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/backend/http/api/announcements.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/announcements/changelog_sheet.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
 import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/pages/goals/goals_page.dart';
 import 'package:omi/pages/memories/page.dart';
-import 'package:omi/pages/onboarding/speech_profile_widget.dart';
 import 'package:omi/pages/payments/payments_page.dart';
 import 'package:omi/pages/referral/referral_page.dart';
 import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
@@ -39,7 +40,7 @@ import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
 import 'package:omi/pages/settings/usage_page.dart';
 import 'package:omi/pages/settings/voice_settings_page.dart';
-import 'package:omi/ui/ui.dart';
+import 'package:omi/pages/voice_profile/voice_profile_page.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -75,7 +76,8 @@ Future<void> openSettingsDestination(BuildContext context, SettingsDestination d
       PlatformManager.instance.analytics.track('Settings Upgrade Row Tapped');
       final usage = context.read<UsageProvider>();
       if (usage.subscription?.trialEligible == true && usage.subscription?.subscription.plan.isPaid != true) {
-        await routeToPage(context, const TrialPaywallPage(source: 'settings'));
+        final bought = await routeToPage(context, const TrialPaywallPage(source: 'settings'));
+        if (bought != true && context.mounted) await NewOwnerCloseOffer.showAfterClose(context, source: 'settings');
       } else {
         await routeToPage(context, const UsagePage());
       }
@@ -105,6 +107,8 @@ Future<void> openSettingsDestination(BuildContext context, SettingsDestination d
       await openVoiceProfile(context);
     case SettingsDestination.people:
       await routeToPage(context, const UserPeoplePage());
+    case SettingsDestination.activityLog:
+      await openActivityLog(context, source: 'settings');
     case SettingsDestination.deleteAccount:
       PlatformManager.instance.analytics.pageOpened('Profile Delete Account Dialog');
       await routeToPage(context, const DeleteAccount());
@@ -154,24 +158,12 @@ Future<void> openConnectAgent(BuildContext context) async {
 /// bottom of Connect an Agent.
 final developerHomeUrl = Uri.parse('https://app.omi.me/developers');
 
-/// The one voice-profile flow: the guided introduction (#14514), where sentence starters become
-/// the voice sample, memories and a goal. Every entry point opens it, with or without an existing
-/// voice profile; the older question-based redo page is no longer reachable (see the PR notes).
-Future<void> openVoiceProfile(BuildContext context) async {
+/// The one voice-profile flow, from Settings and Home's "Teach Omi your voice" card: the same
+/// free-talk capture as first run (`TeachVoiceView`), on its own page. It records a real
+/// conversation and replaces the voice profile, with or without an existing one.
+Future<bool?> openVoiceProfile(BuildContext context, {VoiceProfileEntry entry = VoiceProfileEntry.settings}) async {
   PlatformManager.instance.analytics.pageOpened('Profile Speech Profile');
-  await routeToPage(
-    context,
-    Builder(
-      builder: (routeContext) => Scaffold(
-        appBar: AppBar(leading: const OmiBackButton()),
-        body: SpeechProfileWidget(
-          flowSource: 'settings',
-          goNext: () => Navigator.of(routeContext).pop(),
-          onSkip: () => Navigator.of(routeContext).pop(),
-        ),
-      ),
-    ),
-  );
+  return await routeToPage(context, VoiceProfilePage(entry: entry)) as bool?;
 }
 
 /// Help center languages (checked 2026-09-24); any other app language opens English.

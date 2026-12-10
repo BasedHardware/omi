@@ -25,13 +25,18 @@ from config.batch_conversation_speakers import (
     append_conflicting_units_enabled,
     keep_resolved_on_partial_enabled,
     split_mixed_segments_enabled,
-    v3_sources_enabled,
     BATCH_CONVERSATION_SCOPE,
     batch_unit_scope,
     final_pass_enabled_for,
     recurring_enabled_for,
 )
-from database.batch_final_pass import load_reference, ReferenceUnavailable, source_recording_fence
+from database.batch_final_pass import (
+    load_reference,
+    ReferenceUnavailable,
+    receipt_sources,
+    source_epoch,
+    source_recording_fence,
+)
 from database import recurring_voices
 from utils.observability.recurring_voices import identity_speech
 from utils.speakers.recurring_voices import near_misses
@@ -50,6 +55,7 @@ from utils.conversations.final_pass_errors import error_details
 from utils.conversations import final_pass_split as splitting
 from utils.conversations.final_pass_dependencies import transient_cause
 from utils.conversations.final_pass_pyannote import run_final_pass, OUTCOMES, OWNER_DELTA
+from utils.conversations.speaker_resolution_inputs import owner_comparison_receipt
 from utils.manual_speaker_assignments import manual_owner_reserved
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import BatchFinalPassOutcome, ReasonFamily, reason_label
@@ -160,6 +166,7 @@ class FinalPassResult(TypedDict, total=False):
     partial_resolution: str
     split_segments: int
     split_refusals: dict[str, int]
+    retry_after_seconds: int | None
 
 
 def record_final_pass_failure(outcome: str, **details) -> FinalPassResult:
@@ -263,23 +270,6 @@ def _assemble(stream):
     return memoryview(pcm)[:used].toreadonly(), words, checks
 
 
-def receipt_sources(conversation) -> tuple[str, ...]:
-    """Recordings a conversations-v3 row was built from: their projection receipts are this row's (empty when
-    ``BATCH_FINAL_PASS_V3_SOURCES_ENABLED`` is false)."""
-    if not v3_sources_enabled():
-        return ()
-    return tuple(sorted({str(rid) for rid in (getattr(conversation, 'v3_recording_ids', None) or []) if rid}))
-
-
-def _epoch(value) -> float:
-    if isinstance(value, datetime):
-        return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).timestamp()
-    if isinstance(value, (int, float)):
-        return float(value)
-    parsed = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
-    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).timestamp()
-
-
 def _subtract(start: float, end: float, holes) -> list[tuple[float, float]]:
     pieces = [(start, end)]
     for left, right in sorted(holes):
@@ -309,10 +299,12 @@ def source_scope(uid, conversation) -> SourceScope | None:
         claims = [c for c in recording.get('claims') or [] if c.get('conversation_id') == conversation.id]
         if not claims:
             raise ReferenceUnavailable('skipped_merged')
-        deleted = [(_epoch(d['start']), _epoch(d['end'])) for d in recording.get('deleted_spans') or []]
+        deleted = [(source_epoch(d['start']), source_epoch(d['end'])) for d in recording.get('deleted_spans') or []]
         for claim in claims:
-            intervals.extend(_subtract(_epoch(claim['start']), _epoch(claim['end']), deleted))
-        evidence.append((rid, sorted((_epoch(c['start']), _epoch(c['end'])) for c in claims), sorted(deleted)))
+            intervals.extend(_subtract(source_epoch(claim['start']), source_epoch(claim['end']), deleted))
+        evidence.append(
+            (rid, sorted((source_epoch(c['start']), source_epoch(c['end'])) for c in claims), sorted(deleted))
+        )
     fingerprint = hashlib.sha256(repr(sorted(evidence)).encode()).hexdigest()
     return SourceScope(tuple(sorted(intervals)), fingerprint)
 
@@ -628,6 +620,17 @@ def _defer(uid, conversation, requeue, outcome: str, **details) -> FinalPassResu
     return FinalPassResult(outcome=outcome, **details)
 
 
+def _retry_after_seconds(error):
+    response = getattr(error, 'response', None)
+    if response is None or getattr(response, 'status_code', None) != 429:
+        return None
+    value = response.headers.get('Retry-After')
+    try:
+        return max(1, int(value))
+    except (TypeError, ValueError):
+        return None
+
+
 def run_batch_final_pass(uid, conversation, receipt, *, load_prints, apply, requeue) -> FinalPassResult:
     """One terminal metric per invocation that runs or fails custody, never per segment.
 
@@ -664,6 +667,7 @@ def run_batch_final_pass(uid, conversation, receipt, *, load_prints, apply, requ
                 'deferred_transient',
                 **error_details(transient),
                 failing_unit=failure_context.unit,
+                retry_after_seconds=_retry_after_seconds(transient),
             )
         outcome = (
             error.outcome
@@ -737,7 +741,9 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
     print_options = {'allow_audio_repair': False}
     if expected is not None:
         print_options['require_complete'] = True
-    cache = {key: {'embedding': vector} for key, vector in load_prints(uid, **print_options).items()}
+    voiceprints = load_prints(uid, **print_options)
+    cache = {key: {'embedding': vector} for key, vector in voiceprints.items()}
+    owner_voiceprint_available = 'user' in cache
     words.sort(key=lambda w: w['timestamp'])
     passed, outcome = run_final_pass(
         pcm,
@@ -749,7 +755,7 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
         owner_reserved=manual_owner_reserved(receipt),
         lane='batch',
         include_assignments=True,
-        diarizer_backend=HttpDiarizer('pyannote', reserve_attempt=reserve_attempt),
+        diarizer_backend=HttpDiarizer('pyannote', reserve_attempt=reserve_attempt, defer_admission_429=True),
         record_outcome=False,
     )
     if passed is None:
@@ -857,7 +863,7 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
         apply(
             copy,
             *plan,
-            owner_voiceprint_available=bool(cache and 'user' in cache),
+            owner_voiceprint_available=owner_voiceprint_available,
             scope=scope,
             match_source=FINAL_CENTROID_MATCH_SOURCE,
         )
@@ -950,6 +956,19 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
                     outcome['centroids'][voice]['embedding'], {k: v['embedding'] for k, v in cache.items()}
                 )
             segment.speaker_identity_status = 'user' if segment.is_user else 'not_user' if pid else 'no_match'
+    candidate.speaker_resolution.owner_profile_compared = owner_comparison_receipt(
+        candidate.transcript_segments,
+        updates,
+        statuses,
+        owner_voiceprint_available=owner_voiceprint_available,
+        complete=(
+            complete
+            and not missing
+            and not unassigned
+            and outcome.get('owner_name_decisive') is True
+            and getattr(voiceprints, 'complete', True)
+        ),
+    )
     projected = {s.id: s for s in candidate.transcript_segments}
     speech_mix = dict(owner=0.0, person=0.0, recurring=0.0, unnamed=0.0)
     for word in outcome['assignments']:

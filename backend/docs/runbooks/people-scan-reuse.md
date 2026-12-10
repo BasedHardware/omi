@@ -86,6 +86,54 @@ subtree walk, its generation-helper calls and their order unchanged; the new ste
 touches no People document and adds or removes no generation bump. Only this scope
 is re-pinned, regenerated with the backend Python 3.11 environment.
 
+## New-person assignment scope audit 2026-12-02
+
+#26568 (SCA-4949) changes `speaker_assignment_effects.persist_assignment_effects`:
+with `person_to_create` it now creates the assigned person inside the assignment
+transaction instead of expecting the document to exist. Re-audit found one new
+People write, `transaction.create` on the new person, followed directly by
+`bump_people_generation` on the same reference in the same transaction. The new
+existence read of that person runs in the existing read loop, before any write.
+The update of the new person is folded into the create, so it is written once and
+bumped once; every other People update keeps its own bump, unchanged.
+`test_new_person_is_created_with_assignment_and_generation_in_one_transaction`
+asserts the create and the generation write in one transaction. Only this scope
+is re-pinned, regenerated with the backend Python 3.11 environment. The merge had
+left the pinned fingerprint behind, which kept the inventory test red on main.
+
+## Listen-epoch retraction scope audit 2026-12-04
+
+1491479b0b9 (SCA-6366) changes `speaker_auto_enroll.retract_conversation` only by
+wrapping its existing `_client.run_transactional(client, commit)` call in
+`bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE)`, a
+Redis epoch hint around the commit for the live listen socket. Re-audit found the
+inner `commit` transaction unchanged (its `retract_conversation.commit` fingerprint
+still matches): the same People reads, writes and generation-helper calls in the
+same order. The epoch context touches no People document and adds or removes no
+generation bump. Only the outer `retract_conversation` scope is re-pinned. The merge
+had left the pinned fingerprint behind, which kept the inventory test red on main.
+
+## Keyed Notes account erasure scope audit 2026-12-04
+
+#27077 added a call to erase root-level keyed Notes claims and receipts at the
+end of `purge_user_subtree`. The helper deletes owner-scoped rows from
+`llm_gateway_attempts`. The recursive People deletions still bump generation
+in each delete batch, and the purge still deletes the generation head after
+the subtree walk. The audit re-pins only `purge_user_subtree`.
+
+## Enrichment receipt account erasure scope audit 2026-12-06
+
+#27234 (SCA-6447) adds enrichment-receipt erasure to `purge_user_subtree`: it
+deletes `sync_reprocess_outbox` rows on the data-plane client by `uid` before the
+subtree walk, deletes legacy receipts keyed by the user's conversation and
+deleted-conversation IDs, and sweeps by `uid` and `receipt_owner_key` again after
+the walk. It also builds `user_ref` earlier, the same reference with no read.
+Re-audit found no People document in the new deletes, and the subtree walk, its
+generation-helper calls, the final `generation_ref(user_ref).delete()` and their
+order unchanged. 83806b1f925 re-pinned only `purge_user_subtree` without this
+note; the merge had left the pinned fingerprint behind, which kept the inventory
+test red on main.
+
 ## Measure before enabling
 
 `people_scan_dedupe` remains **0**. The closed-label counter

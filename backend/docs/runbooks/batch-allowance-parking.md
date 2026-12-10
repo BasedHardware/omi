@@ -2,8 +2,15 @@
 
 Current `held / allowance_exhausted` GPU jobs enter `allowance_held` with
 `merge_pending=false`. Every recording, immutable identity, attempt history,
-policy snapshot and obligation remains. No expiry or deletion is added. A
-previous sticky hold without a current decision never qualifies. Provider-STT,
+policy snapshot and obligation remains when the job enters the hold. Unclaimed
+free-tier staged audio still parked after rollover has 60-day server retention,
+measured from staging. At day 59 the backstop moves the held job to
+`dead/input_expiring` ahead of the day-60 GCS staging lifecycle deletion.
+David Zhang authorized that 60-day server retention on 2026-12-08
+(`event:ev-b0911b15627430e5ea3f`, SCA-6157 comment
+`01a2571b-6843-7416-bbdf-ac6c5b921941`). Mobile UI copy is SCA-7497.
+See [held-staging-inputs.md](held-staging-inputs.md#allowance-holds-day-59-is-a-backstop).
+A previous sticky hold without a current decision never qualifies. Provider-STT,
 fair-use, budget-only denials, allowed/decisionless retries and worker failures
 keep their existing recovery.
 
@@ -71,11 +78,16 @@ Changed query membership:
 Deliberately unchanged: projection assignment/finish/follow-up and privacy
 projection walks query **result receipts**, which an allowance-held job has
 never produced; no held job enters those indexes. Quarantine/dead-letter,
-provider/vendor, record-pending, input-retention and artifact-cleanup sweeps
-retain their own state predicates. Explicit privacy erasure still visits all
-an owner's recordings, including policy holds; parking never hides data from
-deletion requested by the user. No fresh-picker or metered-provider-release
-branch is changed.
+provider/vendor, record-pending, and artifact-cleanup sweeps retain their own
+state predicates. Staging-input source-age monitoring (`timeliness_sample`),
+pre-expiry operator recovery (`redrive_staging_inputs.py --scope allowance`), and
+day-59 terminal disposition (`input_expiring` with `input_expiring_leg=allowance`,
+decrementing `allowance_holds.held_count`) cover both `allowance_held` and
+exhausted-allowance `retry` staging inputs so source expiry is detected before
+day-60 bucket deletion while preserving privacy and entitlement fences. Explicit
+privacy erasure still visits all an owner's recordings, including policy holds;
+parking never hides data from deletion requested by the user. No fresh-picker or
+metered-provider-release branch is changed.
 
 ## Migration and mixed versions
 
@@ -272,3 +284,178 @@ reads on SCA-2173 and retain count-only output. These reserves cover the new
 parking/release state transactions; the existing funded-allowance usage-ledger
 read once per changed generation and subsequent normal admission/projection
 work remain separate measured workloads, not zero-cost operations.
+
+## Month rollover does not release held audio (SCA-6157)
+
+David, 2026-12-01: over-allowance audio stays parked until the owner chooses
+to process it. `BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED` (on unless `off`,
+backend controller) makes a generation change whose period-free `authority`
+digest is unchanged, i.e. only the UTC usage month rolled over, an
+acknowledgement without a release pass. Plan, grant, paid-coverage and
+support-credit changes alter `authority` and still release. The generation
+digest itself is unchanged, so deploying this causes no re-offer wave. An
+owner acknowledged before this shipped may lack stored `authority` and can
+still release on its first changed generation if it has funded allowance.
+
+Allow about 55 minutes for one leader to recheck 2,202 continuously held owners
+at 20 owners per 30 seconds, with extra time for retries and existing drains.
+Before 2027-01-01T00:00Z, Release must confirm the full sweep after the updated
+controller is serving. Use a read-only scan of active `allowance_holds` owner
+records and report the total scanned and the count with missing or empty
+`authority`. Require zero missing before marking rollover protection ready.
+If any remain, investigate the controller and recheck before rollover.
+
+Rollback sets the switch `off` on backend-integration. The next rollover then
+re-offers as before.
+
+David Zhang authorized 60-day server retention on 2026-12-08 for unclaimed
+free-tier `allowance_held` audio still parked after rollover
+(`event:ev-b0911b15627430e5ea3f`, SCA-6157 comment
+`01a2571b-6843-7416-bbdf-ac6c5b921941`). A plain usage-month rollover does not
+release the hold. An authority change (plan, grant, paid coverage, or support
+credit) still does. At day 59 the job enters `dead/input_expiring`. Under David
+Zhang's 2026-12-09 ruling (`event:ev-aaef4ec48f9f24cb584b`), the prod GCS
+staging bucket replaces the whole-bucket day-60 Delete with day-60
+`SetStorageClass: COLDLINE` (`STANDARD`/`REGIONAL`, `sizeAboveBytes: 131072`,
+`soft_delete: 0` intact) so held `#27639` speech and legal holds never silently
+auto-delete while explicit privacy erasure remains immediate. The phone retains
+its local copy through #26970. Once #27016 is serving and enabled, idle workers
+drain closed-month held audio when spare capacity exists. Mobile UI copy that
+states this retention is SCA-7497, tracked separately so this backend change
+is not held for UI approval. The staged-input age warning at 51 days and the
+day-59 terminal backstop shipped in #26512. The production retention contract
+names this cohort as the `allowance_held` hold: 53 days plus the 7-day margin
+matches the 60-day Coldline boundary (and would still floor any future Delete).
+Watch `omi_batch_allowance_held_units` between rollovers.
+
+## Idle processing of closed capture months
+
+Install the priority-3 control and staging-age indexes before rolling the
+backend. The backend owns admission, projection, first-open policy and the
+release leader. Roll workers after the backend, with the rollover hold, idle
+backlog and idle promotion switches set to `off`. Release coordinates
+activation after Pipeline design approval and the Firestore cost owner's
+authorization for the rollover stock.
+
+After ten minutes of UTC rollover skew protection, the leader can move 25 held units per owner to BACKLOG when fresh plus recent demand is below 64, deep demand is below 32 and BACKLOG depth is below 5,000. A pull with spare capacity can start at most eight idle leases after the ordinary queues have been checked. A flight of BACKLOG leases uses the deep-flight timer.
+
+The usage ledger preserves a sealed legacy billing month and otherwise
+attributes idle speech to its closed capture month. The previous closed UTC
+month is the fallback when both capture and staging clocks are invalid. The
+retention promotion counter records that case with reason `invalid_clocks`. An
+invalid staging clock with a valid current-month capture stays held and is
+counted. The independent day-45 retention guard checks every ten minutes.
+
+The default LLM mode is `title_emoji_full_on_open`. Change `BATCH_IDLE_BACKLOG_LLM_MODE` to `deterministic`, `title_emoji`, or `full` for newly created projections. Existing projections retain their mode. Set `BATCH_IDLE_BACKLOG_OPEN_EXEMPT=off` to restore the ordinary funding check at first open.
+
+Set `BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED=off` on backend and workers to stop release and idle pulls. Promotion continues unless `BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED=off`. Before reverting the code, disable both switches, allow outstanding leases to settle and run `python scripts/batch_idle_backlog_repark.py --stage prod` from the backend. For the pre-deploy day-45 count, use `--day45-census held` and `--day45-census backlog`. Give both legs the same private `--checkpoint PATH`. Each invocation reads at most 100 projected metadata documents and outputs cumulative counts for that leg. Stop each leg at `done`, or stop both at `day_limit` or a failed page. Each checkpoint limits the whole run to 20,000 pages per UTC day. Age is relative to census start; the changing membership describes the scan window. The default prints a bounded ready-page count and the pre-December held count. With operator approval, repeat with `--apply` until the ring is empty.
+
+## Legacy (pre-December) stock (SCA-6157, December 2026)
+
+At 2026-12-01T00:00Z the month rollover changed every owner's generation and the
+controller released about 1.9M held units (about 19k audio-hours of November
+over-allowance audio). Admission then charged that audio to December's
+allowance, which used up owners' December minutes and refused their new live and
+sync audio. Released rows that met the exhausted allowance were re-parked.
+
+Decision (David, 2026-12-01): pre-December stock is processed at low priority and
+billed to its capture month. That month is over and already exhausted, so the
+audio never spends the current month's allowance. The app had told these owners
+their audio would process when their minutes renewed.
+
+**Legacy unit:** a batch job whose `enqueued_at` is before
+`LEGACY_ENQUEUED_BEFORE` (2026-12-01T00:00Z) and not before the 2026-01-01
+plausibility floor (`database/batch_pipeline_legacy_period.py`). `enqueued_at`
+is written once and is stable across park, release and retry. Its billing month
+is the UTC month of `capture_at`, never later than the enqueue month.
+
+**Kill switch:** `BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED`, on unless `off`
+(`false`/`0`/`no` keep it on and log a warning). Off restores the current-month
+allowance check for every unit. It is read per decision on these roles:
+
+- backend-sync: the GPU admission RPC (`/v2/batch-pipeline/authorize-compute`, the workers' `BATCH_PIPELINE_API_URL`).
+- backend-integration: provider STT (`PROVIDER_STT_TASKS_HANDLER_URL`), quarantine recovery, the allowance-hold release and projection.
+- backend-projection-pump: derives integration's env.
+
+backend and backend-sync-backfill mount the same routers. The GPU workers, record-seal jobs and listen never call a reader. Operator scripts (speech redrive, projection repair, held disposition, terminal-empty, the release below) read their own process env.
+
+**Dark until activation:** the merge declares `off` on backend, backend-sync, backend-sync-backfill and backend-integration in `backend/deploy/runtime_env/_base.yaml`. Activation is one runtime-env change on those four roles, made by Release after the ramp plan in #26997, never by hand on one role. While dark, export `BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED=off` in an operator shell before running any of the scripts above.
+
+| Allowance check site | Legacy handling |
+| --- | --- |
+| GPU compute admission, `admission.batch_admission` (the per-lease dispatch re-check) | Allowed with reason `legacy_period`. The seal records `legacy_usage_period` on the job, and the shadow lease reservation uses that month |
+| Worker `Scheduler.defer(held_reason='allowance_exhausted')` | Unchanged. The worker parks only on a refusal from admission, which a legacy unit no longer gets |
+| Provider-STT route, `ProviderSttStage._prepare` (both checks) | Skipped with `legacy_period`. The intent mint records `legacy_usage_period`, and the reservation uses that month |
+| Quarantine recovery (Modulate redrive, second provider) and speech redrive (preflight, guarded take-over) | Skipped with `legacy_period`, counted once per pass. Every paid recovery intent records `legacy_usage_period` in its own transaction |
+| Allowance release, `Scheduler.release_allowance_in_transaction` (controller and the script below) | A legacy row rejoins at DEEP at most, so it never outranks new or incident-window work |
+| Fair use (`get_hard_restriction_status`, daily ceiling), the backfill speech reservation, privacy | Unchanged |
+| Intake parking, intake language probe, sync upload admission | Not legacy units (enqueued now); unchanged |
+
+**Billing:** projection bills each bound unit to its own month: its recorded
+`legacy_usage_period`, else, while the switch is on, its own legacy month (this
+covers units sealed before this build), else the intake's `usage_period` or the
+current hour. A binding whose units fall in several months has its charge split
+across them in proportion to each month's projected speech (largest remainder,
+so the parts sum to the charge), with one hourly doc and one monthly-total
+increment per month in the completion transaction. `usage_stamp` backdates each
+month's write to its last second, as for cap-hold units. A recorded stamp is kept after a switch flip, so
+admitted audio never moves onto the current month. Audio already projected
+between the rollover and this deploy stays billed to December. Correcting it
+would be a separate usage repair.
+
+**Deploy order:** the code ships dark with the next backend deploy, with no ordering constraint, because
+every reading role is pinned `off`. Activation then flips the four roles in one runtime-env change.
+Recorded stamps bill on any build that has this code, whatever the switch reads.
+
+### One-time release of re-parked legacy rows
+
+Rows re-parked before the deploy stay in `allowance_held` with
+`allowance_held_at` after the acknowledged generation's cutoff. The controller
+would not offer them again until the owner's entitlement changes.
+`scripts/batch_pipeline_allowance_legacy_release.py` returns them to `ready`.
+Run it only after activation serves on backend-sync and backend-integration;
+before that, admission would re-park every released row.
+
+It walks `allowance_holds` owners in document order (pages of 20, projection
+`active`/`held_count`, inactive owners skipped). For each owner it walks the
+`allowance_held` rows by `(capture_at, segment_id)` on the existing
+`{stage}_batch_allowance_owner` index, reading a field projection only. Each
+candidate (`enqueued_at` before the cutoff) is re-read and fenced in its own
+transaction, exactly as the controller's release:
+`Scheduler.release_allowance_in_transaction` relinks it with
+`compute_decision=unattempted`, and the owner's `held_count` decreases in the
+same transaction. Rows refused this month stay held. Privacy-blocked rows are
+counted as `fenced` and left for the controller's revoke path.
+
+Dry-run (default; counts only; ro-prod or prod-operator):
+
+```sh
+python backend/scripts/batch_pipeline_allowance_legacy_release.py --stage prod --dry-run --max-owner-pages 1000
+```
+
+Apply (prod-operator, release owner, after the approval is on SCA-6157):
+
+```sh
+python backend/scripts/batch_pipeline_allowance_legacy_release.py --stage prod --apply --confirm-approved-release \
+  --max-owner-pages 1000 --concurrency 8 --max-rows-per-second 50   # rate required, <= 100
+```
+
+Run one driver process only. The checkpoint
+(`<namespace>_migrations/allowance_legacy_release_v1`) advances only after a
+whole owner page succeeds. A failed page is not checkpointed, and a rerun
+resumes at that page; replay is a no-op. Stop on any error line, or when a pass
+releases more than the dry-run candidate count plus 10%. Done when a second pass
+releases 0 rows.
+
+Planning: at about 200k held rows (`omi_batch_allowance_held_units` about 196k on
+2026-12-01, not all legacy), 50 rows/s is about 70 minutes per pass, and about
+35 minutes at the 100 rows/s ceiling. The reserve is 64 reads per released row
+plus one projected read per scanned row: under 13M reads per pass.
+Released rows go back through normal admission and the GPU lanes at DEEP at
+most; a row admitted as FRESH or RECENT keeps that as `admitted_priority`. Watch `omi_stt_cap_dispatch_decisions{reason="legacy_period"}`,
+`omi_batch_allowance_held_units`, and live-open `allowance_exhausted`.
+
+**Next rollover:** the cutoff is a fixed constant. Units enqueued in December and
+parked on an exhausted December allowance are not legacy, so the 2027-01-01
+rollover releases them as before, unless the rollover hold (#26951) or a rolling
+cutoff ships first.

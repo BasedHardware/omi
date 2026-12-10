@@ -2,6 +2,8 @@
 
 from datetime import datetime, timezone
 from copy import deepcopy
+import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -96,6 +98,37 @@ def discovery(monkeypatch):
 def discover(fixture, at, previous=None):
     fixture.clock[0] = at
     return allowance_hold.entitlement('synthetic-owner', at, previous)
+
+
+def test_tick_checks_a_full_due_owner_batch_with_bounded_concurrency(monkeypatch):
+    monkeypatch.setattr(allowance_hold, 'enabled', lambda: True)
+
+    class Store:
+        def allowance_owners(self, now, limit):
+            assert limit == allowance_hold.OWNER_BATCH_SIZE
+            return [f'owner-{index}' for index in range(limit)]
+
+    lock = threading.Lock()
+    active = peak = 0
+    checked = []
+
+    def check_owner(key, now, page_size):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        time.sleep(0.01)
+        with lock:
+            active -= 1
+            checked.append(key)
+        return 1
+
+    controller = allowance_hold.AllowanceHolds(Store(), Mock())
+    controller._owner = check_owner
+
+    assert controller.tick(1000) == allowance_hold.OWNER_BATCH_SIZE
+    assert len(checked) == allowance_hold.OWNER_BATCH_SIZE
+    assert 1 < peak <= allowance_hold.OWNER_CHECK_CONCURRENCY
 
 
 @pytest.mark.parametrize('reason', ['usage_invalid', 'allowance_unavailable'])
@@ -262,3 +295,94 @@ def test_an_owner_without_credit_keeps_the_generation_it_had_before_the_credit_e
     expected = hashlib.sha256(json.dumps(legacy, sort_keys=True, default=str).encode()).hexdigest()
     assert generation({'subscription': subscription}, now) == expected
     assert generation({'subscription': subscription, SUPPORT_CREDIT_FIELD: {}}, now) == expected
+
+
+# SCA-6157: a usage-month rollover alone no longer re-offers held audio.
+
+
+def _parked_owner(discovery, monkeypatch, *, managed_from):
+    def funding(uid, *, lane, support_credit=None):
+        if discovery.clock[0] >= managed_from or discovery.user['subscription']['plan'] == 'unlimited_v2':
+            return TranscriptionAllowance('managed', 3600, 'resolved')
+        return TranscriptionAllowance('on_device', 0, 'resolved')
+
+    discovery.funded.side_effect = funding
+    store = MemoryStore()
+    queue = Scheduler(store)
+    queue.enqueue(item('held', owner='synthetic-owner'), 0)
+    lease = queue.pull(1)[0]
+    assert queue.defer('held', lease.token, 2, held_reason='allowance_exhausted')
+    controller = allowance_hold.AllowanceHolds(store, allowance_hold.entitlement)
+    assert controller.tick(discovery.now) == 0  # Exhausted in November: acknowledged, held.
+    key = store.rows['jobs', 'held']['owner_key']
+    assert store.rows['allowance_holds', key]['authority']
+    return store, controller, key
+
+
+def test_month_rollover_alone_keeps_held_audio_parked(discovery, monkeypatch):
+    monkeypatch.delenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', raising=False)
+    december = stamp('2026-12-01T00:00:30')
+    store, controller, key = _parked_owner(discovery, monkeypatch, managed_from=december)
+    november = store.rows['allowance_holds', key]['generation']
+    discovery.clock[0] = december
+    assert controller.tick(december) == 0
+    owner = store.rows['allowance_holds', key]
+    assert owner['generation'] != november and not owner['draining']
+    assert store.rows['jobs', 'held']['state'] == 'allowance_held'
+    # Still acknowledged: later checks in the month neither release nor re-evaluate.
+    discovery.clock[0] = december + 3600
+    assert controller.tick(december + 3600) == 0
+    assert store.rows['jobs', 'held']['state'] == 'allowance_held'
+
+
+def test_rollover_switch_off_restores_the_monthly_release(discovery, monkeypatch):
+    monkeypatch.setenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', 'off')
+    december = stamp('2026-12-01T00:00:30')
+    store, controller, _ = _parked_owner(discovery, monkeypatch, managed_from=december)
+    discovery.clock[0] = december
+    assert controller.tick(december) == 1
+    assert store.rows['jobs', 'held']['state'] == 'ready'
+
+
+def test_plan_change_at_the_rollover_still_releases(discovery, monkeypatch):
+    monkeypatch.delenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', raising=False)
+    december = stamp('2026-12-01T00:00:30')
+    store, controller, _ = _parked_owner(discovery, monkeypatch, managed_from=december)
+    discovery.user['subscription'] = {'plan': 'unlimited_v2', 'status': 'active'}
+    discovery.clock[0] = december
+    assert controller.tick(december) == 1
+    assert store.rows['jobs', 'held']['state'] == 'ready'
+
+
+def test_owner_without_recorded_authority_keeps_the_legacy_release(discovery, monkeypatch):
+    monkeypatch.delenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', raising=False)
+    december = stamp('2026-12-01T00:00:30')
+    store, controller, key = _parked_owner(discovery, monkeypatch, managed_from=december)
+    del store.rows['allowance_holds', key]['authority']  # Acknowledged before this change shipped.
+    discovery.clock[0] = december
+    assert controller.tick(december) == 1
+
+
+def test_generation_digest_is_unchanged_by_the_authority_split():
+    import hashlib
+    import json
+
+    now = stamp('2026-11-14')
+    user = {'subscription': {'plan': 'basic', 'status': 'active'}}
+    effective = effective_subscription_payload(
+        user['subscription'], None, now=datetime.fromtimestamp(now, timezone.utc)
+    )
+    legacy = [user['subscription'], False, allowance_hold.campaign_enabled(), None, effective, '2026-11']
+    expected = hashlib.sha256(json.dumps(legacy, sort_keys=True, default=str).encode()).hexdigest()
+    assert generation(user, now) == expected
+    assert allowance_hold.authority(user, now) == allowance_hold.authority(user, stamp('2026-12-01'))
+    assert allowance_hold.authority(user, now) != allowance_hold.authority(
+        {'subscription': {'plan': 'unlimited_v2', 'status': 'active'}}, now
+    )
+
+
+def test_entitlement_still_compares_as_a_pair():
+    result = allowance_hold.Entitlement('g', True, 'a')
+    assert result == ('g', True) and result.authority == 'a'
+    current, allowed = result
+    assert (current, allowed) == ('g', True)

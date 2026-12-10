@@ -31,6 +31,9 @@ enum SettingsDestination {
   voice,
   voiceProfile,
   people,
+
+  /// What Omi changed on its own and its processing history.
+  activityLog,
   deleteAccount,
   transcription,
   conversationDisplay,
@@ -168,12 +171,6 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
     _groups,
   ),
   SettingsSearchEntry(
-    'transcribeLaterTitle',
-    (l) => l.transcribeLaterTitle,
-    SettingsDestination.recordingGroup,
-    _groups,
-  ),
-  SettingsSearchEntry(
     'backgroundModeTitle',
     (l) => l.backgroundModeTitle,
     SettingsDestination.recordingGroup,
@@ -237,6 +234,7 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
   // Memories and Goals (on the sheet)
   SettingsSearchEntry('memories', (l) => l.memories, SettingsDestination.memories, _drawer),
   SettingsSearchEntry('goals', (l) => l.goals, SettingsDestination.goals, _drawer),
+  SettingsSearchEntry('activityLogTitle', (l) => l.activityLogTitle, SettingsDestination.activityLog, _drawer),
 
   // Developer Settings (opens the page directly)
   SettingsSearchEntry('developerSettings', (l) => l.developerSettings, SettingsDestination.developer, _drawer),

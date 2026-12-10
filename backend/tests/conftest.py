@@ -22,9 +22,6 @@ os.environ.setdefault(
 # Product tests exercise the normal universal write-enabled deployment. Tests
 # for the global incident fence override this explicitly to ``off``.
 os.environ.setdefault('MEMORY_ENABLED', 'on')
-# The episode composer schedules background threads on close/finalize; tests that exercise it
-# enable it explicitly (tests/unit/test_episode_composer.py), so other episode tests stay hermetic.
-os.environ.setdefault('EPISODE_COMPOSER', 'off')
 
 # Some unit tests exercise canonical-memory LLM call paths. Provide a fake key
 # so client construction remains hermetic when those tests invoke it.
@@ -40,6 +37,7 @@ if 'tiktoken' not in sys.modules:
     _Encoding = type('Encoding', (), {'encode': lambda self, text: list(text)})
     _Encoding.encode_ordinary = _Encoding.encode  # Match tiktoken's token-counting API without downloads.
     _tiktoken_stub.encoding_for_model = lambda model: _Encoding()
+    _tiktoken_stub.get_encoding = lambda name: _Encoding()
     sys.modules['tiktoken'] = _tiktoken_stub
 
 from testing.hermetic_network import block_local_redis, block_outbound_network
@@ -291,7 +289,7 @@ def pytest_sessionfinish(session, exitstatus):
     if _import_timing_finder in sys.meta_path:
         sys.meta_path[sys.meta_path.index(_import_timing_finder)] = PathFinder
     original_status = session.exitstatus
-    failures = _enforce_fast_unit_duration_guard(session)
+    failures = _enforce_fast_unit_duration_guard(session, confirming=bool(_timing_recheck_dir or _timing_result))
     # Under xdist the guard runs inside a worker, and a worker's ``session.exitstatus``
     # is discarded by the controller -- the run's status comes from test outcomes alone.
     # Without this handoff the fast-unit duration budget would stop blocking the moment
@@ -336,7 +334,14 @@ def _publish_timing_recheck(session, original_status, failures):
             )
             session.exitstatus = original_status
 
-    if _timing_result and _rechecked_node in _test_item_cpu and session.exitstatus == pytest.ExitCode.OK:
+    if (
+        _timing_result
+        and original_status == pytest.ExitCode.OK
+        and _rechecked_node in _test_item_cpu
+        and (
+            session.exitstatus == pytest.ExitCode.OK or failures == [(_rechecked_node, _test_item_cpu[_rechecked_node])]
+        )
+    ):
         Path(_timing_result).write_text(f'{_test_item_cpu[_rechecked_node]:.6f}\t{_rechecked_node}\n', encoding='utf-8')
 
 
@@ -381,7 +386,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
 _GUARD_CONFIG_ERROR = [('fast unit duration guard configuration error', 0.0)]
 
 
-def _enforce_fast_unit_duration_guard(session):
+def _enforce_fast_unit_duration_guard(session, *, confirming=False):
     """Fail the session on per-test CPU budget overruns; return the offenders.
 
     The return value is what lets the guard survive xdist: a worker's exitstatus is
@@ -457,7 +462,8 @@ def _enforce_fast_unit_duration_guard(session):
             for test_id, seconds in warning_offenders:
                 terminalreporter.line(f'{seconds:7.2f}s > {warn_limit:.2f}s  {test_id}{_import_timing_note(test_id)}')
         if failure_offenders:
-            terminalreporter.section('Backend fast unit duration guard failures (CPU time)')
+            heading = 'overruns pending confirmation' if confirming else 'failures'
+            terminalreporter.section(f'Backend fast unit duration guard {heading} (CPU time)')
             for test_id, seconds in failure_offenders:
                 terminalreporter.line(f'{seconds:7.2f}s > {fail_limit:.2f}s  {test_id}{_import_timing_note(test_id)}')
         terminalreporter.line(
@@ -465,7 +471,8 @@ def _enforce_fast_unit_duration_guard(session):
             + (f', fail limit = {fail_limit:.2f}s.)' if fail_limit is not None else '.)')
         )
         terminalreporter.line(f'Allow intentional exceptions in {_FAST_UNIT_ALLOWLIST.relative_to(BACKEND_DIR)}.')
-        _report_failed_files(terminalreporter, failure_offenders)
+        if not confirming:
+            _report_failed_files(terminalreporter, failure_offenders)
     if failure_offenders:
         session.exitstatus = 1
     return failure_offenders

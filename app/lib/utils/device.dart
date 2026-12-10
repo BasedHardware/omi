@@ -19,10 +19,21 @@ enum FirmwareUpdateCheck {
   releaseUnavailable,
   firmwareTooOld,
   appUpdateRequired,
-  currentVersionUnknown
+  currentVersionUnknown,
 }
 
 class DeviceUtils {
+  static final _shortIdOmiName = RegExp(r'^Omi [0-9A-F]{4}$');
+
+  /// Stock CV1 broadcast names from legacy and short-ID firmware.
+  static bool isDefaultOmiName(String? name) => name == 'Omi' || (name != null && _shortIdOmiName.hasMatch(name));
+
+  /// The firmware lookup's answer when the server offers this device nothing newer: it is on the newest
+  /// firmware it supports (the latest release, or as far as its bootloader allows).
+  static const Map<String, dynamic> firmwareNoNewer = {'no_newer_firmware': true};
+
+  static bool isNoNewerFirmware(Map latestFirmwareDetails) => latestFirmwareDetails['no_newer_firmware'] == true;
+
   /// Closed, analysis-safe hardware family used by product telemetry.
   static String analyticsHardwareFamily(BtDevice device) {
     switch (device.type) {
@@ -89,6 +100,13 @@ class DeviceUtils {
         status: FirmwareUpdateCheck.currentVersionUnknown,
         message: 'Unable to determine current firmware version',
         version: '',
+      );
+    }
+    if (isNoNewerFirmware(latestFirmwareDetails)) {
+      return (
+        status: FirmwareUpdateCheck.upToDate,
+        message: 'Already on the newest supported firmware version',
+        version: currentFirmware,
       );
     }
     if (latestFirmwareDetails.isEmpty || latestFirmwareDetails['version'] == null) {
@@ -163,6 +181,16 @@ class DeviceUtils {
     }
 
     return matches(modelNumber) || matches(deviceName);
+  }
+
+  /// CV1 firmware 3.0.18+ stops sending audio after 10 s of silence while the link
+  /// stays up (`CONFIG_OMI_VAD_HOLD_MS`), so a quiet link carries no audio bytes.
+  /// Earlier CV1 firmware streams continuously.
+  static bool pausesAudioInSilence(BtDevice device) {
+    if (device.type != DeviceType.omi) return false;
+    if (!isOmiCv1(modelNumber: device.modelNumber, deviceName: device.name)) return false;
+    final firmware = _tryParseVersion(device.firmwareRevision);
+    return firmware != null && firmware >= Version(3, 0, 18);
   }
 
   /// Whether a [DeviceType.omi] device is the consumer CV1 pendant rather than
@@ -287,6 +315,9 @@ class DeviceUtils {
         return Assets.images.neoOne.path;
       }
     }
+
+    // Hardware suffixes such as BEEF can contain another device's name.
+    if (isDefaultOmiName(deviceName)) return Assets.images.omiWithoutRope.path;
 
     // Fallback to device name
     if (deviceName != null && deviceName.isNotEmpty) {

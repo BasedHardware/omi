@@ -62,6 +62,7 @@ class ReconciliationInvocation:
             '--check-only' not in self.tokens
             and '--dry-run' not in self.tokens
             and '--validate-proposal' not in self.tokens
+            and '--plan-additions' not in self.tokens
         )
 
     @property
@@ -200,6 +201,11 @@ READINESS_DEPLOY_PROVIDERS = (
 RUNTIME_PROJECT_INPUT = '${{ vars.RUNTIME_GCP_PROJECT_ID }}'
 QA_PROJECT_INPUT = '${{ env.QA_PROJECT }}'
 QA_DATABASE_INPUT = '${{ env.QA_FIRESTORE_DATABASE }}'
+PROD_DATABASE_INPUT = "omi-uc1"
+DEV_DATABASE_INPUT = "${{ vars.FIRESTORE_DATABASE_ID || '(default)' }}"
+MIXED_DATABASE_INPUT = (
+    "${{ github.event.inputs.environment == 'prod' && 'omi-uc1' || vars.FIRESTORE_DATABASE_ID || '(default)' }}"
+)
 DEPLOY_ENVIRONMENT = re.compile(
     r"^\$\{\{\s*github\.event\.inputs\.environment\s*==\s*'prod'\s*&&\s*'prod'\s*\|\|\s*'development'\s*\}\}$"
 )
@@ -738,6 +744,16 @@ def _environment_ok(environment) -> bool:
     return value in {'prod', 'development'} or bool(DEPLOY_ENVIRONMENT.fullmatch(value))
 
 
+def runtime_database_input(environment) -> str:
+    if isinstance(environment, dict):
+        environment = environment.get('name', '')
+    if environment == 'prod':
+        return PROD_DATABASE_INPUT
+    if environment == 'development':
+        return DEV_DATABASE_INPUT
+    return MIXED_DATABASE_INPUT
+
+
 def _checkout_is_control(step: dict) -> bool:
     with_block = step.get('with') or {}
     return (
@@ -819,8 +835,9 @@ def _gate_errors(step: dict, expanded: list[dict], index: int, job: dict, job_id
     project = str(with_block.get('project_id', ''))
     database = str(with_block.get('database', ''))
     if project == RUNTIME_PROJECT_INPUT:
-        if database and database != '(default)':
-            errors.append('readiness gate on the runtime project must use the (default) database')
+        expected_database = runtime_database_input(job.get('environment'))
+        if database != expected_database:
+            errors.append(f'readiness gate on the runtime project must use the runtime database {expected_database}')
     elif project == QA_PROJECT_INPUT:
         if database != QA_DATABASE_INPUT:
             errors.append('QA readiness gate must set database: ${{ env.QA_FIRESTORE_DATABASE }}')
@@ -1051,7 +1068,21 @@ def workflow_gate_violations(
             continue
         job_uses = str(job.get('uses', ''))
         if job_uses:
-            if not job_uses.startswith('./.github/workflows/'):
+            # The protected mobile test call receives no secrets or cloud credentials.
+            # Its local counterpart is scanned independently in every candidate tree.
+            protected_mobile_tests = (
+                name == '.github/workflows/mobile-pr-checks.yml'
+                and job_id == 'priority'
+                and job_uses == 'BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main'
+                and job.get('permissions')
+                in (
+                    {'contents': 'read', 'issues': 'write'},
+                    {'actions': 'write', 'contents': 'read', 'issues': 'write'},
+                    {'contents': 'read', 'issues': 'read'},
+                )
+                and 'secrets' not in job
+            )
+            if not job_uses.startswith('./.github/workflows/') and not protected_mobile_tests:
                 errors.append(f'{name}:{job_id}: cannot prove Firestore gate coverage for reusable workflow {job_uses}')
             continue
         steps = job.get('steps')

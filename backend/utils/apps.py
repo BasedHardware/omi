@@ -42,10 +42,12 @@ from database.apps import (
 )
 from database.auth import get_user_name
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from config.pusher_creator_filter import creator_filter_first_enabled
 from database.conversations import get_conversations
 from database._client import db as firestore_db
 from utils.memory.memory_service import MemoryService
 from database.redis_db import (
+    POPULAR_APPS_CACHE_KEY,
     get_enabled_apps,
     get_app_reviews,
     get_generic_cache,
@@ -73,13 +75,14 @@ from database.redis_db import (
     set_persona_update_timestamp,
 )
 from database.users import get_stripe_connect_account_id
-from models.app import App, UsageHistoryItem, UsageHistoryType
+from models.app import App, UsageHistoryItem, UsageHistoryType, has_mcp_integration, redact_app_credentials
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.render import conversations_to_string
 from utils import stripe
 from utils.llm.persona import condense_conversations, condense_memories, generate_persona_description, condense_tweets
 from utils.llm.usage_tracker import track_usage, Features
 from utils.plugin_transport import plugin_transport
+from utils.http_client import UnsafeWebhookURLError, safe_request_targets
 from utils.executors import run_blocking, db_executor, llm_executor
 from utils.social import get_twitter_timeline
 from utils.marketplace_reviewers import parse_marketplace_reviewers, is_marketplace_reviewer
@@ -147,6 +150,39 @@ def _safe_build_app(app_dict: dict[str, Any]) -> Optional[App]:
         return None
 
 
+def _pinned_request(
+    method: str,
+    url: str,
+    *,
+    headers: Optional[Dict[str, str]] = None,
+    timeout: float = 10.0,
+    follow_redirects: bool = False,
+    **kwargs: Any,
+) -> httpx.Response:
+    """Send one request to a developer-controlled URL through the public-address guard.
+
+    Resolves once, raises UnsafeWebhookURLError if any address is non-public, then
+    tries each checked address in order with the original Host and TLS SNI. Redirects are never
+    followed (a redirect could leave the checked address); `follow_redirects` is
+    accepted for call-site clarity only.
+    """
+    last_error: Optional[Exception] = None
+    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+        for pinned_url, pin in safe_request_targets(url):
+            try:
+                return client.request(
+                    method,
+                    pinned_url,
+                    headers={**(headers or {}), **pin['headers']},
+                    extensions=pin['extensions'],
+                    **kwargs,
+                )
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                last_error = e
+    assert last_error is not None  # safe_request_targets never returns an empty list
+    raise last_error
+
+
 def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: Dict[str, Any], app_id: str) -> None:
     """Validate all configured endpoints before allowing a disabled app to be re-enabled.
 
@@ -200,7 +236,7 @@ def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: D
             # Must match delivery, which pins the destination IP and so cannot follow
             # redirects. Checking with redirects followed passed endpoints that then
             # failed on the very first real webhook.
-            resp = httpx.request(method, url, json={}, timeout=10.0, follow_redirects=False)
+            resp = _pinned_request(method, url, json={}, timeout=10.0, follow_redirects=False)
             if 300 <= resp.status_code < 400:
                 raise HTTPException(
                     status_code=400,
@@ -221,6 +257,11 @@ def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: D
         except httpx.ConnectError:
             raise HTTPException(
                 status_code=400, detail=f'Cannot connect to {label} endpoint. Fix it before re-enabling.'
+            )
+        except UnsafeWebhookURLError:
+            raise HTTPException(
+                status_code=400,
+                detail=f'{label.capitalize()} endpoint must be a public address. Fix it before re-enabling.',
             )
         except HTTPException:
             raise
@@ -324,7 +365,7 @@ def invalidate_popular_apps_cache() -> None:
     memory_cache = get_memory_cache()
     pubsub_manager = get_pubsub_manager()
 
-    cache_key = 'get_popular_apps_data'
+    cache_key = POPULAR_APPS_CACHE_KEY
 
     # Clear local memory cache
     memory_cache.delete(cache_key)
@@ -337,7 +378,7 @@ def invalidate_popular_apps_cache() -> None:
 
 
 def get_popular_apps() -> List[App]:
-    cache_key = 'get_popular_apps_data'
+    cache_key = POPULAR_APPS_CACHE_KEY
     memory_cache = get_memory_cache()
 
     def fetch_and_process() -> List[App]:
@@ -346,7 +387,7 @@ def get_popular_apps() -> List[App]:
         popular_apps: List[Dict[str, Any]]
         if cached_apps := get_generic_cache(cache_key):
             logger.info('get_popular_apps from Redis cache')
-            popular_apps = cast(List[Dict[str, Any]], cached_apps)
+            popular_apps = [redact_app_credentials(app) for app in cast(List[Dict[str, Any]], cached_apps)]
         else:
             # Database query
             logger.info('get_popular_apps from db')
@@ -356,7 +397,11 @@ def get_popular_apps() -> List[App]:
             set_generic_cache(cache_key, reduced_apps, 60 * 30)  # 30 minutes cached
             popular_apps = reduced_apps
 
-        usable_apps = _records_with_ids(popular_apps)
+        usable_apps = [
+            app
+            for app in _records_with_ids(popular_apps)
+            if not has_mcp_integration(app) or (app.get('approved') and not app.get('private'))
+        ]
 
         # Process apps (add installs, reviews, ratings)
         app_ids = [app['id'] for app in usable_apps]
@@ -386,7 +431,13 @@ def get_popular_apps() -> List[App]:
     return active_app_creator_records(memory_cache.get_or_fetch(cache_key, fetch_and_process, ttl=30) or [])
 
 
-def get_available_apps(uid: str, include_reviews: bool = False) -> List[App]:
+def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only: bool = False) -> List[App]:
+    """Apps this user may see. ``enabled_only`` returns only the apps the user enabled.
+
+    With ``enabled_only`` the result equals ``[app for app in get_available_apps(uid) if app.enabled]``.
+    Under the ``PUSHER_CREATOR_FILTER_FIRST`` kill switch the enabled filter runs before the creator
+    deletion check, so a realtime frame checks only the creators of its enabled apps (SCA-3508).
+    """
     cache_key = PUBLIC_APPROVED_APPS_CACHE_KEY
     memory_cache = get_memory_cache()
 
@@ -397,7 +448,7 @@ def get_available_apps(uid: str, include_reviews: bool = False) -> List[App]:
         """Fetch from Redis or DB (called only once with singleflight)."""
         if cached := get_generic_cache(cache_key):
             logger.info('get_public_approved_apps_data from Redis cache')
-            return cast(List[Dict[str, Any]], cached)
+            return [redact_app_credentials(app) for app in cast(List[Dict[str, Any]], cached)]
         logger.info('get_public_approved_apps_data from db')
         data = get_public_approved_apps_db()
         # Reduce cache size by excluding large fields
@@ -413,9 +464,13 @@ def get_available_apps(uid: str, include_reviews: bool = False) -> List[App]:
     # Cache per-user app slice (private + unapproved + tester apps) with 30s TTL (#5439 sub-task 3)
     def fetch_user_apps_slice() -> Dict[str, Any]:
         return {
-            'private_data': get_private_apps(uid),
-            'public_unapproved_data': get_public_unapproved_apps(uid),
-            'tester_apps': get_apps_for_tester_db(uid) if tester else [],
+            'private_data': [redact_app_credentials(app) for app in get_private_apps(uid)],
+            'public_unapproved_data': [redact_app_credentials(app) for app in get_public_unapproved_apps(uid)],
+            'tester_apps': (
+                [redact_app_credentials(app) for app in get_apps_for_tester_db(uid) if not has_mcp_integration(app)]
+                if tester
+                else []
+            ),
         }
 
     user_slice_raw = memory_cache.get_or_fetch(f"user_apps_slice:{uid}:{int(tester)}", fetch_user_apps_slice, ttl=30)
@@ -441,7 +496,12 @@ def get_available_apps(uid: str, include_reviews: bool = False) -> List[App]:
         if app_id not in seen_ids:
             seen_ids.add(app_id)
             all_apps.append(record)
+    if enabled_only and creator_filter_first_enabled():
+        # Per-record filters commute: the creator check only removes records.
+        all_apps = [record for record in all_apps if record['id'] in user_enabled]
     all_apps = active_app_creator_records(all_apps)
+    if enabled_only:
+        all_apps = [record for record in all_apps if record['id'] in user_enabled]
     apps: List[App] = []
 
     app_ids = [app['id'] for app in all_apps]
@@ -487,37 +547,37 @@ def get_available_app_model_by_id(app_id: str, uid: str | None) -> Optional[App]
     return _safe_build_app(dict(raw_app)) if raw_app else None
 
 
-def get_available_app_by_id(app_id: str, uid: str | None) -> Dict[str, Any] | None:
-    cached_app = get_app_cache_by_id(app_id)
-    if cached_app:
-        logger.info('get_app_cache_by_id from cache')
-        creator_uid = cached_app.get('uid')
-        if isinstance(creator_uid, str) and account_deletion_blocks_user_work(creator_uid):
-            return None
-        if cached_app['private'] and cached_app.get('uid') != uid and not (uid and is_tester(uid)):
-            return None
-        return cached_app
-    app = get_app_by_id_db(app_id)
-    if not app:
-        return None
+def _app_is_available(app: Dict[str, Any], uid: str | None) -> bool:
     creator_uid = app.get('uid')
     if isinstance(creator_uid, str) and account_deletion_blocks_user_work(creator_uid):
+        return False
+    if creator_uid == uid:
+        return True
+    if has_mcp_integration(app):
+        return bool(app.get('approved') and not app['private'])
+    return not app['private'] or bool(uid and is_tester(uid))
+
+
+def get_available_app_by_id(app_id: str, uid: str | None) -> Dict[str, Any] | None:
+    app = get_app_cache_by_id(app_id)
+    from_cache = bool(app)
+    if from_cache:
+        logger.info('get_app_cache_by_id from cache')
+    else:
+        app = get_app_by_id_db(app_id)
+    if not app or not _app_is_available(app, uid):
         return None
-    if app['private'] and app.get('uid') != uid and not (uid and is_tester(uid)):
-        return None
-    set_app_cache_by_id(app_id, app)
+    app = redact_app_credentials(app)
+    if not from_cache:
+        set_app_cache_by_id(app_id, app)
     return app
 
 
 def get_available_app_by_id_with_reviews(app_id: str, uid: str | None) -> Dict[str, Any] | None:
     app = get_app_by_id_db(app_id)
-    if not app:
+    if not app or not _app_is_available(app, uid):
         return None
-    creator_uid = app.get('uid')
-    if isinstance(creator_uid, str) and account_deletion_blocks_user_work(creator_uid):
-        return None
-    if app['private'] and app.get('uid') != uid and not (uid and is_tester(uid)):
-        return None
+    app = redact_app_credentials(app)
     app['money_made'] = get_app_money_made_amount(app['id']) if not app['private'] else None
     app['usage_count'] = get_app_usage_count(app['id']) if not app['private'] else None
     reviews = get_app_reviews(app['id'])
@@ -571,7 +631,7 @@ def get_approved_available_apps(include_reviews: bool = False) -> list[App]:
         all_apps: List[Dict[str, Any]]
         if cached_apps := get_generic_cache(redis_cache_key):
             logger.info('get_public_approved_apps_data from Redis cache')
-            all_apps = cast(List[Dict[str, Any]], cached_apps)
+            all_apps = [redact_app_credentials(app) for app in cast(List[Dict[str, Any]], cached_apps)]
         else:
             # Database query
             logger.info('get_public_approved_apps_data from db')
@@ -769,8 +829,15 @@ def upsert_app_payment_link(
         app.payment_link_id = payment_link.id
         app.payment_link = payment_link.url
 
-    # updates
-    update_app_in_db(app.model_dump())
+    update_app_in_db(
+        {
+            'id': app_id,
+            'payment_product_id': app.payment_product_id,
+            'payment_price_id': app.payment_price_id,
+            'payment_link_id': app.payment_link_id,
+            'payment_link': app.payment_link,
+        }
+    )
     return app
 
 
@@ -1618,7 +1685,8 @@ def fetch_app_chat_tools_from_manifest(
     try:
         logger.info(f"📥 Fetching chat tools manifest from: {manifest_url}")
 
-        response = httpx.get(
+        response = _pinned_request(
+            'GET',
             manifest_url,
             timeout=float(timeout),
             headers={'Accept': 'application/json', 'User-Agent': 'Omi-App-Store/1.0'},
@@ -1686,6 +1754,9 @@ def fetch_app_chat_tools_from_manifest(
 
         return result
 
+    except UnsafeWebhookURLError as e:
+        logger.warning(f"⚠️ Manifest URL rejected (not a public address): {e}")
+        return None
     except httpx.TimeoutException:
         logger.warning(f"⚠️ Manifest fetch timed out: {manifest_url}")
         return None

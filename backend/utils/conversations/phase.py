@@ -19,14 +19,6 @@ class ConversationPhase(str, Enum):
     MERGED = 'merged'
 
 
-class EpisodePhase(str, Enum):
-    LIVE = 'live'
-    CLOSING = 'closing'
-    CLOSED = 'closed'
-    COMPOSED = 'composed'
-    REDIRECTED = 'redirected'
-
-
 def _mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
@@ -35,33 +27,7 @@ def _text(value: Any) -> str:
     return value if isinstance(value, str) else ''
 
 
-def derive_episode_phase(doc: Mapping[str, Any] | None) -> EpisodePhase:
-    """Precedence: redirect > live (closing if wrap-up requested) > closed/composed.
-
-    Explicit ``status=live`` outranks stale closed/composed timestamps after a reopen.
-    A closed episode with a fingerprint is composed unless regeneration is requested.
-    Missing/unknown status defaults to live; closed_at alone supports legacy closed rows.
-    Composition freshness (notes hash, version, member changes, backoff) remains the
-    composer's job: this projection makes no reads and cannot verify those facts.
-    """
-    row = _mapping(doc)
-    if row.get('recorded_merged_into'):
-        return EpisodePhase.REDIRECTED
-    status = _text(row.get('status'))
-    if status == 'live' or (status != 'closed' and not row.get('closed_at')):
-        return (
-            EpisodePhase.CLOSING
-            if row.get('wrap_up_requested_at') or row.get('closing_conversation_id')
-            else EpisodePhase.LIVE
-        )
-    if row.get('composed_fingerprint') and not row.get('summary_needs_regeneration'):
-        return EpisodePhase.COMPOSED
-    return EpisodePhase.CLOSED
-
-
-def derive_conversation_phase(
-    doc: Mapping[str, Any] | None, episode: Mapping[str, Any] | None = None
-) -> ConversationPhase:
+def derive_conversation_phase(doc: Mapping[str, Any] | None) -> ConversationPhase:
     """Derive only from stored facts, in this precedence order (first match wins).
 
     1. Deleted/redirected donors -> merged (there is no separate deleted phase).
@@ -74,14 +40,14 @@ def derive_conversation_phase(
        otherwise. Provisional live transcript/summary and queued finalization do
        not prove batch delivery. Lane ownership alone never proves admission.
     5. Delivered/waived summary (including local-only completion) -> complete,
-       or settled for standalone rows / an already supplied composed episode.
+       or settled for standalone rows (no historical episode_id).
     6. Durable transcript/projection -> transcribed; processing/job ownership ->
        processing; closed audio -> sealed; missing/unknown fields -> capturing.
 
     Completed alone is insufficient evidence of summary delivery. Below-floor
     server minima intentionally waive summary debt and remain complete/settled.
     No phase field is consulted: this stays an independent shadow of legacy facts.
-    No fetching an episode, decoding encrypted text, threshold/flag reads or clocks.
+    No decoding encrypted text, threshold/flag reads or clocks.
     """
     row = _mapping(doc)
     if row.get('deleted') or row.get('is_deleted') or row.get('sync_merged_into'):
@@ -134,9 +100,7 @@ def derive_conversation_phase(
         or row.get('client_processing')
     )
     if summary or waived or (status == 'completed' and local):
-        if (not row.get('episode_id') and episode is None) or (
-            episode is not None and derive_episode_phase(episode) == EpisodePhase.COMPOSED
-        ):
+        if not row.get('episode_id'):
             return ConversationPhase.SETTLED
         return ConversationPhase.COMPLETE
     segments = row.get('transcript_segments')

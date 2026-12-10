@@ -5,6 +5,7 @@
 // renders a retry surface rather than exiting -- and background entry points
 // (Firebase messaging, on-device overflow) initialize only their own slice of
 // the app instead of the full UI tree.
+import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/on_device/on_device_background.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'package:omi/env/physical_qualification.dart';
@@ -28,6 +29,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
+import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/app_review_service.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
@@ -62,6 +64,7 @@ import 'package:omi/startup/boot_crash_handlers.dart';
 import 'package:omi/startup/boot_journal.dart';
 import 'package:omi/startup/boot_recovery.dart';
 import 'package:omi/startup/boot_recovery_app.dart';
+import 'package:omi/startup/local_dev_reachability.dart';
 import 'package:omi/startup/startup_error_router.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
@@ -82,7 +85,6 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversation_task_presence_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/episode_provider.dart';
-import 'package:omi/providers/home_feed_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/providers/goals_provider.dart';
@@ -141,6 +143,8 @@ FirebaseOptions _firebaseOptionsForFlavor() => Env.profile == AppEnvironmentProf
 /// See [ensureFirebaseApp] for why `Firebase.apps.isEmpty` was never a valid
 /// guard and why `[core/duplicate-app]` must not kill startup.
 Future<FirebaseApp> _ensureFirebaseApp() {
+  // Background engines can enter here without running the foreground startup.
+  F.configureForStartup();
   final options = _firebaseOptionsForFlavor();
   return ensureFirebaseApp<FirebaseApp>(
     existingApp: () => Firebase.apps.isEmpty ? null : Firebase.app(),
@@ -173,7 +177,6 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       channelKey: 'channel',
       channelName: NotificationChannelStrings.omiChannelName,
       channelDescription: NotificationChannelStrings.omiChannelDescription,
-      defaultColor: const Color(0xFF9D50DD),
       ledColor: Colors.white,
     ),
   ]);
@@ -321,10 +324,30 @@ Future _init() async {
   }
 
   await PhysicalQualification.startupStage('shared_preferences', SharedPreferencesUtil.init);
+  // Before any capture reads it: the retired Transcribe Later opt-in is off from now on.
+  SharedPreferencesUtil().retireTranscribeLater();
   // The saved Developer Settings choice now; the account's flag once analytics knows who this is.
   ExperimentalDesign.start();
   // Persisted override must be live before auth resolution and product traffic.
   BackendUrlOverride.restore(SharedPreferencesUtil().customBackendUrl);
+  FirstRunLaunch.captureAtLaunch(onboardingCompleted: SharedPreferencesUtil().onboardingCompleted);
+  // local_dev only, and only for a stack on another machine: wait for it before the first backend or
+  // Auth-emulator request. On a fresh iPhone install iOS blocks those connections until Local Network
+  // access is allowed, and a failed first account check or token refresh used to leave the app on an
+  // error. Loopback (simulator, emulator, CI's acceptance APK) and every other build skip this.
+  final localDevStack = localDevEndpointsToAwait(
+    localDevBuild: kLocalDevProfileBuild,
+    physicalQualification: PhysicalQualification.enabled,
+    apiBaseUrl: Env.apiBaseUrl,
+    authEmulatorHost: Env.profile.usesFirebaseAuthEmulator ? Env.firebaseAuthEmulatorHost : null,
+    authEmulatorPort: Env.firebaseAuthEmulatorPort,
+  );
+  if (localDevStack.isNotEmpty) {
+    await PhysicalQualification.startupStage(
+      'local_dev_reachability',
+      () => waitForLocalDevStack(endpoints: localDevStack, show: runApp),
+    );
+  }
   // ConnectivityService snapshots its health-check URLs when ServiceManager
   // initializes, so initialize it only after restoring (or clearing) the
   // persisted override. This also makes release builds pin their flavor URL
@@ -338,7 +361,10 @@ Future _init() async {
   }
   await PhysicalQualification.startupStage(
     'autoremove_default',
-    SharedPreferencesUtil().migrateAutoRemoveSyncedCopiesDefault,
+    () async {
+      await SharedPreferencesUtil().migrateAutoRemoveSyncedCopiesDefault();
+      await SharedPreferencesUtil().migrateLocalAudioRetentionDefault();
+    },
   );
   OnboardingSyncRuntime.initialize();
   SiriIntegration.instance.installEvents();
@@ -439,8 +465,16 @@ Future _init() async {
 Future<void> _start({bool forceFull = false}) async {
   BootRecovery? recovery;
   try {
+    if (!PhysicalQualification.enabled) _startupErrorRouter.beginStartup();
+    try {
+      F.configureForStartup();
+    } on StateError catch (error) {
+      throw StartupConfigurationError(error);
+    }
+    // The seeded journey VM service extensions are only installed for eligible
+    // local-dev builds, after the build flavor has been validated.
+    if (kDebugMode) SemanticControls.instance.installIfEligible();
     if (!PhysicalQualification.enabled) {
-      _startupErrorRouter.beginStartup();
       recovery = BootRecovery(await SharedPreferences.getInstance());
       await recovery.countInterruptedBoot(BootJournal.instance);
       await BootJournal.instance.record('boot', 'begin');
@@ -527,11 +561,6 @@ void main() {
       // Ensure
       if (kDebugMode) {
         MarionetteBinding.ensureInitialized();
-        // Typed semantic controls for the seeded-journey lane: same debug VM
-        // service transport as Marionette, installed only in eligible
-        // local-dev test builds (inert everywhere else, including
-        // production-flavor debug builds).
-        SemanticControls.instance.installIfEligible();
       } else {
         WidgetsFlutterBinding.ensureInitialized();
       }
@@ -568,17 +597,16 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
+  Timer? _deviceSignalHeartbeat;
   final AppSessionTelemetry _appSessionTelemetry = AppSessionTelemetry();
   late final PhoneBatterySampleTelemetry _phoneBatteryTelemetry = PhoneBatterySampleTelemetry(
     captureContext: () {
       final context = globalNavigatorKey.currentContext;
       if (context == null) return (source: 'unknown', mode: 'unknown');
       final capture = context.read<CaptureProvider>();
-      if (capture.isPhoneMicBatchRecording) return (source: 'phone_mic', mode: 'batch');
       if (capture.isPendantBatchRecording) return (source: 'pendant', mode: 'batch');
       final source = capture.liveCaptureSource;
       if (source == null) return (source: 'none', mode: 'none');
-      if (source == 'phone') return (source: 'phone_mic', mode: 'live');
       if (source == 'apple_watch') return (source: 'watch', mode: 'live');
       if (source == 'omi' || source == 'friend') return (source: 'pendant', mode: 'live');
       return (source: 'other', mode: 'live');
@@ -596,6 +624,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   @override
   void initState() {
+    unawaited(LivePreviewSetup.instance.resumePendingAsset());
     NotificationUtil.initializeNotificationsEventListeners();
     NotificationUtil.initializeIsolateReceivePort();
     WidgetsBinding.instance.addObserver(this);
@@ -604,7 +633,10 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       _performanceTelemetry.attach();
       unawaited(_phoneBatteryTelemetry.start());
       PlatformManager.instance.analytics.recordTelemetryHealth();
-      if (ClientTelemetryFlags.migrationEnabled) installClientTelemetryTransport();
+      if (ClientTelemetryFlags.migrationEnabled) {
+        installClientTelemetryTransport();
+        _startDeviceSignalHeartbeat();
+      }
     }
     if (SharedPreferencesUtil().devLogsToFileEnabled) {
       DebugLogManager.setEnabled(true);
@@ -615,6 +647,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _stopDeviceSignalHeartbeat();
     WidgetsBinding.instance.removeObserver(this);
     if (!PhysicalQualification.enabled) _performanceTelemetry.dispose();
     _phoneBatteryTelemetry.dispose();
@@ -649,12 +682,29 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     unawaited(SyncUploadGate.instance.reconcileFairUseStatus());
   }
 
+  void _startDeviceSignalHeartbeat() {
+    if (!ClientTelemetryFlags.migrationEnabled) return;
+    void report() {
+      if (AnalyticsManager.deviceSignalTrackingEnabled) ClientTelemetry.instance.observeDeviceHeartbeat();
+    }
+
+    report();
+    _deviceSignalHeartbeat ??= Timer.periodic(const Duration(minutes: 5), (_) => report());
+  }
+
+  void _stopDeviceSignalHeartbeat() {
+    _deviceSignalHeartbeat?.cancel();
+    _deviceSignalHeartbeat = null;
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
 
     if (state == AppLifecycleState.resumed) {
+      if (!PhysicalQualification.enabled) _startDeviceSignalHeartbeat();
       OnboardingSyncRuntime.setActive(true);
+      unawaited(LivePreviewSetup.instance.resumePendingAsset());
       if (!PhysicalQualification.enabled) {
         _appSessionTelemetry.recordResumed();
         _performanceTelemetry.onLifecycleState(state);
@@ -669,6 +719,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         _performanceTelemetry.onLifecycleState(state);
       }
     } else if (state == AppLifecycleState.paused) {
+      _stopDeviceSignalHeartbeat();
       OnboardingSyncRuntime.setActive(false);
       ClientTelemetry.instance.onBackground();
       if (!PhysicalQualification.enabled) {
@@ -678,6 +729,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       SyncReconciler.instance.onBackground();
       _onAppPaused();
     } else if (state == AppLifecycleState.detached) {
+      _stopDeviceSignalHeartbeat();
       ClientTelemetry.instance.onBackground();
       _deinit();
     }
@@ -695,14 +747,8 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         ListenableProvider(create: (context) => ConnectivityProvider()),
         ChangeNotifierProvider(create: (context) => AuthenticationProvider()),
         ChangeNotifierProvider(create: (context) => createProductionConversationProvider()),
-        // Recordings and conversations (v3): the per-account switch and the conversation in progress.
+        // Recordings and conversations (v3): the conversation in progress and the finish row.
         ChangeNotifierProvider(create: (context) => ConversationsV3Provider()),
-        ChangeNotifierProvider(create: (context) {
-          final v3 = context.read<ConversationsV3Provider>();
-          return HomeFeedProvider()
-            ..suppressed = (() => v3.suppressesLegacy)
-            ..observeConversations(context.read<ConversationProvider>());
-        }),
         ListenableProvider(create: (context) => AppProvider()),
         ChangeNotifierProvider(create: (context) => PeopleProvider()),
         ChangeNotifierProvider(create: (context) => SpeakerTagPromptsProvider()),

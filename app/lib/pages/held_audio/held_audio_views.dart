@@ -5,12 +5,29 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/settings/widgets/plans/contextual_plans.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+
+/// Contract v5 §5 (David 2026-12-01): cloud-held audio is processed free once its capture month has
+/// closed, that is from the 1st of the next UTC month, when the monthly minutes renew.
+DateTime _heldFreeProcessingDate(DateTime capturedAt) {
+  final utc = capturedAt.toUtc();
+  return DateTime.utc(utc.year, utc.month + 1);
+}
+
+/// Whether audio captured at [capturedAt] already waits in the free idle lane at [now].
+bool heldFreeProcessingStarted(DateTime capturedAt, DateTime now) =>
+    !now.toUtc().isBefore(_heldFreeProcessingDate(capturedAt));
+
+/// Short status for a held recording, without promising a processing date.
+String heldRecordingStatus(AppLocalizations l, DateTime capturedAt, DateTime now) =>
+    heldFreeProcessingStarted(capturedAt, now) ? l.cloudHeldAudioProcessing : l.heldAudioWaitingStatus;
 
 /// Same eligibility as the on-device overflow offer: this phone can run the engine.
 bool heldAudioPhoneEligible(OnDeviceTranscriptionController controller) {
@@ -20,8 +37,14 @@ bool heldAudioPhoneEligible(OnDeviceTranscriptionController controller) {
   return controller.model.status.isSupported;
 }
 
-void openHeldAudioPlans(BuildContext context) {
-  unawaited(openContextualPlans(context, source: 'held_audio', trigger: 'usage_budget'));
+/// Unlock on held audio opens what the free-cap sheet's Upgrade opens: the router's paywall (the
+/// trial offer for a reader who can still get one), else the plans sheet for this usage entry.
+void openHeldAudioPlans(BuildContext context) => unawaited(_openHeldAudioPlans(context));
+
+Future<void> _openHeldAudioPlans(BuildContext context) async {
+  if (await PaywallRouter.openVariant(context, source: 'held_audio')) return;
+  if (!context.mounted) return;
+  await openContextualPlans(context, source: 'held_audio', trigger: 'usage_budget');
 }
 
 /// The current Basic limit is useful for the Upgrade action on a confirmed hold.
@@ -42,6 +65,14 @@ int? heldRecordingUpgradeLimitMinutes(ServerConversation conversation, UsageProv
 List<HeldAudioRecording> lockedHeldRecordings(HeldAudioSummary? held, ProcessingBacklog? backlog) {
   if (held == null || held.seconds <= 0 || backlog?.isProcessing == true) return const [];
   return held.recordings;
+}
+
+/// Waiting recordings the server counted but did not list, under the same gate as
+/// [lockedHeldRecordings]: a running release shows none of them either.
+int lockedHeldMore(HeldAudioSummary? held, ProcessingBacklog? backlog) {
+  if (held == null || held.seconds <= 0 || backlog?.isProcessing == true) return 0;
+  final more = held.count - held.recordings.length;
+  return more > 0 ? more : 0;
 }
 
 class HeldRecordingLockedRow extends StatelessWidget {
@@ -73,7 +104,7 @@ class HeldRecordingLockedRow extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.sm),
                 child: Row(
                   children: [
-                    Icon(Icons.lock_outline, size: 20, color: OmiColors.warning),
+                    Icon(Icons.lock_outline, size: 20, color: OmiColors.textPrimary),
                     const SizedBox(width: OmiSpacing.sm),
                     Expanded(
                       child: Column(

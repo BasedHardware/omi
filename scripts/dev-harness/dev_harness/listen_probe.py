@@ -154,12 +154,37 @@ def finished(row: Any) -> bool:
     return bool(str(structured.get("title") or "").strip() and str(structured.get("overview") or "").strip())
 
 
+def discarded(row: Any) -> bool:
+    """Completed without a summary and marked discarded, as production's discard step leaves it.
+
+    The flag covers the model's verdict and the rule discards projected onto it (no speech, too short).
+    The offline fake never discards; a real model (``PROVIDER_MODE=real``) can, as production does
+    for a short or contentless recording such as the default 5 s fixture.
+    """
+    return isinstance(row, Mapping) and row.get("status") == "completed" and bool(row.get("discarded"))
+
+
+DISCARDED_REASON = (
+    "discarded by production's discard step (the model's verdict or a rule such as no speech; the stored "
+    "reason is not read here); if the recording had real talk, pass --wav with a longer one that has "
+    "something to remember"
+)
+# After the probe knows the id, a detail read of 404 means the row left the user's view: finalization
+# failed (failed rows are hidden), or it was merged or deleted. Two in a row rule out a blip.
+GONE_AFTER_404S = 2
+GONE_REASON = (
+    "the conversation is no longer visible (HTTP 404): finalization failed, or it was merged or deleted; "
+    "see the backend and task-queue logs (make dev-logs)"
+)
+
+
 def describe(row: Any) -> dict[str, Any]:
     row = row if isinstance(row, Mapping) else {}
     structured = row.get("structured") or {}
     return {
         "id": row.get("id"),
         "status": row.get("status"),
+        "discarded": bool(row.get("discarded")),
         "title": structured.get("title"),
         "overview": structured.get("overview"),
         "segments": len(row.get("transcript_segments") or []),
@@ -172,10 +197,13 @@ def poll(
     timeout: float,
     *,
     interval: float = FINISH_POLL_S,
-    clock: Callable[[], float] = time.monotonic,
-    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] | None = None,
+    sleep: Callable[[float], None] | None = None,
 ) -> Any:
     """Fetch until ``done`` holds or ``timeout`` passes; the last value either way."""
+    # Looked up per call, not bound at import, so tests can patch ``time``.
+    clock = clock or time.monotonic
+    sleep = sleep or time.sleep
     deadline = clock() + timeout
     while True:
         value = fetch()
@@ -375,13 +403,26 @@ def finish_conversation(
     if not conversation_id:
         return {**result, "finished": False, "reason": "no conversation holds the recorded words"}
     started = time.monotonic()
-    row = poll(lambda: api(backend_url, uid, f"/v1/conversations/{conversation_id}")[1], finished, wait_s)
-    return {
+    misses = 0
+
+    def fetch() -> Any:
+        nonlocal misses
+        status, body = api(backend_url, uid, f"/v1/conversations/{conversation_id}")
+        misses = misses + 1 if status == 404 else 0
+        return body
+
+    row = poll(fetch, lambda value: finished(value) or discarded(value) or misses >= GONE_AFTER_404S, wait_s)
+    result = {
         **result,
         "finished": finished(row),
         "conversation": describe(row),
         "finished_after_s": round(time.monotonic() - started, 1),
     }
+    if discarded(row):
+        result["reason"] = DISCARDED_REASON
+    elif misses >= GONE_AFTER_404S:
+        result["reason"] = GONE_REASON
+    return result
 
 
 if __name__ == "__main__":

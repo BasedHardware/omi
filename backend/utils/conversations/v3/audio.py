@@ -9,6 +9,21 @@ from fastapi import HTTPException
 
 from database import conversations as conversations_db
 from utils.conversations.v3.outline import utc, playback_origin
+from utils.other.gcs_read_reuse import ReadMemo
+
+
+class V3PieceNotReady(RuntimeError):
+    def __init__(self):
+        super().__init__('v3_piece_not_ready')
+
+
+def playback_piece_scope(conversation: dict[str, Any]) -> str:
+    """Identify the requested windows independently of late source metadata."""
+    return hashlib.sha256(
+        json.dumps(
+            [conversation.get('started_at'), conversation['recording_pieces']], sort_keys=True, default=str
+        ).encode()
+    ).hexdigest()
 
 
 def resolve(uid, conversation, audio_file):
@@ -100,6 +115,7 @@ def build_artifact(uid, conversation):
 
     pcm_buf = bytearray()
     spans = []
+    listing_memo = ReadMemo()
     origin = utc(conversation['started_at'])
     parts = sorted(
         conversation['_v3_playback_parts'],
@@ -107,7 +123,7 @@ def build_artifact(uid, conversation):
     )
     for part in parts:
         if part.get('pending'):
-            raise RuntimeError('v3_piece_not_ready')
+            raise V3PieceNotReady()
         if 'source' not in part or not part.get('intervals'):
             continue
         af = part['source']
@@ -115,22 +131,31 @@ def build_artifact(uid, conversation):
             selected = None
             if af.get('source_fingerprint'):
                 selected = playback.resolve_sources(
-                    af, playback.list_audio_chunks(uid, part['recording_id'], source_identity=True)
+                    af,
+                    playback.list_audio_chunks(
+                        uid,
+                        part['recording_id'],
+                        source_identity=True,
+                        playback_sources=[af],
+                        listing_memo=listing_memo,
+                        raw_memo=listing_memo,
+                    ),
                 )
             pcm = playback._merge_playback_sources(  # pyright: ignore[reportPrivateUsage] -- shared source identity/PCM assembly
-                uid, part['recording_id'], sorted(af['chunk_timestamps']), selected
+                uid, part['recording_id'], sorted(af['chunk_timestamps']), selected, raw_memo=listing_memo
             )
             if selected is not None:
                 playback.validate_sources(
-                    [af], playback.list_audio_chunks(uid, part['recording_id'], source_identity=True)
+                    [af],
+                    playback.list_audio_chunks(uid, part['recording_id'], source_identity=True, strict_refresh=True),
                 )
         except FileNotFoundError as exc:
-            raise RuntimeError('v3_piece_not_ready') from exc
+            raise V3PieceNotReady() from exc
         for left, right in part['intervals']:
             # Align slices to PCM16 sample boundaries, never encoder padding.
             a, b = int(left * playback.AUDIO_SAMPLE_RATE) * 2, int(right * playback.AUDIO_SAMPLE_RATE) * 2
             if b > len(pcm):
-                raise RuntimeError('v3_piece_not_ready')
+                raise V3PieceNotReady()
             clipped = pcm[a:b]
             if not clipped:
                 continue

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -6,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api/sync_upload_refusal.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -17,6 +20,7 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import '../support/faulting_wal_writer.dart';
 
@@ -50,6 +54,9 @@ class _MockListener implements IWalSyncListener {
 
 class _UploadGateSpy implements SyncUploadGate {
   int calls = 0;
+
+  @override
+  bool get hasActiveRecordingWaits => false;
 
   @override
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) => false;
@@ -701,6 +708,60 @@ void main() {
       expect(sync.testWals.first.isSyncing, isFalse);
     });
 
+    Future<void> persistCoverageWait(String name, {required bool recoveryDue}) async {
+      final prefs = SharedPreferencesUtil();
+      await prefs.saveString('uid', 'coverage-test-owner');
+      final waits = WalCoverageWaits(
+        () => DateTime.now().subtract(recoveryDue ? const Duration(days: 2) : Duration.zero),
+        (key) => prefs.getString(key),
+        prefs.saveString,
+      );
+      await waits.remember(
+          prefs.uid,
+          [
+            {'name': name, 'sha256': 'a' * 64}
+          ],
+          'test-bundle',
+          null,
+          1800);
+    }
+
+    test('an unresolved coverage WAL survives an exact single lookback refusal', () async {
+      const name = 'coverage_8000.bin';
+      final file = await writeAudio(name);
+      await persistCoverageWait(name, recoveryDue: true);
+      final wal = _makeWal(timerStart: 8000, filePath: name);
+      sync.testWals = [wal];
+
+      await sync.syncWal(wal: wal);
+
+      expect(uploadAttempts, [
+        [name]
+      ]);
+      expect(wal.status, WalStatus.miss);
+      expect(wal.isSyncing, isFalse);
+      expect(file.existsSync(), isTrue);
+    });
+
+    test('a bulk lookback refusal leaves an older unresolved coverage WAL pending', () async {
+      const name = 'coverage_8000.bin';
+      final file = await writeAudio(name);
+      await persistCoverageWait(name, recoveryDue: false);
+      await writeAudio('outside_8100.bin');
+      final protected = _makeWal(timerStart: 8000, filePath: name);
+      final rejected = _makeWal(timerStart: 8100, filePath: 'outside_8100.bin');
+      sync.testWals = [protected, rejected];
+
+      await sync.syncAll();
+
+      expect(uploadAttempts, [
+        ['outside_8100.bin']
+      ]);
+      expect(rejected.status, WalStatus.outsideRecoveryWindow);
+      expect(protected.status, WalStatus.miss);
+      expect(file.existsSync(), isTrue);
+    });
+
     test('a mixed-age batch retires only what the rejection proves is too old', () async {
       // The backend measures the lookback from the OLDEST capture in the
       // upload, so a rejected batch says nothing about its newer members.
@@ -1011,6 +1072,45 @@ void main() {
       expect(result?.newConversationIds, ['recovered']);
       expect(wal.status, WalStatus.synced);
     });
+
+    test('a paced live-capture drain (maxCaptureAge) uploads only audio inside the age (SCA-7171)', () async {
+      final now = DateTime.utc(2026, 12, 6, 12);
+      final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
+      final uploaded = <String>[];
+      final sync = LocalWalSyncImpl(
+        listener,
+        now: () => now,
+        uploadGate: SyncUploadGate(
+          limiter: SyncRateLimiter.instance,
+          uploader: (files,
+              {onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation}) async {
+            uploaded.addAll(files.map((f) => f.uri.pathSegments.last));
+            return UploadFilesResult.queued('job-${uploaded.length}');
+          },
+          fairUseStatusLoader: () async => {'stage': 'none'},
+        ),
+      );
+      final recent = _makeWal(timerStart: nowSeconds - 120, filePath: 'paced_recent.bin');
+      final older = _makeWal(timerStart: nowSeconds - 3600, filePath: 'paced_older.bin');
+      for (final wal in [recent, older]) {
+        await File('${tempDir.path}/${wal.filePath}').writeAsBytes([1, 0, 0, 0, 0xAA]);
+      }
+      sync.testWals = [recent, older];
+
+      await sync.syncLiveCaptureOnly(maxCaptureAge: const Duration(minutes: 10));
+      expect(uploaded, ['paced_recent.bin']);
+      expect(older.status, WalStatus.miss, reason: 'the older live audio waits for an unpaced pass');
+
+      await sync.syncLiveCaptureOnly();
+      expect(uploaded, ['paced_recent.bin', 'paced_older.bin']);
+    });
   });
 
   test('after restart one session honors a 30-minute custody wait while the other uploads', () async {
@@ -1094,6 +1194,200 @@ void main() {
     expect(retainedFile.existsSync(), isTrue);
   });
 
+  group('a copy the server keeps answering with the record wait', () {
+    late DateTime now;
+    late List<List<String>> posts;
+    late Object? Function() answer;
+
+    LocalWalSyncImpl ledger() => LocalWalSyncImpl(
+          listener,
+          now: () => now,
+          sleep: (_) async {},
+          uploadGate: SyncUploadGate(
+            limiter: SyncRateLimiter.instance,
+            recordingWaits: RecordingWaitDeferrals(() => now, persist: true),
+            fairUseStatusLoader: () async => null,
+            uploader: (files,
+                {onUploadProgress,
+                conversationId,
+                captureEvidence,
+                recordingSessionId,
+                audioStartSeconds,
+                audioEndSeconds,
+                claimLiveCapture = false,
+                geolocation}) async {
+              posts.add(files.map((file) => file.uri.pathSegments.last).toList());
+              final refusal = answer();
+              if (refusal != null) throw refusal;
+              return UploadFilesResult.queued('accepted');
+            },
+          ),
+        );
+
+    const recordWait =
+        SyncUploadHttpException(503, 'Custody pending', reasonCode: recordCapturePending, recordingWaitSeconds: 1800);
+
+    Future<Wal> seed(LocalWalSyncImpl sync) async {
+      await SharedPreferencesUtil().saveString('uid', 'record-wait-owner');
+      final copy = _makeWal(timerStart: now.millisecondsSinceEpoch ~/ 1000 - 100, filePath: 'copy.bin')
+        ..recordingSessionId = 'copy-session';
+      await File('${tempDir.path}/copy.bin').writeAsBytes([1, 0, 0, 0, 42]);
+      sync.testWals = [copy];
+      return copy;
+    }
+
+    setUp(() {
+      now = DateTime.utc(2026, 12, 6, 12);
+      posts = [];
+      answer = () => recordWait;
+    });
+
+    test('the first three answers keep the 30 minute retry, the fourth waits six hours', () async {
+      final sync = ledger();
+      final copy = await seed(sync);
+      final start = now;
+
+      for (var answers = 1; answers <= 4; answers++) {
+        await sync.syncAll();
+        expect(posts, hasLength(answers));
+        expect(copy.recordWaitCopy, isTrue);
+        expect(copy.recordWaitLongAnswers, answers);
+        expect(copy.status, WalStatus.miss);
+        if (answers < 4) {
+          expect(copy.recordWaitUntil, 0);
+          now = now.add(const Duration(minutes: 29, seconds: 59));
+          await sync.syncAll();
+          expect(posts, hasLength(answers), reason: 'the server wait still holds');
+          now = now.add(const Duration(seconds: 1));
+        }
+      }
+      expect(now, start.add(const Duration(minutes: 90)));
+
+      now = now.add(const Duration(minutes: 31));
+      await sync.syncAll();
+      now = now.add(const Duration(hours: 5, minutes: 28));
+      await sync.syncAll();
+      expect(posts, hasLength(4), reason: 'the same file is not posted again inside six hours');
+      expect(File('${tempDir.path}/copy.bin').readAsBytesSync(), [1, 0, 0, 0, 42]);
+
+      // A later acceptance settles it through the normal path.
+      answer = () => null;
+      now = now.add(const Duration(minutes: 1));
+      await sync.syncAll();
+      expect(posts, hasLength(5));
+      expect(copy.status, WalStatus.uploaded);
+      expect(copy.jobId, 'accepted');
+      expect(copy.recordWaitCopy, isFalse);
+      expect(copy.recordWaitLongAnswers, 0);
+      expect(copy.recordWaitUntil, 0);
+    });
+
+    test('the six hour wait survives a restart and a deliberate single upload still goes out', () async {
+      final sync = ledger();
+      await seed(sync);
+      for (var i = 0; i < 4; i++) {
+        await sync.syncAll();
+        now = now.add(const Duration(minutes: 30));
+      }
+      expect(posts, hasLength(4));
+
+      final restarted = ledger()..testWals = await WalFileManager.loadWals();
+      final restored = restarted.testWals.single;
+      expect(restored.recordWaitLongAnswers, 4);
+      now = now.add(const Duration(hours: 2));
+      await restarted.syncAll();
+      expect(posts, hasLength(4));
+
+      await expectLater(restarted.syncWal(wal: restored), throwsA(isA<SyncUploadHttpException>()));
+      expect(posts, hasLength(5));
+    });
+
+    test('a short server hint never starts the long wait', () async {
+      answer = () => const SyncUploadHttpException(503, 'Custody pending',
+          reasonCode: recordCapturePending, recordingWaitSeconds: 30);
+      final sync = ledger();
+      final copy = await seed(sync);
+      for (var i = 0; i < 6; i++) {
+        await sync.syncAll();
+        now = now.add(const Duration(minutes: 6));
+      }
+      expect(posts, hasLength(6));
+      expect(copy.recordWaitCopy, isTrue);
+      expect(copy.recordWaitLongAnswers, 0);
+      expect(copy.recordWaitUntil, 0);
+    });
+
+    test('three 30 second answers then one 30 minute answer do not start the six hour wait', () async {
+      // What prod sends while a live conversation finishes: short hints, then the first compared answer.
+      answer = () => const SyncUploadHttpException(503, 'Custody pending',
+          reasonCode: recordCapturePending, recordingWaitSeconds: 30);
+      final sync = ledger();
+      final copy = await seed(sync);
+      for (var i = 0; i < 3; i++) {
+        await sync.syncAll();
+        now = now.add(const Duration(minutes: 6));
+      }
+      expect(posts, hasLength(3));
+
+      answer = () => recordWait;
+      await sync.syncAll();
+      expect(posts, hasLength(4));
+      expect(copy.recordWaitLongAnswers, 1);
+      expect(copy.recordWaitUntil, 0);
+
+      now = now.add(const Duration(minutes: 30));
+      await sync.syncAll();
+      expect(posts, hasLength(5), reason: 'the copy is posted again after the 30 minute hint, not after six hours');
+      expect(copy.recordWaitLongAnswers, 2);
+      expect(copy.recordWaitHolds(now.millisecondsSinceEpoch ~/ 1000), isFalse);
+    });
+
+    test('a new recording still uploads while a copy waits its six hours', () async {
+      final sync = ledger();
+      final copy = await seed(sync);
+      for (var i = 0; i < 4; i++) {
+        await sync.syncAll();
+        now = now.add(const Duration(minutes: 30));
+      }
+      expect(posts, hasLength(4));
+      expect(copy.recordWaitHolds(now.millisecondsSinceEpoch ~/ 1000), isTrue);
+
+      final fresh = _makeWal(timerStart: now.millisecondsSinceEpoch ~/ 1000 - 60, filePath: 'fresh.bin');
+      await File('${tempDir.path}/fresh.bin').writeAsBytes([1, 0, 0, 0, 7]);
+      sync.testWals = [copy, fresh];
+      answer = () => posts.last.contains('copy.bin') ? recordWait : null;
+      await sync.syncAll();
+
+      expect(posts, hasLength(5));
+      expect(posts.last, ['fresh.bin']);
+      expect(fresh.status, WalStatus.uploaded);
+      expect(fresh.recordWaitCopy, isFalse);
+      expect(copy.status, WalStatus.miss);
+      expect(copy.recordWaitLongAnswers, 4);
+    });
+
+    test('a different answer resets the streak', () async {
+      final sync = ledger();
+      final copy = await seed(sync);
+      for (var i = 0; i < 3; i++) {
+        await sync.syncAll();
+        now = now.add(const Duration(minutes: 30));
+      }
+      expect(copy.recordWaitLongAnswers, 3);
+
+      answer = () => const SyncUploadHttpException(502, 'Bad gateway');
+      await sync.syncAll();
+      expect(copy.recordWaitCopy, isFalse);
+      expect(copy.recordWaitLongAnswers, 0);
+
+      answer = () => recordWait;
+      now = now.add(const Duration(minutes: 30));
+      await sync.syncAll();
+      expect(copy.recordWaitLongAnswers, 1);
+      expect(copy.recordWaitUntil, 0, reason: 'the count starts again');
+    });
+  });
+
   group('syncAll: server-unavailable pacing', () {
     Future<LocalWalSyncImpl> buildDrain({
       required Object Function() failure,
@@ -1152,6 +1446,50 @@ void main() {
       expect(pauses, isEmpty, reason: 'the server already scoped the pause; no local backoff on top');
       expect(sync.testWals.every((wal) => wal.status == WalStatus.miss), isTrue,
           reason: 'a 503 consumes no retry budget');
+    });
+
+    test('a 503 failure line in the shared debug log carries the server reason and pacing', () async {
+      // Customer logs showed only "Server is temporarily unavailable": the reason the app
+      // already parsed from the response was never written, so support could not tell an
+      // Omi refusal from platform shedding without server-side logs.
+      await DebugLogManager.setEnabled(true);
+      addTearDown(() => DebugLogManager.setEnabled(false));
+
+      Future<Map<String, dynamic>> failureLine(SyncUploadHttpException failure) async {
+        await DebugLogManager.clear();
+        final sync = await buildDrain(failure: () => failure, pauses: <Duration>[], attempts: <List<String>>[]);
+        await sync.syncAll();
+        Map<String, dynamic>? extra;
+        for (var attempt = 0; attempt < 100 && extra == null; attempt++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          final lines = await (await DebugLogManager.getLogFile())!.readAsLines();
+          for (final line in lines) {
+            final entry = jsonDecode(line) as Map<String, dynamic>;
+            if (entry['message'] case final String message when message.startsWith('Local upload HTTP failure')) {
+              extra = entry['extra'] as Map<String, dynamic>;
+            }
+          }
+        }
+        expect(extra, isNotNull, reason: 'the refused batch must reach the shared debug log');
+        return extra!;
+      }
+
+      // A platform 5xx carries no Omi reason; its line must say so by omission. It runs first: the
+      // record wait below is saved with each recording, and this helper builds a second ledger
+      // from new rows over the same index.
+      final platform = await failureLine(const SyncUploadHttpException(503, 'Server is temporarily unavailable'));
+      expect(platform['statusCode'], 503);
+      expect(platform.keys, isNot(contains('reasonCode')));
+      expect(platform.keys, isNot(contains('retryAfterSeconds')));
+      expect(platform.keys, isNot(contains('recordingWaitSeconds')));
+
+      // The recording-scoped wait the server answers while live-record coverage is unproven.
+      final scoped = await failureLine(const SyncUploadHttpException(503, 'Server is temporarily unavailable',
+          reasonCode: recordCapturePending, retryAfterSeconds: 30, recordingWaitSeconds: 1800));
+      expect(scoped['statusCode'], 503);
+      expect(scoped['reasonCode'], recordCapturePending);
+      expect(scoped['retryAfterSeconds'], 30);
+      expect(scoped['recordingWaitSeconds'], 1800);
     });
 
     test('a 503 without Retry-After pauses between batches with a growing backoff', () async {

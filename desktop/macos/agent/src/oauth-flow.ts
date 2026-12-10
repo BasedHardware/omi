@@ -16,7 +16,7 @@
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "http";
 import { request as httpsRequest } from "https";
 import { randomBytes, createHash } from "crypto";
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
 import { URL } from "url";
 import { userInfo } from "os";
 
@@ -297,32 +297,27 @@ function storeCredentials(tokens: OAuthResult, logErr: (msg: string) => void): v
     },
   };
 
-  const jsonStr = JSON.stringify(credentialData);
+  const itemArgs = ["-a", username, "-s", KEYCHAIN_SERVICE];
+  const writeArgs = [...itemArgs, "-w", JSON.stringify(credentialData)];
+  const execOptions = { stdio: "pipe", shell: false } as const;
 
   try {
     // Use -U flag to upsert (update if exists, add if not)
-    execSync(
-      `security add-generic-password -U -a "${username}" -s "${KEYCHAIN_SERVICE}" -w "${jsonStr.replace(/"/g, '\\"')}"`,
-      { stdio: "pipe" }
-    );
+    execFileSync("security", ["add-generic-password", "-U", ...writeArgs], execOptions);
     logErr("Credentials stored in macOS Keychain");
-  } catch (err) {
-    logErr(`Failed to store in Keychain: ${err}, trying delete+add`);
+  } catch {
+    // Never log the error: it carries the command argv, which includes the credential.
+    logErr("Failed to store in Keychain, trying delete+add");
     try {
       try {
-        execSync(`security delete-generic-password -a "${username}" -s "${KEYCHAIN_SERVICE}"`, {
-          stdio: "pipe",
-        });
+        execFileSync("security", ["delete-generic-password", ...itemArgs], execOptions);
       } catch {
         // ignore if not found
       }
-      execSync(
-        `security add-generic-password -a "${username}" -s "${KEYCHAIN_SERVICE}" -w "${jsonStr.replace(/"/g, '\\"')}"`,
-        { stdio: "pipe" }
-      );
+      execFileSync("security", ["add-generic-password", ...writeArgs], execOptions);
       logErr("Credentials stored in macOS Keychain (after delete+add)");
-    } catch (err2) {
-      logErr(`Failed to store credentials: ${err2}`);
+    } catch {
+      logErr("Failed to store credentials in macOS Keychain");
     }
   }
 }

@@ -115,6 +115,15 @@ envFrom:
 runtimeConfigMapName: prod-omi-backend-config
 
 env:
+  # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
+  - name: FIRESTORE_DATABASE_ID
+    value: "omi-uc1"
+  # SCA-2304: preserve the rollback after the pusher latency breaches.
+  # Compression stays off until requalified (2026-11-15 pusher codec latency budget).
+  - name: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED
+    value: "false"
+  - name: NOTES_SHORT_CLIP_FLOOR
+    value: "true"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED
     value: "false"
   - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT
@@ -127,23 +136,6 @@ env:
     value: "true"
   - name: EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED
     value: "true"
-  - name: EPISODE_COMPOSER_CONTEXT_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSER_DETAIL_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED
-    value: "true"
-  - name: EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED
-    value: "false"
-  # Episodes off in prod (product decision 2026-11-16). Rollback: remove or set "on".
-  - name: EPISODES_ENABLED
-    value: "off"
   - name: HOME_SETTLED_EMPTY_WIRE_ENABLED
     value: "true"
   - name: CONVERSATION_NOTES_SCALED_DETAIL_ENABLED
@@ -186,8 +178,20 @@ env:
     value: "true"
   - name: CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED
     value: "off"
+  - name: LIVE_PRIVACY_LEASE
+    value: "shadow"
+  - name: LIVE_PRIVACY_LEASE_SERVE_PERCENT
+    value: "0"
+  - name: LIVE_PRIVACY_LEASE_TOMBSTONES
+    value: "false"
   - name: CONVERSATION_TERMINAL_FAMILY_MODE
     value: "on"
+  - name: BPP_FENCE_PRECONDITION_EXEMPT
+    value: "true"
+  - name: LISTEN_LIFECYCLE_EPOCH
+    value: "on"
+  - name: PUSHER_CREATOR_FILTER_FIRST
+    value: "true"
   - name: HOME_TRANSCRIPTION_PRESENTATION_GATE
     value: "true"
   - name: HOME_TRANSCRIPTION_DEADLINE_SECONDS
@@ -198,8 +202,6 @@ env:
     value: "true"
   - name: HOME_TRANSCRIPTION_MAX_AGE_SECONDS
     value: "86400"
-  - name: HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED
-    value: "true"
   - name: HOME_PROCESSING_MAX_AGE_SECONDS
     value: "21600"
   # lead2 88ba4d: pusher train, canary one pod before fleet expansion.
@@ -254,22 +256,24 @@ env:
     value: "true"
   - name: AUDIO_ARCHIVE_READ_ENABLED
     value: "true"
-  - name: AUDIO_ARCHIVE_STOP_PCM_ENABLED
-    value: "false"
-  - name: AUDIO_ARCHIVE_SYNC_ENABLED
-    value: "false"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED
-    value: "false"
+    value: "true"
   - name: AUDIO_ARCHIVE_PERCENT
     value: "100"
-  - name: AUDIO_ARCHIVE_STOP_PCM_PERCENT
-    value: "0"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT
+    value: "5"
+  - name: BUCKET_AUDIO_CANONICAL_REGIONAL
+    value: "omi-audio-canonical-uc1"
+  - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
     value: "0"
+  - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
+    value: "0"
+  - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
+    value: "false"
   - name: AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT
     value: "0"
   - name: BUCKET_AUDIO_DERIVED
-    value: ""
+    value: "omi-audio-derived-uc1"
   # Bounded, process-local late identity repair coalescing; rollback with false.
   - name: OWNER_IDENTITY_RETRY_COALESCE_ENABLED
     value: "true"
@@ -342,6 +346,21 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: POSTHOG_PROJECT_API_KEY
+  - name: OMI_PLUGIN_SIGNER_JSON
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_SIGNER_JSON
+  - name: OMI_PLUGIN_VERIFY_KEYS
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_VERIFY_KEYS
+  - name: OMI_PLUGIN_TRANSPORT_JSON
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: OMI_PLUGIN_TRANSPORT_JSON
   - name: ACTION_ITEM_REFRESH_PRESERVE_ENABLED
     value: "true"
   - name: BATCH_FINAL_PASS_ENABLED
@@ -352,6 +371,10 @@ env:
   - name: CONVERSATION_SMART_MERGE_FLATTEN_ENABLED
     value: "true"
   - name: CAPTURE_GROUP_CONTAINMENT_MODE
+    value: "off"
+  - name: NOTES_PACKET_V2_MODE
+    value: "off"
+  - name: CALLS_RECAP_MODE
     value: "off"
   - name: LIFECYCLE_V2_MODE
     value: "shadow"
@@ -421,7 +444,7 @@ env:
   - name: SPEAKER_GROUPING_SHADOW_PERCENT
     value: "0"
   - name: SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST
-    value: "vi7SA9ckQCe4ccobWNxlbdcNdC23"
+    value: ""
   - name: OMI_SHAPED_AGENT_MODE
     value: "on"
   - name: BUCKET_OBJECT_LAKE
@@ -465,9 +488,9 @@ env:
   - name: TRANSCRIPTION_SHADOW_KILL_SWITCH
     value: "true"
   - name: TRANSCRIPTION_SHADOW_UID_ALLOWLIST
-    value: "vi7SA9ckQCe4ccobWNxlbdcNdC23"
+    value: ""
   - name: TRANSCRIPTION_SHADOW_PERCENT
-    value: "5"
+    value: "0"
   - name: TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS
     value: "1200"
   - name: CONVERSATION_RELEVANCE_JEV_PERCENT
@@ -825,4 +848,4 @@ affinity:
 # Set bulkInterval to 60s to restore the prior bulk cadence.
 podMonitoring:
   bulkInterval: 120s
-  fastMetrics: 'omi_usage_month_total_shadow_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_billed_writes_by_(caller|origin)_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters)_total|omi_batch_pipeline_privacy_post_window_dead_letter_units|.*_(timestamp|refreshed_at|observed_at)_seconds'
+  fastMetrics: 'omi_usage_month_total_shadow_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_billed_writes_by_(caller|origin)_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters|backlog_refused)_total|omi_batch_pipeline_delivered_share_(ratio|admitted_units)|omi_batch_pipeline_privacy_post_window_(account_deleted_oldest_age_seconds|dead_letter_units|execution_due|outcomes_total|pending|proof_due)|.*_(timestamp|refreshed_at|observed_at)_seconds'

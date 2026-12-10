@@ -59,7 +59,7 @@ def test_record_silence_assignment_mirrors_even_when_the_transaction_fails(monke
         validate_plan=None,
         policy=SimpleNamespace(projection_contention=False, projection_timing=None),
     )
-    item = SimpleNamespace(capture_at=1.0, duration_seconds=2.0)
+    item = SimpleNamespace(capture_at=1.0, duration_seconds=2.0, live_receipt_overlap_samples=())
     bound = SimpleNamespace(target_conversation_id='c', data_protection_level='standard', owner_id='o')
     with pytest.raises(RuntimeError):
         projector.assign_record_silence(item, bound, session)

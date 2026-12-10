@@ -1,8 +1,10 @@
-import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, type Auth } from 'firebase/auth';
-import { getFirestore, type Firestore } from 'firebase/firestore';
-import { getFunctions, type Functions } from 'firebase/functions';
-import { getStorage, type FirebaseStorage } from 'firebase/storage';
+import { initializeApp, getApps, getApp, type FirebaseApp } from "firebase/app";
+import { getAuth, type Auth } from "firebase/auth";
+import { getFirestore, type Firestore } from "firebase/firestore";
+import { getFunctions, type Functions } from "firebase/functions";
+import { getStorage, type FirebaseStorage } from "firebase/storage";
+
+import { firestoreDatabaseId } from "./database-id";
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -35,7 +37,10 @@ function getFirebaseAuth(): Auth {
 }
 
 function getFirebaseDb(): Firestore {
-  if (!_db) _db = getFirestore(getFirebaseApp());
+  if (!_db) {
+    const app = getFirebaseApp();
+    _db = getFirestore(app, firestoreDatabaseId(app.options.projectId));
+  }
   return _db;
 }
 
@@ -55,4 +60,4 @@ export {
   getFirebaseDb,
   getFirebaseFunctions,
   getFirebaseStorage,
-}; 
+};

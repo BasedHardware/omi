@@ -6,7 +6,11 @@ import threading
 import time
 from bisect import bisect_right
 from datetime import datetime
+from itertools import chain
 from google.api_core.exceptions import NotFound, PreconditionFailed
+from config.record_wal_storage import canonical_regional_bucket, raw_live_regional_bucket
+from database.raw_live_routes import receipt_for_path
+from utils.other.raw_live_source import receipt_bucket, regional_objects
 from database.audio_timeline import chunk_span, span_valid
 
 from utils import encryption
@@ -119,11 +123,16 @@ def list_packs(
     manifests = None
     if fresh or strict or deadline is not None:
         memo = None
-    for index, blob in enumerate(
-        bucket.list_blobs(
+    regional = canonical_regional_bucket()
+    legacy = (
+        ()
+        if regional and getattr(bucket, 'name', None) == regional
+        else bucket.list_blobs(
             prefix=f'raw-live/{uid}/{conversation_id}/', timeout=io_timeout(deadline, timeout), retry=None
         )
-    ):
+    )
+    routed = regional_objects(bucket, uid, conversation_id, deadline=deadline, timeout=timeout, limit=max_count)
+    for index, (source_bucket, blob, receipt) in enumerate(chain(((bucket, blob, None) for blob in legacy), routed)):
         if index >= max_count or (deadline is not None and time.monotonic() >= deadline):
             raise TimeoutError('raw capture index budget exhausted')
         metadata = blob.metadata or {}
@@ -171,7 +180,15 @@ def list_packs(
             created = getattr(blob, 'time_created', None)
             if isinstance(created, datetime):
                 source['raw_created_at'] = created.timestamp()
-            if framed:
+            if receipt is not None:
+                source['bucket'] = source_bucket.name
+                frames, rate = receipt_frames(
+                    source_bucket, uid, receipt, deadline=deadline, memo=memo, unframed=not framed
+                )
+                packs.extend(entries(frames, rate, source, allow_empty=not framed))
+                if len(packs) > max_count:
+                    raise TimeoutError('raw capture index budget exhausted')
+            elif framed:
                 frames, rate = committed_frames(bucket, blob, uid, deadline=deadline, memo=memo)
                 if sum(frame['gap_before'] for frame in frames) != int(metadata['gap_count']):
                     raise CoverageMismatch('capture gap count differs from frame table')
@@ -241,6 +258,7 @@ def raw_chunks_for_listing(
     list_raw=list_packs,
     source_metadata=False,
     memo=None,
+    on_archive_error=None,
 ):
     """Playback may fall back; independent replay proof requires a fresh complete inventory."""
     if not enabled:
@@ -267,6 +285,8 @@ def raw_chunks_for_listing(
     except Exception:
         if require_archive or include_raw:
             raise
+        if on_archive_error is not None:
+            on_archive_error()
         log_failure('other')
         return []
 
@@ -289,20 +309,46 @@ def _read_pack(
 ) -> bytes:
     download_kwargs = {'timeout': 10, 'retry': None, **(download_kwargs or {})}
     generation = download_kwargs.get('if_generation_match')
+    regional = canonical_regional_bucket()
+    if raw_live_regional_bucket() or (regional and bucket.name == regional):
+        timeout = download_kwargs.get('timeout')
+        timeout = 10 if timeout is None else timeout
+        deadline = time.monotonic() + timeout
+        receipt = receipt_for_path(uid, path, timeout=timeout)
+        if receipt is not None:
+            if receipt['path'] != path:
+                raise ValueError('regional raw-live media path mismatch')
+            bucket = receipt_bucket(bucket, receipt['bucket'])
+            if generation and int(generation) != int(receipt['generation']):
+                raise ValueError('regional raw-live media generation mismatch')
+            generation = int(receipt['generation'])
+            download_kwargs = {**download_kwargs, 'if_generation_match': generation, 'timeout': io_timeout(deadline)}
+        elif bucket.name == regional:
+            raise ValueError('regional raw-live media has no committed route')
+    else:
+        receipt = None
     blob = bucket.blob(path, generation=int(generation)) if generation else bucket.blob(path)
     try:
-        return _decode_pack(bucket, blob, uid, download_kwargs, sample_rate, frames=frames, memo=memo)
+        return _decode_pack(bucket, blob, uid, download_kwargs, sample_rate, frames=frames, memo=memo, receipt=receipt)
     except Exception as error:
         record(error_result(error), (blob.metadata or {}).get('codec'))
         raise
 
 
-def _decode_pack(bucket, blob, uid: str, download_kwargs, sample_rate: int, *, frames=None, memo=None) -> bytes:
+def _decode_pack(
+    bucket, blob, uid: str, download_kwargs, sample_rate: int, *, frames=None, memo=None, receipt=None
+) -> bytes:
     deadline = time.monotonic() + download_kwargs.get('timeout', 10)
     blob.reload(**(download_kwargs or {}))
     metadata = blob.metadata or {}
     supplied_frames = frames is not None
-    if supplied_frames:
+    if receipt is not None and metadata.get('sha256') != receipt['sha256']:
+        raise ChecksumMismatch('regional raw-live media digest mismatch')
+    if receipt is not None and not supplied_frames:
+        unframed = metadata.get('frame_schema') != FRAME_SCHEMA
+        frames, rate = receipt_frames(bucket, uid, receipt, deadline=deadline, memo=memo, unframed=unframed)
+        expected = resampled_samples(sum(int(frame['samples']) for frame in frames), rate, sample_rate) * 2
+    elif supplied_frames:
         rate = int(metadata['sample_rate'])
         expected = resampled_samples(validate_frames(frames, rate, allow_empty=True), rate, sample_rate) * 2
     elif metadata.get('frame_schema') == FRAME_SCHEMA:
@@ -341,7 +387,9 @@ def _decode_pack(bucket, blob, uid: str, download_kwargs, sample_rate: int, *, f
         REPLACEMENT_CALLS.labels('pack_memo', 'payload').inc()
         pinned = download_kwargs.get('if_generation_match')
         fresh_blob = bucket.blob(blob.name, generation=int(pinned)) if pinned else bucket.blob(blob.name)
-        return _decode_pack(bucket, fresh_blob, uid, {**download_kwargs, 'timeout': io_timeout(deadline)}, sample_rate)
+        return _decode_pack(
+            bucket, fresh_blob, uid, {**download_kwargs, 'timeout': io_timeout(deadline)}, sample_rate, receipt=receipt
+        )
     encoded_size = len(raw)
     if metadata.get('encrypted') == 'true':
         try:
@@ -374,42 +422,6 @@ def read_pack(
     pcm = _read_pack(bucket, path, uid, download_kwargs, sample_rate, frames=frames, memo=memo)
     record('ok')
     return pcm
-
-
-def verified_pcm_paths(bucket, uid: str, conversation_id: str, chunks, sample_rate):
-    """Only skip a write with full committed coverage and a capture-PCM identity proof."""
-    if sample_rate != 16000:
-        return None
-    packs = list_packs(bucket, uid, conversation_id)
-    verified = []
-    decoded = {}
-    for chunk in chunks:
-        span = chunk.get('span') or {}
-        if span.get('sample_rate') != 16000:
-            return None
-        start = float(chunk['timestamp'])
-        payload = chunk['data']
-        end = start + len(payload) / 32000
-        pack = next(
-            (item for item in packs if item['timestamp'] <= start + 0.0001 and item['raw_end'] >= end - 0.0001), None
-        )
-        if pack is None:
-            return None
-        path = pack['path']
-        if path not in decoded:
-            decoded[path] = read_pack(bucket, path, uid)
-        offset = (pack.get('raw_offset_samples', 0) + round((start - pack['timestamp']) * 16000)) * 2
-        whole_pack_proof = (
-            'raw_offset_samples' not in pack
-            and offset == 0
-            and len(payload) == len(decoded[path])
-            and pack.get('pcm_sha256') == hashlib.sha256(payload).hexdigest()
-        )
-        if not whole_pack_proof and decoded[path][offset : offset + len(payload)] != payload:
-            return None
-        if path not in verified:
-            verified.append(path)
-    return verified
 
 
 def pcm_for_span(bucket, uid: str, conversation_id: str, span, *, expected_sha256: str | None = None, memo=None):
@@ -451,7 +463,12 @@ def pcm_for_projection(bucket, uid: str, metadata: dict, sample_rate: int, *, me
         raise
     # The shared raw read boundary records decode failures with its loaded codec.
     pcm = _read_pack(
-        bucket, receipt['path'], uid, {'if_generation_match': int(receipt['generation'])}, sample_rate, memo=memo
+        receipt_bucket(bucket, receipt['bucket']),
+        receipt['path'],
+        uid,
+        {'if_generation_match': int(receipt['generation'])},
+        sample_rate,
+        memo=memo,
     )
     if hashlib.sha256(pcm).hexdigest() != receipt['pcm_sha256'] or receipt['pcm_sha256'] != metadata.get('pcm_sha256'):
         record('identity_mismatch')

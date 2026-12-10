@@ -13,6 +13,8 @@ import asyncio
 import io
 import json
 import sys
+import threading
+import time
 import wave
 from pathlib import Path
 
@@ -206,6 +208,52 @@ def test_stream_sends_ready_then_segments_then_closes_normally_after_finalize() 
     _run(_app(), scenario)
 
 
+def test_midstream_flush_commits_only_audio_before_each_barrier() -> None:
+    async def scenario(client) -> None:
+        ws = await client.ws_connect("/v3/stream?sample_rate=16000")
+        assert (await ws.receive_json())["type"] == "ready"
+        for index in range(2):
+            await ws.send_bytes(pcm16(audio(("speech", 1.0))))
+            await ws.send_str("flush")
+            segment = await ws.receive_json(timeout=5)
+            assert segment["text"] == "w0"
+            assert index <= segment["start"] < index + 1
+            assert await ws.receive_json(timeout=5) == {"type": "flushed"}
+        await ws.send_str("finalize")
+        assert (await ws.receive(timeout=5)).type == WSMsgType.CLOSE
+
+    _run(_app(), scenario)
+
+
+def test_flush_keeps_servicing_websocket_control_frames(monkeypatch) -> None:
+    async def scenario(client) -> None:
+        decoding = asyncio.Event()
+        release = asyncio.Event()
+        original = service._live_segment
+
+        async def delayed_segment(*args):
+            decoding.set()
+            await release.wait()
+            return await original(*args)
+
+        monkeypatch.setattr(service, "_live_segment", delayed_segment)
+        ws = await client.ws_connect("/v3/stream?sample_rate=16000", autoping=False)
+        assert await ws.receive_json(timeout=5) == {"type": "ready"}
+        await ws.send_bytes(pcm16(audio(("speech", 1.0))))
+        await ws.send_str("flush")
+        try:
+            await asyncio.wait_for(decoding.wait(), timeout=5)
+            await ws.ping(b"checkpoint")
+            pong = await ws.receive(timeout=5)
+            assert pong.type == WSMsgType.PONG and pong.data == b"checkpoint"
+        finally:
+            release.set()
+        assert (await ws.receive_json(timeout=5))["text"] == "w0"
+        assert await ws.receive_json(timeout=5) == {"type": "flushed"}
+
+    _run(_app(), scenario)
+
+
 def test_stream_resamples_8khz_input() -> None:
     async def scenario(client) -> None:
         ws = await client.ws_connect("/v3/stream?sample_rate=8000")
@@ -281,6 +329,75 @@ def test_transcribe_while_loading_is_503() -> None:
     _run(_app(loaded=False), scenario)
 
 
+class HeldWords(FakeWords):
+    """FakeWords whose decode does not return until the test releases it: a model busy with a backlog."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = threading.Event()
+        self.entered = threading.Event()
+
+    def transcribe_batch(self, samples):
+        self.entered.set()
+        assert self.release.wait(10)
+        return super().transcribe_batch(samples)
+
+
+def test_stream_answers_keepalive_pings_while_the_model_is_busy() -> None:
+    # The backend's websockets client pings every 20 s and drops the socket after 20 s without a
+    # pong (1006): the reader must keep answering while an utterance waits for the model.
+    words = HeldWords()
+    transcriber = service.Transcriber(words)
+
+    async def scenario(client) -> None:
+        ws = await client.ws_connect("/v3/stream", autoping=False)
+        assert json.loads((await ws.receive()).data) == {"type": "ready"}
+        await ws.send_bytes(pcm16(audio(("speech", 2.0), ("silence", 1.0))))
+        assert await asyncio.to_thread(words.entered.wait, 5)
+        await ws.ping(b"alive")
+        pong = await ws.receive(timeout=2)
+        assert pong.type == WSMsgType.PONG and pong.data == b"alive"
+        words.release.set()
+        segment = await ws.receive(timeout=5)
+        assert json.loads(segment.data)["text"] == "w0 w1"
+        await ws.close()
+
+    try:
+        _run(service.build_app(lambda: transcriber, energy_vad), scenario)
+    finally:
+        words.release.set()
+
+
+def test_a_waiting_live_utterance_takes_the_model_before_a_waiting_file_utterance() -> None:
+    lock = service.ModelLock()
+    order: list[str] = []
+    held, release = threading.Event(), threading.Event()
+
+    def backlog_file() -> None:
+        with lock.hold(live=False):
+            held.set()
+            assert release.wait(5)
+
+    def waiter(name: str, live: bool) -> None:
+        with lock.hold(live=live):
+            order.append(name)
+
+    first = threading.Thread(target=backlog_file)
+    first.start()
+    assert held.wait(5)
+    queued_file = threading.Thread(target=waiter, args=("file", False))
+    queued_file.start()
+    live = threading.Thread(target=waiter, args=("live", True))
+    live.start()
+    deadline = time.monotonic() + 5
+    while lock._live_waiting != 1 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    release.set()
+    for thread in (first, queued_file, live):
+        thread.join(5)
+    assert order == ["live", "file"]
+
+
 def test_decode_upload_downmixes_and_resamples_wav() -> None:
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as handle:
@@ -320,3 +437,25 @@ def test_probe_waits_for_the_listen_ready_event_only() -> None:
     assert listen_probe.is_ready({"type": "service_status", "status": "ready"})
     assert not listen_probe.is_ready({"type": "service_status", "status": "stt_initiating"})
     assert not listen_probe.is_ready([{"text": "ready"}])
+
+
+def test_the_live_executor_is_shut_down_with_the_app() -> None:
+    app = _app()
+    _run(app, lambda client: asyncio.sleep(0))
+    executor = next(
+        cell.cell_contents
+        for hook in app.on_cleanup
+        for cell in (hook.__closure__ or ())
+        if type(cell.cell_contents).__name__ == "ThreadPoolExecutor"
+    )
+    assert executor._shutdown
+
+
+def test_a_live_backlog_past_the_limit_drops_the_oldest() -> None:
+    async def scenario() -> None:
+        pending: asyncio.Queue = asyncio.Queue()
+        dropped = [service.enqueue_live(pending, n, limit=3) for n in range(5)]
+        assert dropped == [0, 0, 0, 1, 1]
+        assert [pending.get_nowait() for _ in range(pending.qsize())] == [2, 3, 4]
+
+    asyncio.run(scenario())

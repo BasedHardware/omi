@@ -110,7 +110,10 @@ class TestSyncEndpointErrorReporting:
         source = self._read_sync_source()
         assert "'failed_segments'" in source, "Response must include failed_segments"
         assert "'total_segments'" in source, "Response must include total_segments"
-        assert "'errors'" in source, "Response must include errors list"
+        pipeline_source = _read_text(
+            os.path.join(os.path.dirname(__file__), '..', '..', 'utils', 'sync', 'pipeline.py')
+        )
+        assert "'errors'" in pipeline_source, "Response must include errors list"
 
 
 # ---------------------------------------------------------------------------
@@ -701,7 +704,6 @@ _STUB_MODULES = [
     'database.user_usage',
     'database.conversations',
     'database.sync_ledger',
-    'database.sync_dead_letters',
     'firebase_admin',
     'firebase_admin.messaging',
     'opuslib',
@@ -784,6 +786,9 @@ class TestProcessSegmentReal:
         fakes['pydub'].AudioSegment = MagicMock()
         fakes['utils.other.endpoints'].get_current_user_uid = MagicMock()
         fakes['utils.other.storage'].get_syncing_file_temporal_signed_url = MagicMock(return_value='https://fake')
+        fakes['utils.other.storage'].get_syncing_file_temporal_signed_url_with_receipt = MagicMock(
+            return_value=('https://fake', MagicMock())
+        )
         fakes['utils.other.storage'].schedule_syncing_temporal_file_deletion = MagicMock()
         fakes['utils.other.storage'].get_playback_artifact_signed_url = MagicMock(return_value=None)
         fakes['utils.other.storage'].get_playback_failure_retry_epoch = MagicMock(return_value=None)
@@ -822,9 +827,6 @@ class TestProcessSegmentReal:
         fakes['utils.cloud_tasks'].verify_audio_merge_cloud_tasks_oidc = MagicMock()
         fakes['utils.cloud_tasks'].verify_cloud_tasks_oidc = MagicMock()
         fakes['database.sync_ledger'].add_processed_sync_segment_id = MagicMock(return_value=True)
-        fakes['database.sync_dead_letters'].record_dead_letter_pending = MagicMock()
-        fakes['database.sync_dead_letters'].confirm_dead_letter = MagicMock()
-        fakes['database.sync_dead_letters'].dead_letter_failure_code = MagicMock(return_value='unknown')
         fakes['database.sync_ledger'].bind_sync_content_run_token = MagicMock()
         fakes['database.sync_ledger'].checkpoint_sync_content_partial_result = MagicMock()
         fakes['database.sync_ledger'].checkpoint_and_mark_sync_segment = MagicMock(return_value='marked')
@@ -1534,6 +1536,9 @@ class TestVoiceMessageRuntimeErrorHandling:
         fakes['deepgram'].DeepgramClientOptions = MagicMock()
         fakes['utils.other.endpoints'].timeit = lambda f: f
         fakes['utils.other.storage'].get_syncing_file_temporal_signed_url = MagicMock(return_value='https://fake')
+        fakes['utils.other.storage'].get_syncing_file_temporal_signed_url_with_receipt = MagicMock(
+            return_value=('https://fake', MagicMock())
+        )
         fakes['utils.other.storage'].schedule_syncing_temporal_file_deletion = MagicMock()
         fakes['utils.other.storage'].get_playback_artifact_signed_url = MagicMock(return_value=None)
         fakes['utils.other.storage'].get_playback_failure_retry_epoch = MagicMock(return_value=None)

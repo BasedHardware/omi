@@ -97,7 +97,7 @@ backend's expected worker service-account email and Cloud Run invoker access.
 B's GPU chart uses its independent default-off worker switch, dedicated GPU pool,
 matching namespace/bucket/secret, and fresh per-pull capacity. Intake packs at
 most one hour; keep dedicated worker `BATCH_PIPELINE_UNIT_SECONDS` compatible
-with admitted units. Shared-live remains disabled and is not this deployment.
+with admitted units. The shared-live pool kind is retired and is not this deployment.
 
 Retire every pre-protocol intake revision and its outstanding requests before
 enabling a cohort; those revisions cannot recognize a durable batch route.
@@ -154,7 +154,7 @@ service endpoints, never Firebase-user endpoints. All POSTs include explicit
 `stage: prod|dev`; mismatches reject before claims. Admission flags are not worker
 RPC gates, so already accepted work drains after rollback.
 
-- `POST /pull`: `{stage, limit:1..32, pool:batch|live, capacity:PoolCapacity}`;
+- `POST /pull`: `{stage, limit:1..32, capacity:PoolCapacity}`;
   returns `{leases:[LeasedWork]}` using dataclass field names from contracts.
 - `POST /heartbeat`: `{stage, leases:[{segment_id,token}]}` (maximum32);
   returns `{accepted:[segment_id]}`. Renew every 20s; any lost/ambiguous token
@@ -169,8 +169,6 @@ RPC gates, so already accepted work drains after rollback.
 - `POST /redrive-dead`: `{stage,segment_id}`; redrives historical pending dead
   heads without skipping an ordered gap; returns `{accepted:bool}`.
 - `POST /fail`: `{stage,segment_id,token}`; returns `{accepted:bool}`.
-- `POST /gpu-idle`: `{stage,gpu_id,token}`; hardware owner only, after CUDA
-  quiescence. Expiry/completion never proves a shared GPU idle.
 - `POST /reconcile`: `{stage}`; bounded recovery/merge/projection/metrics.
 - `GET /metrics`: authenticated Prometheus export and bounded reconciliation.
 
@@ -227,7 +225,7 @@ platform suspends background work between requests.
 Before the first cohort, verify pending-age/owner-wait/jobs-per-second plus GPU
 utilization, actual full-chain latency/memory, correct client conversations and
 playback, content accounting/limits, lineage, deletion and restart/replay. Keep
-VAD compaction and shared-live off until their independent quality gates pass.
+VAD compaction stays off until its independent quality gate passes.
 
 
 ## All-vendor route selection (dormant)
@@ -251,8 +249,6 @@ route and the provider stage holds it with its audio. Selection never mints a ve
 | --- | --- |
 | `BATCH_VENDOR_ROUTING_ENABLED=false` | Kill switch: every new admission takes today's routing. In-flight units finish on the route stamped at admission. |
 | `batch-vendor-routing` ramp percent (env fallback `BATCH_VENDOR_ROUTING_PERCENT`) | Owner share routed from the table. It uses the batch bucket and is clamped to the batch percent at read, and refused above it at write. |
-| `BATCH_VENDOR_ROUTING_UID_ALLOWLIST` | Explicit owners for a ramp step. |
-| `BATCH_VENDOR_ROUTING_SHADOW_PERCENT` | Decision computed and logged (`event=batch_vendor_route_shadow`), routing unchanged. |
 | `BATCH_VENDOR_ROUTE_TABLE` | The table. Invalid JSON or schema serves the last valid table in that process, else today's routing (`..._vendor_route_table_loads_total{outcome}`). |
 
 **Ramp-name caveat.** A `_ramp` reader older than the `batch-vendor-routing` name rejects the
@@ -314,9 +310,8 @@ batch_pipeline_prod/dev before enablement:
 | --- | --- | --- |
 | jobs | priority, retry_started_at | first-failure age |
 | control | pN_active, pN_service, pN_batch_available_at | dedicated pull, N=0,1,2 |
-| control | pN_active, pN_service, pN_live_available_at | short live-pool pull, N=0,1,2 |
 
-These 14 additional composite declarations require production READY evidence;
+These eight additional composite declarations require production READY evidence;
 loopback tests do not prove serving index readiness. A single pull updates only
 one shard. Old global rings migrate in bounded recovery transactions; normal
 admission/pull never writes the global control document.
@@ -345,7 +340,7 @@ Merging config is not a deployment or a successful production E2E receipt.
 | `pusher.main` | No batch upload admission, serving-loop or dedicated-worker consumer; no pusher flag change |
 
 Intake and worker ceilings both stay at 3600 seconds, ASR/segmentation/VAD model
-batch stays 8, and shared-live stays off. All CPU admission/projection hosts use
+batch stays 8. All CPU admission/projection hosts use
 `based-hardware-batch-pipeline-staging` and the existing shared encryption-secret
 binding. The worker chart uses the same bucket and explicit customer data plane.
 The prod values intentionally leave `image.digest` empty: `gcp_diarizer.yml`
@@ -859,12 +854,11 @@ persisted/ready receipts remain compatible with the synchronous path.
 
 Head priority splices the owner's earliest `merge_pending` job to the front of
 its existing priority queue when it is ready and found within a shared budget
-of 64 head-query/link reads per shard transaction. Duration, eligible unit kind
-and privacy must pass before any link changes; a head this pool cannot lease
-leaves FIFO intact. The selected job still pays its actual DRR cost, passes privacy checks, and respects
-fresh reservations, duration and shared-GPU capacity. It never steals a live
-lease, changes priority class, invents silence, or resolves an uncertain paid
-intent. Outside the bounded search it retains FIFO. Quarantine already removes
+of 64 head-query/link reads per shard transaction. Duration and privacy must
+pass before any link changes. A head the pool cannot lease leaves FIFO intact.
+The selected job still pays its actual DRR cost and respects fresh reservations.
+Head priority preserves the priority class and leaves uncertain paid intents
+to the existing recovery protocol. Outside the bounded search it retains FIFO. Quarantine already removes
 `merge_pending`, so a held quarantine unit is not an ordered-merge blocker;
 settled recovery re-enters the pending set. A slow leased head must finish or
 follow the existing fenced lease/recovery protocol.
@@ -1000,6 +994,15 @@ commit body:
   fresh row commits (`head_wait_bypass` too). The commit carries
   `fresh_first: true` and logs `event=batch_merge outcome=fresh_first` with the
   head state only.
+
+With the default-on `BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED`, a
+due GPU head can keep its original fresh stamp while queued. When the normal
+after-wait attempt holds a catch-up result at the depth cap, the transactional
+fresh gate may commit a later fresh result that has also waited long enough.
+The fresh transaction rechecks the queued head and the projection depth cap
+before selecting fresh work. If projection has freed capacity, the next
+drain resumes the normal after-wait order. Native recording siblings retain
+capture order. Set the switch to `false` to disable this retry.
 
 At a full depth cap, an aged GPU catch-up row may pass after it has waited at
 least six hours from `ready_at` (or `enqueued_at` for legacy rows without a

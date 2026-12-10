@@ -11,14 +11,21 @@ import 'package:omi/backend/http/api/users.dart'
     show deleteDailySummary, getDailySummary, regenerateDailySummary, setDailySummaryVisibility;
 import 'package:omi/backend/http/api/conversations.dart' show ConversationApi;
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/http/api/review.dart' as review_api;
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/daily_summary.dart';
+import 'package:omi/backend/schema/review.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
+import 'package:omi/pages/activity/change_batches.dart';
 import 'package:omi/pages/conversations/background_conversations.dart';
 import 'package:omi/pages/action_items/day_tasks_page.dart';
 import 'package:omi/pages/conversation_detail/maps_util.dart';
 import 'package:omi/pages/conversations/day_conversations_page.dart';
 import 'package:omi/pages/conversations/widgets/daily_summaries_list.dart' show parseRecapDate;
 import 'package:omi/pages/conversation_detail/page.dart';
+import 'package:omi/pages/settings/day_page_sections.dart';
+import 'package:omi/pages/settings/recap_metric_pages.dart';
 import 'package:omi/services/recap_events.dart';
 import 'package:omi/utils/daily_summary_journey.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -36,12 +43,16 @@ class DailySummaryDetailPage extends StatefulWidget {
   final DayConversationsFetcher? dayConversationsFetcher;
   final DayTasksFetcher? dayTasksFetcher;
 
+  /// The changes Dream made, for the day's one-line note; defaults to `GET /v1/review/changes`.
+  final Future<ApiResult<ReviewChangesPage>> Function({String? cursor})? loadChanges;
+
   const DailySummaryDetailPage({
     super.key,
     required this.summaryId,
     this.summary,
     this.dayConversationsFetcher,
     this.dayTasksFetcher,
+    this.loadChanges,
   });
 
   @override
@@ -57,6 +68,12 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
 
   /// The day's background conversations: Home leaves them out, so the recap lists them.
   List<ServerConversation> _background = const [];
+
+  /// The day's other conversations, newest first: the Day page's Conversations section.
+  List<ServerConversation> _dayConversations = const [];
+
+  /// What Dream changed that day (changes not undone), for the one-line note.
+  ({int people, int other}) _dreamCounts = (people: 0, other: 0);
   late AnimationController _animationController;
   late Animation<double> _fadeAnimation;
 
@@ -88,6 +105,7 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
         source: 'direct',
       );
       _loadBackground(widget.summary!);
+      _loadDreamChanges(widget.summary!);
       return;
     }
 
@@ -106,6 +124,7 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
           source: 'api_fetch',
         );
         _loadBackground(summary);
+        _loadDreamChanges(summary);
       }
     }
   }
@@ -363,6 +382,22 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
                     _buildKnowledgeNuggetsSection(summary),
                   ],
                   if (summary.locations.isNotEmpty) ...[const SizedBox(height: 32), _buildLocationsMap(summary)],
+                  if (_dreamCounts.people > 0 || _dreamCounts.other > 0) ...[
+                    const SizedBox(height: 32),
+                    DreamDayRow(
+                      people: _dreamCounts.people,
+                      other: _dreamCounts.other,
+                      onReview: () => openActivityLog(context, source: 'day_page'),
+                    ),
+                  ],
+                  if (_dayConversations.isNotEmpty) ...[
+                    const SizedBox(height: 32),
+                    DayConversationsSection(
+                      title: _buildSectionTitle(context.l10n.conversations),
+                      conversations: _dayConversations,
+                      onRetried: () => _loadBackground(summary),
+                    ),
+                  ],
                   if (_background.isNotEmpty) ...[const SizedBox(height: 32), _buildBackgroundSection()],
                 ]),
               ),
@@ -413,9 +448,11 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   const Spacer(),
-                  // Date above emoji and title
+                  // What the recap covers above emoji and title: its window, or the day on older recaps.
                   Text(
-                    summary.formattedDate,
+                    summary.hasWindow
+                        ? OmiDateFormat.of(context).windowRange(summary.windowStart!, summary.windowEnd!)
+                        : summary.formattedDate,
                     style: TextStyle(
                       color: OmiColors.textPrimary.withValues(alpha: 0.6),
                       fontSize: 13,
@@ -460,38 +497,59 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
   Widget _buildStatsRow(DailySummary summary) {
     final l10n = context.l10n;
     final recapDay = parseRecapDate(summary.date);
+    final stats = summary.stats;
+    // Older calendar-day recaps carry no conversation list; they keep the day pages.
+    final listed = summary.conversationRefs.isNotEmpty;
+    final memories = stats.memoriesCreated ?? summary.memoriesLearned.length;
     final items = <Widget>[
       _buildStatItem(
         FontAwesomeIcons.message,
-        '${summary.stats.totalConversations}',
+        '${summary.conversationCount}',
         key: const ValueKey('recap_conversations_stat'),
-        semanticsLabel: l10n.conversationCount(summary.stats.totalConversations),
-        onTap: recapDay == null
-            ? null
-            : () => routeToPage(
-                context, DayConversationsPage(date: recapDay, fetchConversations: widget.dayConversationsFetcher)),
+        semanticsLabel: l10n.conversationCount(summary.conversationCount),
+        onTap: listed
+            ? () => routeToPage(context, RecapConversationsPage(summary: summary))
+            : recapDay == null
+                ? null
+                : () => routeToPage(
+                    context, DayConversationsPage(date: recapDay, fetchConversations: widget.dayConversationsFetcher)),
       ),
       _buildStatItem(
         FontAwesomeIcons.clock,
-        summary.stats.formattedDuration,
-        semanticsLabel: '${l10n.durationLabel}, ${summary.stats.formattedDuration}',
+        stats.formattedDuration,
+        key: const ValueKey('recap_recorded_stat'),
+        semanticsLabel: '${l10n.recapRecordedTitle}, ${stats.formattedDuration}',
+        onTap: listed ? () => routeToPage(context, RecapRecordedPage(summary: summary)) : null,
       ),
       _buildStatItem(
         FontAwesomeIcons.circleCheck,
-        '${summary.stats.actionItemsCount}',
+        '${stats.actionItemsCount}',
         key: const ValueKey('recap_tasks_stat'),
-        semanticsLabel: l10n.tasksCountLabel(summary.stats.actionItemsCount),
-        onTap: recapDay == null
-            ? null
-            : () => routeToPage(context, DayTasksPage(date: recapDay, fetchTasks: widget.dayTasksFetcher)),
+        semanticsLabel: l10n.tasksCountLabel(stats.actionItemsCount),
+        onTap: summary.hasWindow
+            ? () => routeToPage(context, RecapTasksPage(summary: summary))
+            : recapDay == null
+                ? null
+                : () => routeToPage(context, DayTasksPage(date: recapDay, fetchTasks: widget.dayTasksFetcher)),
       ),
+      if (memories > 0)
+        _buildStatItem(
+          FontAwesomeIcons.brain,
+          '$memories',
+          key: const ValueKey('recap_memories_stat'),
+          semanticsLabel: '${l10n.memories}, $memories',
+          onTap: () => routeToPage(context, RecapMemoriesPage(summary: summary)),
+        ),
+      // Screen time exists only for people who run Omi for Mac.
+      if ((stats.watchingMinutes ?? 0) > 0)
+        _buildStatItem(
+          FontAwesomeIcons.eye,
+          stats.formattedWatchingDuration!,
+          key: const ValueKey('recap_screen_time_stat'),
+          semanticsLabel: '${l10n.recapScreenTimeTitle}, ${stats.formattedWatchingDuration}',
+          onTap: () => routeToPage(context, RecapScreenTimePage(summary: summary)),
+        ),
     ];
-    if ((summary.stats.watchingMinutes ?? 0) > 0) {
-      items.add(_buildStatItem(FontAwesomeIcons.eye, summary.stats.formattedWatchingDuration!));
-    }
-    if ((summary.stats.proactiveMoments ?? 0) > 0) {
-      items.add(_buildStatItem(FontAwesomeIcons.bell, '${summary.stats.proactiveMoments}'));
-    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final columns = items.length > 3 ? 3 : items.length;
@@ -816,15 +874,29 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
     final day = parseRecapDate(summary.date);
     if (day == null) return;
     final (start, end) = dayDateBounds(day);
-    final fetch =
-        widget.dayConversationsFetcher ?? fetchDayConversations(ConversationApi(baseUrl: Env.apiBaseUrl ?? ''));
+    final fetch = widget.dayConversationsFetcher ??
+        fetchRecapBackgroundConversations(ConversationApi(baseUrl: Env.apiBaseUrl ?? ''));
     try {
       final result = await fetch(startDate: start, endDate: end);
       if (!mounted || !result.ok) return;
-      setState(() => _background = result.items.where(leftToDailyRecap).toList());
+      setState(() {
+        _background = result.items.where(leftToDailyRecap).toList();
+        _dayConversations = result.items.where((c) => !leftToDailyRecap(c) && !c.deleted && !c.discarded).toList()
+          ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+      });
     } catch (_) {
       // The section is a convenience; the recap reads fine without it.
     }
+  }
+
+  /// The newest page of Dream's changes covers the last days; an older recap simply shows no note.
+  /// Accounts outside the Review cohort get 404 and no note.
+  Future<void> _loadDreamChanges(DailySummary summary) async {
+    final day = parseRecapDate(summary.date);
+    if (day == null) return;
+    final result = await (widget.loadChanges ?? review_api.getReviewChanges)();
+    if (!mounted || result is! ApiSuccess<ReviewChangesPage>) return;
+    setState(() => _dreamCounts = dayChangeCounts(result.data.changes, day));
   }
 
   Widget _buildBackgroundSection() {

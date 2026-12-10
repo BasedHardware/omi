@@ -179,6 +179,32 @@ def test_first_introduction_without_base_baseline_uses_working_ratchet() -> None
     assert shrinkage == []
 
 
+def test_baseline_keys_for_deleted_paths_are_stale(tmp_path: Path) -> None:
+    (tmp_path / "kept.py").write_text("", encoding="utf-8")
+
+    stale = inventory.stale_baseline_keys(
+        {"legacy_fixture|marker|kept.py": 1, "legacy_fixture|marker|gone.py": 2},
+        tmp_path,
+    )
+
+    assert stale == ["legacy_fixture|marker|gone.py"]
+
+
+def test_baseline_keys_outside_a_sparse_checkout_cone_are_not_stale(tmp_path: Path) -> None:
+    (tmp_path / "backend").mkdir()
+
+    stale = inventory.stale_baseline_keys(
+        {"legacy_fixture|marker|app/lib/out_of_cone.dart": 1, "legacy_fixture|marker|backend/gone.py": 2},
+        tmp_path,
+    )
+
+    assert stale == ["legacy_fixture|marker|backend/gone.py"]
+
+
+def test_checked_in_baseline_has_no_stale_paths() -> None:
+    assert inventory.stale_baseline_keys(inventory.load_baseline(inventory.BASELINE_PATH)) == []
+
+
 def test_checked_in_inventory_has_no_baseline_growth() -> None:
     current = inventory.counts(inventory.scan(inventory.ROOT))
     baseline = inventory.load_baseline(inventory.BASELINE_PATH)

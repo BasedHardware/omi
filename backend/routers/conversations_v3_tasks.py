@@ -4,45 +4,122 @@ import os
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, ValidationInfo, ValidatorFunctionWrapHandler, field_validator
 
 from database.conversations_v3_fence import ProcessingPersistenceFenced
+from database.firestore_write_probe import count_delivery_writes
 from utils.cloud_tasks import verify_cloud_tasks_oidc
 from utils.conversations.v3 import (
     Conflict,
     backfill,
     bind_request_log_trace,
+    card_trace,
+    handoff,
+    memory,
     metrics,
+    pass_budget,
     service,
+    wake_attribution,
 )
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import exhausted_transaction_retry_class, retry_response
-from utils.llm.gateway_error_contract import retryable_provider_failure_http_exception
-from config.conversations_v3 import backfill_enabled
+from utils.llm.gateway_error_contract import (
+    is_retryable_processing_http_exception,
+    retryable_provider_failure_http_exception,
+)
+from config.conversations_v3 import backfill_enabled, settle_older_enabled
 
 router = APIRouter()
+# Accepted only for owners #26771 is on for (ReconcileRequest keeps main's trigger type for everyone else).
+SETTLEMENT_DEADLINE: str = 'settlement_deadline'
 
 
 class ReconcileRequest(BaseModel):
+    """A builder task. ``stage``, ``cid`` and ``lane`` are set only for an account whose stages run on
+    their own queues (utils/conversations/v3/handoff.py). ``finish_landed_at`` marks a held End's
+    post-commit wake and carries its triggering speech timestamp."""
+
     uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
     trigger: Literal['native_manual_ready'] | None = None
+    stage: Literal['summary'] | None = None
+    cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
+    lane: Literal['user'] | None = None
+    finish_landed_at: AwareDatetime | None = None
+    card_wake_ms: tuple[int, int] | None = None
+
+    @field_validator('trigger', mode='wrap')
+    @classmethod
+    def _settlement_when_enabled(cls, trigger, handler: ValidatorFunctionWrapHandler, info: ValidationInfo):
+        # A settlement wake (#26771) is accepted only for an owner it is on for. Anything else, a settlement task
+        # queued before the owner left the allowlist included, goes through main's own validation and errors.
+        if trigger == SETTLEMENT_DEADLINE and settle_older_enabled(info.data.get('uid')):
+            return trigger
+        return handler(trigger)
+
+
+async def _builder_task(body: ReconcileRequest, seen: dict | None = None):
+    seen = {} if seen is None else seen
+    if body.stage == handoff.SUMMARY and body.cid:
+        # One conversation's summary, handed off by the task that grouped the account.
+        outcome = await service.run_summary_task(body.uid, body.cid)
+    elif body.finish_landed_at is not None:
+        outcome = await service.reconcile(
+            body.uid, lane=body.lane or handoff.BACKGROUND, finish_landed_at=body.finish_landed_at
+        )
+    elif body.lane == handoff.USER:
+        # A user's End on its own queue: group the account, then write that conversation's summary in
+        # this task. A busy owner is retried by the queue instead of leaving the End to a later wake.
+        outcome = await service.reconcile(body.uid, lane=handoff.USER)
+    elif body.trigger == SETTLEMENT_DEADLINE:
+        # A held older stretch's settlement deadline (#26771): a background pass the queue retries while the
+        # owner is busy, so the deadline is never acknowledged unplanned.
+        outcome = await service.reconcile(body.uid, background=True)
+    elif body.trigger != 'native_manual_ready':
+        seen['outcome'] = await service.reconcile(body.uid, background=True)
+        return {'outcome': seen['outcome']}
+    else:
+        outcome = await service.reconcile(body.uid)
+    seen['outcome'] = outcome
+    if outcome in ('busy', 'deferred'):
+        # Contract (d): a task target answers an expected retry with 409, never 503.
+        return retry_response(RetryReason.LOCKED)
+    return {'outcome': outcome}
 
 
 @router.post('/v1/conversations-v3/reconcile', include_in_schema=False)
 async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depends(verify_cloud_tasks_oidc)):
+    # SCA-6050 Phase 0: count each delivery by its task-name class, how it was answered, and whether it
+    # committed no write, only lease bookkeeping, or work. Observation only; the answer is unchanged.
+    seen = {'outcome': 'error'}
+    with count_delivery_writes() as writes:
+        try:
+            return await _reconcile(body, request, _retry, seen)
+        finally:
+            wake_attribution.delivered(request.headers.get('x-cloudtasks-taskname'), seen['outcome'], writes)
+
+
+async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen: dict):
     try:
-        with bind_request_log_trace(dict(request.headers.raw)):
-            if body.trigger != 'native_manual_ready':
-                return {'outcome': await service.reconcile(body.uid, background=True)}
-            outcome = await service.reconcile(body.uid)
-            if outcome == 'busy':
-                raise HTTPException(503, 'Owner busy; retry')
-            return {'outcome': outcome}
+        with bind_request_log_trace(dict(request.headers.raw)), card_trace.delivery(
+            body.uid, request.headers, _retry, body.card_wake_ms
+        ):
+            if os.getenv('CONVERSATIONS_V3_PASS_BUDGET', 'on').strip().lower() == 'off':
+                return await _builder_task(body, seen)
+            with pass_budget.limit():
+                return await _builder_task(body, seen)
+    except pass_budget.PassBudgetSpent:
+        # Retry the same delivery, preserving an End's lane or a summary's conversation ID.
+        # No work is detached: the next delivery starts after this pass unwound its leases.
+        seen['outcome'] = 'budget_yield'
+        metrics.safe_metric(lambda: metrics.RECONCILES.labels('budget_yield').inc())
+        return retry_response(RetryReason.POLICY_DEFER)
     except Exception as error:
-        # The composition boundary may already have answered a provider fault
-        # with the typed retryable contract (and recorded its metric). Re-raise
-        # that answer unchanged instead of remapping its chained cause.
+        # Keep the shared boundary's metric, but adapt its mobile 503 contract
+        # to the task-target 409 contract; Cloud Tasks ignores Retry-After.
         if isinstance(error, HTTPException):
+            if is_retryable_processing_http_exception(error):
+                seen['outcome'] = 'retry'
+                return retry_response(RetryReason.DEPENDENCY_WARMING)
             raise
         if os.getenv('CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE', 'on').strip().lower() != 'off':
             retry_class = exhausted_transaction_retry_class(error)
@@ -55,15 +132,47 @@ async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depe
                 reason = RetryReason.PERSISTENCE_FENCED
             if retry_class is not None:
                 metrics.RACES.labels(retry_class).inc()
+                seen['outcome'] = 'retry'
                 return retry_response(reason)
-        # A gateway-first call (the v3 outline) can raise a provider 5xx. Answer
-        # the existing retryable contract so Cloud Tasks retries the task instead
-        # of the failure surfacing as an unhandled 500; anything else keeps its
-        # loud 500.
+        # Classify and record provider faults with the shared adapter, then use
+        # the contract-(d) response shape for this Cloud Tasks target.
         retryable = retryable_provider_failure_http_exception(error, route='conversations_v3_reconcile')
         if retryable is None:
             raise
+        seen['outcome'] = 'retry'
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
+
+
+class MemoryRequest(BaseModel):
+    uid: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
+    cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
+
+
+@router.post('/v1/conversations-v3/memory', include_in_schema=False)
+async def extract_memory(body: MemoryRequest, request: Request, _retry: int = Depends(verify_cloud_tasks_oidc)):
+    """Drain the owner's owed memory extractions, including legacy conversation tasks.
+
+    Its own route on purpose: a revision without it answers 404 and the queue retries the task on a
+    revision that has it, instead of an older handler acknowledging work it cannot do.
+    """
+    try:
+        with bind_request_log_trace(dict(request.headers.raw)):
+            outcome = await memory.run_task(body.uid, body.cid)
+    except pass_budget.PassBudgetSpent:
+        return retry_response(RetryReason.POLICY_DEFER)
+    except Exception as error:
+        # A typed answer from the composition boundary is re-raised as is; a provider 5xx from the
+        # extraction's model call answers the retryable contract instead of an unhandled 500.
+        if isinstance(error, HTTPException):
+            raise
+        retryable = retryable_provider_failure_http_exception(error, route='conversations_v3_memory')
+        if retryable is None:
+            raise
         raise retryable from error
+    if outcome in ('lock', 'claim'):
+        metrics.safe_metric(lambda: metrics.MEMORY_BUSY.labels(outcome).inc())
+        raise HTTPException(503, 'Owner busy; retry')
+    return {'outcome': outcome}
 
 
 @router.post('/v1/conversations-v3/sweep', include_in_schema=False)
@@ -87,17 +196,18 @@ async def run_backfill(body: BackfillRequest, _retry: int = Depends(verify_cloud
     try:
         return await backfill.run_step(body.uid, body.run_id, body.partition, body.phase)
     except backfill.BackfillRetry:
-        raise HTTPException(503, 'Owner busy; retry')
+        return retry_response(RetryReason.LOCKED)
     except Exception as error:
-        # The derive pass runs the same gateway-first outline call; a provider
-        # 5xx answers the retryable contract instead of an unhandled 500. An
-        # already-typed answer from the composition boundary is re-raised as is.
+        # An already-typed provider 503 has been counted at the composition
+        # boundary; translate it without recording the same failure twice.
         if isinstance(error, HTTPException):
+            if is_retryable_processing_http_exception(error):
+                return retry_response(RetryReason.DEPENDENCY_WARMING)
             raise
         retryable = retryable_provider_failure_http_exception(error, route='conversations_v3_backfill')
         if retryable is None:
             raise
-        raise retryable from error
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
 
 
 @router.post('/v1/conversations-v3/legacy-users', include_in_schema=False)

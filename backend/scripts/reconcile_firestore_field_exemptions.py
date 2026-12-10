@@ -17,7 +17,11 @@ BACKEND_ROOT = ROOT / 'backend'
 sys.path.insert(0, str(BACKEND_ROOT))
 
 from scripts import firestore_field_indexes as field_indexes  # noqa: E402
-from scripts.reconcile_firestore_indexes import DEFAULT_DATABASE, verify_manifest_source  # noqa: E402
+from scripts.reconcile_firestore_indexes import (  # noqa: E402
+    DEFAULT_DATABASE,
+    validate_database_against_prod_manifest,
+    verify_manifest_source,
+)
 
 APPLY_CONFIRMATION = 'APPLY_FIRESTORE_FIELD_EXEMPTIONS'
 CommandRunner = Callable[..., Any]
@@ -356,6 +360,7 @@ def main() -> int:
     parser.add_argument('--confirmation')
     args = parser.parse_args()
     try:
+        validate_database_against_prod_manifest(args.project, args.database)
         reconcile(
             project=args.project,
             database=args.database,

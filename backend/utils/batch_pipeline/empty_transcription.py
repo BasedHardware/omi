@@ -4,8 +4,6 @@ import math
 from collections.abc import Mapping
 from datetime import datetime
 
-from config.episode_composition import legacy_empty_wire_enabled, settled_terminal_enabled
-
 FIELD = 'record_transcription_empty'
 EMPTY_OUTCOMES = frozenset({'silence', 'no_recoverable_speech'})
 
@@ -21,8 +19,6 @@ def stamp(current, result, span):
     job transitions, audio changes or provider calls. Old projectors increment
     the revision without refreshing this receipt, which safely invalidates it.
     """
-    if not (settled_terminal_enabled() or legacy_empty_wire_enabled()):
-        return
     if span.get('terminal_empty_outcome') not in EMPTY_OUTCOMES:
         return
     previous = current.get(FIELD) or {}

@@ -20,7 +20,7 @@ from database.batch_pipeline_intake import admit
 from tests.unit.test_batch_language_eligibility import admitted, upload
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils import funded_processing, stt_cap_dispatch
-from utils.batch_pipeline import intake
+from utils.batch_pipeline import intake, intake_support
 from utils.batch_pipeline.audio import audio_unit
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.repair_lineage import LANGUAGE_KEYS, LINEAGE_KEYS, recorded_lineage
@@ -224,10 +224,7 @@ async def test_silent_leading_unit_waits_unstaged_and_replays_first_after_a_spee
     vad = speaking(monkeypatch, None, SPEECH)
     response, staged, probe = await upload(monkeypatch, user_language='en', mode='on', unit_count=2)
     assert admitted(response, staged) and vad.call_count == 2
-    # The whole upload was classified first (the speech unit's probe); the silent unit was then
-    # staged first, under its own index and its own per-unit LID, never the speech unit's language.
-    assert probe.call_args_list[1].args[1] == SPEECH and probe.call_count == 2
-    assert probe.call_args_list[0].args[1] != SPEECH
+    assert probe.call_count == 1 and probe.call_args.args[1] == SPEECH
     assert staged[0].segment_id == hashlib.sha256(b'new:0').hexdigest()
 
 
@@ -257,13 +254,13 @@ async def test_an_unsafe_later_unit_keeps_the_whole_upload_on_legacy_before_stag
 
 
 @pytest.mark.asyncio
-async def test_a_refused_silent_unit_probe_aborts_before_any_unit_is_staged(monkeypatch):
-    # Consent resets between the speech unit's probe and the silent unit's own probe: the refusal
+async def test_a_refused_second_speech_unit_probe_aborts_before_any_unit_is_staged(monkeypatch):
+    # Consent resets between the speech unit's probe and the next speech unit's probe: the refusal
     # (retry, audio retained) surfaces in the pre-pass, before the approved speech unit is staged.
     monkeypatch.setattr(stt_cap_dispatch, 'sync_allowed', lambda *a, **k: True)
     consent = iter([True, False])
     monkeypatch.setattr(funded_processing, 'consent_allows', lambda *_: next(consent, False))
-    speaking(monkeypatch, SPEECH, None)
+    speaking(monkeypatch, SPEECH, SPEECH)
 
     def classify(*args, **kwargs):
         allowed = kwargs['before_probe']()
@@ -278,12 +275,11 @@ async def test_a_refused_silent_unit_probe_aborts_before_any_unit_is_staged(monk
 @pytest.mark.asyncio
 async def test_each_speech_unit_keeps_its_own_language_and_a_silent_unit_never_inherits_one(monkeypatch):
     speaking(monkeypatch, SPEECH, None, SPEECH)
-    # Every unit is probed in order in the pre-pass; the silent unit on its own audio.
-    answers = iter([decision('en', True), decision('und', False, 0.0), decision('es', True)])
+    answers = iter([decision('en', True), decision('es', True)])
     response, staged, probe, contexts = await _upload_all_units(
         monkeypatch, user_language='en', unit_count=3, decision=lambda *a, **k: next(answers)
     )
-    assert response.status_code == 503 and len(staged) == 3 and probe.call_count == 3
+    assert response.status_code == 503 and len(staged) == 3 and probe.call_count == 2
     # The silent unit keeps the unknown-language barrier for any speech the worker VAD finds.
     assert [context['stt_language'] for context in contexts] == ['en', 'und', 'es']
 
@@ -350,7 +346,7 @@ async def test_sample_probe_is_authorized_as_the_unit_it_replays_as(monkeypatch)
 
     response, staged, _ = await upload(monkeypatch, user_language='en', mode='on', unit_count=2, decision=classify)
     assert admitted(response, staged)
-    sampled_item = guarded[1]  # guarded[0] is the silent unit's own probe
+    (sampled_item,) = guarded
     assert sampled_item.segment_id == hashlib.sha256(b'new:1').hexdigest()
     assert sampled_item.conversation_id and sampled_item.unit_kind == 'capture_span'
     replayed_speech_unit = intake.chunk_identity('synthetic-owner', 'omi', None, False, sampled_item.capture_at)
@@ -485,9 +481,9 @@ async def test_inheritance_off_batch_owner_of_a_multilingual_profile_routes_as_m
     if switch is not None:
         monkeypatch.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', switch)
     routes = []
-    original = intake.select_route
+    original = intake_support.select_route
     monkeypatch.setattr(
-        intake, 'select_route', lambda language, **kw: routes.append(language) or original(language, **kw)
+        intake_support, 'select_route', lambda language, **kw: routes.append(language) or original(language, **kw)
     )
     speaking(monkeypatch)
     response, staged, probe = await upload(
@@ -805,3 +801,262 @@ async def test_exclusion_precedes_legacy_owner_rehome(monkeypatch):
 @pytest.mark.parametrize('user', ['en', 'multi', 'auto', None])
 def test_non_single_language_preferences_require_supported_conversation(user):
     assert batch_admission_language({'language': user}, {}) == (None, 'unknown_multilingual_conversation')
+
+
+# --- Experiment declared_unsupported_language_route ----------------------------------------------------------
+#
+# A multilingual-profile user who declares a language Parakeet cannot serve. Off (main): the declaration is
+# dropped, the upload is 'multi' on the GPU route and every unit is probed. On: the declaration is kept, the
+# upload takes the vendor route at admission and nothing is probed.
+
+DECLARED_ROUTE = 'declared_unsupported_language_route'
+
+
+@pytest.fixture
+def declared_route(monkeypatch):
+    """Switch the experiment for the harness account; ``.routes`` records the language each route was chosen for."""
+    from config import reliability_experiments
+
+    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
+    state = SimpleNamespace(on=False, reads=[], routes=[])
+
+    def resolver(key, uid):
+        state.reads.append((key, uid))
+        return state.on and key == DECLARED_ROUTE and uid == 'synthetic-owner'
+
+    async def warmer(uid):
+        return None
+
+    monkeypatch.setattr(reliability_experiments, '_resolver', resolver)
+    monkeypatch.setattr(reliability_experiments, '_warmer', warmer)
+    original = intake_support.select_route
+    monkeypatch.setattr(
+        intake_support, 'select_route', lambda language, **kw: state.routes.append(language) or original(language, **kw)
+    )
+    return state
+
+
+async def committed_upload(monkeypatch, **kwargs):
+    """A real admission transaction (memory store); returns the response, the stored job row and the probe."""
+    store = MemoryStore()
+    store.namespace = 'batch_pipeline_dev'
+    monkeypatch.setattr(intake, 'admit', lambda *a, **k: admit(*a, **{**k, 'require_artifacts': False}))
+    monkeypatch.setattr(intake, 'outbox_for', lambda kind: SimpleNamespace(enqueue=Mock(), wake=Mock()))
+    monkeypatch.setattr(intake, 'provider_enqueue', lambda route, outbox, wakes: _provider_enqueue(route))
+    response, staged, probe = await upload(monkeypatch, stop_after_staging=False, store=store, **kwargs)
+    job = store.rows['jobs', staged[0].segment_id] if staged else None
+    return response, job, probe
+
+
+def _provider_enqueue(route):
+    """The admission hook's own transaction body, without the outbox row (covered by the outbox tests)."""
+    from utils.batch_pipeline.provider_stt_admission import enqueue_in_transaction
+
+    def enqueue(tx, item, now, policy=None):
+        return enqueue_in_transaction(tx, item, now, route=route, policy=policy)
+
+    return enqueue
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mode', ['draining', 'dark'])
+@pytest.mark.parametrize(
+    'user,conversation,declared',
+    [('ja', None, 'ja'), ('en', 'ja', 'ja'), ('ko-KR', None, 'ko'), ('ja', 'multi', 'ja'), ('sr', None, 'sr')],
+)
+async def test_declared_unsupported_language_of_a_profile_user_takes_the_vendor_route_when_on(
+    monkeypatch, declared_route, mode, user, conversation, declared
+):
+    declared_route.on = True
+    speaking(monkeypatch)
+    response, staged, probe = await upload(
+        monkeypatch,
+        user_language=user,
+        conversation_language=conversation,
+        mode=mode,
+        profile=MANDARIN_PROFILE,
+        real_language=True,
+    )
+    assert admitted(response, staged)
+    # The route is chosen for the declaration and the unit carries it as declared: no probe was needed.
+    assert declared_route.routes == [declared]
+    assert probe.call_args.args[0] == declared
+    assert probe.staged_context['stt_language'] == declared
+    assert probe.staged_context['stt_language_evidence'] == 'declared'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mode', ['draining', 'dark'])
+@pytest.mark.parametrize(
+    'user,conversation,declared',
+    [('ja', 'multi', 'ja'), ('ko-KR', 'auto', 'ko'), ('ja', 'xx', 'ja'), ('ja', None, 'ja'), ('en', 'ja', 'ja')],
+)
+async def test_a_kept_declaration_takes_the_vendor_route_with_language_inheritance_off(
+    monkeypatch, declared_route, mode, user, conversation, declared
+):
+    # The inheritance kill switch restores per-unit detection input ('multi'); it never decided the route. A
+    # conversation that holds 'multi', 'auto' or an unknown code must not hide the user's kept declaration.
+    monkeypatch.setenv('BATCH_PIPELINE_LANGUAGE_INHERITANCE_ENABLED', 'false')
+    declared_route.on = True
+    speaking(monkeypatch)
+    response, staged, probe = await upload(
+        monkeypatch, user_language=user, conversation_language=conversation, mode=mode, profile=MANDARIN_PROFILE
+    )
+    assert admitted(response, staged)
+    assert declared_route.routes == [declared]
+    assert probe.call_args.args[0] == 'multi'
+    assert declared_route.reads == [(DECLARED_ROUTE, 'synthetic-owner')]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mode', ['draining', 'dark'])
+@pytest.mark.parametrize('user,conversation', [('ja', None), ('en', 'ja'), ('ko-KR', None), ('sr', None)])
+async def test_declared_unsupported_language_of_a_profile_user_is_multi_on_the_gpu_route_when_off(
+    monkeypatch, declared_route, mode, user, conversation
+):
+    # Main's behaviour (PR 26431): pinned here so the experiment's "off" cannot drift.
+    speaking(monkeypatch)
+    response, staged, probe = await upload(
+        monkeypatch, user_language=user, conversation_language=conversation, mode=mode, profile=MANDARIN_PROFILE
+    )
+    assert admitted(response, staged)
+    assert declared_route.routes == ['multi'] and probe.call_args.args[0] == 'multi'
+    assert declared_route.reads == [(DECLARED_ROUTE, 'synthetic-owner')]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('on', [False, True])
+async def test_the_stored_job_row_records_the_route_the_experiment_chose(monkeypatch, declared_route, on):
+    declared_route.on = on
+    speaking(monkeypatch)
+    response, job, probe = await committed_upload(
+        monkeypatch,
+        user_language='ja',
+        mode='dark',
+        profile=MANDARIN_PROFILE,
+        **({'real_language': True} if on else {'decision': decision('ja', False)}),
+    )
+    assert response.status_code == 202
+    if on:
+        assert job['policy']['stt_route'] == 'provider'
+        assert job['policy']['provider_reason'] == 'unsupported_language'
+        assert job['policy']['provider_service'] == 'modulate'
+        assert job['requires_compute_admission'] is False
+        assert job['stt_route']['stt_route'] == 'provider' and job['stt_route']['language'] == 'ja'
+        assert job['projection_binding']['language'] == 'ja'
+        assert probe.call_args.args[0] == 'ja'
+    else:
+        assert job['policy']['stt_route'] == 'parakeet' and job['policy']['provider_reason'] == 'none'
+        assert job['requires_compute_admission'] is True
+        assert 'stt_route' not in job
+        assert probe.call_args.args[0] == 'multi'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('on', [False, True])
+@pytest.mark.parametrize('mode', ['on', 'draining', 'dark'])
+async def test_supported_conversation_pin_over_an_unsupported_user_language_stays_classified_on_audio(
+    monkeypatch, declared_route, on, mode
+):
+    # Conversation 'en' + user 'ja': the declaration resolves to 'en'. This is PR 26431's case and the
+    # experiment leaves it alone (fix 2 is the audio verdict's business).
+    declared_route.on = on
+    speaking(monkeypatch, [SPEECH, pcm_wav(30)])
+    self_lid(monkeypatch, 'en')
+    response, staged, probe = await upload(
+        monkeypatch, user_language='ja', conversation_language='en', mode=mode, profile=MANDARIN_PROFILE
+    )
+    assert admitted(response, staged)
+    assert probe.call_args.args[0] == 'multi' and declared_route.routes == ['multi']
+    assert declared_route.reads == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('on', [False, True])
+@pytest.mark.parametrize('mode', ['draining', 'dark'])
+@pytest.mark.parametrize(
+    'kwargs, route',
+    [
+        # No profile hits: the declaration was never dropped, with or without the experiment.
+        ({'user_language': 'ja', 'profile': None}, 'ja'),
+        ({'user_language': 'ja', 'profile': [{'en': 172, 'vi': 1}, {'ja': 1}]}, 'ja'),
+        # Single-language mode is an explicit choice and was always trusted.
+        ({'user_language': 'ja', 'single': True, 'profile': MANDARIN_PROFILE}, 'ja'),
+        # Croatian is Parakeet's; a Serbian-looking profile makes the pin untrusted, so it is classified on audio.
+        ({'user_language': 'hr', 'conversation_language': 'hr', 'profile': [{'sr': 30}, {'sr': 30}]}, 'multi'),
+        # Nothing declared.
+        ({'user_language': 'multi', 'profile': MANDARIN_PROFILE}, 'multi'),
+    ],
+)
+async def test_uploads_outside_the_experiment_route_the_same_on_and_off(
+    monkeypatch, declared_route, on, mode, kwargs, route
+):
+    declared_route.on = on
+    speaking(monkeypatch)
+    response, staged, _ = await upload(monkeypatch, mode=mode, **kwargs)
+    assert admitted(response, staged)
+    assert declared_route.routes == [route]
+    assert declared_route.reads == []  # the rule is not even read for them
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('on', [False, True])
+async def test_legacy_sync_on_still_keeps_a_declared_unsupported_profile_upload_on_legacy(
+    monkeypatch, declared_route, on
+):
+    # While the owner's legacy sync is on the admission exclusion decides before any declaration is used.
+    declared_route.on = on
+    writer = Mock(side_effect=AssertionError('excluded upload wrote batch custody'))
+    monkeypatch.setattr(intake, 'admit', writer)
+    evidence = IntakeRouteEvidence()
+    response, staged, probe = await upload(
+        monkeypatch, user_language='ja', mode='on', profile=MANDARIN_PROFILE, evidence=evidence
+    )
+    assert response is None and staged == [] and not probe.called and evidence.language_excluded
+    assert declared_route.routes == [] and declared_route.reads == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('on, route', [(False, 'multi'), (True, 'ja')])
+async def test_legacy_sync_on_batch_owner_routes_only_a_trusted_declaration_to_provider(
+    monkeypatch, declared_route, on, route
+):
+    # A batch_sync_v1 owner keeps custody. The experiment still decides whether to trust the declaration.
+    declared_route.on = on
+    speaking(monkeypatch)
+    response, job, probe = await committed_upload(
+        monkeypatch,
+        user_language='ja',
+        conversation_language='ja',
+        mode='on',
+        owner='batch_sync_v1',
+        profile=MANDARIN_PROFILE,
+        **({'real_language': True} if on else {'decision': decision('ja', False)}),
+    )
+    assert response.status_code == 202 and declared_route.routes == [route]
+    assert job['policy']['stt_route'] == ('provider' if on else 'parakeet')
+    assert job['requires_compute_admission'] is (not on)
+    assert probe.call_args.args[0] == route
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mode', ['draining', 'dark'])
+async def test_the_kept_declaration_equals_the_route_before_the_profile_rule(monkeypatch, declared_route, mode):
+    # "As before PR 26431": the experiment on gives a profile user what the profile rule's kill switch gives.
+    async def run(**env):
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        declared_route.routes.clear()
+        speaking(monkeypatch)
+        response, job, probe = await committed_upload(
+            monkeypatch, user_language='ja', mode=mode, profile=MANDARIN_PROFILE, real_language=True
+        )
+        for name in env:
+            monkeypatch.delenv(name)
+        return response.status_code, job['policy'], job['requires_compute_admission'], probe.call_args.args[0]
+
+    declared_route.on = True
+    kept = await run()
+    declared_route.on = False
+    before = await run(BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED='false')
+    assert kept == before and kept[1]['stt_route'] == 'provider'

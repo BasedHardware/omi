@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
 import io
 import json
 import logging
@@ -46,8 +47,10 @@ import sys
 import threading
 import time
 import wave
+from concurrent.futures import Executor, ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Callable, Protocol, Sequence
+from typing import Any, Callable, Iterator, Protocol, Sequence
 
 import numpy as np
 
@@ -62,6 +65,10 @@ EDGE_PAD_S = 0.25  # silence around each utterance; TDT can drop a word that sta
 MIN_MODEL_INPUT_S = 1.0
 MAX_UPLOAD_BYTES = 256 * 1024 * 1024
 MAX_STREAMS = 8
+# Utterances a live stream may have waiting for the model. Past this the oldest is dropped and logged:
+# the stream stays near real time instead of falling further behind for the rest of the session, and
+# the drain after finalize stays inside the backend's 5 s wait.
+MAX_LIVE_BACKLOG = 4
 THREADS_ENV = "OMI_HARNESS_LOCAL_STT_THREADS"
 ASR_REPO = "nvidia/parakeet-tdt-0.6b-v3"
 ASR_FILE = "parakeet-tdt-0.6b-v3.nemo"
@@ -134,6 +141,7 @@ class Endpointer:
         if self._in_speech and self._pending.size:
             self._utterance.append(self._pending)
         self._position += self._pending.size
+        self._pre_roll.clear()
         self._pending = np.zeros(0, dtype=np.float32)
         return self._close()
 
@@ -181,18 +189,55 @@ class Endpointer:
         return [Utterance(start_s=start_s, samples=samples)] if enough and samples.size else []
 
 
+class ModelLock:
+    """The model decodes one utterance at a time, and a waiting live utterance goes first.
+
+    Recorded files (a pendant's sync backlog) are decoded utterance by utterance under the same
+    lock as live speech. A plain lock let a backlog of files hold the model while a live stream's
+    utterances queued behind them: on CPU each live utterance then took longer than its own audio,
+    the stream fell further behind every utterance, and the backend's keepalive gave up on the
+    socket. With this lock a live utterance waits for at most the one file utterance in progress.
+    """
+
+    def __init__(self) -> None:
+        self._condition = threading.Condition()
+        self._held = False
+        self._live_waiting = 0
+
+    @contextmanager
+    def hold(self, *, live: bool) -> Iterator[None]:
+        with self._condition:
+            if live:
+                self._live_waiting += 1
+                try:
+                    while self._held:
+                        self._condition.wait()
+                finally:
+                    self._live_waiting -= 1
+            else:
+                while self._held or self._live_waiting:
+                    self._condition.wait()
+            self._held = True
+        try:
+            yield
+        finally:
+            with self._condition:
+                self._held = False
+                self._condition.notify_all()
+
+
 class Transcriber:
     """One model, one utterance at a time; callers wait on a thread, never on the event loop."""
 
     def __init__(self, words: WordSource):
         self._words = words
-        self._lock = threading.Lock()
+        self._lock = ModelLock()
 
-    def words(self, samples: np.ndarray) -> list[dict[str, Any]]:
+    def words(self, samples: np.ndarray, *, live: bool = False) -> list[dict[str, Any]]:
         pad = int(EDGE_PAD_S * SAMPLE_RATE)
         right = max(pad, int(MIN_MODEL_INPUT_S * SAMPLE_RATE) - samples.size - pad)
         padded = np.pad(samples.astype(np.float32, copy=False), (pad, right))
-        with self._lock:
+        with self._lock.hold(live=live):
             hypotheses = self._words.transcribe_batch([padded])
         duration = samples.size / SAMPLE_RATE
         result: list[dict[str, Any]] = []
@@ -204,8 +249,8 @@ class Transcriber:
             result.append({"word": text, "start": min(max(start, 0.0), duration), "end": min(max(end, 0.0), duration)})
         return result
 
-    def segment(self, utterance: Utterance) -> dict[str, Any] | None:
-        words = self.words(utterance.samples)
+    def segment(self, utterance: Utterance, *, live: bool = False) -> dict[str, Any] | None:
+        words = self.words(utterance.samples, live=live)
         if not words:
             return None
         return {
@@ -218,20 +263,31 @@ class Transcriber:
         }
 
 
-async def _segments(transcriber: Transcriber, utterances: list[Utterance]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    for utterance in utterances:
-        began = time.monotonic()
-        segment = await asyncio.get_running_loop().run_in_executor(None, transcriber.segment, utterance)
-        logger.info(
-            "harness_local_stt event=utterance audio_s=%.2f decode_ms=%d words=%d",
-            utterance.samples.size / SAMPLE_RATE,
-            (time.monotonic() - began) * 1000,
-            len(segment["text"].split()) if segment else 0,
-        )
-        if segment:
-            out.append(segment)
-    return out
+def enqueue_live(pending: "asyncio.Queue[Any]", utterance: Any, limit: int = MAX_LIVE_BACKLOG) -> int:
+    """Queue a live utterance, dropping the oldest waiting ones past ``limit``. Returns how many were dropped."""
+    dropped = 0
+    while pending.qsize() >= limit:
+        pending.get_nowait()
+        dropped += 1
+    pending.put_nowait(utterance)
+    if dropped:
+        logger.warning("harness_local_stt event=live_backlog_dropped dropped=%d depth=%d", dropped, limit)
+    return dropped
+
+
+async def _live_segment(transcriber: Transcriber, executor: Executor, utterance: Utterance) -> dict[str, Any] | None:
+    """One live utterance on the live executor, ahead of any file utterance waiting for the model."""
+    began = time.monotonic()
+    segment = await asyncio.get_running_loop().run_in_executor(
+        executor, functools.partial(transcriber.segment, utterance, live=True)
+    )
+    logger.info(
+        "harness_local_stt event=utterance audio_s=%.2f decode_ms=%d words=%d",
+        utterance.samples.size / SAMPLE_RATE,
+        (time.monotonic() - began) * 1000,
+        len(segment["text"].split()) if segment else 0,
+    )
+    return segment
 
 
 def decode_upload(data: bytes) -> np.ndarray:
@@ -288,6 +344,8 @@ def build_app(
     from aiohttp import WSMsgType, web
 
     active = {"streams": 0}
+    # Live utterances never wait for a thread behind whole files on the default executor.
+    live_executor = ThreadPoolExecutor(max_workers=max(1, max_streams), thread_name_prefix="live-decode")
 
     async def health(_request):
         if get_transcriber() is None:
@@ -349,30 +407,87 @@ def build_app(
         active["streams"] += 1
         endpointer = Endpointer(vad_factory())
         finalize = False
+        dropped_before_flush = 0
+        pending: asyncio.Queue[Utterance | None] = asyncio.Queue()
+
+        async def decode(
+            queue: asyncio.Queue[Utterance | None],
+            previous: "asyncio.Task[None] | None" = None,
+            dropped: int = 0,
+        ) -> None:
+            # Beside the reader, never inside it: aiohttp answers the client's keepalive ping only
+            # from receive(), so a reader that waited on the model stopped answering, and the
+            # backend closed the socket (1006, keepalive ping timeout) while a sync backlog decoded.
+            if previous is not None:
+                await previous
+                if websocket.closed:
+                    return
+                await websocket.send_json({"type": "flush_failed" if dropped else "flushed"})
+            while (utterance := await queue.get()) is not None:
+                segment = await _live_segment(transcriber, live_executor, utterance)
+                if websocket.closed:
+                    return  # nobody can receive the rest; stop holding live priority on the model
+                if segment is None:
+                    continue
+                try:
+                    await websocket.send_str(json.dumps(segment))
+                except ConnectionResetError:
+                    return
+
+        decoder = asyncio.create_task(decode(pending))
+
+        def decoder_ended(task: "asyncio.Task[None]") -> None:
+            if not task.cancelled() and task.exception() is not None:
+                logger.error("harness_local_stt event=decode_failed exception_type=%s", type(task.exception()).__name__)
+
+        decoder.add_done_callback(decoder_ended)
         logger.info("harness_local_stt event=stream_open sample_rate=%d", sample_rate)
         try:
             await websocket.send_json({"type": "ready"})
             async for message in websocket:
                 if message.type == WSMsgType.BINARY:
-                    utterances = endpointer.feed(resample(pcm16_to_float(message.data), sample_rate))
-                    for segment in await _segments(transcriber, utterances):
-                        await websocket.send_str(json.dumps(segment))
+                    if decoder.done():
+                        break  # the decoder died (logged): stop buffering audio nobody will decode
+                    for utterance in endpointer.feed(resample(pcm16_to_float(message.data), sample_rate)):
+                        dropped_before_flush += enqueue_live(pending, utterance)
+                elif message.type == WSMsgType.TEXT and message.data == "flush":
+                    # Drain the existing FIFO, including the current partial utterance. Keep
+                    # the endpointer's sample clock across the cut on this connection.
+                    for utterance in endpointer.flush():
+                        pending.put_nowait(utterance)
+                    pending.put_nowait(None)
+                    pending = asyncio.Queue()
+                    decoder = asyncio.create_task(decode(pending, decoder, dropped_before_flush))
+                    dropped_before_flush = 0
+                    decoder.add_done_callback(decoder_ended)
                 elif message.type == WSMsgType.TEXT and message.data == "finalize":
                     finalize = True
                     break
                 elif message.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.CLOSED, WSMsgType.ERROR):
                     break
             if not websocket.closed:
-                for segment in await _segments(transcriber, endpointer.flush()):
-                    await websocket.send_str(json.dumps(segment))
-                if finalize:
+                for utterance in endpointer.flush():
+                    enqueue_live(pending, utterance)
+                pending.put_nowait(None)
+                if not decoder.done():
+                    await decoder
+                if finalize and not websocket.closed:
                     await websocket.close(code=1000)
         finally:
+            if not decoder.done():
+                decoder.cancel()  # the client left: nobody reads what is still queued
+                await asyncio.gather(decoder, return_exceptions=True)
             active["streams"] -= 1
             logger.info("harness_local_stt event=stream_closed finalize=%s", finalize)
         return websocket
 
     app = web.Application(client_max_size=MAX_UPLOAD_BYTES)
+
+    async def stop_live_executor(_app) -> None:
+        # Streams are already cancelled; queued decodes are dropped, a running one finishes on its thread.
+        live_executor.shutdown(wait=False, cancel_futures=True)
+
+    app.on_cleanup.append(stop_live_executor)
     app.router.add_get("/health", health)
     app.router.add_post("/v1/transcribe", transcribe)
     app.router.add_post("/v2/transcribe", transcribe)

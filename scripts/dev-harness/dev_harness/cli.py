@@ -20,9 +20,11 @@ import urllib.request
 from pathlib import Path
 from typing import Iterable
 
-from . import config, local_finalize, local_stt, parity_stack, prod_parity, providers, safety, memory_scenarios
+from . import config, local_finalize, local_stripe, local_stripe_prices, local_stt, local_sync, local_voice, parity_stack, prod_parity, providers, safety, memory_scenarios
 
 OWNERSHIP_PREFIX = "omi-dev-harness"
+# Keys the secrets file may still hold that the harness neither reads nor injects.
+_IGNORED_KEY_NOTES = {"DEEPGRAM_API_KEY": "Deepgram is retired; not read or forwarded"}
 
 
 def _now() -> str:
@@ -199,8 +201,12 @@ def _service_health(cfg: config.HarnessConfig, service: str) -> tuple[bool, str]
         return _http_ok(f"{cfg.desktop_backend_url}/health")
     if service == local_stt.SERVICE:
         return _http_ok(f"{local_stt.url(cfg)}/health")
+    if service == local_voice.SERVICE:
+        return _http_ok(f"{local_voice.url(cfg)}/health")
     if service == local_finalize.FAKE_LLM_SERVICE:
         return _http_ok(f"{local_finalize.fake_llm_url(cfg)}/health")
+    if service == local_stripe.SERVICE:
+        return _http_ok(f"{local_stripe.url(cfg)}/health")
     if service == "pusher" or service in parity_stack.SERVICE_PROCESSES.values():
         url, _headers = parity_stack.health_checks(cfg)[service]
         return _http_ok(str(url))
@@ -408,6 +414,28 @@ def _required_credentials() -> tuple[str, ...] | None:
     return prod_parity.REQUIRED_CREDENTIALS if parity_stack.enabled() else None
 
 
+def _live_stt_unconfigured(cfg: config.HarnessConfig) -> str | None:
+    """Real mode's live chain: local Parakeet, or the backend's default chain, which lists Soniox.
+
+    Offline pins a keyless chain and prod-parity requires its own vendors, so
+    only the default real stack can reach the backend's startup refusal
+    (``validate_streaming_stt_env``: Soniox listed, no key).
+    """
+    if cfg.provider_mode == "offline" or parity_stack.enabled():
+        return None
+    try:
+        if local_stt.enabled():
+            return None
+    except safety.SafetyError:
+        return None  # local_stt.unavailable already reported the bad value
+    if config.preflight_env(cfg).get("SONIOX_API_KEY", "").strip():
+        return None
+    return (
+        "live speech-to-text: export OMI_LOCAL_STT=parakeet (local Parakeet, no key) or set SONIOX_API_KEY "
+        "in backend/.env.local-dev (the backend refuses to start with Soniox in its chain and no key)"
+    )
+
+
 def prerequisite_report(cfg: config.HarnessConfig) -> tuple[list[str], list[str]]:
     missing: list[str] = []
     warnings: list[str] = []
@@ -481,6 +509,8 @@ def prerequisite_report(cfg: config.HarnessConfig) -> tuple[list[str], list[str]
         local_stt_blocker = str(exc)
     if local_stt_blocker:
         missing.append(local_stt_blocker)
+    if stt_blocker := _live_stt_unconfigured(cfg):
+        missing.append(stt_blocker)
     if parity_stack.enabled():
         if cfg.provider_mode == "offline":
             missing.append(
@@ -509,8 +539,13 @@ def print_config(cfg: config.HarnessConfig) -> None:
         print(f"profile: {prod_parity.PROD_PARITY} (backend is the edge router; one process per production service)")
     if line := local_stt.status_line(cfg):
         print(line)
+    if line := local_voice.status_line(cfg):
+        print(line)
     if not parity_stack.enabled():
         print(local_finalize.status_line(cfg))
+        print(local_sync.status_line(cfg))
+    if line := local_stripe.status_line(cfg):
+        print(line)
     if cfg.dev_bind_host != "127.0.0.1":
         print(f"dev_bind_host: {cfg.dev_bind_host} (set via {config.DEV_BIND_HOST_ENV} or {config.APP_DEV_HOST_ENV})")
 
@@ -526,7 +561,7 @@ def print_provider_status(cfg: config.HarnessConfig) -> providers.ProviderPrefli
     if parsed.ignored_keys:
         print("secrets_file_ignored_keys:")
         for key in parsed.ignored_keys:
-            print(f"  - {key} (harness injects this; remove from backend/.env.local-dev)")
+            print(f"  - {key} ({_IGNORED_KEY_NOTES.get(key, 'harness injects this')}; remove from backend/.env.local-dev)")
     if parsed.sources:
         print("provider_credential_sources:")
         for key in sorted(parsed.sources):
@@ -967,6 +1002,18 @@ def _start_app_services(cfg: config.HarnessConfig) -> None:
             env=local_stt.service_env(cfg),
             backend_import=True,
         )
+    if local_voice.enabled():
+        # Production's speaker-embedding route, in the same model runtime (dev_harness.local_voice).
+        _start_process(
+            cfg,
+            local_voice.SERVICE,
+            local_voice.command(cfg),
+            cwd=cfg.repo_root / "backend",
+            log_name=f"{local_voice.SERVICE}.log",
+            port=local_voice.port(cfg),
+            env=local_voice.service_env(cfg),
+            backend_import=True,
+        )
     if local_finalize.fake_llm_enabled(cfg):
         _start_process(
             cfg,
@@ -977,6 +1024,17 @@ def _start_app_services(cfg: config.HarnessConfig) -> None:
             port=local_finalize.fake_llm_port(cfg),
             env=local_finalize.fake_llm_env(cfg),
             backend_import=True,
+        )
+    if local_stripe.enabled():
+        # Before the backend: its startup price check calls Stripe.
+        _start_process(
+            cfg,
+            local_stripe.SERVICE,
+            local_stripe.command(cfg),
+            cwd=cfg.repo_root / "backend",
+            log_name=f"{local_stripe.SERVICE}.log",
+            port=local_stripe.port(cfg),
+            env=local_stripe.service_env(cfg),
         )
     _start_process(
         cfg,
@@ -1060,6 +1118,7 @@ _HEALTH_TIMEOUTS: dict[str, float] = {
     "pusher": 120.0,
     "redis": 30.0,
     local_stt.SERVICE: local_stt.READY_TIMEOUT_S,
+    local_voice.SERVICE: local_voice.READY_TIMEOUT_S,
 }
 
 
@@ -1091,8 +1150,12 @@ def _wait_health(
     else:
         if local_stt.enabled():
             checks[local_stt.SERVICE] = (f"{local_stt.url(cfg)}/health", None)
+        if local_voice.enabled():
+            checks[local_voice.SERVICE] = (f"{local_voice.url(cfg)}/health", None)
         if local_finalize.fake_llm_enabled(cfg):
             checks[local_finalize.FAKE_LLM_SERVICE] = (f"{local_finalize.fake_llm_url(cfg)}/health", None)
+        if local_stripe.enabled():
+            checks[local_stripe.SERVICE] = (f"{local_stripe.url(cfg)}/health", None)
         # No port: alive is healthy. Every finished conversation goes through it.
         checks[local_finalize.TASK_QUEUE_SERVICE] = (None, None)
     pending = dict(checks)
@@ -1539,6 +1602,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--uid", default=LOCAL_DEV_SIGN_IN_UID, help=f"local account uid (default: {LOCAL_DEV_SIGN_IN_UID})"
     )
     reset_onboarding.set_defaults(func=cmd_reset_onboarding)
+    prices = sub.add_parser("stripe-prices", help="read production's plan prices from Stripe into the local cache")
+    prices.add_argument(
+        "--key-stdin", action="store_true", help=f"read the key from stdin (else ${local_stripe_prices.READ_KEY_ENV})"
+    )
+    prices.set_defaults(func=cmd_stripe_prices)
     parity = sub.add_parser("parity", help="prod-parity profile: report, production snapshot, drift")
     parity.add_argument("action", nargs="?", choices=("report", "snapshot", "drift"), default="report")
     parity.add_argument("paths", nargs="*", help="drift: OLD_DIR NEW_DIR")
@@ -1548,8 +1616,22 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def cmd_stripe_prices(args: argparse.Namespace) -> int:
+    """Read production's plan prices from Stripe into the local price cache (``make dev-stripe-prices``)."""
+    key = local_stripe_prices.read_key_from(sys.stdin) if args.key_stdin else args.read_key
+    try:
+        return local_stripe_prices.run(_repo_root(), key)
+    finally:
+        key = None
+        args.read_key = None
+
+
 def main(argv: Iterable[str] | None = None) -> int:
+    # The Stripe read key never stays in this process's environment, so no child the harness starts can inherit it.
+    read_key = os.environ.pop(local_stripe_prices.READ_KEY_ENV, None)
     args = build_parser().parse_args(list(argv) if argv is not None else None)
+    args.read_key = read_key if args.func is cmd_stripe_prices else None
+    del read_key
     try:
         return int(args.func(args))
     except safety.SafetyError as exc:

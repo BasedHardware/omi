@@ -482,11 +482,14 @@ async def test_async_assignment_supersession_drains_all_sibling_receipts(lane, m
 
 
 @pytest.mark.asyncio
-async def test_excluded_async_finish_rows_still_schedule_and_complete(lane, monkeypatch):
+@pytest.mark.parametrize('reuse', [False, True])
+async def test_excluded_async_finish_rows_still_schedule_and_complete(lane, monkeypatch, reuse):
 
     monkeypatch.setenv('BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PROJECTION_FINISH_ASYNC_SKIP_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED', 'off')
+    monkeypatch.setenv('BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED', 'false')
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', f'{{"projection_attempt_hint_reuse":{100 if reuse else 0}}}')
     monkeypatch.setattr(claims, '_redis_client', lambda: fakeredis.FakeRedis())
     batch = lane.seed()
     lane.finish(batch)
@@ -521,6 +524,8 @@ async def test_excluded_async_finish_rows_still_schedule_and_complete(lane, monk
         assert batch.ledger.get().to_dict()['status'] == 'completed'
         assert lane.projector.store.ref('results', sid).get().to_dict()['projection_state'] == 'completed'
         assert len(lane.published) == 1
+        assert lane.projector.store.read.call_count == (0 if reuse else 1)
+        assert not runner.hints
     finally:
         if lane.projector.followups:
             await asyncio.gather(*list(lane.projector.followups.tasks.values()), return_exceptions=True)

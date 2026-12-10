@@ -158,6 +158,8 @@ class Subscription {
   final PlanType plan;
   final SubscriptionStatus status;
   final int? currentPeriodEnd;
+  final int? trialStart;
+  final int? trialEnd;
   final String? stripeSubscriptionId;
   final String? currentPriceId;
   final List<String> features;
@@ -176,6 +178,8 @@ class Subscription {
     required this.plan,
     required this.status,
     this.currentPeriodEnd,
+    this.trialStart,
+    this.trialEnd,
     this.stripeSubscriptionId,
     this.currentPriceId,
     this.features = const [],
@@ -186,6 +190,27 @@ class Subscription {
     this.provider,
     this.prepaid = false,
   }) : limits = limits ?? PlanLimits();
+
+  /// Stable key for this trial while the Home guide can be shown.
+  DateTime? get homeGuideTrialStartedAt => homeGuideTrialStartedAtOn(DateTime.now());
+
+  DateTime? homeGuideTrialStartedAtOn(DateTime now) {
+    final start = trialStart;
+    final end = trialEnd;
+    final seconds = now.millisecondsSinceEpoch ~/ 1000;
+    if (status != SubscriptionStatus.active ||
+        !plan.isPaid ||
+        prepaid ||
+        start == null ||
+        end == null ||
+        start <= 0 ||
+        seconds < start ||
+        seconds >= end ||
+        seconds - start >= const Duration(hours: 72).inSeconds) {
+      return null;
+    }
+    return DateTime.fromMillisecondsSinceEpoch(start * 1000, isUtc: true);
+  }
 
   bool get billedByPlay => provider == 'play';
 
@@ -198,6 +223,8 @@ class Subscription {
       plan: _planTypeFromWire(generated.plan),
       status: _subscriptionStatusFromWire(generated.status),
       currentPeriodEnd: generated.currentPeriodEnd,
+      trialStart: generated.trialStart,
+      trialEnd: generated.trialEnd,
       stripeSubscriptionId: generated.stripeSubscriptionId,
       currentPriceId: generated.currentPriceId,
       features: generated.features,
@@ -215,6 +242,8 @@ class Subscription {
       plan: plan.wireName,
       status: status.name,
       currentPeriodEnd: currentPeriodEnd,
+      trialStart: trialStart,
+      trialEnd: trialEnd,
       stripeSubscriptionId: stripeSubscriptionId,
       currentPriceId: currentPriceId,
       features: features,
@@ -387,6 +416,41 @@ class HeldAudioSummary {
   }
 }
 
+/// Allowance-held audio already in the cloud (SCA-6157 C, contract §3, v4). It is processed on
+/// idle server capacity (usually within a few days, billed to its capture month) and never deleted;
+/// "Process now" (§4) skips the wait with this month's minutes. Omitted by the server when nothing
+/// is held.
+///
+/// Parsed from the raw subscription JSON (not the generated wire) so the app reads the field the
+/// moment the server sends it.
+class CloudHeldAudio {
+  final int count;
+  final int seconds;
+
+  /// A manual process run is in flight.
+  final bool processing;
+
+  const CloudHeldAudio({required this.count, required this.seconds, this.processing = false});
+
+  bool get isEmpty => count <= 0 && seconds <= 0;
+
+  static CloudHeldAudio? tryParse(Object? json) {
+    if (json is! Map) return null;
+    int readInt(Object? value) => value is num ? value.toInt() : 0;
+    final held = CloudHeldAudio(
+      count: readInt(json['count']),
+      seconds: readInt(json['seconds']),
+      processing: json['processing'] == true,
+    );
+    return held.isEmpty ? null : held;
+  }
+
+  CloudHeldAudio copyWith({bool? processing}) =>
+      CloudHeldAudio(count: count, seconds: seconds, processing: processing ?? this.processing);
+
+  Map<String, dynamic> toJson() => {'count': count, 'seconds': seconds, 'processing': processing};
+}
+
 /// Server-owned processing estimate and choice. Never infer a reset/upgrade
 /// decision from the legacy held_audio recovery state or a client clock.
 class ProcessingBacklog {
@@ -469,35 +533,49 @@ class ProcessingBacklog {
       };
 }
 
-/// A declined renewal the user can still pay (backend `payment_issue`). Present only while the
+/// A declined charge the user can still pay (backend `payment_issue`). Present only while the
 /// plan's Stripe subscription is past_due or unpaid with an open invoice; the entitlement itself
 /// already reads as Free.
 class PaymentIssue {
+  static const renewalDeclined = 'renewal_declined';
+  static const trialChargeDeclined = 'trial_charge_declined';
+
   final String status;
   final PlanType plan;
+
+  /// [renewalDeclined], or [trialChargeDeclined] when the first charge after a free trial failed and the plan never
+  /// started. Servers that predate it omit it, which reads as a renewal; an unknown value also reads as a renewal.
+  final String kind;
 
   /// A declined yearly renewal can move to the same plan's monthly price instead. Null when not offered
   /// (and always from servers that predate it).
   final MonthlySwitchOffer? monthlySwitch;
 
-  const PaymentIssue({required this.status, required this.plan, this.monthlySwitch});
+  const PaymentIssue({required this.status, required this.plan, this.kind = renewalDeclined, this.monthlySwitch});
+
+  bool get isTrialChargeDeclined => kind == trialChargeDeclined;
 
   factory PaymentIssue.fromGenerated(wire.GeneratedPaymentIssue generated) => PaymentIssue(
         status: generated.status,
         plan: PlanType.fromWire(generated.plan),
+        kind: generated.kind,
         monthlySwitch:
             generated.monthlySwitch == null ? null : MonthlySwitchOffer.fromGenerated(generated.monthlySwitch!),
       );
 
-  wire.GeneratedPaymentIssue toGenerated() =>
-      wire.GeneratedPaymentIssue(status: status, plan: plan.wireName, monthlySwitch: monthlySwitch?.toGenerated());
+  wire.GeneratedPaymentIssue toGenerated() => wire.GeneratedPaymentIssue(
+      status: status, plan: plan.wireName, kind: kind, monthlySwitch: monthlySwitch?.toGenerated());
 
   @override
   bool operator ==(Object other) =>
-      other is PaymentIssue && other.status == status && other.plan == plan && other.monthlySwitch == monthlySwitch;
+      other is PaymentIssue &&
+      other.status == status &&
+      other.plan == plan &&
+      other.kind == kind &&
+      other.monthlySwitch == monthlySwitch;
 
   @override
-  int get hashCode => Object.hash(status, plan, monthlySwitch);
+  int get hashCode => Object.hash(status, plan, kind, monthlySwitch);
 }
 
 /// The plan's catalog monthly price, charged today if the reader switches (backend
@@ -575,6 +653,41 @@ class PlayBillingConfig {
       );
 }
 
+/// The server's word that Home may warn this free owner about used minutes, with the seconds
+/// transcription admission counts and the month they belong to. Absent means no warning.
+class FreeMinutesWarningSnapshot {
+  const FreeMinutesWarningSnapshot({
+    required this.usedSeconds,
+    required this.limitSeconds,
+    required this.periodEnd,
+    required this.asOf,
+  });
+
+  final int usedSeconds;
+  final int limitSeconds;
+
+  /// End of the usage month (Unix seconds, start of the next UTC month), from the same read as the usage.
+  final int periodEnd;
+
+  /// The server's clock at that read (Unix seconds).
+  final int asOf;
+
+  factory FreeMinutesWarningSnapshot.fromGenerated(wire.GeneratedFreeMinutesWarning generated) =>
+      FreeMinutesWarningSnapshot(
+        usedSeconds: generated.usedSeconds,
+        limitSeconds: generated.limitSeconds,
+        periodEnd: generated.periodEnd,
+        asOf: generated.asOf,
+      );
+
+  wire.GeneratedFreeMinutesWarning toGenerated() => wire.GeneratedFreeMinutesWarning(
+        usedSeconds: usedSeconds,
+        limitSeconds: limitSeconds,
+        periodEnd: periodEnd,
+        asOf: asOf,
+      );
+}
+
 class UserSubscriptionResponse {
   final Subscription subscription;
   final int transcriptionSecondsUsed;
@@ -600,11 +713,17 @@ class UserSubscriptionResponse {
   final ProcessingBacklog? processingBacklog;
   final PaymentIssue? paymentIssue;
 
+  /// Allowance-held cloud audio (contract §3); null when the server sent none.
+  final CloudHeldAudio? cloudHeldAudio;
+
   /// Present only when this Android build must start new purchases through Google Play.
   final PlayBillingConfig? playBilling;
 
   /// Server switch: this user may redeem a prepaid code with no card. False when omitted.
   final bool prepaidCodeRedeem;
+
+  /// Present only while the server lets Home warn this free owner about used minutes.
+  final FreeMinutesWarningSnapshot? freeMinutesWarning;
 
   UserSubscriptionResponse({
     required this.subscription,
@@ -629,6 +748,8 @@ class UserSubscriptionResponse {
     this.paymentIssue,
     this.playBilling,
     this.prepaidCodeRedeem = false,
+    this.cloudHeldAudio,
+    this.freeMinutesWarning,
   });
 
   /// The same response with [trialEligible] replaced (Play decides trial eligibility per Google account).
@@ -655,10 +776,48 @@ class UserSubscriptionResponse {
         paymentIssue: paymentIssue,
         playBilling: playBilling,
         prepaidCodeRedeem: prepaidCodeRedeem,
+        cloudHeldAudio: cloudHeldAudio,
+        freeMinutesWarning: freeMinutesWarning,
+      );
+
+  /// The same response with [cloudHeldAudio] replaced (null clears it).
+  UserSubscriptionResponse withCloudHeldAudio(CloudHeldAudio? value) => _copy(subscription, value);
+
+  UserSubscriptionResponse withCancellationConfirmed() => _copy(
+        Subscription.fromJson({...subscription.toJson(), 'cancel_at_period_end': true}),
+        cloudHeldAudio,
+      );
+
+  UserSubscriptionResponse _copy(Subscription currentSubscription, CloudHeldAudio? value) => UserSubscriptionResponse(
+        subscription: currentSubscription,
+        transcriptionSecondsUsed: transcriptionSecondsUsed,
+        transcriptionSecondsLimit: transcriptionSecondsLimit,
+        wordsTranscribedUsed: wordsTranscribedUsed,
+        wordsTranscribedLimit: wordsTranscribedLimit,
+        insightsGainedUsed: insightsGainedUsed,
+        insightsGainedLimit: insightsGainedLimit,
+        availablePlans: availablePlans,
+        showSubscriptionUi: showSubscriptionUi,
+        trialEligible: trialEligible,
+        chatQuotaUsed: chatQuotaUsed,
+        chatQuotaUnit: chatQuotaUnit,
+        chatQuotaPercent: chatQuotaPercent,
+        chatQuotaAllowed: chatQuotaAllowed,
+        chatQuotaResetAt: chatQuotaResetAt,
+        phoneCallQuota: phoneCallQuota,
+        transcriptionAllowance: transcriptionAllowance,
+        heldAudio: heldAudio,
+        processingBacklog: processingBacklog,
+        paymentIssue: paymentIssue,
+        playBilling: playBilling,
+        prepaidCodeRedeem: prepaidCodeRedeem,
+        cloudHeldAudio: value,
+        freeMinutesWarning: freeMinutesWarning,
       );
 
   factory UserSubscriptionResponse.fromJson(Map<String, dynamic> json) =>
-      UserSubscriptionResponse.fromGenerated(wire.GeneratedUserSubscriptionResponse.fromJson(json));
+      UserSubscriptionResponse.fromGenerated(wire.GeneratedUserSubscriptionResponse.fromJson(json))
+          .withCloudHeldAudio(CloudHeldAudio.tryParse(json['cloud_held_audio']));
 
   factory UserSubscriptionResponse.fromGenerated(wire.GeneratedUserSubscriptionResponse generated) {
     return UserSubscriptionResponse(
@@ -687,6 +846,9 @@ class UserSubscriptionResponse {
       paymentIssue: generated.paymentIssue == null ? null : PaymentIssue.fromGenerated(generated.paymentIssue!),
       playBilling: generated.playBilling == null ? null : PlayBillingConfig.fromGenerated(generated.playBilling!),
       prepaidCodeRedeem: generated.prepaidCodeRedeem == true,
+      freeMinutesWarning: generated.freeMinutesWarning == null
+          ? null
+          : FreeMinutesWarningSnapshot.fromGenerated(generated.freeMinutesWarning!),
     );
   }
 
@@ -712,6 +874,7 @@ class UserSubscriptionResponse {
       paymentIssue: paymentIssue?.toGenerated(),
       playBilling: playBilling?.toGenerated(),
       prepaidCodeRedeem: prepaidCodeRedeem ? true : null,
+      freeMinutesWarning: freeMinutesWarning?.toGenerated(),
       heldAudio: heldAudio == null
           ? null
           : wire.GeneratedHeldAudioSummary(
@@ -733,5 +896,6 @@ class UserSubscriptionResponse {
   Map<String, dynamic> toJson() => {
         ...toGenerated().toJson(),
         if (processingBacklog != null) 'processing_backlog': processingBacklog!.toJson(),
+        if (cloudHeldAudio != null) 'cloud_held_audio': cloudHeldAudio!.toJson(),
       };
 }

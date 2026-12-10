@@ -37,7 +37,7 @@ def outline_cache_prefix_enabled() -> bool:
 
 
 def background_outline_flex_enabled() -> bool:
-    """Use streamed realtime outlines with LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX=off."""
+    """Enable scoped background V3 outline and summary Flex."""
     return background_flex_retry_enabled() and (
         os.getenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', '').strip().lower() in _TRUE_WORDS
     )

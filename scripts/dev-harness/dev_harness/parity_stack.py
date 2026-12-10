@@ -291,8 +291,13 @@ def batch_worker_env(cfg: config.HarnessConfig, index: int = 0) -> dict[str, str
 
 def voice_embedding_unavailable(cfg: config.HarnessConfig) -> str | None:
     """Why the speaker-embedding service cannot start here, or None when it can. It shares the batch worker's
-    model runtime and model access token."""
-    return batch_worker_unavailable(cfg)
+    model runtime; its model is public, so unlike the batch worker it needs no model access token."""
+    if batch_worker_python(cfg) is None:
+        return (
+            f"no model runtime at {BATCH_WORKER_PYTHON} "
+            "(build it from backend/scripts/diarization_eval/requirements-eval.txt)"
+        )
+    return None
 
 
 def voice_embedding_url(cfg: config.HarnessConfig) -> str:
@@ -307,7 +312,6 @@ def voice_embedding_env(cfg: config.HarnessConfig) -> dict[str, str]:
             voice_embedding.WORK_DIR_ENV: str(cfg.layout.services_dir / "voice-embedding"),
             # Clips are a few seconds long; leave the cores to the batch workers.
             voice_embedding.THREADS_ENV: "2",
-            config.MODEL_ACCESS_TOKEN_ENV: model_access_token(cfg),
         },
     )
 
@@ -561,8 +565,10 @@ def start_notes(cfg: config.HarnessConfig) -> list[str]:
         notes.append(
             f"batch-worker: not started ({reason}). Phone and pendant recordings stay 'Transcribing' until it runs."
         )
+    reason = voice_embedding_unavailable(cfg)
+    if reason is not None:
         notes.append(
-            "voice-embedding: not started (same reason). Speakers are numbered per recorded unit and never "
+            f"voice-embedding: not started ({reason}). Speakers are numbered per recorded unit and never "
             "joined across a conversation or matched to a named person."
         )
     return notes

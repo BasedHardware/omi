@@ -201,13 +201,6 @@ def render_cloud_run_state(env_config: dict, monkeypatch) -> dict:
 def with_memory_env(payload: str) -> str:
     memory_env = '''\
         {"name": "EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED", "value": "true"},
-        {"name": "EPISODE_COMPOSER_CONTEXT_ENABLED", "value": "true"},
-        {"name": "EPISODE_COMPOSER_DETAIL_ENABLED", "value": "true"},
-        {"name": "EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED", "value": "true"},
-        {"name": "EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED", "value": "true"},
-        {"name": "EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED", "value": "true"},
-        {"name": "EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED", "value": "true"},
-        {"name": "EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED", "value": "false"},
         {"name": "HOME_SETTLED_EMPTY_WIRE_ENABLED", "value": "true"},
         {"name": "CONVERSATION_NOTES_SCALED_DETAIL_ENABLED", "value": "true"},
         {"name": "HOME_TRANSCRIPTION_PRESENTATION_GATE", "value": "true"},
@@ -264,7 +257,6 @@ def with_memory_env(payload: str) -> str:
         {"name": "BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT", "value": ""},
         {"name": "BUCKET_BATCH_PIPELINE", "value": ""},
         {"name": "BATCH_PIPELINE_UNIT_SECONDS", "value": "3600"},
-        {"name": "BATCH_PIPELINE_SHARED_LIVE_ENABLED", "value": "false"},
         {"name": "PLAYBACK_ON_DEMAND_ENABLED", "value": "true"},
         {"name": "REPEAT_WORK_LLM_VERSION", "value": "2026-10-16-v1"},
         {"name": "SYNC_RECORD_COVERAGE_WAIT_MEMO", "value": "true"},
@@ -274,12 +266,10 @@ def with_memory_env(payload: str) -> str:
         {"name": "OMI_EXTERNAL_LIST_POLLING_CACHE_PERCENT", "value": "100"},
         {"name": "AUDIO_ARCHIVE_LIVE_ENABLED", "value": "true"},
         {"name": "AUDIO_ARCHIVE_READ_ENABLED", "value": "true"},
-        {"name": "AUDIO_ARCHIVE_STOP_PCM_ENABLED", "value": "false"},
         {"name": "AUDIO_ARCHIVE_SYNC_ENABLED", "value": "false"},
         {"name": "AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED", "value": "false"},
         {"name": "AUDIO_ARCHIVE_COALESCE_ENABLED", "value": "true"},
         {"name": "AUDIO_ARCHIVE_PERCENT", "value": "0"},
-        {"name": "AUDIO_ARCHIVE_STOP_PCM_PERCENT", "value": "0"},
         {"name": "AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT", "value": "0"},
         {"name": "AUDIO_ARCHIVE_UID_ALLOWLIST", "value": "vi7SA9ckQCe4ccobWNxlbdcNdC23"},
         {"name": "BUCKET_AUDIO_DERIVED", "value": ""},
@@ -377,6 +367,19 @@ def with_wake_word_adjudication_env(payload: str) -> str:
         count=1,
         flags=re.DOTALL,
     )
+
+
+def with_trial_decline_push_env(payload: str) -> str:
+    """The trial-decline push switch is declared off on every Cloud Run host that serves the Stripe webhook."""
+    for service in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
+        payload = re.sub(
+            rf'("{service}":\s*\{{.*?"env":\s*\[\s*\{{"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"\}},)',
+            r'\1\n        {"name": "TRIAL_DECLINE_PUSH_MODE", "value": "off"},',
+            payload,
+            count=1,
+            flags=re.DOTALL,
+        )
+    return payload
 
 
 def with_backend_public_shared_chat_auth_env(payload: str) -> str:
@@ -596,6 +599,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
     payload = with_backend_pusher_env(payload)
     payload = with_conversation_notes_v2_env(payload)
     payload = with_wake_word_adjudication_env(payload)
+    payload = with_trial_decline_push_env(payload)
     payload = with_backend_public_shared_chat_auth_env(payload)
     payload = with_audio_timeline_span_env(payload)
     payload = with_backend_storage_env(payload)
@@ -634,7 +638,8 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         payload,
         flags=re.MULTILINE,
     )
-    translation_defaults = {
+    backend_defaults = {
+        'CLIENT_TELEMETRY_DEVICE_SIGNALS_EXPORT': 'off',
         'TRANSLATION_DEMAND_GATE_ENABLED': 'true',
         'TRANSLATION_ONOPEN_ENABLED': 'true',
         'TRANSLATION_ONDEMAND_MAX_SEGMENTS': '50',
@@ -645,7 +650,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         'TRANSLATION_ONDEMAND_GLOBAL_DAILY_CHARS': '1000000000',
         'TRANSLATION_ONDEMAND_MAX_CATCHUP_PAGES': '4',
     }
-    entries = ',\n'.join('        ' + json.dumps({'name': k, 'value': v}) for k, v in translation_defaults.items())
+    entries = ',\n'.join('        ' + json.dumps({'name': k, 'value': v}) for k, v in backend_defaults.items())
     payload = re.sub(
         r'("backend":\s*\{.*?"env":\s*\[\s*\{"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"\},)',
         lambda match: match.group(1) + '\n' + entries + ',',
@@ -657,10 +662,16 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'("backend(?:-sync|-sync-backfill|-integration)?":\s*\{.*?"env":\s*\[)',
         r'\1\n        {"name": "ACTION_ITEM_REFRESH_PRESERVE_ENABLED", "value": "true"},'
         r'\n        {"name": "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED", "value": "true"},'
-        r'\n        {"name": "HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_HELD_DEAD_LETTER_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_PARKED_JOB_SWEEPER_ENABLED", "value": "true"},'
+        r'\n        {"name": "DELETION_MARKER_FOUND_CACHE", "value": "false"},'
         r'\n        {"name": "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "value": "true"},'
+        r'\n        {"name": "BPP_FENCE_PRECONDITION_EXEMPT", "value": "true"},'
+        r'\n        {"name": "LISTEN_LIFECYCLE_EPOCH", "value": "on"},'
+        r'\n        {"name": "PUSHER_CREATOR_FILTER_FIRST", "value": "true"},'
+        r'\n        {"name": "BATCH_READY_COUNT_CAP_ENABLED", "value": "true"},'
+        r'\n        {"name": "BPP_CERT_MODE", "value": "shadow"},'
+        r'\n        {"name": "CAPTURE_CLOCK_PREFIX_PROBE_ENABLED", "value": "true"},'
         r'\n        {"name": "CONVERSATION_TERMINAL_FAMILY_MODE", "value": "on"},',
         payload,
         flags=re.DOTALL,
@@ -676,7 +687,9 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
     )
     payload = re.sub(
         r'("backend(?:-sync|-sync-backfill|-integration)?":\s*\{.*?"env":\s*\[)',
-        r'\1\n        {"name": "CAPTURE_GROUP_CONTAINMENT_MODE", "value": "off"},',
+        r'\1\n        {"name": "CAPTURE_GROUP_CONTAINMENT_MODE", "value": "off"},'
+        r'\n        {"name": "NOTES_PACKET_V2_MODE", "value": "off"},'
+        r'\n        {"name": "CALLS_RECAP_MODE", "value": "off"},',
         payload,
         flags=re.DOTALL,
     )
@@ -691,6 +704,9 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
                 'value': ALLOWANCE_INTAKE_PARK_BY_SERVICE[match.group('service')],
             }
         )
+        + ','
+        + '\n        '
+        + json.dumps({'name': 'BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED', 'value': 'off'})
         + ','
         + '\n        '
         + json.dumps({'name': 'FIRESTORE_READ_LEDGER', 'value': '1'})
@@ -746,6 +762,9 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
                 'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT',
                 'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S',
                 'PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED',
+                'BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED',
+                'BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED',
+                'BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED',
                 'BATCH_INPUT_EXPIRING_ENABLED',
                 'BATCH_PROJECTION_OUTBOX',
                 'DREAM_AGENT_ELIGIBILITY',
@@ -2043,6 +2062,7 @@ _MISSING_GATEWAY_CLOUD_RUN_STATE = '''
       "env": [
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
+        {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "VAD_CACHE_TTL_SECONDS", "value": "86400"},
@@ -2069,6 +2089,7 @@ _MISSING_GATEWAY_CLOUD_RUN_STATE = '''
       "env": [
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
+        {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "VAD_CACHE_TTL_SECONDS", "value": "86400"},
@@ -2089,6 +2110,7 @@ _MISSING_GATEWAY_CLOUD_RUN_STATE = '''
       "env": [
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
+        {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
@@ -2370,6 +2392,7 @@ def test_cloud_run_workflow_validation_uses_custom_manifest_for_runtime_env_outp
       "env": [
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
+        {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "VAD_CACHE_TTL_SECONDS", "value": "86400"},
@@ -2397,6 +2420,7 @@ def test_cloud_run_workflow_validation_uses_custom_manifest_for_runtime_env_outp
       "env": [
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
+        {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "VAD_CACHE_TTL_SECONDS", "value": "86400"},
@@ -2417,6 +2441,7 @@ def test_cloud_run_workflow_validation_uses_custom_manifest_for_runtime_env_outp
       "env": [
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
+        {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
@@ -2456,6 +2481,7 @@ def test_cloud_run_state_rejects_old_secret_versions(tmp_path):
       "env": [
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
+        {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "VAD_CACHE_TTL_SECONDS", "value": "86400"},
@@ -2482,6 +2508,7 @@ def test_cloud_run_state_rejects_old_secret_versions(tmp_path):
       "env": [
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
+        {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "VAD_CACHE_TTL_SECONDS", "value": "86400"},
@@ -2501,6 +2528,7 @@ def test_cloud_run_state_rejects_old_secret_versions(tmp_path):
       "env": [
         {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},
         {"name": "OMI_CUSTOMER_DATA_PROJECT", "value": "based-hardware"},
+        {"name": "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID", "value": "omi-uc1"},
         {"name": "TRANSLATION_CACHE_TTL", "value": "86400"},
         {"name": "TRANSLATION_NEGATIVE_CACHE_TTL", "value": "21600"},
         {"name": "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED", "value": "true"},
@@ -3694,6 +3722,25 @@ def test_prod_backend_billing_key_is_public_project_token(monkeypatch):
     assert validator._validate_cloud_run(env_config, deployed, strict_provisional=False) == []
 
 
+def test_prod_capture_mark_token_is_only_on_cloud_run_backend():
+    """The mark token admits one event where the product family is off; listen and pusher use the product token."""
+    validator = load_validator()
+    manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
+    prod = manifest['environments']['prod']
+    backend_env = prod['cloud_run']['services']['backend']['env']
+    token = prod['gke']['backend-listen']['env']['POSTHOG_PRODUCT_CAPTURE_TOKEN']['value']
+    assert backend_env['POSTHOG_CAPTURE_MARK_TOKEN'] == {'value': token, 'category': 'telemetry'}
+    assert 'POSTHOG_PRODUCT_CAPTURE_TOKEN' not in backend_env
+
+    classification = json.loads((ROOT.parent / 'config/deployment-setting-classification.json').read_text())
+    assert 'POSTHOG_CAPTURE_MARK_TOKEN' in classification['kinds']['config']
+    assert 'POSTHOG_CAPTURE_MARK_TOKEN' not in classification['kinds']['secret']
+
+    for scope, env in _manifest_env_blocks(prod):
+        if scope != 'cloud_run/backend':
+            assert 'POSTHOG_CAPTURE_MARK_TOKEN' not in env, scope
+
+
 def test_prod_product_capture_token_is_scoped_to_gke_listen_and_pusher():
     validator = load_validator()
     manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
@@ -4130,6 +4177,26 @@ def test_allowance_intake_parking_is_bound_only_to_upload_roles(environment, mon
         # SCA-3120: the projection pump derives integration's env; it takes no uploads (internal ingress).
         expected['backend-projection-pump'] = ALLOWANCE_INTAKE_PARK_BY_SERVICE['backend-integration']
     assert rendered == {service: [value] for service, value in expected.items()}
+
+
+@pytest.mark.parametrize('environment', ['dev', 'prod'])
+def test_legacy_period_billing_is_declared_off_on_every_reader(environment, monkeypatch):
+    """SCA-6157 (#26997) merges dark: the code default is on, so every reading role pins 'off'.
+
+    backend-sync serves the GPU admission RPC; backend-integration serves provider STT, recovery,
+    the allowance-hold release and projection; the pump derives integration's env. backend and
+    backend-sync-backfill mount the same routers, so they are pinned too.
+    """
+    config = yaml.safe_load((ROOT / 'deploy/runtime_env.yaml').read_text())['environments'][environment]
+    state = render_cloud_run_state(config, monkeypatch)
+    rendered = {
+        service: [entry['value'] for entry in target['env'] if entry['name'] == 'BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED']
+        for service, target in state['services'].items()
+    }
+    assert set(rendered) >= {'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'}
+    if environment == 'prod':
+        assert 'backend-projection-pump' in rendered
+    assert rendered == {service: ['off'] for service in rendered}
 
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])

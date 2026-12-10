@@ -26,7 +26,7 @@ def test_served_metrics_registry_exports_both_firestore_probe_collectors():
     assert FIRESTORE_BILLED_READS in metrics.registry._collector_to_names
     assert FIRESTORE_BILLED_READS_BY_CALLER in metrics.registry._collector_to_names
     billed = FIRESTORE_BILLED_READS.labels('other', 'lookup', 'unattributed')
-    caller = FIRESTORE_BILLED_READS_BY_CALLER.labels('other', 'lookup', 'tests:seal_export')
+    caller = FIRESTORE_BILLED_READS_BY_CALLER.labels('other', 'lookup', 'tests:seal_export', 'other', 'other')
     billed.inc(5)
     caller.inc(5)
     metrics.sample(2, 900, 123, 0)

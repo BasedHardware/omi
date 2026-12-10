@@ -16,6 +16,7 @@ import 'package:omi/services/live_preview/live_preview_telemetry.dart';
 import 'package:omi/services/live_preview/live_words_log.dart';
 import 'package:omi/services/live_preview/whisper_window_preview_engine.dart';
 import 'package:omi/services/sockets/on_device_whisper_provider.dart';
+import 'package:omi/services/sockets/pure_polling.dart';
 
 /// Production wiring: the native engine per platform (iOS
 /// `LivePreviewPlugin.swift`, Android `LivePreviewPlugin.kt`); on Android,
@@ -57,9 +58,18 @@ Future<LivePreviewEngine?> _downloadedWhisper() async {
   await service.checkReadiness();
   final model = service.cachedModelPath;
   if (model == null) return null;
-  final whisper = OnDeviceWhisperProvider(modelPath: model, onDeviceOverflowEnabled: false);
+  // A preview window is owed to nobody: while the phone is hot it is skipped, however long that
+  // lasts. A skipped window is not an engine failure, so the preview resumes when the phone cools.
+  final whisper = OnDeviceWhisperProvider(modelPath: model, onDeviceOverflowEnabled: false, maxHotDeferrals: null);
   return WhisperWindowPreviewEngine(
-    transcribe: (wav, language) async => (await whisper.transcribe(wav, language: language))?.rawText,
+    transcribe: (wav, language) async {
+      try {
+        return (await whisper.transcribe(wav, language: language))?.rawText;
+      } on SttProviderFailure catch (failure) {
+        if (failure.kind == SttFailureKind.retryable) return null;
+        rethrow;
+      }
+    },
   );
 }
 

@@ -229,13 +229,13 @@ class LiveLanguageObservations:
         self.constraints.add(constraint)
         LANGUAGE_CONSTRAINT.labels(provider, constraint, self.profile.primary_group, self.profile.arm).inc()
 
-    def _record(self, provider: str, result: tuple[str, str | None]) -> None:
+    def _record(self, provider: str, result: tuple[str, str | None], *, vote: bool = True) -> None:
         conformance, code = result
         code = canonical_language(code) if code else None
         self.counts[conformance] += 1
         if conformance == 'out_of_profile' and code:
             self.out_codes[code] += 1
-        if code:
+        if code and vote:
             self.language_counts[code] += 1
         OUTPUT_LANGUAGE_SEGMENTS.labels(
             provider, self.profile.primary_group, self.profile.arm, conformance, self.profile.source
@@ -247,12 +247,9 @@ class LiveLanguageObservations:
         code = canonical_language(language if isinstance(language, str) else None)
         language = code if re.fullmatch(r'[a-z]{2,3}', code) else None
         text = str(segment.get('text') or '')[:MAX_DETECTION_CHARS]
-        if (
-            language
-            or (not self.profile.expected and not self.profile.learning_enabled)
-            or sum(c.isalpha() for c in text) < MIN_LETTERS
-        ):
-            self._record(provider, classify_output(text, self.profile, language))
+        eligible = sum(c.isalpha() for c in text) >= MIN_LETTERS
+        if language or (not self.profile.expected and not self.profile.learning_enabled) or not eligible:
+            self._record(provider, classify_output(text, self.profile, language), vote=eligible)
             return
         if len(self.pending) >= MAX_PENDING_DETECTIONS:
             self._record(provider, ('undetermined', None))

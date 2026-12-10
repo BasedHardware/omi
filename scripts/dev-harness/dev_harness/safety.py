@@ -105,6 +105,8 @@ _STRIPPED_EXACT_ENV_KEYS = {
     "GOOGLE_CLOUD_PROJECT",
     "GOOGLE_CLOUD_QUOTA_PROJECT",
     "GOOGLE_PROJECT_ID",
+    # A Stripe read key for `make dev-stripe-prices` only (dev_harness.local_stripe_prices); no child gets it.
+    "OMI_LOCAL_STRIPE_PRICE_READ_KEY",
 }
 _STRIPPED_ENV_PREFIXES = (
     "GOOGLE_SERVICE_ACCOUNT",
@@ -123,10 +125,11 @@ _LOCAL_BACKEND_SECRET_KEYS = {
     # Signs the stack's own task-queue deliveries (dev_harness.local_task_queue);
     # generated per state root, never a provider credential.
     "OMI_HARNESS_TASK_QUEUE_SECRET",
+    # Signs the local Stripe stand-in's webhooks (dev_harness.local_stripe); a fixed placeholder.
+    "OMI_LOCAL_STRIPE_WEBHOOK_SECRET",
 }
 _OFFLINE_PROVIDER_PLACEHOLDERS = {
     "OPENAI_API_KEY": "sk-omi-local-harness-offline-not-real",
-    "DEEPGRAM_API_KEY": "omi-local-harness-offline-deepgram-not-real",
     "GEMINI_API_KEY": "omi-local-harness-offline-gemini-not-real",
     "ANTHROPIC_API_KEY": "omi-local-harness-offline-anthropic-not-real",
 }

@@ -268,6 +268,52 @@ def test_crash_between_dependents_and_bindings_resumes_from_the_segment_records(
     assert _obligation(tombstone_db, 'c1') is None
 
 
+def test_shared_intake_survives_a_partial_purge_without_the_purged_unit(
+    owner, tombstone_db, armed, dispatch, fast_clock
+):
+    """(a) A capture_span intake shared with another conversation keeps that conversation's unit."""
+    plane = owner.plane()
+    plane.add('jobs', 'a', conversation_id='c1', priority=1, duration_seconds=40)
+    plane.add('results', 'a', conversation_id='c1', segment_id='a')
+    plane.add('jobs', 'b', conversation_id='c2', priority=1, duration_seconds=30)
+    plane.add(
+        'intakes',
+        'i1',
+        conversation_id=None,
+        content_id='content',
+        lane='backfill',
+        segment_ids=['a', 'b'],
+        total_audio_seconds=70,
+        repair_languages={'a': {'stt_language': 'de'}, 'b': {'stt_language': 'en'}},
+        frame_outcome_text_v1={'a': {'0': {'of': 1, 'uri': 'gs://bucket/owners/result-a', 'spans': [0, 1]}}},
+    )
+    deletion_batch_purge.reconcile_conversation_batch_purges()
+    assert _run(armed, 1) == 'purged'
+    intake = plane.doc('intakes', 'i1')
+    assert intake is not None
+    assert intake['segment_ids'] == ['b'] and intake['total_audio_seconds'] == 30
+    assert intake['repair_languages'] == {'b': {'stt_language': 'en'}}
+    assert 'frame_outcome_text_v1' not in intake
+    assert intake['content_id'] == 'content' and intake['lane'] == 'backfill'
+    assert plane.doc('jobs', 'a') is None and plane.doc('jobs', 'b') is not None
+    assert ('jobs', 'b') not in plane.erased and ('jobs', 'a') in plane.erased
+    # A trimmed intake deletes no object: its upload-level references are shared with the survivor.
+    assert plane.objects == []
+    assert _segments(tombstone_db, armed, NS) == [] and _obligation(tombstone_db, 'c1') is None
+
+
+def test_intake_whose_units_are_all_purged_is_still_deleted(owner, tombstone_db, armed, dispatch, fast_clock):
+    """(b) Every unit of the intake belongs to the purged conversation: the row is deleted as before."""
+    plane = owner.plane()
+    plane.add('jobs', 'a', conversation_id='c1', priority=1, duration_seconds=40)
+    plane.add('jobs', 'b', conversation_id='c1', priority=1, duration_seconds=30)
+    plane.add('intakes', 'i1', conversation_id=None, segment_ids=['a', 'b'], total_audio_seconds=70)
+    deletion_batch_purge.reconcile_conversation_batch_purges()
+    assert _run(armed, 1) == 'purged'
+    assert plane.doc('intakes', 'i1') is None
+    assert plane.doc('jobs', 'a') is None and plane.doc('jobs', 'b') is None
+
+
 def test_completion_is_refused_while_segment_work_is_still_recorded(monkeypatch, tombstone_db, armed, dispatch):
     monkeypatch.setattr(purge_jobs, 'assert_account_deletion_permitted', lambda *a, **k: None)
     monkeypatch.setattr(purge, 'purge_conversation', lambda *a, **k: 0)
@@ -423,48 +469,60 @@ def test_units_stop_at_the_row_cap_and_the_time_budget():
     assert units.sizes == [3, 3, 1]  # 0.0, 0.6, 1.2 start; 1.8 >= 1.5 stops the unit
 
 
-def test_foreground_delete_gets_204_while_a_full_page_purge_runs(
-    monkeypatch, owner, tombstone_db, gate_client, armed, dispatch
-):
-    """Real threads and real waiting: a 100-row matching page at 0.3 s per row (30 s of work)."""
-    plane = owner.plane(row_cost=0.3)
+def test_foreground_delete_gets_204_while_a_full_page_purge_runs(monkeypatch, owner, tombstone_db, armed, dispatch):
+    """The foreground delete waits for the first active unit, then acquires the released gate."""
+    erasing = threading.Event()
+    foreground_waiting = threading.Event()
+    unit_released = threading.Event()
+    foreground_done = threading.Event()
+    now = 0.0
+
+    def erase_time(seconds):
+        nonlocal now
+        if not erasing.is_set():
+            erasing.set()
+            assert foreground_waiting.wait(timeout=5)
+        now += seconds
+
+    def wait_for_purge_unit(_seconds):
+        foreground_waiting.set()
+        assert unit_released.wait(timeout=5)
+
+    def yield_after_unit(_seconds):
+        if erasing.is_set():
+            unit_released.set()
+            assert foreground_done.wait(timeout=5)
+
+    monkeypatch.setattr(legal_holds, '_gate_wait_sleep', wait_for_purge_unit)
+    monkeypatch.setattr(legal_holds, '_gate_wait_jitter', lambda: 0.0)
+    row_cost = 0.375
+    plane = owner.plane(row_cost=row_cost, sleep=erase_time)
     _matching_artifacts(plane, 100)
-    holds = []
-    real_unit = purge_jobs.RunProgress.unit
-
-    def timed_unit(self):
-        context = real_unit(self)
-
-        class Timed:
-            def __enter__(self):
-                authority = context.__enter__()
-                self.started = time.monotonic()
-                return authority
-
-            def __exit__(self, *exc):
-                holds.append(time.monotonic() - self.started)
-                return context.__exit__(*exc)
-
-        return Timed()
-
-    monkeypatch.setattr(purge_jobs.RunProgress, 'unit', timed_unit)
     deletion_batch_purge.reconcile_conversation_batch_purges()
-    background = {}
-    worker = threading.Thread(target=lambda: background.setdefault('outcome', purge_jobs.run_job(armed, 1)))
-    worker.start()
-    time.sleep(1.0)  # the purge is mid-unit
     app = _route_app(monkeypatch, MagicMock())
-    with TestClient(app) as client:
-        started = time.monotonic()
-        response = client.delete('/v1/conversations/c-foreground?cascade=true')
-        waited = time.monotonic() - started
+    background = {}
+    worker = threading.Thread(
+        target=lambda: background.setdefault(
+            'outcome', purge_jobs.run_job(armed, 1, clock=lambda: now, sleep=yield_after_unit)
+        )
+    )
+    worker.start()
+    try:
+        assert erasing.wait(timeout=5)
+        with TestClient(app) as client:
+            response = client.delete('/v1/conversations/c-foreground?cascade=true')
+        assert foreground_waiting.is_set()
+        assert unit_released.is_set()
+        assert purge.UNIT_BUDGET_SECONDS <= now < purge.UNIT_BUDGET_SECONDS + row_cost
+    finally:
+        # Supersede the worker before it starts its next unit.
+        tombstone_db.docs[f'{purge_jobs.COLLECTION}/{armed}']['run_token'] = 'taken-over'
+        foreground_waiting.set()
+        foreground_done.set()
+        worker.join(timeout=10)
     assert response.status_code == 204
-    assert waited < 3.0
-    # Stop the background run: supersede it, and it must stop at its next unit.
-    tombstone_db.docs[f'{purge_jobs.COLLECTION}/{armed}']['run_token'] = 'taken-over'
-    worker.join(timeout=10)
+    assert not worker.is_alive()
     assert background['outcome'] == 'superseded'
-    assert holds and max(holds) < purge.UNIT_BUDGET_SECONDS + plane.row_cost + 0.2
 
 
 # --- 4. unknown readiness is a recorded fail-open ---
@@ -615,3 +673,23 @@ def test_pending_upload_keeps_purge_and_segment_link_until_replay(
     assert _run(armed, 2) == 'purged'
     assert plane.doc('artifacts', 'a1') is None
     assert _obligation(tombstone_db, 'c1') is None
+
+
+def test_conversation_purge_erases_its_sticky_language_decision_only(owner, tombstone_db, armed, dispatch, fast_clock):
+    """F1: the per-conversation LID decision row is a dependent of the deleted conversation."""
+    from database import batch_pipeline_language_decisions as decisions
+
+    plane = owner.plane()
+    for cid in ('c1', 'c2'):
+        plane.add(
+            decisions.TABLE,
+            decisions.document_id(UID, cid),
+            conversation_id=cid,
+            language='ja',
+            confidence=0.97,
+            evidence='audio_lid',
+        )
+    deletion_batch_purge.reconcile_conversation_batch_purges()
+    assert _run(armed, 1) == 'purged'
+    assert plane.doc(decisions.TABLE, decisions.document_id(UID, 'c1')) is None
+    assert plane.doc(decisions.TABLE, decisions.document_id(UID, 'c2')) is not None

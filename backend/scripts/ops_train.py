@@ -38,7 +38,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -660,6 +660,13 @@ def _write_report(path: str | None, payload: Mapping[str, Any]) -> None:
     Path(path).write_text(json.dumps(payload, indent=2, sort_keys=True, default=str) + '\n', encoding='utf-8')
 
 
+def enabled_queue(spec: OpsSpec, name: str) -> QueueSpec:
+    for queue in spec.queues:
+        if queue.name == name and queue.enabled:
+            return queue
+    raise OpsError(f'{name}: no enabled queue declaration in {spec.environment}')
+
+
 def main(argv: Sequence[str] | None = None, *, gcloud: Gcloud | None = None, ops_dir: Path = OPS_DIR) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n', 1)[0])
     sub = parser.add_subparsers(dest='command', required=True)
@@ -669,12 +676,16 @@ def main(argv: Sequence[str] | None = None, *, gcloud: Gcloud | None = None, ops
         command = sub.add_parser(name)
         command.add_argument('--env', choices=ENVIRONMENTS, required=True)
         command.add_argument('--report')
+        command.add_argument('--queue', help='Reconcile only this enabled Cloud Tasks queue')
         if name == 'apply':
             command.add_argument('--revision-suffix', required=True)
     for name in ('render-env', 'render-memory'):
         render = sub.add_parser(name)
         render.add_argument('--env', choices=ENVIRONMENTS, required=True)
         render.add_argument('--service', required=True)
+    queue_flags = sub.add_parser('render-queue-flags')
+    queue_flags.add_argument('--env', choices=ENVIRONMENTS, required=True)
+    queue_flags.add_argument('--queue', required=True)
     args = parser.parse_args(argv)
 
     try:
@@ -684,6 +695,10 @@ def main(argv: Sequence[str] | None = None, *, gcloud: Gcloud | None = None, ops
                 print(f'{environment}: ok ({len(spec.services)} services, {len(spec.queues)} queues)')
             return EXIT_OK
         spec = load_ops(args.env, ops_dir)
+        if args.command == 'render-queue-flags':
+            queue = enabled_queue(spec, args.queue)
+            print(' '.join(_queue_flags(queue, list(queue.fields))))
+            return EXIT_OK
         if args.command == 'render-env':
             for line in render_env(spec, args.service):
                 print(line)
@@ -694,6 +709,8 @@ def main(argv: Sequence[str] | None = None, *, gcloud: Gcloud | None = None, ops
                     print(service.memory)
                     return EXIT_OK
             raise OpsError(f'{args.service}: no ops-owned memory limit in {spec.environment}')
+        if args.queue is not None:
+            spec = replace(spec, services=(), queues=(enabled_queue(spec, args.queue),))
         client = gcloud or GcloudCli()
         plan = build_plan(spec, client)
         _print_plan(plan)
@@ -701,6 +718,8 @@ def main(argv: Sequence[str] | None = None, *, gcloud: Gcloud | None = None, ops
             'generated_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),
             'plan': plan.as_dict(),
         }
+        if args.queue is not None:
+            report['queue'] = args.queue
         if plan.blockers:
             _write_report(args.report, report)
             return EXIT_BLOCKED

@@ -9,7 +9,9 @@ and points the backend's existing Parakeet client at it.
 
 Only harness-composed child environments change. The backend runs its normal
 ``parakeet`` live path and Parakeet pre-recorded path; nothing in backend code
-knows the service is local.
+knows the service is local. Recorded audio reaches it with production's
+pre-recorded language guard off (see ``backend_env``), and the same switch
+starts production's speaker-embedding route (``local_voice``; ``OMI_LOCAL_VOICE_EMBEDDING=off`` leaves it out).
 
 Production's policy ties the streaming slot's languages to its deployed model,
 the English-only RNNT, and the app asks for ``multi`` unless the user picked a
@@ -114,6 +116,14 @@ def backend_env(cfg: "HarnessConfig", env: Mapping[str, str] | None = None) -> d
         STREAMING_MODEL_ENV: SERVED_MODEL,
         # Recorded audio (offline sync, uploads) goes to the same service.
         "STT_PRERECORDED_MODEL": PARAKEET,
+        # The app records in `multi` unless the user picked a language. For recorded audio in an
+        # undeclared language, production's guard asks a language probe (a vendor's detector,
+        # then the self-hosted one) and sends the audio to the multilingual vendor unless the
+        # probe proves a Parakeet language. This stack has neither probe (local-stt's
+        # /v2/language answers 503) nor that vendor, so every sync segment ended at Modulate's
+        # config error. Its one recognizer is the multilingual checkpoint, which detects its
+        # 25 languages itself; with the guard off, `multi` is routed to it.
+        "STT_PRERECORDED_LANGUAGE_GUARD_ENABLED": "false",
     }
 
 

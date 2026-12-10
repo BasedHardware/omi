@@ -38,7 +38,7 @@ from models.conversation import ProcessConversationRequest
 from routers.listen import live_words as stream
 from tests.unit.test_conversations_v3_review import AT  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
-from utils.conversations.v3 import live_tail, manual_cuts, planner
+from utils.conversations.v3 import late_absorb, live_tail, manual_cuts
 
 BOTH = 'live_words_cascade,vendor_recognizer_on_opened_app,end_open_conversation'
 START = datetime(2026, 11, 26, 21, 0, 0, tzinfo=timezone.utc)
@@ -415,8 +415,8 @@ def _calls(path, name):
     ]
 
 
-def test_the_notes_prompt_is_the_only_reader_and_the_transcript_is_never_given_the_tail():
-    """The plumbing, read from the source: one prompt-only use, and nothing that stores the words."""
+def test_only_notes_and_transient_title_prompts_read_tail_and_transcript_never_receives_it():
+    """The tail reaches notes and the bounded transient title, never canonical transcript writes."""
     tree = ast.parse((BACKEND / 'utils/conversations/process_conversation.py').read_text())
     readers = _calls('utils/conversations/process_conversation.py', 'in_prompt')
     assert len(readers) == 1
@@ -424,13 +424,21 @@ def test_the_notes_prompt_is_the_only_reader_and_the_transcript_is_never_given_t
     builders = [
         node
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == 'build_conversation_prompt_prefix'
+        if isinstance(node, ast.Call)
+        and (
+            getattr(node.func, 'id', None) == 'build_conversation_prompt_prefix'
+            or (
+                getattr(node.func, 'id', None) == 'call_from_segments_enrichment'
+                and node.args
+                and getattr(node.args[0], 'id', None) == 'build_conversation_prompt_prefix'
+            )
+        )
     ]
     prompt_arguments = [keyword.value for call in builders for keyword in call.keywords if keyword.arg == 'transcript']
     assert any(
         isinstance(value, ast.Call) and getattr(value.func, 'attr', None) == 'in_prompt' for value in prompt_arguments
     )
-    # Nothing outside the tail's own module, the stored End and the summary pass names the stored words.
+    # Only the existing notes path and the transient End-title path may read these draft words.
     holders = set()
     for folder in ('config', 'database', 'models', 'routers', 'utils'):
         for path in (BACKEND / folder).rglob('*.py'):
@@ -443,10 +451,39 @@ def test_the_notes_prompt_is_the_only_reader_and_the_transcript_is_never_given_t
         'models/conversation.py',
         'routers/conversations.py',
         'utils/conversations/process_conversation.py',
+        # end_open_conversation's record: counts the words and reads their times to write the ended
+        # conversation's row; the words themselves go nowhere from there
+        # (tests/unit/test_reliability_experiment_end_record.py).
+        'utils/conversations/v3/end_record.py',
+        'utils/conversations/v3/end_title.py',
         'utils/conversations/v3/live_tail.py',
         'utils/conversations/v3/manual_cuts.py',
         'utils/conversations/v3/service.py',
     }
+    title_tree = ast.parse((BACKEND / 'utils/conversations/v3/end_title.py').read_text())
+    title_tail_calls = {
+        node.func.attr
+        for node in ast.walk(title_tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == 'live_tail'
+    }
+    assert title_tail_calls == {'enabled', 'accept', 'uncovered', 'text'}
+    for node in ast.walk(title_tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr not in {'set', 'update', 'put', 'add', 'create'}:
+            continue
+        assert isinstance(node.func.value, ast.Name) and node.func.value.id == 'r' and node.func.attr == 'set'
+        value = node.args[1]
+        assert (isinstance(value, ast.Name) and value.id == 'claim') or (
+            isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Attribute)
+            and value.func.attr == 'encrypt'
+            and isinstance(value.args[0], ast.Name)
+            and value.args[0].id == 'title'
+        ), 'only a claim or encrypted generated title may enter the cache, never draft words'
     # The transcript writer of the grouping pass (planner.build) never sees the tail.
     assert 'live_tail' not in (BACKEND / 'utils/conversations/v3/planner.py').read_text()
 
@@ -456,7 +493,7 @@ def test_the_notes_prompt_is_the_only_reader_and_the_transcript_is_never_given_t
 
 def rewrite(prior, new_words, *, stored=400):
     unseen, credit = live_tail.rewrite_words(prior, {}, new_words, 'owner')
-    fires = planner.late_rewrite(
+    fires = late_absorb.late_rewrite(
         previous_words=stored, new_words=unseen, ended_at=END, now=END + timedelta(minutes=2), rewrites=0
     )
     return fires, credit
@@ -496,7 +533,7 @@ def test_only_speech_from_the_tails_own_stretch_is_taken_to_be_the_tails(on):
     # 110 words of earlier audio land late (10-20 s into the conversation): none of it was in the tail.
     backlog = row((0, 30, words(400)), (10, 20, words(110)))
     assert live_tail.rewrite_words(prior, backlog, 110, 'owner') == (110, 25)
-    assert planner.late_rewrite(previous_words=400, new_words=110, ended_at=END, now=END, rewrites=0) is True
+    assert late_absorb.late_rewrite(previous_words=400, new_words=110, ended_at=END, now=END, rewrites=0) is True
     # The tail's own speech lands (from 50 s on): the notes have read it.
     same = row((0, 30, words(400)), (50, 58, words(24)))
     assert live_tail.rewrite_words(prior, same, 24, 'owner') == (0, 1)

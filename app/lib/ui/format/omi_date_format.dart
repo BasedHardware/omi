@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import 'package:clock/clock.dart' as clock_package;
+
 import 'package:intl/intl.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
@@ -31,7 +33,8 @@ class OmiDateFormat {
     DateTime Function()? clock,
   })  : localeName = resolveIntlLocale(locale),
         _l10n = l10n,
-        _clock = clock ?? DateTime.now;
+        // The ambient clock (the system's outside tests), so "Today" agrees with everything else.
+        _clock = clock ?? clock_package.clock.now;
 
   /// Reads the app locale, its strings and the device's 24-hour setting from [context].
   factory OmiDateFormat.of(BuildContext context) {
@@ -69,6 +72,28 @@ class OmiDateFormat {
 
   String date(DateTime value) => DateFormat.yMMMd(localeName).format(value);
 
+  /// A day without its year, e.g. "Jan 1": for a date the reader knows is near.
+  String monthDay(DateTime value) => DateFormat.MMMd(localeName).format(value);
+
+  /// A calendar month heading: "November 2026".
+  String monthYear(DateTime value) => DateFormat.yMMMM(localeName).format(value);
+
+  /// A short weekday name: "Fri".
+  String weekdayShort(DateTime value) => DateFormat.E(localeName).format(value);
+
+  /// The one-letter weekday names, Sunday first ("S", "M", "T", …), for a calendar grid's header.
+  List<String> get narrowWeekdays => DateFormat.E(localeName).dateSymbols.STANDALONENARROWWEEKDAYS;
+
+  /// A span of whole days: "Nov 20", "Nov 20 – Nov 22", with the year on both ends when either is
+  /// not the current one.
+  String dayRange(DateTime start, DateTime end) {
+    final thisYear = _clock().year;
+    final format =
+        start.year == thisYear && end.year == thisYear ? DateFormat.MMMd(localeName) : DateFormat.yMMMd(localeName);
+    if (_dayOnly(start) == _dayOnly(end)) return format.format(start);
+    return '${format.format(start)} – ${format.format(end)}';
+  }
+
   /// An absolute moment: "Sep 23, 2026 10:43 AM" (locale order and separators).
   String dateTime(DateTime value) {
     final format = DateFormat.yMMMd(localeName);
@@ -93,6 +118,14 @@ class OmiDateFormat {
     final endText = time(end);
     final startText = _sharesTrailingPeriod(start, end) ? _timeWithoutPeriod(start) : time(start);
     return '$startText – $endText';
+  }
+
+  /// A recap window: [timeRange] within one day, otherwise "Wed 10:02 PM – Thu 10:03 PM", with
+  /// the month and day instead of the weekday once the window is a week or longer.
+  String windowRange(DateTime start, DateTime end) {
+    if (_dayOnly(start) == _dayOnly(end)) return timeRange(start, end);
+    final day = end.difference(start).inDays >= 6 ? DateFormat.MMMd(localeName) : DateFormat.E(localeName);
+    return '${day.format(start)} ${time(start)} – ${day.format(end)} ${time(end)}';
   }
 
   DateFormat _timeFormat() => use24HourFormat ? DateFormat.Hm(localeName) : DateFormat.jm(localeName);

@@ -20,7 +20,17 @@ DEFAULT_HOME_TRANSCRIPTION_MAX_AGE_SECONDS = 86400
 HOME_STEP_PROJECTION_ENV = 'HOME_STEP_PROJECTION'
 HOME_EMPTY_OUTPUT_NOISE_ENV = 'HOME_EMPTY_OUTPUT_NOISE'
 HOME_PROCESSING_MAX_AGE_SECONDS_ENV = 'HOME_PROCESSING_MAX_AGE_SECONDS'
+HOME_SETTLED_EMPTY_WIRE_ENABLED_ENV = 'HOME_SETTLED_EMPTY_WIRE_ENABLED'
 DEFAULT_HOME_PROCESSING_MAX_AGE_SECONDS = 21600
+HOME_FAILURE_AGE_CUTOFF_ENABLED_ENV = 'HOME_FAILURE_AGE_CUTOFF_ENABLED'
+HOME_FAILURE_AGE_CUTOFF_SECONDS_ENV = 'HOME_FAILURE_AGE_CUTOFF_SECONDS'
+HOME_RECEIPT_KNOWN_DIRTY_SKIP_ENV = 'HOME_RECEIPT_KNOWN_DIRTY_SKIP'
+DEFAULT_HOME_FAILURE_AGE_CUTOFF_SECONDS = 7 * 86400
+
+
+def legacy_empty_wire_enabled() -> bool:
+    """Default-on neutral terminal title for affirmative settled-empty noise (released clients)."""
+    return modes_default_on(HOME_SETTLED_EMPTY_WIRE_ENABLED_ENV)
 
 
 def home_neutral_minimum_titles_enabled() -> bool:
@@ -31,6 +41,14 @@ def home_neutral_minimum_titles_enabled() -> bool:
 def home_step_projection_enabled() -> bool:
     """Default-on Home row contract field on list reads; off omits ``home_step``."""
     return modes_default_on(HOME_STEP_PROJECTION_ENV)
+
+
+def home_receipt_known_dirty_skip_enabled() -> bool:
+    """Default-on: the Commit hook drops a dirty-receipt upsert its transaction proved is already dirty.
+
+    Off restores the unconditional ``episode_links/{cid}`` ``home_dirty`` upsert on every conversation write.
+    """
+    return modes_default_on(HOME_RECEIPT_KNOWN_DIRTY_SKIP_ENV)
 
 
 def home_empty_output_noise_enabled() -> bool:
@@ -49,6 +67,20 @@ def home_processing_max_age_seconds() -> int | None:
     except ValueError:
         return None
     return seconds if seconds > 0 else None
+
+
+def home_failure_age_cutoff_enabled() -> bool:
+    """Default-on: failures older than the cutoff stop presenting as failures on list reads."""
+    return modes_default_on(HOME_FAILURE_AGE_CUTOFF_ENABLED_ENV)
+
+
+def home_failure_age_cutoff_seconds() -> int:
+    """7 days by default; invalid or nonpositive values keep the default (use the switch to disable)."""
+    try:
+        seconds = int(os.getenv(HOME_FAILURE_AGE_CUTOFF_SECONDS_ENV, str(DEFAULT_HOME_FAILURE_AGE_CUTOFF_SECONDS)))
+    except ValueError:
+        return DEFAULT_HOME_FAILURE_AGE_CUTOFF_SECONDS
+    return seconds if seconds > 0 else DEFAULT_HOME_FAILURE_AGE_CUTOFF_SECONDS
 
 
 def home_transcription_presentation_gate_enabled() -> bool:

@@ -1,0 +1,236 @@
+{
+  "schema_version": 2,
+  "max_uncategorized_usd": 1000,
+  "excluded_kinds": [
+    "internalTransfer",
+    "creditCardPayment",
+    "treasuryTransfer",
+    "incomingWire",
+    "incomingPayment"
+  ],
+  "excluded_categories": [
+    "transfer",
+    "internal transfer",
+    "taxes",
+    "payroll",
+    "credit card payment"
+  ],
+  "mercury_category_rules": {
+    "software": "saas",
+    "advertising": "marketing",
+    "airlines": "travel_meals",
+    "shipping": "fulfillment"
+  },
+  "category_data_rules": {
+    "software subscriptions": "saas",
+    "software costs": "saas",
+    "manufacturing": "hardware_cogs",
+    "transfer": "excluded"
+  },
+  "uncategorized_kind_rules": {
+    "outgoingPayment": "other_opex",
+    "ach": "other_opex"
+  },
+  "vendors": {
+    "acme_saas": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "acme saas",
+        "acme cloud"
+      ]
+    },
+    "sample_saas_a": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "sample saas a"
+      ]
+    },
+    "sample_saas_b": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "sample saas b"
+      ]
+    },
+    "sample_saas_c": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "sample saas c"
+      ]
+    },
+    "sample_saas_d": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "sample saas d"
+      ]
+    },
+    "sample_saas_e": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "sample saas e"
+      ]
+    },
+    "sample_annual_a": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "sample annual a"
+      ]
+    },
+    "sample_annual_b": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "sample annual b"
+      ]
+    },
+    "sample_ach_saas": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "sample ach saas"
+      ]
+    },
+    "anthropic": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "anthropic"
+      ]
+    },
+    "posthog": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "posthog"
+      ]
+    },
+    "pinecone": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "pinecone"
+      ]
+    },
+    "openrouter": {
+      "category": "llm_vendor",
+      "annual": false,
+      "aliases": [
+        "openrouter"
+      ]
+    },
+    "openai": {
+      "category": "llm_vendor",
+      "annual": false,
+      "aliases": [
+        "openai"
+      ]
+    },
+    "replicate": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "replicate"
+      ]
+    },
+    "xai": {
+      "category": "llm_vendor",
+      "annual": false,
+      "aliases": [
+        "xai"
+      ]
+    },
+    "cursor": {
+      "category": "saas",
+      "annual": false,
+      "aliases": [
+        "cursor"
+      ]
+    },
+    "soniox": {
+      "category": "stt_vendor",
+      "annual": false,
+      "aliases": [
+        "soniox"
+      ]
+    },
+    "deepgram": {
+      "category": "stt_vendor",
+      "annual": false,
+      "aliases": [
+        "deepgram",
+        "www deepgram com"
+      ]
+    },
+    "modulate": {
+      "category": "stt_vendor",
+      "annual": false,
+      "aliases": [
+        "modulate"
+      ]
+    },
+    "gcp": {
+      "category": "gcp",
+      "annual": false,
+      "aliases": [
+        "google cloud",
+        "google payment corp"
+      ]
+    },
+    "example_compute": {
+      "category": "infra_non_gcp",
+      "annual": false,
+      "aliases": [
+        "example compute",
+        "example compute inc"
+      ]
+    },
+    "stripe_fees": {
+      "category": "infra_non_gcp",
+      "annual": false,
+      "aliases": [
+        "stripe fees"
+      ]
+    },
+    "sample_ads": {
+      "category": "marketing",
+      "annual": false,
+      "aliases": [
+        "sample ads"
+      ]
+    },
+    "sample_social_ads": {
+      "category": "marketing",
+      "annual": false,
+      "aliases": [
+        "sample social ads"
+      ]
+    },
+    "sample_telecom": {
+      "category": "other_opex",
+      "annual": false,
+      "aliases": [
+        "sample telecom"
+      ]
+    },
+    "sample_excluded_hardware": {
+      "category": "excluded",
+      "annual": false,
+      "aliases": [
+        "sample excluded hardware"
+      ]
+    },
+    "sample_excluded_pcb": {
+      "category": "excluded",
+      "annual": false,
+      "aliases": [
+        "sample excluded pcb"
+      ]
+    }
+  }
+}

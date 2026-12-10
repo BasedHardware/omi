@@ -22,7 +22,7 @@ served yet; Review surfacing and the mobile UI arrive in PR 3.
 - `card.py` — `build_card` (deterministic template, no model) and
   `build_review_card` (same interface, optional single polish call behind
   `OPEN_LOOPS_CARD_POLISH_ENABLED`, default off, feature key `open_loop_card`
-  on gpt-5-nano with usage tracking). A card must be self-contained: names who
+  on gpt-6-luna with usage tracking). A card must be self-contained: names who
   and what in recognizable words, says which conversation and weekday it came
   from, and why now ("due Monday", "no follow-up since Tue"); question +
   context stay within ~180 characters, with no internal jargon and no
@@ -42,9 +42,9 @@ served yet; Review surfacing and the mobile UI arrive in PR 3.
   first, work first, at most 3).
 - `daily.py` — the daily pass: one structured result per user per local day
   (feature key `open_loop_daily`, gpt-6-luna, usage-tracked), with one
-  provider-timeout retry on the existing GPT-5 Nano route under the same
-  claim and within the 30-second model budget. The pass fails open and runs
-  **off the recap critical path**: the recap worker finishes summary, push,
+  provider-timeout retry on Claude Haiku 5.5 via `open_loop_daily_fallback`
+  under the same claim and within the 30-second model budget. The pass fails open
+  and runs **off the recap critical path**: the recap worker finishes summary, push,
   backfill and webhook first and only returns a pass request, which the
   coordinator dispatches onto the dedicated `open_loops_executor` under
   `OPEN_LOOPS_PASS_BUDGET_SECONDS` (45 s) — a slow or failing pass never

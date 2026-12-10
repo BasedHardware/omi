@@ -88,6 +88,7 @@ RESOLUTION_EDGES = {
     'config/batch_pipeline.py': {'*'},  # Legacy/E1b facade; in-tree unit callers use parts.
     'config/batch_live_preview.py': {'*'},  # E2 pre-unit routing.
     'database/batch_pipeline_policy.py': {'admission_fallback', 'stage_in_transaction', 'refresh_disabled_recovery'},
+    'database/batch_engine_pin.py': {'require_go_cohort'},  # Pre-unit Go ownership admission.
     'database/batch_pipeline_intake.py': {'admit'},
     'database/sync_jobs.py': {'create_sync_job', '_pin_legacy_job_policy'},
     'utils/batch_pipeline/intake.py': {'accept_upload'},
@@ -104,7 +105,6 @@ RESOLUTION_EDGES = {
 SNAPSHOT_GETTERS = {
     'enabled_for',
     'live_record_enabled_for',
-    'shared_live_enabled',
     'max_worker_attempts',
     'authoritative_labels_enabled',
     'require_live_target_enabled',

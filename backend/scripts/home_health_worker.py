@@ -11,7 +11,8 @@ import time
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
-from config import episode_composition, home, transcription_pending
+from database.operator_firestore import operator_firestore_database
+from config import home, transcription_pending
 from config.summary_guarantee import deadline_seconds
 from database import rpc_deadline
 from services import home_health_repair as repair, home_health_review as review
@@ -127,7 +128,7 @@ def run(client, args, *, now, monotonic=time.monotonic, utcnow=lambda: datetime.
             'hide_below_floor_rows_enabled': home.home_hide_below_floor_rows_enabled(),
             'empty_output_noise_enabled': home.home_empty_output_noise_enabled(),
             'stale_empty_noise_enabled': transcription_pending.stale_empty_noise_enabled(),
-            'legacy_empty_wire_enabled': episode_composition.legacy_empty_wire_enabled(),
+            'legacy_empty_wire_enabled': home.legacy_empty_wire_enabled(),
             'processing_max_age_seconds': (
                 home.home_processing_max_age_seconds() or home.DEFAULT_HOME_PROCESSING_MAX_AGE_SECONDS
             ),
@@ -258,7 +259,9 @@ def main():
         if os.environ.get('GCP_AGENT_TIER') != tier or not os.environ.get('GOOGLE_APPLICATION_CREDENTIALS'):
             parser.error(f'this production mode requires the {tier} agent environment')
     try:
-        report, failed = run(firestore.Client(project=args.project), args, now=now)
+        report, failed = run(
+            firestore.Client(project=args.project, database=operator_firestore_database(args.project)), args, now=now
+        )
     except Exception:
         print(json.dumps({'schema_version': 1, 'error': 'worker_failed'}))
         return 1

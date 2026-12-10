@@ -81,6 +81,18 @@ def scenario_overlay(
     return lab_overlay(Overlay.from_mapping(payload))
 
 
+def queue_models(scenario: Scenario) -> dict[str, Any]:
+    """``LoopbackTasks`` arguments for the scenario's ``queues`` block; nothing without one (the unmodelled
+    queue: no limit, no retries)."""
+    from testing.pipeline_lab.v3.tasks import QueueModel
+
+    if scenario.queues is None:
+        return {}
+    models = {name: QueueModel(**{k: v for k, v in limits.items()}) for name, limits in scenario.queues.limits.items()}
+    models.update({name: QueueModel(missing=True) for name in scenario.queues.missing})
+    return {'queues': models, 'default': QueueModel()}
+
+
 def seed_account(uid: str, enabled: bool = True) -> str:
     """The account document production always has (the reset removes it): sync on (or the scenario's
     ``account`` setting), through the product's own settings writer. The batch privacy fence refuses a
@@ -115,6 +127,19 @@ def seed_row(doc_id: str, kind: str, created: datetime) -> dict[str, Any]:
         'audio_files': [],
         'private_cloud_sync_enabled': True,
     }  # fmt: skip
+    if kind == 'desktop_hollow':
+        row.update(source='desktop', started_at=created - timedelta(minutes=10), finished_at=created)
+        row['transcript_segments'] = [
+            {
+                **row['transcript_segments'][0],
+                'id': f'{doc_id}-{at}',
+                'text': 'violet triangles rotate',
+                'start': at,
+                'end': at + 1,
+            }
+            for at in (0, 300, 599)
+        ]
+        return row
     if kind == 'recording':
         row.update(recording=True, structured={})
         return row
@@ -150,9 +175,34 @@ def seed_history(firestore: Any, uid: str, scenario: Scenario) -> dict[str, Any]
     return {
         'rows': len(plan),
         'kinds': kinds,
-        'visible': [handle_of(doc_id) for doc_id, kind, _ in plan if kind == 'visible'],
-        'hidden': [handle_of(doc_id) for doc_id, kind, _ in plan if kind != 'visible'],
+        'visible': [handle_of(doc_id) for doc_id, kind, _ in plan if kind in ('visible', 'desktop_hollow')],
+        'hidden': [handle_of(doc_id) for doc_id, kind, _ in plan if kind not in ('visible', 'desktop_hollow')],
+        'desktop': [doc_id for doc_id, kind, _ in plan if kind == 'desktop_hollow'],
     }
+
+
+def run_profile_refresh_at_trigger(stack: ExitStack) -> None:
+    """Run the AI profile refresh where the product schedules it, on the calling thread.
+
+    In production ``utils.ai_profile_refresh.schedule_refresh`` hands the refresh to a postprocess thread. Left
+    detached here it races the rest of its event, and the race reaches the results the lab compares:
+
+    - how many titled conversations it reads and validates (``users/<uid>/conversations`` and
+      ``deleted_conversations`` reads differ between repeats: ``home_background_inside_long_stretch``,
+      ``stage_queues_user_end_during_backlog``);
+    - whether its fenced profile write lands. The outline context includes the profile text, so a landed
+      write makes the next pass ask for the outline again (``outline_kept_across_passes``: 46 model calls with
+      the write, 45 without).
+
+    Running it at its trigger is one of the orders production can take, and the same one on every run. Budgets
+    are measured with it; do not remove this without replacing it by another fixed order.
+    """
+    from utils import ai_profile_refresh
+
+    def refresh_at_trigger(executor, refresh, *args, **kwargs):
+        refresh(*args, **kwargs)
+
+    stack.enter_context(patch.object(ai_profile_refresh, 'submit_with_context', refresh_at_trigger))
 
 
 async def run_scenario(
@@ -168,7 +218,10 @@ async def run_scenario(
     speakers: Optional[Any] = None,
 ) -> dict[str, Any]:
     from testing.pipeline_lab.chain.barrier import ExecutorBarrier
-    from testing.pipeline_lab.chain.driver import ProductFinalizer
+    from testing.pipeline_lab.chain.driver import ProductChainStore, ProductFinalizer
+    from testing.pipeline_lab.chain.export import live_items
+    from testing.pipeline_lab.quality_metrics import card_facts, firestore_metrics, item_metrics, llm_metrics, summarize
+    from testing.pipeline_lab.llm_proxy.tagging import CONVERSATION_HEADER, STAGE_HEADER, recording_ids
     from testing.pipeline_lab.chain.run import PRODUCT_MODULES, _record_processing_failures
     from testing.pipeline_lab.scenario.ops import SCENARIO_MODULES, ScenarioOps
     from testing.pipeline_lab.seed.writer import reset_lab_state
@@ -178,7 +231,13 @@ async def run_scenario(
     from testing.pipeline_lab.stack.env import lab_environment
     from testing.pipeline_lab.stack.io import append_jsonl
     from testing.pipeline_lab.v3.driver import V3Driver
-    from testing.pipeline_lab.v3.product import V3_MODULES, admit, clear_admission, install_emulator_size_errors
+    from testing.pipeline_lab.v3.product import (
+        V3_MODULES,
+        admit,
+        clear_admission,
+        install_attribution,
+        install_emulator_size_errors,
+    )
     from testing.pipeline_lab.v3.tasks import LoopbackTasks
     from testing.pipeline_lab.vector import install_vector_index
     from testing.pipeline_lab.vector.embed import FakeEmbedder, install_embeddings
@@ -212,10 +271,14 @@ async def run_scenario(
         ).install(stack)
         barrier = ExecutorBarrier()
         barrier.instrument_product(stack)
+        run_profile_refresh_at_trigger(stack)
         _record_processing_failures(stack, out_dir / 'processing_errors.log')
-        tasks = LoopbackTasks(clock.now, log=lambda row: append_jsonl(out_dir / 'v3_tasks.jsonl', row))
+        tasks = LoopbackTasks(
+            clock.now, log=lambda row: append_jsonl(out_dir / 'v3_tasks.jsonl', row), **queue_models(scenario)
+        )
         tasks.install(stack)
         install_emulator_size_errors(stack)
+        install_attribution(stack)
         counter = budgets.install(stack, env.firestore, budgets.OpCounter(write_sites=trace_writes))
         stack.enter_context(installed_clock(clock))
         # --trace-calls (scenario/reach.py): files with a function called from here to the final snapshot.
@@ -245,12 +308,18 @@ async def run_scenario(
             home=home,
         )
         ops.install(stack)
+        ops.tasks = tasks
         if speakers is not None and scenario.speakers is not None and scenario.speakers.truth is not None:
             from testing.pipeline_lab.speakers.scenario import SpeakerScoring
 
             ops.speaker_scoring = SpeakerScoring.for_scenario(scenario, audio or {})
             ops.speaker_scoring.final_pass = speakers.final_pass
         ops.stt_sources = {row['label']: row['source'] for row in (result.get('audio') or {}).get('recordings', [])}
+        ops.stt_routes = {
+            row['label']: row['route']
+            for row in (result.get('audio') or {}).get('recordings', [])
+            if isinstance(row.get('route'), dict)
+        }
         clock.set(start)
         reset_lab_state(env.firestore, env.redis, config.uid, redis_lease=redis_lease)
         result['account'] = seed_account(config.uid, scenario.account.private_cloud_sync_enabled)
@@ -268,13 +337,33 @@ async def run_scenario(
                 raise RuntimeError('the lab uid is not admitted to conversations v3 under this overlay')
             horizon = max(e.instant for e in events) + (scenario.at(scenario.tail_seconds) - scenario.t0)
             clock.set(start)  # setup took real time on a ticking clock
-            driver = V3Driver(uid=config.uid, ops=ops, tasks=tasks, clock=clock, horizon=horizon, sweeps=True)
+            queues = scenario.queues
+            for filler in queues.filler if queues is not None else ():
+                tasks.fill(filler.queue, scenario.at(filler.at).timestamp(), filler.tasks, filler.seconds)
+            driver = V3Driver(
+                uid=config.uid,
+                ops=ops,
+                tasks=tasks,
+                clock=clock,
+                horizon=horizon,
+                sweeps=True,
+                **(
+                    {
+                        'task_seconds': queues.task_seconds,
+                        'model_call_seconds': queues.llm_call_seconds,
+                        'model_calls': (lambda: len(llm_requests())) if llm_requests is not None else None,
+                    }
+                    if queues is not None
+                    else {}
+                ),
+            )
             llm_before = len(llm_requests()) if llm_requests is not None else 0
             counter.start()
             report = await driver.run(events)  # type: ignore[arg-type] - scenario events quack like arrivals
             timings['driver'] = round(time.perf_counter() - mark, 3)
             await asyncio.to_thread(ops.home_snapshot, None)  # before the final snapshot reads on_home
-            final = ops.snapshot(config.uid)
+            quality_rows: list = []
+            final = ops.snapshot(config.uid, quality_rows=quality_rows)
             recordings = ops.recordings(config.uid)
             paging = None
             if any(check.home_paging for check in scenario.checks):
@@ -291,9 +380,62 @@ async def run_scenario(
                 paging = await asyncio.to_thread(page)
                 timings['paging'] = round(time.perf_counter() - mark, 3)
             counter.stop()
-            llm_paths = [row.get('path', '') for row in (llm_requests() if llm_requests is not None else [])][
-                llm_before:
-            ]
+            llm_rows = (llm_requests() if llm_requests is not None else [])[llm_before:]
+            llm_paths = [row.get('path', '') for row in llm_rows]
+            final_by_handle = {row['handle']: row for row in final}
+            measured = []
+            day_actions = []
+            day_memories = []
+            shown = []
+            store = ProductChainStore()
+            for cid in (seeded or {}).get('desktop', []):
+                from database.conversations import is_visible_conversation
+
+                if row := store.read_conversation(config.uid, cid):
+                    handle = handle_of(cid)
+                    annotation = {
+                        'handle': handle,
+                        'visible': is_visible_conversation(row, hide_home=True, presentation=True),
+                    }
+                    final_by_handle[handle] = home.annotate_rows([annotation])[0]
+                    quality_rows.append((handle, row))
+            for handle, row in quality_rows:
+                if row.get('deleted'):
+                    continue
+                cid = str(row['id'])
+                annotated = final_by_handle[handle]
+                on_home = annotated.get('on_home')
+                visible = annotated['visible'] if on_home is None else on_home
+                actions = (
+                    store.action_items_for(config.uid, cid) or (row.get('structured') or {}).get('action_items') or []
+                )
+                actions = live_items(actions)
+                memories = live_items(store.memories_for(config.uid, cid))
+                day_actions.extend(actions)
+                day_memories.extend(memories)
+                measured.append(card_facts(row, shown=visible, memories=len(memories), actions=len(actions)))
+                if visible:
+                    shown.append({'id': cid, 'recordings': row.get('v3_recording_ids') or []})
+            calls = []
+            for index, request in enumerate(llm_rows):
+                headers = request.get('headers') or {}
+                calls.append(
+                    {
+                        'id': str(index),
+                        'stage': headers.get(STAGE_HEADER.lower()),
+                        'conversation_id': headers.get(CONVERSATION_HEADER.lower()),
+                        'feature': headers.get('x-omi-llm-feature'),
+                        'recording_ids': recording_ids(headers),
+                        'tokens_in': request.get('tokens_in', 0),
+                        'tokens_out': request.get('tokens_out', 0),
+                        **(
+                            {'upstream_ms': queues.llm_call_seconds * 1000, 'ttft_ms': queues.llm_call_seconds * 1000}
+                            if queues
+                            else {}
+                        ),
+                    }
+                )
+            quality = {**summarize(measured), **item_metrics(day_actions, day_memories), **llm_metrics(calls, shown)}
         finally:
             clear_admission(config.uid)
             if trace is not None:
@@ -306,7 +448,14 @@ async def run_scenario(
         cassette_plays=len((result.get('audio') or {}).get('recordings') or []),
         llm_paths=llm_paths,
     )
-    facts = {**ops.facts(), 'ops': counts, 'paging': paging}
+    quality.update(firestore_metrics(counts))
+    facts = {
+        **ops.facts(),
+        'ops': counts,
+        'paging': paging,
+        'quality': quality,
+        'claims': {r['label']: r['claims'] for r in recordings},
+    }
     results = []
     for index_, check in enumerate(scenario.checks):
         if check.at is not None:
@@ -336,6 +485,7 @@ async def run_scenario(
             for e in report.events
         ],
         conversations=final,
+        quality=quality,
         checkpoints={
             str(i): {'t': scenario.checks[i].at, 'conversations': seen['snapshot'], 'facts': seen.get('facts')}
             for i, seen in sorted(ops.checkpoints.items())
@@ -349,6 +499,9 @@ async def run_scenario(
         stand_ins=ops.stand_ins,
         stand_in_sources=ops.stand_in_sources,
         home=home.summary(),
+        queues=tasks.stats(),
+        # Requests to the fake gateway by the model name they carried (a lane name; counts only).
+        llm_models=_count_by(str(row.get('model') or '') for row in llm_rows),
         driver=report.summary(),
         warnings=report.warnings,
         notifications=len(sinks.notifications),
@@ -362,12 +515,22 @@ async def run_scenario(
     return result
 
 
+def _count_by(names: Any) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for name in names:
+        counts[name] = counts.get(name, 0) + 1
+    return dict(sorted(counts.items()))
+
+
 def _parse(at: str) -> datetime:
     return datetime.fromisoformat(at)
 
 
 def _short_ref(ref: str) -> str:
     # Task names carry a hash of the lab uid and a minute; the minute is enough to read the timeline.
+    for stage in ('summary', 'memory'):  # a split stage's own task (utils/conversations/v3/triggers.py)
+        if ref.startswith(f'conversations-v3-{stage}-'):
+            return stage
     return 'reconcile' if ref.startswith('conversations-v3-') else ref
 
 
@@ -430,7 +593,8 @@ def _run_main(args: argparse.Namespace, out: Path, started: float) -> int:
 
             files = tuple(rec.audio_file for rec in scenario.audio_recordings)
             speakers = ScenarioSpeakers.start(scenario.speakers, args.speakers, audio_files=files)
-        upstream = FakeUpstream().start()
+        failures = [{'model': rule.model, 'times': rule.times, 'status': rule.status} for rule in scenario.llm_failures]
+        upstream = FakeUpstream(**({'failures': failures} if failures else {})).start()
         try:
             result = asyncio.run(
                 run_scenario(
@@ -445,6 +609,8 @@ def _run_main(args: argparse.Namespace, out: Path, started: float) -> int:
                     speakers=speakers,
                 )
             )
+            if failures:
+                result['llm_failures'] = upstream.failures_served()
         finally:
             upstream.stop()
             if speakers is not None:

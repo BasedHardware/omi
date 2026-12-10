@@ -61,12 +61,13 @@ DEPLOY_LOG="${OMI_STAGING_DEPLOY_LOG:-$HOME/workspace/omi/data/run-2026-10-19-le
 shape_flags() {
   local sync_timeout memory
   case "$1" in
-    backend|backend-sync)
-      memory="$("$PY" "$REPO_ROOT/backend/scripts/ops_train.py" render-memory --env staging --service "$1-staging")" || return 1
-      sync_timeout=3600
-      if [[ "$1" == backend-sync ]]; then
-        sync_timeout="$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["backend-sync"])' "$REPO_ROOT/backend/config/cloud_run_request_timeouts.json")" || return 1
-      fi
+    backend)
+      memory="$("$PY" "$REPO_ROOT/backend/scripts/ops_train.py" render-memory --env staging --service "backend-staging")" || return 1
+      echo "--concurrency=20 --cpu=2 --memory=$memory --timeout=3600 --ingress=all"
+      ;;
+    backend-sync)
+      memory="$("$PY" "$REPO_ROOT/backend/scripts/ops_train.py" render-memory --env staging --service "backend-sync-staging")" || return 1
+      sync_timeout="$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["backend-sync"])' "$REPO_ROOT/backend/config/cloud_run_request_timeouts.json")" || return 1
       echo "--concurrency=20 --cpu=2 --memory=$memory --timeout=$sync_timeout --ingress=all"
       ;;
     backend-sync-backfill) echo "--concurrency=6 --cpu=2 --memory=2Gi --timeout=1500 --ingress=all" ;;
@@ -355,6 +356,7 @@ PYEOF
   if [[ "$GMP" == 1 && -n "$current" ]]; then
     gmp_config=cloud_run_gmp_sync.yaml ingress=backend-1
     [[ "$svc" == backend ]] && gmp_config=cloud_run_gmp_sidecar.yaml
+    [[ "$svc" == backend-sync ]] && gmp_config=cloud_run_gmp_backend_sync.yaml
     [[ "$svc" == backend-integration ]] && ingress=backend-integration
     # The attach re-checks the ingress env against what was rendered (names and values stay in $WORK).
     "$PY" -c 'import json, sys, yaml

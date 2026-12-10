@@ -30,6 +30,9 @@ import 'package:omi/ui/components/omi_live_indicators.dart';
 class _Device extends ChangeNotifier implements DeviceProvider {
   final device = BtDevice(id: 'omi-perf', name: 'Omi', type: DeviceType.omi, rssi: -40);
   @override
+  bool get supportsInteractiveTutorial => true;
+
+  @override
   BtDevice? get connectedDevice => device;
   @override
   BtDevice? get pairedDevice => null; // No BLE feature discovery in a hermetic test.
@@ -107,7 +110,8 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
 class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
   bool active = false;
   @override
-  SyncState get syncState => active ? const SyncState(status: SyncStatus.syncing) : const SyncState();
+  SyncState get syncState =>
+      active ? const SyncState(status: SyncStatus.syncing, phase: SyncPhase.downloadingFromDevice) : const SyncState();
   @override
   bool get isSyncing => active;
   @override
@@ -385,13 +389,15 @@ void main() {
     sync.tick();
     await tester.pump();
     expect(find.byKey(const Key('device_stat_catching_up')), findsOneWidget);
-    expect(tester.widget<DeviceStatsRow>(find.byType(DeviceStatsRow)).catchUpSeconds, 600);
+    expect(tester.widget<DeviceStatsRow>(find.byType(DeviceStatsRow)).pipeline.deviceSeconds, 600);
     expect(tester.widget<DeviceStatsRow>(find.byType(DeviceStatsRow)).onDeviceSeconds, 600);
     sync.active = false;
     sync.tick();
     await tester.pump();
-    expect(find.byKey(const Key('device_stat_catching_up')), findsOneWidget,
-        reason: 'A waiting backlog remains reachable after a transfer stops.');
+    expect(find.byKey(const Key('device_stat_catching_up')), findsNothing,
+        reason: 'Catching up ends with the pendant transfer (ruling David 2026-11-29).');
+    expect(find.byKey(const Key('device_stat_on_device')), findsOneWidget,
+        reason: 'The waiting backlog stays visible, and On the Way stays reachable, as On Device.');
     sync.wals.clear();
     sync.tick();
     await tester.pump();

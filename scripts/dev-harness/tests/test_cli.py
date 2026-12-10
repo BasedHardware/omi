@@ -61,10 +61,46 @@ def test_real_check_lists_provider_credentials(monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.setenv("OMI_LOCAL_STATE_ROOT", str(tmp_path / "state"))
     cfg = config.load_config(repo)
 
-    missing, _warnings = cli.prerequisite_report(cfg)
+    missing, warnings = cli.prerequisite_report(cfg)
 
     assert any("OPENAI_API_KEY" in item for item in missing)
-    assert any("DEEPGRAM_API_KEY" in item for item in missing)
+    # Only OpenAI blocks real mode; Deepgram is retired and Gemini/Anthropic are optional.
+    assert not any(key in item for item in missing for key in ("DEEPGRAM", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"))
+    assert any(item.startswith("GEMINI_API_KEY not set") for item in warnings)
+    assert any(item.startswith("ANTHROPIC_API_KEY not set") for item in warnings)
+
+
+def _real_cfg(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> config.HarnessConfig:
+    for key in ("OMI_LOCAL_STT", "SONIOX_API_KEY", "OMI_HARNESS_PROFILE"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PROVIDER_MODE", "real")
+    monkeypatch.setenv("OMI_LOCAL_STATE_ROOT", str(tmp_path / "state"))
+    repo = tmp_path / "repo"
+    (repo / "backend").mkdir(parents=True)
+    (repo / "AGENTS.md").write_text("agents", encoding="utf-8")
+    (repo / ".git").mkdir()
+    return config.load_config(repo)
+
+
+def test_real_mode_needs_a_live_stt_source(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The backend refuses to start with Soniox in its default chain and no key; say so before dev-up."""
+    cfg = _real_cfg(monkeypatch, tmp_path)
+    blocker = cli._live_stt_unconfigured(cfg)
+    assert blocker is not None and "OMI_LOCAL_STT=parakeet" in blocker and "SONIOX_API_KEY" in blocker
+
+    monkeypatch.setenv("OMI_LOCAL_STT", "parakeet")
+    assert cli._live_stt_unconfigured(cfg) is None
+
+    monkeypatch.delenv("OMI_LOCAL_STT")
+    monkeypatch.setenv("SONIOX_API_KEY", "soniox-test-key")
+    assert cli._live_stt_unconfigured(cfg) is None
+
+
+def test_offline_mode_has_no_live_stt_blocker(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _real_cfg(monkeypatch, tmp_path)
+    monkeypatch.setenv("PROVIDER_MODE", "offline")
+    cfg = config.load_config(tmp_path / "repo")
+    assert cli._live_stt_unconfigured(cfg) is None
 
 
 def _fake_java(returncode: int, stderr: str = "") -> object:
@@ -297,7 +333,9 @@ def test_app_services_bind_to_the_resolved_dev_bind_host(monkeypatch: pytest.Mon
     cli._start_app_services(cfg)
 
     # task-queue listens nowhere; the offline fake LLM (when started) is reached on loopback only.
+    # local-stripe binds there too: the phone opens its checkout page.
     assert {service for service, _ in started} - {"fake-llm"} == {
+        "local-stripe",
         "task-queue",
         "llm-gateway",
         "backend",
@@ -332,6 +370,7 @@ def test_wait_health_returns_services_that_exhaust_their_deadlines(
         "desktop-backend: not healthy after 60s at http://127.0.0.1:10201/health",
         "redis: not healthy after 30s at 127.0.0.1:6380",
         "fake-llm: not healthy after 45s at http://127.0.0.1:8007/health",
+        "local-stripe: not healthy after 45s at http://127.0.0.1:8006/health",
         "task-queue: not healthy after 45s at its process",
     ]
 
@@ -348,7 +387,7 @@ def test_wait_health_discards_transient_failure_after_recovery(
     monkeypatch.setattr(cli, "_process_records", lambda _cfg: [{"service": "task-queue", "pid": 4242}])
     monkeypatch.setattr(cli.safety, "process_exists", lambda _pid: True)
     monkeypatch.setattr(cli, "_port_open", lambda _host, _port: True)
-    outcomes = iter([(False, "connection refused")] * 7 + [(True, "ok")] * 7)
+    outcomes = iter([(False, "connection refused")] * 8 + [(True, "ok")] * 8)
     monkeypatch.setattr(cli, "_http_ok", lambda _url, headers=None: next(outcomes))
 
     assert cli._wait_health(cfg) == []

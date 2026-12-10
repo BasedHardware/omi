@@ -82,7 +82,8 @@ def test_ops_train_values_match_the_live_right_sizing():
 
     sync = model['backend-sync'].ops_scale
     # Legacy-dark (2026-11-04, David e53a35) dropped the warm floor 5 -> 0.
-    assert (sync['service_min'], sync['service_max']) == (0, 50)
+    # SCA-6050 (2026-12-01): the cap is declared at the live 60 (ro-prod read 04:31Z).
+    assert (sync['service_min'], sync['service_max']) == (0, 60)
 
     # redis_guard owns the backfill cap between its bounds (live 16).
     backfill = model['backend-sync-backfill'].ops_scale
@@ -101,6 +102,7 @@ def test_ops_train_values_match_the_live_right_sizing():
 def test_staging_shape_keeps_parity_with_prod():
     prod = dc.source_model('prod')
     staging = dc.source_model('staging')
+    assert staging['backend'].scale['concurrency'] == 20
     ops = yaml.safe_load((REPO_ROOT / OPS_FILES[1]).read_text())['cloud_run']
     for name in RIGHTSIZED_SERVICES:
         expected = dict(prod[name].scale)

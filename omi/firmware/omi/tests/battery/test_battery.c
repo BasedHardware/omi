@@ -1,89 +1,95 @@
-/* Exercise production ADC/SOC/edge paths with explicit host hardware shims. */
+/* Production monitor and boot guard with scripted GPIO/ADC boundaries. */
 #include <host.h>
 #include <stdio.h>
-bool is_charging;
-int test_charge_pin = 1, test_adc_mv = 1230, test_adc_error;
-void (*test_adc_hook)(void);
+int test_charge_pin = 1, test_vin, test_adc_mv = 3800, test_adc_error;
+int64_t test_now;
+static unsigned reads;
 static uint8_t diagnostic_charging;
-void omi_diagnostics_set_charging(uint8_t v)
-{
-    diagnostic_charging = v;
-}
+static void (*during_adc)(void);
 #include "../../src/battery.c"
 
-static uint8_t sample(int mv)
+void omi_diagnostics_set_charging(uint8_t value)
 {
-    uint16_t voltage;
-    uint8_t percent;
-    test_adc_mv = mv;
-    assert(battery_get_millivolt(&voltage) == 0);
-    assert(battery_get_percentage(&percent, voltage) == 0);
-    return percent;
+    diagnostic_charging = value;
 }
-static void edge(int pin)
+int battery_adc_init(void)
 {
-    test_charge_pin = pin;
-    assert(battery_charging_state_read() == 0);
+    return 0;
+}
+int battery_adc_read(uint16_t *mv)
+{
+    ++reads;
+    if (during_adc) {
+        during_adc();
+    }
+    *mv = test_adc_mv;
+    return test_adc_error;
+}
+static struct battery_reading sample(void)
+{
+    struct battery_reading reading;
+    assert(battery_sample_read(&reading) == 0);
+    return reading;
+}
+static void edge(void)
+{
+    on_edge(NULL, NULL, 0);
 }
 static void bounce(void)
 {
-    edge(0);
-    edge(1);
+    test_vin = 1;
+    edge();
+    test_vin = 0;
+    edge();
 }
-int main(int argc, char **argv)
+static void dock(void)
 {
-    (void) argv;
-    /* Separate process covers boot on charger with no off-charger history. */
-    test_charge_pin = argc > 1 ? 0 : 1;
+    test_vin = 1;
+    edge();
+}
+int main(void)
+{
     assert(battery_init() == 0);
-    uint16_t voltage;
-    uint8_t percent;
-    assert(battery_get_millivolt(&voltage) == -EAGAIN);
-    if (argc > 1) {
-        uint8_t a = sample(1250), b = sample(1320);
-        assert(b > a && !soc_frozen);
-        edge(1);
-        uint8_t off = sample(1230);
-        assert(off < b && !soc_frozen);
-        puts("battery charger-boot fallback passed");
-        return 0;
-    }
-    uint8_t off = sample(1230);
-    assert(off > 0 && off < 100);
-    edge(0);
-    assert(sample(1320) == off && soc_frozen);
-    assert(sample(1280) == off);
-    struct battery_diagnostics diag;
-    battery_get_diagnostics(&diag);
-    assert(diag.charge_pin == 1 && diag.soc_frozen && diag.charge_edge_count == 1);
-    /* Diagnostics keep raw ADC mV; shutdown/curve input keeps correction. */
-    assert(diag.millivolts == (uint16_t) (1280 * ((float) 1590 / 499)));
-    edge(1);
-    uint8_t unplugged = sample(1280);
-    assert(unplugged > off && !soc_frozen);
-    assert(sample(1300) <= unplugged); /* no rising off-charger SOC */
-    test_adc_hook = bounce;
-    assert(battery_get_millivolt(&voltage) == -EAGAIN);
-    assert(battery_get_percentage(&percent, voltage) == -EAGAIN);
-    test_adc_hook = NULL;
-    assert(sample(1230) < unplugged);
-    assert(battery_get_millivolt(&voltage) == 0);
-    edge(0); /* edge after ADC but before percentage also invalidates */
-    assert(battery_get_percentage(&percent, voltage) == -EAGAIN);
+    assert(sample().percent == 45 && !battery_power_present());
+    test_adc_mv = 3500;
+    assert(!battery_boot_critical());
+    test_adc_mv = 3499;
+    reads = 0;
+    assert(battery_boot_critical() && reads == 3);
+    test_adc_mv = 2950;
+    assert(battery_boot_critical());
+    during_adc = dock;
+    test_vin = 0;
+    edge();
+    assert(!battery_boot_critical());
+    during_adc = NULL;
+    reads = 0;
+    assert(!battery_boot_critical() && reads == 0 && battery_power_present());
+    test_now += 10000;
+    assert(sample().percent == 0);
+    test_adc_mv = 4200;
+    assert(sample().percent == 100 && !battery_charging_active() && battery_charge_complete() &&
+           diagnostic_charging == 0);
+    test_vin = 0;
+    edge();
+    during_adc = bounce;
+    struct battery_reading r;
+    assert(battery_sample_read(&r) == -EAGAIN);
+    during_adc = NULL;
+    test_charge_pin = 0;
+    edge();
+    assert(battery_power_present() && battery_charging_active());
+    test_vin = -ENODEV;
+    edge();
+    assert(sample().external_power && sample().percent < 100);
     test_charge_pin = -EIO;
-    assert(battery_charging_state_read() == -EIO && diagnostic_charging == UINT8_MAX);
-    assert(battery_get_millivolt(&voltage) == -EAGAIN);
-    edge(1);
+    edge();
+    assert(!battery_power_present() && diagnostic_charging == UINT8_MAX);
+    test_adc_mv = 3300;
+    assert(battery_boot_critical());
     test_adc_error = -EIO;
-    assert(battery_get_millivolt(&voltage) == -EIO);
-    assert(battery_get_percentage(&percent, voltage) == -EAGAIN);
-    test_adc_error = 0;
-    (void) sample(1230);
-    charge_edge_count = UINT16_MAX - 1;
-    edge(0);
-    edge(1);
-    battery_get_diagnostics(&diag);
-    assert(diag.charge_edge_count == UINT16_MAX - 1 && diag.charge_pin == 0);
-    puts("battery freeze, unplug, bounce, read failure and saturation passed");
-    return 0;
+    assert(!battery_boot_critical() && battery_sample_read(&r) == -EIO);
+    battery_prepare_system_off();
+    assert(battery_sample_read(&r) == -ESHUTDOWN);
+    puts("battery GPIO, edge invalidation, coherent SOC and early cutoff passed");
 }

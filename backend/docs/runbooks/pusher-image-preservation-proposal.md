@@ -291,8 +291,10 @@ adapter must independently prove.
 
 ## Protected workflow operation
 
-This path is for the pinned SCA-4763 baseline. The default dispatch continues
-to use the existing workflow. Release must keep the hold until David has
+This path accepts the pinned SCA-4763 baseline, the SCA-6392 serving image
+restored by Release, and the incumbent promoted by the protected 2026-12-09
+image-only run. The default dispatch continues to use the existing
+workflow. Release must keep the hold until David has
 approved the reviewed workflow and the exact candidate. Do not publish
 kubeconfigs or raw admission responses.
 
@@ -314,7 +316,7 @@ input `pusher_image_only_evidence`, a JSON object of ids only (schema 2):
   "schema": 2,
   "mode": "promote",
   "source_sha": "<full qualified source SHA>",
-  "prior_image": "gcr.io/based-hardware/pusher@sha256:f26e8757759fe6907a9ef0e4c31d0a08a8ed527d777db5f472b33bffcff6d925",
+  "prior_image": "gcr.io/based-hardware/pusher@sha256:b2e9996b9304cb0f35904549a712e83839f6da9979e6d16d8e4cb540c5556d6f",
   "candidate_image": "gcr.io/based-hardware/pusher@sha256:<candidate digest>",
   "qualification_run_id": 1234,
   "reviewed_preview": {"run_id": 5678},
@@ -326,6 +328,35 @@ input `pusher_image_only_evidence`, a JSON object of ids only (schema 2):
 `reviewed_preview` and `canary`; canary and promote require both. The packet
 carries no run id of its own (the dispatching run is `GITHUB_RUN_ID`) and no
 review, approval or hash field: the job resolves those itself.
+
+For SCA-6392, use
+`gcr.io/based-hardware/pusher@sha256:705b678dc392fec93bd7eed0b4ce495cf5f76d7c541d1787996de12b12b2ec49`
+as `prior_image` through the protected preview, canary and promote sequence.
+If the candidate is missing from the production registry, run the protected
+`pusher_canary_only=true` dispatch first. It copies the qualified digest and
+produces the isolated canary evidence for this sequence.
+Replay the read-only preview and canary verification before approving promote.
+For a later rollback of that promotion, use the same four binding fields
+(`source_sha`, `prior_image`, `candidate_image`, `qualification_run_id`) and
+include `"promotion": {"run_id": <successful protected promote run>}` in the
+rollback packet. The rollback checks the production approval, serving
+Deployment and namespace identities, pod template, and dependency versions
+against the promotion receipt. A full Helm rollout cannot supply that receipt
+and requires an inverse that also restores its chart and config changes.
+
+The control also accepts the live incumbent
+`gcr.io/based-hardware/pusher@sha256:3177d6b53a5ed6f9a9ec71756987db5106c69fa919ae5809d702f0386468ad37`.
+That digest is admitted only after the job re-resolves its pinned lineage:
+qualification run 48165732617 on `1d68e5b33b2e270c85b1b0aa5d4cdb128f2a437d`,
+protected promotion run 48180073125, and receipt artifact 16227862076. The
+promotion receipt must be a successful image-only promote whose source,
+candidate and serving digest, binding hash, canary inverse and live inverse
+receipts match, and the run must still publish that exact artifact. These ids
+are constants in `pusher_image_only.py`, never packet fields: the packet's
+`qualification_run_id` qualifies the new candidate, and a rollback packet's
+`promotion.run_id` names the future promotion being reversed. A missing, failed
+or mismatched part of the lineage refuses the baseline; it does not fall back
+to accepting the digest.
 
 - Every referenced run is fetched from the GitHub API and must be this
   repository on `main` with its producer event: the automatic development
@@ -491,9 +522,9 @@ kubectl -n prod-omi-backend get deployment prod-omi-pusher \
 python3 backend/scripts/deploy_status_report.py --env prod --include-gke --gke-service pusher
 ```
 
-Required serving readback: the Pusher container image reads
-`gcr.io/based-hardware/pusher@sha256:f26e8757759fe6907a9ef0e4c31d0a08a8ed527d777db5f472b33bffcff6d925`,
-the rollout reports the new ReplicaSet ready with no active old-replicaset pods,
+For the serving readback, the Pusher container image must match `prior_image`
+from the protected run's receipt. The rollout must report the new ReplicaSet
+ready with no active old-replicaset pods,
 and `deploy_status_report.py` exits clean. If the restore is refused or the
 readback does not match, leave traffic as it is and escalate to Release; do not
 attempt another patch.

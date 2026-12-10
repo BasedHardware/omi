@@ -32,6 +32,42 @@ void main() {
     });
   });
 
+  test('a request while an attempt runs joins it and completes with it, without a second connect', () {
+    fakeAsync((async) {
+      var connects = 0;
+      final link = Completer<void>();
+      final retry = SavedPendantReconnect(
+        target: () => 'saved',
+        blocked: (_) => false,
+        connected: (_) => false,
+        connect: (_, __) {
+          connects++;
+          return link.future;
+        },
+        configure: (_, __) async {},
+        retire: (_) async {},
+        observeTarget: (_) => () {},
+        killed: () => false,
+        record: (_, __, ___, ____) {},
+      );
+      retry.start();
+      unawaited(retry.ensure('launch'));
+      async.flushMicrotasks();
+      expect(connects, 1);
+      var joinedEnded = false;
+      unawaited(retry.ensure('phone_mic_sheet').then((_) => joinedEnded = true));
+      async.flushMicrotasks();
+      // The reader's request waits for the running attempt instead of returning as if it had ended.
+      expect(joinedEnded, isFalse);
+      expect(connects, 1);
+      link.complete();
+      async.flushMicrotasks();
+      expect(joinedEnded, isTrue);
+      expect(connects, 1);
+      retry.stop();
+    });
+  });
+
   for (final refresh in ['throws', 'hangs', 'false']) {
     test('cached default ON connects immediately when refresh $refresh', () {
       fakeAsync((async) {

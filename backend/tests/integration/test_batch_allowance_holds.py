@@ -1,5 +1,7 @@
 """Allowance parking/release on the shared sim, Firestore and Postgres matrix."""
 
+import json
+from datetime import datetime, timezone
 from unittest.mock import Mock
 from threading import Barrier, Lock
 import time
@@ -12,8 +14,11 @@ from database import batch_pipeline_allowance_migration as migration
 from database import batch_pipeline_store as store_module
 from database.batch_pipeline_allowance_migration import KEY, apply_page, counts
 from database.batch_pipeline_intake import admit
+from config import batch_idle_backlog
 from config.policy import BatchUnitPolicy
-from utils.batch_pipeline.allowance_hold import AllowanceHolds
+from utils.batch_pipeline import idle_promote
+from utils.batch_pipeline.allowance_hold import AllowanceHolds, Entitlement, authority, generation
+from utils.batch_pipeline.input_retention import STAGING_BUCKET
 from database.batch_pipeline_allowance_hold import IntakeRefusal, OWNERS, STATE, park
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, WorkResult, Priority
 from utils.batch_pipeline.merge import OrderedMerge
@@ -116,6 +121,108 @@ def test_intake_parks_before_queueing_and_releases_in_capture_order(h):
         assert row['compute_decision'] == {'outcome': 'unattempted'} and not row.get('compute_admission_token')
     owner = h.store.run(lambda tx: tx.get(OWNERS, key))
     assert owner['held_count'] == 0 and not owner['active']
+
+
+def test_pl1003_month_rollover_preserves_held_stock_until_authority_changes(h, monkeypatch):
+    monkeypatch.setenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED', 'off')
+    december = datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp()
+    november = december - 3600
+    snapshot = {'subscription': {'plan': 'basic', 'status': 'active'}}
+    key = owner_key(h.uid('owner'))
+    queue = hold(h, capture=november - 60, now=november)
+
+    def resolve(uid, now, previous):
+        assert uid == h.uid('owner')
+        return Entitlement(generation(snapshot, now), now >= december, authority(snapshot, now))
+
+    assert AllowanceHolds(h.store, resolve).tick(november) == 0
+    previous = h.store.run(lambda tx: tx.get(OWNERS, key))
+    assert previous['generation'] == generation(snapshot, november)
+
+    # A replacement controller reads the persisted authority across the month boundary.
+    controller = AllowanceHolds(h.store, resolve)
+    assert controller.tick(december) == 0
+    current = h.store.run(lambda tx: tx.get(OWNERS, key))
+    assert current['generation'] == generation(snapshot, december)
+    assert current['generation'] != previous['generation']
+    assert current['authority'] == previous['authority']
+    assert current['held_count'] == 1 and not current['draining']
+    assert get(h)['state'] == STATE
+    assert queue.pull(december) == []
+
+    snapshot['subscription']['plan'] = 'unlimited_v2'
+    assert controller.tick(december + 3600) == 1
+    assert controller.tick(december + 7200) == 0
+    assert h.store.run(lambda tx: tx.get(OWNERS, key))['held_count'] == 0
+    assert [lease.item.segment_id for lease in queue.pull(december + 7200)] == ['a']
+
+
+def test_pl1004_closed_month_idle_drain_preserves_ordinary_priority(h, monkeypatch):
+    monkeypatch.setenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED', 'true')
+    november = datetime(2026, 11, 25, tzinfo=timezone.utc).timestamp()
+    december = datetime(2026, 12, 2, tzinfo=timezone.utc).timestamp()
+    queue = Scheduler(h.store)
+    backlog_ids = {f'held-{index}' for index in range(9)}
+    for index, segment in enumerate(sorted(backlog_ids)):
+        hold(h, segment=segment, capture=november + index, now=november + 60 + index)
+
+    def resolve(*_):
+        return Entitlement('current', False, 'authority')
+
+    assert AllowanceHolds(h.store, resolve, idle_until=december).tick(december) == 0
+    assert queue.pull(december, 32) == []
+    now = december + 3600
+    assert AllowanceHolds(h.store, resolve, idle_until=now + 60).tick(now) == len(backlog_ids)
+    for priority in (Priority.FRESH, Priority.RECENT, Priority.DEEP):
+        segment = f'ordinary-{priority.name}'
+        assert queue.enqueue(WorkItem(segment, h.uid('owner'), now, f'gs://synthetic/{segment}', 30, priority), now)
+
+    ordinary = queue.pull(now, 32)
+    assert [lease.item.priority for lease in ordinary] == [Priority.FRESH, Priority.RECENT, Priority.DEEP]
+    backlog = queue.pull(now, 32)
+    assert len(backlog) == 8
+    assert all(lease.item.priority == Priority.BACKLOG for lease in backlog)
+    assert {lease.item.segment_id for lease in backlog} < backlog_ids
+    for segment in backlog_ids:
+        assert get(h, segment)['idle_backlog']['period'] == '2026-11'
+
+
+@pytest.mark.parametrize('from_backlog', [False, True])
+def test_pl1004_staged_age_promotes_once_at_day_45(h, monkeypatch, from_backlog):
+    staged = datetime(2026, 11, 10, tzinfo=timezone.utc).timestamp()
+    capture = datetime(2026, 10, 31, tzinfo=timezone.utc).timestamp()
+    due = staged + 45 * 86400
+    queue = hold(h, capture=capture, now=staged + 60)
+
+    def set_staging_clock(tx):
+        row = tx.get('jobs', 'a')
+        row.update(audio_staged_at=staged, enqueued_at=staged, audio_uri=f'gs://{STAGING_BUCKET}/synthetic/a')
+        tx.put('jobs', 'a', row)
+
+    h.store.run(set_staging_clock)
+    if from_backlog:
+        assert h.store.run(lambda tx: queue.release_backlog_in_transaction(tx, tx.get('jobs', 'a'), due - 2))
+    # Candidate discovery is Firestore-specific. Exercise the shared promotion
+    # decision and transaction on every store with one synthetic candidate.
+    monkeypatch.setattr(
+        idle_promote,
+        'candidates',
+        lambda store, backlog, field, *args: (
+            [('a', staged)] if backlog == from_backlog and field == 'audio_staged_at' else []
+        ),
+    )
+    before = get(h)
+    idle_promote.promote_page(h.store, due - 1, None)
+    assert get(h) == before
+    idle_promote.promote_page(h.store, due, None)
+    after = get(h)
+    assert after['state'] == 'ready' and after['priority'] == Priority.DEEP
+    assert after['idle_backlog']['period'] == '2026-10'
+    assert h.store.run(lambda tx: tx.get(OWNERS, owner_key(h.uid('owner'))))['held_count'] == 0
+    idle_promote.promote_page(h.store, due + 1, None)
+    assert get(h) == after
 
 
 def test_probe_crossing_owner_release_falls_back_to_worker(h):
@@ -535,3 +642,100 @@ def test_migration_rpc_envelope_keeps_fences_and_batches_only_job_owner(h, monke
     assert calls['batch_get_documents'].call_count == row_reads + 2
     assert calls['commit'].call_count == 2
     assert calls['run_query'].call_count == 1
+
+
+@pytest.mark.parametrize('frontier_hint', [0, 100], ids=['transactional-frontier', 'hinted-frontier'])
+def test_release_allowance_input_rpc_envelope_keeps_fences(h, monkeypatch, frontier_hint):
+    from database.batch_pipeline_quarantine_recovery import RecoveryStore
+    from utils.batch_pipeline.input_retention import STAGING_BUCKET
+
+    now = time.time()
+    monkeypatch.setenv(
+        'FIRESTORE_READ_LEVERS',
+        json.dumps(
+            {
+                'bpp_generation_memo': 0,
+                'privacy_negative_lookup_cache': 0,
+                'bpp_owner_memo': 0,
+                'admission_frontier_hint': frontier_hint,
+            }
+        ),
+    )
+    uid = h.uid('owner')
+    key = owner_key(uid)
+    admit(
+        h.store,
+        [
+            WorkItem(
+                'z',
+                uid,
+                now - 600,
+                f'gs://{STAGING_BUCKET}/z#1',
+                30,
+                Priority.DEEP,
+                privacy_generation=0,
+                requires_compute_admission=True,
+            )
+        ],
+        ProjectionBinding(uid, 'bp_intake', 'content', ('z',)),
+        now,
+        namespace=h.namespace,
+        policy=BatchUnitPolicy(batch_enabled=True),
+        intake={'owner_id': uid, 'lane': 'backfill', 'segment_ids': ['z']},
+        intake_refusal=IntakeRefusal(now, (None, None)),
+    )
+    snapshot = get(h, 'z')
+    recovery = RecoveryStore(h.store)
+
+    tx_runs = 0
+    writes_by_table = []
+    original_run = h.store.run
+
+    def tracked_run(body, **options):
+        nonlocal tx_runs
+        tx_runs += 1
+
+        def wrapped(tx):
+            orig_put = tx.put
+
+            def put(table, doc_key, value):
+                writes_by_table.append((table, doc_key))
+                return orig_put(table, doc_key, value)
+
+            tx.put = put
+            return body(tx)
+
+        return original_run(wrapped, **options)
+
+    monkeypatch.setattr(h.store, 'run', tracked_run)
+    rpc_calls = {}
+    if h.name == 'emulator':
+        api = h.store.client._firestore_api
+        for name in ('begin_transaction', 'batch_get_documents', 'commit', 'run_query'):
+            rpc_calls[name] = Mock(wraps=getattr(api, name))
+            monkeypatch.setattr(api, name, rpc_calls[name])
+
+    # Unentitled release fails closed before opening any store transaction or Firestore RPC.
+    assert not recovery.release_allowance_input('z', now + 10, expected_job=snapshot, entitled=lambda _u: False)
+    assert tx_runs == 0 and not writes_by_table
+    if h.name == 'emulator':
+        assert sum(call.call_count for call in rpc_calls.values()) == 0
+
+    # Entitled release runs one transaction touching only allowance hold, queue, control, and job rows.
+    assert recovery.release_allowance_input('z', now + 10, expected_job=snapshot, entitled=lambda _u: True)
+    assert tx_runs == 1
+    assert {table for table, _ in writes_by_table} == {'allowance_holds', 'queues', 'control', 'jobs'}
+    if h.name == 'emulator':
+        # A hinted activation rechecks the frontier and lifts the control shard
+        # in one separate transaction after the primary release commits.
+        extra = int(bool(frontier_hint))
+        assert rpc_calls['begin_transaction'].call_count == 1 + extra
+        assert rpc_calls['commit'].call_count == 1 + extra
+        assert rpc_calls['run_query'].call_count <= 1 + extra
+        assert rpc_calls['batch_get_documents'].call_count <= 16 + extra
+
+    # Read-back opens its own transactions. Check the release budget before it.
+    released = get(h, 'z')
+    assert released['state'] == 'ready' and released['compute_decision'] == {'outcome': 'unattempted'}
+    hold_row = original_run(lambda tx: tx.get(OWNERS, key))
+    assert hold_row['held_count'] == 0 and not hold_row['active']

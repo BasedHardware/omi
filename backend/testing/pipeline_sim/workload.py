@@ -68,6 +68,10 @@ class WorkloadSpec:
     privacy_midflight_at: float = 600.0
     duplicate_upload_fraction: float = 0.0
     duplicate_delay_seconds: tuple[float, float] = (1.0, 120.0)
+    # Steady owners' sync lane and capture age at upload. Production files almost every just-recorded phone
+    # upload as backfill (no server capture proof); the defaults keep the earlier scenarios as they were.
+    lane: str = 'fresh'
+    recording_age_seconds: tuple[float, float] = (30.0, 1800.0)
 
 
 @dataclass
@@ -138,9 +142,10 @@ def generate(spec: WorkloadSpec, rng: random.Random) -> Workload:
                 owner,
                 kind,
                 round(at, 3),
-                recording_age=rng.uniform(30.0, 1800.0),
+                recording_age=rng.uniform(*spec.recording_age_seconds),
                 content_id=content_id_for(upload_id),
                 segments=tuple(_segment(rng, spec, index) for index in range(count)),
+                lane=spec.lane,
                 target=target,
             )
             workload.uploads.append(upload)
@@ -155,6 +160,7 @@ def generate(spec: WorkloadSpec, rng: random.Random) -> Workload:
                         upload.recording_age,
                         upload.content_id,
                         upload.segments,
+                        lane=spec.lane,
                         target=target,
                         duplicate_of=upload_id,
                     )

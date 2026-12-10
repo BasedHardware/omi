@@ -1,18 +1,23 @@
 """First creation and original-clock observations, independent of metric scraping."""
 
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 from pathlib import Path
+import json
 import re
 import subprocess
 import sys
 
 import pytest
+from fastapi.responses import JSONResponse
 from prometheus_client import REGISTRY, CollectorRegistry, generate_latest
+from prometheus_client.parser import text_string_to_metric_families
 import yaml
 
 from database import batch_pipeline_upload_metrics as upload_metrics
-from config.request_clock import HOLD_STATES
+from config.policy import BatchUnitPolicy
+from config.request_clock import HOLD_STATES, context_fields
+from routers import sync as router
 from diarizer import batch_pipeline_runtime as runtime
 from diarizer.batch_pipeline_runtime import merge_metrics
 from utils.batch_pipeline import upload_entitlement
@@ -24,6 +29,11 @@ from tests.unit.test_batch_pipeline_intake import proposal, submit, cohort  # no
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from tests.unit.test_sync_capture_time_skew import _default_skew, _filename, client  # noqa: F401
 
+SPLIT_METRICS = (
+    'omi_batch_pipeline_upload_hold_duration_seconds',
+    'omi_batch_pipeline_upload_post_release_wait_seconds',
+)
+SPLIT_SERIES = [f'{metric}_{suffix}' for metric in SPLIT_METRICS for suffix in ('bucket', 'count', 'sum')]
 MISMATCH_METRIC = 'omi_batch_pipeline_upload_recovery_label_mismatch_total'
 COMPARISONS_METRIC = 'omi_batch_pipeline_upload_recovery_label_comparisons_total'
 DIRECTIONS = ('fresh_labelled_recovered', 'recovered_labelled_fresh', 'missing')
@@ -95,7 +105,7 @@ def test_upload_latency_labels_are_closed(monkeypatch, state, expected):
     upload_metrics.observe_delivery(
         {'upload_arrived_at': 10, 'upload_entitlement': 'free', 'upload_hold_state': state}, 370
     )
-    delivered.labels.assert_called_once_with('free', expected, 'false')
+    delivered.labels.assert_called_once_with('free', expected, 'false', 'unknown', '')
     delivered.labels.return_value.observe.assert_called_once_with(360)
     assert upload_metrics.bounded_class('synthetic-private-user') == 'unknown'
 
@@ -152,6 +162,77 @@ def test_hold_age_is_exported_from_sync_with_guard_buckets():
             f'omi_batch_pipeline_upload_hold_age_seconds_bucket{{gate="none",hold_state="fg60",le="{boundary}",recovered="true"}}'.encode()
             in samples
         )
+
+
+@pytest.mark.parametrize(
+    'duration,wait,hold,fresh,expected',
+    [
+        ('300000', '900000', 'bg300', True, (300, 900)),
+        ('0', '86400000', 'bg300', True, (0, 86400)),
+        (None, None, 'bg300', True, (None, None)),
+        ('-1', '86400001', 'bg300', True, (None, None)),
+        ('1.5', '10', 'bg300', True, (None, 0.01)),
+        ('10', '20', 'none', True, (None, None)),
+        ('10', '20', 'bg300', False, (None, None)),
+    ],
+)
+def test_v2_upload_observes_split_timings_only_at_fresh_admission(
+    client, monkeypatch, duration, wait, hold, fresh, expected
+):
+    monkeypatch.setattr(router, 'resolve_batch_policy', lambda _: BatchUnitPolicy(batch_enabled=True))
+    monkeypatch.setattr(router, 'registered_record_response', AsyncMock(return_value=router.RecordUploadRoute.BATCH))
+    monkeypatch.setattr(legacy_dark, 'current_mode', lambda _: legacy_dark.LegacySyncMode.ON)
+    monkeypatch.setattr(upload_entitlement, 'classify', lambda _: 'free')
+
+    async def accept(*args, **kwargs):
+        kwargs['evidence'].batch_accepted = fresh
+        return JSONResponse(status_code=202, content={'job_id': 'synthetic'})
+
+    monkeypatch.setattr(router, 'accept_batch_upload', accept)
+    metrics = ('HOLD_AGE', 'HOLD_DURATION', 'POST_RELEASE_WAIT')
+    histograms = [Mock() for _ in metrics]
+    for name, histogram in zip(metrics, histograms):
+        monkeypatch.setattr(sync_upload, name, histogram)
+    headers = {
+        'X-Omi-Upload-Hold': hold,
+        'X-Omi-Upload-Hold-Age-Ms': '1200000',
+        'X-Omi-Upload-Trace': f'sealed={int(router.time.time()) - 60};gate=in_flight',
+    }
+    if duration is not None:
+        headers['X-Omi-Upload-Hold-Duration-Ms'] = duration
+    if wait is not None:
+        headers['X-Omi-Upload-Post-Release-Wait-Ms'] = wait
+    filename = _filename(-60).replace('audio_omi_', 'audio_omimobilebatch001_', 1)
+    response = client.post(
+        '/v2/sync-local-files',
+        headers=headers,
+        files=[('files', (filename, b'\x00' * 32, 'application/octet-stream'))],
+    )
+    assert response.status_code == 202, response.text
+    for histogram, seconds in zip(histograms, (1200 if fresh else None, *expected)):
+        if seconds is None:
+            histogram.labels.assert_not_called()
+        else:
+            histogram.labels.assert_called_once_with(hold, 'false', 'in_flight')
+            histogram.labels.return_value.observe.assert_called_once_with(seconds)
+
+
+def test_split_hold_series_are_declared_and_exported():
+    root = Path(__file__).resolve().parents[2]
+    inventory = json.loads((root / 'charts/monitoring/metric-inventory.prod.json').read_text())
+    assert set(SPLIT_SERIES) <= set(inventory['declared_metrics'])
+    sync_upload.observe_hold_age(
+        None,
+        'bg300',
+        False,
+        upload_trace=None,
+        received_at=400,
+        hold_duration_ms='300000',
+        post_release_wait_ms='600000',
+    )
+    samples = metrics_response().body
+    for metric in SPLIT_SERIES:
+        assert metric.encode() + b'{' in samples
 
 
 def test_recovery_comparison_is_exported_while_idle():
@@ -240,6 +321,107 @@ def test_v2_upload_compares_recovery_labels_without_firestore(
     assert mismatches() == {direction: count + (direction == mismatch) for direction, count in before.items()}
 
 
+@pytest.mark.parametrize(
+    'platform,hold,ages,expected',
+    [
+        ('ios', 'none', ['0'], 0),
+        ('ios', 'bg300', ['86400000'], 86_400_000),
+        ('ios', 'fg_preview300', ['000360123'], 360_123),
+        ('ios', 'fg60', ['60000'], 60_000),
+        ('ios', 'none', [], None),
+        ('ios', 'none', [''], None),
+        ('ios', 'none', ['-1'], None),
+        ('ios', 'none', ['1.5'], None),
+        ('ios', 'none', ['86400001'], None),
+        ('ios', 'none', ['1' * 100], None),
+        ('ios', 'none', ['600, 601'], None),
+        ('ios', 'none', ['600', '601'], None),
+        ('ios', None, ['600'], None),
+        ('ios', 'other', ['600'], None),
+        (None, 'none', ['600'], None),
+        ('private-platform', 'none', ['600'], None),
+    ],
+)
+def test_v2_wal_seal_header_is_optional_and_bounded(client, monkeypatch, platform, hold, ages, expected):
+    monkeypatch.setattr(router, 'resolve_batch_policy', lambda _: BatchUnitPolicy(batch_enabled=True))
+    monkeypatch.setattr(router, 'registered_record_response', AsyncMock(return_value=router.RecordUploadRoute.BATCH))
+    monkeypatch.setattr(legacy_dark, 'current_mode', lambda _: legacy_dark.LegacySyncMode.ON)
+    monkeypatch.setattr(upload_entitlement, 'classify', lambda _: 'free')
+    accept = AsyncMock(return_value=JSONResponse(status_code=202, content={'job_id': 'synthetic'}))
+    monkeypatch.setattr(router, 'accept_batch_upload', accept)
+    headers = [
+        (name, value)
+        for name, value in (('X-App-Platform', platform), ('X-Omi-Upload-Hold', hold))
+        if value is not None
+    ]
+    headers.extend(('X-Omi-Upload-Wal-Seal-Age-Ms', age) for age in ages)
+    response = client.post(
+        '/v2/sync-local-files',
+        headers=headers,
+        files=[
+            (
+                'files',
+                (
+                    _filename(-60).replace('audio_omi_', 'audio_omimobilebatch001_', 1),
+                    b'\x00' * 32,
+                    'application/octet-stream',
+                ),
+            )
+        ],
+    )
+    assert response.status_code == 202, response.text
+    receipt = context_fields(accept.await_args.kwargs['intake_context'])
+    assert receipt.get('upload_app_platform') == ('ios' if platform == 'ios' else None)
+    assert receipt.get('upload_wal_seal_age_ms') == expected
+
+
+def test_guard_selectors_keep_seal_and_arrival_buckets_separate_during_rollout(monkeypatch):
+    histogram = upload_metrics.Histogram(
+        'omi_batch_pipeline_upload_to_transcript_seconds',
+        'test',
+        upload_metrics.DELIVERED._labelnames,
+        buckets=(60, 120, 300, 360, 600),
+        registry=None,
+    )
+    monkeypatch.setattr(upload_metrics, 'DELIVERED', histogram)
+    row = {
+        'upload_arrived_at': 100,
+        'upload_entitlement': 'free',
+        'upload_hold_state': 'none',
+        'upload_app_platform': 'ios',
+        'upload_wal_seal_age_ms': 300_000,
+    }
+    upload_metrics.observe_delivery(row, 140, published_at=165)
+    upload_metrics.observe_delivery({**row, 'upload_recovered': True}, 140, published_at=165)
+    upload_metrics.observe_delivery({**row, 'upload_app_platform': 'unknown'}, 140, published_at=165)
+    upload_metrics.observe_delivery({**row, 'upload_wal_seal_age_ms': None}, 140, published_at=165)
+    legacy = upload_metrics.Histogram(
+        'omi_batch_pipeline_upload_to_transcript_seconds',
+        'test',
+        ['entitlement', 'hold_state', 'recovered'],
+        buckets=(60, 120, 300, 360, 600),
+        registry=None,
+    )
+    legacy.labels('free', 'none', 'false').observe(40)
+    samples = histogram.collect()[0].samples + legacy.collect()[0].samples
+
+    def count(bound, **selector):
+        return sum(
+            sample.value
+            for sample in samples
+            if sample.name.endswith('_bucket')
+            and sample.labels['le'] == bound
+            and all(sample.labels.get(label, '') == value for label, value in selector.items())
+        )
+
+    absolute = {'timing_origin': '', 'hold_state': 'none', 'recovered': 'false'}
+    paired = {**absolute, 'timing_origin': 'wal_seal', 'app_platform': 'ios'}
+    assert count('60.0', **absolute) == 4
+    assert count('60.0', **{**absolute, 'app_platform': 'ios'}) == 2  # Server-only shadow.
+    assert count('360.0', **paired) == 0
+    assert count('600.0', **paired) == 1
+
+
 def test_completion_latency_counts_originals_not_merged_units_or_replays(monkeypatch):
     delivered = Mock()
     monkeypatch.setattr(upload_metrics, 'DELIVERED', delivered)
@@ -247,7 +429,7 @@ def test_completion_latency_counts_originals_not_merged_units_or_replays(monkeyp
     members = [{'upload_arrived_at': stamp, 'upload_entitlement': 'free'} for stamp in (20, 50, 100)]
     upload_metrics.observe_completion(ordinary, members, merged=True, changed=True, result={}, now=400)
     assert [call.args for call in delivered.labels.return_value.observe.call_args_list] == [(380,), (350,), (300,)]
-    delivered.labels.assert_called_with('free', 'unknown', 'false')
+    delivered.labels.assert_called_with('free', 'unknown', 'false', 'unknown', '')
     delivered.reset_mock()
     upload_metrics.observe_completion(ordinary, [], merged=True, changed=False, result={}, now=500)
     upload_metrics.observe_completion(ordinary, [], merged=False, changed=False, result={}, now=500)
@@ -257,7 +439,7 @@ def test_completion_latency_counts_originals_not_merged_units_or_replays(monkeyp
     upload_metrics.observe_completion(ordinary, members, merged=True, changed=False, result=None, now=500)
     delivered.labels.assert_not_called()
     upload_metrics.observe_completion(ordinary, [], merged=False, changed=True, result={}, now=400)
-    delivered.labels.assert_called_once_with('paid', 'unknown', 'false')
+    delivered.labels.assert_called_once_with('paid', 'unknown', 'false', 'unknown', '')
     delivered.labels.return_value.observe.assert_called_once_with(390)
 
 
@@ -266,16 +448,32 @@ def test_upload_metrics_forward_through_worker_multiprocess_exposition():
     for collector in upload_metrics.COLLECTORS:
         registry.register(collector)
     upload_metrics.CREATED.labels('free').inc()
-    upload_metrics.DELIVERED.labels('free', 'fg60', 'true').observe(360)
+    upload_metrics.observe_delivery(
+        {
+            'upload_arrived_at': 100,
+            'upload_entitlement': 'free',
+            'upload_hold_state': 'fg60',
+            'upload_app_platform': 'ios',
+            'upload_wal_seal_age_ms': 60_000,
+            'upload_recovered': True,
+        },
+        400,
+        published_at=405,
+    )
     upload_metrics.INTER_UPLOAD_GAP.labels('paid', 'fresh', 'within_group').observe(65)
     page = generate_latest(registry)
     merged = merge_metrics([(0, page), (1, page)])
     assert b'omi_batch_pipeline_created_units_total{entitlement="free",worker_process="0"}' in merged
-    assert any(
-        line.startswith(b'omi_batch_pipeline_upload_to_transcript_seconds_bucket{entitlement="free",hold_state="fg60"')
-        and b'recovered="true"' in line
-        for line in merged.splitlines()
-    )
+    buckets = [
+        sample
+        for family in text_string_to_metric_families(merged.decode())
+        for sample in family.samples
+        if sample.name == 'omi_batch_pipeline_upload_to_transcript_seconds_bucket'
+        and sample.labels.get('hold_state') == 'fg60'
+        and sample.labels.get('worker_process') == '0'
+    ]
+    assert {sample.labels['timing_origin'] for sample in buckets} == {'', 'wal_seal'}
+    assert all(sample.labels['app_platform'] == 'ios' and sample.labels['recovered'] == 'true' for sample in buckets)
     assert b'omi_batch_pipeline_inter_upload_gap_seconds_bucket' in merged
     assert b'worker_process="1"' in merged
 
@@ -293,6 +491,7 @@ def test_upload_metrics_forward_through_worker_multiprocess_exposition():
         'omi_batch_pipeline_upload_hold_age_seconds_bucket',
         'omi_batch_pipeline_upload_hold_age_seconds_sum',
         'omi_batch_pipeline_upload_hold_age_seconds_count',
+        *SPLIT_SERIES,
         MISMATCH_METRIC,
         COMPARISONS_METRIC,
         'omi_batch_pipeline_inter_upload_gap_seconds_bucket',

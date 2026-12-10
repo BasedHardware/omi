@@ -12,8 +12,10 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString.Companion.toByteString
+import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.ArrayDeque
+import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -23,6 +25,7 @@ class OmiBackgroundAudioStreamer internal constructor(
     private val flutterAlive: () -> Boolean,
     private val nowMs: () -> Long,
     private val log: (Int, String) -> Unit,
+    private val renewToken: (uid: String, onResult: (String?) -> Unit) -> Unit,
     private val lock: Any = Any(),
 ) {
     constructor(context: Context) : this(
@@ -32,6 +35,7 @@ class OmiBackgroundAudioStreamer internal constructor(
         { OmiBleManager.isFlutterAlive },
         System::currentTimeMillis,
         { priority, message -> Log.println(priority, TAG, message) },
+        NativeAuthTokenRenewer(context.getSharedPreferences(FLUTTER_PREFS, Context.MODE_PRIVATE))::renew,
     )
     companion object {
         private const val TAG = "OmiBle.BgAudio"
@@ -39,6 +43,9 @@ class OmiBackgroundAudioStreamer internal constructor(
         private const val DEFAULT_API_BASE_URL = "https://api.omiapi.com/"
         private const val MAX_PENDING_FRAMES = 200
         private const val RECONNECT_BACKOFF_MS = 3_000L
+        private const val TOKEN_EXPIRY_MARGIN_MS = 5 * 60_000L
+        private const val RENEW_TIMEOUT_MS = 15_000L
+        private const val RENEW_MIN_INTERVAL_MS = 30_000L
         private const val MAX_CACHED_TRANSCRIPT_MESSAGES = 200
         private val transcriptCacheLock = Any()
         private val cachedTranscriptMessages = ArrayDeque<String>()
@@ -75,6 +82,14 @@ class OmiBackgroundAudioStreamer internal constructor(
     @Volatile
     private var lastFailureAtMs = 0L
 
+    private class Renewal(val uid: String, val staleToken: String, val startedAtMs: Long) {
+        var dispatched = false
+    }
+
+    // The ID token lasts an hour and only Dart renews it, so renew here when Flutter is gone.
+    private var renewal: Renewal? = null
+    private var nextRenewalAtMs = 0L
+
     fun isConfiguredFor(address: String): Boolean {
         val config = settingsReader.config() ?: return false
         return config.deviceId.equals(address, ignoreCase = true)
@@ -97,6 +112,7 @@ class OmiBackgroundAudioStreamer internal constructor(
             connecting = false
             connected = false
             activeSettings = null
+            renewal = null
             pendingFrames.clear()
             clearTranscriptsIfAccountChanged()
             hasNativeState = false
@@ -168,6 +184,7 @@ class OmiBackgroundAudioStreamer internal constructor(
             ensureSocket(settings)
             for (frame in frames) sendOrQueue(frame, admission)
         }
+        dispatchRenewal()
     }
 
     private fun clearTranscriptsIfAccountChanged() {
@@ -230,6 +247,7 @@ class OmiBackgroundAudioStreamer internal constructor(
         }
         if ((connecting || connected) && socket != null) return
         if (nowMs() - lastFailureAtMs < RECONNECT_BACKOFF_MS) return
+        if (awaitingRenewal(settings)) return
 
         val request = buildRequest(buildUrl(settings), settings)
         connecting = true
@@ -237,6 +255,50 @@ class OmiBackgroundAudioStreamer internal constructor(
         sentFrames = 0
         log(Log.INFO, "Opening background transcription websocket (codec=${settings.config.codec}, source=${settings.config.source})")
         socket = openSocket(request, listener())
+    }
+
+    // Caller holds lock. True while the socket must wait for a fresh token.
+    private fun awaitingRenewal(settings: NativeBleStreamSettings): Boolean {
+        val now = nowMs()
+        val pending = renewal
+        if (pending != null) {
+            if (pending.uid == settings.uid && now - pending.startedAtMs < RENEW_TIMEOUT_MS) return true
+            // Account changed or the call hung: its result is ignored and capture goes on.
+            renewal = null
+        }
+        val expiresAtMs = jwtExpiryMs(settings.token) ?: return false
+        return expiresAtMs - now < TOKEN_EXPIRY_MARGIN_MS && requestRenewal(settings, now)
+    }
+
+    // Caller holds lock. Rate limited so a refused account cannot hammer the token endpoint.
+    private fun requestRenewal(settings: NativeBleStreamSettings, now: Long): Boolean {
+        if (renewal != null || now < nextRenewalAtMs) return false
+        renewal = Renewal(settings.uid, settings.token, now)
+        nextRenewalAtMs = now + RENEW_MIN_INTERVAL_MS
+        return true
+    }
+
+    // Runs outside lock: the renewer may answer synchronously.
+    private fun dispatchRenewal() {
+        val pending = synchronized(lock) {
+            renewal?.takeUnless { it.dispatched }?.also { it.dispatched = true }
+        } ?: return
+        log(Log.INFO, "Renewing background transcription auth token")
+        renewToken(pending.uid) { token -> onRenewed(pending, token) }
+    }
+
+    private fun onRenewed(pending: Renewal, token: String?) {
+        val renewed = synchronized(lock) {
+            // Ignore results that outlived stop(), the timeout or the account.
+            if (renewal !== pending) return
+            renewal = null
+            if (preferences.string("uid") != pending.uid) return
+            val fresh = !token.isNullOrEmpty() && token != pending.staleToken
+            if (fresh) lastFailureAtMs = 0L
+            fresh
+        }
+        if (renewed) log(Log.INFO, "Background auth token renewed")
+        else log(Log.WARN, "Background auth token renewal failed")
     }
 
     private fun listener(): WebSocketListener = object : WebSocketListener() {
@@ -254,7 +316,7 @@ class OmiBackgroundAudioStreamer internal constructor(
                 }
                 if (settings != activeSettings) {
                     ensureSocket(settings)
-                    return
+                    return@synchronized
                 }
                 connecting = false
                 connected = true
@@ -267,6 +329,7 @@ class OmiBackgroundAudioStreamer internal constructor(
                     }
                 }
             }
+            dispatchRenewal()
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -303,7 +366,12 @@ class OmiBackgroundAudioStreamer internal constructor(
                 connecting = false
                 connected = false
                 lastFailureAtMs = nowMs()
+                val refused = activeSettings
+                if (refused != null && (response?.code == 401 || response?.code == 403)) {
+                    requestRenewal(refused, lastFailureAtMs)
+                }
             }
+            dispatchRenewal()
             log(Log.WARN, "Background transcription socket failed: ${t.message}")
         }
     }
@@ -411,4 +479,15 @@ class OmiBackgroundAudioStreamer internal constructor(
     }
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
+}
+
+/** Expiry of a JWT in epoch millis, or null when the token is not a readable JWT. */
+internal fun jwtExpiryMs(token: String): Long? = try {
+    val parts = token.split('.')
+    if (parts.size != 3) null else {
+        val claims = JSONObject(String(Base64.getUrlDecoder().decode(parts[1]), Charsets.UTF_8))
+        if (claims.has("exp")) claims.getLong("exp") * 1000 else null
+    }
+} catch (_: Exception) {
+    null
 }

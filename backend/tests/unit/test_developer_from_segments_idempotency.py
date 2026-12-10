@@ -28,7 +28,7 @@ from utils.llm.gateway_error_contract import conversation_processing_http_except
 from utils.other.raise_site import raise_site_of
 from utils.other import request_deadline
 from utils.other.from_segments_timing import FromSegmentsTiming
-from utils.other.request_deadline import RequestDeadlineExceeded
+from utils.other.request_deadline import FromSegmentsEnrichmentSaturated, RequestDeadlineExceeded
 from utils.conversations.transcript_hash import transcript_sha256_for_binding
 from utils.conversations.processing_steps import AsyncStep
 from utils.conversations import process_conversation as conversation_pipeline
@@ -726,7 +726,16 @@ def test_client_session_id_stale_claim_is_deleted_and_reprocessed(monkeypatch):
         pytest.param({'legacy': 'unparseable'}, id='incompatible-display-projection'),
     ],
 )
-def test_budget_cut_keeps_claim_and_next_upload_resumes_same_row(monkeypatch, stored_projection):
+@pytest.mark.parametrize(
+    ('first_failure', 'expected_raise_site'),
+    [
+        ('budget', 'request_budget_exhausted'),
+        ('enrichment_saturation', 'from_segments_enrichment_saturated'),
+    ],
+)
+def test_retryable_cut_keeps_claim_and_next_upload_resumes_same_row(
+    monkeypatch, stored_projection, first_failure, expected_raise_site
+):
     row = {}
     process_kwargs = []
     persisted_payloads = []
@@ -760,7 +769,9 @@ def test_budget_cut_keeps_claim_and_next_upload_resumes_same_row(monkeypatch, st
     def process(_uid, _language, conversation, **kwargs):
         process_kwargs.append(kwargs)
         if processor.call_count == 1:
-            raise conversation_processing_http_exception(RequestDeadlineExceeded('budget spent'))
+            if first_failure == 'budget':
+                raise conversation_processing_http_exception(RequestDeadlineExceeded('budget spent'))
+            raise FromSegmentsEnrichmentSaturated('pool full')
         assert conversation.id == row['id']
         assert conversation.transcript_segments[0].text == 'hello world'
         assert conversation.client_processing is None
@@ -793,7 +804,7 @@ def test_budget_cut_keeps_claim_and_next_upload_resumes_same_row(monkeypatch, st
         developer._create_conversation_from_segments('uid1', initial_request)
     assert cut.value.status_code == 503
     assert cut.value.headers == {'Retry-After': '2'}
-    assert raise_site_of(cut.value) == 'request_budget_exhausted'
+    assert raise_site_of(cut.value) == expected_raise_site
     assert row['status'] == ConversationStatus.in_progress
     event.assert_not_called()
     if stored_projection.get('schema_version') == 1:
@@ -851,8 +862,17 @@ def test_budget_cut_keeps_claim_and_next_upload_resumes_same_row(monkeypatch, st
     event.assert_called_once_with('conversation_created', client_kind='ios', app_build='12574', uid='uid1')
 
 
-@pytest.mark.parametrize('mode', ['off', 'serve'])
-async def test_ios_notes_continue_after_http_deadline_and_same_row_replays(monkeypatch, segment_api_app, caplog, mode):
+@pytest.mark.parametrize(
+    ('mode', 'platform', 'source', 'client_kind'),
+    [
+        ('off', 'ios', 'phone', 'mobile_ios'),
+        ('serve', 'ios', 'phone', 'mobile_ios'),
+        ('serve', 'macos', 'desktop', 'desktop_macos'),
+    ],
+)
+async def test_notes_continue_after_http_deadline_and_same_row_replays(
+    monkeypatch, segment_api_app, caplog, mode, platform, source, client_kind
+):
     row = {}
     entered_notes = Event()
     release_notes = Event()
@@ -915,9 +935,9 @@ async def test_ios_notes_continue_after_http_deadline_and_same_row_replays(monke
         finished.set()
 
     monkeypatch.setattr(developer, 'record_product_event', record_event)
-    body = _request(source='phone', client_session_id='ondevice-test').model_dump(mode='json')
+    body = _request(source=source, client_session_id='ondevice-test').model_dump(mode='json')
     path = '/v1/conversations/from-segments'
-    headers = {'X-App-Platform': 'ios', 'X-App-Build': '12574'}
+    headers = {'X-App-Platform': platform, 'X-App-Build': '12574'}
 
     start_background_task = developer.start_background_task
 
@@ -954,7 +974,7 @@ async def test_ios_notes_continue_after_http_deadline_and_same_row_replays(monke
     assert row['status'] == ConversationStatus.completed
     claim.assert_called_once()
     processor.assert_called_once()
-    event.assert_called_once_with('conversation_created', client_kind='mobile_ios', app_build='12574', uid='uid1')
+    event.assert_called_once_with('conversation_created', client_kind=client_kind, app_build='12574', uid='uid1')
     rollback.assert_not_called()
     delete.assert_not_called()
     assert [
@@ -987,6 +1007,7 @@ async def test_ios_notes_continue_after_http_deadline_and_same_row_replays(monke
         'phase',
         'client_kind',
         'keyed',
+        'continued',
         'http_status',
         'http_finished_ms',
         'intake_finished_ms',
@@ -997,7 +1018,8 @@ async def test_ios_notes_continue_after_http_deadline_and_same_row_replays(monke
         'worker_finished_ms',
     }
     assert all(entry.keys() <= allowed_fields for entry in timing_entries)
-    assert all(entry['client_kind'] == 'mobile_ios' and entry['keyed'] is True for entry in timing_entries)
+    assert all(entry['client_kind'] == client_kind and entry['keyed'] is True for entry in timing_entries)
+    assert all(entry['continued'] is (mode == 'serve') for entry in timing_entries)
 
 
 def test_timing_emits_closed_label_and_one_http_entry_when_worker_finishes_first(caplog):
@@ -1012,6 +1034,7 @@ def test_timing_emits_closed_label_and_one_http_entry_when_worker_finishes_first
     assert record.phase == 'http'
     assert record.client_kind == 'unknown'
     assert record.keyed is False
+    assert record.continued is False
     assert record.persisted_ms <= record.worker_finished_ms <= record.http_finished_ms
     assert 'untrusted-platform' not in record.getMessage()
 
@@ -1089,7 +1112,6 @@ async def test_eight_waiting_ios_continuations_do_not_starve_a_keyed_android_upl
     monkeypatch.setattr(notes, 'isolated_notes_model', use_fake_model)
     monkeypatch.setattr(notes, 'get_llm', lambda *_args, **_kwargs: SlowModel())
     monkeypatch.setattr(conversation_pipeline, '_get_structured_steps', structured_steps)
-    monkeypatch.setattr(conversation_pipeline.member_notes, 'before_notes', lambda *_args, **_kwargs: None)
     monkeypatch.setattr(conversation_pipeline, '_enrich_meeting_context', lambda *_args: None)
     monkeypatch.setattr(conversation_pipeline, 'resolve_speakers_for_processing', lambda *_args, **_kwargs: False)
     monkeypatch.setattr(conversation_pipeline.early_abort, 'checkpoint_for', lambda *_args: None)
@@ -1253,7 +1275,8 @@ def test_ios_retryable_cut_retains_claim_and_fast_retry_returns_completed(
         for record in caplog.records
         if getattr(record, 'event', None) == 'from_segments_503'
     ]
-    assert attributions == [(raise_site, 'timeout')]
+    failure_class = 'request_budget_exhausted' if failure == 'admission_budget' else 'timeout'
+    assert attributions == [(raise_site, failure_class)]
     assert not any('synthetic' in record.getMessage() or record.exc_info for record in caplog.records)
 
     replay = _request(
@@ -1997,58 +2020,29 @@ def test_idempotent_hit_without_new_context_writes_nothing(monkeypatch):
     assert writes == []
 
 
-def test_http_continuation_assembles_one_recording_and_retry_never_creates_another(monkeypatch, segment_api_client):
-    """Exercise actual routing, request validation, assembly and existing admission ownership."""
-    from routers import developer_segments as intake
-    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-
-    store = StrictFirestore()
-    monkeypatch.setenv(intake.CONTINUATION_FLAG_KEY, 'serve')
-    monkeypatch.setattr(intake.firestore, 'transactional', lambda fn: fn)
-    monkeypatch.setattr(intake, 'get_firestore_client', lambda: store)
-    monkeypatch.setattr(intake.encryption, 'encrypt', lambda value, owner: value)
-    monkeypatch.setattr(intake.encryption, 'decrypt', lambda value, owner: value)
-    monkeypatch.setattr(intake, 'purge_chunks', lambda *args: None)
-    persisted = {}
-    processed = []
-
-    def get(_owner, conversation_id, **kwargs):
-        return persisted.get(conversation_id)
-
-    def persist(_owner, row):
-        persisted[row['id']] = row
-
-    def process(_owner, _language, conversation, **kwargs):
-        processed.append(conversation)
-        conversation.status = ConversationStatus.completed
-        return conversation
-
-    monkeypatch.setattr(conversations_db, 'get_conversation', get)
-    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
-    monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', persist)
-    monkeypatch.setattr(developer, 'process_conversation', process)
-    replies = []
-    bodies = []
-    for index, count in enumerate([500, 500, 1]):
+def test_http_continuation_chunk_is_refused_and_never_processed(monkeypatch, segment_api_client):
+    """Chunked continuation uploads are retired: the 409 the server gave while the mode was off."""
+    processed = MagicMock()
+    monkeypatch.setattr(developer, 'process_conversation', processed)
+    monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
+    for index in range(2):
         body = _request(
             client_session_id='synthetic-continuation',
             chunk_index=index,
-            chunk_count=3,
+            chunk_count=2,
             finished_at=NOW + timedelta(hours=1),
-            transcript_segments=[
-                {**_segment(), 'speaker_id': position % 2, 'start': float(position), 'end': float(position) + 0.5}
-                for position in range(index * 500, index * 500 + count)
-            ],
         ).model_dump(mode='json')
-        bodies.append(body)
         reply = segment_api_client.post('/v1/conversations/from-segments', json=body)
-        assert reply.status_code == 200
-        replies.append(reply.json())
-    assert len({reply['id'] for reply in replies}) == 1
-    assert [reply['status'] for reply in replies] == ['processing', 'processing', 'completed']
-    assert len(processed) == 1
-    assert len(processed[0].transcript_segments) == 1001
-    retry = segment_api_client.post('/v1/conversations/from-segments', json=bodies[-1])
-    assert retry.status_code == 200
-    assert retry.json()['id'] == replies[-1]['id']
-    assert len(processed) == 1
+        assert reply.status_code == 409
+        assert reply.json()['detail'] == 'Continuation uploads are not enabled'
+    processed.assert_not_called()
+
+
+def test_continuation_chunk_for_a_deleted_conversation_still_acknowledges_deletion(monkeypatch):
+    monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lambda uid, cid: True)
+    request = _request(
+        client_session_id='deleted-session', chunk_index=0, chunk_count=2, finished_at=NOW + timedelta(hours=1)
+    )
+    response = developer._create_conversation_from_segments('uid1', request)
+    assert response.status == 'deleted'
+    assert response.id == developer._from_segments_conversation_id('uid1', 'deleted-session')

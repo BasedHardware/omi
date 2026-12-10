@@ -36,14 +36,9 @@ class ReliabilityExperiments {
 
   /// name -> what turning it on changes. Register here before using a name.
   static const Map<String, String> registered = {
-    'receipt_long_poll': 'While foregrounded, one open receipts-wait request (waitForSyncReceipts) reports finished '
-        'upload jobs; those jobs leave the per-job GET polling. Off: GET polling only, the endpoint is never called.',
-    'receipt_finished_note': 'With receipt_long_poll, against a server running the same experiment (its wait reads '
-        'job state only for a job it knows finished). The receipts wait lists the 16 most recently uploaded jobs '
-        'instead of rotating through all of them, and a job the wait covers also gets an ordinary status GET once '
-        'it is a minute old, at most once a minute (the server\'s longer hints still apply); in the foreground a '
-        'reconcile pass runs at least once a minute while jobs are outstanding. Off: a job the wait covers is '
-        'never status-polled.',
+    'shared_capture_receipts': 'For positioned mono WALs, reconcile durable Listen packs before multipart upload.',
+    'receipt_long_poll': 'In the foreground, wait for the 16 newest uploaded jobs using completion notes and '
+        'poll outstanding jobs once a minute as a backstop, honoring longer server hints. Off: paced GETs only.',
     'receipt_check_during_drain': 'While one upload or drain is in flight, accepted jobs are status-checked every '
         '20 s. Off: no status check until the drain ends.',
     'status_fetch_failure_isolated': 'An exception from one job status GET becomes a transient (or throttled) '
@@ -56,6 +51,12 @@ class ReliabilityExperiments {
         '(X-Omi-Ended-At). When the server stores the End before its conversation exists, Home\'s Processing row '
         'is handed to the conversation that carries the same End time (v3_manual_cut_at) and is removed after two '
         'minutes if none comes. Off: the open file is left to its own rules and no End time is sent.',
+    'end_checkpoint': 'Every way of ending a conversation (End Conversation, Finish, Wrap Up, a pendant double-tap) is a '
+        'barrier in the audio: the phone waits up to 1.5 s for the closing pendant packet (the pendant names it in '
+        'its double-tap event, else the last packet received plus 300 ms), then sends an end_checkpoint frame right '
+        'after it on the live socket, or seals, tags and uploads the batch file that holds it. The End request '
+        'carries X-Omi-End-Id and X-Omi-End-Lane, and the server finalizes once that audio is transcribed (bounded). '
+        'Also stamps X-Omi-Ended-At. Off: the End finalizes with whatever the server already has.',
     'fast_end_feedback': 'After a conversation is ended (End Conversation, Finish, Wrap Up, the record button\'s '
         'stop or a pendant double-tap), two waiting requests (waitForConversationSummary) return it the moment it is '
         'committed with its outline and the moment its summary is stored; Home, the open conversation page and the '
@@ -114,8 +115,10 @@ class ReliabilityExperiments {
         'conversation cuts the live words at the End instant (the X-Omi-Ended-At time), per word: Home\'s Listening '
         'row, the Listening page and the open conversation\'s grey lines show only words spoken after it, and the '
         'display connection is told, so the vendor line in progress is broken there. (3) The End request carries '
-        'the live words shown for the conversation being ended (live_tail: plain words with times, newest 600 '
-        'words), for its first summary. (4) A grey word stays until a stored line covers its moment of audio '
+        'the vendor\'s live words for the conversation being ended (live_tail: plain words with times, newest 600 '
+        'words; never the phone\'s own recogniser\'s), for its first summary and, when no stored text has landed '
+        'yet, for the server to write the ended conversation at once (end_open_conversation). '
+        '(4) A grey word stays until a stored line covers its moment of audio '
         '(within 2 s) or, where stored text exists to compare with, until it is five minutes old; this replaces '
         'the rule that dropped every live line older than the last stored line minus 10 s. A conversation that '
         'has ended keeps the live words of its own time range on its page by the same rule, and a silence as long '
@@ -123,6 +126,23 @@ class ReliabilityExperiments {
         'phone\'s recogniser\'s phrases are joined into one paragraph of the draft (a new one after a 3 s pause or '
         '600 characters) instead of one line per phrase. Off: the phone\'s recogniser comes first and the vendor fills its holes, an '
         'End leaves the live words as they are, and the End request carries no words.',
+    'wal_index_journal': 'The index of recorded audio files (wals.json) is saved by appending. Each save adds one '
+        'checksummed record with the changed rows to wals.journal and flushes it, instead of writing the whole index. '
+        'The whole index is written only at a checkpoint: after the first save for snapshots up to 4 MiB, or when the '
+        'journal reaches 2,000 records or 4 MiB; the backup copy is refreshed there. wals.json keeps its format. '
+        'Loading replays the journal on top of the snapshot it names and stops at the first record that does not '
+        'check; this replay runs whether or not the experiment is on. Off: every save writes the whole index, as '
+        'before, and the first such save removes a journal left from when it was on.',
+    'locked_uplink_park': 'After the app has been in the background for 30 s with a live Omi pendant (Opus, '
+        'pendant ring custody active, safety copy accepting every frame, no storage pressure, no voice question, '
+        'onboarding, custom speech-to-text, call, Transcribe Later, on-phone retention or pending End), the live '
+        'transcription socket closes and its reconnects stop. The pendant keeps streaming into the safety copy as '
+        'before; every 150 s that audio is offered for upload, so the radio can sleep in between. The Live Activity '
+        'shows recording, not reconnecting. Opening the app, a pendant button, a Live Activity action, an End, '
+        'turning Transcribe Later on or off, or the safety copy refusing a frame reconnects the socket and uploads '
+        'the parked audio at once (disabling the remote flag reconnects on the next 150 s burst check or on app '
+        'open); an End stamps its time before waiting (up to 10 s) for that upload. Off: the socket stays open, and '
+        'reconnects, while the phone is locked.',
   };
 
   static Set<String> _selected = localSelectionAllowed ? parse(compileTimeValue) : const {};

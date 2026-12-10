@@ -1,8 +1,10 @@
 {
   "schema": "omi.retention/v1",
-  "_doc": "The one threshold source for audio-bucket retention, both ways. Floor: every lifecycle Delete that can reach a protected prefix has age >= max(hold days) + margin_days; a hold with days=null (or a pending ruling) forbids any age Delete there. Ceiling: soft delete, versioning and cache max ages a bucket may not exceed. Read by backend/scripts/check_sync_staging_lifecycle.py (release prerequisite; floors enforce, ceilings report) and by the workspace's infra/rollout/bin/retention_check.py and drift.sh (git show origin/main:<this file>). 11-01: a whole-bucket 7-day Delete on the batch staging bucket removed 161 failed_held sync uploads held 8+ days, the only server copy.",
+  "_doc": "The one threshold source for audio-bucket retention, both ways. Floor: every lifecycle Delete that can reach a protected prefix has age >= max(hold days) + margin_days; a hold with days=null (or a pending ruling) forbids any age Delete there. The only exception is the exact custom_time_delete_after_days condition: per-object Custom-Time chat scratch, never unmarked accepted audio. Ceiling: soft delete, versioning and cache max ages a bucket may not exceed. Read by backend/scripts/check_sync_staging_lifecycle.py (release prerequisite; floors enforce, ceilings report) and by the workspace's infra/rollout/bin/retention_check.py and drift.sh (git show origin/main:<this file>). 11-01: a whole-bucket 7-day Delete on the batch staging bucket removed 161 failed_held sync uploads held 8+ days, the only server copy.",
   "margin_days": 7,
   "batch_staging_delete_age_days": 60,
+  "batch_staging_coldline_age_days": 60,
+  "batch_staging_coldline_min_bytes": 131072,
   "holds": {
     "allowance_hold_retry_max": {
       "days": 1,
@@ -23,6 +25,15 @@
     "upload_pending": {
       "days": 0.03,
       "code": {"path": "backend/utils/batch_pipeline/upload_policy.py", "pattern": "^UPLOAD_PENDING_SECONDS = 30 \\* 60$"}
+    },
+    "allowance_held": {
+      "days": 53,
+      "server_expiry_days": 60,
+      "terminal_day": 59,
+      "decided_by": "David Zhang",
+      "ruling": "event:ev-b0911b15627430e5ea3f",
+      "note": "David Zhang 2026-12-08 (anx event:ev-b0911b15627430e5ea3f, SCA-6157 comment 01a2571b-6843-7416-bbdf-ac6c5b921941): unclaimed free-tier allowance_held audio still parked after a usage-month rollover enters dead/input_expiring at day 59 (days=53 + margin_days=7 = 60). Amended 2026-12-09 (anx event:ev-aaef4ec48f9f24cb584b): the prod batch-pipeline-staging bucket replaces whole-bucket day-60 GCS Delete with day-60 SetStorageClass COLDLINE (>=128 KiB, soft_delete=0 intact) so held #27639 speech and active legal holds/DSARs never silently auto-delete; explicit user/account erasure still deletes immediately. The phone retains the local copy (#26970). Idle drain of closed-month held audio is #27016. Mobile UI copy is SCA-7497.",
+      "code": {"path": "backend/config/batch_pipeline_retention.py", "pattern": "^LIFECYCLE_DAYS = 60$"}
     },
     "batch_finalization_alarm": {
       "days": 0.0833,
@@ -58,6 +69,7 @@
     "lake_forward": "storage-lifecycle/lake-forward.json: versioning disabled and soft delete 0 at creation; data-access audit logs required.",
     "canonical_forward": "storage-lifecycle/FORWARD.md: versioning disabled and soft delete 0 at creation",
     "declared_caches": "storage-lifecycle/prod.json: merged/ Delete 3 d, playback/ Delete 30 d, noncurrent merged/ and playback/ Delete 7 d",
+    "derived_soft_delete_kept": "David 2026-12-03 (SCA-6215): keep the live 7-day soft delete on the regional derived bucket instead of 0. Erasure there leaves up to 7 days of recoverable soft-deleted residue; voice evidence is staged in the batch staging bucket, not here.",
     "user_controlled_voice": "David 2026-11-12: raw voice for accounts that stay is retained until the user deletes it; automatic expiry of live source audio is forbidden. Explicit user/account privacy deletion remains allowed."
   },
   "buckets": {
@@ -66,6 +78,7 @@
       "project": "based-hardware",
       "protected_prefixes": [""],
       "holds": ["staging_custody"],
+      "custom_time_delete_after_days": 0,
       "ceiling": {"soft_delete_seconds_max": 0, "noncurrent_cleanup": true, "ruling": "pending",
                   "source": ["erasure_immediate"]}
     },
@@ -74,19 +87,25 @@
       "project": "based-hardware",
       "protected_prefixes": ["syncing/"],
       "holds": ["staging_custody"],
-      "ceiling": {"soft_delete_seconds_max": 0, "source": ["erasure_immediate", "voice_evidence"]}
+      "ceiling": {"soft_delete_seconds_max": 604800, "source": ["derived_soft_delete_kept"]}
     },
     "based-hardware-batch-pipeline-staging": {
       "env": "BUCKET_BATCH_PIPELINE",
       "project": "based-hardware",
+      "note": "David Zhang 2026-12-09 (anx event:ev-aaef4ec48f9f24cb584b): replaced the whole-bucket 60-day GCS Delete with 60-day SetStorageClass COLDLINE (STANDARD/REGIONAL, sizeAboveBytes 131072) so held speech (#27639) and active legal holds/DSARs never silently auto-delete while keeping immediate privacy erasure (soft_delete_seconds_max: 0) and zero per-object hold plumbing. Unclaimed free-tier allowance_held audio still enters day-59 dead/input_expiring under David Zhang event:ev-b0911b15627430e5ea3f; session-staging/ keeps its 7-day Delete.",
       "protected_prefixes": [""],
       "holds": ["allowance_hold_retry_max", "vendor_failover_held_stale_grace_max", "scheduler_requeue_delay_max",
-                "artifact_cleanup_after_projection", "upload_pending", "batch_finalization_alarm"],
-      "ceiling": {"soft_delete_seconds_max": 0, "max_age_days": {"": 60}, "source": ["voice_evidence"]}
+                "artifact_cleanup_after_projection", "upload_pending", "batch_finalization_alarm", "allowance_held"],
+      "ceiling": {
+        "soft_delete_seconds_max": 0,
+        "coldline_transition": {"age_days": 60, "min_bytes": 131072, "storage_classes": ["STANDARD", "REGIONAL"]},
+        "source": ["voice_evidence"]
+      }
     },
     "based-hardware-dev-batch-pipeline-staging": {
       "env": "BUCKET_BATCH_PIPELINE",
       "project": "based-hardware-dev",
+      "note": "Dev ceiling is 30 days. The production allowance_held hold is not applied here.",
       "protected_prefixes": [""],
       "holds": ["allowance_hold_retry_max", "vendor_failover_held_stale_grace_max", "scheduler_requeue_delay_max",
                 "artifact_cleanup_after_projection", "upload_pending", "batch_finalization_alarm"],
@@ -101,6 +120,15 @@
       "ceiling": {"soft_delete_seconds_max": 0, "retain_until_user_deletes": ["audio-outbox/", "chunks/", "raw-live/", "record-wal/"],
                   "max_age_days": {"merged/": 3, "playback/": 30}, "noncurrent_cleanup": true,
                   "ruling": "pending", "source": ["erasure_immediate", "declared_caches", "user_controlled_voice"]}
+    },
+    "omi-audio-canonical-uc1": {
+      "env": "BUCKET_AUDIO_CANONICAL_REGIONAL",
+      "project": "based-hardware",
+      "protected_prefixes": ["record-wal/", "raw-live/", "audio-outbox/"],
+      "holds": ["source_audio"],
+      "ceiling": {"soft_delete_seconds_max": 0, "versioning": true,
+                  "retain_until_user_deletes": ["record-wal/", "raw-live/", "audio-outbox/"],
+                  "source": ["erasure_immediate", "user_controlled_voice"]}
     },
     "speech-profiles": {
       "env": "BUCKET_SPEECH_PROFILES",

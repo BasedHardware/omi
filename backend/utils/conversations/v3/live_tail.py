@@ -13,6 +13,10 @@ with them:
 * ``accept`` checks and bounds the payload on arrival (plain words, sane times, size caps);
 * the result is kept, encrypted, with the stored End (``database/conversations_v3_manual_cuts``) and
   nowhere else. It is never written to a conversation, a recording row or the transcript;
+* an accepted native End may also return a transient title from these words (``end_title``), after
+  current batch privacy and model-compute admission. It changes only the existing End response;
+  an encrypted five-minute cache deduplicates retries. No transcript, derived row or native completion
+  proof is written, and full notes still require the canonical whole-record ledger;
 * when the conversation that End closed is summarised, ``for_conversation`` drops every word a stored
   line already covers in time and ``in_prompt`` adds what is left to the notes prompt, after the
   transcript, marked as a draft;
@@ -23,12 +27,12 @@ with them:
 
 TRUST: this is a deliberate exception to the rule that client-authored text is display only
 (``tests/unit/test_client_processing_trust_boundary.py`` proves that rule for ``client_processing``,
-and stays as it is). Phone-authored words reach one model call, the notes prompt of the conversation
-their End closed, so what those notes say (title, summary, the action items they propose) can
+and stays as it is). Phone-authored words reach the notes prompt of the conversation their End closed
+and the transient End-title prompt, so what those notes say (title, summary, the action items they propose) can
 reflect them, and so can whatever reads the notes afterwards. The bounds: on only under the
 experiment, at most ``MAX_WORDS`` words and ``MAX_CHARS`` characters, plain text with control
 characters removed, only words timed inside the ended conversation and before the End, dropped where
-stored text exists, never stored in the transcript, never read directly by anything but that prompt
+stored text exists, never stored in the transcript, read only by that notes prompt and the transient End-title prompt
 (the discard and wake-word checks, memory extraction and search read the stored transcript), and
 removed from the stored End once nothing of it is left uncovered or the End is a day old.
 
@@ -159,16 +163,9 @@ def word_count(lines) -> int:
     return sum(text_word_count(entry[0]) for line in lines or () for entry in line)
 
 
-def uncovered(lines, row) -> list[list[list]]:
-    """``lines`` without the words stored text of ``row`` already covers, and without words from outside it.
-
-    Stored lines are timed in seconds from the conversation's start; tail words carry the phone's capture
-    time, the same clock that stamps its recordings. A word counts as stored when its middle lies within
-    ``COVER_PAD`` of a stored line, and as foreign when it starts more than that before the conversation.
-    """
-    started = row.get('started_at')
-    if not isinstance(started, datetime):
-        return []
+def stored_word_coverage(row):
+    """Return a timestamp lookup over the row's nonempty stored segments, with recogniser timing slack."""
+    started = row['started_at']
     origin = (started if started.tzinfo else started.replace(tzinfo=timezone.utc)).timestamp()
     pad = COVER_PAD.total_seconds()
     spans = []
@@ -197,6 +194,22 @@ def uncovered(lines, row) -> list[list[list]]:
                 high = mid
         return low < len(merged) and merged[low][0] <= at
 
+    return stored
+
+
+def uncovered(lines, row) -> list[list[list]]:
+    """``lines`` without the words stored text of ``row`` already covers, and without words from outside it.
+
+    Stored lines are timed in seconds from the conversation's start; tail words carry the phone's capture
+    time, the same clock that stamps its recordings. A word counts as stored when its middle lies within
+    ``COVER_PAD`` of a stored line, and as foreign when it starts more than that before the conversation.
+    """
+    started = row.get('started_at')
+    if not isinstance(started, datetime):
+        return []
+    origin = (started if started.tzinfo else started.replace(tzinfo=timezone.utc)).timestamp()
+    pad = COVER_PAD.total_seconds()
+    stored = stored_word_coverage(row)
     out = []
     for line in lines or ():
         rest = [e for e in line if e[1] >= origin - pad and not stored((e[1] + e[2]) / 2)]

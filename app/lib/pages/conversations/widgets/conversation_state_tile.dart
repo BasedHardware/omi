@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 
-import 'package:provider/provider.dart';
-
-import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
-import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/pages/conversations/home/home_model.dart' show homeTileState;
+import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/pages/conversations/widgets/quiet_status_marks.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/widgets/ambient_motion.dart';
 import 'package:omi/utils/conversations/early_title.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -23,11 +23,10 @@ class ConversationStateTile extends StatefulWidget {
 
   final ServerConversation conversation;
 
-  /// The tile's side: 36pt, or 44pt in the experimental design.
-  static double extentOf(BuildContext context) => ExperimentalDesign.of(context) ? 44 : 36;
+  static const double extent = 36;
 
-  /// The tile's fill and corners. In the experimental design a hairline in the border colour
-  /// outlines it, so the tile keeps its edge on the bare page and under a pressed row.
+  static double extentOf(BuildContext context) => ExperimentalDesign.of(context) ? 44 : extent;
+
   static BoxDecoration decorationOf(BuildContext context) => BoxDecoration(
         color: OmiColors.surface2,
         borderRadius: OmiRadius.mdAll,
@@ -51,8 +50,7 @@ class _ConversationStateTileState extends State<ConversationStateTile> {
   Widget build(BuildContext context) {
     final conversation = widget.conversation;
     final l10n = context.l10n;
-    final v3On = context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false);
-    final state = v3On ? conversation.v3?.tileState : null;
+    final state = homeTileState(conversation);
     final previous = _shown;
     _shown = state;
     if (state == ConversationTileState.done &&
@@ -67,9 +65,9 @@ class _ConversationStateTileState extends State<ConversationStateTile> {
     // The emoji of a row whose title and emoji are already fixed; [_shown] still follows the real state.
     final tileState = ConversationStateTile.showsEmojiEarly(conversation, state) ? ConversationTileState.done : state;
     final (Widget child, String? label) = switch (tileState) {
-      ConversationTileState.live => (const OmiBreathingDot(key: Key('conversation_tile_live')), l10n.live),
+      ConversationTileState.live => (const QuietLiveMark(key: Key('conversation_tile_live')), l10n.live),
       ConversationTileState.transcribing => (
-          const OmiSpinner(key: Key('conversation_tile_transcribing'), size: OmiSpinnerSize.small),
+          const QuietSpinner(key: Key('conversation_tile_transcribing'), size: OmiSpinnerSize.small),
           l10n.homeStepTranscribing,
         ),
       ConversationTileState.writing => (
@@ -78,10 +76,22 @@ class _ConversationStateTileState extends State<ConversationStateTile> {
         ),
       ConversationTileState.failed => (
           Icon(Icons.error_outline_rounded,
-              key: const Key('conversation_tile_failed'), size: 20, color: OmiColors.warning),
+              key: const Key('conversation_tile_failed'), size: 20, color: OmiColors.danger),
           l10n.conversationSummaryFailed,
         ),
-      _ => (_emoji(context, conversation.structured.getEmoji()), null),
+      _ => (
+          Text(
+            conversation.structured.getEmoji(),
+            key: const Key('conversation_tile_emoji'),
+            style: OmiType.title3.copyWith(
+              fontSize: ExperimentalDesign.of(context) ? 24 : null,
+              fontWeight: FontWeight.w500,
+              height: ExperimentalDesign.of(context) ? 1 : null,
+              leadingDistribution: ExperimentalDesign.of(context) ? TextLeadingDistribution.even : null,
+            ),
+          ),
+          null,
+        ),
     };
     final tile = Container(
       width: ConversationStateTile.extentOf(context),
@@ -98,29 +108,6 @@ class _ConversationStateTileState extends State<ConversationStateTile> {
   }
 }
 
-Widget _emoji(BuildContext context, String emoji) {
-  const key = Key('conversation_tile_emoji');
-  if (!ExperimentalDesign.of(context)) {
-    return Text(emoji, key: key, style: OmiType.title3.copyWith(fontWeight: FontWeight.w500));
-  }
-  // The system emoji font draws its glyph at the left of an advance wider than the glyph:
-  // measured on an iPhone at this size, the picture sits 1pt left of the tile's centre.
-  // The offset puts the picture, not its text box, in the centre.
-  return Transform.translate(
-    offset: const Offset(1, 0),
-    child: Text(
-      emoji,
-      key: key,
-      textAlign: TextAlign.center,
-      style: OmiType.title3.copyWith(
-          fontSize: 24, // omi-ux-allow: font-size-literal -- an emoji glyph sized to its tile, not text
-          fontWeight: FontWeight.w400,
-          height: 1,
-          leadingDistribution: TextLeadingDistribution.even),
-    ),
-  );
-}
-
 /// The pen that marks a summary being written, on the Home tile and on the conversation page. It
 /// nods gently while it writes; still under Reduce Motion.
 class ConversationWritingPen extends StatefulWidget {
@@ -132,34 +119,23 @@ class ConversationWritingPen extends StatefulWidget {
   State<ConversationWritingPen> createState() => _ConversationWritingPenState();
 }
 
-class _ConversationWritingPenState extends State<ConversationWritingPen> with SingleTickerProviderStateMixin {
-  late final AnimationController _stroke =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 1400));
-
-  @override
-  void dispose() {
-    _stroke.dispose();
-    super.dispose();
-  }
-
+class _ConversationWritingPenState extends State<ConversationWritingPen> {
   @override
   Widget build(BuildContext context) {
-    final reduceMotion = OmiMotion.of(context).standard == Duration.zero;
-    final animate = !reduceMotion && TickerMode.valuesOf(context).enabled;
-    if (animate) {
-      if (!_stroke.isAnimating) _stroke.repeat(reverse: true);
-    } else if (_stroke.isAnimating) {
-      _stroke.stop();
-    }
     final pen = Icon(Icons.edit_rounded, size: widget.size, color: OmiColors.textSecondary);
-    if (!animate) return pen;
-    return AnimatedBuilder(
-      animation: _stroke,
-      builder: (context, child) => Transform.rotate(
-        angle: (Curves.easeInOut.transform(_stroke.value) - 0.5) * 0.25,
-        child: Transform.translate(offset: Offset((_stroke.value - 0.5) * 2, 0), child: child),
-      ),
-      child: pen,
+    // A vsync nod repaints for the whole time a summary is writing. Two poses
+    // a second apart still read as a pen at work.
+    return AmbientMotion(
+      builder: (context, active, phase) {
+        if (!active) return pen;
+        final t = phase.isOdd ? 1.0 : 0.0;
+        return RepaintBoundary(
+          child: Transform.rotate(
+            angle: (t - 0.5) * 0.25,
+            child: Transform.translate(offset: Offset((t - 0.5) * 2, 0), child: pen),
+          ),
+        );
+      },
     );
   }
 }

@@ -9,7 +9,24 @@ import 'package:flutter/services.dart';
 /// background (#F2F2F7), white cards, and neutral light greys.
 ///
 /// Accents and primary actions are neutral: white on black in dark mode, black on white in light mode.
-/// Status colours use the corresponding iOS light and dark system variants.
+/// Omi is monochrome, and colour only ever means state (David, 2026-12-01). Status colours use the
+/// corresponding iOS light and dark system variants, and each has one meaning:
+///
+/// - [OmiPalette.danger]: failed, destructive, or data lost. The only red. Never a recording mark.
+/// - [OmiPalette.warning]: the person must act, or something will be lost. Rare by design.
+/// - [OmiPalette.success]: a confirmation the person just caused (saved, connected, learned).
+/// - [OmiPalette.live]: the recording or live mark. It is the accent, never red.
+/// - [OmiPalette.highlight]: the current search match.
+///
+/// Rules:
+/// - If the data is safe and there is nothing to do (pending, waiting, slow, retrying, offline but
+///   buffered), use no status colour: neutral text with a neutral glyph or spinner.
+/// - Colour the glyph, dot or outline, not the sentence. A failure line may use [OmiPalette.danger].
+/// - Tags ("Beta") and meters (battery, goals, signal) are neutral until critical.
+/// - Categories (folders, avatars, permission kinds, syntax) take [OmiColors.categorical], never a
+///   status colour.
+/// - No hard-coded colours in app/lib outside this file; `test/unit/color_token_guard_test.dart`
+///   holds the allow-list.
 ///
 /// `AppStyles` and `ResponsiveHelper` predate these tokens. Do not add new uses of them.
 ///
@@ -37,7 +54,9 @@ class OmiPalette {
       required this.successSurface,
       required this.warning,
       required this.danger,
-      required this.dangerSurface});
+      required this.dangerSurface,
+      required this.live,
+      required this.highlight});
 
   final Color surface0;
   final Color surface1;
@@ -63,6 +82,12 @@ class OmiPalette {
   final Color danger;
   final Color dangerSurface;
 
+  /// The recording or live mark: the accent, so a recording never reads as an error.
+  final Color live;
+
+  /// Background of the current search match, as in iOS Find.
+  final Color highlight;
+
   static const dark = OmiPalette(
     surface0: Color(0xFF000000),
     surface1: Color(0xFF1C1C1E),
@@ -85,6 +110,8 @@ class OmiPalette {
     warning: Color(0xFFFF9F0A),
     danger: Color(0xFFFF453A),
     dangerSurface: Color(0x26FF453A),
+    live: Color(0xFFFFFFFF),
+    highlight: Color(0x4DFFD60A),
   );
 
   static const light = OmiPalette(
@@ -109,6 +136,8 @@ class OmiPalette {
     warning: Color(0xFFFF9500),
     danger: Color(0xFFFF3B30),
     dangerSurface: Color(0x26FF3B30),
+    live: Color(0xFF000000),
+    highlight: Color(0x61FFD60A),
   );
 }
 
@@ -140,6 +169,19 @@ abstract final class OmiColors {
   static Color get warning => active.warning;
   static Color get danger => active.danger;
   static Color get dangerSurface => active.dangerSurface;
+  static Color get live => active.live;
+  static Color get highlight => active.highlight;
+
+  /// Colours for categories: folders, avatars, permission kinds, syntax. They leave out red, orange,
+  /// yellow and green so a category never reads as a status, and anything off-brand
+  /// (INV-UI-1). The same in both appearances: blue, teal, mint, brown, grey.
+  static const List<Color> categorical = [
+    Color(0xFF007AFF), // blue
+    Color(0xFF30B0C7), // teal
+    Color(0xFF00C7BE), // mint
+    Color(0xFFA2845E), // brown
+    Color(0xFF8E8E93), // grey
+  ];
 }
 
 /// Omi's type ramp, modelled on iOS text styles so that sizes land where the app's text already

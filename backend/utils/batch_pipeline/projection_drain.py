@@ -46,6 +46,7 @@ def recurring_sweep_active() -> bool:
 
 
 from database.batch_pipeline_projection_claim import projection_claim_held
+from utils.batch_pipeline import followup_push, push_pace
 from utils.batch_pipeline.metrics import (
     PROJECTION_DRAIN_CLAIM_HELD,
     PROJECTION_DRAIN_CLAIM_BUSY_BACKOFFS,
@@ -367,6 +368,23 @@ class OwnerDrains:
         PROJECTION_DRAIN_LIVE_TARGET_BACKOFFS.inc()
         return True
 
+    async def start_owed(self) -> None:
+        """Hand the follow-ups walks owe to the scheduler now, as a paced serving pass would.
+
+        The rows keep the scheduler's own bounds and order: they join the owed set (256 rows; past it
+        the discovery cursor restarts at the head and rediscovers them), queue behind whatever is
+        queued and keep their ``owed`` label. No discovery read is made."""
+        projector = self.projector
+        if projector.followups is None:
+            await projector.start_followups(discover=False)  # creates the scheduler; hands over nothing
+        followups = projector.followups
+        if followups is None:
+            return
+        with projector.handoff:
+            owed, projector.chain_followups = projector.chain_followups, []
+        await followups.schedule(tail=owed, discover=False)
+        followups.launch_owed()
+
     async def run(self, owner: str, *, turn_seconds: float = DRAIN_TURN_SECONDS) -> bool:
         """One turn; True when the chain had more rows when the turn ended."""
         started = time.monotonic()
@@ -401,6 +419,8 @@ class OwnerDrains:
                 if walk.followups:
                     # Owed rows join behind the next follow-up discovery page.
                     self.projector.owe_followups(walk.followups)
+                # Rule batch_followup_push: the source rows this step found a duplicate waiting on.
+                await followup_push.flush(self.projector)
                 if walk.eager_followups and record_followup_wake_enabled():
                     # The persisted receipt is the outbox. A recent sealed
                     # single-unit record need not await another discovery page;
@@ -410,6 +430,10 @@ class OwnerDrains:
                         self.projector.chain_followups = [
                             sid for sid in self.projector.chain_followups if sid not in walk.eager_followups
                         ]
+                if self.projector.chain_followups and push_pace.followup_interval_seconds() > 0:
+                    # While the follow-up read is paced no other process's read finds these rows
+                    # soon, so they start now and not at this process's next serving pass.
+                    await self.start_owed()
                 self.projector.schedule_index_flush()
                 if not walk.more:
                     break

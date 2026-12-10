@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
+import pathlib
 import subprocess
 import sys
 import time
@@ -14,7 +16,18 @@ import urllib.request
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-TABLE = "based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B287_9348DC_02D256"
+FINOPS_DIR = pathlib.Path(__file__).resolve().parent / "finops"
+if str(FINOPS_DIR) not in sys.path:
+    sys.path.insert(0, str(FINOPS_DIR))
+
+import finops_config  # noqa: E402
+
+
+def billing_table() -> str:
+    """FINOPS_GCP_BILLING_TABLE, else the private config; never the predecessor table."""
+    return finops_config.checked_billing_export_table()
+
+
 PROJECT_ID = "based-hardware"
 # Services we ship that read Firestore. A ledger row from any of them,
 # including pusher, still sums into the scaled sample.
@@ -38,10 +51,13 @@ SHIPPED_SERVICES = frozenset(
 # normal promotion is serving pusher on a ledger SHA, a missing pusher
 # snapshot is a known exclusion: it does not make the day incomplete, and
 # pusher is not part of the hot tail.
-# Rollback: set this to an empty frozenset once that promotion is live.
-# Pusher then returns to the required set and the hot tail, and a missing
-# snapshot exits loud again.
-COMPLETENESS_EXCLUDED = frozenset({"pusher"})
+# backend-projection-pump is dark (BATCH_PIPELINE_PROJECTION_PUMP_ENABLED=false)
+# and scaled to min-instances=0 (Wave 1 margin / SCA-3318), so Cloud Run keeps
+# zero instances and emits no ledger snapshots while dark.
+# Rollback: remove each service from this set once serving live (pusher on a
+# ledger SHA; backend-projection-pump activated at 4/4) so a missing snapshot
+# exits loud again.
+COMPLETENESS_EXCLUDED = frozenset({"backend-projection-pump", "pusher"})
 REQUIRED_SERVICES = SHIPPED_SERVICES - COMPLETENESS_EXCLUDED
 # Always-on services that receive traffic through the end of a UTC day.
 # Idle or cron processes flush their own final snapshot and are not required
@@ -63,8 +79,8 @@ COUNTERS = ("lookup", "not_found", "query")
 ERROR_BAR = {
     "sampling": "0 (p=1)",
     "tail": (
-        "bounded for backend, backend-listen and backend-projection-pump when a snapshot exists in the last 15 minutes of the UTC day; "
-        "pusher is a recorded completeness exclusion until a normal promotion serves a ledger SHA; otherwise unknown"
+        "bounded for backend and backend-listen when a snapshot exists in the last 15 minutes of the UTC day; "
+        "backend-projection-pump (dark, scaled to zero) and pusher (pre-ledger image) are recorded completeness exclusions; otherwise unknown"
     ),
     "bias": "index-entry and other billing-model bias is not quantified; ±2% is an operational allowance, not proof bias is under 2%",
 }
@@ -191,7 +207,7 @@ def fetch_day(day: str) -> tuple[float, list[dict[str, Any]]]:
     start = start_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     end = end_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     sql = f"""SELECT COALESCE(SUM(usage.amount), 0) AS billed
-FROM `{TABLE}`
+FROM `{billing_table()}`
 WHERE _PARTITIONTIME >= TIMESTAMP_SUB(TIMESTAMP('{start}'), INTERVAL 2 DAY)
   AND _PARTITIONTIME < TIMESTAMP_ADD(TIMESTAMP('{end}'), INTERVAL 2 DAY)
   AND usage_start_time >= TIMESTAMP('{start}') AND usage_start_time < TIMESTAMP('{end}')

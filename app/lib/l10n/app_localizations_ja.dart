@@ -9,6 +9,13 @@ class AppLocalizationsJa extends AppLocalizations {
   AppLocalizationsJa([String locale = 'ja']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => '録音の信頼性レポートを共有';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      '録音が見つからない原因を調べるため、録音時刻、アップロード状況、端末の状態をOmiサポートに送信します。レポートに音声や文字起こしは含まれません。';
+
+  @override
   String get sessionExpiredSignInAgain => 'セッションの有効期限が切れました。もう一度サインインしてください。';
 
   @override
@@ -215,6 +222,36 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get tapSyncToStart => '同期をタップして開始';
+
+  @override
+  String get pendantStopQuestionTitle => 'ペンダントを着けなくなった理由は何ですか？';
+
+  @override
+  String get pendantStopReasonUncomfortable => '着けていて不快だった';
+
+  @override
+  String get pendantStopReasonHabit => '忘れてしまうか、習慣にならなかった';
+
+  @override
+  String get pendantStopReasonCharging => '充電が面倒';
+
+  @override
+  String get pendantStopReasonValue => 'あまり役に立たなかった';
+
+  @override
+  String get pendantStopReasonDevice => 'デバイスに問題があった';
+
+  @override
+  String get pendantStopReasonOther => 'その他';
+
+  @override
+  String get pendantStopOptionalNote => 'メモを追加（任意）';
+
+  @override
+  String get pendantStopSendNote => 'メモを送信';
+
+  @override
+  String get pendantStopQuestionThanks => 'フィードバックをご共有いただきありがとうございます';
 
   @override
   String get pendantNotConnected => 'ペンダントが接続されていません。接続して同期してください。';
@@ -1407,9 +1444,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get payYourSttProvider => 'Omiは無料です。文字起こしプロバイダーにのみ直接料金を支払います。';
-
-  @override
-  String get freeMinutesMonth => '月300分無料。無制限は';
 
   @override
   String get omiUnlimited => 'Omi Unlimited';
@@ -3271,9 +3305,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get recordAudioConversations => '音声会話を録音';
 
   @override
-  String get microphoneAccessDescription => 'Omiは会話を録音し、文字起こしを提供するためにマイクアクセスが必要です。';
-
-  @override
   String get screenRecording => '画面録画';
 
   @override
@@ -3518,9 +3549,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get reconnecting => '再接続中…';
-
-  @override
-  String get recordingPaused => '録音一時停止中';
 
   @override
   String get recordingActive => '録音中';
@@ -4613,16 +4641,14 @@ class AppLocalizationsJa extends AppLocalizations {
   String get enable => '有効にする';
 
   @override
-  String get storeAudioOnPhone => 'スマートフォンに音声を保存';
+  String get storeAudioOnPhone => '音声をスマートフォンに保存';
 
   @override
   String get on => 'オン';
 
   @override
-  String get storeAudioDescription => 'すべての音声録音を電話にローカルで保存します。無効にすると、ストレージ容量を節約するために失敗したアップロードのみが保持されます。';
-
-  @override
-  String get enableLocalStorage => 'ローカルストレージを有効にする';
+  String get storeAudioDescription =>
+      '最近の会話はスマートフォンからすぐに再生できます。Omiは過去7日分、最大2 GBの録音を保存し、未アップロードの音声も常に保存します。すべて保存するには「常に」を選択してください。';
 
   @override
   String get cloudStorageEnabled => 'クラウドストレージが有効';
@@ -6861,9 +6887,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get searchTranscriptOrSummary => '文字起こしまたは要約を検索';
 
   @override
-  String get myGoal => '私の目標';
-
-  @override
   String get appNotAvailable => 'おっと！お探しのアプリは利用できないようです。';
 
   @override
@@ -7597,7 +7620,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingTitleOmi => 'Omiの電源を入れる';
 
   @override
-  String get pairingDescOmi => 'デバイスが振動するまで長押しして電源を入れてください。';
+  String get pairingDescOmi => 'Omiが振動するまでボタンを押してください。赤いランプは電源が入り、ペアリングできる状態を示します。';
 
   @override
   String get pairingTitleOmiDevkit => 'Omi DevKitをペアリングモードにする';
@@ -8255,22 +8278,24 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return '無料トライアルは$dateまで続きます。それまでは料金はかかりません。';
+  }
+
+  @override
+  String get keepMyTrial => 'トライアルを続ける';
+
+  @override
   String get ifYouCancel => 'キャンセルすると：';
 
   @override
-  String get cancelConsequenceNoAccess => '請求期間終了後、無制限アクセスがなくなります。';
+  String get cancelConsequenceNoAccess => 'クラウド文字起こしは無料プランの月間時間までに制限されます。';
 
   @override
-  String get cancelConsequenceBattery => '7倍のバッテリー消費（デバイス上の処理）';
+  String get cancelConsequenceBattery => '無料のクラウド時間を使い切った後は、対応するスマートフォンで文字起こしできます。';
 
   @override
-  String get cancelConsequenceQuality => '30%低い文字起こし品質（デバイス上のモデル）';
-
-  @override
-  String get cancelConsequenceDelay => '5-7秒の処理遅延（デバイス上のモデル）';
-
-  @override
-  String get cancelConsequenceSpeakers => '話者を識別できません。';
+  String get cancelConsequenceSpeakers => '他の人を声で識別できません。';
 
   @override
   String get confirmAndCancel => '確認してキャンセル';
@@ -8915,6 +8940,15 @@ class AppLocalizationsJa extends AppLocalizations {
   String get syncStatusWaiting => '同期を待機中';
 
   @override
+  String get syncStatusAutoUploadOff => '自動アップロードはオフ';
+
+  @override
+  String get autoUploadOffCustomStt => 'ご自身の文字起こしプロバイダーを使用しているため、自動アップロードはオフです。「同期」でこれらの録音を Omi に送信します。';
+
+  @override
+  String get autoUploadOffAutoSync => '「自動同期」がオフのため、自動アップロードはオフです。「同期」でこれらの録音を Omi に送信します。';
+
+  @override
   String get syncStatusRetrying => '処理できませんでした — 再試行中';
 
   @override
@@ -9033,7 +9067,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get syncCardThrottlePaused => '同期を一時停止しています — 自動的に再開します';
 
   @override
-  String get syncCardBackendBusy => 'Omi のサーバーが混雑しています — 空き容量が戻り次第、録音が同期されます';
+  String get syncCardBackendBusy => 'アップロードは一時停止中です';
+
+  @override
+  String get syncCardPausedOnPhone => '音声はこのスマートフォンに保存されています。';
 
   @override
   String get unableToDetermineFirmwareVersion => '現在のファームウェアバージョンを特定できません';
@@ -9152,18 +9189,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceTutorial => 'Omi の使い方';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Omiに話しかけてみよう';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => '何か話して、リアルタイムで文字になる様子を見てみましょう';
-
-  @override
-  String get deviceOnboardingGoodJob => 'いいですね！';
-
-  @override
-  String get deviceOnboardingStartSpeaking => '話してみてください…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Omiに質問してみよう';
 
   @override
@@ -9209,7 +9234,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceOnboardingEndConversation => '会話を終了';
 
   @override
-  String get deviceOnboardingEndConversationDesc => '現在の会話を保存して終了します';
+  String get deviceOnboardingEndConversationDesc => 'この会話を保存して、新しい会話を開始します';
 
   @override
   String get deviceOnboardingMuteUnmute => 'ミュート / 解除';
@@ -9239,10 +9264,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Omi を知ろう';
 
   @override
-  String get deviceOnboardingIntroSubtitle => 'リアルタイム文字起こし、質問、ダブルタップのショートカットを試してみましょう。';
+  String get deviceOnboardingIntroSubtitle => '短いハンズオンツアーです。';
 
   @override
-  String get deviceOnboardingIntroDuration => '約1分';
+  String get deviceOnboardingIntroDuration => '約2分';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -9758,91 +9783,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get memoryGraph => 'メモリグラフ';
-
-  @override
-  String guidedVoiceExperience(String part) {
-    String _temp0 = intl.Intl.selectLogic(
-      part,
-      {
-        'unavailable': 'Voice transcription is unavailable right now. Type your answer instead.',
-        'type': 'Type Your Answer Instead',
-        'typing': 'Your answer',
-        'heard': 'Here\'s what I heard',
-        'transcribing': 'Got it, transcribing…',
-        'confirm': 'Use This Answer',
-        'answer': 'Save Answer',
-        'retry': 'Try Speaking Again',
-        'title': 'Here\'s what I\'ll remember',
-        'question': 'What should I focus on this week?',
-        'fallback': 'I’ll use these to help you.',
-        'thinking': 'Thinking about your answers…',
-        'failed': 'We couldn\'t transcribe that answer. You can type it instead or try speaking again.',
-        'engine': 'The microphone couldn\'t start. Try again or type your answer instead.',
-        'retryTranscription': 'Retry transcription',
-        'namePrompt': 'My name is ___, and I usually ___.',
-        'other': '',
-      },
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String voiceIntroduction(String part) {
-    String _temp0 = intl.Intl.selectLogic(
-      part,
-      {
-        'title': 'Let Omi get to know you',
-        'intro':
-            'Finish four short sentences out loud. This helps Omi recognize your voice and remember what matters to you. Share only what you want.',
-        'hint': 'Say the whole sentence and finish it in your own words.',
-        'name': 'My name is ___, and I spend most of my time ___.',
-        'work': 'Right now, I am working on ___.',
-        'enjoy': 'Outside of that, I really enjoy ___.',
-        'food': 'My favorite food is ___.',
-        'remember': 'Something I would like help remembering is ___.',
-        'day': 'A good day for me includes ___.',
-        'another': 'Try Another Prompt',
-        'start': 'Start Speaking',
-        'skipPrompt': 'Skip Question',
-        'captured': 'Voice sample captured',
-        'silence': 'Take your time. Speak toward your phone microphone.',
-        'audio': 'Audio detected',
-        'review': 'Here is what I heard',
-        'reviewHint': 'Uncheck anything you don\'t want saved.',
-        'saveVoice': 'Save Voice Profile',
-        'savingVoice': 'Saving your voice profile…',
-        'savedVoice': 'Voice profile saved',
-        'voiceLater': 'Set Up My Voice Later',
-        'keep': 'Save Selected Answers',
-        'without': 'Continue Without Saving Answers',
-        'savedMemories': 'Your memories are saved',
-        'short': 'We need a little more audio. Add one more sentence; your earlier answers are safe.',
-        'addSample': 'Add Another Sentence',
-        'uploadError': 'Your voice profile could not be saved. Retry with the same recording, or set it up later.',
-        'memoryError': 'Some answers could not be saved. Saved items are safe; retry to save the rest.',
-        'transcriptionError': 'We could not transcribe that answer. Try again, keep speaking, or skip this question.',
-        'noMemories': 'You can tell Omi more about yourself whenever you like.',
-        'voiceOnlyHint': 'You can skip any personal prompt and talk about something else.',
-        'goalPrompt': 'Right now my number one goal is to ___.',
-        'savedGoal': 'Your goal is saved',
-        'goalError':
-            'Your goal could not be saved. Retry to save the same goal without duplicating it. Any memories already saved are safe.',
-        'goalLong': 'Shorten your goal to 500 characters or fewer, then try again.',
-        'voiceUnavailable':
-            'Voice setup is temporarily unavailable. Saved answers are safe. Retry, or continue and set up your voice later.',
-        'saveFinish': 'Save and Finish',
-        'retryRemaining': 'Retry Remaining',
-        'saveHint': 'Saves your voice profile and checked answers.',
-        'savedAll': 'Your introduction is saved.',
-        'continueSaved': 'Continue With What Is Saved',
-        'reviewAnswers': 'Review Answers',
-        'originalGoal': 'Use Original Wording',
-        'savingAnswers': 'Saving your answers…',
-        'other': '',
-      },
-    );
-    return '$_temp0';
-  }
 
   @override
   String voiceRecognitionStatus(String status) {
@@ -10862,11 +10802,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get speakerTagPromptPlayClip => 'クリップを再生';
 
   @override
-  String speakerTagPromptProgress(int current, int total) {
-    return '$current/$total';
-  }
-
-  @override
   String get speakerTagPromptSaveVoicesTitle => '名前を付けた人の声を記憶する';
 
   @override
@@ -11667,12 +11602,6 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => '人を選択';
-
-  @override
-  String get cleanUpEllipsis => '整理…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -11865,6 +11794,19 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String siriShortcutsSearchHint(String searchPhrase) {
     return ' 「$searchPhrase for what I did today」と言うこともできます。';
+  }
+
+  @override
+  String get updateOmi => 'Omiを更新';
+
+  @override
+  String updateVersionReady(String version) {
+    return 'バージョン$versionの準備ができました';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $versionの準備ができました';
   }
 
   @override
@@ -13194,6 +13136,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paywallTrialFeatureModels => '最新のAIモデル';
 
   @override
+  String get paywallTrialProofLabel => '利用者の声';
+
+  @override
   String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
 
   @override
@@ -13201,11 +13146,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get paywallTrialBilledYearly => '年額課金';
-
-  @override
-  String paywallTrialSaveAmount(String amount) {
-    return '$amountお得';
-  }
 
   @override
   String paywallTrialCta(String price) {
@@ -13239,9 +13179,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get connectAnAgent => 'エージェントを接続';
-
-  @override
-  String get connectAnAgentSubtitle => 'Claude、ChatGPT、Codex などのエージェント用セットアップ用プロンプトを取得';
 
   @override
   String syncCardSyncingAmount(String amount) {
@@ -13285,13 +13222,13 @@ class AppLocalizationsJa extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'このスマホで待機中';
 
   @override
-  String get syncDetailsTranscribing => 'アップロード済み、サーバー待ち';
+  String get syncDetailsTranscribing => '文字起こし中';
 
   @override
   String get syncDetailsAudioFiles => '音声ファイル';
 
   @override
-  String get syncDetailsServerJobs => 'サーバージョブ (完了 / 合計)';
+  String get syncDetailsUploadedFilesAwaitingResults => '結果待ちのアップロード済みファイル';
 
   @override
   String get syncDetailsCopy => 'サポート用に詳細をコピー';
@@ -13412,12 +13349,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get onboardingPermissionTapToFix => 'タップして修正';
 
   @override
-  String get homePendingTitle => '会話を準備中';
-
-  @override
-  String get homePendingCatchingUp => '以前の音声を処理中';
-
-  @override
   String get onTheWayTitle => '準備中';
 
   @override
@@ -13482,27 +13413,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get activityAttentionSemantics => 'アクティビティ、要対応';
 
   @override
-  String get connectAgentHeadline => 'OmiのメモリをChatGPTやAIエージェントで使う';
-
-  @override
-  String get connectAgentIntro => '一度接続するだけ。あとは会話、記憶、タスクについて質問できます。';
-
-  @override
-  String get connectAgentOneTap => 'ワンタップ';
-
-  @override
-  String get connectAgentComputerAgents => '専用コンピューターを持つエージェント';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle => 'プロンプトを1つコピーするだけ。Omiがそのエージェント専用のキーを作成し、安全に送信します。';
-
-  @override
-  String get connectAgentOtherAgent => 'その他のエージェント';
-
-  @override
-  String get connectAgentKeyActive => 'キー有効';
-
-  @override
   String connectAgentLastUsed(String time) {
     return '最終使用: $time';
   }
@@ -13520,25 +13430,13 @@ class AppLocalizationsJa extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPTを接続';
 
   @override
-  String get connectChatGptSubtitle => '約30秒で完了します。ChatGPT内で承認すると、スマホでもパソコンでも使えます。';
-
-  @override
   String get connectChatGptStepOpen => 'ChatGPTでOmiを開きます';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPTがOmiアプリのページを直接開きます。';
 
   @override
   String get connectChatGptStepApprove => '「接続」をタップしてOmiにサインイン';
 
   @override
-  String get connectChatGptStepApproveBody => 'ここで使っているのと同じアカウントを使ってください。';
-
-  @override
   String get connectChatGptStepReturn => 'Omiに戻る';
-
-  @override
-  String get connectChatGptStepReturnBody => '接続は自動で確認されます。';
 
   @override
   String get openChatGpt => 'ChatGPTを開く';
@@ -13576,24 +13474,9 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'プロンプトを1つ貼り付けるだけ。$nameが自分のコンピューターでOmiを設定します。';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle => 'プロンプトを1つ貼り付けるだけ。エージェントが自分のコンピューターでOmiを設定します。';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return 'キー「$name」を作成しました';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'プロンプトに含まれるのはキーそのものではなく、使い切りのリンクです。開けるのは1回だけで、1時間で期限切れになります。キーはここからいつでも取り消せます。';
-
-  @override
-  String get connectAgentPreparing => 'キーと安全なリンクを作成中…';
 
   @override
   String get connectAgentPrepareFailed => 'キーを作成できませんでした。接続を確認して、もう一度お試しください。';
@@ -13602,16 +13485,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get copyPrompt => 'プロンプトをコピー';
 
   @override
-  String get connectAgentNewLink => 'リンクの期限切れ？新しく作成';
-
-  @override
   String connectAgentActiveTitle(String name) {
     return '$nameは接続済み';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$nameはOmiキーを保持しています。取り消すとアクセスを停止できます。いつでも再接続できます。';
   }
 
   @override
@@ -13625,40 +13500,10 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'この会話について質問';
-
-  @override
-  String get askAboutConversationSubtitle => '質問を入力した状態でChatGPTを開きます。会話はOmi経由で参照されるので、文字起こしを貼り付ける必要はありません。';
-
-  @override
-  String get askYourQuestion => '質問';
-
-  @override
-  String get askSuggestFollowUp => 'この会話をもとにフォローアップメールの下書きを作って。';
-
-  @override
-  String get askSuggestCommitments => 'この会話で何を約束した？';
-
-  @override
-  String get askSuggestDoc => 'この会話を短いドキュメントにまとめて。';
-
-  @override
-  String get askInChatGpt => 'ChatGPTに質問';
-
-  @override
-  String get copyForAnyApp => 'どのアプリでも使えるようにコピー';
-
-  @override
-  String get askConnectChatGptFirst => 'ChatGPTを一度接続すると、会話について質問できます。';
-
-  @override
   String get reconnect => '再接続';
 
   @override
   String get chatGptNeedsReconnect => '追加のアクセス権が必要です。再接続して修正してください。';
-
-  @override
-  String get connectAgentWaiting => 'エージェントがキーを使うのを待っています';
 
   @override
   String connectAgentWaitingTitle(String name) {
@@ -13754,6 +13599,15 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get summaryFailedTitle => '要約できませんでした';
+
+  @override
+  String get summaryProviderQuota => 'AIプロバイダーのアカウントにチャージするか、利用枠を確認してください。';
+
+  @override
+  String get summaryProviderRateLimit => 'AIプロバイダーがリクエストの頻度を制限しています。時間をおいて再試行してください。';
+
+  @override
+  String get summaryProviderInvalidKey => '設定でAIプロバイダーのAPIキーを更新してください。';
 
   @override
   String get summaryFailedBody => 'この会話の要約中に問題が発生しました。';
@@ -14294,12 +14148,15 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return '$days日間無料にアップグレードされました';
+    return 'Omi Pro $days日間無料体験';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Omi Pro を $days 日間無料で。請求前にお知らせします。いつでもキャンセルできます。';
+  String get trialUpsellCardNote => '開始するにはカードを登録してください。今日のお支払いはありません。';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days日後、それまでにキャンセルしない限り下記の料金で有料プランが始まります。キャンセルは「設定 > プランと使用状況」から。';
   }
 
   @override
@@ -14373,11 +14230,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get syncRejectionTooLarge => '大きすぎます';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return 'スマホに$duration';
-  }
-
-  @override
   String get syncCardUploadsPaused => 'アップロードは一時停止中です — 自動的に再開されます';
 
   @override
@@ -14409,12 +14261,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'ライブテキストをオンにする';
-
-  @override
-  String get deviceCatchUpOnItsWay => '送信中';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'オンライン時に';
 
   @override
   String get onTheWayUploadsByItself => '自動でアップロードされます。届き次第、会話が追加されます。';
@@ -14552,12 +14398,6 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get dailyRecapsOnHome => 'ホームの日次の要約';
-
-  @override
-  String get dailyRecapsOnHomeDescription => '最新の要約をホームの上部に表示します。';
-
-  @override
   String get yearlySwitchTitle => '年払いに切り替える';
 
   @override
@@ -14625,16 +14465,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get homeStepTranscribing => '文字起こし中…';
-
-  @override
-  String homeRecordingsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count件の録音',
-    );
-    return '$_temp0';
-  }
 
   @override
   String get episodeWritingNotesDetail => '先に文字起こしを仕上げています。このページを離れても大丈夫です。';
@@ -14763,11 +14593,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => '安全に録音しています';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return '$duration を処理中';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'サポート用の詳細';
@@ -15166,6 +14991,9 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get trialChargeDeclinedMessage => 'Omiのプランは開始されませんでした。カードを更新すると有効になります。';
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$planを再開するにはカードを更新してください';
   }
@@ -15229,6 +15057,27 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get syncTooOldExplanation =>
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
+
+  @override
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString分',
+      one: '$limitString分',
+    );
+    return '無料枠を$usedString/$_temp0使用';
+  }
+
+  @override
+  String freeMinutesResets(String date) {
+    return '$dateにリセット';
+  }
 
   @override
   String freeCapTitle(int minutes) {
@@ -15574,6 +15423,22 @@ class AppLocalizationsJa extends AppLocalizations {
   String get firmwareSyncRecordingsFirstMessage => '一部の録音はまだデバイスに残っています。スマートフォンへの同期が完了してから、更新を開始してください。';
 
   @override
+  String get deleteFromServerTitle => 'すべての場所から削除しますか？';
+
+  @override
+  String get deleteFromServerMessage =>
+      'この録音はアップロード済みですが、まだ文字起こしされていません。削除すると Omi のサーバー上のコピーも完全に消去され、文字起こしされることはありません。この操作は元に戻せません。';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'すでに文字起こし済みです。削除するには、その会話を削除してください。';
+
+  @override
+  String get deletedRecordingWillBeProcessed => 'この録音の処理は続行されます。会話が表示されたら削除できます。';
+
+  @override
+  String get deleteRecordingKeepsConversation => 'ここで削除すると、スマートフォン上のコピーが消去されます。文字起こし済みの録音の会話は残ります。';
+
+  @override
   String get batteryRestartToRefresh => 'Omiを再起動して更新';
 
   @override
@@ -15596,7 +15461,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get experimentalDesign => '試験的デザイン';
 
   @override
-  String get experimentalDesignDescription => 'ホームと会話の新しいデザインをリリース前に試せます。';
+  String get experimentalDesignDescription => '新しいデザインをリリース前に試せます。';
 
   @override
   String get endConversationShort => '終了';
@@ -15614,17 +15479,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get storageNotUploadedTitle => '未アップロード';
 
   @override
-  String get storageOnThisPhone => 'このスマホ上';
-
-  @override
-  String get storageOnYourOmi => 'お使いのOmi上';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'このスマホ上 $phone · お使いのOmi上 $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => '削除するとこの音声は完全に失われます。';
 
   @override
@@ -15637,11 +15491,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get storageFreeUpMessage => '文字起こし済みの音声について、スマホ上のコピーを削除します。会話はそのまま残ります。';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$durationの音声を削除しますか？';
-  }
 
   @override
   String get storageDeletePendingMessage => 'この音声はアップロードされていないため復元できません。削除の間、同期は一時停止します。';
@@ -15689,22 +15538,1357 @@ class AppLocalizationsJa extends AppLocalizations {
   String get storageClearFailed => '削除できませんでした。もう一度お試しください。';
 
   @override
-  String get syncDetailsBeingChecked => '記録済みの会話から、確認中';
+  String get syncDetailsBeingChecked => '保存済みの会話のバックアップ';
 
   @override
-  String get deviceCheckingCopies => '確認中';
+  String get consentPromisesTitle => '会話はあなたのものです';
 
   @override
-  String get deviceCheckingCopiesCaption => '記録済みの会話';
+  String get consentPromiseEncrypted => '転送中も保存中も暗号化されます。';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration 確認中';
+  String get consentPromiseOpenSource => 'Omiはオープンソースなので、誰でもその動作を確認できます。';
+
+  @override
+  String get consentPromiseDeleteAnytime => '会話やすべてのデータをいつでも削除できます。';
+
+  @override
+  String get consentPromiseNoTraining => 'AIパートナーがあなたの会話をモデルの学習に使うことはありません。';
+
+  @override
+  String get permissionPrimingBlocked => '設定でオフになっています。使うには設定からオンにしてください。';
+
+  @override
+  String get permissionPrimingNotificationsTitle => 'フォローアップができたらすぐにお知らせ';
+
+  @override
+  String get permissionPrimingNotificationsBody => 'Omiは会話の要約、タスクのリマインダー、アプリからの返信をお知らせします。この設定はいつでも設定から変更できます。';
+
+  @override
+  String get permissionPrimingNotificationsCta => '通知を許可';
+
+  @override
+  String get permissionPrimingNotificationsSample => 'Samとの会話：送信するフォローアップが3件';
+
+  @override
+  String get permissionPrimingLocationTitle => '出来事があった場所を記録';
+
+  @override
+  String get permissionPrimingLocationBody => 'Omiは会話ごとに場所を記録するので、後から場所で検索できます。この設定はいつでも設定から変更できます。';
+
+  @override
+  String get permissionPrimingLocationCta => '位置情報を許可';
+
+  @override
+  String get permissionPrimingLocationSample => 'Samとコーヒー · ダウンタウン';
+
+  @override
+  String get permissionPrimingBackgroundTitle => 'Omiをバックグラウンドで動作させる';
+
+  @override
+  String get pairingHavingTrouble => 'お困りですか？';
+
+  @override
+  String get pairingHoldCloseTitle => 'Omiをスマートフォンに近づけてください';
+
+  @override
+  String get pairingLookingForOmi => 'Omiを探しています…';
+
+  @override
+  String get pairingConnecting => '接続中…';
+
+  @override
+  String get pairingConnected => '接続済み';
+
+  @override
+  String get pairingClosedCheckLight => 'ランプが点いていませんか？ボタンを1回押して電源を入れてください。';
+
+  @override
+  String get pairingClosedCheckCharge => 'まだ点灯しませんか？数分間充電してください。';
+
+  @override
+  String get pairingClosedCheckNear => 'デバイスをスマートフォンの近くに置いて、もう一度お試しください。';
+
+  @override
+  String get pairingPickerClosed => 'ペアリング画面が閉じられました。';
+
+  @override
+  String get pairingReadyTitle => 'Omiの準備ができました';
+
+  @override
+  String get firstMemoryListeningDevice => 'Omiで聞き取り中';
+
+  @override
+  String get firstMemoryListeningPhone => 'スマートフォンで聞き取り中';
+
+  @override
+  String get firstMemoryMicrophoneNeeded => 'Omiがあなたの声を聞くにはマイクが必要です。';
+
+  @override
+  String get firstMemoryAllowMicrophone => 'マイクを許可';
+
+  @override
+  String get firstMemoryCouldNotStart => 'Omiは聞き取りを開始できませんでした。今はこの手順をスキップできます。';
+
+  @override
+  String get firstMemoryFreeTalkTitle => '今週のことをOmiに話しましょう';
+
+  @override
+  String get firstMemoryFreeTalkDevice => 'そのまま話してください。Omiはすでに聞いているので、ボタンを押す必要はありません。';
+
+  @override
+  String get firstMemoryFreeTalkPhone => 'そのまま話してください。今はスマートフォンを通してOmiが聞いています。';
+
+  @override
+  String get firstMemoryFreeTalkHints => 'たとえば、取り組んでいること、趣味、今週会う人など。';
+
+  @override
+  String get firstMemoryTranscriptPlaceholder => '話すと、ここに言葉が表示されます。';
+
+  @override
+  String get pairingAddDevice => 'デバイスを追加';
+
+  @override
+  String get pairingAddDeviceHint => 'デバイスの電源を入れてスマートフォンに近づけ、［デバイスを追加］をタップしてください。';
+
+  @override
+  String get pairingLookingForDevice => 'デバイスを探しています…';
+
+  @override
+  String get pairingConnectFailed => '接続できませんでした。ランプが赤色で、デバイスがスマートフォンのすぐそばにあることを確認するか、別のデバイスを選択してください。';
+
+  @override
+  String get pairingPickerUnavailable => 'ペアリング画面を開けませんでした。少し待ってからもう一度お試しください。';
+
+  @override
+  String get pairingSetupFailed => '設定を完了できませんでした。デバイスをスマートフォンの近くに置いて、もう一度お試しください。';
+
+  @override
+  String get deviceOnboardingSkipStep => 'この手順をスキップ';
+
+  @override
+  String get voiceProfileNotesOnTheWay => 'メモをホームに送信しています';
+
+  @override
+  String get voiceProfileRecordingInProgress => 'Omiは現在会話を録音中です。録音を終了してから、Omiに声を学習させてください。';
+
+  @override
+  String playbackSkipBack(String seconds) {
+    return '$seconds秒戻る';
   }
 
   @override
-  String get onTheWayCheckingTitle => '確認中';
+  String playbackSkipForward(String seconds) {
+    return '$seconds秒進む';
+  }
 
   @override
-  String get onTheWayCheckingFootnote => 'すでにお持ちの会話のコピーです。サーバーが欠落がないことを確認するまでこの端末に残り、その後は自動的に消去されます。';
+  String speakerTalkTime(String duration) {
+    return '発話時間 $duration';
+  }
+
+  @override
+  String speakerClipPlay(String time) {
+    return '$timeからクリップを再生';
+  }
+
+  @override
+  String get speakerClipStop => 'クリップを停止';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return '再生速度を$speedに変更';
+  }
+
+  @override
+  String get deviceCatchUpFromOmi => 'Omiから';
+
+  @override
+  String get deviceNotUploading => 'アップロードできません';
+
+  @override
+  String get deviceSafeOnPhone => 'このスマートフォンに保存済み';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '$durationをアップロード中';
+  }
+
+  @override
+  String get onTheWayMovingFromOmi => 'Omiからこのスマートフォンに音声を転送中です。音声が届くと会話が順次反映されます。';
+
+  @override
+  String get uploadsNotGoingThrough => 'アップロードできません';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件の録音はこのスマートフォンに保存されています。Omiが自動で再試行します。',
+      one: '録音1件はこのスマートフォンに保存されています。Omiが自動で再試行します。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'アップロードできませんでした';
+
+  @override
+  String get localAudioKeepRecent => '過去7日間';
+
+  @override
+  String get localAudioKeepAlways => '常に';
+
+  @override
+  String get localAudioKeepRecentSubtitle => '最近の会話をすぐに再生できます。最大2 GB。';
+
+  @override
+  String get localAudioKeepAlwaysSubtitle => 'すべての録音がこのスマートフォンに保存されます。';
+
+  @override
+  String get syncCardNoNewRecordings => '同期する新しい録音はありません';
+
+  @override
+  String get deviceAlsoCatchingUp => 'Omiから転送中';
+
+  @override
+  String localAudioKeepDays(int days) {
+    return '$days日間';
+  }
+
+  @override
+  String get localAudioKeepUntilDeleted => '削除するまで';
+
+  @override
+  String get localAudioKeepCurrentSubtitle => '現在の設定です。変更するには、下から選択してください。';
+
+  @override
+  String get localAudioKeepRecentConfirmTitle => '過去7日分だけを保存しますか？';
+
+  @override
+  String get localAudioKeepRecentConfirmMessage => '7日より古い音声はこのスマートフォンから削除されます。会話は残り、Omiがクラウドに保存している音声もそのまま残ります。';
+
+  @override
+  String get localAudioKeepRecentConfirmAction => '古い音声を削除';
+
+  @override
+  String homeLockedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件の録音が待機中',
+      one: '1件の録音が待機中',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeLockedSubtitle => '安全に保管中 · ロック解除して読む';
+
+  @override
+  String get homeLockedSubtitleNoPlans => '安全に保管 · 処理にはアップグレード';
+
+  @override
+  String get homeTakingLonger => '通常より時間がかかっています';
+
+  @override
+  String get homeFinishingOpensWhenReady => '準備ができ次第開きます';
+
+  @override
+  String get activityOnThisPhone => 'この端末のみ';
+
+  @override
+  String activityOnThisPhoneSummary(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件の録音（この端末のみに保存）',
+      one: '1件の録音（この端末のみに保存）',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get activityTranscribeAll => 'すべて文字起こし';
+
+  @override
+  String homeRowCouldNotFinish(String title) {
+    return '「$title」を完了できませんでした';
+  }
+
+  @override
+  String get homeRowCouldNotFinishUntitled => '会話を完了できませんでした';
+
+  @override
+  String get homeRecordingCouldNotSend => '録音を送信できませんでした';
+
+  @override
+  String get cancelCheckMyOmi => 'Omiを確認';
+
+  @override
+  String get firstMemoryKeepTalking => '話し続けてください…';
+
+  @override
+  String get firstMemoryGotYourVoice => '声を認識しました';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/月';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return '$percent%お得';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => '保存しました。新しい会話を開始しました。';
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'ミュート / 解除';
+
+  @override
+  String get pairingWakeStepPress => 'Omiが振動するまでボタンを押してください。';
+
+  @override
+  String get pairingWakeStepLight => '赤いランプが点灯または点滅しているか確認してください。赤色は電源が入り、ペアリングできる状態です。すでに赤色なら準備完了です。';
+
+  @override
+  String get pairingWakeStepClose => 'スマートフォンのすぐそばに置いて、続けるをタップしてください。';
+
+  @override
+  String get pairingChooseDifferentDevice => '別のデバイスを選択';
+
+  @override
+  String get pairingStillConnecting => '接続中です… ランプが赤色で、スマートフォンのすぐそばにあることを確認してください。';
+
+  @override
+  String get pairingSwitchingDevice => 'このデバイスの接続を解除しています…';
+
+  @override
+  String get pairingHelpTitle => 'ペアリングのヘルプ';
+
+  @override
+  String get pairingHelpLightTitle => 'ランプの意味';
+
+  @override
+  String get pairingHelpLightRed => '赤色：電源オン、ペアリング可能';
+
+  @override
+  String get pairingHelpLightBlinking => '赤色の点滅：電源オン。スマートフォンが時計を設定するのを待っています';
+
+  @override
+  String get pairingHelpLightBlue => '青色：スマートフォンに接続済み';
+
+  @override
+  String get pairingHelpLightOff => 'ランプが点灯しない：電源オフ、またはバッテリー切れです。数分間充電してください。';
+
+  @override
+  String get pairingHelpPowerTitle => '電源のオン・オフ';
+
+  @override
+  String get pairingHelpTurnOn => '電源オン：Omiが振動するまでボタンを押してください。';
+
+  @override
+  String get pairingHelpTurnOff => '電源オフ：ボタンを3秒間長押ししてください。';
+
+  @override
+  String get pairingHelpWaitAfterOff => '電源を切った直後ですか？再び電源を入れる前に数秒お待ちください。';
+
+  @override
+  String get pairingHelpStillTitle => 'まだ接続できませんか？';
+
+  @override
+  String get pairingHelpKeepClose => 'Bluetoothをオンにして、Omiをスマートフォンのすぐそばに置いてください。';
+
+  @override
+  String get pairingHelpRestart => 'Omiの電源を切って入れ直し、もう一度お試しください。';
+
+  @override
+  String get pairingHelpOtherDevices => '別のデバイスをお使いですか？対応デバイスをすべて見る';
+
+  @override
+  String get connectAgentChatApps => 'チャットアプリ';
+
+  @override
+  String get connectClaudeTitle => 'Claudeを接続';
+
+  @override
+  String get connectClaudeStepCopy => 'Omiのサーバーリンクをコピーします';
+
+  @override
+  String get connectClaudeStepAdd => 'カスタムコネクタに貼り付けます';
+
+  @override
+  String get connectClaudeStepApprove => '「追加」、「接続」の順にタップしてOmiにサインイン';
+
+  @override
+  String get connectClaudeOpen => 'リンクをコピーしてClaudeを開く';
+
+  @override
+  String get disconnectClaude => 'Claudeを切断';
+
+  @override
+  String get disconnectClaudeQuestion => 'Claudeを切断しますか？';
+
+  @override
+  String get disconnectClaudeMessage => 'ClaudeはOmiの記憶、会話、タスクを読み取れなくなります。';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'ClaudeからOAuthクライアントIDを求められた場合は、$clientIdを入力し、クライアントシークレットは空欄にしてください。';
+  }
+
+  @override
+  String get connectAiPromptGearHint => '設定からいつでもChatGPT、Claude、その他のエージェントを連携できます。';
+
+  @override
+  String get recapNotifyTitle => '今日のまとめができました';
+
+  @override
+  String get recapNotifyBody => 'Omiが1日のハイライトや決定事項、タスクをまとめます。通知をオンにすると、まとめができ次第届きます。';
+
+  @override
+  String get recapNotifyAllow => '通知をオンにする';
+
+  @override
+  String get livePreviewLiveTextReason => '話すと、あなたの言葉がリアルタイムで表示されます。';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return '今日始めた場合、初回請求は$date頃';
+  }
+
+  @override
+  String get storageDeleteFromPhone => 'この端末から削除';
+
+  @override
+  String get storageDeleteFromOmi => 'Omiから削除';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'この端末から$durationを削除しますか？';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Omiから$durationを削除しますか？';
+  }
+
+  @override
+  String get pairingYourDevices => 'お使いのデバイス';
+
+  @override
+  String get pairingYourDevicesHint => '接続するデバイスをタップしてください。';
+
+  @override
+  String get pairingDeviceNearby => '近くにあります';
+
+  @override
+  String get pairingDeviceNotNearby => '近くにありません';
+
+  @override
+  String get pairingDeviceChecking => '確認中…';
+
+  @override
+  String get pairingDeviceCurrent => '現在のデバイス';
+
+  @override
+  String get pairingDeviceCouldNotConnect => '接続できませんでした';
+
+  @override
+  String get pairingDeviceOptions => 'デバイスのオプション';
+
+  @override
+  String get pairingRemoveDevice => 'Omiから削除';
+
+  @override
+  String get pairingRemoveDeviceFailed => 'このデバイスを削除できませんでした。もう一度お試しいただくか、「設定」>「Omi」>「アクセサリ」から削除してください。';
+
+  @override
+  String get pairingPairNewDevice => '新しいデバイスをペアリング';
+
+  @override
+  String get pairingNewDeviceHint => '一覧にない場合は、デバイスの電源を入れてスマートフォンの近くに置き、新しいデバイスとしてペアリングしてください。';
+
+  @override
+  String get voiceSetupTitle => 'Omiに声を覚えさせる';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total 完了';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => '音声認識が有効です';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Omiが認識する声: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'あなたの声';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omiはあなたの声を覚えています';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Omiがあなたを他の人と間違えないようにします';
+
+  @override
+  String get voiceSetupCloudAudio => 'クラウド音声';
+
+  @override
+  String get voiceSetupCloudAudioDone => '録音が保存されるので、Omiがそこから学習できます';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omiは保存された録音からそれぞれの声を学習します';
+
+  @override
+  String get voiceSetupRemember => '名前を付けた人の声を記憶する';
+
+  @override
+  String get voiceSetupRememberDone => 'Omiは名前を付けた人の短い音声サンプルを保存します';
+
+  @override
+  String get voiceSetupRememberTodo => 'Omiは誰かに名前を付けると、その人の短い音声サンプルを保存します';
+
+  @override
+  String get voiceSetupTurnOn => 'オンにする';
+
+  @override
+  String get voiceSetupTeach => 'Omiに教える';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'オンにすると、次回Omiが$nameの声を認識できます。';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'クラウド音声がオフです';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omiは保存された録音から声を学習します。クラウド音声をオンにすると、Omiが$nameを認識できます。';
+  }
+
+  @override
+  String get voiceNotSaved => '音声を保存できませんでした';
+
+  @override
+  String get personVoiceSection => '声';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omiは$nameの声を認識しています';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omiは$nameの声を学習中…';
+  }
+
+  @override
+  String get personVoiceNoSample => '音声サンプルがまだありません';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return '会話で$nameにラベルを付けると、Omiが短い音声サンプルを保存します。';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'あと約$seconds s、$nameのはっきりした発話があれば十分です。';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omiには$nameの音声サンプルも必要です。まず「ピープル」で音声設定を完了してください。';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omiには$nameの音声サンプルも必要です。会話でその人にラベルを付けてください。';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return '全員を削除できませんでした: $deleted/$total 人を削除しました。残りはもう一度お試しください。';
+  }
+
+  @override
+  String get voiceProfileEndToTeach => 'Omiは現在会話を録音中です。会話を終了すると、Omiはいつもどおり保存してからあなたの声を聞き取ります。';
+
+  @override
+  String get voiceProfileEndAndTeach => '会話を終了して教える';
+
+  @override
+  String get voiceProfileCouldNotEnd => '会話を終了できませんでした。もう一度お試しください。';
+
+  @override
+  String get voiceSetupReadyEmpty => '会話の中で誰かの名前を言うと、Omiがその人の声を学習します';
+
+  @override
+  String get storageOnThisPhone => 'このスマホ上';
+
+  @override
+  String get storageOnYourOmi => 'お使いのOmi上';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'このスマホ上 $phone · お使いのOmi上 $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$durationの音声を削除しますか？';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return 'スマホに保存中：$duration';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle => '今月のクラウド利用分を超えています。充電中にスマホが無料で文字起こしします。';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'このスマホで文字起こし中…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'スマホでの文字起こしを準備しています';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'スマホでの文字起こしを設定するにはWi-Fiに接続してください';
+
+  @override
+  String get phoneKeptAudioUnsupported => 'このスマホでは文字起こしできません。今月分を使うか、アップグレードしてください。';
+
+  @override
+  String get processOnPhoneNow => '今すぐスマホで文字起こし';
+
+  @override
+  String get useThisMonthsMinutes => '今月分を使う';
+
+  @override
+  String get phoneKeptUploadStarted => '今月分を使ってアップロード中';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration 待機中';
+  }
+
+  @override
+  String get heldAudioWaitingTitle => '処理待ち';
+
+  @override
+  String get heldAudioWaitingStatus => '処理待ち';
+
+  @override
+  String get heldAudioKeptNotice => 'お使いの端末に保存されています。サーバーでは60日間保管されます。';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'アップグレードして今すぐ処理';
+
+  @override
+  String get cloudHeldAudioBody => '今すぐ処理すると今月分を使い、新しい録音から順に処理します。';
+
+  @override
+  String get cloudHeldAudioProcessing => '処理中';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return '$durationを処理中';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return '$processedを処理中。$leftは今月分では処理できませんでした。';
+  }
+
+  @override
+  String get heldProcessNoMinutes => '今月分の残りはありません';
+
+  @override
+  String get heldProcessNothingWaiting => '処理待ちの録音はありません';
+
+  @override
+  String cloudHeldAudioStatus(String date) {
+    return '$dateに今月の利用分が更新された後、無料で処理されます';
+  }
+
+  @override
+  String heldConversationBody(String date) {
+    return '$dateに今月の利用分が更新された後、無料で処理されます。今月分を使って今すぐ処理するか、アップグレードしてください。';
+  }
+
+  @override
+  String onTheWayCloudHeldSubtitle(String date) {
+    return '$date以降は無料で処理されます。今すぐ処理するにはアップグレードしてください';
+  }
+
+  @override
+  String get onDeviceChargingOnly => '充電中のみダウンロード';
+
+  @override
+  String get onDeviceModelChoice => 'モデル';
+
+  @override
+  String get onDeviceModelChoiceBody => 'モデルごとに対応言語が異なります。ダウンロードされるのは使用するモデルだけです。';
+
+  @override
+  String get onDeviceModelAuto => '自動';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return '自動（$model）';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return '文字起こしの言語に合わせてモデルを選びます。現在は$modelを使用します。';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody => 'ヨーロッパの25言語に対応。英語、スペイン語、フランス語、ドイツ語、イタリア語、ポルトガル語、ポーランド語、オランダ語、ロシア語、ウクライナ語など。';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => '中国語、広東語、日本語、韓国語、英語。';
+
+  @override
+  String get onDeviceModelWhisperSmallBody => '約100言語に対応。他のモデルで使いたい言語に対応していない場合に使用します。';
+
+  @override
+  String get onDeviceModelWhisperBaseBody => '約100言語に対応。より小さく高速ですが、精度は低めです。';
+
+  @override
+  String get onDeviceModelLowMemory => 'このスマートフォンのメモリは6 GB未満のため、大きなモデルの代わりにWhisper baseを使用します。';
+
+  @override
+  String get onDeviceModelSwitchTitle => '音声モデルを切り替えますか？';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return '現在のモデルはこのスマートフォンから削除され、$model（$size）がダウンロードされます。';
+  }
+
+  @override
+  String get onDeviceModelSwitch => '切り替える';
+
+  @override
+  String get firmwareBatteryNeedsCharger => '更新するには、Omiを充電器に置いてください。バッテリー残量の表示が最新でない可能性があります。';
+
+  @override
+  String get pairingDeviceStillConnecting => '接続中です · スマホの近くに置いてください';
+
+  @override
+  String get pairingDeviceTapToRetry => 'タップして再試行';
+
+  @override
+  String get pairingStopConnecting => '接続を停止';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return '近くにない（$count）';
+  }
+
+  @override
+  String get recapRecordedTitle => '録音時間';
+
+  @override
+  String get recapRecordedExplainer => 'このまとめの会話で録音された音声。';
+
+  @override
+  String get recapScreenTimeTitle => 'スクリーンタイム';
+
+  @override
+  String get recapScreenTimeExplainer => 'Mac版Omiから。5分を超える休憩はカウントされません。';
+
+  @override
+  String get recapNoMemories => 'このまとめに新しい記憶はありません。';
+
+  @override
+  String get recapNoTasks => 'このまとめに新しいタスクはありません。';
+
+  @override
+  String get newOwnerOfferTitle => 'お見逃しなく';
+
+  @override
+  String get newOwnerOfferSubtitle => '新規オーナー限定・1回限りの価格で、Omi Proの初年度を始めましょう。';
+
+  @override
+  String get newOwnerOfferPeriod => '初年度';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'その後は$regular/年。いつでもキャンセルできます。';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'オファーは$dateまで';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'オファーを受け取る';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return '本日$priceが請求されます。「設定 > プランと使用状況」でキャンセルしない限り、$regular/年で自動更新されます。';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Proの初年度が$price（$dateまで）';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => '新規オーナー価格の最終日';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Proの初年度$priceの特典は$dateで終了';
+  }
+
+  @override
+  String get connectAgentAdd => 'エージェントを追加';
+
+  @override
+  String get connectAgentAddTitle => 'エージェントを追加';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code、Codex、自分のアシスタント…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'エージェントの名前を入力してください。';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return '$max 文字以内で入力してください。';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => '「(Omi app)」を含まない名前にしてください。';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return '$name という名前のエージェントはすでに接続されています。代わりにリストから開いてください。';
+  }
+
+  @override
+  String get connectAgentKeyCopiedNote => 'キーをコピーしました。エージェントのシークレット用ボールトにのみ貼り付け、その後クリップボードを消去してください。';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'キーそのものをコピーしますか？';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'このキーを持つ人は誰でも、取り消すまで Omi の記憶と会話を読めます。$name のシークレット用ボールトにのみ貼り付け、チャットには絶対に貼り付けないでください。';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'キーをコピー';
+
+  @override
+  String get connectAgentKeyWhat => 'キー';
+
+  @override
+  String get connectAgentYourAgents => 'その他のエージェント';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return '$name の接続を解除しますか？';
+  }
+
+  @override
+  String get connectMuseStepPrompt => 'プロンプトを Muse に貼り付け';
+
+  @override
+  String get connectMuseStepClientId => 'Omi のクライアント ID を入力';
+
+  @override
+  String get connectMuseStepApprove => 'リンクを開いて Omi にサインイン';
+
+  @override
+  String get connectMuseCopyClientId => 'クライアント ID をコピー';
+
+  @override
+  String get connectMuseClientIdWhat => 'クライアント ID';
+
+  @override
+  String get homeAgentCardTitle => '普段使っているAIツールをOmiに接続';
+
+  @override
+  String get onboardingAiToolsTitle => 'どの AI を使っていますか？';
+
+  @override
+  String get onboardingAiToolsOther => 'その他';
+
+  @override
+  String get connectAgentAgents => 'エージェント';
+
+  @override
+  String get connectAgentWaitingToConnect => '接続待ち';
+
+  @override
+  String get connectAgentLinkOnce => 'このリンクは1回のみ使用でき、1時間で期限切れになります。';
+
+  @override
+  String get connectAgentNewLinkShort => '新しいリンク';
+
+  @override
+  String get onboardingAiToolsNone => 'AIツールを使用しない';
+
+  @override
+  String get onboardingAiToolsPick => 'ひとつ選択してOmiに接続してください。';
+
+  @override
+  String get deviceLinkNotConnected => '未接続';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time以降未接続';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$deviceが近くにありません';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => '近くに置くか、充電を確認してください';
+
+  @override
+  String get yourDaysTitle => 'あなたの日々';
+
+  @override
+  String get yourDaysPreviousWeek => '前の週';
+
+  @override
+  String get yourDaysNextWeek => '次の週';
+
+  @override
+  String get yourDaysPreviousMonth => '前の月';
+
+  @override
+  String get yourDaysNextMonth => '次の月';
+
+  @override
+  String get yourDaysLoadFailed => '日々を読み込めませんでした';
+
+  @override
+  String get yourDaysCountsPartial => 'これらの集計には一部の会話が含まれていない可能性があります';
+
+  @override
+  String get yourDaysAskAboutWeek => 'この週について質問';
+
+  @override
+  String get yourDaysTodaySoFar => '今日のこれまで';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return '今夜$timeにまとめ';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'まとめはまだありません';
+
+  @override
+  String get yourDaysWriteRecap => 'まとめを作成';
+
+  @override
+  String get yourDaysWriting => '作成中…';
+
+  @override
+  String get yourDaysNothingRecorded => '録音なし';
+
+  @override
+  String get yourDaysLight => '少ない';
+
+  @override
+  String get yourDaysBusy => '多い';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count日',
+      one: '1日',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'この日々を要約';
+
+  @override
+  String get yourDaysAsk => 'この日々について質問';
+
+  @override
+  String get yourDaysSeeConversations => '会話を表示';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return '私の日々（$range）を要約してください：何が起きて、何を決めて、何がまだ残っているか。';
+  }
+
+  @override
+  String get activityLogTitle => 'アクティビティログ';
+
+  @override
+  String get activityLogChangesTitle => 'Omiが行った変更';
+
+  @override
+  String get activityLogHistoryTitle => '処理履歴';
+
+  @override
+  String get activityLogHistoryEmpty => '表示するものはありません';
+
+  @override
+  String get activityLogAllChanges => 'すべての変更';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count人の人物を整理しました',
+      one: '1人の人物を整理しました',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件の記憶を更新しました',
+      one: '1件の記憶を更新しました',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件のタスクを更新しました',
+      one: '1件のタスクを更新しました',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件のスペルを修正しました',
+      one: '1件のスペルを修正しました',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件の会話を更新しました',
+      one: '1件の会話を更新しました',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件の変更を行いました',
+      one: '1件の変更を行いました',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return '録音 · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dreamが$count人の人物を整理しました',
+      one: 'Dreamが1人の人物を整理しました',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dreamが$count件の変更を行いました',
+      one: 'Dreamが1件の変更を行いました',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'この電話のみの録音が$count件',
+      one: 'この電話のみの録音が1件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return '$dateまでに送信';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'タップして再試行';
+
+  @override
+  String get phoneOnlyRecordingPaused => '録音を一時停止中';
+
+  @override
+  String get phoneOnlySheetTitle => 'この電話のみ';
+
+  @override
+  String get phoneOnlySheetBody => 'Omiは60日前までの音声を文字起こしできます。';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '残り$count日',
+      one: '残り1日',
+      zero: '最終日',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'すべて文字起こし';
+
+  @override
+  String get phoneOnlyTranscribeBoth => '両方を文字起こし';
+
+  @override
+  String get phoneOnlyRemindLater => '3日後にリマインド';
+
+  @override
+  String get phoneOnlySaveAudio => '音声を保存';
+
+  @override
+  String get phoneOnlySaveAll => 'すべて保存';
+
+  @override
+  String get phoneOnlySaveFailed => '音声を保存できませんでした。';
+
+  @override
+  String get phoneOnlyTooOld => '文字起こしの期限を過ぎています';
+
+  @override
+  String get yourDaysAskWeekDraft => '今週を要約して';
+
+  @override
+  String get yourDaysAskDaysDraft => 'これらの日を要約して';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '他$count件',
+      one: '他1件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get connectAgentIntroTitle => 'OmiをAIエージェントに接続';
+
+  @override
+  String get onboardingAiToolsMemoryTitle => 'あなたのAIに記憶を持たせましょう';
+
+  @override
+  String get onboardingAgentExample1 => 'プリヤさんが木曜までにHalvorsenの請求書を希望しています。下書きしますか？';
+
+  @override
+  String get onboardingAgentExample2 => 'マーカスさんは料金の打ち合わせを火曜10時に希望しています。招待を送りますか？';
+
+  @override
+  String get onboardingAgentExample3 => 'ダナさんいわく、契約更新はオンボーディングの改善次第です。返信案を作りますか？';
+
+  @override
+  String get onboardingAgentExample4 => 'リナさんから、合宿先はアッシュビルに変更とのことです。ホテルを取り直しますか？';
+
+  @override
+  String get onboardingAgentExample5 => 'ジュンさんがAcmeとの通話前にセキュリティ質問票を必要としています。着手しますか？';
+
+  @override
+  String get onboardingAgentExample6 => 'イネスさんいわく、取締役会が欲しいのは売上でなく解約データです。集計し直しますか？';
+
+  @override
+  String get onboardingAgentExample7 => 'トムさんが1対1の面談を水曜に変更し、その前にロードマップ案を希望しています。';
+
+  @override
+  String get onboardingAgentExample8 => 'ケンジさんは14日までに面接候補を5人に絞りたいそうです。候補を選びますか？';
+
+  @override
+  String get onboardingAgentExample9 => '通話後に試験導入の料金についてベンさんに返事する約束でした。返信案を作りますか？';
+
+  @override
+  String get onboardingAgentExample10 => 'ローザさんのチームは月曜のレビュー前に移行計画書が必要です。';
+
+  @override
+  String get onboardingAgentExample11 => '土曜はミアさんの誕生日。話に出ていた青いジャケットを探しますか？';
+
+  @override
+  String get onboardingAgentExample12 => 'おばあさまは6月で90歳です。誕生日の週に電話するようお知らせしますか？';
+
+  @override
+  String get onboardingAgentExample13 => 'ジョナさんが誕生日に赤いロボット工作キットを欲しがっています。探しますか？';
+
+  @override
+  String get onboardingAgentExample14 => 'ケイコさんの発表会は木曜18時です。同時刻の通話をずらしますか？';
+
+  @override
+  String get onboardingAgentExample15 => '金曜にラヴィさんの姉妹が来ます。4人分の夕食の案を出しますか？';
+
+  @override
+  String get onboardingAgentExample16 => '記念日は14日です。マレンさんはレコードプレーヤーが欲しいと言っていましたね。';
+
+  @override
+  String get onboardingAgentExample17 => 'ハナさんがサワードウの種の作り方を知りたがっています。送りますか？';
+
+  @override
+  String get onboardingAgentExample18 => 'お母さまは4月で60歳です。京都旅行の計画を立て始めますか？';
+
+  @override
+  String get onboardingAgentExample19 => 'ヌールさんにイードの写真を送る約束でした。今共有しますか？';
+
+  @override
+  String get onboardingAgentExample20 => 'デヴさんは金曜9:40に到着します。迎えに行く予定を入れますか？';
+
+  @override
+  String get onboardingAgentExample21 => '水道業者は火曜の8〜12時に来ます。午前中の予定を空けておきますか？';
+
+  @override
+  String get onboardingAgentExample22 => '整備士によると、ブレーキは3月までに交換で640ドルです。リマインダーを設定しますか？';
+
+  @override
+  String get onboardingAgentExample23 => 'オカフォー先生によると、遠足の書類は月曜が締切です。リマインダーを設定しますか？';
+
+  @override
+  String get onboardingAgentExample24 => '大家さんによると、2月1日から家賃は1,850ドルです。通知日を確認しますか？';
+
+  @override
+  String get onboardingAgentExample25 => '卵とオーツミルクが切れたと言っていましたね。両方リストに追加しますか？';
+
+  @override
+  String get onboardingAgentExample26 => '窓口の担当者によると、パスポートは5月に期限切れです。更新手続きを始めますか？';
+
+  @override
+  String get onboardingAgentExample27 => 'ピアノは毎週木曜16:15に変更です。マヤさんのお迎えもずらしますか？';
+
+  @override
+  String get onboardingAgentExample28 => '獣医さんによると、ビスケットの予防接種は3月3日です。予約しますか？';
+
+  @override
+  String get onboardingAgentExample29 => '許可申請の窓口は金曜16時に閉まります。木曜に行きますか？';
+
+  @override
+  String get onboardingAgentExample30 => '会計士から領収書を1月31日までにとのことです。フォルダを作りますか？';
+
+  @override
+  String get onboardingAgentExample31 => 'ポルトガル語を学びたいと言っていましたね。毎日10分取りますか？';
+
+  @override
+  String get onboardingAgentExample32 => '5番街のラーメン屋が街で一番おいしいと言っていましたね。保存しました。';
+
+  @override
+  String get onboardingAgentExample33 => '今週はマラソンの話が3回出ました。練習メニューを作りますか？';
+
+  @override
+  String get onboardingAgentExample34 => '3人が同じ京都の本を勧めてくれました。読書リストに追加しました。';
+
+  @override
+  String get onboardingAgentExample35 => 'お父さまに折り返すと言っていましたね。日曜に20分取りますか？';
+
+  @override
+  String get onboardingAgentExample36 => '歩いて帰る途中に出た「ロビーに小さな図書コーナーを作る」案を保存しました。';
+
+  @override
+  String get onboardingAgentExample37 => '木曜にマヤさんに求人のことを聞く予定ですね。準備メモを作りますか？';
+
+  @override
+  String get onboardingAgentExample38 => '講義の要点3つと、あなたがした質問をまとめました。見ますか？';
+
+  @override
+  String get onboardingAgentExample39 => '夕食のとき、リスボンに行ったのは2018年でなく2019年と言っていましたね。確認しますか？';
+
+  @override
+  String get onboardingAgentExample40 => '散歩中にジェンさんにレシピを送る約束をしましたね。今送りますか？';
+
+  @override
+  String get onboardingAgentExample41 => '娘さんが月について3回質問していました。子ども向けの答えを考えますか？';
+
+  @override
+  String get onboardingAgentExample42 => '工事業者さんを「バンに乗ってる人」と呼んでいましたね。電話番号を表示しますか？';
+
+  @override
+  String get onboardingAgentExample43 => '廊下で「木曜に予算をもう一度見よう」と話していましたね。カレンダーに入れますか？';
+
+  @override
+  String get onboardingAgentExample44 => '土曜の5kmランは予定どおりですか？ 6:30にお知らせしますか？';
+
+  @override
+  String get onboardingAgentExample45 => 'ベルリン行きは中止だとアナさんに伝えましたね。ホテルの仮予約を取り消しますか？';
+
+  @override
+  String get onboardingAgentExample46 => 'タイ料理店は10時閉店だと言っていましたね。今は9:40です。先に電話しますか？';
+
+  @override
+  String get onboardingAgentExample47 => 'バジルがしおれていると言っていましたね。水やりをお知らせしますか？';
+
+  @override
+  String get homeListeningHintMessage => 'いつも通り話してください。話し終えて数分後に要約が表示されます。';
+
+  @override
+  String get homeSampleConversationTitle => 'Omiとの最初の1日';
+
+  @override
+  String get homeSampleConversationLabel => 'サンプル';
+
+  @override
+  String get homeSampleConversationSummary => '歯医者から、木曜日のクリーニングの予約を変更したいと連絡がありました。金曜日の10時が空いていて、水曜日までに折り返せば確保してくれます。';
+
+  @override
+  String get homeSampleConversationTask => '水曜日までに歯医者に電話して金曜日10時を確定する';
+
+  @override
+  String get homeSampleConversationLine1 => 'こんにちは、歯科医院です。木曜日のクリーニングの予約を変更させていただけますか。';
+
+  @override
+  String get homeSampleConversationLine2 => '金曜日なら大丈夫かもしれません。確認して折り返します。';
+
+  @override
+  String get homeSampleConversationLine3 => 'わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。';
 }

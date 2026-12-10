@@ -195,6 +195,22 @@ def test_standalone_pusher_reconciles_non_secret_config_before_preflight():
     assert "secrets." not in reconcile
 
 
+def test_rendered_prod_pusher_carries_only_admitted_firestore_switches(preflight: SimpleNamespace):
+    deployment = preflight.rendered_pusher_deployment("prod")
+    literals = preflight.literal_pusher_values(deployment)
+    expected = {
+        "PUSHER_CREATOR_FILTER_FIRST": "true",
+        "LISTEN_LIFECYCLE_EPOCH": "on",
+        "LIVE_PRIVACY_LEASE": "shadow",
+        "LIVE_PRIVACY_LEASE_SERVE_PERCENT": "0",
+        "LIVE_PRIVACY_LEASE_TOMBSTONES": "false",
+    }
+    assert {key: literals.get(key) for key in expected} == expected
+    entries = preflight.pusher_env_entries(deployment)
+    assert "BATCH_READY_COUNT_CAP_ENABLED" not in entries
+    assert "DELETION_MARKER_FOUND_CACHE" not in entries
+
+
 def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: SimpleNamespace):
     deployment = preflight.rendered_pusher_deployment("dev")
     expected, literals, clear_historical_secret = preflight.dev_pusher_binding_contract()
@@ -205,20 +221,24 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
     assert {name: preflight.literal_pusher_values(deployment)[name] for name in literals} == literals
     assert literals == {
         "EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED": "true",
-        "HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED": "true",
-        "EPISODE_COMPOSER_CONTEXT_ENABLED": "true",
-        "EPISODE_COMPOSER_DETAIL_ENABLED": "true",
-        "EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED": "true",
-        "EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED": "true",
-        "EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED": "true",
-        "EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED": "true",
-        "EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED": "false",
         "HOME_SETTLED_EMPTY_WIRE_ENABLED": "true",
         "CONVERSATION_NOTES_SCALED_DETAIL_ENABLED": "true",
         # Dev-only canary (lead2 2afa3e); prod stays "0".
         "PUSHER_STORAGE_PCM_BUDGET_MB": "512",
+        # SCA-6366: the listen lifecycle epoch ships on (kill switch: shadow or off).
+        "LISTEN_LIFECYCLE_EPOCH": "on",
+        # SCA-3508 L1 ships shadow; tombstone reuse and found-status caching ship off.
+        "LIVE_PRIVACY_LEASE": "shadow",
+        "LIVE_PRIVACY_LEASE_SERVE_PERCENT": "0",
+        "LIVE_PRIVACY_LEASE_TOMBSTONES": "false",
+        "DELETION_MARKER_FOUND_CACHE": "false",
+        "BPP_FENCE_PRECONDITION_EXEMPT": "true",
         "CONVERSATION_TERMINAL_FAMILY_MODE": "on",
+        "BPP_FENCE_PRECONDITION_EXEMPT": "true",
+        "PUSHER_CREATOR_FILTER_FIRST": "true",
         "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED": "true",
+        "BPP_FENCE_PRECONDITION_EXEMPT": "true",
+        "BATCH_READY_COUNT_CAP_ENABLED": "true",
         "SYNC_RECORD_COVERAGE_WAIT_MEMO": "true",
         "SYNC_RECORD_WAIT_MEMO_FIRST": "true",
         "SYNC_RECORD_DECODE_FAILURE_MEMO": "true",
@@ -253,11 +273,8 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "PLAYBACK_ON_DEMAND_ENABLED": "true",
         "AUDIO_ARCHIVE_LIVE_ENABLED": "true",
         "AUDIO_ARCHIVE_READ_ENABLED": "true",
-        "AUDIO_ARCHIVE_STOP_PCM_ENABLED": "false",
-        "AUDIO_ARCHIVE_SYNC_ENABLED": "false",
         "AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED": "false",
         "AUDIO_ARCHIVE_PERCENT": "0",
-        "AUDIO_ARCHIVE_STOP_PCM_PERCENT": "0",
         "AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT": "0",
         "BUCKET_AUDIO_DERIVED": "",
         "ACTION_ITEM_REFRESH_PRESERVE_ENABLED": "true",
@@ -275,6 +292,8 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "CONVERSATION_SMART_MERGE_FLATTEN_ENABLED": "true",
         "OMI_SHAPED_AGENT_MODE": "on",
         "CAPTURE_GROUP_CONTAINMENT_MODE": "off",
+        "NOTES_PACKET_V2_MODE": "off",
+        "CALLS_RECAP_MODE": "off",
         "CLIENT_SUMMARIES_AT_CAP_ENABLED": "true",
         "FIRESTORE_READ_LEVERS": '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
         "FSR_QUEUE_AGE_PUBLISHER": "0",
@@ -300,6 +319,8 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "MEETING_NOTES_EVIDENCE_WAIT_SECONDS": "25",
         "MEMORY_ENABLED": "on",
         "OMI_CUSTOMER_DATA_PROJECT": "based-hardware",
+        # SCA-6184: dev Pusher reads the single-region Firestore data plane (#27379).
+        "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID": "omi-uc1",
         "OMI_ENV_STAGE": "dev",
         "OMI_LLM_CHAT_AGENT_ROUTE": "gateway",
         "OMI_LLM_GATEWAY_ALLOW_DIRECT_MODEL_EXCEPTION": "false",

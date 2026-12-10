@@ -85,14 +85,15 @@ and matching it to a person the account has named, is a later step in the
 backend. It compares voice vectors that production gets from the diarizer
 service's `/v2/embedding` route.
 
-With the model runtime and the token in place the stack runs that route as the
+With the model runtime in place the stack runs that route as the
 `voice-embedding` process: production's handler and pinned model
-(`backend/diarizer/embedding.py`), on CPU, on loopback only. The model is
+(`backend/diarizer/embedding.py`), on CPU, on loopback only. That model is
+public, so it needs no Hugging Face token (the batch worker's does). It is
 downloaded on its first start; until it is loaded, callers get the same
 "unavailable" answer as without it. Without the runtime the route is
 unreachable and every unit keeps its own speaker numbers, so a conversation
 shows a new speaker every few seconds. `make dev-parity` says which of the two
-you have.
+you have. The default stack runs the same process under `OMI_LOCAL_STT=parakeet`.
 
 The whole-conversation second pass (`HOSTED_DIARIZATION_API_URL`) is not served
 locally.

@@ -69,6 +69,15 @@ def _driver(
 
 
 _driver(
+    'llm_gateway.gateway.notes_result_sweep.sweep_expired_notes_results',
+    neutrals={'now': NOW},
+    patchers=(lambda _: unittest.mock.patch.dict(os.environ, {'LLM_GATEWAY_NOTES_RESULT_SWEEP_ENABLED': 'on'}),),
+    profile='maintenance-keyed-notes-payload-expiry',
+    serving=False,
+)
+
+
+_driver(
     'utils.batch_pipeline.record_seal_nojob.discover',
     domains={'after': [None, f'users/{UID}/conversations/record']},
     neutrals={'limit': (128, 'bounds the operator discovery page only')},
@@ -471,7 +480,10 @@ COVERED_BY['utils.other.list_budget.budgeted_stream_list'] = CoveredByEntry(
 _driver(
     'utils.other.list_budget.budgeted_stream_iter',
     base={'query': ref_collection(f'users/{UID}/memory_items'), 'budget': None},
-    neutrals={'retry': (None, 'optional retry override; forwarded to stream, no filter effect')},
+    neutrals={
+        'retry': (None, 'optional retry override; forwarded to stream, no filter effect'),
+        'transaction': (None, 'read snapshot only; forwarded to stream, no filter effect'),
+    },
     profile='request-budgeted-iterator',
 )
 
@@ -524,19 +536,9 @@ def _completed_status_enabled(client):
 
 
 _driver(
-    'utils.sync.completed_status.get_completed_legacy_status',
-    base={'job_id': 'legacy-job', 'uid': UID, 'job': None},
+    'utils.sync.owner_cancel_legacy.find_legacy_content',
+    base={'uid': UID, 'job_id': 'legacy-job'},
     patchers=(_completed_status_enabled,),
-    profile='expired-legacy-handle',
-)
-
-
-_driver(
-    'utils.episodes.home_read.list_episode_window',
-    base={'uid': UID, 'start': T0},
-    domains={'end': (T0, T1)},
-    neutrals={'limit': LIMIT, 'cursor': (None, 'snapshot continuation changes the position only')},
-    profile='request-episode-home',
 )
 
 

@@ -600,6 +600,13 @@ class _StubTaskIntegrationProvider extends ChangeNotifier implements TaskIntegra
 }
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
+  // A paired wearable, so Home's connect-a-device prompt stays out of these layouts.
+  @override
+  bool get hasRememberedDevice => true;
+
   _StubDeviceProvider({this.connected = false});
 
   final bool connected;
@@ -609,6 +616,9 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
 
   @override
   bool get isSyncStalled => false; // The watchdog's stall (#15501) is not under test here.
+
+  @override
+  bool get supportsInteractiveTutorial => false;
 
   @override
   BtDevice? get connectedDevice => null;

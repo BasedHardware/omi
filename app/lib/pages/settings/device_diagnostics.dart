@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:convert';
 import 'dart:io';
@@ -11,13 +12,18 @@ import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:posthog_flutter/posthog_flutter.dart';
+import 'package:omi/services/telemetry/chunk_diagnostics.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/firmware_device_session.dart';
 import 'package:omi/services/wals/ring_custody_export.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/ui/ui.dart';
@@ -25,6 +31,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/share_sheet.dart';
+import 'package:omi/utils/sync/auto_upload_gate.dart';
 
 class DeviceDiagnostics extends StatefulWidget {
   final String deviceId;
@@ -58,6 +65,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     PlatformManager.instance.analytics.track('Diagnostics Opened');
     _loadAll();
     _startRssiStreaming();
+    ChunkDiagnostics.instance.screenOpened();
   }
 
   @override
@@ -132,15 +140,20 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
 
   Future<Map<String, dynamic>> _buildBundle() async {
     final deviceProvider = context.read<DeviceProvider>();
-    final device = deviceProvider.pairedDevice ?? deviceProvider.connectedDevice;
+    final deviceId = widget.deviceId;
+    final paired = deviceProvider.pairedDevice;
+    final connected = deviceProvider.connectedDevice;
+    final pairedMatch = paired?.id == deviceId ? paired : null;
+    final connectedMatch = connected?.id == deviceId ? connected : null;
+    final device = pairedMatch ?? connectedMatch;
     final package = await PackageInfo.fromPlatform();
     final phoneModel = Platform.isIOS
         ? (await DeviceInfoPlugin().iosInfo).utsname.machine
         : (await DeviceInfoPlugin().androidInfo).model;
-    final diagnostics = await _bleHostApi.getDeviceDiagnostics(widget.deviceId);
+    final diagnostics = await _bleHostApi.getDeviceDiagnostics(deviceId);
     Map<String, dynamic> extended = {};
     try {
-      extended = jsonDecode(await _bleHostApi.getExtendedDeviceDiagnostics(widget.deviceId)) as Map<String, dynamic>;
+      extended = jsonDecode(await _bleHostApi.getExtendedDeviceDiagnostics(deviceId)) as Map<String, dynamic>;
     } catch (_) {}
     final disconnects = (extended['disconnect_history_v2'] as List? ?? []).whereType<Map>().toList();
     final since = extended['counters_since'] as num?;
@@ -148,9 +161,16 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     final nowMs = clock.now().millisecondsSinceEpoch;
     final windowStart =
         max(sinceMs ?? nowMs - const Duration(days: 7).inMilliseconds, nowMs - const Duration(days: 7).inMilliseconds);
-    final ringCustody = await exportCurrentRingCustody(widget.deviceId, device?.firmwareRevision);
+    final freshFirmware = await deviceProvider.readFirmwareForDiagnostics(deviceId);
+    final cachedFirmware = device != null && DeviceConnectionFactory.resolveDeviceType(device) == DeviceType.omi
+        ? normalizeOmiFirmwareRevision(connectedMatch?.firmwareRevision) ??
+            normalizeOmiFirmwareRevision(pairedMatch?.firmwareRevision)
+        : device?.firmwareRevision;
+    final firmware = freshFirmware ?? cachedFirmware;
+    final ringCustody = await exportCurrentRingCustody(deviceId, firmware);
+    final hasFirmware = firmware != null && firmware.trim().isNotEmpty && firmware.trim().toLowerCase() != 'unknown';
     return {
-      'device_id': widget.deviceId,
+      'device_id': deviceId,
       'exported_at': DateTime.now().toUtc().toIso8601String(),
       'app_version': package.version,
       'app_build': package.buildNumber,
@@ -159,8 +179,10 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       'phone_model': phoneModel,
       'device_model': device?.modelNumber,
       'hardware_revision': device?.hardwareRevision,
-      'firmware': device?.firmwareRevision,
+      'firmware': firmware,
+      'firmware_source': freshFirmware != null ? 'fresh' : (hasFirmware ? 'cached' : 'unavailable'),
       'ring_custody': ringCustody,
+      ...autoUploadDiagnosticsFields(),
       'timezone_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
       // Live readings, only valid while the link is up: onDeviceDisconnected() forces
       // isCharging false on link loss, so report null (unknown) instead of a stale snapshot.
@@ -286,7 +308,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
             children: [
               Text(context.l10n.deviceDiagnosticsUploadDescription),
               const SizedBox(height: 12),
-              Expanded(child: SingleChildScrollView(child: SelectableText(json))),
+              Expanded(child: SingleChildScrollView(child: PostHogMaskWidget(child: SelectableText(json)))),
             ],
           ),
         ),
@@ -341,7 +363,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       context: context,
       builder: (context) => OmiAlertDialog(
         title: context.l10n.deviceDiagnosticsTicket,
-        content: SelectableText(ticket),
+        content: PostHogMaskWidget(child: SelectableText(ticket)),
         actions: [OmiDialogAction(label: context.l10n.ok, isDefault: true, onPressed: () => Navigator.pop(context))],
       ),
     );
@@ -377,7 +399,8 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PostHogMaskWidget(
+        child: Scaffold(
       appBar: AppBar(
         leading: const OmiBackButton(),
         title: Text(context.l10n.deviceDiagnostics),
@@ -415,7 +438,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
                 ],
               ),
             ),
-    );
+    ));
   }
 
   Widget _buildRightNow() {
@@ -844,9 +867,9 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
 
     // A drop is routine (the pendant buffers audio through the gap, and a missing reconnect time
     // can just mean the app restarted), so only a failed connect keeps a status colour: red within
-    // the verdict's 24-hour window, amber before it.
+    // the verdict's 24-hour window, grey before it.
     final recentFail = isFail && event.timestamp >= clock.now().millisecondsSinceEpoch - 24 * 3600 * 1000;
-    final Color dot = recentFail ? OmiColors.danger : (isFail ? OmiColors.warning : OmiColors.textTertiary);
+    final Color dot = recentFail ? OmiColors.danger : OmiColors.textTertiary;
 
     final metaParts = <String>[];
     if (event.rssiTrend.isNotEmpty) metaParts.add(event.rssiTrend);
@@ -886,7 +909,7 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
             ),
           ),
           if (isFail)
-            _badge(l10n.diagnosticsFailBadge, OmiColors.warning, OmiColors.warning.withValues(alpha: 0.15))
+            _badge(l10n.diagnosticsFailBadge, OmiColors.textSecondary, OmiColors.surface2)
           else if (isManual)
             _badge(l10n.manual, OmiColors.textTertiary, OmiColors.surface2),
         ],
@@ -966,19 +989,17 @@ DiagnosticsSignal diagnosticsSignalFor(int rssi) {
   return DiagnosticsSignal.weak;
 }
 
-/// Excellent and Good are success, Fair is warning, Weak is danger.
+/// Neutral until critical: Weak is danger, every other level the primary text colour.
 @visibleForTesting
 Color diagnosticsSignalColor(int rssi) => switch (diagnosticsSignalFor(rssi)) {
-      DiagnosticsSignal.excellent || DiagnosticsSignal.good => OmiColors.success,
-      DiagnosticsSignal.fair => OmiColors.warning,
+      DiagnosticsSignal.excellent || DiagnosticsSignal.good || DiagnosticsSignal.fair => OmiColors.textPrimary,
       DiagnosticsSignal.weak => OmiColors.danger,
     };
 
-/// Success above 20%, warning at 11–20%, danger at 10% and below.
+/// Neutral above 10%, danger at 10% and below.
 @visibleForTesting
 Color diagnosticsBatteryColor(int level) {
-  if (level > 20) return OmiColors.success;
-  if (level > 10) return OmiColors.warning;
+  if (level > 10) return OmiColors.textPrimary;
   return OmiColors.danger;
 }
 

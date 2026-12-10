@@ -12,11 +12,24 @@ import pathlib
 import re
 import sys
 
-from mercury_costs import days, infra_rows, load_map, spend_saas_rows
+from mercury_costs import (
+    CODING_PLAN_VENDORS,
+    classify,
+    coding_plan_rows,
+    days,
+    infra_rows,
+    load_map,
+    spend_saas_rows,
+)
+import finops_config
 import load_mercury
 
 HERE = pathlib.Path(__file__).resolve().parent
-BASIS = HERE / 'spend_basis.json'
+BASIS: pathlib.Path | None = None
+
+
+def basis_path() -> pathlib.Path:
+    return BASIS if BASIS is not None else finops_config.resolve('spend_basis.json')
 
 
 def read(raw: pathlib.Path, filename: str, default=None):
@@ -140,6 +153,17 @@ def saas_split(rule: dict, day: str, saas_total: float, posthog_bank: float) -> 
     return out
 
 
+def split_coding_plans(split: dict, day: str, daily: float, coding_one_time: dict) -> None:
+    """Move only the named recurring amount; listed one-time coding charges already sit in memo."""
+    recurring = round(max(0.0, daily - one_time_day(coding_one_time, day)), 2)
+    engineering = split["saas_engineering_tooling"]
+    if recurring > engineering:
+        sys.stderr.write(f"WARNING: SaaS coding-plan classification unavailable for {day}: exceeds engineering split\n")
+        return
+    split["saas_engineering_tooling"] = engineering - recurring
+    split["saas_coding_plans"] = recurring
+
+
 def assemble(
     raw: pathlib.Path,
     out: pathlib.Path,
@@ -149,7 +173,7 @@ def assemble(
     basis: dict | None = None,
     mercury_rates: dict | None = None,
 ) -> dict:
-    basis = basis or json.loads(BASIS.read_text())
+    basis = basis or json.loads(basis_path().read_text())
     dates = [day for day in days(start, end) if day <= settled_through]
     rows, detail = [], []
     scopes = defaultdict(set)
@@ -314,9 +338,26 @@ def assemble(
         # history. Offline assembly derives the same rates from the raw window alone.
         rates = mercury_rates or {
             'saas': spend_saas_rows(cash['rows'], window, config),
+            'coding_plans': coding_plan_rows(cash['rows'], window, config),
             'infra': infra_rows(cash['rows'], window, config),
         }
         saas_rule = basis['adjustments']['saas_classes']
+        one_time = saas_rule['one_time']
+        coding_one_time = {
+            **one_time,
+            'charges': [
+                charge
+                for charge in one_time['charges']
+                if one_time.get('exclude')
+                and classify({'kind': 'cardPayment', 'counterpartyName': charge['merchant']}, config)[0]
+                in CODING_PLAN_VENDORS
+            ],
+        }
+        coding_rates = {
+            r['date']: amount(r['amount_usd'])
+            for r in rates.get('coding_plans', [])
+            if r['coverage_days'] == 30 and r['inputs_complete']
+        }
         for kind in ('saas', 'infra'):
             for r in rates[kind]:
                 if r['date'] not in window or r['coverage_days'] < 30 or not r['inputs_complete']:
@@ -335,6 +376,8 @@ def assemble(
                 if split is None:
                     sys.stderr.write('WARNING: SaaS class split unavailable for %s (one-time list > run rate)\n' % day)
                     continue
+                if day in coding_rates:
+                    split_coding_plans(split, day, coding_rates[day], coding_one_time)
                 for line, usd in split.items():
                     add(
                         day,
@@ -377,13 +420,19 @@ def assemble(
             r = by_day.get(day)
             if r is None or 'subscription_fee_usd' not in r:
                 continue  # no charge-type split for the day: unavailable, never a guess
+            recognized = r.get('subscription_fee_recognized_usd')
             add(
                 day,
                 'stripe_fees_subscription',
                 'stripe_api',
                 'measured',
-                r['subscription_fee_usd'],
-                'fees on subscription-invoice charges plus Stripe Billing fees (ruling g)',
+                r['subscription_fee_usd'] if recognized is None else recognized,
+                'fees on subscription-invoice charges plus Stripe Billing fees (ruling g), '
+                + (
+                    'on the charge day (invoice periods unavailable)'
+                    if recognized is None
+                    else 'spread over the billing period each charge paid for, the MRR basis (David 2026-12-04)'
+                ),
             )
             add(
                 day,

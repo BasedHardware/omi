@@ -28,6 +28,7 @@ import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/utils/storefront_region.dart';
 
 class ApiClient {
   static const Duration requestTimeoutRead = Duration(seconds: 30);
@@ -231,6 +232,7 @@ Future<Map<String, String>> buildHeaders({
     'X-Omi-Plan-Identity': '1',
     'X-App-Build': PlatformManager.instance.appBuild,
     appChannelHeader: currentAppChannel().wire,
+    if (storefrontRegion() case final region?) storefrontRegionHeader: region,
     ...fromHeaders,
   };
 
@@ -315,7 +317,6 @@ bool shouldAttachOmiCredentials(String url) {
 /// Central guard for callers that historically requested auth unconditionally.
 /// A custom backend remains credential-free, while explicit calls to an
 /// official Omi authority (such as the agent VM) retain authentication.
-@visibleForTesting
 bool shouldHonorRequestedOmiAuth({required bool requested, required bool customBackendActive, String? url}) {
   if (!requested) return false;
   if (!customBackendActive) return true;
@@ -853,6 +854,7 @@ Future<http.MultipartRequest> _buildMultipartRequest({
   required String method,
   Future<void>? abortTrigger,
   Map<String, File> namedFiles = const {},
+  Map<String, List<int>> wireBytes = const {},
 }) async {
   // Abortable when a trigger is supplied: an abandoned POST (setup deadline
   // expired) must not keep running server-side, or a user retry submits the
@@ -864,6 +866,11 @@ Future<http.MultipartRequest> _buildMultipartRequest({
   request.fields.addAll(fields);
 
   for (var file in files) {
+    final replacement = wireBytes[file.path];
+    if (replacement != null) {
+      request.files.add(http.MultipartFile.fromBytes(fileFieldName, replacement, filename: basename(file.path)));
+      continue;
+    }
     var stream = http.ByteStream(file.openRead());
     var length = await file.length();
     var multipartFile = http.MultipartFile(fileFieldName, stream, length, filename: basename(file.path));
@@ -898,10 +905,17 @@ Future<http.Response> makeMultipartApiCall({
   String method = 'POST',
   UploadProgressCallback? onUploadProgress,
   Map<String, File> namedFiles = const {},
+  Map<String, List<int>> wireBytes = const {},
+  void Function() Function(int bytes)? onAttemptBody,
 }) async {
-  Future<http.StreamedResponse> send(http.MultipartRequest request) {
+  Future<http.Response> send(http.MultipartRequest request) async {
     if (headersAtSend != null) request.headers.addAll(headersAtSend());
-    return _sendMultipartWithProgress(request, onUploadProgress);
+    final finish = onAttemptBody?.call(request.contentLength);
+    try {
+      return await _readMultipartBody(await _sendMultipartWithProgress(request, onUploadProgress));
+    } finally {
+      finish?.call();
+    }
   }
 
   try {
@@ -921,10 +935,10 @@ Future<http.Response> makeMultipartApiCall({
       fileFieldName: fileFieldName,
       method: method,
       namedFiles: namedFiles,
+      wireBytes: wireBytes,
     );
 
-    var streamedResponse = await send(request);
-    var response = await _readMultipartBody(streamedResponse);
+    var response = await send(request);
 
     if (requireAuthCheck && response.statusCode == 401) {
       response = await refreshAndReplayAfter401(
@@ -941,9 +955,9 @@ Future<http.Response> makeMultipartApiCall({
             fileFieldName: fileFieldName,
             method: method,
             namedFiles: namedFiles,
+            wireBytes: wireBytes,
           );
-          streamedResponse = await send(request);
-          return _readMultipartBody(streamedResponse);
+          return send(request);
         },
       );
     }

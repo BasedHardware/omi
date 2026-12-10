@@ -8,10 +8,14 @@ import 'package:omi/widgets/footer_glass.dart';
 /// single button sits in a circle that grows as a whole. The buttons inside paint no circle of
 /// their own.
 class TopBarGlass extends StatelessWidget {
-  const TopBarGlass({super.key, required this.children, this.height = 40});
+  const TopBarGlass({super.key, required this.children, this.height = 40, this.dimmed = false});
 
   final List<Widget> children;
   final double height;
+
+  /// The buttons are shown but cannot be used yet: the surface faded and flat
+  /// ([FooterGlassSurface.dimmed]) and no press bubble. The buttons themselves must be disabled.
+  final bool dimmed;
 
   @override
   Widget build(BuildContext context) {
@@ -28,7 +32,9 @@ class TopBarGlass extends StatelessWidget {
   }
 
   Widget _build(BuildContext context) {
-    if (children.length == 1) return FooterGlassSurface(height: height, circle: true, child: children.single);
+    if (children.length == 1) {
+      return FooterGlassSurface(height: height, circle: true, swell: !dimmed, dimmed: dimmed, child: children.single);
+    }
     // The buttons are drawn over the capsule, not inside it: the capsule clips what it holds (for
     // its blur), and a pressed button's bubble rises past the capsule's edge.
     return Stack(
@@ -36,13 +42,15 @@ class TopBarGlass extends StatelessWidget {
       alignment: Alignment.center,
       children: [
         Positioned.fill(
-          child: Center(child: FooterGlassSurface(height: height, swell: false, child: const SizedBox.expand())),
+          child: Center(
+            child: FooterGlassSurface(height: height, swell: false, dimmed: dimmed, child: const SizedBox.expand()),
+          ),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 2),
           child: Row(
             mainAxisSize: MainAxisSize.min,
-            children: [for (final child in children) GlassPressItem(child: child)],
+            children: [for (final child in children) GlassPressItem(enabled: !dimmed, child: child)],
           ),
         ),
       ],

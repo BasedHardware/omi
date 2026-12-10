@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -21,28 +22,61 @@ import (
 const gateAbandoned queue.Cause = "gate_abandoned"
 
 type config struct {
-	policy                                     queue.Config
-	erase                                      eraseConfig
-	gateway                                    llmgateway.Config
-	databaseURL                                string
-	firestoreProject                           string
-	encryptionSecret                           string
-	healthPort                                 int
-	metricsPort                                int
-	stopTimeout                                time.Duration
-	quietRecovery                              bool
-	summaryRepair                              bool
-	notesDedupe                                bool
-	summaryMaxAge                              time.Duration
-	privateArchive, derivedArchive             string
-	objectBucket, objectKMSKey                 string
-	retractionOrigin, retractionAudience       string
-	episodeIntakeAudience, episodeIntakeCaller string
+	sessionHandler                       http.Handler
+	policy                               queue.Config
+	erase                                eraseConfig
+	intake                               intakeConfig
+	gateway                              llmgateway.Config
+	databaseURL                          string
+	firestoreProject                     string
+	firestoreDatabase                    string
+	encryptionSecret                     string
+	healthPort                           int
+	metricsPort                          int
+	stopTimeout                          time.Duration
+	quietRecovery                        bool
+	summaryRepair                        bool
+	notesDedupe                          bool
+	identityStage                        string
+	summaryLedgerTTL                     time.Duration
+	summaryMaxAge                        time.Duration
+	privateArchive, derivedArchive       string
+	objectBucket, objectKMSKey           string
+	retractionOrigin, retractionAudience string
+	referenceOrigin, referenceAudience   string
+	statusAudience, statusCaller         string
+	syncControlAudience                  string
+	syncAdmissionCaller, syncOperator    string
 }
 
 type lookupEnv func(string) (string, bool)
 
 var projectID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
+
+// prodFirestoreProject and prodNamedDatabases mirror backend/utils/staging_fence.py: a named
+// production database is selectable only in the production project, so a stray or misspelled
+// FIRESTORE_DATABASE_ID fails at startup instead of reading an empty database (SCA-6184).
+const prodFirestoreProject = "based-hardware"
+
+var prodNamedDatabases = map[string]bool{"omi-uc1": true}
+
+// readFirestoreDatabase requires a named database for the production project on real Firestore.
+// docstore.Open treats an empty ID as the default database.
+func readFirestoreDatabase(lookup lookupEnv, project string) (string, error) {
+	raw, _ := lookup("FIRESTORE_DATABASE_ID")
+	database := strings.TrimSpace(raw)
+	if database == "" || database == "(default)" {
+		emulator, _ := lookup("FIRESTORE_EMULATOR_HOST")
+		if project == prodFirestoreProject && emulator == "" {
+			return "", errors.New("FIRESTORE_DATABASE_ID must name a listed production database in based-hardware")
+		}
+		return "", nil
+	}
+	if !prodNamedDatabases[database] || project != prodFirestoreProject {
+		return "", errors.New("FIRESTORE_DATABASE_ID names an unsupported database for FIRESTORE_PROJECT")
+	}
+	return database, nil
+}
 
 func readConfig(lookup lookupEnv, migrate bool) (config, error) {
 	database, _ := lookup("DATABASE_URL")
@@ -65,15 +99,25 @@ func readConfig(lookup lookupEnv, migrate bool) (config, error) {
 	if err := cfg.readEraseConfig(lookup); err != nil {
 		return config{}, err
 	}
+	if err := cfg.readIntakeConfig(lookup); err != nil {
+		return config{}, err
+	}
 	return cfg, nil
 }
 
 func (c *config) readWorkerConfig(lookup lookupEnv) error {
 	c.firestoreProject, _ = lookup("FIRESTORE_PROJECT")
+	stage, _ := lookup("OMI_ENV_STAGE")
+	c.identityStage = strings.ToLower(strings.TrimSpace(stage))
 	c.encryptionSecret, _ = lookup("ENCRYPTION_SECRET")
 	if !projectID.MatchString(c.firestoreProject) {
 		return errors.New("FIRESTORE_PROJECT must be a Google Cloud project ID")
 	}
+	database, dbErr := readFirestoreDatabase(lookup, c.firestoreProject)
+	if dbErr != nil {
+		return dbErr
+	}
+	c.firestoreDatabase = database
 	if err := crypt.Check(c.encryptionSecret); err != nil {
 		return fmt.Errorf("ENCRYPTION_SECRET: %w", err)
 	}
@@ -83,21 +127,23 @@ func (c *config) readWorkerConfig(lookup lookupEnv) error {
 	if err := c.readSummaryRepair(lookup); err != nil {
 		return err
 	}
-	c.episodeIntakeAudience, _ = lookup("WORKER_EPISODE_INTAKE_AUDIENCE")
-	c.episodeIntakeCaller, _ = lookup("WORKER_EPISODE_INTAKE_CALLER")
-	c.episodeIntakeAudience = strings.TrimSpace(c.episodeIntakeAudience)
-	c.episodeIntakeCaller = strings.TrimSpace(c.episodeIntakeCaller)
-	if (c.episodeIntakeAudience == "") != (c.episodeIntakeCaller == "") ||
-		(c.episodeIntakeCaller != "" && !strings.HasSuffix(c.episodeIntakeCaller, ".iam.gserviceaccount.com")) {
-		return errors.New("episode intake requires an OIDC audience and service account email")
-	}
 	if err := c.readFinalizationGateway(lookup); err != nil {
 		return err
 	}
-	return c.readFinalizationAdapters(lookup)
+	if err := c.readFinalizationAdapters(lookup); err != nil {
+		return err
+	}
+	if err := c.readFinalizationReference(lookup); err != nil {
+		return err
+	}
+	if err := c.readFinalizationStatus(lookup); err != nil {
+		return err
+	}
+	return c.readSyncFinalizationControls(lookup)
 }
 
 func (c *config) readFinalizationAdapters(lookup lookupEnv) error {
+	c.summaryLedgerTTL = pipelineLedgerTTL(lookup)
 	if raw, set := lookup("WORKER_QUIET_RECOVERY_ENABLED"); set {
 		enabled, err := strconv.ParseBool(raw)
 		if err != nil {
@@ -157,6 +203,22 @@ func (c *config) readFinalizationAdapters(lookup lookupEnv) error {
 	}
 	c.retractionOrigin, c.retractionAudience = origin, audience
 	return nil
+}
+
+// Match the Python pipeline ledger kill switch and terminal retention bounds.
+func pipelineLedgerTTL(lookup lookupEnv) time.Duration {
+	flag, _ := lookup("PIPELINE_LEDGER")
+	switch strings.ToLower(strings.TrimSpace(flag)) {
+	case "0", "false", "off", "no":
+		return 0
+	}
+	const minimum, maximum = 26 * 60 * 60, 7 * 24 * 60 * 60
+	raw, _ := lookup("PIPELINE_LEDGER_TERMINAL_TTL_SECONDS")
+	seconds, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		seconds = minimum
+	}
+	return time.Duration(max(minimum, min(maximum, seconds))) * time.Second
 }
 
 func (c *config) readObjectLake(lookup lookupEnv) error {

@@ -32,9 +32,15 @@ func Causes() []queue.Cause {
 type CallError struct {
 	Cause  queue.Cause
 	Status int
+	// Transport is "timeout" or "other" for a transport failure, empty otherwise.
+	// It is a closed label, never the underlying error text.
+	Transport string
 }
 
 func (e *CallError) Error() string {
+	if e.Transport != "" {
+		return fmt.Sprintf("llmgateway: %s (status %d, %s)", e.Cause, e.Status, e.Transport)
+	}
 	return fmt.Sprintf("llmgateway: %s (status %d)", e.Cause, e.Status)
 }
 

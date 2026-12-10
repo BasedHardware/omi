@@ -3,7 +3,7 @@
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/foundation.dart' show ChangeNotifier, SynchronousFuture;
+import 'package:flutter/foundation.dart' show ChangeNotifier, SynchronousFuture, ValueListenable, ValueNotifier;
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nested/nested.dart';
@@ -13,12 +13,15 @@ import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/backend/http/api/memories.dart';
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/capture_group.dart';
 import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
+import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/pages/payments/payment_method_provider.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/app_provider.dart';
@@ -28,6 +31,7 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/utils/device.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/providers/folder_provider.dart';
@@ -50,6 +54,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/devices/battery_display_policy.dart';
 
 /// A provider for every type a registered page reads, so any page pumps without a
 /// ProviderNotFoundException. A scenario seeds state by passing its own provider of the same type.
@@ -110,6 +115,33 @@ List<SingleChildWidget> defaultAuditProviders({UsageProvider Function()? usage})
       ChangeNotifierProvider(create: (_) => SpeakerTagPromptsProvider()),
     ];
 
+/// The three things voice learning needs (the owner's own voice, cloud audio, Remember voices), as
+/// the People card, the person page and the tag outcome card read them. Only the two settings
+/// fetchers and writers are local; the providers are the production ones.
+List<SingleChildWidget> auditVoiceSettings({bool ownVoice = true, bool cloudAudio = true, bool rememberVoices = true}) {
+  var remember = rememberVoices;
+  return [
+    ChangeNotifierProvider<UserProvider>(
+      create: (_) =>
+          UserProvider(privateCloudSyncFetcher: () async => cloudAudio, privateCloudSyncSetter: (_) async => true),
+    ),
+    ChangeNotifierProvider<SpeakerTagPromptsProvider>(
+      create: (_) => SpeakerTagPromptsProvider(
+        fetchSettings: () async => ApiSuccess(GeneratedVoiceProfileSettings(saveOtherVoiceProfiles: remember)),
+        updateSettings: ({saveOtherVoiceProfiles, speakerTagPromptsEnabled, required source}) async {
+          remember = saveOtherVoiceProfiles ?? remember;
+          return ApiSuccess(GeneratedVoiceProfileSettings(saveOtherVoiceProfiles: remember));
+        },
+        emit: (_) {},
+      ),
+    ),
+    ChangeNotifierProvider<HomeProvider>(
+        create: (_) => HomeProvider()
+          ..hasSpeakerProfile = ownVoice
+          ..speakerProfileKnown = true),
+  ];
+}
+
 /// A device provider with no BLE behind it.
 class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
   AuditDeviceProvider({
@@ -130,6 +162,11 @@ class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
   bool get isConnected => connected;
   @override
+  bool get supportsInteractiveTutorial =>
+      connectedDevice?.type == DeviceType.omi &&
+      DeviceUtils.isOmiCv1(modelNumber: device?.modelNumber, deviceName: device?.name);
+
+  @override
   BtDevice? get connectedDevice => connected ? device : null;
   @override
   BtDevice? get pairedDevice => device;
@@ -145,6 +182,8 @@ class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {
 
   @override
   bool get batteryReadingStuck => false;
+  @override
+  BatteryHideReason? get batteryHideReason => null;
   @override
   int get settingsBatteryLevel => batteryLevel;
   @override
@@ -219,8 +258,6 @@ class InertSyncProvider extends ChangeNotifier with WalDerivedSyncViews implemen
   List<Wal> get displaySortedWals => const [];
   @override
   bool get isRateLimited => false;
-  @override
-  ({int processed, int total}) get offlineServerProcessingCounts => (processed: 0, total: 0);
   @override
   ({int doneSeconds, int totalSeconds, bool tracked}) get offlineServerProcessingSeconds =>
       (doneSeconds: 0, totalSeconds: 0, tracked: false);
@@ -314,4 +351,45 @@ Future<void> primeNetworkImages(WidgetTester tester, Iterable<String> urls) asyn
       () => OneFrameImageStreamCompleter(SynchronousFuture(ImageInfo(image: tile!.clone()))),
     );
   }
+}
+
+/// The voice step's capture (first run and the voice profile page) "hearing" what a scenario
+/// says, with no audio or network.
+class AuditVoiceCapture implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress {
+  AuditVoiceCapture({required this.device, this.startResult = ActivationStart.listening});
+
+  final bool device;
+  final ActivationStart startResult;
+  final ValueNotifier<String> _live = ValueNotifier('');
+  final ValueNotifier<double> _voice = ValueNotifier(0);
+
+  void say(String text, {required double voice}) {
+    _live.value = text;
+    _voice.value = voice;
+  }
+
+  @override
+  bool get usesDevice => device && startResult == ActivationStart.listening;
+  @override
+  ValueListenable<String> get liveText => _live;
+  @override
+  ValueListenable<String> get heardText => _live;
+  @override
+  ValueListenable<double> get level => ValueNotifier(0.4);
+  @override
+  ValueListenable<double> get voiceProgress => _voice;
+  @override
+  Future<ActivationStart> start() async => _ended ? ActivationStart.listening : startResult;
+  @override
+  Future<ActivationResult> finish({Duration timeout = const Duration(seconds: 30)}) async =>
+      ActivationResult(transcript: _live.value);
+  @override
+  Future<void> cancel() async {}
+
+  /// Set by End Conversation and Teach: the next start listens.
+  bool _ended = false;
+  @override
+  bool get canEndRecordingInProgress => startResult == ActivationStart.busy && !_ended;
+  @override
+  Future<bool> endRecordingInProgress() async => _ended = true;
 }

@@ -1,14 +1,18 @@
 // The End action on a v3 conversation in progress; owns only when it shows and what it calls.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/home/home_navigation.dart';
 import 'package:omi/pages/episodes/episode_presentation.dart';
+import 'package:omi/pages/episodes/finish_capture.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
@@ -111,8 +115,29 @@ class LiveConversationEndButton extends StatefulWidget {
 
 class _LiveConversationEndButtonState extends State<LiveConversationEndButton> {
   bool _ended = false;
+  // Reliability experiment fast_end_feedback: an accepted End kept the page; the button is done there.
+  bool _kept = false;
   // Failure count when a successful close latched End; a later unsuccessful settlement releases it.
   int? _latchedFailures;
+
+  // Experimental design: the wait shown on the button, and the live words kept on screen meanwhile.
+  late final EndWait _wait = EndWait(() {
+    if (mounted) setState(() {});
+  });
+  VoidCallback? _releaseWords;
+
+  void _letWordsGo() {
+    _releaseWords?.call();
+    _releaseWords = null;
+  }
+
+  @override
+  void dispose() {
+    _wait.cancel();
+    // The page is gone: an accepted End may now hide the words it showed.
+    _letWordsGo();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -130,10 +155,14 @@ class _LiveConversationEndButtonState extends State<LiveConversationEndButton> {
       _latchedFailures = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _ended = false;
-        if (mounted) widget.onEndSuppressionChanged?.call(false);
+        if (!mounted) return;
+        if (_kept) setState(() => _kept = false);
+        widget.onEndSuppressionChanged?.call(false);
       });
     }
-    if (!mine) return const SizedBox.shrink();
+    if (_kept) return const SizedBox.shrink();
+    // The button whose End is waiting stays, though the conversation being ended is no longer "live".
+    if (!mine && !_wait.locked) return const SizedBox.shrink();
     final label = context.l10n.endConversation;
     // Experimental design: the bar also holds Pause, so the button reads End; a screen reader still
     // hears the full name.
@@ -149,25 +178,57 @@ class _LiveConversationEndButtonState extends State<LiveConversationEndButton> {
       final capture = context.read<CaptureProvider>();
       // Checked again at the tap: the capture may have moved on since the last build.
       final v3 = context.read<ConversationsV3Provider?>();
+      final design = ExperimentalDesign.enabled;
+      // A second tap after the silent unlock still names the conversation the first one is ending.
+      final open = v3?.live ?? (design ? v3?.liveOrEnding : null);
       if (_ended ||
           !LiveConversationEndButton.phoneCaptures(conversation, capture,
-              currentLiveId: v3?.live?.id, liveCaptureDeviceId: v3?.live?.v3?.captureDeviceId)) {
+              currentLiveId: open?.id, liveCaptureDeviceId: open?.v3?.captureDeviceId)) {
         return;
       }
+      capture.noteHomeRowEndTap(conversationId: conversation.id);
       _ended = true;
       HapticFeedback.mediumImpact();
       final setEndSuppressed = widget.onEndSuppressionChanged;
       setEndSuppressed?.call(true);
+      if (design) {
+        _releaseWords ??= capture.livePreview?.holdEndCut();
+        _wait.start(onUnlock: () {
+          _ended = false;
+          if (mounted) setEndSuppressed?.call(false);
+        });
+      }
       final previousFinish = v3?.finishRow;
       final failuresAtTap = v3?.finishFailures;
       var started = false;
       var closed = false;
+      // A phone-mic capture's End is its one Finish (SCA-6403): it stops the phone, seals its audio and
+      // processes it. A pendant's End is unchanged.
+      final phoneMic = capture.liveCaptureSource == 'phone';
       try {
-        final finish =
-            capture.forceProcessingCurrentConversation(manualFinish: true, liveConversationId: conversation.id);
-        started = v3?.finishRow != null && !identical(v3!.finishRow, previousFinish);
-        await finish;
-        closed = true;
+        if (phoneMic) {
+          final finish = finishPhoneCapture(capture, liveConversationId: conversation.id);
+          started = v3?.finishRow != null && !identical(v3!.finishRow, previousFinish);
+          final outcome = await finish;
+          // The phone's Finish may publish its finish row only once the phone has stopped.
+          started = started || (v3?.finishRow != null && !identical(v3!.finishRow, previousFinish));
+          if (outcome is FinishFailed || outcome is FinishNotReceived) {
+            // Says what happened to the audio; never offers to record again.
+            if (!context.mounted) return;
+            final message = finishMessage(context, outcome);
+            if (message != null) {
+              outcome is FinishFailed ? OmiFeedback.error(context, message) : OmiFeedback.info(context, message);
+            }
+            return;
+          }
+          closed = true;
+        } else {
+          final finish =
+              capture.forceProcessingCurrentConversation(manualFinish: true, liveConversationId: conversation.id);
+          started = v3?.finishRow != null && !identical(v3!.finishRow, previousFinish);
+          await finish;
+          closed = true;
+        }
       } catch (_) {
         // The close kept the capture. End stays on detail so the user can retry it.
         return;
@@ -176,13 +237,27 @@ class _LiveConversationEndButtonState extends State<LiveConversationEndButton> {
         if (!(closed && started)) {
           _ended = false;
           setEndSuppressed?.call(false);
+          _wait.stop();
+          _letWordsGo();
         } else {
           _latchedFailures = failuresAtTap;
         }
       }
-      if (!context.mounted || !started || ModalRoute.of(context)?.isCurrent != true) return;
-      // A filtered Home cannot show the Processing row; the result lands on this detail instead.
-      if (context.read<ConversationProvider?>()?.showsDefaultHome != true) return;
+      if (!context.mounted) return;
+      final closes = started &&
+          // Reliability experiment fast_end_feedback: the page stays and becomes the ended conversation's
+          // page; its title, then its summary, arrive on the waiting requests the tap started.
+          !ReliabilityExperiments.enabled('fast_end_feedback') &&
+          ModalRoute.of(context)?.isCurrent == true &&
+          // A filtered Home cannot show the Processing row; the result lands on this detail instead.
+          context.read<ConversationProvider?>()?.showsDefaultHome == true;
+      if (!closes) {
+        _wait.stop();
+        if (started && ReliabilityExperiments.enabled('fast_end_feedback')) setState(() => _kept = true);
+        return;
+      }
+      // Closing: the button keeps its look and the words stay until the page is gone.
+      _wait.settle();
       context.read<HomeProvider?>()?.showNewestOnHome();
       HomeNavigation.returnHome(context);
     }
@@ -223,7 +298,7 @@ class _LiveConversationEndButtonState extends State<LiveConversationEndButton> {
                                   alignment: Alignment.center,
                                   padding: const EdgeInsets.symmetric(horizontal: 22),
                                   decoration: BoxDecoration(color: OmiColors.danger, borderRadius: OmiRadius.pillAll),
-                                  child: text,
+                                  child: EndWaitLabel(wait: _wait, child: text),
                                 ),
                               )
                             : FooterGlassSurface(
@@ -231,7 +306,7 @@ class _LiveConversationEndButtonState extends State<LiveConversationEndButton> {
                                 raised: true,
                                 padding: const EdgeInsets.symmetric(horizontal: 22),
                                 onTap: end,
-                                child: text),
+                                child: EndWaitLabel(wait: _wait, child: text)),
                       )
                     : Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Center(child: text)),
               ),
@@ -239,6 +314,78 @@ class _LiveConversationEndButtonState extends State<LiveConversationEndButton> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Experimental design: how an End button waits for its End. Locked and dimmed at the tap, a spinner
+/// in place of the label once the wait passes [spinnerAfter] (a quick End never shows one), and free
+/// again without a word after [unlockAfter] when nothing answered.
+class EndWait {
+  EndWait(this._changed);
+
+  static const spinnerAfter = Duration(seconds: 1);
+  static const unlockAfter = Duration(seconds: 60);
+
+  final VoidCallback _changed;
+  Timer? _spinner;
+  Timer? _unlock;
+
+  bool locked = false;
+  bool slow = false;
+
+  void start({VoidCallback? onUnlock}) {
+    cancel();
+    locked = true;
+    slow = false;
+    _spinner = Timer(spinnerAfter, () {
+      slow = true;
+      _changed();
+    });
+    _unlock = Timer(unlockAfter, () {
+      stop();
+      onUnlock?.call();
+    });
+    _changed();
+  }
+
+  /// The End was answered and its page is closing: the button stays as it is, and never unlocks.
+  void settle() => cancel();
+
+  void stop() {
+    cancel();
+    if (!locked && !slow) return;
+    locked = false;
+    slow = false;
+    _changed();
+  }
+
+  void cancel() {
+    _spinner?.cancel();
+    _unlock?.cancel();
+  }
+}
+
+/// Experimental design: the End pill's label while its End waits ([EndWait]). The label keeps the
+/// pill's width under the spinner, so nothing in the bar moves.
+class EndWaitLabel extends StatelessWidget {
+  const EndWaitLabel({super.key, required this.wait, required this.child});
+
+  final EndWait wait;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        AnimatedOpacity(
+          opacity: wait.slow ? 0 : (wait.locked ? 0.55 : 1),
+          duration: const Duration(milliseconds: 120),
+          child: child,
+        ),
+        if (wait.slow) const OmiSpinner(key: Key('end_wait_spinner'), size: OmiSpinnerSize.small, color: Colors.white),
+      ],
     );
   }
 }

@@ -61,7 +61,9 @@ class _ReferralPageState extends State<ReferralPage> with WidgetsBindingObserver
   bool _loading = true;
   // An unreachable or old backend keeps the affiliate page; resumes must not reopen its browser.
   bool _fallback = false;
-  bool _busy = false;
+  // Which action is running: every action waits for it, only its own button spins.
+  _ReferralAction? _busyAction;
+  bool get _busy => _busyAction != null;
   int _request = 0;
 
   @override
@@ -80,7 +82,7 @@ class _ReferralPageState extends State<ReferralPage> with WidgetsBindingObserver
     final invalidation = ++_request;
     setState(() {
       _session = null;
-      _busy = false;
+      _busyAction = null;
       _fallback = false;
       _campaign = null;
       _loading = true;
@@ -133,7 +135,7 @@ class _ReferralPageState extends State<ReferralPage> with WidgetsBindingObserver
     final request = _request;
     final box = anchor.findRenderObject() as RenderBox;
     final origin = box.localToGlobal(Offset.zero) & box.size;
-    setState(() => _busy = true);
+    setState(() => _busyAction = share ? _ReferralAction.share : _ReferralAction.copy);
     try {
       if (share) {
         if (widget.shareLink != null) {
@@ -148,7 +150,7 @@ class _ReferralPageState extends State<ReferralPage> with WidgetsBindingObserver
     } catch (_) {
       if (mounted && request == _request) OmiFeedback.error(context, context.l10n.somethingWentWrong);
     } finally {
-      if (mounted && request == _request) setState(() => _busy = false);
+      if (mounted && request == _request) setState(() => _busyAction = null);
     }
   }
 
@@ -166,7 +168,7 @@ class _ReferralPageState extends State<ReferralPage> with WidgetsBindingObserver
       return;
     }
     final request = _request;
-    setState(() => _busy = true);
+    setState(() => _busyAction = _ReferralAction.claim);
     try {
       final result = await session.claim!().timeout(const Duration(seconds: 20));
       if (!mounted || request != _request || !session.isCurrent()) return;
@@ -176,7 +178,7 @@ class _ReferralPageState extends State<ReferralPage> with WidgetsBindingObserver
         OmiFeedback.error(context, context.l10n.somethingWentWrong);
       }
     } finally {
-      if (mounted && request == _request) setState(() => _busy = false);
+      if (mounted && request == _request) setState(() => _busyAction = null);
     }
   }
 
@@ -199,7 +201,7 @@ class _ReferralPageState extends State<ReferralPage> with WidgetsBindingObserver
         key: const Key('referral-claim'),
         label: context.l10n.referralClaimShort,
         size: OmiButtonSize.compact,
-        isLoading: _busy,
+        isLoading: _busyAction == _ReferralAction.claim,
         onPressed: _busy ? null : _claim);
     return IntrinsicHeight(
       child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -331,7 +333,7 @@ class _ReferralPageState extends State<ReferralPage> with WidgetsBindingObserver
               pill: true,
               height: 56,
               maxLines: null,
-              isLoading: _busy,
+              isLoading: _busyAction == _ReferralAction.share,
               onPressed: _busy ? null : () => _useLink(share: true, anchor: anchor),
             ),
           ),
@@ -426,3 +428,5 @@ class _DashedCircle extends CustomPainter {
   @override
   bool shouldRepaint(_DashedCircle old) => old.color != color;
 }
+
+enum _ReferralAction { claim, share, copy }

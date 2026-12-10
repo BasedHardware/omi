@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Score Cloud Run 5xx for two revisions in one settled window."""
+"""Score Cloud Run 5xx in one settled window."""
 
 import argparse
 from collections import Counter
@@ -22,6 +22,8 @@ from train_readback import Reader, Refused
 CONFIG = Path(__file__).resolve().parents[1] / "cloud-run-guard.json"
 EXIT = {"PASS": 0, "TRIP": 1, "NO_COMPARATOR": 3, "INSUFFICIENT_DATA": 4}
 CLASSES = {"1xx", "2xx", "3xx", "4xx", "5xx"}
+REQUEST_COUNT = "run.googleapis.com/request_count"
+MONITORING_PAGE_BUDGET = 8
 NAME = re.compile(r"[a-z][a-z0-9-]{0,62}")
 LOG_PAGE_SIZE = 10_000
 LOG_PAGE_BUDGET = 24
@@ -72,6 +74,11 @@ def designed_refusals(route):
 def policy_for(service, route_names=None):
     policy = json.loads(CONFIG.read_text(encoding="utf-8"))
     routes = policy.pop("services")[service]
+    plugins_cap = policy.pop("plugins_maximum_5xx_rate", None)
+    if service == "plugins":
+        if type(plugins_cap) not in (int, float) or not 0 < plugins_cap < 1:
+            raise ValueError("invalid plugins 5xx cap")
+        policy["maximum_5xx_rate"] = plugins_cap
     budgets = policy.pop("log_page_budgets", {})
     if not isinstance(budgets, dict) or any(
         type(pages) is not int or not 0 < pages <= 200 for pages in budgets.values()
@@ -250,6 +257,26 @@ def compare(candidate, inverse, policy, alpha):
     return dict(row, p_value=p_value, verdict="TRIP" if p_value <= alpha else "PASS")
 
 
+def evaluate_plugins(policy, candidate, inverse=None):
+    candidate = service_population({"service": candidate}, log_weights(policy))
+    absolute = {"candidate": candidate.report(), "maximum_5xx_rate": policy["maximum_5xx_rate"]}
+    if candidate.requests < policy["minimum_requests"]:
+        absolute["verdict"] = "INSUFFICIENT_DATA"
+    else:
+        absolute["verdict"] = "TRIP" if candidate.rate > policy["maximum_5xx_rate"] else "PASS"
+    checks = {"absolute": absolute}
+    if inverse is not None:
+        inverse = service_population({"service": inverse}, log_weights(policy))
+        checks["service"] = compare(candidate, inverse, policy, policy["alpha"])
+    # A sufficiently sampled candidate can trip its cap even with no donor.
+    verdict = next(
+        verdict
+        for verdict in ("TRIP", "NO_COMPARATOR", "INSUFFICIENT_DATA", "PASS")
+        if any(check["verdict"] == verdict for check in checks.values())
+    )
+    return {"verdict": verdict, "checks": checks}
+
+
 def evaluate(policy, candidate, inverse):
     """Evaluate aggregate inputs in candidate/inverse order.
 
@@ -338,6 +365,7 @@ class Telemetry:
         self.region = region
         self.token = None
         self.log_pages_left = log_page_budget
+        self.monitoring_pages_left = MONITORING_PAGE_BUDGET
 
     def request(self, url, params, body=None):
         if self.token is None:
@@ -376,6 +404,67 @@ class Telemetry:
                 raise ValueError("unexpected GMP series")
             result[revision][status] = count(value)
         return result
+
+    def plugins_counts(self, revision, start, end):
+        """Read native DELTA counts, assigning each point by its end timestamp."""
+        result = Counter()
+        filter_parts = (
+            f'metric.type = "{REQUEST_COUNT}"',
+            'resource.type = "cloud_run_revision"',
+            f'resource.labels.project_id = "{self.project}"',
+            f'resource.labels.location = "{self.region}"',
+            'resource.labels.service_name = "plugins"',
+            f'resource.labels.revision_name = "{revision}"',
+        )
+        url = f"https://monitoring.googleapis.com/v3/projects/{self.project}/timeSeries"
+        params = {
+            "filter": " AND ".join(filter_parts),
+            "interval.startTime": stamp(start),
+            "interval.endTime": stamp(end),
+            "view": "FULL",
+            "pageSize": 10_000,
+        }
+        seen_tokens, seen_points = set(), set()
+        while self.monitoring_pages_left:
+            self.monitoring_pages_left -= 1
+            response = self.request(url, params)
+            if response.get("executionErrors") or response.get("unreachable"):
+                raise ValueError("incomplete Monitoring response")
+            for series in response.get("timeSeries", []):
+                resource, metric = series["resource"], series["metric"]
+                labels = resource["labels"]
+                status = metric["labels"]["response_code_class"]
+                if (
+                    resource["type"] != "cloud_run_revision"
+                    or (labels["project_id"], labels["location"], labels["service_name"])
+                    != (self.project, self.region, "plugins")
+                    or labels["revision_name"] != revision
+                    or metric["type"] != REQUEST_COUNT
+                    or status not in CLASSES
+                ):
+                    raise ValueError("unexpected Monitoring series")
+                series_key = (tuple(sorted(labels.items())), tuple(sorted(metric["labels"].items())))
+                for point in series["points"]:
+                    interval = point["interval"]
+                    point_start = parse_time(interval["startTime"])
+                    point_end = parse_time(interval["endTime"])
+                    key = (series_key, point_end)
+                    value = int(point["value"]["int64Value"])
+                    # The first point can start before the window by one sample period.
+                    if not (start < point_end <= end and 0 < point_end - point_start <= 60) or value < 0:
+                        raise ValueError("unexpected Monitoring point")
+                    if key in seen_points:
+                        raise ValueError("duplicate Monitoring point")
+                    seen_points.add(key)
+                    result[status] += value
+            token = response.get("nextPageToken")
+            if not token:
+                return result
+            if token in seen_tokens:
+                raise ValueError("repeated Monitoring page")
+            seen_tokens.add(token)
+            params["pageToken"] = token
+        raise ValueError("Monitoring page budget exhausted")
 
     def route_counts(self, service, candidate, inverse, start, end, route):
         return self.log_counts(service, (candidate, inverse), start, end, 200, 600, route=route)
@@ -470,9 +559,13 @@ class Telemetry:
             responses[revision][trace] = status
 
         slack = REFUSAL_RECORD_SLACK_SECONDS
+        # SCA-6161: the record may be the structured guard form
+        # ``sync_upload_refused status=503 class=designed reason=... trace=...`` (no uid)
+        # or the older ``sync_upload_refused uid=... status=503 reason=... trace=...``
+        # emitted by a revision that predates it. Both name the same request trace.
         pattern = re.compile(
-            rf"(?:^|[\s:]){re.escape(record)} uid=\S+ status=(\d{{3}}) "
-            rf"reason=[a-z0-9_]+ trace=([0-9a-f]{{32}})\s*$"
+            rf"(?:^|[\s:]){re.escape(record)}(?: uid=\S+)? status=(\d{{3}}) "
+            rf"(?:class=designed )?reason=[a-z0-9_]+ trace=([0-9a-f]{{32}})\s*$"
         )
         text_status = " OR ".join(f'textPayload:"status={status}"' for status in statuses)
         filters = [
@@ -507,6 +600,220 @@ class Telemetry:
         return {revision: {status: value for status, value in counts.items()} for revision, counts in matched.items()}
 
 
+# The public backend target is also used by the API edge monitoring policies.
+BACKEND_EDGE = "custom-domains-api-omi-me-backend-49a4-be"
+BACKEND_LATENCY = "run.googleapis.com/request_latency/e2e_latencies"
+ACTIVE_INSTANCES = "run.googleapis.com/container/instance_count"
+# The production backend deploy action registers a 100-instance revision cap.
+BACKEND_INSTANCE_CAP = 100
+BACKEND_ACTIVE_LIMIT = BACKEND_INSTANCE_CAP * 90 // 100
+
+
+def backend_points(telemetry, metric, resource, labels, start, end, *, delta=True):
+    filters = [f'metric.type = "{metric}"', f'resource.type = "{resource}"']
+    filters += [f'{key} = "{value}"' for key, value in labels.items()]
+    params = {
+        "filter": " AND ".join(filters),
+        "interval.startTime": stamp(start),
+        "interval.endTime": stamp(end),
+        "view": "FULL",
+        "pageSize": 10000,
+    }
+    url = f"https://monitoring.googleapis.com/v3/projects/{telemetry.project}/timeSeries"
+    seen_tokens, seen_points = set(), set()
+    while telemetry.monitoring_pages_left:
+        telemetry.monitoring_pages_left -= 1
+        response = telemetry.request(url, params)
+        if response.get("executionErrors") or response.get("unreachable"):
+            raise ValueError("incomplete_backend_stage_metrics")
+        for series in response.get("timeSeries", []):
+            resource_labels = series["resource"]["labels"]
+            metric_labels = series["metric"]["labels"]
+            if (
+                series["resource"]["type"] != resource
+                or series["metric"]["type"] != metric
+                or any(
+                    (resource_labels if key.startswith("resource.") else metric_labels).get(key.rsplit(".", 1)[1])
+                    != value
+                    for key, value in labels.items()
+                )
+            ):
+                raise ValueError("unexpected_backend_stage_series")
+            series_key = tuple(sorted(resource_labels.items())), tuple(sorted(metric_labels.items()))
+            for point in series["points"]:
+                interval = point["interval"]
+                minute = parse_time(interval["endTime"])
+                key = series_key, minute
+                if not start < minute <= end or minute % 60 or key in seen_points:
+                    raise ValueError("unexpected_backend_stage_point")
+                seen_points.add(key)
+                if delta and parse_time(interval["startTime"]) != minute - 60:
+                    raise ValueError("unexpected_backend_stage_interval")
+                yield minute, resource_labels, metric_labels, point["value"]
+        token = response.get("nextPageToken")
+        if not token:
+            return
+        if token in seen_tokens:
+            raise ValueError("backend_stage_pagination_loop")
+        seen_tokens.add(token)
+        params["pageToken"] = token
+    raise ValueError("backend_stage_page_budget")
+
+
+def latency_buckets(distribution):
+    """Count only buckets whose upper bound proves every request took under 5s."""
+    options = distribution["bucketOptions"]
+    counts = [int(value) for value in distribution["bucketCounts"]]
+    total = int(distribution["count"])
+    if "explicitBuckets" in options:
+        bounds = options["explicitBuckets"]["bounds"]
+    elif "exponentialBuckets" in options:
+        buckets = options["exponentialBuckets"]
+        bounds = [buckets["scale"] * buckets["growthFactor"] ** i for i in range(buckets["numFiniteBuckets"] + 1)]
+    else:
+        buckets = options["linearBuckets"]
+        bounds = [buckets["offset"] + buckets["width"] * i for i in range(buckets["numFiniteBuckets"] + 1)]
+    if (
+        len(counts) > len(bounds) + 1
+        or sum(counts) != total
+        or any(value < 0 for value in counts)
+        or any(not math.isfinite(bound) for bound in bounds)
+        or any(b <= a for a, b in zip(bounds, bounds[1:]))
+    ):
+        raise ValueError("invalid_backend_latency_histogram")
+    return total, sum(value for value, upper in zip(counts, bounds) if upper <= 5000)
+
+
+def backend_stage_metrics(telemetry, revisions, start, end):
+    project = {"resource.labels.project_id": telemetry.project}
+    backend = {
+        **project,
+        "resource.labels.location": telemetry.region,
+        "resource.labels.service_name": "backend",
+    }
+    latency = {}
+    for revision in revisions:
+        labels = {**backend, "resource.labels.revision_name": revision}
+        requests, fast, errors = Counter(), Counter(), Counter()
+        for minute, _, metric, point in backend_points(
+            telemetry, BACKEND_LATENCY, "cloud_run_revision", labels, start, end
+        ):
+            total, below = latency_buckets(point["distributionValue"])
+            requests[minute] += total
+            fast[minute] += below
+            if 500 <= int(metric["response_code"]) < 600:
+                errors[minute] += total
+        latency[revision] = (requests, fast, errors)
+
+    active, observed_revisions = Counter(), {}
+    for minute, resource, _, point in backend_points(
+        telemetry,
+        ACTIVE_INSTANCES,
+        "cloud_run_revision",
+        {**backend, "metric.labels.state": "active"},
+        start,
+        end,
+        delta=False,
+    ):
+        instances = int(point["int64Value"])
+        if instances < 0:
+            raise ValueError("invalid_backend_instance_count")
+        active[minute] += instances
+        observed_revisions.setdefault(minute, set()).add(resource["revision_name"])
+
+    edge_requests, edge_errors = Counter(), Counter()
+    for minute, _, metric, point in backend_points(
+        telemetry,
+        "loadbalancing.googleapis.com/https/request_count",
+        "https_lb_rule",
+        {**project, "resource.labels.backend_target_name": BACKEND_EDGE},
+        start,
+        end,
+    ):
+        requests = int(point["int64Value"])
+        if requests < 0:
+            raise ValueError("invalid_backend_edge_count")
+        edge_requests[minute] += requests
+        status = int(metric["response_code"])
+        if status == 429 or 500 <= status < 600:
+            edge_errors[minute] += requests
+
+    return [
+        (
+            {
+                revision: (counts[minute], fast[minute], errors[minute])
+                for revision, (counts, fast, errors) in latency.items()
+            },
+            active[minute],
+            observed_revisions.get(minute, set()),
+            Population(edge_requests[minute], edge_errors[minute], 0),
+        )
+        for minute in range(start + 60, end + 1, 60)
+    ]
+
+
+class BackendStageGuard:
+    """Score exact post-convergence minutes using the saved pre-move baseline."""
+
+    def __init__(self, telemetry_factory, candidate, donor, inverse):
+        self.telemetry_factory = telemetry_factory
+        self.candidate = candidate
+        self.donor = donor
+        self.inverse = set(inverse)
+        self.policy = policy_for("backend")
+        self.baseline = None
+
+    def read(self, revisions, start, end):
+        return backend_stage_metrics(self.telemetry_factory(), revisions, int(start.timestamp()), int(end.timestamp()))
+
+    def capture(self, start, end):
+        ((arms, active, observed, edge),) = self.read((self.donor,), start, end)
+        if (
+            not self.inverse <= observed
+            or not 0 < active < BACKEND_ACTIVE_LIMIT
+            or min(arms[self.donor][0], edge.requests) < self.policy["minimum_requests"]
+        ):
+            raise RuntimeError("backend_stage_baseline_unproved")
+        self.baseline = arms[self.donor], active, edge
+
+    def score(self, traffic, start, end):
+        revisions = (self.candidate, self.donor) if self.donor in traffic else (self.candidate,)
+        baseline, baseline_active, baseline_edge = self.baseline
+        for offset, (arms, active, observed, edge) in enumerate(self.read(revisions, start, end), 1):
+            total, fast, errors = arms[self.candidate]
+            other_total, other_fast, other_errors = arms.get(self.donor, baseline)
+            report = {
+                "share": traffic[self.candidate],
+                "minute": int(start.timestamp()) + offset * 60,
+                "requests": total,
+                "requests_under_5s": fast,
+                "errors": errors,
+                "comparator_requests": other_total,
+                "comparator_under_5s": other_fast,
+                "comparator_errors": other_errors,
+                "edge_requests": edge.requests,
+                "edge_errors": edge.errors,
+                "active_instances": active,
+                "extra_active_instance_minutes": max(0, active - baseline_active),
+            }
+            print("BACKEND_STAGE " + json.dumps(report, sort_keys=True), file=sys.stderr)
+            if (
+                not set(traffic) <= observed
+                or not 0 < active < BACKEND_ACTIVE_LIMIT
+                or total < self.policy["minimum_requests"]
+                or fast * 100 < total * 99
+                or compare(
+                    Population(total, errors, 0),
+                    Population(other_total, other_errors, 0),
+                    self.policy,
+                    self.policy["alpha"],
+                )["verdict"]
+                != "PASS"
+                or compare(edge, baseline_edge, self.policy, self.policy["alpha"])["verdict"] != "PASS"
+            ):
+                raise RuntimeError("backend_stage_gate_failed")
+
+
 def read_window(
     service,
     candidate,
@@ -518,6 +825,7 @@ def read_window(
     region="us-central1",
     route_names=None,
     reader=None,
+    absolute=False,
 ):
     policy = policy_for(service, route_names)
     if (
@@ -528,6 +836,8 @@ def read_window(
         raise ValueError("invalid project, region or revision pair")
     if start % 60 or end % 60 or not 300 <= end - start <= 3600:
         raise ValueError("invalid window")
+    if absolute and (service != "plugins" or end - start != 1800):
+        raise ValueError("absolute mode needs a 30-minute plugins window")
     identity = {
         "service": service,
         "project": project,
@@ -536,6 +846,9 @@ def read_window(
         "inverse": inverse,
         "window": f"{stamp(start)}/{stamp(end)}",
     }
+    if service == "plugins":
+        identity["mode"] = "absolute" if absolute else "comparative"
+        identity["metric"] = REQUEST_COUNT
     unavailable = dict(identity, verdict="INSUFFICIENT_DATA", checks={})
     if end + policy["settle_seconds"] > time.time():
         return dict(unavailable, reason="window_not_settled")
@@ -543,6 +856,10 @@ def read_window(
         reader or Reader("/dev/null", "", time.monotonic() + 120), project, region, policy["log_page_budget"]
     )
     try:
+        if service == "plugins":
+            candidate_counts = telemetry.plugins_counts(candidate, start, end)
+            inverse_counts = None if absolute else telemetry.plugins_counts(inverse, start, end)
+            return dict(identity, **evaluate_plugins(policy, candidate_counts, inverse_counts))
         counts = telemetry.service_counts(service, candidate, inverse, start, end)
         logs = telemetry.log_counts(service, (candidate, inverse), start, end, 400, 600)
         needs_log_total = tuple(
@@ -590,11 +907,22 @@ def print_summary(result, stream):
     print(f'{result["service"]} {result["window"]} {result["verdict"]}', file=stream)
     if result.get("reason"):
         print(result["reason"], file=stream)
-    if result["verdict"] == "NO_COMPARATOR":
+    if result["verdict"] == "NO_COMPARATOR" and result["service"] != "plugins":
         print("Service counts before refusal adjustment", file=stream)
-    if result["checks"]:
+    checks = result["checks"]
+    if "absolute" in checks:
+        cap = checks["absolute"]
+        c = cap["candidate"]
+        print(
+            f'Absolute 5xx {rate(c["5xx_rate"])} / cap {rate(cap["maximum_5xx_rate"])} '
+            f'({c["5xx"]:.0f}/{c["requests"]:.0f}) {cap["verdict"]}',
+            file=stream,
+        )
+    if any("inverse" in row for row in checks.values()):
         print("Scope                 Cand req   Inv req  Cand 5xx   Inv 5xx  Cand 4xx   Inv 4xx  Verdict", file=stream)
-    for name, row in result["checks"].items():
+    for name, row in checks.items():
+        if "inverse" not in row:
+            continue
         c, i = row["candidate"], row["inverse"]
         print(
             f'{name:21} {c["requests"]:8.0f} {i["requests"]:9.0f} '
@@ -614,6 +942,9 @@ def main(argv=None, *, reader=None):
     parser.add_argument("--inverse", required=True)
     parser.add_argument("--window", required=True, metavar="START/END")
     parser.add_argument("--routes", nargs="*", help="required route names from cloud-run-guard.json")
+    parser.add_argument(
+        "--absolute", action="store_true", help="score the plugins 100%% readback in a 30-minute window"
+    )
     parser.add_argument("--project", default="based-hardware")
     parser.add_argument("--region", default="us-central1")
     args = parser.parse_args(argv)
@@ -629,6 +960,7 @@ def main(argv=None, *, reader=None):
             region=args.region,
             route_names=args.routes,
             reader=reader,
+            absolute=args.absolute,
         )
     except (KeyError, ValueError, TypeError, OSError, OverflowError):
         parser.error("invalid service, revision pair, routes, window or policy")

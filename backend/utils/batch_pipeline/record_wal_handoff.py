@@ -4,6 +4,8 @@ import hashlib
 import math
 from pathlib import Path
 
+import logging
+
 from config.batch_pipeline_record_wal_handoff import handoff_enabled
 from database import record_wal_handoff as receipts
 from database.record_wal_capacity import CapacityExceeded
@@ -13,6 +15,10 @@ from utils.other.raw_audio import filename_provenance, wal_packets
 from utils.other.audio_opus import opus_packet_samples
 from utils.other.storage import archive_record_wal_bytes, delete_record_wal_original
 from utils.batch_pipeline import record_wal_metrics as metrics
+from utils.batch_pipeline import record_wal_settle
+
+logger = logging.getLogger(__name__)
+SETTLEMENT_METHOD = 'record_envelope_v2'
 
 MAX_FILES = 20
 MAX_FILE_BYTES = 16 * 1024 * 1024
@@ -25,6 +31,7 @@ def inspect_files(paths):
         raise ValueError('bounded nonempty WAL bundle required')
     files = []
     total = 0
+    unstructured = False
     for path in paths:
         name = Path(path).name
         if len(name.encode()) > 255 or name in {'.', '..'}:
@@ -33,8 +40,10 @@ def inspect_files(paths):
         total += size
         if not 0 < size <= MAX_FILE_BYTES or total > MAX_BUNDLE_BYTES:
             raise ValueError('WAL byte budget exceeded')
-        raw = Path(path).read_bytes()
         info = filename_provenance(path)
+        if info['format'] == 'as-captured-file-v1':
+            unstructured = True
+            continue
         codec, rate, channels = info.get('codec'), info.get('sample_rate'), info.get('channels')
         if (
             codec not in {'opus', 'pcm16', 'pcm8'}
@@ -45,6 +54,7 @@ def inspect_files(paths):
             or info['capture_start'] <= 0
         ):
             raise ValueError('unsupported WAL header')
+        raw = Path(path).read_bytes()
         frames = 0
         samples = 0
         for packet in wal_packets(raw):
@@ -79,7 +89,9 @@ def inspect_files(paths):
         )
     if len({entry['name'] for entry in files}) != len(files):
         raise ValueError('duplicate WAL names')
-    return sorted(files, key=lambda entry: entry['name'])
+    # The handoff owns the whole upload or none of it. Other filename layouts
+    # can still use the strict decoder and its independent coverage proof.
+    return None if unstructured else sorted(files, key=lambda entry: entry['name'])
 
 
 def retain_original(uid, cid, entry, path, protection, client, namespace, fence):
@@ -97,16 +109,18 @@ def retain_original(uid, cid, entry, path, protection, client, namespace, fence)
     return receipt
 
 
-async def handoff(*, store, uid, cid, paths, source, device):
+async def handoff(*, store, uid, cid, paths, source, device, admit_recovery=False):
     # Even rollback must discover accepted receipts. Identity is server-derived
     # from every basename and original byte, never a caller-supplied content id.
     files = await run_blocking(sync_executor, inspect_files, paths)
+    if files is None:
+        return None
     job_id = await run_blocking(sync_executor, receipts.bundle_id, uid, cid, files)
     old = await run_blocking(db_executor, receipts.read_status, store.client, store.namespace, uid, job_id)
     if old is not None:
         metrics.answers.labels('replayed').inc()
         return old
-    if not handoff_enabled():
+    if not admit_recovery and not handoff_enabled():
         return None
     try:
         fence = await run_blocking(
@@ -145,3 +159,57 @@ async def handoff(*, store, uid, cid, paths, source, device):
         raise
     metrics.answers.labels('accepted').inc()
     return await run_blocking(db_executor, receipts.status, accepted)
+
+
+def _envelope_outcome(paths, jobs, store):
+    # Imported here: the decoder and artifact reader are heavy, and phase 1
+    # paths that never settle must not touch them.
+    from utils.batch_pipeline.artifact_policy import artifacts_for
+    from utils.batch_pipeline.capture_decode import decode_units
+
+    verdict = record_wal_settle.envelope_coverage(
+        decode_units(paths), jobs, artifacts_for(store), record_wal_settle.read_budget()
+    )
+    return verdict.outcome, verdict.speech_seconds
+
+
+async def coverage(paths, jobs, store) -> tuple[str, float]:
+    """Phase 2 check, after phase 1 committed the exact originals (contract B29). Never raises.
+
+    Record reads share one per-upload byte, object and time budget; running out
+    is ``check_failed``, which holds the files.
+    """
+    if not jobs:
+        return record_wal_settle.NO_RECORD, 0.0
+    try:
+        return await run_blocking(sync_executor, _envelope_outcome, paths, jobs, store)
+    except Exception as error:
+        logger.warning('event=record_wal_settle outcome=check_failed exception_type=%s', type(error).__name__)
+        return 'check_failed', 0.0
+
+
+async def settle(*, store, uid, held, outcome, speech_seconds) -> bool:
+    """Phase 2. True when this held bundle is settled (now or earlier), so the
+    phone may release its copy. False leaves phase 1 custody intact.
+
+    Never raises: the originals are already durable, so a failed settlement
+    only leaves them held.
+    """
+    if held.get('status') == 'completed':
+        return True
+    if outcome != record_wal_settle.COVERED or held.get('reason_code') != receipts.PENDING_REASON:
+        metrics.settlements.labels(outcome).inc()
+        logger.info('event=record_wal_settle outcome=held cause=%s', outcome)
+        return False
+    try:
+        await run_blocking(
+            db_executor, receipts.settle, store.client, store.namespace, uid, held['job_id'], SETTLEMENT_METHOD
+        )
+    except Exception as error:
+        logger.warning('event=record_wal_settle outcome=write_failed exception_type=%s', type(error).__name__)
+        metrics.settlements.labels('write_failed').inc()
+        return False
+    metrics.settlements.labels(outcome).inc()
+    metrics.settled_speech_seconds.inc(speech_seconds)
+    logger.info('event=record_wal_settle outcome=settled')
+    return True

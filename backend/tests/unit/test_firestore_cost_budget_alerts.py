@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 import runpy
 from pathlib import Path
 
@@ -58,10 +59,24 @@ def test_two_hour_pending_then_resolve(uid, first, second):
     assert short["episodes"] == 0
 
 
-def test_batch_query_selects_both_caller_prefixes_and_uses_real_counters():
+def test_batch_query_selects_batch_and_migrated_callers_and_uses_real_counters():
     for uid in (RATIO, NO_OUTPUT):
         nodes = RULES[uid]["data"]
-        assert 'caller=~"(database|utils)\\\\.batch.*"' in nodes[0]["model"]["expr"]
+        selector = re.search(r'caller=~("(?:\\.|[^"\\])+")', nodes[0]["model"]["expr"])
+        assert selector
+        pattern = json.loads(selector[1])
+        for caller in (
+            'database.batch_pipeline_store:get',
+            'database.batch_pipeline_policy:commit',
+            'utils.batch_pipeline_privacy:read',
+            'database.record_partial:commit',
+            'database.record_wal_duplicate:_read',
+            'routers.batch_pipeline:read_recovery_job',
+            'utils.conversations.lifecycle:register',
+            'utils.sync.cap_hold_reservations:read',
+        ):
+            assert re.fullmatch(pattern, caller)
+        assert not re.fullmatch(pattern, 'database.users:get')
         assert "increase(omi_firestore_billed_reads_by_caller_total" in nodes[0]["model"]["expr"]
         assert nodes[1]["model"]["expr"] == (
             "(sum(increase(omi_batch_pipeline_completed_audio_seconds_total[1h])) / 3600) or vector(0)"

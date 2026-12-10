@@ -27,6 +27,7 @@ class Priority(IntEnum):
     FRESH = 0
     RECENT = 1
     DEEP = 2
+    BACKLOG = 3
 
 
 # David's fresh bar (2026-10-20): capture lag at most 10 min at upload.
@@ -102,6 +103,13 @@ def in_percent_cohort(owner_id: str, percent: float) -> bool:
 
     bucket = cohort_bucket(owner_id, '')
     return bucket < percent
+
+
+LIVE_WINDOW_SECONDS = 6 * 60 * 60  # Same default as SYNC_FRESH_MAX_AGE_SECONDS.
+
+
+def live_window_seconds() -> int:
+    return max(1, int(os.getenv('LIVE_WINDOW_SECONDS', str(LIVE_WINDOW_SECONDS))))
 
 
 def fresh_gpu_priority_enabled() -> bool:
@@ -214,12 +222,6 @@ def record_capture_eligible(owner_id: str, capture: dict, *, policy=None) -> boo
     )
 
 
-def shared_live_enabled() -> bool:
-    from config.policy import resolve_stage_policy
-
-    return resolve_stage_policy('', 'scheduler').shared_live
-
-
 def control_candidate_fanout(fanout: int | None = None) -> int:
     """Bound hint reads; 64 restores the previous candidate query width."""
     try:
@@ -231,6 +233,10 @@ def control_candidate_fanout(fanout: int | None = None) -> int:
 
 def admission_parallel_calls_enabled() -> bool:
     return os.getenv('BATCH_ADMISSION_PARALLEL_CALLS', 'true').strip().lower() != 'false'
+
+
+def dispatch_overlap_enabled() -> bool:
+    return os.getenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'false').strip().lower() == 'true'
 
 
 def idle_poll_max_seconds() -> float:
@@ -502,6 +508,54 @@ def recovery_dispatch_interval_seconds() -> float:
     return value if 1 <= value <= RECOVERY_DISPATCH_INTERVAL_MAX else RECOVERY_DISPATCH_INTERVAL_DEFAULT
 
 
+RECOVERY_FRESH_WINDOW_MIN = 60
+RECOVERY_FRESH_WINDOW_MAX = 21600
+
+
+def recovery_fresh_window_seconds() -> int:
+    """Default off (0): the dispatch sweep only walks quarantined units in document order.
+
+    A value of 60..21600 turns on the sweep's first pass: units admitted within that many
+    seconds that a worker refused and that still await a recovery intent are
+    read oldest first by quarantined_at and
+    handed to recovery by a pass of their own, beside the document-order sweep, which is
+    not changed. The pass only acts on
+    owners admitted by the ``recovery_fresh_dispatch`` rule. Unset, ``0``, ``off``,
+    malformed or out-of-range values keep the pass off.
+    """
+    raw = os.getenv('BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS', '').strip().lower()
+    if not raw or raw == 'off':
+        return 0
+    try:
+        value = int(raw)
+    except ValueError:
+        return 0
+    return value if RECOVERY_FRESH_WINDOW_MIN <= value <= RECOVERY_FRESH_WINDOW_MAX else 0
+
+
+def recovery_catchup_window_seconds(fresh_window: int) -> int:
+    """Default off (0). Only read while the fresh window is on.
+
+    A horizon longer than the fresh window, up to two days, adds a paced catch-up page.
+    It takes held units admitted within the backfill horizon, oldest first, across all
+    owners. Each unit still has to pass its recorded recovery policy and funding fences.
+    Malformed or out-of-range values keep it off.
+    """
+    raw = os.getenv('BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS', '').strip().lower()
+    if not raw or raw == 'off':
+        return 0
+    try:
+        value = int(raw)
+    except ValueError:
+        return 0
+    return value if 0 < fresh_window < value <= 2 * 24 * 60 * 60 else 0
+
+
+# Window candidates handed to recovery side by side in one pass. Each hand-off is the same fenced
+# prepare / wake claim / task create as the sweep's; only the waiting on those calls overlaps.
+RECOVERY_WINDOW_DISPATCH_WORKERS = 4
+
+
 SERVING_METRICS_MIN_REFRESH_DEFAULT = 30.0
 SERVING_METRICS_MIN_REFRESH_MAX = 60.0
 
@@ -630,6 +684,17 @@ def provider_backlog_release_enabled() -> bool:
     return default_off('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED')
 
 
+def provider_backlog_held() -> bool:
+    """A provider-route row not stamped fresh waits for the metered lane or the legacy hold.
+
+    One rule for the ordered merge, which holds such a row, and the GPU overflow pump, which
+    must not move a unit into that hold.
+    """
+    return (
+        kill_switch('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', log=False) or not provider_backlog_release_enabled()
+    )
+
+
 def provider_fresh_capture_lag_seconds() -> int:
     """Longest capture-to-admission lag at which a provider-route upload is still fresh (2026-11-13).
 
@@ -697,6 +762,11 @@ def projection_followup_page_enabled() -> bool:
 
 def projection_followup_early_coalesce_enabled() -> bool:
     return kill_switch('BATCH_PIPELINE_FOLLOWUP_EARLY_COALESCE_ENABLED', log=False)
+
+
+def projection_followup_sibling_precheck_enabled() -> bool:
+    """Kill switch: a ready discovered follow-up skips work that cannot progress or write (#27410)."""
+    return kill_switch('BATCH_PIPELINE_FOLLOWUP_SIBLING_PRECHECK_ENABLED', log=False)
 
 
 def projection_followup_claimed_sibling_skip_enabled() -> bool:
@@ -929,6 +999,14 @@ def projection_followup_slots(default: int = PROJECTION_FOLLOWUP_SLOTS_DEFAULT) 
 PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_MAX = 900.0
 
 
+def projection_followup_discovery_interval_is_set() -> bool:
+    """Whether ``BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS`` carries a value.
+
+    A set value, ``0`` included, is an operator's decision for this process and wins over rule
+    batch_scan_pace (``utils.batch_pipeline.push_pace``); an unset one leaves the pace to the rule."""
+    return bool(os.getenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', '').strip())
+
+
 def projection_followup_discovery_interval_seconds() -> float:
     """Minimum seconds between one serving process's periodic follow-up discovery reads.
 
@@ -1086,6 +1164,11 @@ def merge_head_wait_seconds() -> float:
 
 # A head still unready this long after admission is starved stock, not a unit about to finish.
 MERGE_STALE_HEAD_SECONDS = 1800.0
+
+
+# A head still without text this long after admission is not coming within any head wait.
+# Production, 2026-11-30: none of the sampled heads this old got its text within the wait.
+MERGE_GONE_HEAD_SECONDS = 86400.0
 
 
 def merge_stale_head_skip(owner_id: str) -> bool:

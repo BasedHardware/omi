@@ -89,6 +89,50 @@ def test_redirect_hydration_uses_four_reads_instead_of_five_with_identical_conte
     assert conversations.get_sync_redirected_conversation('u', 'donor') == legacy
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('memoized', [False, True])
+async def test_redirected_multipart_hydration_keeps_original_snapshot_deadline(world, monkeypatch, memoized):
+    from database import sync_snapshot_resolve_cache, transcript_multipart, transcript_pointer
+
+    conversations, store, reads, _ = world
+    donor = ('users', 'u', 'conversations', 'donor')
+    survivor = ('users', 'u', 'conversations', 'survivor')
+    store.rows[survivor]['transcript_segments'] = {
+        'format': transcript_multipart.FORMAT,
+        'conversation_id': 'survivor',
+        'parts': ['a' * 64],
+        'tail': b'not needed for this test',
+    }
+    now = [0.0]
+    original_get = StrictFirestoreDocument.get
+
+    def get(reference, *args, **kwargs):
+        result = original_get(reference, *args, **kwargs)
+        if reference.path == donor and not memoized:
+            now[0] += transcript_multipart.READ_ATTEMPT_SECONDS
+        return result
+
+    def unexpected_child_client():
+        pytest.fail('an expired redirect snapshot must not issue child reads')
+
+    monkeypatch.delenv('SYNC_OPERATION_SNAPSHOT_ENABLED', raising=False)
+    monkeypatch.setattr(transcript_multipart, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(transcript_multipart, 'get_data_plane_firestore_client', unexpected_child_client)
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
+    monkeypatch.setattr(sync_snapshot_resolve_cache, 'lever_enabled', lambda *_args: memoized)
+
+    @sync_snapshot_resolve_cache.sync_snapshot_resolve_job
+    async def run():
+        if memoized:
+            assert conversations.resolve_sync_conversation_redirect('u', 'donor') == 'survivor'
+            now[0] += transcript_multipart.READ_ATTEMPT_SECONDS
+        with pytest.raises(transcript_pointer.MultipartPointerReadExpired):
+            conversations.get_sync_redirected_conversation('u', 'donor')
+
+    await run()
+    assert len(reads) == 4
+
+
 def test_legacy_photo_hydration_is_identical(world, monkeypatch):
     from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreCollection, StrictFirestoreSnapshot
 

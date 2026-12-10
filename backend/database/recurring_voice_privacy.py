@@ -7,6 +7,7 @@ from google.cloud import firestore
 from database import recurring_voices, transcript_pointer
 from database.legal_holds import external_write_fence
 from utils.observability.fallback import record_fallback
+from utils.other.list_budget import ListReadBudgetExhausted
 
 SCRUB_PAGE_SIZE = 100
 
@@ -43,12 +44,15 @@ def filter_processing_write(transaction, user, data):
         data['transcript_segments_compressed'] = True
 
 
-def filter_segments(uid, segments, *, firestore_client=None):
+def filter_segments(uid, segments, *, firestore_client=None, read_budget=None):
     """Read boundary: never expose a stale, expired or rejected recurring link."""
     if not any(isinstance(s, dict) and s.get('recurring_voice_id') for s in segments):
         return
     try:
-        allowed = recurring_voices.suggestable_ids(uid, firestore_client=firestore_client)
+        budget_kwargs = {'read_budget': read_budget} if read_budget is not None else {}
+        allowed = recurring_voices.suggestable_ids(uid, firestore_client=firestore_client, **budget_kwargs)
+    except ListReadBudgetExhausted:
+        raise
     except Exception:
         allowed = set()
         record_fallback(component='other', from_mode='other', to_mode='none', reason='other', outcome='degraded')

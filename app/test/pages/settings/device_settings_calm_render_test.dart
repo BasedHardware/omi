@@ -57,6 +57,9 @@ class _Device extends ChangeNotifier implements DeviceProvider {
 
   final device = BtDevice(id: 'omi-evidence', name: 'Omi', type: DeviceType.omi, rssi: -40);
   @override
+  bool get supportsInteractiveTutorial => true;
+
+  @override
   BtDevice? get connectedDevice => device;
   @override
   BtDevice? get pairedDevice => null; // No BLE feature discovery in a hermetic test.
@@ -157,6 +160,12 @@ class _Sync extends ChangeNotifier implements SyncProvider {
   SyncState get syncState => const SyncState();
   @override
   bool get isSyncing => false;
+  @override
+  bool get isPendantTransferActive => false;
+  @override
+  bool get uploadsFailing => false;
+  @override
+  int get readyRingSeconds => 0;
   @override
   bool get isRateLimited => false;
   @override

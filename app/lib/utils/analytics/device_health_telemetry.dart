@@ -9,7 +9,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
+import 'package:omi/services/capture/capture_stall_ledger.dart';
 import 'package:omi/services/experiments/device_dropoff_telemetry.dart';
+import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/device_dropoff_signals.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -80,7 +82,11 @@ class DeviceHealthTelemetry {
       if (retire) {
         for (final key in prefs
             .getKeys()
-            .where((key) => key.startsWith('device_health_outage_') || key.startsWith('device_health_day_'))) {
+            .where((key) =>
+                key.startsWith('device_health_outage_') ||
+                key.startsWith('device_health_day_') ||
+                key.startsWith(CaptureStallLedger.keyPrefix))
+            .toList()) {
           await prefs.remove(key);
         }
       }
@@ -657,6 +663,17 @@ class DeviceHealthTelemetry {
       final outage = stored['identity_epoch'] == identityEpoch ? stored : {};
       diagnostics['outage_open_since'] = outage['open_since'];
       diagnostics['outage_resolved_days'] = outage['resolved_days'];
+      // The mute spans the phone already keeps (one per mute, any path). Read
+      // only: the daily row stores nothing of its own for them.
+      final muteWindows = LegacyPauseWindowStore.loadWindows(prefs);
+      diagnostics['capture_mute_windows'] = [
+        for (final window in muteWindows)
+          {'start': window.start * 1000, if (window.end != null) 'end': window.end! * 1000}
+      ];
+      // A full store has dropped older spans; days before the oldest kept one are unknown.
+      if (muteWindows.length >= LegacyPauseWindowStore.maxIntervals) {
+        diagnostics['capture_mute_windows_from'] = muteWindows.first.start * 1000;
+      }
       final package = emissionContext == null ? await PackageInfo.fromPlatform() : null;
       final phone = emissionContext != null
           ? null
@@ -691,6 +708,9 @@ class DeviceHealthTelemetry {
           'os_version': null,
           'phone_model': phone,
           'device_model': device.modelNumber,
+          // SCA-6567: the capture-stall day record (fired A/B, cleared within 24 h, variant).
+          // Absent when the detector never ran that day: unobserved, never reported as false.
+          ...?CaptureStallLedger.readDay(prefs, day, identityEpoch)?.toDailyProperties(),
         };
         if (emit != null) {
           emit(eventName, properties);

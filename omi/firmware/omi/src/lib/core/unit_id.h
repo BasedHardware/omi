@@ -22,9 +22,9 @@ int unit_id_get(char *out, size_t len);
 /**
  * @brief Publish the unit ID as the BLE DIS Serial Number String (0x2A25).
  *
- * Must run after settings_load() so a stale persisted "bt/dis/serial" value
- * cannot override the hardware ID. Also prints UNIT_ID on the console next to
- * BLE_ADDR for production-line fixture parsing.
+ * Call before advertising and after any load of persisted "bt/dis/serial" so
+ * the hardware ID takes precedence. SAFE skips the settings load. Also prints
+ * UNIT_ID on the console next to BLE_ADDR for production-line fixture parsing.
  *
  * @return 0 on success, negative errno on failure
  */

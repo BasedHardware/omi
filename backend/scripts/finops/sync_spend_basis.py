@@ -35,10 +35,11 @@ TAXONOMY = {
     'stripe_fees_subscription': (True, True, 'stripe_fees'),
     'stripe_fees_other': (False, False, None),
     'pinecone': (True, True, 'pinecone'),
-    'saas_product_runtime': (True, False, None),
-    'saas_engineering_tooling': (True, False, None),
-    'saas_unknown': (True, False, None),
-    'saas_posthog': (True, False, None),
+    'saas_product_runtime': (False, False, None),  # David 2026-12-06 Option A (monthly P&L memo)
+    'saas_engineering_tooling': (False, False, None),  # David 2026-12-06 Split A cleanup / Option A (memo)
+    'saas_coding_plans': (False, False, None),
+    'saas_unknown': (False, False, None),  # David 2026-12-06 Split A cleanup / Option A (memo)
+    'saas_posthog': (False, False, None),  # David 2026-12-06 Option A (monthly P&L memo)
     'saas_company_overhead': (False, False, None),  # ruling 18 class memo
     'saas_one_time': (False, False, None),  # ruling 18: one-time software is a memo
     'infra_non_gcp': (True, False, 'Infra non-GCP (Cloudflare, Hetzner)'),
@@ -90,9 +91,18 @@ def project(basis: dict) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('kb_margin_basis', type=pathlib.Path)
+    parser.add_argument(
+        '--output',
+        type=pathlib.Path,
+        required=True,
+        help='Destination path for spend_basis.json (write to private omi-knowledge-base finops-config/, never this public repo)',
+    )
     args = parser.parse_args()
+    repo_root = HERE.parents[2]
+    if args.output.resolve().is_relative_to(repo_root):
+        parser.error('--output must be outside this public repository (write to the private finops-config/)')
     projection = project(json.loads(args.kb_margin_basis.read_text()))
-    (HERE / 'spend_basis.json').write_text(json.dumps(projection, indent=2, sort_keys=True) + '\n')
+    args.output.write_text(json.dumps(projection, indent=2, sort_keys=True) + '\n')
 
 
 if __name__ == '__main__':
