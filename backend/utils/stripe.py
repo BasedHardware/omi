@@ -221,8 +221,12 @@ def create_subscription_checkout_session(
     promotion_attribution: Optional[Mapping[str, str]] = None,
     local_currency_code: Optional[str] = None,
     coupon_id: Optional[str] = None,
+    superwall_metadata: Optional[Mapping[str, str]] = None,
 ):
     """Create a Stripe Checkout session for a subscription.
+
+    `superwall_metadata` marks a subscription sold by a Superwall paywall (utils.superwall_revenue);
+    it only adds metadata keys and can never replace `uid` or `sub_type`.
 
     `coupon_id` applies a server-chosen coupon (the new-owner price) and, like a promotion code,
     hides Checkout's promotion-code field.
@@ -258,7 +262,7 @@ def create_subscription_checkout_session(
             for key in PROMOTION_ATTRIBUTION_METADATA_KEYS
             if promotion_attribution and key in promotion_attribution
         }
-        metadata = {**attribution, 'uid': uid, 'sub_type': 'unlimited'}
+        metadata = {**attribution, **(superwall_metadata or {}), 'uid': uid, 'sub_type': 'unlimited'}
 
         # session creation parameters
         session_params: Dict[str, Any] = {

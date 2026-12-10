@@ -24,7 +24,7 @@ from typing import Any, Dict, Iterable, NamedTuple, Optional
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
-from google.api_core.exceptions import AlreadyExists, NotFound
+from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFound
 from google.auth.transport import requests as google_auth_requests
 from google.cloud import tasks_v2
 from google.oauth2 import id_token
@@ -494,6 +494,26 @@ def named_task_exists(queue: str, task_id: str) -> bool:
         return True
     except NotFound:
         return False
+
+
+def run_named_task_now(queue: str, task_id: str) -> bool:
+    """Dispatch a scheduled named task now instead of at its schedule time.
+
+    False when the task is gone (it already ran) or is not in a state to be forced; True when
+    Cloud Tasks accepted the dispatch. Any other failure raises."""
+    project, location = os.getenv('SYNC_TASKS_PROJECT', ''), os.getenv('SYNC_TASKS_LOCATION', '')
+    if not all((project, location, queue, task_id)):
+        raise RuntimeError('Cloud Tasks binding is incomplete')
+    client = _get_tasks_client()
+    try:
+        client.run_task(
+            request=tasks_v2.RunTaskRequest(name=client.task_path(project, location, queue, task_id)),
+            retry=None,
+            timeout=3,
+        )
+    except (NotFound, FailedPrecondition):
+        return False
+    return True
 
 
 def enqueue_sync_job(payload: Dict[str, Any], *, dispatch_attempt: int = 0, schedule_at: Optional[int] = None) -> None:

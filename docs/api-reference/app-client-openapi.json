@@ -37206,6 +37206,51 @@
         "title": "SummaryTaskReference",
         "type": "object"
       },
+      "SuperwallTransactionRequest": {
+        "properties": {
+          "custom_transaction_id": {
+            "title": "Custom Transaction Id",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          }
+        },
+        "required": [
+          "custom_transaction_id"
+        ],
+        "title": "SuperwallTransactionRequest",
+        "type": "object"
+      },
+      "SuperwallTransactionResponse": {
+        "properties": {
+          "status": {
+            "enum": [
+              "attached",
+              "already_attached",
+              "conflict",
+              "too_late",
+              "no_subscription",
+              "off"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "SuperwallTransactionResponse",
+        "type": "object"
+      },
       "SurfaceStateRequest": {
         "additionalProperties": false,
         "properties": {
@@ -73232,6 +73277,91 @@
           }
         ],
         "summary": "Stripe Success"
+      }
+    },
+    "/v1/payments/superwall-transaction": {
+      "post": {
+        "description": "Hand over Superwall's transaction id for the purchase the caller just made (idempotent).\n\nOnly the caller's own newest Superwall-sold subscription is touched, and only while its first\nreport to Superwall can still carry the id. Never changes the subscription's billing.",
+        "operationId": "attach_superwall_transaction_v1_payments_superwall_transaction_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuperwallTransactionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuperwallTransactionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Attach Superwall Transaction"
       }
     },
     "/v1/payments/upgrade-subscription": {

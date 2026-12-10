@@ -1052,6 +1052,33 @@ def reason_label(family: ReasonFamily, value: object, enum: type[StrEnum]) -> st
     return _reason_label(family, value, enum)
 
 
+class SuperwallRevenueOutcome(StrEnum):
+    """``omi_superwall_revenue_events_total{outcome}``: what became of a custom store event of a
+    Superwall-sold Stripe subscription (utils/superwall_revenue.py)."""
+
+    UNKNOWN = 'unknown'
+    # Sent: Superwall's answer per event.
+    ACCEPTED = 'accepted'
+    REJECTED = 'rejected'
+    # A first report left to its Cloud Task, or sent at once because the task could not be scheduled.
+    HELD = 'held'
+    HOLD_UNAVAILABLE = 'hold_unavailable'
+    # Not sent.
+    SEND_FAILED = 'send_failed'
+    STRIPE_READ_FAILED = 'stripe_read_failed'
+    REPORT_ERROR = 'report_error'
+    # A marked event that builds no custom store event, and why.
+    NOT_REPORTED = 'not_reported'
+    UNMARKED = 'unmarked'
+    MISSING_UID = 'missing_uid'
+    UNKNOWN_PLAN = 'unknown_plan'
+    PARTIAL_REFUND = 'partial_refund'
+    REFUND_NOT_CURRENT_PERIOD = 'refund_not_current_period'
+    UNSUPPORTED_INVOICE = 'unsupported_invoice'
+    CONTEXT_MISSING = 'context_missing'
+    MALFORMED = 'malformed'
+
+
 class SummaryAutoRetryOutcome(StrEnum):
     """``omi_summary_auto_retry_total{outcome}``: one per automatic summary retry sweep row (SCA-6950)."""
 

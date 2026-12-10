@@ -1,0 +1,226 @@
+"""The Superwall marker at checkout and the revenue report after the Stripe webhook.
+
+Checkout: an account in the Superwall paywall layer gets one extra subscription metadata key and
+nothing else changes; every other account gets today's call, byte for byte.
+Webhook: the report is scheduled after the handler, only for a marked subscription, and nothing
+it does can change the webhook's answer.
+"""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from fastapi import BackgroundTasks, HTTPException
+
+import routers.payment as payment
+from routers.payment import CreateCheckoutRequest
+from utils import stripe as stripe_utils
+from utils import superwall_revenue
+
+CTID = '9f2c1d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f'
+
+
+# --- checkout -------------------------------------------------------------------------------
+
+
+def _checkout(in_layer, **request_fields):
+    calls = []
+
+    def create_session(uid, price_id, idempotency_key, **options):
+        calls.append(options)
+        return SimpleNamespace(url='https://checkout.stripe.com/c/pay/cs_test', id='cs_test')
+
+    def layer(uid):
+        if isinstance(in_layer, Exception):
+            raise in_layer
+        return in_layer
+
+    with (
+        patch.object(payment, 'is_purchasable_price_id', return_value=True),
+        patch.object(payment.subscription_utils, 'can_user_make_payment', return_value=(True, '')),
+        patch.object(payment.subscription_utils, 'new_buyer_single_plan_violation', return_value=None),
+        patch.object(payment, '_try_reactivate_subscription', return_value=None),
+        patch.object(payment.users_db, 'get_stripe_customer_id', return_value=None),
+        patch.object(payment.play_subscriptions_db, 'is_play_customer', return_value=False),
+        patch.object(payment.stripe_utils, 'create_subscription_checkout_session', side_effect=create_session),
+        patch.object(superwall_revenue.omi_flags, 'in_superwall_paywall_layer', side_effect=layer),
+    ):
+        result = payment.create_checkout_session_endpoint(
+            CreateCheckoutRequest(price_id='price_1', trial_days=7, **request_fields), uid='uid_1'
+        )
+    assert result == {'url': 'https://checkout.stripe.com/c/pay/cs_test', 'session_id': 'cs_test'}
+    (options,) = calls
+    return options
+
+
+BASELINE = {'customer_id': None, 'promotion_code_id': None, 'trial_period_days': 7}
+
+
+def test_account_in_the_layer_is_marked():
+    assert _checkout(True) == BASELINE | {'superwall_metadata': {'superwall': '1'}}
+
+
+def test_account_outside_the_layer_gets_todays_call():
+    assert _checkout(False) == BASELINE
+
+
+def test_unreadable_flag_store_is_todays_call():
+    assert _checkout(RuntimeError('flag store down')) == BASELINE
+
+
+def _session_params(**options):
+    captured = {}
+
+    def create(**params):
+        captured.update(params)
+        return SimpleNamespace(url='https://checkout.stripe.com/c/pay/cs_test', id='cs_test')
+
+    price = SimpleNamespace(currency='usd', unit_amount=2999, recurring={'interval': 'month'})
+    with (
+        patch.object(stripe_utils.stripe.checkout.Session, 'create', side_effect=create),
+        patch.object(stripe_utils.stripe.Price, 'retrieve', return_value=price),
+    ):
+        stripe_utils.create_subscription_checkout_session('uid_1', 'price_1', 'idem_1', trial_period_days=7, **options)
+    return captured
+
+
+def test_marker_reaches_the_subscription_and_changes_nothing_else():
+    plain = _session_params()
+    extra = {'superwall': '1'}
+    marked = _session_params(superwall_metadata=extra)
+    assert marked['subscription_data']['metadata'] == plain['subscription_data']['metadata'] | extra
+    assert marked['metadata'] == plain['metadata'] | extra
+    for params in (plain, marked):
+        params['metadata'] = params['subscription_data']['metadata'] = None
+    assert marked == plain
+
+
+def test_marker_metadata_cannot_replace_the_account_or_plan():
+    params = _session_params(superwall_metadata={'uid': 'someone-else', 'sub_type': 'x', 'superwall': '1'})
+    assert params['subscription_data']['metadata'] == {'uid': 'uid_1', 'sub_type': 'unlimited', 'superwall': '1'}
+    assert params['client_reference_id'] == 'uid_1'
+
+
+# --- webhook --------------------------------------------------------------------------------
+
+
+def _subscription_event(marked=True):
+    metadata = {'uid': 'uid_1', 'sub_type': 'unlimited'} | ({'superwall': '1'} if marked else {})
+    return {
+        'id': 'evt_fixture',
+        'type': 'customer.subscription.updated',
+        'created': 1765238400,
+        'livemode': False,
+        'data': {
+            'object': {'id': 'sub_fixture', 'status': 'active', 'metadata': metadata},
+            'previous_attributes': {'cancel_at_period_end': False},
+        },
+    }
+
+
+class _Request:
+    async def body(self):
+        return b'{}'
+
+
+@pytest.fixture
+def webhook(monkeypatch):
+    """The webhook endpoint with its handler and observation stubbed, and the reporter configured."""
+    order = []
+    state = {'handler': {'status': 'success', 'message': 'handled'}}
+
+    async def handle(event, background_tasks=None):
+        order.append('handler')
+        if isinstance(state['handler'], Exception):
+            raise state['handler']
+        if background_tasks is not None:
+            background_tasks.add_task(lambda: order.append('handler_task'))
+        return state['handler']
+
+    async def observe(event):
+        order.append('observe')
+
+    monkeypatch.setattr(payment, '_handle_stripe_event', handle)
+    monkeypatch.setattr(payment, 'observe_verified_event', observe)
+    monkeypatch.setenv('BILLING_WEBHOOK_LEDGER_ENABLED', 'false')
+    monkeypatch.setenv(superwall_revenue.API_KEY_ENV, 'test-key-not-real')
+    monkeypatch.delenv(superwall_revenue.ENABLED_ENV, raising=False)
+
+    def deliver(event):
+        monkeypatch.setattr(payment.stripe_utils, 'parse_event', lambda *args: event)
+
+        async def run():
+            tasks = BackgroundTasks()
+            response = await payment.stripe_webhook(_Request(), 'fixture-signature', tasks)
+            order.append('responded')
+            await tasks()
+            return response
+
+        return asyncio.run(run())
+
+    return deliver, order, state
+
+
+def test_report_runs_last_after_the_response(webhook, monkeypatch):
+    deliver, order, _state = webhook
+
+    async def report(event):
+        order.append('report')
+
+    monkeypatch.setattr(superwall_revenue, 'report_stripe_event', report)
+    assert deliver(_subscription_event()) == {'status': 'success', 'message': 'handled'}
+    assert order == ['handler', 'responded', 'observe', 'handler_task', 'report']
+
+
+def test_unmarked_subscription_schedules_nothing(webhook, monkeypatch):
+    deliver, order, _state = webhook
+    monkeypatch.setattr(superwall_revenue, 'report_stripe_event', lambda event: order.append('report'))
+    assert deliver(_subscription_event(marked=False)) == {'status': 'success', 'message': 'handled'}
+    assert 'report' not in order
+
+
+def test_unconfigured_or_switched_off_schedules_nothing(webhook, monkeypatch):
+    deliver, order, _state = webhook
+    monkeypatch.setattr(superwall_revenue, 'report_stripe_event', lambda event: order.append('report'))
+    monkeypatch.delenv(superwall_revenue.API_KEY_ENV)
+    deliver(_subscription_event())
+    monkeypatch.setenv(superwall_revenue.API_KEY_ENV, 'test-key-not-real')
+    monkeypatch.setenv(superwall_revenue.ENABLED_ENV, 'false')
+    deliver(_subscription_event())
+    assert 'report' not in order
+
+
+def test_a_failed_handler_is_retried_by_stripe_and_reports_nothing(webhook, monkeypatch):
+    deliver, order, state = webhook
+    monkeypatch.setattr(superwall_revenue, 'report_stripe_event', lambda event: order.append('report'))
+    state['handler'] = HTTPException(503, 'retry')
+    with pytest.raises(HTTPException):
+        deliver(_subscription_event())
+    assert 'report' not in order
+
+
+def test_superwall_down_does_not_change_the_webhook_answer(webhook, monkeypatch):
+    deliver, order, _state = webhook
+    fallbacks = []
+    monkeypatch.setattr(superwall_revenue, 'record_fallback', lambda **kw: fallbacks.append(kw))
+
+    def exploding_build(event, **kwargs):
+        order.append('report')
+        raise RuntimeError('superwall reporter bug')
+
+    monkeypatch.setattr(superwall_revenue, 'build_events', exploding_build)
+    # The real report_stripe_event runs: its failure is telemetry, not an exception or a 5xx.
+    assert deliver(_subscription_event()) == {'status': 'success', 'message': 'handled'}
+    assert order[-1] == 'report'
+    assert [f['reason'] for f in fallbacks] == ['other']
+
+
+def test_a_broken_candidate_check_cannot_fail_the_webhook(webhook, monkeypatch):
+    deliver, order, _state = webhook
+
+    def broken(event):
+        raise RuntimeError('bug')
+
+    monkeypatch.setattr(superwall_revenue, 'is_candidate', broken)
+    assert deliver(_subscription_event()) == {'status': 'success', 'message': 'handled'}
