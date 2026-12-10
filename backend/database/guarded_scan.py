@@ -246,6 +246,10 @@ class GuardedScan(Generic[Row]):
             self._export(result, log)
         return result
 
+    def export(self, result: ScanPass, *, log: bool = True) -> None:
+        """Export a pass a caller drove itself (its own paging or fan-out) as this loop's pass."""
+        self._export(result, log)
+
     def _past_deadline(self, started: float, clock: Callable[[], float]) -> bool:
         return self.deadline_seconds is not None and clock() - started >= self.deadline_seconds
 

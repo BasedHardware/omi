@@ -1,22 +1,28 @@
 """Batch artifact erasure and completion-only retention; no import-time IO.
 
-Object cleanup is due 24h after successful projection. Metadata receipts expire
-45d later, matching the existing content-ledger replay window. Pending outboxes
-and dead letters have no TTL: accepted audio must not silently expire.
+Object cleanup is due 24h after successful projection (45d for a native-record
+audio manifest); cleanup then deletes the object and its receipt together
+(SCA-8001). Jobs, results and intakes expire 45d after completion, matching the
+content-ledger replay window. Pending outboxes and dead letters have no TTL:
+accepted audio must not silently expire.
 """
 
-from collections import Counter as Tally
 from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, wait
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import logging
+import math
 import os
+import threading
 import time
 from typing import Any
 from urllib.parse import urlsplit
 
 from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
+from prometheus_client import Counter
 
 from config.batch_language_recovery import language_guarded, words_repair_eligible, REPAIR_EPOCH, REPAIR_PROVIDER
 from config.firestore_read_levers import lever_enabled
@@ -28,12 +34,14 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_wr
 from database.batch_privacy_attempt import current_attempt
 from database import privacy_check_metrics
 from database.batch_pipeline_shadow_hook import mirror_refresh
-from database.guarded_scan import GuardedScan
+from database.guarded_scan import MAX_ERROR_LINES_PER_PASS, GuardedScan, ScanPass, legacy
 
+from utils.batch_pipeline import cleanup_pace
 from utils.batch_pipeline.upload_policy import UPLOAD_PENDING_SECONDS
 from utils.batch_pipeline.voice_centroids import deadline as voice_deadline, FINALIZED_TTL
 from utils.audio_cleanup_custody import cleanup_hold_reason
 from utils.batch_pipeline.record_wal_erasure import purge_record_wal_owner
+from utils.executors import storage_executor
 
 ARTIFACT_RETENTION = timedelta(hours=24)
 RECEIPT_RETENTION = timedelta(days=45)
@@ -69,8 +77,8 @@ def batch_object_address(uid: str, uri: str, allowed_buckets: set[str]) -> tuple
 
 def delete_batch_object(
     uid: str, uri: str, *, timeout: float | None = None, storage_client: Any = None, resolve_generation: bool = False
-) -> None:
-    """Delete only a configured, owner-scoped object; foreign refs fail closed.
+) -> bool:
+    """Delete only a configured, owner-scoped object; foreign refs fail closed. False: it was already gone.
 
     Inside ``rpc_deadline`` (a gate-held unit) the delete is one attempt with
     no SDK retry, bounded by the time left; ``storage_client`` lets such a
@@ -104,7 +112,8 @@ def delete_batch_object(
             # A caller that bounds the call wants one attempt, not the 120 s generation retry.
             blob.delete(if_generation_match=generation, timeout=timeout, retry=None)
     except NotFound:
-        pass
+        return False
+    return True
 
 
 def _register_batch_artifact(
@@ -431,53 +440,349 @@ def _flag_invalid_cleanup_receipt(artifact: Any, now: datetime, reason: str) -> 
     return updated
 
 
-# A pass reads past due rows it could not clean (a failed delete, a lost race) and resumes after
-# them on the next pass. 100 progressed rows end a pass, as the single page did before SCA-7909.
-CLEANUP_SCAN = GuardedScan('artifact_cleanup', page_size=100, max_pages=3, deadline_seconds=60)
+# SCA-8001. Cleanup deletes each finished receipt together with its object (object first, then the row),
+# at the pace rule batch_cleanup_pace sets (utils/batch_pipeline/cleanup_pace.py). One pass:
+# - may hand at most pace x (seconds since this process's last pass, at most CLEANUP_MAX_WINDOW_SECONDS) rows;
+# - starts no row after CLEANUP_TICK_SECONDS, so with the in-flight rows' own bounds (one object delete
+#   attempt of CLEANUP_OBJECT_TIMEOUT_SECONDS) and the final row-delete commit it ends within about 35 s;
+# - runs object deletes CLEANUP_CONCURRENCY at a time on storage_executor and deletes rows in batches;
+# - reads pages of up to 500 rows from a moving lower bound, never from the head: Firestore keeps the index
+#   entries of deleted rows for the database's version retention (7 days with point-in-time recovery), and a
+#   scan from the head would step over every row cleanup deleted in that time.
+# The bound is process-local while the pass runs and is checkpointed in the ``control`` row
+# ``artifact_cleanup`` (with the ids of rows that stayed due and must be read again), so a new leader or a
+# restarted process resumes where cleanup stopped instead of at the head.
+CLEANUP_SCAN = GuardedScan('artifact_cleanup', page_size=queries.DUE_ARTIFACTS_PAGE_MAX, max_pages=1)
+CLEANUP_PAGE_ROWS = queries.DUE_ARTIFACTS_PAGE_MAX
+# OMI_GUARDED_SCAN_LEGACY=artifact_cleanup: one page of 100 rows a pass, the pre-SCA-8001 rate.
+CLEANUP_LEGACY_PAGE_ROWS = 100
+CLEANUP_TICK_SECONDS = 20.0
+CLEANUP_OBJECT_TIMEOUT_SECONDS = 10.0
+CLEANUP_CONCURRENCY = 48
+# A process's first pass counts one nominal serving tick; later passes the time since the last one.
+CLEANUP_FIRST_WINDOW_SECONDS = 20.0
+CLEANUP_MAX_WINDOW_SECONDS = 60.0
+# After a pass reaches the end of the due rows, the next one starts this far before the last row it read, to
+# meet a row whose due time was written just behind the scan (clock skew, a transaction that committed late).
+CLEANUP_REWIND = timedelta(minutes=2)
+CLEANUP_RETRY_MAX = 100
+CLEANUP_ROW_BATCH = 500
+CLEANUP_CHECKPOINT = 'artifact_cleanup'
+
+CLEANUP_ROWS = Counter(
+    'omi_batch_pipeline_cleanup_rows_total',
+    'Due artifact receipts handled by cleanup, by outcome',
+    ['outcome'],
+)
+CLEANUP_OBJECTS = Counter(
+    'omi_batch_pipeline_cleanup_objects_total',
+    'Object deletes attempted by artifact cleanup, by outcome',
+    ['outcome'],
+)
+ROW_OUTCOMES = ('deleted', 'held', 'parked', 'deferred', 'retry', 'dropped')
+OBJECT_OUTCOMES = ('deleted', 'gone', 'failed')
+for _outcome in ROW_OUTCOMES:
+    CLEANUP_ROWS.labels(outcome=_outcome)
+for _outcome in OBJECT_OUTCOMES:
+    CLEANUP_OBJECTS.labels(outcome=_outcome)
 
 
-def _defer_failed_cleanup(artifact: Any, now: datetime, error: Exception) -> None:
+@dataclass(frozen=True)
+class _Prepared:
+    """One due receipt up to its row delete. ``delete``: its object is gone and the row may go; ``held``,
+    ``parked``, ``deferred``: the row was re-dated or flagged out of the scan; ``stuck``: still due as read."""
+
+    outcome: str
+    object: str | None = None
+    touched: bool = False
+    error: str | None = None
+
+
+class _CleanupState:
+    """Where this process's scan stands; one pass at a time."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.reset()
+
+    def reset(self) -> None:
+        self.loaded = False
+        self.after: tuple[Any, str] | None = None  # (cleanup_after, id) of the last row handed
+        self.floor: datetime | None = None  # where the next page starts when ``after`` is None
+        self.retry: list[str] = []
+        self.saved: tuple[Any, tuple[str, ...]] | None = None
+        self.last_started: float | None = None
+
+
+CLEANUP = _CleanupState()
+_storage: list[Any] = []
+_storage_lock = threading.Lock()
+
+
+def _cleanup_storage_client() -> Any:
+    with _storage_lock:
+        if not _storage:
+            from utils.other.local_storage import create_storage_client
+
+            _storage.append(create_storage_client())
+        return _storage[0]
+
+
+def _delete_cleanup_object(uid: str, uri: str) -> bool:
+    """One bounded attempt on the process's shared storage client; False when the object was already gone."""
+    return delete_batch_object(
+        uid, uri, timeout=CLEANUP_OBJECT_TIMEOUT_SECONDS, storage_client=_cleanup_storage_client()
+    )
+
+
+def _defer_failed_cleanup(artifact: Any, now: datetime, error: Exception) -> bool:
+    """Move a receipt whose cleanup failed an hour on; True unless it is still due as it was read."""
     try:
         artifact.reference.update(
             {'cleanup_after': now + HOLD_RECHECK, 'cleanup_retry_error': type(error).__name__, 'cleanup_retry_at': now},
             option=firestore.LastUpdateOption(artifact.update_time),
         )
-    except Exception:  # A lost race or a failed write leaves the row due; the scan still reads past it.
-        pass
+    except NotFound:
+        return True
+    except Exception:  # A lost race or a failed write leaves the row due: the pass reads it again by id.
+        return False
+    return True
+
+
+def _checkpoint_value(state: _CleanupState) -> tuple[float | None, tuple[str, ...]]:
+    floor = state.after[0] if state.after is not None else state.floor
+    return (floor.timestamp() if isinstance(floor, datetime) else None), tuple(state.retry)
+
+
+def _load_checkpoint(store: Any, state: _CleanupState) -> None:
+    run = getattr(store, 'run', None)
+    if run is not None:  # Stores without transactions (test doubles) keep the scan in memory only.
+        saved = run(lambda tx: tx.get('control', CLEANUP_CHECKPOINT)) or {}
+        floor = saved.get('floor')
+        valid = isinstance(floor, (int, float)) and not isinstance(floor, bool) and math.isfinite(floor)
+        state.floor = datetime.fromtimestamp(floor, timezone.utc) if valid else None
+        retry = saved.get('retry')
+        state.retry = (
+            [key for key in retry if isinstance(key, str) and key][:CLEANUP_RETRY_MAX]
+            if isinstance(retry, list)
+            else []
+        )
+    state.saved = _checkpoint_value(state)
+    state.loaded = True
+
+
+def _save_checkpoint(store: Any, state: _CleanupState, now: datetime) -> None:
+    value = _checkpoint_value(state)
+    run = getattr(store, 'run', None)
+    if run is None or value == state.saved:
+        return
+    floor, retry = value
+    # Only the maintenance leader writes; a former leader's last pass can overlap the new leader's first by at
+    # most one tick. Either value is a place both scans have passed, so the last write may stand.
+    run(
+        lambda tx: tx.put(
+            'control', CLEANUP_CHECKPOINT, {'floor': floor, 'retry': list(retry), 'updated_at': now.timestamp()}
+        )
+    )
+    state.saved = value
 
 
 def cleanup_completed_artifacts(
     store: Any,
     now: datetime,
     *,
-    delete_uri: Callable[[str, str], None] = delete_batch_object,
-    limit: int = 100,
+    delete_uri: Callable[[str, str], bool | None] | None = None,
+    limit: int | None = None,
+    pace: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> int:
-    """Erase objects first; only then permit TTL to remove their last reference. Returns rows cleaned."""
-    touched: list[tuple[str, str]] = []
-    tally: Tally = Tally()
+    """Delete due objects, then their receipts, at the rule's pace. Returns receipts deleted.
+
+    ``pace`` (rows per second) replaces the rule for a caller that sets its own; ``limit`` caps a page."""
+    if not CLEANUP.lock.acquire(blocking=False):
+        return 0  # Another maintenance path of this process is already cleaning.
     try:
-        CLEANUP_SCAN.run(
-            lambda after, size: queries.due_artifacts(store.client, store.namespace, now, min(size, limit), after),
-            lambda artifact: _cleanup_one(store, artifact, now, delete_uri, touched, tally),
-            key=lambda artifact: ((artifact.to_dict() or {}).get('cleanup_after'), artifact.id),
-            extra=tally,
+        return _cleanup_pass(
+            store, now, _delete_cleanup_object if delete_uri is None else delete_uri, limit, pace, clock
         )
+    finally:
+        CLEANUP.lock.release()
+
+
+def _cleanup_pass(store, now, delete_uri, limit, pace, clock) -> int:
+    state = CLEANUP
+    started = clock()
+    rate = cleanup_pace.rows_per_second(now) if pace is None else max(0.0, float(pace))
+    window = (
+        CLEANUP_FIRST_WINDOW_SECONDS
+        if state.last_started is None
+        else min(max(started - state.last_started, 0.0), CLEANUP_MAX_WINDOW_SECONDS)
+    )
+    state.last_started = started
+    result = ScanPass(CLEANUP_SCAN.loop)
+    tally = result.extra
+    tally['pace'] = rate
+    if rate <= 0:
+        result.mode = 'paused'  # Rule batch_cleanup_pace at 0: nothing is read or deleted.
+        CLEANUP_SCAN.export(result)
+        return 0
+    page = CLEANUP_PAGE_ROWS
+    budget = max(1, int(rate * window))
+    if legacy(CLEANUP_SCAN.loop):
+        result.mode = 'legacy'
+        page = CLEANUP_LEGACY_PAGE_ROWS
+        budget = min(budget, page)
+    if limit is not None:
+        page = max(1, min(page, limit))
+    tally['budget'] = budget
+    deadline = started + CLEANUP_TICK_SECONDS
+    touched: list[tuple[str, str]] = []
+    try:
+        if not state.loaded:
+            _load_checkpoint(store, state)
+        if state.retry:
+            keys, state.retry = state.retry, []
+            collection = store.client.collection(f'{store.namespace}_artifacts')
+            snapshots = list(store.client.get_all([collection.document(key) for key in keys]))
+            result.read += len(keys)
+            due = [
+                snapshot
+                for snapshot in snapshots
+                if snapshot.exists
+                and isinstance((snapshot.to_dict() or {}).get('cleanup_after'), datetime)
+                and (snapshot.to_dict() or {})['cleanup_after'] <= now
+            ]
+            handed = _clean_rows(store, due, now, delete_uri, result, touched, state, deadline, clock)
+            state.retry.extend(snapshot.id for snapshot in due[handed:])  # Not reached this pass.
+            budget = max(0, budget - handed)
+        while budget > 0 and clock() < deadline:
+            size = min(page, budget)
+            rows = queries.due_artifacts(
+                store.client, store.namespace, now, size, state.after, state.floor if state.after is None else None
+            )
+            result.pages += 1
+            result.read += len(rows)
+            handed = _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, clock)
+            budget -= handed
+            if handed:
+                last = rows[handed - 1]
+                state.after = ((last.to_dict() or {}).get('cleanup_after'), last.id)
+            if handed < len(rows):
+                break  # The tick's time ran out; the next pass starts after the last row handed.
+            if len(rows) < size:
+                result.complete = True
+                if state.after is not None and isinstance(state.after[0], datetime):
+                    rewound = state.after[0] - CLEANUP_REWIND
+                    state.floor = rewound if state.floor is None else max(state.floor, rewound)
+                    state.after = None
+                break
     finally:
         if touched:  # A2 shadow: re-copy (or delete) what this pass touched; no-op unless shadow mode
             mirror_refresh(store.namespace, touched)
+        try:
+            if state.loaded:
+                _save_checkpoint(store, state, now)
+        except Exception as error:  # The in-memory scan goes on; the next pass writes it again.
+            tally['checkpoint_error'] += 1
+            logger.warning(
+                'event=batch_cleanup action=checkpoint outcome=retry exception_type=%s', type(error).__name__
+            )
+        tally['seconds'] = round(clock() - started, 3)
+        CLEANUP_SCAN.export(result)
     return tally['deleted']
 
 
-def _cleanup_one(
-    store: Any,
-    artifact: Any,
-    now: datetime,
-    delete_uri: Callable[[str, str], None],
-    touched: list[tuple[str, str]],
-    tally: Tally,
-) -> bool:
-    """One due receipt; True when it left the cleanup scan (cleaned, re-dated or parked)."""
+def _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, clock) -> int:
+    """Clean ``rows`` in order until the tick's deadline; returns how many were handed (a prefix of ``rows``)."""
+    futures = []
+    pending: set = set()
+    for artifact in rows:
+        if clock() >= deadline:
+            break
+        if len(pending) >= CLEANUP_CONCURRENCY:
+            _done, pending = wait(pending, return_when=FIRST_COMPLETED)
+        future = storage_executor.submit(_prepare_cleanup, store, artifact, now, delete_uri)
+        futures.append(future)
+        pending.add(future)
+    handed = rows[: len(futures)]
+    prepared = [future.result() for future in futures]  # _prepare_cleanup never raises
+    removable = [artifact for artifact, row in zip(handed, prepared) if row.outcome == 'delete']
+    failed_rows = _delete_rows(store.client, removable)
+    tally = result.extra
+    for artifact, row in zip(handed, prepared):
+        result.scanned += 1
+        if row.object is not None:
+            tally[f'objects_{row.object}'] += 1
+            CLEANUP_OBJECTS.labels(outcome=row.object).inc()
+        error = row.error
+        if row.outcome == 'delete' and artifact.id in failed_rows:
+            error, outcome = failed_rows[artifact.id], 'stuck'
+        else:
+            outcome = row.outcome
+        if outcome == 'delete':
+            outcome = 'deleted'
+            touched.append(('artifacts', artifact.id))
+        elif row.touched:
+            touched.append(('artifacts', artifact.id))
+        if outcome == 'stuck':
+            # Still due behind the moving bound: read it again by id on the next pass.
+            if len(state.retry) < CLEANUP_RETRY_MAX:
+                state.retry.append(artifact.id)
+                outcome = 'retry'
+            else:
+                outcome = 'dropped'
+        tally[outcome] += 1
+        CLEANUP_ROWS.labels(outcome=outcome).inc()
+        if error is not None:
+            result.error += 1
+            result.errors[error] += 1
+            if result.error <= MAX_ERROR_LINES_PER_PASS:
+                logger.warning('event=scan_loop_row loop=%s outcome=error exception_type=%s', CLEANUP_SCAN.loop, error)
+        elif outcome in ('deleted', 'held', 'parked'):
+            result.progressed += 1
+        else:
+            result.stayed += 1
+    if tally['dropped']:
+        logger.error('event=batch_cleanup outcome=dropped count=%d', tally['dropped'])
+    return len(handed)
+
+
+def _delete_rows(client: Any, artifacts: list) -> dict[str, str]:
+    """Delete receipts whose objects are gone, in batches; returns ``{id: exception type}`` of rows left.
+
+    No precondition: a receipt whose object is gone has no other use, whatever changed on it since the read
+    (a privacy request asks for the same delete), and a batch fails as a whole on one stale precondition."""
+    failed: dict[str, str] = {}
+    for start in range(0, len(artifacts), CLEANUP_ROW_BATCH):
+        chunk = artifacts[start : start + CLEANUP_ROW_BATCH]
+        try:
+            batch = client.batch()
+            for artifact in chunk:
+                batch.delete(artifact.reference)
+            batch.commit()
+            continue
+        except Exception:
+            pass
+        for artifact in chunk:  # One bad batch must not leave its neighbours due.
+            try:
+                artifact.reference.delete()
+            except Exception as error:
+                failed[artifact.id] = type(error).__name__
+    return failed
+
+
+def _prepare_cleanup(store: Any, artifact: Any, now: datetime, delete_uri: Callable[[str, str], Any]) -> _Prepared:
+    try:
+        return _prepare_one(store, artifact, now, delete_uri)
+    except Exception as error:
+        # Keep the obligation but move it out of the scan for an hour (the hold recheck).
+        return _Prepared(
+            'deferred' if _defer_failed_cleanup(artifact, now, error) else 'stuck', error=type(error).__name__
+        )
+
+
+def _prepare_one(store: Any, artifact: Any, now: datetime, delete_uri: Callable[[str, str], Any]) -> _Prepared:
+    """Everything for one due receipt before its row delete; the row goes only once its object is gone."""
     data = artifact.to_dict() or {}
     erasure_requested = data.get('erasure_requested') is True
     uri = data.get('uri')
@@ -486,23 +791,18 @@ def _cleanup_one(
         if erasure_requested and isinstance(uid, str) and uid and data.get('owner_key') == privacy_owner_key(uid):
             # Explicit privacy intent erases metadata too. No URI is
             # fabricated and no object outside that intent is touched.
-            artifact.reference.delete()
-            touched.append(('artifacts', artifact.id))
-            tally['deleted'] += 1
-            return True
+            return _Prepared('delete')
         invalid_reason = 'missing_uri'
     elif not isinstance(uid, str) or not uid or data.get('owner_key') != privacy_owner_key(uid):
         invalid_reason = 'owner_mismatch'
     else:
         invalid_reason = None
     if invalid_reason:
-        # A malformed/previously cleaned receipt is not delete authority.
-        # Park and flag it so it cannot starve every subsequent due page.
+        # A malformed receipt is not delete authority. Park and flag it so it cannot starve every
+        # subsequent due page.
         if _flag_invalid_cleanup_receipt(artifact, now, invalid_reason):
-            touched.append(('artifacts', artifact.id))
-            tally['parked'] += 1
-            return True
-        return False
+            return _Prepared('parked', touched=True)
+        return _Prepared('stuck')
     if not erasure_requested and data.get('kind') != 'voice_evidence':
         capture_at, duration = data.get('capture_at'), data.get('duration_seconds')
         if capture_at is None or duration is None:
@@ -515,14 +815,13 @@ def _cleanup_one(
             )
             if job and job.get('owner_id') != uid:
                 if _flag_invalid_cleanup_receipt(artifact, now, 'capture_owner_mismatch'):
-                    touched.append(('artifacts', artifact.id))
-                    tally['parked'] += 1
-                    return True
-                return False
+                    return _Prepared('parked', touched=True)
+                return _Prepared('stuck')
             capture_at = job.get('capture_at') if capture_at is None else capture_at
             duration = job.get('duration_seconds') if duration is None else duration
         reason = cleanup_hold_reason(capture_at, duration)
         if reason:
+            logger.info('event=batch_cleanup outcome=held reason=%s', reason)
             try:
                 artifact.reference.update(
                     {
@@ -532,45 +831,22 @@ def _cleanup_one(
                     },
                     option=firestore.LastUpdateOption(artifact.update_time),
                 )
-                touched.append(('artifacts', artifact.id))
-            except (NotFound, FailedPrecondition):
-                pass
-            logger.info('event=batch_cleanup outcome=held reason=%s', reason)
-            tally['held'] += 1
-            return True
+            except NotFound:
+                return _Prepared('held')  # Already purged: nothing to hold, and nothing is recreated.
+            except FailedPrecondition:
+                # A newer write (a privacy request) changed the row since the read: read it again.
+                return _Prepared('stuck')
+            return _Prepared('held', touched=True)
     try:
-        delete_uri(data['owner_id'], data['uri'])
+        existed = delete_uri(data['owner_id'], data['uri'])
     except Exception as error:
-        # Keep the obligation but move it out of the head of the scan for an hour (the hold recheck),
-        # so a receipt whose object cannot be deleted never takes a page slot on every pass. A foreign
+        # Keep the obligation but move it out of the scan for an hour (the hold recheck). A foreign
         # reference (ValueError) is deferred too, not parked: a missing bucket setting raises the same
         # error for every row, and parking would drop every deletion obligation at once.
-        _defer_failed_cleanup(artifact, now, error)
-        raise
-    touched.append(('artifacts', artifact.id))
-    # Deletion races must never recreate a purged metadata document.
-    try:
-        if erasure_requested or data.get('shadow'):
-            artifact.reference.delete()
-            tally['deleted'] += 1
-            return True
-        cleaned = {
-            'uri': firestore.DELETE_FIELD,
-            'cleanup_after': firestore.DELETE_FIELD,
-            'cleanup_hold': firestore.DELETE_FIELD,
-            'expires_at': now + RECEIPT_RETENTION,
-        }
-        if 'write_pending_until' in data:
-            # The object is gone: retire a leftover upload reservation with it (as the reaper does,
-            # keeping its late-erasure window), so the receipt never sits in the reaper's scan with no URI.
-            cleaned['write_pending_until'] = firestore.DELETE_FIELD
-            if isinstance(data['write_pending_until'], datetime):
-                cleaned['late_erasure_pending_until'] = data['write_pending_until']
-        artifact.reference.update(cleaned)
-    except NotFound:
-        pass
-    tally['deleted'] += 1
-    return True
+        moved = _defer_failed_cleanup(artifact, now, error)
+        return _Prepared('deferred' if moved else 'stuck', object='failed', error=type(error).__name__)
+    # A retried row whose object an earlier pass already deleted lands here too (the delete finds nothing).
+    return _Prepared('delete', object='gone' if existed is False else 'deleted')
 
 
 def batch_artifact_authorize(store: Any, item: Any, *, snapshots: dict | None = None, read_budget=None):

@@ -1,0 +1,258 @@
+"""SCA-8001: cleanup deletes receipt and object together, at a set pace, from a moving lower bound."""
+
+from datetime import datetime, timedelta, timezone
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from config import reliability_experiments
+from utils.batch_pipeline import retention
+
+NOW = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+OWNER = 'synthetic'
+
+
+class Table:
+    """Due receipts in (cleanup_after, id) order; a delete removes the row, as Firestore does."""
+
+    def __init__(self, count=0, *, start=NOW - timedelta(days=30), step=timedelta(seconds=1)):
+        self.live = {}
+        self.calls = []
+        self.events = []
+        for n in range(count):
+            self.add(f'row-{n:05}', start + n * step)
+
+    def add(self, key, due, **values):
+        data = {
+            'owner_id': OWNER,
+            'owner_key': retention.privacy_owner_key(OWNER),
+            'segment_id': key,
+            'uri': f'gs://synthetic/{key}#1',
+            'kind': 'audio' if len(self.live) % 2 else 'results',
+            'capture_at': (NOW - timedelta(days=40)).timestamp(),
+            'duration_seconds': 60,
+            'cleanup_after': due,
+            **values,
+        }
+        self.live[key] = SimpleNamespace(
+            id=key,
+            to_dict=lambda data=data: dict(data),
+            reference=Reference(self, key),
+            update_time=NOW - timedelta(days=1),
+            exists=True,
+        )
+        return self.live[key]
+
+    def due(self, _client, _namespace, now, limit, after=None, floor=None):
+        self.calls.append({'after': after, 'floor': floor, 'limit': limit})
+        rows = sorted(self.live.values(), key=lambda a: (a.to_dict()['cleanup_after'], a.id))
+        return [
+            a
+            for a in rows
+            if a.to_dict()['cleanup_after'] <= now
+            and (after is None or (a.to_dict()['cleanup_after'], a.id) > tuple(after))
+            and (floor is None or a.to_dict()['cleanup_after'] >= floor)
+        ][:limit]
+
+
+class Reference:
+    def __init__(self, table, key):
+        self.table, self.key = table, key
+        self.fail_deletes = 0
+
+    def delete(self):
+        if self.fail_deletes:
+            self.fail_deletes -= 1
+            raise RuntimeError('row delete unavailable')
+        self.table.live.pop(self.key, None)
+
+    def update(self, changes, option=None):
+        raise AssertionError('no receipt update expected')
+
+
+class Batch:
+    def __init__(self, client):
+        self.client, self.refs = client, []
+
+    def delete(self, reference):
+        self.refs.append(reference)
+
+    def commit(self):
+        if self.client.fail_batches:
+            self.client.fail_batches -= 1
+            raise RuntimeError('batch unavailable')
+        self.client.table.events.append(('rows', [ref.key for ref in self.refs]))
+        for ref in self.refs:
+            ref.table.live.pop(ref.key, None)
+
+
+class Client:
+    def __init__(self, table):
+        self.table, self.fail_batches = table, 0
+
+    def batch(self):
+        return Batch(self)
+
+    def collection(self, _name):
+        return SimpleNamespace(document=lambda key: key)
+
+    def get_all(self, keys):
+        for key in keys:
+            yield self.table.live.get(key) or SimpleNamespace(id=key, exists=False, to_dict=lambda: None)
+
+
+class Store:
+    """A store with transactions: the scan's checkpoint lives in its ``control`` table."""
+
+    def __init__(self, table):
+        self.client, self.namespace, self.control = Client(table), 'batch_pipeline_prod', {}
+
+    def run(self, body):
+        store = self
+
+        class Tx:
+            def get(self, table, key):
+                return dict(store.control.get((table, key), {}))
+
+            def put(self, table, key, value):
+                store.control[(table, key)] = dict(value)
+
+        return body(Tx())
+
+
+@pytest.fixture
+def table(monkeypatch):
+    monkeypatch.setattr(retention, 'mirror_refresh', lambda *args: None)
+    monkeypatch.delenv('AUDIO_CLEANUP_HOLD_ENABLED', raising=False)
+    monkeypatch.delenv('AUDIO_CLEANUP_HOLD_WINDOWS', raising=False)
+    monkeypatch.delenv('OMI_GUARDED_SCAN_LEGACY', raising=False)
+    retention.CLEANUP.reset()
+    table = Table()
+    monkeypatch.setattr(retention.queries, 'due_artifacts', table.due)
+    yield table
+    retention.CLEANUP.reset()
+
+
+def deleter(table, gone=()):
+    def delete(owner, uri):
+        assert owner == OWNER
+        key = uri.split('/')[-1].split('#')[0]
+        table.events.append(('object', key))
+        return key not in gone
+
+    return delete
+
+
+def test_object_is_deleted_before_its_row_and_no_receipt_is_kept(table):
+    rows = [table.add(f'k{n}', NOW - timedelta(hours=n + 1)) for n in range(3)]
+    store = Store(table)
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table)) == 3
+    assert table.live == {}
+    objects = [key for kind, key in table.events if kind == 'object']
+    assert sorted(objects) == sorted(row.id for row in rows)
+    assert table.events[-1][0] == 'rows' and sorted(table.events[-1][1]) == sorted(objects)
+
+
+def test_a_failed_row_delete_is_read_again_by_id_and_tolerates_the_gone_object(table):
+    row = table.add('kept', NOW - timedelta(hours=2))
+    store = Store(table)
+    store.client.fail_batches = 1
+    row.reference.fail_deletes = 1
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table)) == 0
+    assert 'kept' in table.live and retention.CLEANUP.retry == ['kept']
+    assert store.control[('control', retention.CLEANUP_CHECKPOINT)]['retry'] == ['kept']
+    gone = retention.CLEANUP_OBJECTS.labels(outcome='gone')._value.get()
+    # The next pass (here a new process, from the checkpoint) reads it by id; the object is already gone.
+    retention.CLEANUP.reset()
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table, gone={'kept'})) == 1
+    assert table.live == {} and retention.CLEANUP.retry == []
+    assert retention.CLEANUP_OBJECTS.labels(outcome='gone')._value.get() == gone + 1
+
+
+def test_pace_zero_stops_cleanup_without_a_read(table, monkeypatch):
+    table.add('due', NOW - timedelta(hours=2))
+    monkeypatch.setattr(
+        reliability_experiments, 'payload_for_everyone', lambda _key: json.dumps({'rows_per_second': 0})
+    )
+    store = Store(table)
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table)) == 0
+    assert table.calls == [] and 'due' in table.live and table.events == []
+
+
+def test_a_pass_reads_several_pages_and_never_steps_back_over_rows_it_deleted(monkeypatch):
+    table = Table(1200)
+    monkeypatch.setattr(retention.queries, 'due_artifacts', table.due)
+    monkeypatch.setattr(retention, 'mirror_refresh', lambda *args: None)
+    retention.CLEANUP.reset()
+    store = Store(table)
+    # 100 rows a second over the first 20 s window: a budget of 2,000 rows, pages of 500.
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), pace=100) == 1200
+    assert [call['limit'] for call in table.calls] == [500, 500, 500]
+    first, second, third = table.calls
+    assert first['after'] is None and first['floor'] is None  # A new scan with no checkpoint: the head.
+    assert second['after'] == (NOW - timedelta(days=30) + timedelta(seconds=499), 'row-00499')
+    assert third['after'] == (NOW - timedelta(days=30) + timedelta(seconds=999), 'row-00999')
+    # The last page was short: the next pass starts two minutes before the last row, not at the head.
+    last = NOW - timedelta(days=30) + timedelta(seconds=1199)
+    floor = last - retention.CLEANUP_REWIND
+    assert retention.CLEANUP.floor == floor and retention.CLEANUP.after is None
+    assert store.control[('control', retention.CLEANUP_CHECKPOINT)]['floor'] == floor.timestamp()
+    table.calls.clear()
+    table.add('late', last + timedelta(seconds=1))
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), pace=100) == 1
+    assert table.calls[0] == {'after': None, 'floor': floor, 'limit': 500}
+    # A restarted process resumes from the checkpoint, not from the head.
+    retention.CLEANUP.reset()
+    table.calls.clear()
+    retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), pace=100)
+    assert table.calls[0]['floor'] == floor
+
+
+def test_a_pass_stops_at_its_row_budget_and_resumes_after_its_last_row(table):
+    for n in range(500):
+        table.add(f'row-{n:03}', NOW - timedelta(hours=10) + timedelta(seconds=n))
+    store = Store(table)
+    # 5 rows a second over the first 20 s window: 100 rows.
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), pace=5) == 100
+    assert table.calls == [{'after': None, 'floor': None, 'limit': 100}]
+    assert retention.CLEANUP.after == (NOW - timedelta(hours=10) + timedelta(seconds=99), 'row-099')
+    assert len(table.live) == 400
+
+
+def test_the_tick_deadline_stops_handing_rows(table):
+    for n in range(50):
+        table.add(f'row-{n:03}', NOW - timedelta(hours=10) + timedelta(seconds=n))
+    ticks = iter([0.0] + [1.0] * 10 + [retention.CLEANUP_TICK_SECONDS + 1] * 1000)
+    store = Store(table)
+    deleted = retention.cleanup_completed_artifacts(
+        store, NOW, delete_uri=deleter(table), pace=100, clock=lambda: next(ticks)
+    )
+    assert 0 < deleted < 50
+    assert retention.CLEANUP.after[1] == f'row-{deleted - 1:03}'
+    assert len(table.live) == 50 - deleted
+
+
+def test_rows_left_due_are_retried_up_to_a_bound_then_counted(table):
+    for n in range(retention.CLEANUP_RETRY_MAX + 5):
+        stuck = table.add(f'stuck-{n:03}', NOW - timedelta(hours=1), uri=None)
+        stuck.reference.update = lambda *a, **k: (_ for _ in ()).throw(retention.FailedPrecondition('changed'))
+    dropped = retention.CLEANUP_ROWS.labels(outcome='dropped')._value.get()
+    retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table))
+    assert len(retention.CLEANUP.retry) == retention.CLEANUP_RETRY_MAX
+    assert retention.CLEANUP_ROWS.labels(outcome='dropped')._value.get() == dropped + 5
+
+
+def test_legacy_switch_returns_to_one_hundred_rows_a_pass(table, monkeypatch):
+    monkeypatch.setenv('OMI_GUARDED_SCAN_LEGACY', 'artifact_cleanup')
+    for n in range(300):
+        table.add(f'row-{n:03}', NOW - timedelta(hours=10) + timedelta(seconds=n))
+    assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table), pace=400) == 100
+    assert table.calls == [{'after': None, 'floor': None, 'limit': 100}]
+
+
+def test_a_concurrent_pass_in_the_same_process_does_nothing(table):
+    table.add('due', NOW - timedelta(hours=2))
+    with retention.CLEANUP.lock:
+        assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table)) == 0
+    assert table.calls == []

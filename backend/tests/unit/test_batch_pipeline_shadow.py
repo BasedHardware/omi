@@ -529,6 +529,7 @@ def test_shadow_artifact_cleanup_removes_raw_owner_receipt(repository, monkeypat
     )
     monkeypatch.setattr(retention.queries, 'due_artifacts', lambda *args: [artifact])
     delete = Mock()
+    retention.CLEANUP.reset()
     assert retention.cleanup_completed_artifacts(repository.store, datetime.now(timezone.utc), delete_uri=delete) == 1
     delete.assert_called_once_with('synthetic-owner', 'synthetic:audio')
     reference.delete.assert_called_once()

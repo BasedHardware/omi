@@ -175,5 +175,6 @@ def test_artifact_cleanup_refreshes_what_it_touched(monkeypatch):
     monkeypatch.setattr(retention.queries, 'due_artifacts', lambda *a: artifacts)
     store = SimpleNamespace(client=None, namespace='batch_pipeline_dev')
     now = datetime(2026, 10, 21, tzinfo=timezone.utc)
+    retention.CLEANUP.reset()
     assert retention.cleanup_completed_artifacts(store, now, delete_uri=lambda *a: None) == 2
     assert calls == [('batch_pipeline_dev', [('artifacts', 'a1'), ('artifacts', 'a2')])]

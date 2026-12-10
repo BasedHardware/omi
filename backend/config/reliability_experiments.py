@@ -37,6 +37,7 @@ END_BUTTON_BY_DEVICE_FLAG_KEY = 'end_button_by_device'
 INSTANT_LIVE_TEXT_FLAG_KEY = 'instant_live_text'
 COMMIT_WAKE_FLAG_KEY = 'commit_wake'
 BATCH_SCAN_PACE_FLAG_KEY = 'batch_scan_pace'
+BATCH_CLEANUP_PACE_FLAG_KEY = 'batch_cleanup_pace'
 END_LOCK_PRIORITY_FLAG_KEY = 'end_lock_priority'
 BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY = 'batch_followup_recent_read'
 BATCH_FOLLOWUP_PUSH_FLAG_KEY = 'batch_followup_push'
@@ -294,6 +295,14 @@ EXPERIMENTS = {
         'whole. In such an upload a unit is served fresh when its own audio ended at most 10 minutes before '
         'admission, not after it, and its capture clock is not flagged untrusted; the other units stay '
         'recent. The same pause applies. Off, every such upload is queued as recent, as before.'
+    ),
+    BATCH_CLEANUP_PACE_FLAG_KEY: (
+        'Batch pipeline, finished-artifact cleanup (utils/batch_pipeline/cleanup_pace.py, SCA-8001): the rows per '
+        'second the serving maintenance leader may delete, one value for every account. It counts only when the '
+        'rule admits everyone, and the value is the payload: {"rows_per_second": N} with N from 0 to the shipped '
+        'keep-pace value, 0 stopping cleanup within one pass; or {"rows_per_second": N, "until": "<UTC time>"} with '
+        'N up to the ceiling until that time, at most 14 days ahead. Absent, below 100 %, unreadable, malformed, '
+        'expired or out of bounds: the shipped keep-pace value. Nothing durable depends on the value.'
     ),
     SPEECH_FIRST_LID_FLAG_KEY: (
         'Native-record language proof hears speech, not silence (utils/batch_pipeline/record_language.py). Each 30 s '

@@ -1,0 +1,53 @@
+# Batch cleanup deletes the receipt with the object, at a set pace (SCA-8001)
+
+Finished batch audio and result objects are due for deletion 24 hours after a segment completes. Cleanup
+stopped on about 2026-11-04 (SCA-7909) and, at 100 rows per 20 s pass, could not keep up with about 2.5M rows a
+day coming due. On 2026-12-10 (ro-prod) 78,860,776 receipt rows were overdue and the staging bucket held
+93,750,297 objects (33.475 TB).
+
+What changes, in `backend/utils/batch_pipeline/retention.py` (`cleanup_completed_artifacts`):
+
+- **Row delete.** Cleanup deletes the object first and then its receipt row, for every row. It no longer
+  rewrites the row into a 45-day receipt (`uri`, `cleanup_after` and `cleanup_hold` removed, `expires_at` set).
+  Rows with `erasure_requested` or `shadow` were already deleted this way. A row whose delete fails is read
+  again by id on the next pass; its object is already gone, the delete finds nothing, and the row goes.
+- **Unchanged checks.** A missing `uri` or an owner mismatch flags the row (`cleanup_error`) instead of
+  deleting anything; `cleanup_hold_reason` holds incident-window audio for an hour at a time; rows without
+  `capture_at` or `duration_seconds` read their job; a failed object delete moves `cleanup_after` an hour on.
+- **Pace.** Rule `batch_cleanup_pace` (Omi flag store, read on every maintenance tick) sets rows per second for
+  the fleet. Absent: 40, which keeps pace with inflow (about 29 a second) with a third to spare. A payload
+  `{"rows_per_second": N}` takes 0 to 40, and 0 stops cleanup within one pass. A higher pace, up to 400, needs
+  `"until": "<UTC>"` at most 14 days ahead and ends on that date by itself. Reader:
+  `backend/utils/batch_pipeline/cleanup_pace.py`.
+- **Throughput.** A pass may hand pace x seconds since its last pass (at most 60 s) rows, reads pages of up to
+  500 rows, runs object deletes 48 at a time on `storage_executor` (one attempt, 10 s bound each, on one shared
+  storage client), and deletes rows in batches of up to 500.
+- **Time bound.** A pass starts no row after 20 s; with the in-flight rows' own bound and the last batch commit
+  it ends within about 35 s, so the rest of `Serving._maintain` still runs every tick.
+- **Moving lower bound.** The scan never starts at the head of `cleanup_after`: Firestore keeps the index
+  entries of deleted rows for the database's version retention (7 days with point-in-time recovery on
+  `omi-uc1`), and a scan from the head would step over every row cleanup deleted in that time. A pass resumes
+  after the last row the previous one handed. A pass that reaches the end of the due rows starts the next one
+  2 minutes before its last row. The bound and the ids of rows that stayed due are checkpointed in the
+  `control` row `artifact_cleanup` after each pass, so a new leader or a restarted process resumes there.
+- **Leader only.** Cleanup still runs only in the serving maintenance pass of the lease holder, one pass at a
+  time per process.
+
+Readers of a missing receipt:
+
+- Source reuse (`database/batch_pipeline_source_reuse.py`) refuses to reuse an original whose receipt is gone,
+  as it refused a cleaned one. Accepted: reuse totals about 547 events a day.
+- The final pass (`database/batch_final_pass.py` `load_reference`) reports `skipped_expired`
+  (`artifact_cleaned`) for a missing receipt once completion armed retention (the result's `expires_at`), not
+  `failed_incomplete_coverage`.
+- `scripts/reconcile_batch_privacy_migration_epoch.py` treats a missing target receipt after a valid source
+  receipt as proof of cleanup (`receipt_deleted_after_cleanup`).
+
+Metrics: `omi_batch_pipeline_cleanup_rows_total{outcome=deleted|held|parked|deferred|retry|dropped}`,
+`omi_batch_pipeline_cleanup_objects_total{outcome=deleted|gone|failed}`,
+`omi_batch_pipeline_cleanup_pace_rows_per_second{source}`, and the guarded-scan series for
+`loop="artifact_cleanup"`. Each pass logs one `event=scan_loop_pass loop=artifact_cleanup` line with the pace,
+budget and counts; no owner ids or URIs.
+
+Kill switches: the rule at `{"rows_per_second": 0}`; `OMI_GUARDED_SCAN_LEGACY=artifact_cleanup` returns to one
+100-row page a pass. Deleted objects and rows cannot be restored.
