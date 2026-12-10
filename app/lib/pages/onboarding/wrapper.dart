@@ -410,7 +410,9 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
           // so an in-session re-login would otherwise leave it null until the
           // Plan & Usage page is opened (missing Pro badge).
           context.read<UsageProvider>().fetchSubscription();
-          IntercomManager.instance.loginIdentifiedUser(SharedPreferencesUtil().uid);
+          unawaited(IntercomManager.instance.loginIdentifiedUser(SharedPreferencesUtil().uid).catchError((Object _) {
+            debugPrint('Intercom identity sync failed after sign-in');
+          }));
           // Consent is checked first regardless of server-side onboarding
           // state so a returning user signing in on a fresh install still
           // sees the consent screen before any AI processing begins.
