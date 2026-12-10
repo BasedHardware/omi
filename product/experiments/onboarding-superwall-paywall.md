@@ -5,17 +5,18 @@ current paywall / onboarding, variant B = the paywall in Superwall; we decide on
 Superwall converts much better (and pays for its 1%) after a week, we move to Superwall."
 
 **Question.** Does "Superwall paywall + its iteration speed" convert new owners better than "our
-paywall", by enough to pay for Superwall's 1% fee? The Superwall screen is a different design, not
-a copy of ours: a copy could not convert much better, and the point of the arm is Superwall's design
-plus the experiments it can run without an app release.
+paywall", by enough to pay for Superwall's 1% fee? The arm is the Superwall screen plus the
+experiments Superwall can run on it without an app release.
 
 **Arms.** Omi flag store boolean `onboarding-superwall-paywall` enrolls accounts (rollout %); the
 phone splits enrolled accounts 50/50 by `sha256("onboarding-superwall-paywall:arm:<uid>")`.
 - `control`: today's trial paywall (`TrialPaywallPage`), unchanged, with its monthly fallback.
-- `superwall`: the Superwall placement `omi_onboarding_paywall`, embedded in the app. A different
-  design (feature checklist, two customer quotes, plan cards) with the same plans, the same prices
-  and the same 7-day trial as control; the yearly plan leads with its per-month price, "billed
-  yearly" total beside it. Its buttons
+- `superwall`: the Superwall placement `omi_onboarding_paywall`, embedded in the app. Same plans, prices
+  and 7-day trial as control; the yearly tile shows the billed amount most prominently, the
+  per-month figure smaller under it, as ours does (App Review 3.1.2). It has the same feature list,
+  quotes, plan tiles and footer as the lower half of our page, and none of its top part: no
+  carousel, no day timeline, headline "Try Omi Pro free for 7 days", button "Start free trial".
+  Element-by-element differences: the run README linked from the PR. Its buttons
   fire custom actions that open the shipped Stripe checkout with the catalog price and the 7-day
   trial. A yearly checkout the reader backs out of registers `omi_checkout_abandoned`, where a
   Superwall campaign may show a decline paywall. A paywall that cannot load within 8 s is replaced
