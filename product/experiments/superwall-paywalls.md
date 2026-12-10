@@ -47,7 +47,8 @@ amount stays the most prominent price (App Review 3.1.2).
 **Android.** The Flutter plugin (2.9.0) refuses custom store products in its Android bridge before
 the purchase reaches the app. Android paywalls therefore use the custom actions `omi_buy_yearly` /
 `omi_buy_monthly`, which open the same checkout. iOS ignores those actions. Android has not been
-run on a device: keep Android out of the rule's platforms (`--platforms ios`) until it is.
+run on a device: keep Android out of the rule's platforms (`--platforms ios`) until it is. Its
+paywalls are separate copies in the Android app (62018): 303787 (of 303754) and 303788 (of 303755).
 
 **Mutual exclusion.** The decline-moment paywall test refuses every account this rule reserves
 (`in_superwall_paywall_layer`). The rollout percentage is the share reserved for Superwall; the
@@ -80,7 +81,9 @@ by more than 5 pp; `Superwall Paywall Fallback` under 5% of exposures for Englis
 
 **Reading Superwall's numbers.** Superwall logs `paywall_close` when our checkout page covers the
 embedded paywall, before `transaction_complete`. A close followed by a transaction is a purchase,
-not an abandoned paywall. Superwall's revenue for these products comes from our backend's events,
+not an abandoned paywall. When the checkout closes and the paywall is on screen again, Superwall
+can log a second `paywall_open` and `paywall_close` for the same visit (seen in one of two test
+purchases), so count readers or `transaction_start`, not `paywall_open` events. Superwall's revenue for these products comes from our backend's events,
 not from a store receipt.
 
 **Turning it on.** From `backend/`, with the flag store environment:
