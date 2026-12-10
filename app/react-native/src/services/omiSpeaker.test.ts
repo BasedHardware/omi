@@ -200,6 +200,30 @@ describe('playPcm16Mono8k', () => {
     );
   });
 
+  it('serializes concurrent streams instead of tearing down each other', async () => {
+    const base = fakeIo();
+    let active = 0;
+    let maxActive = 0;
+    const io: SpeakerIo = {
+      ensureMtu: () => base.ensureMtu(),
+      write: (bytes) => base.write(bytes),
+      subscribe: (onPump, onError) => {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        const teardown = base.subscribe(onPump, onError);
+        return () => {
+          active--;
+          teardown();
+        };
+      },
+    };
+    await Promise.all([
+      playPcm16Mono8k(new Uint8Array(800), { io }),
+      playPcm16Mono8k(new Uint8Array(800), { io }),
+    ]);
+    expect(maxActive).toBe(1);
+  });
+
   it('rejects a mid-byte sample boundary', async () => {
     await expect(playPcm16Mono8k(new Uint8Array(401), { io: fakeIo() })).rejects.toThrow(/int16/);
   });

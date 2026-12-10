@@ -176,8 +176,26 @@ export interface PlayOptions {
   onTransmission?: (sending: number, of: number) => void;
 }
 
-export async function playPcm16Mono8k(pcm: Uint8Array, opts: PlayOptions = {}): Promise<void> {
-  if (pcm.length === 0) return;
+/**
+ * Whole streams are serialized: the pump subscription is per-transmission and
+ * omiBle.onSpeakerNotify() replaces any existing subscription, so two
+ * concurrent streams (an agent reply and a notification flush) would tear down
+ * each other's pump and interleave packets on the same characteristic.
+ */
+let speakerChain: Promise<unknown> = Promise.resolve();
+
+function withSpeakerLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = speakerChain.then(fn, fn);
+  speakerChain = run.catch(() => undefined);
+  return run;
+}
+
+export function playPcm16Mono8k(pcm: Uint8Array, opts: PlayOptions = {}): Promise<void> {
+  if (pcm.length === 0) return Promise.resolve();
+  return withSpeakerLock(() => playPcm16Mono8kLocked(pcm, opts));
+}
+
+async function playPcm16Mono8kLocked(pcm: Uint8Array, opts: PlayOptions): Promise<void> {
   if (pcm.length % 2 !== 0) throw new Error('omiSpeaker: PCM length must be whole int16 samples');
 
   const io = opts.io ?? omiBleIo;

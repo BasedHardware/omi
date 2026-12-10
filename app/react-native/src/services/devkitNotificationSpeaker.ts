@@ -20,6 +20,19 @@ const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 let flushing: Promise<number> | null = null;
 
+/**
+ * Serializes read-modify-write cycles on the persisted queue. Without it a
+ * flush's final write can silently drop a notification enqueued while it was
+ * speaking, and two enqueues can lose one of each other.
+ */
+let queueChain: Promise<unknown> = Promise.resolve();
+
+function withQueueLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = queueChain.then(fn, fn);
+  queueChain = run.catch(() => undefined);
+  return run;
+}
+
 function nowMs(): number {
   return Date.now();
 }
@@ -85,7 +98,7 @@ export async function getPendingDevkitNotifications(): Promise<DevkitNotificatio
 }
 
 export async function clearPendingDevkitNotifications(): Promise<void> {
-  await AsyncStorage.removeItem(QUEUE_KEY);
+  await withQueueLock(() => AsyncStorage.removeItem(QUEUE_KEY));
 }
 
 async function speakNotification(n: DevkitNotification): Promise<boolean> {
@@ -114,12 +127,14 @@ export async function enqueueDevkitNotification(notification: DevkitNotification
     if (spoke) return 'spoken';
   }
 
-  const queue = await readQueue();
-  if (!queue.some((q) => q.id === n.id)) {
-    queue.push(n);
-    await writeQueue(queue);
-  }
-  return 'queued';
+  return withQueueLock(async () => {
+    const queue = await readQueue();
+    if (!queue.some((q) => q.id === n.id)) {
+      queue.push(n);
+      await writeQueue(queue);
+    }
+    return 'queued' as const;
+  });
 }
 
 /**
@@ -134,16 +149,22 @@ export async function flushDevkitNotificationQueue(): Promise<number> {
     const connected = await omiBle.isConnected().catch(() => false);
     if (!connected) return 0;
 
-    const queue = await readQueue();
-    if (queue.length === 0) return 0;
+    // Claim the queue atomically before speaking. Writing the leftover list
+    // back at the end would overwrite anything enqueued while we were talking.
+    const claimed = await withQueueLock(async () => {
+      const queue = await readQueue();
+      if (queue.length > 0) await writeQueue([]);
+      return queue;
+    });
+    if (claimed.length === 0) return 0;
 
     let spoken = 0;
-    const remaining: DevkitNotification[] = [];
-    for (let i = 0; i < queue.length; i++) {
-      const n = queue[i]!;
+    const unspoken: DevkitNotification[] = [];
+    for (let i = 0; i < claimed.length; i++) {
+      const n = claimed[i]!;
       const stillConnected = await omiBle.isConnected().catch(() => false);
       if (!stillConnected) {
-        remaining.push(...queue.slice(i));
+        unspoken.push(...claimed.slice(i));
         break;
       }
       const ok = await speakNotification(n);
@@ -151,11 +172,17 @@ export async function flushDevkitNotificationQueue(): Promise<number> {
         spoken++;
       } else {
         // Keep failed notification for a later attempt; avoid tight loop.
-        remaining.push(...queue.slice(i));
+        unspoken.push(...claimed.slice(i));
         break;
       }
     }
-    await writeQueue(remaining);
+    if (unspoken.length > 0) {
+      await withQueueLock(async () => {
+        const queue = await readQueue();
+        const queued = new Set(queue.map((q) => q.id));
+        await writeQueue([...unspoken.filter((n) => !queued.has(n.id)), ...queue]);
+      });
+    }
     return spoken;
   })().finally(() => {
     flushing = null;

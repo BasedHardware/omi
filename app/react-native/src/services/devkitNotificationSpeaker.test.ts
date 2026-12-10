@@ -27,6 +27,18 @@ jest.mock('./tts', () => ({
   },
 }));
 
+async function waitFor(cond: () => void, tries = 100): Promise<void> {
+  for (let i = 0; i < tries; i++) {
+    try {
+      cond();
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  }
+  cond();
+}
+
 describe('devkitNotificationSpeaker', () => {
   beforeEach(() => {
     jest.resetModules();
@@ -62,7 +74,9 @@ describe('devkitNotificationSpeaker', () => {
     }));
     const pruned = __test__.prune(queue, now);
     expect(pruned.length).toBe(__test__.MAX_QUEUE);
-    expect(pruned[0]?.id).toBe(String(__test__.MAX_QUEUE + 1));
+    // FIFO queue: keep the newest tail, drop the oldest two.
+    expect(pruned[0]?.id).toBe('2');
+    expect(pruned[pruned.length - 1]?.id).toBe(String(__test__.MAX_QUEUE + 1));
   });
 
   it('speaks immediately when enabled and connected', async () => {
@@ -95,5 +109,47 @@ describe('devkitNotificationSpeaker', () => {
     const spoken = await flushDevkitNotificationQueue();
     expect(spoken).toBe(1);
     expect(mockSpeakOnOmi).toHaveBeenCalled();
+  });
+
+  it('keeps a notification enqueued while a flush is speaking', async () => {
+    const store = new Map<string, string>();
+    store.set('devkit.notificationSpeaker.enabled.v1', 'true');
+    store.set(
+      'devkit.notificationSpeaker.queue.v1',
+      JSON.stringify([{ id: 'n1', title: 'Calendar', body: 'Standup', createdAt: Date.now() }])
+    );
+    mockGetItem.mockImplementation(async (key: string) => store.get(key) ?? null);
+    mockSetItem.mockImplementation(async (key: string, value: string) => {
+      store.set(key, value);
+    });
+    mockRemoveItem.mockImplementation(async (key: string) => {
+      store.delete(key);
+    });
+
+    // The flush starts connected; the enqueue that races it sees a disconnect.
+    let connected = true;
+    mockIsConnected.mockImplementation(async () => connected);
+
+    let finishSpeaking!: () => void;
+    mockSpeakOnOmi.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finishSpeaking = () => resolve(true);
+        })
+    );
+
+    const { enqueueDevkitNotification, flushDevkitNotificationQueue } = await import('./devkitNotificationSpeaker');
+    const flush = flushDevkitNotificationQueue();
+    await waitFor(() => expect(mockSpeakOnOmi).toHaveBeenCalledTimes(1));
+
+    connected = false;
+    await enqueueDevkitNotification({ id: 'n2', title: 'Reminder', body: 'Stretch', createdAt: Date.now() });
+
+    connected = true;
+    finishSpeaking();
+    await expect(flush).resolves.toBe(1);
+
+    const persisted = JSON.parse(store.get('devkit.notificationSpeaker.queue.v1') ?? '[]') as { id: string }[];
+    expect(persisted.map((n) => n.id)).toEqual(['n2']);
   });
 });
