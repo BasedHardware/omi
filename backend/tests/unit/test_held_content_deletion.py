@@ -156,7 +156,7 @@ def test_erasure_deletes_every_stored_generation_not_only_the_live_copy(monkeypa
     )
     bucket.vanish_on_list = (prefix + 'metadata.enc', 3)
     monkeypatch.setattr(recovery.cap_hold, 'get_private_cloud_sync_bucket', lambda: bucket)
-    monkeypatch.setattr(storage, '_uses_real_gcs_bucket', lambda _bucket: True)
+    monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda _bucket: True)
     reference = Mock()
     reference.get.return_value.to_dict.side_effect = lambda: dict(row)
 

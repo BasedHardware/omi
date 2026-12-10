@@ -115,7 +115,7 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
 
 def _delete_every_generation(bucket: Any, path: str) -> None:
     """The sync bucket keeps object versions, so a delete without a generation only hides the audio."""
-    if not storage._uses_real_gcs_bucket(bucket):
+    if not storage.uses_real_gcs_bucket(bucket):
         try:
             bucket.blob(path).delete()
         except NotFound:
