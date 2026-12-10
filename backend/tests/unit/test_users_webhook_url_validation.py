@@ -111,9 +111,12 @@ finally:
 
 from fastapi import APIRouter, FastAPI, HTTPException  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+import fakeredis  # noqa: E402
 import pydantic  # noqa: E402
 
+from database import redis_db  # noqa: E402
 from routers.users import SetUserWebhookUrlRequest  # noqa: E402
+from utils import webhooks  # noqa: E402
 
 
 def test_missing_url_returns_422():
@@ -287,10 +290,6 @@ def test_url_only_put_is_registered_and_keeps_legacy_post_behavior():
 
 @pytest.mark.parametrize('initial', [None, False, True])
 def test_http_put_then_status_read_preserves_delivery_state(monkeypatch, initial):
-    import fakeredis
-    from database import redis_db
-    from utils import webhooks
-
     monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
     kind = users_mod.WebhookType.realtime_transcript
     if initial is not None:
