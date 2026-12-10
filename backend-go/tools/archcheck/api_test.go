@@ -155,3 +155,23 @@ func TestAnAPIUnitTestMayUseTheShellTestKit(t *testing.T) {
 		t.Fatalf("a unit test using the shell's test kit was reported:\n%s", strings.Join(found, "\n"))
 	}
 }
+
+func TestAnAdapterMayImportAnAPIUnitButNotAnotherAdapter(t *testing.T) {
+	t.Parallel()
+	files := clean()
+	// An adapter implements a unit's ports, so it imports the unit and the shell. It still may
+	// not reach another adapter, and a binary is where the two meet.
+	files["internal/adapters/ledgerstore/peer.go"] = "package ledgerstore\n\nimport _ \"" + module + "/internal/adapters/stripe\"\n"
+	files["cmd/served/main.go"] = "package main\n\nimport (\n\t_ \"" + module + "/internal/adapters/ledgerstore\"\n\t_ \"" + module +
+		"/internal/api/ledgers\"\n\t_ \"" + module + "/internal/platform/apix\"\n)\n\nfunc main() {}\n"
+	found := problems(t, files)
+	expect(t, found, "internal/adapters/ledgerstore/peer.go", "adapters do not depend on each other")
+	for _, problem := range found {
+		if strings.HasPrefix(problem, "internal/adapters/ledgerstore/store.go") || strings.HasPrefix(problem, "cmd/served/") {
+			t.Errorf("an adapter or binary importing an API unit was reported: %s", problem)
+		}
+	}
+	if len(found) != 1 {
+		t.Errorf("unexpected problems:\n%s", strings.Join(found, "\n"))
+	}
+}
