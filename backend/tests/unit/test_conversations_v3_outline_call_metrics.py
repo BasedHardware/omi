@@ -57,7 +57,7 @@ def test_the_path_is_retry_then_the_open_bypass_then_ready(miss, on_open, ready,
 
 
 def group(rid='r', start=AT, end=AT + timedelta(seconds=10), ready=True):
-    return {'lines': [{'conversation_id': rid, 'start': start}], 'end': end, 'outline_ready': ready}
+    return {'lines': [{'conversation_id': rid, 'start': start}], 'end': end, 'outline_ready': ready, 'fingerprint': 'g'}
 
 
 def conversation(**extra):
