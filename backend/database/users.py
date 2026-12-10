@@ -2038,6 +2038,42 @@ def stripe_renewal_state(uid: str) -> dict:
     return (user.to_dict() or {}).get(STRIPE_RENEWAL_FIELD) or {}
 
 
+_STAY_RESUME = 'pending_stay_resume'
+
+
+class PendingStayResume(Exception):
+    def __init__(self, token: str):
+        self.token = token
+        super().__init__('A scheduled stay resume must be fenced before confirming cancellation.')
+
+
+def reserve_stay_resume(
+    uid: str, subscription_id: str, revision: Optional[str], token: str, *, firestore_client=None
+) -> bool:
+    """Publish a resume to cancellation workers before the Stripe write, against the revision on the sheet."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    document = client.collection('users').document(uid)
+    intent = {'subscription_id': subscription_id, 'token': token}
+
+    @transactional
+    def reserve(transaction):
+        snapshot = document.get(field_paths=['subscription', STRIPE_RENEWAL_FIELD], transaction=transaction)
+        data = snapshot.to_dict() or {}
+        current = data.get('subscription') or {}
+        if current.get('stripe_subscription_id') != subscription_id or current.get('provider') == 'play':
+            return False
+        renewal = data.get(STRIPE_RENEWAL_FIELD) or {}
+        if renewal.get('revision') != revision:
+            return False
+        pending = renewal.get(_STAY_RESUME) or {}
+        if pending.get('subscription_id') == subscription_id:
+            return pending == intent
+        transaction.update(document, {f'{STRIPE_RENEWAL_FIELD}.{_STAY_RESUME}': intent})
+        return True
+
+    return run_transactional(client, reserve, transient=True)
+
+
 @cache_writer('subscription_cache')
 def set_stripe_renewal_state(
     uid: str,
@@ -2045,6 +2081,8 @@ def set_stripe_renewal_state(
     *,
     cancel_at_period_end: bool,
     expected_revision: object = _NO_EXPECTED_STRIPE_RENEWAL_REVISION,
+    confirm_cancellation: bool = False,
+    fenced_resume: Optional[str] = None,
 ) -> bool:
     """Apply the confirmed renewal state only to the current Stripe subscription."""
     document = db.collection('users').document(uid)
@@ -2063,17 +2101,21 @@ def set_stripe_renewal_state(
             and renewal.get('revision') != expected_revision
         ):
             return False
-        transaction.update(
-            document,
-            {
-                'subscription.cancel_at_period_end': cancel_at_period_end,
-                STRIPE_RENEWAL_FIELD: {
-                    'subscription_id': subscription_id,
-                    'cancel_at_period_end': cancel_at_period_end,
-                    'revision': next_revision,
-                },
+        updates = {
+            'subscription.cancel_at_period_end': cancel_at_period_end,
+            STRIPE_RENEWAL_FIELD: {
+                'subscription_id': subscription_id,
+                'cancel_at_period_end': cancel_at_period_end,
+                'revision': next_revision,
             },
-        )
+        }
+        pending = renewal.get(_STAY_RESUME) or {}
+        if pending.get('subscription_id') == subscription_id:
+            if not confirm_cancellation:
+                updates[STRIPE_RENEWAL_FIELD][_STAY_RESUME] = pending
+            elif pending['token'] != fenced_resume:
+                raise PendingStayResume(pending['token'])
+        transaction.update(document, updates)
         return True
 
     invalidate_subscription(uid)

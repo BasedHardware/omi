@@ -6603,6 +6603,17 @@
       },
       "CancelFlowOfferRequest": {
         "properties": {
+          "quote_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Id"
+          },
           "reason": {
             "anyOf": [
               {
@@ -6712,6 +6723,17 @@
               }
             ],
             "title": "Offer"
+          },
+          "quote_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Id"
           },
           "renewal_amount": {
             "anyOf": [
@@ -31730,6 +31752,17 @@
               }
             ],
             "title": "Regular Amount"
+          },
+          "resume_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume Token"
           }
         },
         "required": [
@@ -72328,6 +72361,16 @@
             }
           },
           {
+            "in": "query",
+            "name": "quoted",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Quoted",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -73429,6 +73472,16 @@
         "operationId": "get_retention_offer_endpoint_v1_payments_retention_offer_get",
         "parameters": [
           {
+            "in": "query",
+            "name": "quoted",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Quoted",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -73501,6 +73554,22 @@
         "description": "Apply the stay offer and keep the subscription renewing.",
         "operationId": "accept_retention_offer_endpoint_v1_payments_retention_offer_post",
         "parameters": [
+          {
+            "in": "query",
+            "name": "resume_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Resume Token"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -92026,6 +92095,91 @@
         ]
       }
     },
+    "/v2/payments/cancel-flow-offer": {
+      "post": {
+        "description": "Apply the offer the GET showed. The server re-decides; it never takes terms from the app.",
+        "operationId": "accept_cancel_flow_offer_endpoint_v2_payments_cancel_flow_offer_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelFlowOfferRequest",
+                "default": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelFlowOfferResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Accept Cancel Flow Offer Endpoint"
+      }
+    },
     "/v2/payments/plans": {
       "get": {
         "operationId": "get_storefront_v2_payments_plans_get",
@@ -92175,6 +92329,97 @@
         "tags": [
           "payments"
         ]
+      }
+    },
+    "/v2/payments/retention-offer": {
+      "post": {
+        "description": "Apply the stay offer and keep the subscription renewing.",
+        "operationId": "accept_retention_offer_endpoint_v2_payments_retention_offer_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "resume_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Resume Token"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionOfferResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Accept Retention Offer Endpoint"
       }
     },
     "/v2/review/items": {

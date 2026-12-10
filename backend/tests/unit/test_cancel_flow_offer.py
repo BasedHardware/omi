@@ -20,8 +20,19 @@ from utils import omi_flags  # noqa: E402
 
 NOW = 1_800_000_000
 DAY = 86400
-MONTHLY = {'id': 'price_m', 'unit_amount': 2999, 'currency': 'usd', 'recurring': {'interval': 'month'}}
-YEARLY = {'id': 'price_y', 'unit_amount': 26991, 'currency': 'usd', 'recurring': {'interval': 'year'}, 'active': True}
+MONTHLY = {
+    'id': 'price_m',
+    'unit_amount': 2999,
+    'currency': 'usd',
+    'recurring': {'interval': 'month', 'interval_count': 1},
+}
+YEARLY = {
+    'id': 'price_y',
+    'unit_amount': 26991,
+    'currency': 'usd',
+    'recurring': {'interval': 'year', 'interval_count': 1},
+    'active': True,
+}
 COUPON = {'id': cfo.COUPON_ID, 'amount_off': 7091, 'currency': 'usd', 'duration': 'once', 'valid': True}
 
 
@@ -208,14 +219,14 @@ def test_control_and_offer_see_the_same_readers():
 
 def test_apply_params_never_charge_now():
     sub = _sub('monthly_trial')
-    switch = cfo.apply_params(sub, _evaluate(sub)[0])
+    switch = cfo.apply_params(sub, _evaluate(sub)[0], 'receipt')
     assert switch['items'] == [{'id': 'si_1', 'price': 'price_y'}]
     assert switch['trial_end'] == sub['trial_end'] and switch['proration_behavior'] == 'none'
     assert switch['discounts'] == [{'coupon': cfo.COUPON_ID}]
     assert switch['payment_behavior'] == 'error_if_incomplete'
-    first_year = cfo.apply_params(_sub('paid_yearly'), _evaluate(_sub('paid_yearly'))[0])
+    first_year = cfo.apply_params(_sub('paid_yearly'), _evaluate(_sub('paid_yearly'))[0], 'receipt')
     assert first_year['discounts'] == [{'coupon': cfo.COUPON_ID}] and 'items' not in first_year
-    extension = cfo.apply_params(sub, _evaluate(sub, reason='other')[0])
+    extension = cfo.apply_params(sub, _evaluate(sub, reason='other')[0], 'receipt')
     assert extension['trial_end'] == sub['trial_end'] + 14 * DAY and extension['proration_behavior'] == 'none'
     for params in (switch, first_year, extension):
         assert params['metadata'][offer_redemption.CANCEL_APPLIED] in cfo.OFFERS
@@ -264,10 +275,12 @@ class _FakeStripe:
         return copy.deepcopy(self.subs[sub_id])
 
     def sub_modify(self, sub_id, idempotency_key=None, **params):
-        if idempotency_key in self.keys:
-            assert self.keys[idempotency_key] == params
+        if idempotency_key and idempotency_key in self.keys:
+            if self.keys[idempotency_key] != params:
+                raise cfo.stripe.IdempotencyError('Different parameters')
             return copy.deepcopy(self.subs[sub_id])
-        self.keys[idempotency_key] = params
+        if idempotency_key:
+            self.keys[idempotency_key] = params
         self.sub_writes.append(params)
         sub = self.subs[sub_id]
         sub['metadata'] = {**sub.get('metadata', {}), **params.get('metadata', {})}
@@ -276,7 +289,7 @@ class _FakeStripe:
         if 'items' in params:
             sub['items']['data'][0]['price'] = YEARLY
         if 'discounts' in params:
-            sub['discounts'] = ['di_x']
+            sub['discounts'] = [{'source': discount} for discount in params['discounts']]
         if 'trial_end' in params:
             sub['trial_end'] = params['trial_end']
         return copy.deepcopy(sub)
@@ -298,22 +311,37 @@ def _control_uid():
 ON = _resolver({cfo.OFFER_FLAG_KEY: _rule()})
 
 
+def _quote(group, reason):
+    terms, _ = _evaluate(_sub(group), reason=reason)
+    return terms.quote_id('sub_1', reason)
+
+
 def test_accept_claims_then_applies_once(monkeypatch):
     fake = _FakeStripe(monkeypatch, _sub('yearly_trial'))
-    terms = cfo.accept(_offer_uid(), 'sub_1', 'too_expensive', ON, dict)
+    terms = cfo.accept(
+        _offer_uid(), 'sub_1', 'too_expensive', ON, dict, quote_id=_quote('yearly_trial', 'too_expensive')
+    )
     assert terms.offer == cfo.FIRST_YEAR
     assert fake.claims == [{offer_redemption.CANCEL_CLAIM: 'sub_1'}]
     assert len(fake.sub_writes) == 1 and fake.sub_writes[0]['discounts'] == [{'coupon': cfo.COUPON_ID}]
     # A retry after a lost response finds its own write and changes nothing.
-    assert cfo.accept(_offer_uid(), 'sub_1', 'too_expensive', ON, dict).offer == cfo.FIRST_YEAR
+    assert (
+        cfo.accept(
+            _offer_uid(), 'sub_1', 'too_expensive', ON, dict, quote_id=_quote('yearly_trial', 'too_expensive')
+        ).offer
+        == cfo.FIRST_YEAR
+    )
     assert len(fake.sub_writes) == 1
 
 
 def test_trial_extension_is_never_applied_twice(monkeypatch):
     fake = _FakeStripe(monkeypatch, _sub('monthly_trial'))
-    cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict)
+    cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict, quote_id=_quote('monthly_trial', 'other'))
     assert fake.subs['sub_1']['trial_end'] == NOW + 19 * DAY
-    assert cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict).offer == cfo.TRIAL_EXTENSION
+    assert (
+        cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict, quote_id=_quote('monthly_trial', 'other')).offer
+        == cfo.TRIAL_EXTENSION
+    )
     assert fake.subs['sub_1']['trial_end'] == NOW + 19 * DAY and len(fake.sub_writes) == 1
 
 
@@ -330,7 +358,9 @@ def test_trial_extension_is_never_applied_twice(monkeypatch):
 def test_accept_refuses_without_any_write(monkeypatch, uid, rules, customer_metadata, charges, reason):
     fake = _FakeStripe(monkeypatch, _sub('monthly_trial'), customer_metadata, charges)
     with pytest.raises(ValueError, match=reason):
-        cfo.accept(uid, 'sub_1', 'too_expensive', _resolver(rules), dict)
+        cfo.accept(
+            uid, 'sub_1', 'too_expensive', _resolver(rules), dict, quote_id=_quote('monthly_trial', 'too_expensive')
+        )
     assert fake.sub_writes == [] and fake.claims == []
 
 
@@ -338,7 +368,7 @@ def test_lock_held_by_another_worker_refuses(monkeypatch):
     fake = _FakeStripe(monkeypatch, _sub('monthly_trial'))
     fake.lock_free = False
     with pytest.raises(ValueError, match='in_progress'):
-        cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict)
+        cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict, quote_id=_quote('monthly_trial', 'other'))
     assert fake.sub_writes == []
 
 
@@ -351,7 +381,12 @@ def test_failed_write_whose_result_landed_counts_as_success(monkeypatch):
         raise cfo.stripe.APIConnectionError('lost')
 
     monkeypatch.setattr(cfo.stripe.Subscription, 'modify', lost)
-    assert cfo.accept(_offer_uid(), 'sub_1', 'too_expensive', ON, dict).offer == cfo.FIRST_YEAR
+    assert (
+        cfo.accept(
+            _offer_uid(), 'sub_1', 'too_expensive', ON, dict, quote_id=_quote('paid_yearly', 'too_expensive')
+        ).offer
+        == cfo.FIRST_YEAR
+    )
 
 
 def test_failed_write_that_did_not_land_is_an_error(monkeypatch):
@@ -362,7 +397,7 @@ def test_failed_write_that_did_not_land_is_an_error(monkeypatch):
 
     monkeypatch.setattr(cfo.stripe.Subscription, 'modify', refused)
     with pytest.raises(ValueError, match='unavailable'):
-        cfo.accept(_offer_uid(), 'sub_1', 'too_expensive', ON, dict)
+        cfo.accept(_offer_uid(), 'sub_1', 'too_expensive', ON, dict, quote_id=_quote('paid_yearly', 'too_expensive'))
     assert fake.subs['sub_1']['metadata'] == {}
 
 
@@ -375,10 +410,10 @@ def test_get_endpoint_returns_terms_only_to_the_offer_arm(monkeypatch):
     monkeypatch.setattr(router.users_db, 'get_user_subscription', lambda uid: _User())
     monkeypatch.setattr(router.omi_flags, 'resolve', ON)
     monkeypatch.setattr(router.users_db, 'get_onboarding_paywall_test_arms', lambda uid: {})
-    offer = router.get_cancel_flow_offer_endpoint(reason='too_expensive', uid=_offer_uid())
+    offer = router.get_cancel_flow_offer_endpoint(quoted=True, reason='too_expensive', uid=_offer_uid())
     assert offer.arm == 'offer' and offer.offer == cfo.SWITCH_TO_YEARLY
     assert (offer.monthly_equivalent_amount, offer.first_year_amount, offer.renewal_amount) == (1658, 19900, 26991)
-    control = router.get_cancel_flow_offer_endpoint(reason='too_expensive', uid=_control_uid())
+    control = router.get_cancel_flow_offer_endpoint(quoted=True, reason='too_expensive', uid=_control_uid())
     assert control.arm == 'control' and control.offer is None and control.first_year_amount is None
 
 
@@ -390,7 +425,7 @@ def test_get_endpoint_keeps_a_stripe_failure_out_of_the_test(monkeypatch):
     monkeypatch.setattr(router.users_db, 'get_user_subscription', lambda uid: _User())
     monkeypatch.setattr(router.omi_flags, 'resolve', ON)
     monkeypatch.setattr(router.users_db, 'get_onboarding_paywall_test_arms', lambda uid: {})
-    response = router.get_cancel_flow_offer_endpoint(reason='other', uid=_offer_uid())
+    response = router.get_cancel_flow_offer_endpoint(quoted=True, reason='other', uid=_offer_uid())
     assert response.arm is None
 
 
@@ -400,11 +435,17 @@ def test_post_endpoint_maps_refusals_to_409(monkeypatch):
     monkeypatch.setattr(router.omi_flags, 'resolve', ON)
     monkeypatch.setattr(router.users_db, 'get_onboarding_paywall_test_arms', lambda uid: {})
     with pytest.raises(router.HTTPException) as err:
-        router.accept_cancel_flow_offer_endpoint(router.CancelFlowOfferRequest(reason='other'), uid=_control_uid())
+        router.accept_cancel_flow_offer_endpoint(
+            router.CancelFlowOfferRequest(reason='other', quote_id=_quote('monthly_trial', 'other')), uid=_control_uid()
+        )
     assert err.value.status_code == 409
-    ok = router.accept_cancel_flow_offer_endpoint(router.CancelFlowOfferRequest(reason='other'), uid=_offer_uid())
+    ok = router.accept_cancel_flow_offer_endpoint(
+        router.CancelFlowOfferRequest(reason='other', quote_id=_quote('monthly_trial', 'other')), uid=_offer_uid()
+    )
     assert ok.offer == cfo.TRIAL_EXTENSION
-    again = router.accept_cancel_flow_offer_endpoint(router.CancelFlowOfferRequest(reason='other'), uid=_offer_uid())
+    again = router.accept_cancel_flow_offer_endpoint(
+        router.CancelFlowOfferRequest(reason='other', quote_id=_quote('monthly_trial', 'other')), uid=_offer_uid()
+    )
     assert again.arm == 'offer'
 
 
@@ -432,7 +473,7 @@ def test_no_offer_ever_moves_a_trial_onto_the_monthly_price():
             terms, _ = _evaluate(sub, reason=reason)
             if terms is None:
                 continue
-            params = cfo.apply_params(sub, terms)
+            params = cfo.apply_params(sub, terms, 'receipt')
             assert all(item['price'] != 'price_m' for item in params.get('items', []))
 
 
@@ -440,7 +481,7 @@ def test_accept_refuses_a_test_1_reader_without_writes(monkeypatch):
     fake = _FakeStripe(monkeypatch, _sub('yearly_trial'))
     stored = {'trial_terms': {'arm': 'yearly_only'}}
     with pytest.raises(ValueError, match='other_experiment'):
-        cfo.accept(_offer_uid(), 'sub_1', 'other', ON, lambda: stored)
+        cfo.accept(_offer_uid(), 'sub_1', 'other', ON, lambda: stored, quote_id=_quote('yearly_trial', 'other'))
     assert fake.sub_writes == [] and fake.claims == []
 
 
@@ -462,11 +503,14 @@ def test_older_charge_checked_on_display_and_accept(monkeypatch, older_charge):
     if older_charge:
         assert cfo.terms_for('sub_1', 'other') == (None, 'refund')
         with pytest.raises(ValueError, match='refund'):
-            cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict)
+            cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict, quote_id=_quote('monthly_trial', 'other'))
         assert fake.claims == [] and fake.sub_writes == []
     else:
         assert cfo.terms_for('sub_1', 'other')[1] == 'eligible'
-        assert cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict).offer == cfo.TRIAL_EXTENSION
+        assert (
+            cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict, quote_id=_quote('monthly_trial', 'other')).offer
+            == cfo.TRIAL_EXTENSION
+        )
     assert cursors == ['ch_99', 'ch_99']
 
 
@@ -481,12 +525,12 @@ def test_charge_page_failure_prevents_redemption(monkeypatch):
     monkeypatch.setattr(cfo.stripe.Charge, 'list', list_charges)
     assert cfo.terms_for('sub_1', 'other') == (None, 'unavailable')
     with pytest.raises(cfo.stripe.APIConnectionError):
-        cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict)
+        cfo.accept(_offer_uid(), 'sub_1', 'other', ON, dict, quote_id=_quote('monthly_trial', 'other'))
     assert fake.claims == [] and fake.sub_writes == []
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch, renewal_store):
     import routers.payment as payment
 
     app = FastAPI()
@@ -498,14 +542,14 @@ def client(monkeypatch):
     )
     monkeypatch.setattr(router.users_db, 'get_onboarding_paywall_test_arms', lambda uid: {})
     monkeypatch.setattr(router.omi_flags, 'resolve', ON)
-    monkeypatch.setattr(router.users_db, 'stripe_renewal_state', lambda uid: {'revision': 'initial'})
-    monkeypatch.setattr(router.users_db, 'set_stripe_renewal_state', lambda *a, **kw: True)
     with TestClient(app) as http:
         yield http
 
 
 FLOW = '/v1/payments/cancel-flow-offer'
 STAY = '/v1/payments/retention-offer'
+ACCEPT_FLOW = '/v2/payments/cancel-flow-offer'
+ACCEPT_STAY = '/v2/payments/retention-offer'
 CANCEL = '/v1/payments/subscription'
 
 
@@ -519,12 +563,14 @@ CANCEL = '/v1/payments/subscription'
 )
 def test_http_retries_acknowledge_only_the_applied_offer(client, monkeypatch, group, reason, offer):
     fake = _FakeStripe(monkeypatch, _sub(group))
-    assert client.get(FLOW, params={'reason': reason}).json()['offer'] == offer
-    first = client.post(FLOW, json={'reason': reason})
+    shown = client.get(FLOW, params={'reason': reason, 'quoted': True}).json()
+    assert shown['offer'] == offer
+    request = {'reason': reason, 'quote_id': shown['quote_id']}
+    first = client.post(ACCEPT_FLOW, json=request)
     assert first.status_code == 200 and first.json()['offer'] == offer
     changed = 'too_expensive' if reason == 'other' else 'other'
-    assert client.post(FLOW, json={'reason': changed}).status_code == 409
-    replay = client.post(FLOW, json={'reason': reason})
+    assert client.post(ACCEPT_FLOW, json={**request, 'reason': changed}).status_code == 409
+    replay = client.post(ACCEPT_FLOW, json=request)
     assert replay.status_code == 200 and replay.json()['offer'] == offer
     assert len(fake.sub_writes) == len(fake.claims) == 1
     assert fake.subs['sub_1']['metadata'][offer_redemption.CANCEL_APPLIED] == offer
@@ -552,7 +598,10 @@ def test_http_accept_preserves_cancellation_during_claim(client, monkeypatch, pa
         return fake.cus_modify(*args, **kw)
 
     monkeypatch.setattr(cfo.stripe.Customer, 'modify', cancel_during_claim)
-    assert client.post(path, json={'reason': reason}).status_code == 200
+    request = {'reason': reason}
+    if path == FLOW:
+        request['quote_id'] = client.get(FLOW, params={'reason': reason, 'quoted': True}).json()['quote_id']
+    assert client.post(path, json=request).status_code == 200
     assert fake.subs['sub_1']['cancel_at_period_end'] is True
     assert [write['cancel_at_period_end'] for write in fake.sub_writes if 'cancel_at_period_end' in write] == [True]
 
@@ -575,13 +624,13 @@ def test_http_both_offers_require_live_matching_customer(client, monkeypatch, re
         sub.update(status='active', trial_end=None)
     fake = _FakeStripe(monkeypatch, sub)
     fake.customer = customer
-    response = client.get(path)
+    response = client.get(path, params={'quoted': True})
     assert response.status_code == 200
     if path == FLOW:
         assert response.json() == {'experiment': cfo.OFFER_FLAG_KEY}
     else:
         assert response.json()['eligible'] is False
-    assert client.post(path, json={}).status_code == 409
+    assert client.post(path, json={'quote_id': 'old-quote'}).status_code == 409
     assert fake.sub_writes == fake.claims == []
 
 
@@ -614,8 +663,208 @@ def test_http_incomplete_charge_history_blocks_only_the_experiment(client, monke
         return last_page
 
     monkeypatch.setattr(cfo.stripe.Charge, 'list', list_charges)
-    assert client.get(FLOW).json() == {'experiment': cfo.OFFER_FLAG_KEY}
-    assert client.post(FLOW, json={}).status_code == 409
+    assert client.get(FLOW, params={'quoted': True}).json() == {'experiment': cfo.OFFER_FLAG_KEY}
+    assert client.post(ACCEPT_FLOW, json={'quote_id': 'old-quote'}).status_code == 409
     assert fake.sub_writes == fake.claims == []
     assert client.delete(CANCEL).status_code == 200
     assert fake.subs['sub_1']['cancel_at_period_end'] is True
+
+
+@pytest.mark.parametrize('change', ['offer', 'charge_date', 'trial_end', 'amount', 'renewal', 'currency', 'interval'])
+def test_http_stale_terms_with_same_reason(client, monkeypatch, change):
+    reason = 'other' if change in ('trial_end', 'amount') else 'too_expensive'
+    group = 'paid_yearly' if change in ('charge_date', 'renewal') else 'monthly_trial'
+    fake = _FakeStripe(monkeypatch, _sub(group))
+    shown = client.get(FLOW, params={'reason': reason, 'quoted': True}).json()
+    sub = fake.subs['sub_1']
+    price = sub['items']['data'][0]['price']
+    if change == 'offer':
+        sub['items']['data'][0]['price'] = copy.deepcopy(YEARLY)
+    elif change == 'charge_date':
+        sub['current_period_end'] += DAY
+    elif change == 'trial_end':
+        sub['trial_end'] += DAY
+    elif change == 'amount':
+        price['unit_amount'] += 100
+    elif change == 'renewal':
+        price['unit_amount'] += 100
+        monkeypatch.setattr(
+            cfo.stripe.Coupon, 'retrieve', lambda _: {**COUPON, 'amount_off': COUPON['amount_off'] + 100}
+        )
+    elif change == 'currency':
+        sub['currency'] = 'eur'
+    else:
+        price['recurring']['interval_count'] = 3
+    request = {'reason': reason, 'quote_id': shown['quote_id']}
+    assert client.post(ACCEPT_FLOW, json=request).status_code == 409
+    assert fake.sub_writes == fake.claims == []
+    fresh = client.get(FLOW, params={'reason': reason, 'quoted': True}).json()
+    if 'quote_id' in fresh:
+        assert client.post(ACCEPT_FLOW, json={**request, 'quote_id': fresh['quote_id']}).status_code == 200
+        assert client.post(ACCEPT_FLOW, json=request).status_code == 409
+        assert len(fake.sub_writes) == len(fake.claims) == 1
+
+
+def test_unquoted_clients_and_legacy_receipts_cannot_confirm(client, monkeypatch):
+    fake = _FakeStripe(monkeypatch, _sub())
+    assert client.get(FLOW).json() == {'experiment': cfo.OFFER_FLAG_KEY}
+    assert client.post(FLOW, json={'reason': 'other'}).status_code == 409
+    assert client.post(ACCEPT_FLOW, json={'reason': 'other'}).status_code == 409
+    quote = client.get(FLOW, params={'quoted': True, 'reason': 'other'}).json()['quote_id']
+    fake.subs['sub_1']['metadata'][offer_redemption.CANCEL_APPLIED] = cfo.TRIAL_EXTENSION
+    fake.customer['metadata'][offer_redemption.CANCEL_CLAIM] = 'sub_1'
+    assert client.post(ACCEPT_FLOW, json={'reason': 'other', 'quote_id': quote}).status_code == 409
+    assert fake.sub_writes == fake.claims == []
+
+
+@pytest.fixture
+def renewal_store(monkeypatch):
+    # Exercise the actual Firestore transactions. An explicit loopback emulator also covers
+    # SDK transaction commits and process-independent storage with the same HTTP cases.
+    from google.auth.credentials import AnonymousCredentials
+    from google.cloud.firestore import Client
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    uid = _offer_uid()
+    row = {'subscription': {'stripe_subscription_id': 'sub_1', 'cancel_at_period_end': True}}
+    if os.environ.get('OMI_TEST_STAY_EMULATOR') == '1':
+        assert os.environ['FIRESTORE_EMULATOR_HOST'].startswith('127.0.0.1:')
+        store = Client(project='demo-omi-stay-resume', credentials=AnonymousCredentials())
+        store.collection('users').document(uid).set(row)
+    else:
+        store = StrictFirestore({('users', uid): row}, require_begun=True)
+    monkeypatch.setattr(router.users_db, 'db', store)
+    monkeypatch.setattr(router.users_db, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(router.users_db, 'invalidate_subscription', lambda uid: None)
+    return store
+
+
+@pytest.mark.parametrize(
+    'cancel_at',
+    [
+        'before_accept',
+        'during_claim',
+        'inside_apply',
+        'after_apply',
+        'failed_apply',
+        'lost_cancel_response',
+        'cancel_key_busy',
+        'cancel_write_failure',
+    ],
+)
+def test_monthly_resume_and_reaffirmation(client, monkeypatch, cancel_at):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    fake = _FakeStripe(monkeypatch, _sub(status='active', trial_end=None, cancel_at_period_end=True))
+    shown = client.get(STAY, params={'quoted': True}).json()
+    token = shown['resume_token']
+    assert token and client.get(STAY).json()['eligible'] is False
+    assert client.post(STAY).status_code == 409
+    params = {'resume_token': token}
+
+    if cancel_at == 'before_accept':
+        assert client.delete(CANCEL).status_code == 200
+        assert client.post(ACCEPT_STAY, params=params).status_code == 409
+        assert fake.sub_writes == fake.claims == []
+        new_token = client.get(STAY, params={'quoted': True}).json()['resume_token']
+        assert new_token != token
+        assert client.post(ACCEPT_STAY, params={'resume_token': new_token}).status_code == 200
+        assert not fake.subs['sub_1']['cancel_at_period_end']
+        return
+
+    paused, proceed, cancel_failed = Event(), Event(), Event()
+
+    def write(sub_id, **kw):
+        if kw.get('cancel_at_period_end') is False:
+            if cancel_at == 'failed_apply':
+                raise cfo.stripe.APIConnectionError('update did not reach Stripe')
+            if cancel_at in ('inside_apply', 'lost_cancel_response', 'cancel_key_busy', 'cancel_write_failure'):
+                paused.set()
+                assert proceed.wait(10)
+        if 'omi_stay_cancel_receipt' in kw.get('metadata', {}) and not cancel_failed.is_set():
+            cancel_failed.set()
+            if cancel_at == 'cancel_key_busy':
+                raise cfo.stripe.APIError('Key in use', http_status=409)
+            if cancel_at == 'cancel_write_failure':
+                raise cfo.stripe.APIConnectionError('Request did not land')
+        result = fake.sub_modify(sub_id, **kw)
+        if cancel_at == 'lost_cancel_response' and 'omi_stay_cancel_receipt' in kw.get('metadata', {}):
+            raise cfo.stripe.APIConnectionError('receipt committed, response lost')
+        return result
+
+    def claim(*args, **kw):
+        if cancel_at == 'during_claim':
+            paused.set()
+            assert proceed.wait(10)
+        return fake.cus_modify(*args, **kw)
+
+    monkeypatch.setattr(cfo.stripe.Subscription, 'modify', write)
+    monkeypatch.setattr(cfo.stripe.Customer, 'modify', claim)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        accepted = worker.submit(client.post, ACCEPT_STAY, params=params)
+        if cancel_at in ('after_apply', 'failed_apply'):
+            assert accepted.result().status_code == (200 if cancel_at == 'after_apply' else 409)
+        else:
+            assert paused.wait(10)
+        try:
+            assert client.delete(CANCEL).status_code == 200
+        finally:
+            proceed.set()
+        status = accepted.result().status_code
+    assert status == (200 if cancel_at == 'after_apply' else 409)
+    assert fake.subs['sub_1']['cancel_at_period_end'] is True
+    assert router.users_db.stripe_renewal_state(_offer_uid())['cancel_at_period_end'] is True
+    before = list(fake.sub_writes)
+    replay = client.post(ACCEPT_STAY, params=params)
+    assert replay.status_code == (200 if cancel_at == 'after_apply' else 409)
+    assert fake.sub_writes == before
+    assert client.delete(CANCEL).status_code == 200
+    if cancel_at == 'failed_apply':
+        monkeypatch.setattr(cfo.stripe.Subscription, 'modify', fake.sub_modify)
+        fresh = client.get(STAY, params={'quoted': True}).json()['resume_token']
+        assert fresh != token
+        assert client.post(ACCEPT_STAY, params={'resume_token': fresh}).status_code == 200
+        assert not fake.subs['sub_1']['cancel_at_period_end']
+
+
+def test_terms_changed_while_customer_claim_was_in_flight(client, monkeypatch):
+    fake = _FakeStripe(monkeypatch, _sub('paid_yearly'))
+    reason = 'too_expensive'
+    quote = client.get(FLOW, params={'quoted': True, 'reason': reason}).json()['quote_id']
+
+    def claim(*args, **kwargs):
+        fake.subs['sub_1']['current_period_end'] += DAY
+        return fake.cus_modify(*args, **kwargs)
+
+    monkeypatch.setattr(cfo.stripe.Customer, 'modify', claim)
+    assert client.post(ACCEPT_FLOW, json={'reason': reason, 'quote_id': quote}).status_code == 409
+    assert fake.sub_writes == []
+    assert client.delete(CANCEL).status_code == 200
+
+
+def test_concurrent_matching_offer_kind_different_billing_date(client, monkeypatch):
+    fake = _FakeStripe(monkeypatch, _sub('paid_yearly'))
+    reason = 'too_expensive'
+
+    def shown():
+        return {
+            'reason': reason,
+            'quote_id': client.get(FLOW, params={'reason': reason, 'quoted': True}).json()['quote_id'],
+        }
+
+    first = shown()
+    winner = {}
+
+    def another_worker_redeems(sub_id, **kw):
+        fake.subs[sub_id]['current_period_end'] += DAY
+        monkeypatch.setattr(cfo.stripe.Subscription, 'modify', fake.sub_modify)
+        winner.update(shown())
+        assert client.post(ACCEPT_FLOW, json=winner).status_code == 200
+        return fake.sub_modify(sub_id, **kw)
+
+    monkeypatch.setattr(cfo.stripe.Subscription, 'modify', another_worker_redeems)
+    assert client.post(ACCEPT_FLOW, json=first).status_code == 409
+    assert client.post(ACCEPT_FLOW, json=first).status_code == 409
+    assert client.post(ACCEPT_FLOW, json=winner).json()['quote_id'] == winner['quote_id']
+    assert len(fake.sub_writes) == 1

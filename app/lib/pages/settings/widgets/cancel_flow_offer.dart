@@ -29,6 +29,7 @@ abstract final class CancelFlowOfferExperiment {
 class CancelFlowTestOffer {
   const CancelFlowTestOffer._({
     required this.kind,
+    required this.quoteId,
     required this.group,
     this.extensionDays,
     this.trialEnd,
@@ -44,6 +45,7 @@ class CancelFlowTestOffer {
   static const switchToYearly = 'yearly_first_year_199';
 
   final String kind;
+  final String quoteId;
   final String group;
   final int? extensionDays;
   final DateTime? trialEnd;
@@ -57,32 +59,44 @@ class CancelFlowTestOffer {
 
   /// Null unless the answer is the offer arm with every term its screen states.
   static CancelFlowTestOffer? fromWire(wire.GeneratedCancelFlowOfferResponse response) {
-    if (response.arm != 'offer') return null;
+    final quote = response.quoteId;
+    if (response.arm != 'offer' || quote == null || quote.isEmpty) return null;
     DateTime? at(int? seconds) => seconds == null ? null : DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
     final kind = response.offer;
-    final group = response.group ?? '';
+    final group = response.group;
+    if (group == null) return null;
     if (kind == trialExtension) {
       final days = response.extensionDays;
       final end = at(response.trialEnd);
-      if (days == null || days <= 0 || end == null) return null;
-      return CancelFlowTestOffer._(kind: kind!, group: group, extensionDays: days, trialEnd: end);
+      if ((group != 'monthly_trial' && group != 'yearly_trial') || days == null || days <= 0 || end == null)
+        return null;
+      return CancelFlowTestOffer._(kind: kind!, quoteId: quote, group: group, extensionDays: days, trialEnd: end);
     }
     if (kind == firstYear || kind == switchToYearly) {
       final first = response.firstYearAmount;
       final monthly = response.monthlyEquivalentAmount;
       final renewal = response.renewalAmount;
       final charge = at(response.chargeDate);
-      if (first == null || monthly == null || renewal == null || charge == null || first <= 0 || monthly <= 0) {
+      if (response.currency != 'usd' ||
+          (kind == switchToYearly ? group != 'monthly_trial' : group != 'yearly_trial' && group != 'paid_yearly') ||
+          first == null ||
+          monthly == null ||
+          renewal == null ||
+          charge == null ||
+          first <= 0 ||
+          monthly <= 0 ||
+          renewal <= 0) {
         return null;
       }
       return CancelFlowTestOffer._(
         kind: kind!,
+        quoteId: quote,
         group: group,
         firstYearAmount: first,
         monthlyAmount: monthly,
         renewalAmount: renewal,
         chargeDate: charge,
-        currency: response.currency ?? 'usd',
+        currency: response.currency!,
       );
     }
     return null;

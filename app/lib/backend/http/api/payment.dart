@@ -128,7 +128,7 @@ Future<bool> cancelSubscription({String? reason, String? reasonDetails}) async {
 /// The stay offer on the last cancel step; null when it cannot be read.
 Future<wire.GeneratedRetentionOfferResponse?> getRetentionOffer() async {
   final response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/payments/retention-offer',
+    url: '${Env.apiBaseUrl}v1/payments/retention-offer?quoted=true',
     headers: {},
     method: 'GET',
     body: '',
@@ -181,9 +181,10 @@ Future<NewOwnerOffer?> _newOwnerOffer(String method, String path) async {
 }
 
 /// Applies the stay offer and keeps the subscription renewing.
-Future<bool> acceptRetentionOffer() async {
+Future<bool> acceptRetentionOffer(String? resumeToken) async {
+  final query = resumeToken == null ? '' : '?resume_token=${Uri.encodeQueryComponent(resumeToken)}';
   final response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/payments/retention-offer',
+    url: '${Env.apiBaseUrl}v2/payments/retention-offer$query',
     headers: {},
     method: 'POST',
     body: '',
@@ -195,9 +196,9 @@ Future<bool> acceptRetentionOffer() async {
 /// server assigns the arm; null when it cannot be read, and then the last step is unchanged.
 Future<wire.GeneratedCancelFlowOfferResponse?> getCancelFlowOffer(String? reason) async {
   try {
-    final query = reason == null ? '' : '?reason=${Uri.encodeQueryComponent(reason)}';
+    final query = Uri(queryParameters: {'quoted': 'true', if (reason != null) 'reason': reason}).query;
     final response = await makeApiCall(
-      url: '${Env.apiBaseUrl}v1/payments/cancel-flow-offer$query',
+      url: '${Env.apiBaseUrl}v1/payments/cancel-flow-offer?$query',
       headers: {},
       method: 'GET',
       body: '',
@@ -210,15 +211,17 @@ Future<wire.GeneratedCancelFlowOfferResponse?> getCancelFlowOffer(String? reason
 }
 
 /// Takes the offer the GET showed; the server re-decides and applies it. True when it applied.
-Future<bool> acceptCancelFlowOffer(String? reason) async {
+Future<bool> acceptCancelFlowOffer(String? reason, String quoteId) async {
   try {
     final response = await makeApiCall(
-      url: '${Env.apiBaseUrl}v1/payments/cancel-flow-offer',
+      url: '${Env.apiBaseUrl}v2/payments/cancel-flow-offer',
       headers: {},
       method: 'POST',
-      body: jsonEncode({'reason': reason}),
+      body: jsonEncode(wire.GeneratedCancelFlowOfferRequest(reason: reason, quoteId: quoteId).toJson()),
     );
-    return response != null && response.statusCode == 200;
+    if (response == null || response.statusCode != 200) return false;
+    final applied = wire.GeneratedCancelFlowOfferResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+    return applied.arm == 'offer' && applied.quoteId == quoteId;
   } catch (_) {
     return false;
   }

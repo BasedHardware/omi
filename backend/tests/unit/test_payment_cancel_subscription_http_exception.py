@@ -149,7 +149,12 @@ def test_active_subscription_cancels_on_either_path(cancellation, scheduled, ter
         cancellation.update.assert_not_called()
     else:
         cancellation.update.assert_called_once_with(
-            'test_uid', 'sub_123', cancel_at_period_end=True, expected_revision='revision_fixture'
+            'test_uid',
+            'sub_123',
+            cancel_at_period_end=True,
+            expected_revision='revision_fixture',
+            confirm_cancellation=True,
+            fenced_resume=None,
         )
 
 
@@ -194,7 +199,12 @@ def test_retry_repairs_local_state_for_an_already_scheduled_subscription(cancell
     assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
     cancellation.modify.assert_not_called()
     cancellation.update.assert_called_once_with(
-        'test_uid', 'sub_123', cancel_at_period_end=True, expected_revision='revision_fixture'
+        'test_uid',
+        'sub_123',
+        cancel_at_period_end=True,
+        expected_revision='revision_fixture',
+        confirm_cancellation=True,
+        fenced_resume=None,
     )
 
 

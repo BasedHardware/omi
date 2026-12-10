@@ -45,7 +45,7 @@ class CancelSubscriptionFlow extends StatefulWidget {
 
   /// Hermetic seams for the cancel-flow test; production calls `/v1/payments/cancel-flow-offer`.
   final Future<wire.GeneratedCancelFlowOfferResponse?> Function(String? reason)? loadTestOffer;
-  final Future<bool> Function(String? reason)? acceptTestOffer;
+  final Future<bool> Function(String? reason, String quoteId)? acceptTestOffer;
 
   /// The page Check My Omi opens; tests swap in a plain page. Defaults to [DeviceSettings].
   final Widget Function()? devicePage;
@@ -63,7 +63,7 @@ class _CancelFlow {
   _CancelFlow({this.loadOffer, this.loadTestOffer, this.acceptTestOffer, this.devicePage});
   final Future<wire.GeneratedRetentionOfferResponse?> Function()? loadOffer;
   final Future<wire.GeneratedCancelFlowOfferResponse?> Function(String? reason)? loadTestOffer;
-  final Future<bool> Function(String? reason)? acceptTestOffer;
+  final Future<bool> Function(String? reason, String quoteId)? acceptTestOffer;
   final Widget Function()? devicePage;
   final exit = LeaveFlowExit();
   final details = TextEditingController();
@@ -321,7 +321,7 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
     if (offer == null || _busy) return;
     if (!await offer.confirm(context) || !mounted) return;
     setState(() => _isAcceptingOffer = true);
-    final ok = await (_flow.acceptTestOffer ?? payment_api.acceptCancelFlowOffer)(_flow.reason);
+    final ok = await (_flow.acceptTestOffer ?? payment_api.acceptCancelFlowOffer)(_flow.reason, offer.quoteId);
     const TypedEvents().emit(SubscriptionCancelOfferAccepted(
       offer: SubscriptionCancelOfferAcceptedOffer.values.firstWhere((o) => o.wireName == offer.kind),
       outcome: ok ? SubscriptionCancelOfferAcceptedOutcome.applied : SubscriptionCancelOfferAcceptedOutcome.failed,
@@ -355,7 +355,7 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
     setState(() => _isAcceptingOffer = true);
     PlatformManager.instance.analytics
         .track('Retention Offer Accepted', properties: {'reason': _flow.reason, 'percent_off': offer.percentOff});
-    final ok = await payment_api.acceptRetentionOffer();
+    final ok = await payment_api.acceptRetentionOffer(offer.resumeToken);
     if (!mounted) return;
     if (ok) {
       await context.read<UsageProvider>().fetchSubscription(fresh: true);

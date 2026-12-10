@@ -1461,15 +1461,32 @@ def cancel_subscription_endpoint(
             stripe_sub = stripe_utils.cancel_subscription(subscription.stripe_subscription_id)
             stripe_status = stripe_sub.get('status') or 'unknown'
 
-        if stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
-            users_db.clear_stripe_renewal_state(uid, subscription.stripe_subscription_id)
-        elif not users_db.set_stripe_renewal_state(
-            uid,
-            subscription.stripe_subscription_id,
-            cancel_at_period_end=True,
-            expected_revision=renewal_revision,
-        ):
-            raise HTTPException(status_code=409, detail="Your subscription changed. Refresh your plan and try again.")
+        sub_id = subscription.stripe_subscription_id
+        fenced_resume = None
+        while stripe_status not in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
+            try:
+                recorded = users_db.set_stripe_renewal_state(
+                    uid,
+                    sub_id,
+                    cancel_at_period_end=True,
+                    expected_revision=renewal_revision,
+                    confirm_cancellation=True,
+                    fenced_resume=fenced_resume,
+                )
+            except users_db.PendingStayResume as pending:
+                # A still-running accept may have passed its last Redis check, even if Stripe
+                # already reported scheduled. Seal that worker's exact write before acknowledging.
+                fenced_resume = pending.token
+                stripe_sub = stripe_utils.fence_stay_resume(sub_id, fenced_resume)
+                stripe_status = stripe_sub.get('status') or 'unknown'
+                continue
+            if not recorded:
+                raise HTTPException(
+                    status_code=409, detail="Your subscription changed. Refresh your plan and try again."
+                )
+            break
+        else:
+            users_db.clear_stripe_renewal_state(uid, sub_id)
         if request.reason:
             users_db.set_user_cancellation_feedback(uid, request.reason, request.reason_details)
 
