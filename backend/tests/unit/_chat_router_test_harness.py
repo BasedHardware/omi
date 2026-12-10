@@ -62,7 +62,7 @@ def load_real_module(name: str, path: Path):
 
 _REAL_MODULES = {}
 # Real modules that also survive cleanup(); see cleanup().
-_PROCESS_MODULES = ('utils.sync.upload_response_attribution',)
+_PROCESS_MODULES = ('utils.observability.firestore_request_reads', 'utils.sync.upload_response_attribution')
 
 
 def _real_module_once(qualified: str, path: Path, marker: str):
