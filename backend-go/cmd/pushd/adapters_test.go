@@ -27,7 +27,11 @@ func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 			t.Fatalf("serve without every live adapter: %v", err)
 		}
 	}
-	_, err := readConfig(liveEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live"}))
+	if _, err := readConfig(liveEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live"})); err == nil ||
+		!strings.Contains(err.Error(), "PUSHD_CUSTODY=live") {
+		t.Fatalf("serve without live custody: %v", err)
+	}
+	_, err := readConfig(liveEnv(custodyEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live"})))
 	if err == nil {
 		t.Fatal("serve started with unported adapters")
 	}
@@ -35,6 +39,41 @@ func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 		if !strings.Contains(err.Error(), port) {
 			t.Errorf("refusal does not name %q: %v", port, err)
 		}
+	}
+}
+
+// custodyEnv adds what PUSHD_CUSTODY=live needs.
+func custodyEnv(extra map[string]string) map[string]string {
+	values := map[string]string{
+		"PUSHD_CUSTODY": "live", "BUCKET_PRIVATE_CLOUD_SYNC": "private",
+		"ENCRYPTION_SECRET": "0123456789abcdef0123456789abcdef",
+	}
+	maps.Copy(values, extra)
+	return values
+}
+
+func TestLiveCustodyNeedsServeLiveSettingsABucketAndAKey(t *testing.T) {
+	t.Parallel()
+	if cfg, err := readConfig(env(nil)); err != nil || cfg.adapters.custody != adapterOff {
+		t.Fatalf("custody must default off: %+v, %v", cfg.adapters, err)
+	}
+	// serve itself stays refused while ports are unported, so only the custody checks that
+	// run before that refusal can be told apart here.
+	for name, extra := range map[string]map[string]string{
+		"custody in shadow mode":    {},
+		"custody on fixed settings": {"PUSHD_MODE": "serve", "PUSHD_SETTINGS": "fixed"},
+		"no bucket":                 {"PUSHD_MODE": "serve", "BUCKET_PRIVATE_CLOUD_SYNC": ""},
+		"short key":                 {"PUSHD_MODE": "serve", "ENCRYPTION_SECRET": "short"},
+		"unknown custody":           {"PUSHD_CUSTODY": "on"},
+	} {
+		_, err := readConfig(liveEnv(custodyEnv(extra)))
+		if err == nil || strings.Contains(err.Error(), "production adapter for") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	var a adapterConfig
+	if err := a.readCustody(env(custodyEnv(nil))); err != nil || a.privateBucket != "private" {
+		t.Fatalf("custody config = %+v, %v", a, err)
 	}
 }
 
