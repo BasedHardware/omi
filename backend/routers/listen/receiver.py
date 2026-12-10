@@ -2751,6 +2751,8 @@ class ListenReceiver(ReplayFilterMixin):
                         )
                         BATCHES.labels(kind).inc()
                     for edge_frame in batch.frames if batch is not None else (None,):
+                        if not self.host.state.active:
+                            break
                         frame_probabilities = ()
                         if edge_frame is not None:
                             frame_timer.stop()

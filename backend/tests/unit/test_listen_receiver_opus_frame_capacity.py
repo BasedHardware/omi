@@ -169,7 +169,7 @@ async def test_lep1_preserves_frame_bytes_timestamps_and_archive_rows(monkeypatc
     receipts = [1765324800, 1765324801]
     disconnect = {'type': 'websocket.disconnect', 'code': 1000}
 
-    async def run(messages, *, edge):
+    async def run(messages, *, edge, stop_after_first=False):
         class Socket(_FramesWebSocket):
             send_json = AsyncMock()
 
@@ -181,7 +181,11 @@ async def test_lep1_preserves_frame_bytes_timestamps_and_archive_rows(monkeypatc
         host.audio_bytes_send = lambda data, at: sends.append((bytes(data), at))
         instance = ListenReceiver(host, [], {})
         instance.opus_decoder = None if edge else _ContractOpusDecoder(160)
-        instance.raw_archive.append = AsyncMock()
+
+        def stop_ingress(*_args, **_kwargs):
+            host.state.active = False
+
+        instance.raw_archive.append = AsyncMock(side_effect=stop_ingress if stop_after_first else None)
         instance._teardown_body = AsyncMock()
         timestamps = iter(receipts)
 
@@ -210,3 +214,6 @@ async def test_lep1_preserves_frame_bytes_timestamps_and_archive_rows(monkeypatc
     invalid[6] = 1
     sends, ring, archive, close = await run([{'bytes': bytes(invalid)}], edge=True)
     assert (sends, ring, archive, close) == ([], b'', [], 1011)
+
+    sends, ring, archive, _ = await run([{'bytes': binary}], edge=True, stop_after_first=True)
+    assert (sends, ring, archive) == (expected[0][:1], pcm, expected[2][:1])
