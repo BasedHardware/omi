@@ -43,6 +43,7 @@ import logging
 import os
 import threading
 import time
+import weakref
 from typing import Any, Callable, Generic, Hashable, Iterable, TypeVar
 
 from prometheus_client import Counter, Gauge
@@ -83,6 +84,16 @@ class Outcome(enum.Enum):
     PROGRESSED = 'progressed'
     STAYED = 'stayed'
     HELD = 'held'  # Stayed, and the next pass starts no later than this row.
+
+
+# Every scan in this process, so tests can start each one at the head (cursors are process-local).
+_SCANS: 'weakref.WeakSet[GuardedScan]' = weakref.WeakSet()
+
+
+def reset_all_cursors() -> None:
+    """Start every scan in this process at the head. For tests that run one loop against several stores."""
+    for scan in list(_SCANS):
+        scan.reset()
 
 
 def legacy(loop: str) -> bool:
@@ -152,6 +163,7 @@ class GuardedScan(Generic[Row]):
         self._cursor: Any = None
         self._last_started: float | None = None
         self._lock = threading.Lock()
+        _SCANS.add(self)
 
     def reset(self) -> None:
         with self._lock:

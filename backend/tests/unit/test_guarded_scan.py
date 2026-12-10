@@ -243,3 +243,12 @@ def test_a_capped_fetch_that_returns_a_full_page_keeps_paging():
     scan = GuardedScan('test_capped_fetch', page_size=100, max_pages=2)
     result = scan.run(lambda after, limit: rows.fetch(after, limit), handle, key, page_size=75)
     assert done == [(100, 'work')] and result.pages == 2 and rows.fetches == [None, (74, 'stay-074')]
+
+
+def test_reset_all_cursors_starts_every_scan_at_the_head():
+    rows = Rows([(n, f'stay-{n}') for n in range(4)])
+    scan = GuardedScan('test_reset_all', page_size=2, max_pages=1)
+    scan.run(rows.fetch, lambda row: False, key)
+    assert scan.cursor is not None
+    guarded_scan.reset_all_cursors()
+    assert scan.cursor is None
