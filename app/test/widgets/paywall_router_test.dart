@@ -33,8 +33,11 @@ Future<BuildContext> _context(WidgetTester tester, UsageProvider usage) async {
   return captured;
 }
 
-UserSubscriptionResponse _response(
-        {required PlanType plan, bool showSubscriptionUi = true, bool trialEligible = false}) =>
+UserSubscriptionResponse _response({
+  required PlanType plan,
+  bool showSubscriptionUi = true,
+  bool trialEligible = false,
+}) =>
     UserSubscriptionResponse(
       trialEligible: trialEligible,
       subscription: Subscription(plan: plan, status: SubscriptionStatus.active),
@@ -101,8 +104,9 @@ void main() {
     expect(exposures, isEmpty);
   });
 
-  testWidgets('trial arm: a former subscriber on the free plan is exposed as trial but keeps the sheet',
-      (tester) async {
+  testWidgets('trial arm: a former subscriber on the free plan is exposed as trial but keeps the sheet', (
+    tester,
+  ) async {
     final usage = UsageProvider();
     usage.debugSetSubscription(_response(plan: PlanType.basic, trialEligible: false));
     final context = await _context(tester, usage);
@@ -158,8 +162,7 @@ void main() {
     UsageProvider freeReader() =>
         UsageProvider()..debugSetSubscription(_response(plan: PlanType.basic, trialEligible: true));
 
-    testWidgets('an enrolled reader gets the Superwall paywall for any opener and is exposed under the flag',
-        (tester) async {
+    testWidgets('a reader in the Superwall half gets the Superwall paywall for any opener', (tester) async {
       final asked = <String>[];
       PaywallRouter.superwallForTesting = (context, source) async {
         asked.add(source);
@@ -183,7 +186,8 @@ void main() {
       expect(asked, ['chat_quota']);
       expect(find.text('superwall paywall for chat_quota'), findsOneWidget);
       expect(find.byType(TrialPaywallPage), findsNothing);
-      expect(exposures, ['paywall-variant=trial', 'superwall-paywalls=superwall']);
+      // The superwall-paywalls exposure is recorded inside the decision this seam replaces.
+      expect(exposures, ['paywall-variant=trial']);
       Navigator.of(tester.element(find.text('superwall paywall for chat_quota'))).pop(true);
       await tester.pumpAndSettle();
       expect(await pending, isTrue);
@@ -194,8 +198,12 @@ void main() {
       PaywallRouter.superwallForTesting = (context, source) async => true;
       superwallPage(presents: true);
       final context = await _context(tester, freeReader());
-      final pending = PaywallRouter.openVariant(context,
-          source: 'usage_page', config: PaywallExperimentConfig.control, record: (key, variant) => true);
+      final pending = PaywallRouter.openVariant(
+        context,
+        source: 'usage_page',
+        config: PaywallExperimentConfig.control,
+        record: (key, variant) => true,
+      );
       await tester.pumpAndSettle();
       expect(find.text('superwall paywall for usage_page'), findsOneWidget);
       Navigator.of(tester.element(find.text('superwall paywall for usage_page'))).pop(false);
@@ -203,8 +211,9 @@ void main() {
       expect(await pending, isTrue, reason: 'a paywall was shown; the opener must not add its sheet');
     });
 
-    testWidgets('when Superwall shows nothing the reader gets exactly today\'s paywall for that opener',
-        (tester) async {
+    testWidgets('when Superwall shows nothing the reader gets exactly today\'s paywall for that opener', (
+      tester,
+    ) async {
       PaywallRouter.superwallForTesting = (context, source) async => true;
       superwallPage(presents: false);
       final context = await _context(tester, freeReader());
@@ -231,16 +240,21 @@ void main() {
       PaywallRouter.superwallForTesting = (context, source) async => true;
       superwallPage(presents: false);
       final context = await _context(tester, freeReader());
-      final pending = PaywallRouter.openVariant(context,
-          source: 'usage_page', config: PaywallExperimentConfig.control, record: (key, variant) => true);
+      final pending = PaywallRouter.openVariant(
+        context,
+        source: 'usage_page',
+        config: PaywallExperimentConfig.control,
+        record: (key, variant) => true,
+      );
       await tester.pumpAndSettle();
       Navigator.of(tester.element(find.text('superwall paywall for usage_page'))).pop(SuperwallPaywallPage.notShown);
       await tester.pumpAndSettle();
       expect(await pending, isFalse);
     });
 
-    testWidgets('a reader the flag leaves out keeps today\'s paywall and is not exposed under the flag',
-        (tester) async {
+    testWidgets('a reader the flag leaves out keeps today\'s paywall and is not exposed under the flag', (
+      tester,
+    ) async {
       PaywallRouter.superwallForTesting = (context, source) async => false;
       PaywallRouter.superwallPageForTesting =
           ({required source, onPresented, onOfferPresented}) => throw StateError('never built');

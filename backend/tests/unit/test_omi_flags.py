@@ -186,13 +186,13 @@ def test_superwall_layer_reserves_enrolled_accounts_on_any_platform(store):
         'active': True,
         'rollout_percentage': 100,
         'platforms': ['ios'],
-        'deny_uids': ['denied'],
+        'deny_uids': ['denied-3'],
         'surfaces': ['mobile', 'backend'],
     }
     store.version += 1
     omi_flags._cache.reset()
     assert omi_flags.in_superwall_paywall_layer('u')
-    assert not omi_flags.in_superwall_paywall_layer('denied')
+    assert not omi_flags.in_superwall_paywall_layer('denied-3')
 
 
 def test_superwall_layer_follows_the_rollout_bucket(store):
@@ -202,8 +202,18 @@ def test_superwall_layer_follows_the_rollout_bucket(store):
     omi_flags._cache.reset()
     uids = [f'user-{i}' for i in range(2000)]
     reserved = [uid for uid in uids if omi_flags.in_superwall_paywall_layer(uid)]
-    assert 900 < len(reserved) < 1100
+    # Half the accounts the rule enrolls are the control half and keep today's paywall.
+    assert 400 < len(reserved) < 600
     assert all(omi_flags.rollout_hash(key, uid) < 0.5 for uid in reserved)
+    assert all(omi_flags.superwall_paywall_arm(uid) == 'superwall' for uid in reserved)
+
+
+def test_superwall_arm_is_a_stable_half_split_the_phone_shares():
+    # app/test/unit/superwall_gate_test.dart pins the same ids.
+    assert omi_flags.superwall_paywall_arm('arm-pin-1') == 'control'
+    assert omi_flags.superwall_paywall_arm('arm-pin-4') == 'superwall'
+    arms = [omi_flags.superwall_paywall_arm(f'user-{i}') for i in range(2000)]
+    assert 900 < arms.count('superwall') < 1100
 
 
 def test_refresh_polls_version_and_reloads_only_on_change(store):

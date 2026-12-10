@@ -41,10 +41,10 @@ abstract final class SuperwallSession {
       return;
     }
     unawaited(() async {
-      if (await SuperwallGate.refresh(uid)) {
+      if (await SuperwallGate.refresh(uid) && SuperwallGate.armFor(uid) == SuperwallGate.superwall) {
         await _startSdk(uid);
       } else if (SuperwallService.identified != uid) {
-        // Another account, not enrolled: Superwall must not keep the previous one.
+        // Another account, not in the Superwall half: Superwall must not keep the previous one.
         await SuperwallService.signedOut();
       }
     }());
@@ -76,10 +76,11 @@ abstract final class SuperwallSession {
   }
 
   /// A paywall is about to open for the signed-in reader: true when the flag enrolls the account
-  /// right now and the SDK is ready for it. False means today's paywall.
+  /// right now, it is in the Superwall half and the SDK is ready for it. False means today's paywall.
   static Future<bool> readyForPaywall(BuildContext context) async {
     final uid = SharedPreferencesUtil().uid;
-    if (!SuperwallService.platformSupported || !await SuperwallGate.enrolled(uid)) return false;
+    if (!SuperwallService.platformSupported || SuperwallGate.armFor(uid) != SuperwallGate.superwall) return false;
+    if (!await SuperwallGate.enrolled(uid)) return false;
     if (!context.mounted) return false;
     return _startSdk(uid, context: context);
   }

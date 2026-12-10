@@ -1,13 +1,16 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
-/// The one switch for Superwall: the Omi flag store boolean [enabledFlag]. An account its rule
-/// enrolls gets every free-reader paywall from Superwall (`PaywallRouter`) and has the SDK
-/// configured (`SuperwallSession`); every other account gets today's paywalls and the SDK is never
-/// configured for it. Notes: `product/experiments/superwall-paywalls.md`.
+/// The one switch for Superwall: the Omi flag store boolean [enabledFlag]. The rule enrolls the
+/// experiment's accounts; a stable hash of the account id ([armFor]) splits them in half. The
+/// [superwall] half gets every free-reader paywall from Superwall (`PaywallRouter`) and has the SDK
+/// configured (`SuperwallSession`); the [control] half and every account the rule leaves out get
+/// today's paywalls and the SDK is never configured for them. Notes: `product/experiments/superwall-paywalls.md`.
 ///
 /// Fail-closed: no rule, an inactive rule, an account the rule leaves out, a failed or slow read or
 /// an identity that has not settled all mean today's paywalls.
@@ -19,8 +22,9 @@ abstract final class SuperwallGate {
   /// Omi flag store key, registered in `config/feature-flags.yaml`. Also the exposure's flag name.
   static const enabledFlag = 'superwall-paywalls';
 
-  /// The exposure response of a reader routed to Superwall.
+  /// The two arms, as sent in the exposure: Superwall's paywalls, or today's.
   static const superwall = 'superwall';
+  static const control = 'control';
 
   /// How long an enrolled answer is used without asking again.
   static const freshFor = Duration(seconds: 30);
@@ -119,7 +123,15 @@ abstract final class SuperwallGate {
       !billingProviderUnknown &&
       platformSupported;
 
-  /// `$feature_flag_called` for [enabledFlag], once per identity: this reader was routed to Superwall.
-  static bool recordExposure({bool Function(String key, String variant)? record}) =>
-      (record ?? AnalyticsManager().recordFeatureFlagExposure)(enabledFlag, superwall);
+  /// The arm of an enrolled account, half and half. A pure function of the account id, independent
+  /// of the rule's rollout hash; the backend computes the same (`omi_flags.superwall_paywall_arm`).
+  static String armFor(String uid) {
+    if (debugOverrideActive) return superwall;
+    return sha256.convert(utf8.encode('$enabledFlag:arm:$uid')).bytes.first.isEven ? superwall : control;
+  }
+
+  /// `$feature_flag_called` for [enabledFlag] with the reader's [arm], once per identity and arm: an
+  /// eligible reader the rule enrolls reached a paywall opener.
+  static bool recordExposure(String arm, {bool Function(String key, String variant)? record}) =>
+      (record ?? AnalyticsManager().recordFeatureFlagExposure)(enabledFlag, arm);
 }

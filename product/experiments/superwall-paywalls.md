@@ -10,14 +10,16 @@ much better (and pays for its 1%) after a week, we move to Superwall."
 earn more per free reader than "our paywalls", by enough to pay for Superwall's 1% fee?
 
 **The one switch.** Omi flag store boolean `superwall-paywalls`. Its rule is a rollout share and
-platforms. There is no second split on the phone.
-- An account the rule enrolls gets its paywall from Superwall at every `PaywallRouter` opener
-  (after sign-up, chat quota, held audio, usage page, settings and the rest), and the Superwall
-  SDK is configured for it.
-- Every other account gets exactly today's paywalls, and the SDK is never configured for it: no
-  Superwall request leaves the phone.
-- The comparison is the enrolled share against the rest. The backend can name the group of any
-  account (`utils.omi_flags.in_superwall_paywall_layer(uid)`, the same stable hash the rule uses).
+platforms: the accounts in the experiment. The phone splits them in half by a stable hash of the
+account id, `sha256("superwall-paywalls:arm:<uid>")`, first byte even = `superwall`, odd =
+`control`. The backend computes the same (`utils.omi_flags.superwall_paywall_arm(uid)`).
+- The `superwall` half gets its paywall from Superwall at every `PaywallRouter` opener (after
+  sign-up, chat quota, held audio, usage page, settings and the rest), and the Superwall SDK is
+  configured for it.
+- The `control` half and every account the rule leaves out get exactly today's paywalls, and the
+  SDK is never configured for them: no Superwall request leaves the phone.
+- The comparison is `superwall` against `control`. `utils.omi_flags.in_superwall_paywall_layer(uid)`
+  is true for the `superwall` half the rule enrolls.
 - Experiments inside the enrolled share (paywall designs, copy, order) run in Superwall, set up by
   the agency in the dashboard. They are read in Superwall. Prices and trial terms are only
   today's: a 7-day free trial, today's monthly and yearly prices.
@@ -25,8 +27,15 @@ platforms. There is no second split on the phone.
 **Who can get a Superwall paywall.** A free, trial-eligible reader who buys through Stripe, has
 subscription UI, on a platform in the rule. Paid readers, former subscribers (no trial),
 Play-billed Android, an unknown billing provider and App Review builds keep today's paywall even
-when their account is enrolled. Exposure: `$feature_flag_called` with
-`$feature_flag = superwall-paywalls`, recorded when the reader is routed to a Superwall paywall.
+when their account is enrolled.
+
+**Exposure and readout (PostHog).** `$feature_flag_called` with `$feature_flag = superwall-paywalls`
+and response `superwall` or `control`, once per account and arm, when an eligible reader the rule
+enrolls reaches a paywall opener, before Superwall is asked anything. A reader Superwall then has
+nothing for stays in the `superwall` arm (intent to treat). Results: the PostHog experiment on key
+`superwall-paywalls` (its flag row stays at 0% and is never used to assign). It replaces
+experiment 708247 on the retired key `onboarding-superwall-paywall`, now archived. Superwall's
+dashboard and Stripe are cross-checks.
 
 **What Superwall shows.** Placement `omi_onboarding_paywall` for the paywall after sign-up,
 `omi_paywall` with param `source` for every other opener, `omi_checkout_abandoned` when the reader
@@ -51,12 +60,12 @@ run on a device: keep Android out of the rule's platforms (`--platforms ios`) un
 paywalls are separate copies in the Android app (62018): 303787 (of 303754) and 303788 (of 303755).
 
 **Mutual exclusion.** The decline-moment paywall test refuses every account this rule reserves
-(`in_superwall_paywall_layer`). The rollout percentage is the share reserved for Superwall; the
-decline test runs on the rest.
+(`in_superwall_paywall_layer`): the `superwall` half of the enrolled share. The decline test runs
+on the rest, `control` included, as it would on today's paywalls.
 
 **Primary metric.** Revenue per exposed free reader = trial starts × trial-to-paid × first charge
-(`Upgrade Succeeded`, then `Billing Subscription Started` from the Stripe webhook), enrolled share
-against the rest, same eligibility on both sides.
+(`Upgrade Succeeded`, then `Billing Subscription Started` from the Stripe webhook), `superwall`
+against `control`, same eligibility and the same exposure point on both sides.
 
 **Volume (PostHog, 14 days to 2026-12-09, onboarding paywall only).** About 270 viewers a day;
 28.6% start a trial within 24 h (iOS 34%, Android 21%). Trial to paid, Stripe, Nov 8-30 organic
@@ -88,7 +97,8 @@ not from a store receipt.
 
 **Turning it on.** From `backend/`, with the flag store environment:
 `python scripts/omi_flags.py set superwall-paywalls --active --rollout <share> --boolean --platforms ios --reason "<why>"`.
-Start with `--allow <uid>` and `--rollout 0`.
+Start with `--allow <uid>` and `--rollout 0`. The rollout share is the experiment's population;
+half of it gets Superwall (`--rollout 100` = 50/50 of every eligible iOS reader).
 
 **Rollback.** `python scripts/omi_flags.py set superwall-paywalls --inactive --reason "<why>"` (no
 app release). A running app shows today's paywall at the next paywall open at most about 50 s

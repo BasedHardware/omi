@@ -55,10 +55,11 @@ abstract final class PaywallRouter {
     // right after a false return. Either way they count for their arm.
     PaywallExperiment.recordExposure(resolved, record: record);
     final opensPage = !resolved.isControl && !trialBlocked;
-    // An account the `superwall-paywalls` flag enrolls gets Superwall's paywall for this opener,
-    // whatever its arm above. Everyone else, and an enrolled reader Superwall has nothing for,
+    // An account the `superwall-paywalls` flag enrolls in its Superwall half gets Superwall's paywall
+    // for this opener, whatever its arm above. Everyone else, and an enrolled reader Superwall has nothing for,
     // gets exactly today's paywall below.
-    final superwall = await (superwallForTesting ?? _superwallShows)(context, source);
+    final testing = superwallForTesting;
+    final superwall = testing != null ? await testing(context, source) : await _superwallShows(context, source, record);
     if (!context.mounted) return false;
     var counted = true;
     if ((opensPage || superwall) && firstPresentation != null) {
@@ -67,7 +68,6 @@ abstract final class PaywallRouter {
       counted = first;
     }
     if (superwall) {
-      SuperwallGate.recordExposure(record: record);
       final result = await routeToPage(
         context,
         (superwallPageForTesting ?? SuperwallPaywallPage.new)(
@@ -75,8 +75,9 @@ abstract final class PaywallRouter {
           onOfferPresented: onOfferPresented,
           onPresented: () {
             if (!counted) return;
-            const TypedEvents()
-                .emit(PaywallVariantShown(variant: PaywallVariantShownVariant.superwall, source: sourceWire(source)));
+            const TypedEvents().emit(
+              PaywallVariantShown(variant: PaywallVariantShownVariant.superwall, source: sourceWire(source)),
+            );
             if (trackOpen) {
               final plan = usage.subscription?.subscription.plan.wireName ?? 'unknown';
               PlatformManager.instance.analytics.paywallOpened(source, currentPlan: plan);
@@ -106,8 +107,9 @@ abstract final class PaywallRouter {
     final page = switch (resolved.variant) {
       PaywallVariant.outline => OutlinePaywallPage(source: source),
       // The hosted page renders its own (Stripe) pricing: never for a Google Play purchaser.
-      PaywallVariant.web when usage.playBilledPurchaser || usage.billingProviderUnknown =>
-        OutlinePaywallPage(source: source),
+      PaywallVariant.web when usage.playBilledPurchaser || usage.billingProviderUnknown => OutlinePaywallPage(
+          source: source,
+        ),
       PaywallVariant.web => WebPaywallPage(source: source, url: resolved.webUrl!),
       PaywallVariant.trial => TrialPaywallPage(source: source, onOfferPresented: onOfferPresented),
       PaywallVariant.control => null,
@@ -135,7 +137,11 @@ abstract final class PaywallRouter {
   /// SDK is ready is asked whether the placement has a paywall for them (answered on the phone), so
   /// a holdout or an audience that leaves them out opens today's paywall with no page in between.
   /// When the SDK is still starting, the Superwall page waits for it behind its spinner.
-  static Future<bool> _superwallShows(BuildContext context, String source) async {
+  static Future<bool> _superwallShows(
+    BuildContext context,
+    String source,
+    bool Function(String key, String variant)? record,
+  ) async {
     final usage = context.read<UsageProvider>();
     final eligible = SuperwallGate.eligible(
       showSubscriptionUI: usage.showSubscriptionUI,
@@ -147,7 +153,13 @@ abstract final class PaywallRouter {
       platformSupported: SuperwallService.platformSupported,
     );
     if (!eligible) return false;
-    if (!await SuperwallGate.enrolled(SharedPreferencesUtil().uid)) return false;
+    final uid = SharedPreferencesUtil().uid;
+    if (!await SuperwallGate.enrolled(uid)) return false;
+    // Both halves count at the same point, before Superwall is asked anything, so a fallback stays
+    // in the Superwall arm of the readout.
+    final arm = SuperwallGate.armFor(uid);
+    SuperwallGate.recordExposure(arm, record: record);
+    if (arm != SuperwallGate.superwall) return false;
     if (!context.mounted) return false;
     if (!SuperwallService.ready) return true;
     var reason = SuperwallPaywallFallbackReason.notReady;

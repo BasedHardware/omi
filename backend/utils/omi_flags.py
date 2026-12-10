@@ -218,14 +218,31 @@ def admits_chunk_diagnostics(uid: str, platform: str) -> bool:
 SUPERWALL_PAYWALL_FLAG_KEY = 'superwall-paywalls'
 
 
+SUPERWALL_PAYWALL_ARM_SUPERWALL = 'superwall'
+SUPERWALL_PAYWALL_ARM_CONTROL = 'control'
+
+
+def superwall_paywall_arm(uid: str) -> str:
+    """The half of the Superwall experiment ``uid`` falls in, whether or not the rule enrolls it.
+
+    A stable hash of the account id, independent of the rule's rollout hash. The phone computes the
+    same (``SuperwallGate.armFor``): the ``superwall`` half gets Superwall's paywalls, ``control``
+    keeps today's and is the PostHog readout's baseline.
+    """
+    first = hashlib.sha256(f'{SUPERWALL_PAYWALL_FLAG_KEY}:arm:{uid}'.encode()).digest()[0]
+    return SUPERWALL_PAYWALL_ARM_SUPERWALL if first % 2 == 0 else SUPERWALL_PAYWALL_ARM_CONTROL
+
+
 def in_superwall_paywall_layer(uid: str) -> bool:
-    """True when the Superwall paywalls rule enrolls ``uid``: its paywalls come from Superwall.
+    """True when the Superwall paywalls rule enrolls ``uid`` in its Superwall half.
 
     The decline-moment paywall test refuses these accounts so nobody is in both. The rule's rollout
     percentage is the enrolled share of all accounts; its platform limit is ignored here on purpose
     (a server read carries no platform), so the answer never depends on which phone asked. No rule,
     an inactive rule or an unreadable store enrolls nobody.
     """
+    if superwall_paywall_arm(uid) != SUPERWALL_PAYWALL_ARM_SUPERWALL:
+        return False
     rule = snapshot().rules.get(SUPERWALL_PAYWALL_FLAG_KEY)
     return bool(rule and evaluate(replace(rule, platforms=()), uid).enabled)
 
