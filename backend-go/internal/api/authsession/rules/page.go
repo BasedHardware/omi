@@ -3,10 +3,13 @@ package rules
 import (
 	"strconv"
 	"strings"
-	"unicode/utf8"
 )
 
-const lowerHex = "0123456789abcdef"
+const (
+	lowerHex = "0123456789abcdef"
+	// replacement is U+FFFD, what Python puts in place of bytes that are not UTF-8.
+	replacement = "\uFFFD"
+)
 
 // CallbackPage is auth_callback.html rendered as Jinja renders it for Python
 // (routers/auth.py:496-505): the redirect URL HTML-escaped in the manual link, and the code,
@@ -93,8 +96,6 @@ func writeJSRune(b *strings.Builder, r rune) {
 		v := r - 0x10000
 		writeUnicodeEscape(b, uint16(0xd800+(v>>10)))
 		writeUnicodeEscape(b, uint16(0xdc00+(v&0x3ff)))
-	case r == utf8.RuneError:
-		b.WriteString(`�`)
 	default:
 		writeUnicodeEscape(b, uint16(r))
 	}
@@ -138,7 +139,7 @@ func (f Form) Last(name string) (string, bool) {
 
 func unquotePlus(s string) string {
 	if !strings.ContainsAny(s, "+%") {
-		return strings.ToValidUTF8(s, "�")
+		return strings.ToValidUTF8(s, replacement)
 	}
 	out := make([]byte, 0, len(s))
 	for i := 0; i < len(s); i++ {
@@ -157,7 +158,7 @@ func unquotePlus(s string) string {
 			out = append(out, s[i])
 		}
 	}
-	return strings.ToValidUTF8(string(out), "�")
+	return strings.ToValidUTF8(string(out), replacement)
 }
 
 func isHex(c byte) bool {

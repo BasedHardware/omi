@@ -39,7 +39,7 @@ func TestRedirectURIRules(t *testing.T) {
 		{"leading whitespace is refused", " omi://auth/callback", rules.CauseRedirectMalformed},
 		{"a newline inside the scheme is refused", "om\ni://auth/callback", rules.CauseRedirectMalformed},
 		{"a control character is refused", "omi://auth/callback\x00", rules.CauseRedirectMalformed},
-		{"a non-ASCII character is refused", "omi://auth/cällback", rules.CauseRedirectMalformed},
+		{"a non-ASCII character is refused", "omi://auth/c\u00e4llback", rules.CauseRedirectMalformed},
 		{"a custom scheme with an empty authority is refused", "omi:///auth/callback", rules.CauseRedirectMalformed},
 	}
 	for _, tc := range cases {
@@ -181,7 +181,7 @@ func TestFormRules(t *testing.T) {
 			}
 		})
 	}
-	if got, _ := rules.ParseForm("v=%ff%C3%A9").Last("v"); got != "�é" {
+	if got, _ := rules.ParseForm("v=%ff%C3%A9").Last("v"); got != "\ufffd\u00e9" {
 		t.Errorf("invalid UTF-8 is not replaced: %q", got)
 	}
 }
@@ -239,7 +239,7 @@ func TestQuoteRules(t *testing.T) {
 		{"a slash is kept only when it is safe", "a/b", "/", "a/b"},
 		{"a slash is escaped when it is not safe", "a/b", "", "a%2Fb"},
 		{"hex digits are upper case", "a b:c", "", "a%20b%3Ac"},
-		{"non-ASCII is escaped per UTF-8 byte", "é", "", "%C3%A9"},
+		{"non-ASCII is escaped per UTF-8 byte", "\u00e9", "", "%C3%A9"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -251,5 +251,23 @@ func TestQuoteRules(t *testing.T) {
 	}
 	if got := rules.QuotePlus("a b+c/d"); got != "a+b%2Bc%2Fd" {
 		t.Errorf("QuotePlus = %q", got)
+	}
+}
+
+func TestScriptStringEscapesWhatJSONLeavesToTheReader(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ name, in, want string }{
+		{"the replacement character is escaped like any non-ASCII", "\ufffd", `"\ufffd"`},
+		{"bytes that are not UTF-8 become the replacement character", "a\xffb", `"a\ufffdb"`},
+		{"a closing script tag cannot end the script", "</script>", `"\u003c/script\u003e"`},
+		{"DEL is escaped", "\x7f", `"\u007f"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := rules.JSString(tc.in); got != tc.want {
+				t.Fatalf("JSString = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
