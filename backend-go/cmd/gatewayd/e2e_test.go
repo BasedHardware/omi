@@ -36,7 +36,7 @@ func TestHealthIsOpenAndEveryOtherRouteNeedsServiceAuthentication(t *testing.T) 
 	for _, tc := range cases {
 		for _, path := range []string{"/ready", "/v1/chat/completions/operations/" + keyA} {
 			got := g.do("GET", path, "", tc.headers...)
-			if got.status != tc.status || got.body != `{"detail":"`+tc.detail+`"}`+"\n" {
+			if got.status != tc.status || got.body != `{"detail":"`+tc.detail+`"}` {
 				t.Errorf("%s on %s: %+v", tc.name, path, got)
 			}
 		}

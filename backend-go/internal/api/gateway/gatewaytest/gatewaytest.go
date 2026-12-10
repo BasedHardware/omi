@@ -45,7 +45,7 @@ func (r Resolver) lane(body rules.Value) (string, Lane, *rules.Failure) {
 	lane, ok := r.Lanes[name]
 	if !ok {
 		return "", Lane{}, &rules.Failure{
-			Code: rules.CodeModelNotFound, Message: "model is not configured: " + name, Param: "model", HasParam: true,
+			Code: rules.CodeModelNotFound, Message: "auto lane not found: " + name, Param: "model", HasParam: true,
 		}
 	}
 	return name, lane, nil

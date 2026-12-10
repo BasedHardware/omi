@@ -1,0 +1,93 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-01-02T03:04:05Z",
+  "faults": [],
+  "firestore": {
+   "account_deletions/uid-test-1": {
+    "fields": {
+     "wipe_status": {
+      "stringValue": "pending"
+     }
+    }
+   }
+  },
+  "id_seed": 7,
+  "objects": {},
+  "providers": [
+   {
+    "lane": "llm.chat",
+    "match": {
+     "path": "/v1/chat/completions"
+    },
+    "respond": {
+     "json": {
+      "choices": [
+       {
+        "finish_reason": "stop",
+        "index": 0,
+        "message": {
+         "content": "synthetic answer",
+         "role": "assistant"
+        }
+       }
+      ],
+      "created": 1,
+      "id": "chatcmpl-fake",
+      "model": "provider-model",
+      "object": "chat.completion",
+      "usage": {
+       "completion_tokens": 7,
+       "prompt_tokens": 11,
+       "total_tokens": 18
+      }
+     },
+     "status": 200
+    }
+   }
+  ],
+  "redis": {}
+ },
+ "id": "gateway-keyed-owner-deleting",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "D1",
+  "keyed.owner-unavailable"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "gateway",
+ "when": {
+  "headers": [
+   [
+    "authorization",
+    "Bearer test-gateway-service-token"
+   ],
+   [
+    "x-omi-service-caller",
+    "backend"
+   ],
+   [
+    "x-omi-user-uid",
+    "uid-test-1"
+   ],
+   [
+    "idempotency-key",
+    "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b"
+   ]
+  ],
+  "json": {
+   "messages": [
+    {
+     "content": "synthetic prompt",
+     "role": "user"
+    }
+   ],
+   "model": "omi:auto:conv-structure"
+  },
+  "method": "POST",
+  "path": "/v1/chat/completions/operations",
+  "query": []
+ }
+}

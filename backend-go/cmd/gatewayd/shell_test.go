@@ -57,9 +57,15 @@ func lanes() map[string]gatewaytest.Lane {
 // start serves the gateway unit over the emulator and a scripted fake provider.
 func start(t *testing.T, table map[string]gatewaytest.Lane, script ...providertest.Reply) rig {
 	t.Helper()
+	return startAt(t, clock.System{}, table, providertest.Reply{Status: 200, Body: providertest.ChatCompletion}, script...)
+}
+
+// startAt is start with the clock and the provider's fallback answer chosen by the test.
+func startAt(t *testing.T, clk clock.Clock, table map[string]gatewaytest.Lane, fallback providertest.Reply, script ...providertest.Reply) rig {
+	t.Helper()
 	bench := docstoretest.Open(t)
-	provider := providertest.Start(t, providertest.Reply{Status: 200, Body: providertest.ChatCompletion}, script...)
-	store, err := gatewaystore.New(bench.Store, gatewaystore.Config{Secret: testSecret, Plans: plans()}, clock.System{}, rand.Reader)
+	provider := providertest.Start(t, fallback, script...)
+	store, err := gatewaystore.New(bench.Store, gatewaystore.Config{Secret: testSecret, Plans: plans()}, clk, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +84,7 @@ func start(t *testing.T, table map[string]gatewaytest.Lane, script ...providerte
 		AccountingEnabled: true, Lanes: desktopLanes(), ClientPlatforms: clientPlatforms(), BYOKProviders: byokProviders(),
 	}, gateway.Ports{
 		Resolver: gatewaytest.Resolver{Lanes: table, MicroUSDPerToken: 3}, Providers: providers, Operations: store,
-		Ledger: store, Entropy: entropy{}, Observer: observer, Clock: clock.System{},
+		Ledger: store, Entropy: entropy{}, Observer: observer, Clock: clk,
 	})
 	server := httptest.NewServer(front(t, unit))
 	t.Cleanup(server.Close)
@@ -94,9 +100,11 @@ func front(t *testing.T, unit apix.Unit) http.Handler {
 			return
 		}
 		in := apix.Input{
-			Path:   func(name string) string { return path[name] },
-			Query:  func(name string) []string { return r.URL.Query()[name] },
-			Header: r.Header.Get,
+			Path:  func(name string) string { return path[name] },
+			Query: func(name string) []string { return r.URL.Query()[name] },
+			// Repeated headers are combined the way HTTP combines them, so a request with
+			// two Idempotency-Key headers does not pass as one key.
+			Header: func(name string) string { return strings.Join(r.Header.Values(name), ", ") },
 		}
 		if route.Policy.MaxBodyBytes != apix.BodyNone {
 			in.Body, _ = io.ReadAll(io.LimitReader(r.Body, route.Policy.MaxBodyBytes))
@@ -164,7 +172,8 @@ func write(w http.ResponseWriter, status int, header map[string]string, body any
 		_, _ = w.Write(raw)
 		return
 	}
-	_ = json.NewEncoder(w).Encode(body)
+	encoded, _ := json.Marshal(body)
+	_, _ = w.Write(encoded)
 }
 
 type reply struct {
