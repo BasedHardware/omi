@@ -5233,5 +5233,6 @@
     "homeSampleConversationTask": "Szerdáig hívd fel a fogorvosi rendelőt, és erősítsd meg a péntek 10 órát",
     "homeSampleConversationLine1": "Jó napot, a fogorvosi rendelőből hívom. Át kell tennünk a csütörtöki fogkőeltávolítását.",
     "homeSampleConversationLine2": "A péntek jó lehet. Megnézem, és visszahívom.",
-    "homeSampleConversationLine3": "Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk."
+    "homeSampleConversationLine3": "Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.",
+    "phoneOnlyDownloadAll": "Download all"
 }

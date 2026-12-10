@@ -17158,4 +17158,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Visst. Fredag kl. 10 är ledig. Ring senast onsdag så håller vi den.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
 }

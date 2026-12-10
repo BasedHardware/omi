@@ -132,7 +132,7 @@ class _OnThisPhoneSectionState extends State<OnThisPhoneSection> {
         : savable.isNotEmpty
             ? OmiButton.tertiary(
                 key: const Key('activity_save_all'),
-                label: l.phoneOnlySaveAll,
+                label: l.phoneOnlyDownloadAll,
                 isLoading: _saving,
                 onPressed: _saving ? null : () => _saveAll(provider, savable),
               )

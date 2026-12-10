@@ -17185,4 +17185,7 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Добре. У пʼятницю о 10 вільно. Зателефонуйте до середи, і ми його залишимо.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
 }

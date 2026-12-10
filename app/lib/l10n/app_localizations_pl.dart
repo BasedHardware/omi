@@ -17199,4 +17199,7 @@ class AppLocalizationsPl extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
 }

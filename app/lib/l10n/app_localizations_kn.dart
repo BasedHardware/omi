@@ -17201,4 +17201,7 @@ class AppLocalizationsKn extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'ಸರಿ. ಶುಕ್ರವಾರ 10 ಗಂಟೆ ಖಾಲಿ ಇದೆ. ಬುಧವಾರದೊಳಗೆ ಕರೆ ಮಾಡಿ, ನಾವು ಅದನ್ನು ಉಳಿಸುತ್ತೇವೆ.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
 }

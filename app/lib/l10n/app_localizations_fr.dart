@@ -17306,4 +17306,7 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'D\'accord. Vendredi à 10 h est libre. Rappelez-nous avant mercredi et on vous le garde.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
 }

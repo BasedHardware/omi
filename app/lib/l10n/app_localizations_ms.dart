@@ -17189,4 +17189,7 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
 }

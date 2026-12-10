@@ -5137,5 +5137,6 @@
     "homeSampleConversationTask": "Zavolať do zubnej ambulancie do stredy a potvrdiť piatok o 10",
     "homeSampleConversationLine1": "Dobrý deň, tu zubná ambulancia. Musíme presunúť vaše čistenie zubov vo štvrtok.",
     "homeSampleConversationLine2": "Piatok by mohol ísť. Pozriem sa a zavolám vám späť.",
-    "homeSampleConversationLine3": "Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho."
+    "homeSampleConversationLine3": "Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho.",
+    "phoneOnlyDownloadAll": "Download all"
 }

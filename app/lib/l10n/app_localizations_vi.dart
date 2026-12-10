@@ -17147,4 +17147,7 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
 }

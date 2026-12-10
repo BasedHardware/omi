@@ -5137,5 +5137,6 @@
     "homeSampleConversationTask": "Llamar a la clínica dental antes del miércoles para confirmar el viernes a las 10",
     "homeSampleConversationLine1": "Hola, te llamamos de la clínica dental. Tenemos que cambiar tu limpieza del jueves.",
     "homeSampleConversationLine2": "El viernes me podría ir bien. Lo miro y les vuelvo a llamar.",
-    "homeSampleConversationLine3": "Claro. El viernes a las 10 está libre. Llámanos antes del miércoles y te lo guardamos."
+    "homeSampleConversationLine3": "Claro. El viernes a las 10 está libre. Llámanos antes del miércoles y te lo guardamos.",
+    "phoneOnlyDownloadAll": "Download all"
 }

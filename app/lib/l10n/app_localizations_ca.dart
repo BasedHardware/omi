@@ -17240,4 +17240,7 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'D\'acord. Divendres a les 10 està lliure. Truca\'ns abans de dimecres i te\'l guardem.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
 }

@@ -21253,5 +21253,9 @@
     "homeSampleConversationLine3": "Sure. Friday at 10 is open. Call us by Wednesday and we'll hold it.",
     "@homeSampleConversationLine3": {
         "description": "Third line of the sample transcript, said by the dental office."
+    },
+    "phoneOnlyDownloadAll": "Download all",
+    "@phoneOnlyDownloadAll": {
+        "description": "Button in Activity > On this phone that downloads every audio recording on the phone as audio files in one share sheet"
     }
 }

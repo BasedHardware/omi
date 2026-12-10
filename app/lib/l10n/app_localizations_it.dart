@@ -17239,4 +17239,7 @@ class AppLocalizationsIt extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Certo. Venerdì alle 10 è libero. Ci chiami entro mercoledì e glielo teniamo.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
 }

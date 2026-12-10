@@ -30014,6 +30014,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sure. Friday at 10 is open. Call us by Wednesday and we\'ll hold it.'**
   String get homeSampleConversationLine3;
+
+  /// Button in Activity > On this phone that downloads every audio recording on the phone as audio files in one share sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Download all'**
+  String get phoneOnlyDownloadAll;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

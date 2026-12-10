@@ -17221,4 +17221,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Sigur. Vineri la 10 e liber. Sunați-ne până miercuri și vi-l păstrăm.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
 }

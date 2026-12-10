@@ -17159,4 +17159,7 @@ class AppLocalizationsFi extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Selvä. Perjantaina kello 10 on vapaata. Soittakaa keskiviikkoon mennessä, niin pidämme ajan.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
 }

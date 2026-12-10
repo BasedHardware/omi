@@ -16887,4 +16887,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
 }

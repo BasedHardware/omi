@@ -16861,4 +16861,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => '好的。周五上午 10 点有空。周三前打给我们，我们就帮你留着。';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
 }

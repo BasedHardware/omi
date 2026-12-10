@@ -5137,5 +5137,6 @@
     "homeSampleConversationTask": "Ring tannlegen innen onsdag og bekreft fredag kl. 10",
     "homeSampleConversationLine1": "Hei, det er fra tannlegen. Vi må flytte tannrensen din på torsdag.",
     "homeSampleConversationLine2": "Fredag kan passe. Jeg sjekker og ringer tilbake.",
-    "homeSampleConversationLine3": "Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av."
+    "homeSampleConversationLine3": "Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av.",
+    "phoneOnlyDownloadAll": "Download all"
 }

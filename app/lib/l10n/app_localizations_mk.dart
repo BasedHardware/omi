@@ -17217,4 +17217,7 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Во ред. Петок во 10 е слободно. Јавете се до среда и ќе го чуваме.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
 }

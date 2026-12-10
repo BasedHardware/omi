@@ -17013,4 +17013,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
 }
