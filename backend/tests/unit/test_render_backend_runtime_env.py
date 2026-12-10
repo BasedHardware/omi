@@ -1006,7 +1006,6 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             'RAPID_API_KEY',
             'REDIS_DB_PASSWORD',
         },
-        'frame-request-retention-job': {'POSTHOG_PROJECT_API_KEY', 'SERVICE_ACCOUNT_JSON'},
         'day3-reengagement-email-job': {
             'ENCRYPTION_SECRET',
             'POSTHOG_PROJECT_API_KEY',

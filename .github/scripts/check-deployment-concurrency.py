@@ -83,9 +83,6 @@ LOCK_CONTRACTS = {
     "gcp_frontend.yml": LockContract(
         "deploy-cloud-run-frontend-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || github.ref == 'refs/heads/development' && 'development' || github.ref == 'refs/heads/main' && 'prod' || format('nondeploy-{0}', github.run_id) }}"
     ),
-    "gcp_frame_request_retention_job.yml": LockContract(
-        "deploy-frame-request-retention-${{ github.event.inputs.environment }}"
-    ),
     "gcp_llm_gateway.yml": LockContract(
         "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}"
     ),
@@ -1016,7 +1013,6 @@ def validate_shared_families(groups: dict[str, str]) -> list[str]:
         "gcp_firestore_indexes.yml",
         "gcp_backend_listen_helm.yml",
         "gcp_diarizer.yml",
-        "gcp_frame_request_retention_job.yml",
         "gcp_llm_gateway.yml",
         "gcp_day3_reengagement_email_job.yml",
         "gcp_models.yml",

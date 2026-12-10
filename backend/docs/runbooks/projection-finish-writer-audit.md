@@ -83,7 +83,7 @@ recurring sweep on a service is not proof it cannot write finish state.
 
 The registered standalone Cloud Run job entrypoints are messaging maintenance
 (`scripts/messaging_operations.py`), x-connector sync (`modal/x_connector_sync_job.py`),
-frame-request retention, day-3 re-engagement and notifications. None defines a
+day-3 re-engagement and notifications. None defines a
 batch-result projection_state writer or constructs Projector/ProjectionStore.
 The isolated sync-backfill `utils.sync.worker_job` and record-seal worker/sweep/
 repair entrypoints also introduce no direct finish-state writer: they process

@@ -875,10 +875,6 @@ tests/unit/test_frame_request_deletion_outbox.py	3.7
 tests/unit/test_frame_request_image_contract.py	5.7
 tests/unit/test_frame_request_policy.py	2.7
 tests/unit/test_frame_request_promotion_safety.py	4.7
-tests/unit/test_frame_request_retention_cleanup.py	3.7
-tests/unit/test_frame_request_retention_job.py	3.7
-tests/unit/test_frame_request_retention_maintenance.py	3.7
-tests/unit/test_frame_request_retention_pagination.py	3.7
 tests/unit/test_frame_request_storage_tiers.py	3.7
 tests/unit/test_frame_requests.py	3.7
 tests/unit/test_frame_requests_error_sanitization.py	2.7

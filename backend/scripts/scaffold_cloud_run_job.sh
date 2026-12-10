@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scaffold a new Cloud Run Job stub set from the memory-maintenance-job template.
+# Scaffold a new Cloud Run Job stub set from the day3-reengagement-email-job template.
 # Dry-run by default: writes under a temp directory and prints checklist TODOs.
 # Does NOT create GCP resources, Secret Manager bindings, or Scheduler jobs.
 set -euo pipefail
@@ -60,9 +60,9 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-TEMPLATE_ENTRY="$REPO_ROOT/backend/modal/frame_request_retention_job.py"
-TEMPLATE_DOCKER="$REPO_ROOT/backend/modal/Dockerfile.frame_request_retention_job"
-TEMPLATE_WORKFLOW="$REPO_ROOT/.github/workflows/gcp_frame_request_retention_job.yml"
+TEMPLATE_ENTRY="$REPO_ROOT/backend/modal/day3_reengagement_email_job.py"
+TEMPLATE_DOCKER="$REPO_ROOT/backend/modal/Dockerfile.day3_reengagement_email_job"
+TEMPLATE_WORKFLOW="$REPO_ROOT/.github/workflows/gcp_day3_reengagement_email_job.yml"
 
 for path in "$TEMPLATE_ENTRY" "$TEMPLATE_DOCKER" "$TEMPLATE_WORKFLOW"; do
   if [[ ! -f "$path" ]]; then
@@ -141,37 +141,23 @@ if __name__ == "__main__":
     main()
 EOF
 
-# Dockerfile: clone the frame-retention template, substitute CMD.
+# Dockerfile: clone the day3 template, substitute CMD.
 sed \
-  -e "s/frame_request_retention_job\\.py/${MODULE_NAME}.py/g" \
+  -e "s/day3_reengagement_email_job\\.py/${MODULE_NAME}.py/g" \
   "$TEMPLATE_DOCKER" >"$DOCKER_OUT"
 
-# Workflow: light substitution; strip retention-only steps (not universal).
+# Workflow: light substitution; the template carries no job-specific steps.
 python3 - "$TEMPLATE_WORKFLOW" "$WF_OUT" "$JOB_NAME" "$MODULE_NAME" <<'PY'
-import re
 import sys
 from pathlib import Path
 
 src, dest, job_name, module_name = sys.argv[1:5]
 text = Path(src).read_text(encoding="utf-8")
-text = text.replace("frame-request-retention-job", job_name)
-text = text.replace("frame_request_retention_job", module_name)
-text = text.replace("frame-request-retention-hourly", f"{job_name}-schedule")
-text = text.replace("Deploy Frame Request Retention Job to Cloud Run", f"Deploy {job_name} to Cloud Run")
-# Drop retention-only bucket contract steps; keep the build/publish pipeline intact.
-for step_name in (
-    "Require dedicated permanent and temporary bucket contracts from live GCP",
-):
-    text = re.sub(
-        rf"\n      - name: {re.escape(step_name)}\n(?:        .*\n)*",
-        "\n",
-        text,
-        count=1,
-    )
-text = text.replace(
-    "      - name: Render retention runtime env\n",
-    "      - name: Render runtime env\n",
-)
+text = text.replace("day3-reengagement-email-job", job_name)
+text = text.replace("day3_reengagement_email_job", module_name)
+text = text.replace("day3-reengagement-email-daily", f"{job_name}-schedule")
+text = text.replace("Day 3 re-engagement", job_name)
+text = text.replace("Deploy Day 3 Re-engagement Email Job to Cloud RUN", f"Deploy {job_name} to Cloud Run")
 Path(dest).write_text(text, encoding="utf-8")
 PY
 

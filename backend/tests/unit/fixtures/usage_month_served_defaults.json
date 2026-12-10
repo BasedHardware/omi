@@ -13,19 +13,6 @@
       "usage_month_cache": 0,
       "usage_month_total": 0
     },
-    "/environments/dev/cloud_run/jobs/frame-request-retention-job/env": {
-      "FSR_USAGE_MONTH_TOTAL_EPOCH": {
-        "category": "rollout",
-        "value": "v1"
-      },
-      "FSR_USAGE_MONTH_TTL_SECONDS": {
-        "category": "rollout",
-        "value": "60"
-      },
-      "all_levers_sha256": "3dddaf1e93885fe83d2900aa08d387a0aa20652f9b83b231d01e15e1000e4644",
-      "usage_month_cache": 0,
-      "usage_month_total": 0
-    },
     "/environments/dev/cloud_run/jobs/notifications-job/env": {
       "FSR_USAGE_MONTH_TOTAL_EPOCH": {
         "category": "rollout",
@@ -144,19 +131,6 @@
       "usage_month_total": 0
     },
     "/environments/prod/cloud_run/jobs/day3-reengagement-email-job/env": {
-      "FSR_USAGE_MONTH_TOTAL_EPOCH": {
-        "category": "rollout",
-        "value": "v1"
-      },
-      "FSR_USAGE_MONTH_TTL_SECONDS": {
-        "category": "rollout",
-        "value": "60"
-      },
-      "all_levers_sha256": "3dddaf1e93885fe83d2900aa08d387a0aa20652f9b83b231d01e15e1000e4644",
-      "usage_month_cache": 0,
-      "usage_month_total": 0
-    },
-    "/environments/prod/cloud_run/jobs/frame-request-retention-job/env": {
       "FSR_USAGE_MONTH_TOTAL_EPOCH": {
         "category": "rollout",
         "value": "v1"
@@ -302,19 +276,6 @@
   },
   "backend/deploy/runtime_env/_base.yaml": {
     "/environment_shared/cloud_run/jobs/day3-reengagement-email-job/env": {
-      "FSR_USAGE_MONTH_TOTAL_EPOCH": {
-        "category": "rollout",
-        "value": "v1"
-      },
-      "FSR_USAGE_MONTH_TTL_SECONDS": {
-        "category": "rollout",
-        "value": "60"
-      },
-      "all_levers_sha256": "3dddaf1e93885fe83d2900aa08d387a0aa20652f9b83b231d01e15e1000e4644",
-      "usage_month_cache": 0,
-      "usage_month_total": 0
-    },
-    "/environment_shared/cloud_run/jobs/frame-request-retention-job/env": {
       "FSR_USAGE_MONTH_TOTAL_EPOCH": {
         "category": "rollout",
         "value": "v1"
