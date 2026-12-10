@@ -19,7 +19,6 @@ from uuid import uuid4
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from google.cloud.storage.retry import DEFAULT_RETRY
 from google.api_core.exceptions import DeadlineExceeded, NotFound, PreconditionFailed
-from requests.exceptions import Timeout as RequestsTimeout
 
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline import leaf_timings
@@ -27,6 +26,7 @@ from utils.batch_pipeline import voice_centroids
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 from utils.batch_pipeline.source_audio import MAGIC as RECORD_MAGIC, materialize, read_reference
 from config.record_wal_storage import canonical_regional_bucket
+from database.storage_transport_errors import TIMEOUT_ERRORS as STORAGE_TIMEOUT_ERRORS
 from config.refactor_modes import default_on
 from utils.other.gcs_read_reuse import ReadMemo, REPLACEMENT_CALLS, WAVE1_EVENTS, avoided
 from utils.batch_pipeline.upload_policy import (
@@ -264,7 +264,7 @@ class ArtifactStore:
         def budgeted_read(read):
             try:
                 return read()
-            except (DeadlineExceeded, RequestsTimeout, TimeoutError) as exc:
+            except (DeadlineExceeded, *STORAGE_TIMEOUT_ERRORS, TimeoutError) as exc:
                 if read_budget is not None:
                     try:
                         read_budget.timeout(1)
