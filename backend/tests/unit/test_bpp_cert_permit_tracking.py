@@ -10,6 +10,7 @@ rechecks (or refuses), an observing (shadow) permit records it and never reads.
 
 import ast
 import contextvars
+import importlib
 import concurrent.futures
 from pathlib import Path
 import sys
@@ -47,14 +48,28 @@ def now(monkeypatch):
 
 @pytest.fixture(scope='module', autouse=True)
 def warm_model_sdk():
-    """Build the model SDK's lazy request path once, outside any permit scope and any worker wait."""
+    """Pay one-time costs in setup, never in a test's call phase (the fast-unit CPU guard counts every thread).
+
+    A failing ``submit_with_context`` worker late-binds the BYOK and provider-failure classifiers
+    (``utils.executors``); imported first on a worker thread they cost about a second of CPU.
+    """
+    importlib.import_module('utils.llm.gateway_error_contract')
+    importlib.import_module('utils.conversations.processing_retry')
 
     def call():  # one prior call in the handler's count, so the mock answers 200
         return summarize(openai_client(model_handler(['warm']), max_retries=0)).choices[0].message.content
 
+    def failing_call():
+        return summarize(openai_client(model_handler([]), max_retries=0))
+
     assert call() == 'summary'
-    with concurrent.futures.ThreadPoolExecutor(1) as warm_pool:  # and once on a worker thread
+    warm_pool = executors.MonitoredThreadPoolExecutor('bpp_cert_tracking_warm', max_workers=1)
+    try:
         assert warm_pool.submit(call).result(WAIT) == 'summary'
+        failed = executors.submit_with_context(warm_pool, failing_call)
+        assert isinstance(failed.exception(WAIT), openai.InternalServerError)
+    finally:
+        warm_pool.shutdown(wait=True)  # its done callbacks (the failure log) finish here, in setup
 
 
 @pytest.fixture
