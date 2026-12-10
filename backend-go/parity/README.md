@@ -64,6 +64,7 @@ run or its result cannot be trusted. `make` itself answers 2 for any failure; ca
 | Generated ids align one to one and only where both sides put an id | `TestGeneratedIDsAlignOneToOneAndOnlyWherePlacesAgree` |
 | Every comparator mutation is detected, and one the comparator would miss is reported | `TestSelftestDetectsEveryMutationOnTheSyntheticCases`, `TestSelftestReportsAMutationTheComparatorWouldMiss` |
 | `mutations.json` and `normalize.json` list exactly what the code implements | `TestCommittedMutationListMatchesTheCode`, `TestLoadMutationsRefusesAListThatDoesNotMatchTheCode` |
+| A Go response is held to the status, required fields and types its unit's OpenAPI slice declares; Python's own recorded responses satisfy the slice | `TestOpenAPICheckHoldsAGoResponseToTheDeclaredStatusFieldsAndTypes`, `TestRecordedPythonResponsesSatisfyTheirUnitsOpenAPISlice` |
 | A lane's diff inside its unit's paths is accepted | `TestLanecheckAcceptsADiffInsideTheUnitsPaths` |
 | An edited `then`, a deleted case, an added `expect_go`, a shrunk manifest, a frozen path, another unit's corpus, a skip, a silencer or a build tag is refused | `TestLanecheckRefusesEachWayOfMovingTheGoalposts` |
 | The harness digest changes when a frozen file changes and only then | `TestHarnessDigestChangesWhenAFrozenFileChangesAndIgnoresUnfrozenFiles` |
