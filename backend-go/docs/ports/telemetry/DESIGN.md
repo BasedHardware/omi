@@ -97,19 +97,19 @@ Three public lists filter the root `announcements` collection in memory after an
 | Firestore | `client_telemetry_rate/{sha256(uid)}` | 1 | `Fenced` |
 | Firestore | `client_telemetry_dedup/{sha256(uid\0event_id)}` | 1 | `Fenced`, one per event |
 | Firestore | `client_telemetry_attempts/{sha256(uid\0attempt_id)}` | 1 | `Fenced`, one per upload attempt |
-| Firestore | `client_telemetry_days/{YYYY-MM-DD}` | 1, 3, 4 | `Fenced` (1); equality query on `day` (3, 4) |
-| Firestore | `client_telemetry_day_shards/{day}#s{0..15}` | 1, 3 | `Fenced` (1); equality query on `day`, kept when the day's manifest names the shard (3) |
+| Firestore | `client_telemetry_days/{YYYY-MM-DD}` | 1, 3, 4 | `Fenced` (1); `ReadGlobal` (3, 4) |
+| Firestore | `client_telemetry_day_shards/{day}#s{0..15}` | 1, 3 | `Fenced` (1); `ScanGlobal` with `day ==`, kept when the day's manifest names the shard (3) |
 | Firestore | `client_telemetry_signal_memberships/{sha256(uid)}-{hour}`, `client_telemetry_signal_hour_shards/{day}-{0..15}` | 1 | `Fenced`, only for `device_signal` and `fallback` observations |
-| Firestore | `client_telemetry_channel_roster` (one row, to learn whether it holds any document), `/{actor uid}` | 3 | bounded scan; equality query on `owner` (T14) |
+| Firestore | `client_telemetry_channel_roster` (one row, to learn whether it holds any document), `/{actor uid}` | 3 | `ScanGlobal` limit 1; `ReadGlobal` (T14) |
 | Firestore | `client_telemetry_dedup`, `client_telemetry_observations` where `expires_at <= now` | 5 | bounded projected scan |
 | Firestore | `users/{uid}/conversations/{id}` (fields `recording`, `deleted`, provenance names) | 8 | `Fenced` |
 | Firestore | `users/{uid}/recording_sessions/{id}` | 8 | `Fenced` |
 | Firestore | `feedback_events/mobile-feedback-{sha256(uid:feedback_id)}` | 8 | `Fenced` |
-| Firestore | `csat_config/product` | 9, 10 | `FencedRead` for the caller, behind a 60-second adapter cache, before the rating transaction |
+| Firestore | `csat_config/product` | 9, 10 | `ReadGlobal` behind a 60-second adapter cache, outside the rating transaction |
 | Firestore | `csat_ratings/{platform}_{uid}` | 10 | `Fenced` |
 | Firestore | `users/{uid}` (existence) | 12 | `Fenced` |
 | Firestore | `announcements` (equality queries on `type`, `active`, `app_version`, `firmware_version`) | 13 to 16, 18 | bounded projected scan |
-| Firestore | `announcements/{id}` | 17, 19 to 22 | `Fenced` (17); equality query on `id`, then the collection for a hand-edited document without one (19 to 22) |
+| Firestore | `announcements/{id}` | 17, 19 to 22 | `Fenced` (17); `ReadGlobal` (19 to 22) |
 | Firestore | `users/{uid}/dismissed_announcements` | 16 | `FencedRead` child scan |
 | Redis | `rl:telemetry:fleet:{uid}` | 7 | the Python Lua script, unchanged |
 | Flag store | rule `maintenance_notice` | 16, 17 | port filled by the flags unit (request `omi-flags-port`) |
@@ -135,7 +135,7 @@ Three public lists filter the root `announcements` collection in memory after an
 
 Stored field names and types are Python's exactly (both runtimes read the same collections during a ramp): the stored structs are unexported in `internal/adapters/telemetrystore` with `firestore` tags. Telemetry timestamps are the ISO strings `iso_z` writes; announcement and feedback timestamps are Firestore timestamps; `csat_ratings.created_at` is integer seconds.
 
-Global (non-tenant) reads use what docstore lets this adapter use today, `Store.ScanCollection`: a list is a bounded equality scan, and a single document is one equality query on the field Python stores equal to the document id (`day`, `owner`, `id`), because `docstore.Reader` is reserved to two other adapters by `archcheck` and there is no global point read. The document reads are the same as a point read; the round trips are more (one query per day, per day's shards and per roster actor for the aggregates route). Global **writes** have no docstore method (`Fenced` requires an owner), so six operations (routes 4, 5, 6, 20, 21, 22) are coded and decided by tested pure rules but their adapter methods return `ErrNeedsGlobalWrites`, which the handlers answer `503` with a declared reason. The transaction each one needs is in `requests/docstore-global.md`. `apid`'s builder does not hand out the process metrics registry yet (`requests/builder-dependencies.md`).
+Global (non-tenant) reads use `docstore.ReadGlobal` for one document and `docstore.ScanGlobal` for a bounded, projected equality scan; both refuse `users/` and `account_deletions/`. The aggregates route makes one read per day, one scan per day's shards and one read per roster actor; Python makes one read per day, per shard and per owner (`database/client_telemetry.py:303-310`, `client_telemetry_ops.py:144-149`). Global **writes** have no docstore method (`Fenced` requires an owner), so six operations (routes 4, 5, 6, 20, 21, 22) are coded and decided by tested pure rules but their adapter methods return `ErrNeedsGlobalWrites`, which the handlers answer `503` with a declared reason. The transaction each one needs is in `requests/docstore-global.md`. `apid`'s builder does not hand out the process metrics registry yet (`requests/builder-dependencies.md`).
 
 ## Cost per unit
 
@@ -152,14 +152,14 @@ Firestore document reads (R) and writes (W) per request; `n` events, `u` distinc
 | 6 enroll | W 1 | W 1 (designed; 503 until `docstore-global`) | none |
 | 7 fleet | Redis 1 script | Redis 1 script | none |
 | 8 feedback | R 1 to 3 (binding, conversation, read-back), W 1 | R 1 marker + 1 to 3, W 0 or 1 | PostHog capture, free tier event |
-| 9 csat config | R 0 or 1 (60 s cache) | R 0, or 2 when the cache is cold (marker and document) | none |
-| 10 csat rating | R 0 or 1, W 1 | R 2 (marker, existing rating) + 2 when the configuration cache is cold, W 0 or 1 | none |
+| 9 csat config | R 0 or 1 (60 s cache) | R 0 or 1 (60 s cache) | none |
+| 10 csat rating | R 0 or 1, W 1 | R 2 (marker, existing rating) + 1 when the configuration cache is cold, W 0 or 1 | none |
 | 11 unsubscribe GET | 0 | 0 | none |
 | 12 unsubscribe POST | W 1 | R 2 (marker, user), W 0 or 1 | none |
 | 13 to 15 public lists | R one per matching document | the same | none |
 | 16 pending | R all dismissals + all active announcements + 0 or 1 | R 1 marker + the same | none |
 | 17 dismiss | R 1, W 1 | R 1 marker + 1, W 1 | none |
-| 18 to 22 admin | R 1 to 3, W 0 or 1 | 18: R one per returned document; 19: R 1, or the collection when the id field does not match; 20 to 22: R 1, W 0 or 1 (designed; 503 until `docstore-global`) | none |
+| 18 to 22 admin | R 1 to 3, W 0 or 1 | 18: R one per returned document; 19: R 1; 20 to 22: R 1, W 0 or 1 (designed; 503 until `docstore-global`) | none |
 
 The fenced marker read is the one systematic increase: one read per tenant request, the price of Departure D1. The batch route's own read count dominates it (a 20-event batch reads about 25 documents).
 
@@ -200,7 +200,7 @@ HTTP request metrics are the shell's (`omi_api_requests_total{unit,route,method,
 | Fleet counters and histogram deltas (`utils/observability/fleet.py`, module collectors) | Process-local Prometheus state; no persistence (`routers/fleet_telemetry.py:1`). | The same series, registered once in the mount file. Until the builder hands out the process registry they sit on a registry of their own and are not scraped (`requests/builder-dependencies.md`). |
 | Ingest result counter (`utils/client_telemetry_metrics.py`) | Process-local; "accepted counters live in Firestore, not here". | The same. |
 | Roster hints (`client_telemetry.py:182`, a module set cleared at 512 entries) | Which owners get a roster lookup depends on which pod served their ingest. | Removed (T3): the roster is read for exactly the actors present in the rows being returned. |
-| CSAT config cache (`database/csat.py:118`, 60 s process cache) | Admin edits appear within 60 s per pod. | One cached value in the adapter with the injected clock, same 60 s; key `csat_config/product`, owner the adapter instance, epoch the fetch time. It is filled by a fenced read for whichever caller finds it cold; an unreadable document is the defaults and is not cached. A stale value changes copy text and the comment threshold only. |
+| CSAT config cache (`database/csat.py:118`, 60 s process cache) | Admin edits appear within 60 s per pod. | One cached value in the adapter with the injected clock, same 60 s; key `csat_config/product`, owner the adapter instance, epoch the fetch time. An unreadable document is the defaults and is not cached. A stale value changes copy text and the comment threshold only. |
 | App-build label cache (`utils/product_metrics.py:95`, at most 128 distinct builds per process) | Bounds metric cardinality; the feedback route uses it only to derive the stored `app_build`. | Not process state: the stored value is derived per request by the pure rule. Past 128 distinct builds Python stores `unknown` and Go stores the real build (T6). |
 | Maintenance-notice parse cache (`utils/maintenance_notice.py`, `lru_cache`) | Parses a payload once per process. | Pure rule, parsed per request; the flag snapshot is the flags unit's state. |
 | Unsubscribe signing key | `LIFECYCLE_EMAIL_SIGNING_SECRET`, read per call. | Read once through `b.Env` in the mount file into the unit's config; an empty key refuses every token, as Python does. |
@@ -291,7 +291,7 @@ internal/api/telemetry/
                  feedback, CSAT, versions and announcement targeting, notice payload,
                  the stored document shapes; gen/ holds the Python vector generators
 internal/adapters/telemetrystore/
-  store.go, batches.go, feedback.go, announcements.go   docstore (fenced transactions, bounded scans)
+  store.go, batches.go, feedback.go, announcements.go   docstore (fenced transactions, global reads and scans)
   limiter.go                                            redisx; product events; NoNotices
   metrics.go                                            Prometheus and the home-row peaks, in-process
 cmd/apid/mount_telemetry.go                             builds the unit from the builder

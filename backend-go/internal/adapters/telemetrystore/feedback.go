@@ -180,7 +180,7 @@ const configTTL = 60 * time.Second
 // Config is the product CSAT configuration: csat_config/product, normalized, cached for a
 // minute. Missing or unreadable is the defaults; an unreadable one is not cached, so the
 // next call tries again.
-func (s *Store) Config(ctx context.Context, call apix.Call) rules.CSATConfig {
+func (s *Store) Config(ctx context.Context, _ apix.Call) rules.CSATConfig {
 	now := s.clock.Now()
 	s.mu.Lock()
 	cached, at := s.config, s.configAt
@@ -188,18 +188,13 @@ func (s *Store) Config(ctx context.Context, call apix.Call) rules.CSATConfig {
 	if !at.IsZero() && now.Sub(at) < configTTL {
 		return cached
 	}
-	var stored map[string]any
-	err := s.fencedRead(ctx, call, call.Tenant(), func(tx *docstore.Tx) error {
-		doc, _, err := get(tx, csatConfigCollection, "product")
-		stored = doc
-		return err
-	})
+	stored, found, err := s.global(ctx, csatConfigCollection, "product")
 	if err != nil {
 		// Unreadable is the defaults, and is not cached.
 		return rules.DefaultCSATConfig()
 	}
 	config := rules.DefaultCSATConfig()
-	if stored != nil {
+	if found {
 		config = rules.NormalizeCSATConfig(stored)
 	}
 	s.mu.Lock()

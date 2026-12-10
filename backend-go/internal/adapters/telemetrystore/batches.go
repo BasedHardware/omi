@@ -291,19 +291,12 @@ func planWrites(owner string, plan rules.BatchPlan, add func(collection, id stri
 	return nil
 }
 
-func dayFields() []string {
-	return []string{
-		"day", "rollup_sealed", "sealed_at", "accepted_observations", "accepted_batches", "last_accepted_at", "series",
-		"voice", "shards", "series_counts",
-	}
-}
-
-// Days loads each day's summary and the shard documents its manifest names: one equality
-// query per day on each of the two collections.
+// Days loads each day's summary and the shard documents its manifest names: one point read
+// and, for a day with a manifest, one equality query on the shard collection.
 func (s *Store) Days(ctx context.Context, _ apix.Call, days []string) (map[string]rules.QueryDay, error) {
 	out := map[string]rules.QueryDay{}
 	for _, day := range days {
-		doc, found, err := s.row(ctx, dayCollection, "day", day, dayFields())
+		doc, found, err := s.global(ctx, dayCollection, day)
 		if err != nil {
 			return nil, fault(err)
 		}
@@ -341,7 +334,7 @@ func (s *Store) shards(ctx context.Context, day string, summary *rules.Day) (map
 	return out, nil
 }
 
-// Roster reads one roster document per actor, by the owner field enroll_channel stores. No actors means nothing to classify: no read,
+// Roster reads one roster document per actor. No actors means nothing to classify: no read,
 // and a seeded, empty roster, as channel_roster returns for no owners. The roster counts as
 // seeded when the collection holds any document, which is what Python's anchor document
 // stands for; the anchor's own id, "__anchor__", is one the document store reserves and
@@ -359,7 +352,7 @@ func (s *Store) Roster(ctx context.Context, _ apix.Call, actors []string) (rules
 		return rules.Roster{}, nil
 	}
 	for _, actor := range actors {
-		doc, _, err := s.row(ctx, rosterCollection, "owner", actor, []string{"owner", "channel"})
+		doc, _, err := s.global(ctx, rosterCollection, actor)
 		if err != nil {
 			return rules.Roster{}, fault(err)
 		}

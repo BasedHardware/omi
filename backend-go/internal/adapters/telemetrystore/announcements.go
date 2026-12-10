@@ -162,36 +162,14 @@ func (s *Store) List(ctx context.Context, _ apix.Call, kind string, activeOnly b
 	return s.scan(ctx, filters...)
 }
 
-// Get reads one announcement by its document id. The stored id field equals the document id
-// for every announcement the create route wrote, so that is one equality query; a document
-// edited by hand whose field differs is found by reading the collection.
+// Get reads one announcement by its document id.
 func (s *Store) Get(ctx context.Context, _ apix.Call, id string) (rules.Announcement, bool, error) {
-	doc, found, err := s.row(ctx, announcements, "id", id, announcementFields())
-	if err != nil {
+	doc, found, err := s.global(ctx, announcements, id)
+	if err != nil || !found {
 		return rules.Announcement{}, false, fault(err)
-	}
-	if !found {
-		doc, found, err = s.byDocumentID(ctx, id)
-		if err != nil || !found {
-			return rules.Announcement{}, false, err
-		}
 	}
 	item, ok := rules.AnnouncementFromDoc(doc, id)
 	return item, ok, nil
-}
-
-// byDocumentID reads the collection for the document with this id, whatever its id field.
-func (s *Store) byDocumentID(ctx context.Context, id string) (doc map[string]any, found bool, err error) {
-	rows, err := s.rows(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	for _, candidate := range rows {
-		if lastSegment(candidate.Path) == id {
-			return candidate.Fields, true, nil
-		}
-	}
-	return nil, false, nil
 }
 
 // Create needs a transaction for a document with no tenant.

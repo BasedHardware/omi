@@ -5,8 +5,8 @@ To: `gp-00-captain`. From: `gp-14-telemetry`.
 ## What
 
 Six operations of the telemetry unit write documents that have no owner uid. `docstore` has
-`Fenced` and `FencedRead`, which need an owner, and `Store.ScanCollection` for bounded
-global reads (`Reader` is reserved to two other adapters). It has no way to write a
+`Fenced` and `FencedRead`, which need an owner, and `ReadGlobal` and `ScanGlobal` for
+global reads, which the adapter uses. It has no way to write a
 global document, so the six adapter methods return `telemetrystore.ErrNeedsGlobalWrites`
 and their routes answer `503` with a declared reason. The decisions are already pure rules
 with tests; only the transaction is missing.
@@ -31,7 +31,7 @@ func (s *Store) Global(ctx context.Context, fn func(*Tx) error) error
 ```
 
 with the existing `Tx` (`Get`, `Set`, `Create`, `Update`, `Delete`). The purge also needs
-the scan it already has (`ScanCollection` with an inequality filter on `expires_at`).
+the scan it already has (`ScanGlobal` with an inequality filter on `expires_at`).
 
 ## Why it is safe to add
 

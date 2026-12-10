@@ -85,7 +85,7 @@ func (s *Store) collection(ctx context.Context, scan docstore.GroupScan) ([]docs
 	if s.docs == nil {
 		return nil, errNotOpened
 	}
-	return s.docs.ScanCollection(ctx, scan)
+	return s.docs.ScanGlobal(ctx, scan)
 }
 
 // ErrNeedsGlobalWrites is returned by the six operations that write documents belonging to
@@ -167,23 +167,27 @@ func as[T any](value any) T {
 	return out
 }
 
-// row reads the document of a root collection whose id is id, through the field Python
-// stores equal to the id; found is false when there is none. docstore has no point read for a document
-// with no tenant, so this is one bounded, projected equality query. A document whose field
-// does not equal its id is not found here.
-func (s *Store) row(ctx context.Context, collection, field, id string, fields []string) (doc map[string]any, found bool, err error) {
-	rows, err := s.collection(ctx, docstore.GroupScan{
-		Collection: collection, Filters: []docstore.Filter{equal(field, id)}, Fields: fields, Limit: scanPage,
-	})
+// global reads one document that belongs to no tenant. found is false when there is none,
+// and for an id that cannot name a document.
+func (s *Store) global(ctx context.Context, collection, id string) (doc map[string]any, found bool, err error) {
+	if s.docs == nil {
+		return nil, false, errNotOpened
+	}
+	if id == "" || strings.Contains(id, "/") {
+		return nil, false, nil
+	}
+	ref, err := docstore.Doc(collection, id)
 	if err != nil {
 		return nil, false, err
 	}
-	for _, candidate := range rows {
-		if lastSegment(candidate.Path) == id {
-			return candidate.Fields, true, nil
-		}
+	found, err = s.docs.ReadGlobal(ctx, ref, &doc)
+	if err != nil || !found {
+		return nil, false, err
 	}
-	return nil, false, nil
+	if doc == nil {
+		doc = map[string]any{}
+	}
+	return doc, true, nil
 }
 
 func lastSegment(path string) string {
