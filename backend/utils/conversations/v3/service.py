@@ -61,7 +61,7 @@ from utils.other import storage
 from models.conversation import Conversation
 from models.conversation_enums import ConversationStatus
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
-from utils.conversations.v3 import silent_finish
+from utils.conversations.v3 import adoption, silent_finish
 from utils.conversations.v3 import (
     card_trace,
     Conflict,
@@ -133,12 +133,6 @@ BLOCKED = frozenset(
         'rederive_live_landing_unknown',
     }
 )
-
-
-# Adoption rounds per plan (#27655). An adopted row joins the ownership index, so the replan can split the stretch at
-# another stored row's start and plan that id for the first time. Each round reads only ids no earlier round read, and
-# replans only when it adopted something. An id still unadopted after the last round parks the owner as before.
-ADOPT_ROUNDS = 3
 
 
 # A blocked owner's earlier passes may have committed windows that still owe notes; draining them is
@@ -1777,25 +1771,12 @@ async def reconcile(
         )
 
         rows = await plan(ownership=ownership)
-        # A planned id that already exists outside the loaded closure is adopted as the prior, never
-        # overwritten. The replan with that prior can plan a stored id the first plan did not (ADOPT_ROUNDS),
-        # so adoption repeats for ids no round has read yet, at most ADOPT_ROUNDS times and only while it adopts.
+        # A planned id stored outside the loaded closure is adopted as its prior, never overwritten (adoption.py).
         # Backfill never adopts: its rows are stamped backfilled and must not move a live conversation.
-        batched = {'batched': True} if lean else {}
-        checked: set[str] = set()
-        for adopt_round in range(0 if derive else ADOPT_ROUNDS):
-            unseen = [row['id'] for row in rows if row['id'] not in existing and row['id'] not in checked]
-            if not unseen:
-                break
-            checked.update(unseen)
-            adopted = await run_blocking(db_executor, store.adoptable, uid, unseen, **batched)
-            if not adopted:
-                break
-            metrics.ADOPTED.inc(len(adopted))
-            logger.info('v3 reconcile adopted existing derived rows count=%d round=%d', len(adopted), adopt_round + 1)
-            existing.update(adopted)
-            adopt_rounds = adopt_round + 1
-            rows = await plan()
+        if not derive:
+            batched = {'batched': True} if lean else {}
+            read = partial(run_blocking, db_executor, store.adoptable, uid, **batched)
+            rows, adopt_rounds = await adoption.adopt(rows, existing, read, plan)
         if not (derive or on_open):
             # Experiment end_open_conversation: an End with live words and no stored speech gets its
             # conversation written by this pass (end_record). Off, nothing is read and nothing is added.
@@ -1951,7 +1932,7 @@ async def reconcile(
             metrics.safe_metric(lambda: metrics.RECONCILES.labels('error').inc())
             raise
         if reason == 'target_exists':
-            # How many adoption rounds this attempt ran before the commit refused (ADOPT_ROUNDS): a count, never ids.
+            # Adoption rounds that adopted a row before the commit refused (adoption.py): a count, never ids.
             error.detail = ' '.join(filter(None, (getattr(error, 'detail', ''), f'adopt_rounds={adopt_rounds}')))
         smaller_seeds = None if on_open or derive else _smaller_seed_ceiling(error, unlocked_page, _seed_ceiling)
         if smaller_seeds is not None:

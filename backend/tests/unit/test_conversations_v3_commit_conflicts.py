@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from database import conversations_v3 as store, conversations_v3_leases as leases
-from utils.conversations.v3 import Conflict, service
+from utils.conversations.v3 import Conflict, adoption, service
 from tests.unit.test_conversations_v3_review import AT, MemoryQuery, builder, source  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import L, R, strict  # noqa: F401
 
@@ -158,11 +158,11 @@ async def test_adoption_stops_after_its_rounds_and_the_owner_parks_with_the_coun
 
     with caplog.at_level('WARNING', logger=service.logger.name):
         assert await service.reconcile('u') == 'blocked'
-    assert reads == [['s0'], ['s1'], ['s2']][: service.ADOPT_ROUNDS]
-    assert len(plans) == service.ADOPT_ROUNDS + 1
+    assert reads == [['s0'], ['s1'], ['s2']][: adoption.ADOPT_ROUNDS]
+    assert len(plans) == adoption.ADOPT_ROUNDS + 1
     assert blocked == ['target_exists'] and not committed
     parked = [r.getMessage() for r in caplog.records if 'v3 reconcile blocked' in r.getMessage()]
-    assert parked and parked[-1].endswith(f'cause=targets=1 derived=1 adopt_rounds={service.ADOPT_ROUNDS}')
+    assert parked and parked[-1].endswith(f'cause=targets=1 derived=1 adopt_rounds={adoption.ADOPT_ROUNDS}')
 
 
 @pytest.mark.asyncio
