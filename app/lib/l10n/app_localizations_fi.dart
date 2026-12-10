@@ -15623,6 +15623,12 @@ class AppLocalizationsFi extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Tilaus tehty. Vahvistus on sähköpostissasi.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Lunasta ennakkoon maksettu koodi';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Täällä voi lunastaa vain kokonaan ennakkoon maksettuja koodeja.';
+
+  @override
   String get prepaidCodeEntry => 'Onko sinulla koodi?';
 
   @override
