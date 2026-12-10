@@ -14632,6 +14632,16 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'سالانہ: پہلے سال $monthly ماہانہ';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'سالانہ بل: پہلے سال $price، پھر سالانہ $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'وہی پلان، سال میں ایک بار ادائیگی';
 
   @override
@@ -14643,10 +14653,23 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'پہلا سال';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly ماہانہ، $price سالانہ';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'آج واجب الادا';
 
   @override
   String get yearlySwitchRenews => 'تجدید';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date کو $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'اس مہینے کے باقی دنوں کا کریڈٹ شامل ہے۔';
@@ -15607,6 +15630,12 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'آرڈر دے دیا گیا۔ تصدیق کے لیے اپنی ای میل دیکھیں۔';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'پری پیڈ کوڈ استعمال کریں';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'یہاں صرف مکمل طور پر پیشگی ادا شدہ کوڈ استعمال کیے جا سکتے ہیں۔';
 
   @override
   String get prepaidCodeEntry => 'کوڈ ہے؟';
@@ -17164,4 +17193,16 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'ٹھیک ہے۔ جمعہ 10 بجے خالی ہے۔ بدھ تک کال کریں تو ہم اسے رکھ لیں گے۔';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'API کی چیک کریں';
+
+  @override
+  String get captureSttAudioRefused => 'کچھ آڈیو ٹرانسکرپٹ نہیں ہوئی';
+
+  @override
+  String get capturePhoneWarm => 'فون گرم ہے، عارضی وقفہ';
 }

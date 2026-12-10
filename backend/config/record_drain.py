@@ -59,9 +59,11 @@ def record_drain_lease_seconds() -> int:
 
 
 def record_drain_privacy_defer_seconds() -> int:
-    """How long a privacy-blocked record_pending row leaves the drain page (privacy ruling faf00e).
+    """How long a privacy-blocked row leaves a bounded scan through a fence-exempt defer (privacy ruling faf00e).
 
-    Kill switch: 0 restores the previous behavior (the blocked row stays due and is retried every pass).
+    One window for both such defers: a record_pending row off the drain page, and an overflow-stamped
+    ready row out of the overflow pump's scan (#27881). Kill switch: 0 restores the previous behavior
+    for both (the blocked row stays due and is retried every pass).
     """
     try:
         value = int(os.getenv('RECORD_DRAIN_PRIVACY_DEFER_SECONDS', '900'))

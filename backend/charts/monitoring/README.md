@@ -409,7 +409,7 @@ The adapter translates Prometheus queries into K8s metrics APIs so HPAs can scal
 | `diarizer_request_latency_p99` | Stackdriver ILB histogram | diarizer HPA |
 | `omi_diarization_v2_queue_depth_max` | maximum ready batch-pod queue depth | diarizer-batch HPA |
 | `backend_listen_response_code_500` | Stackdriver LB counter | backend-listen HPA |
-| `backend_listen_requests_per_pod` | Stackdriver LB counter / replica count | backend-listen HPA |
+| `backend_listen_requests_per_pod` | Stackdriver LB counter of successful upgrades (`response_code="101"`) / replica count | backend-listen HPA |
 | `engine_active_requests_stt_streaming` | DG engine gauge | DG engine HPA |
 | `engine_active_requests_stt_batch` | DG engine gauge | DG engine HPA |
 | `engine_active_requests_tts_batch` | DG engine gauge | DG engine HPA |

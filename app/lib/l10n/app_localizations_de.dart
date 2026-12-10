@@ -14732,6 +14732,16 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Jährlich: $monthly/Monat im ersten Jahr';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Jährliche Abrechnung: $price im ersten Jahr, danach $yearly pro Jahr';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Gleicher Plan, einmal im Jahr bezahlt';
 
   @override
@@ -14743,10 +14753,23 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Erstes Jahr';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/Monat, $price jährlich';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Heute fällig';
 
   @override
   String get yearlySwitchRenews => 'Verlängerung';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date für $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Enthält eine Gutschrift für den Rest dieses Monats.';
@@ -15711,6 +15734,12 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Bestellung aufgegeben. Die Bestätigung findest du in deinen E-Mails.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Einen vorausbezahlten Code einlösen';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Hier können nur vollständig vorausbezahlte Codes eingelöst werden.';
 
   @override
   String get prepaidCodeEntry => 'Hast du einen Code?';
@@ -17291,4 +17320,16 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir den Termin für Sie frei.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
+  String get captureCheckSttKey => 'API-Schlüssel prüfen';
+
+  @override
+  String get captureSttAudioRefused => 'Einige Audiodaten nicht transkribiert';
+
+  @override
+  String get capturePhoneWarm => 'Telefon warm, pausiert';
 }

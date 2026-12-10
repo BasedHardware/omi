@@ -210,6 +210,12 @@ def test_release_vector_expects_only_the_pump_revision():
 
 
 ERASE_RECOVERY_DSN = 'GO_QUEUE_ERASE_RECOVERY_DATABASE_URL'
+ERASE_BARRIER_ENV = (
+    'GO_QUEUE_ERASE_URL',
+    'GO_QUEUE_ERASE_AUDIENCE',
+    'GO_QUEUE_ERASE_RECOVERY_SCHEMA',
+    'GO_QUEUE_ERASE_RECOVERY_QUEUE_ID',
+)
 BATCH_INTAKE_SECRETS = {'GO_BATCH_SESSION_EDGE_KEY', 'GO_BATCH_SESSION_UID_ALLOWLIST'}
 BATCH_INTAKE_ENV = ('GO_BATCH_WORKERD_URL', 'GO_BATCH_WORKERD_AUDIENCE')
 PUMP_EXCLUDED_SECRETS = {ERASE_RECOVERY_DSN} | BATCH_INTAKE_SECRETS
@@ -220,6 +226,8 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
     integration, pump = services['backend-integration'], services[PROJECTION_PUMP]
     assert list(services)[: len(FOUR)] == list(FOUR)
     assert PUMP_EXCLUDED_SECRETS <= integration['secrets'].keys()
+    assert set(ERASE_BARRIER_ENV) <= integration['env'].keys()
+    assert set(ERASE_BARRIER_ENV).isdisjoint(pump['env'])
     assert set(BATCH_INTAKE_ENV) <= integration['env'].keys()
     assert set(BATCH_INTAKE_ENV).isdisjoint(pump['env'])
     assert pump['secrets'] == {
@@ -237,6 +245,7 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
     assert pump['forbidden_env'] == [
         *integration['forbidden_env'],
         ERASE_RECOVERY_DSN,
+        *ERASE_BARRIER_ENV,
         *sorted(BATCH_INTAKE_SECRETS),
         *BATCH_INTAKE_ENV,
         *sorted(integration_only_logging),
@@ -269,6 +278,7 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
         set(ACTIVE_OVERRIDES)
         | integration_only_logging
         | no_certificate_site
+        | set(ERASE_BARRIER_ENV)
         | set(BATCH_INTAKE_ENV)
         | recovery_empty_switches
         | {

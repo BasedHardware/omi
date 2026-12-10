@@ -193,10 +193,11 @@ Future<bool> acceptRetentionOffer() async {
 
 /// The monthly-to-yearly switch for this reader; with [preview], Stripe's charge today and renewal
 /// date. Null when it cannot be read: the offer is optional and never throws into its host screen.
+/// This build can show the switch price test's first-year price, so it always says so.
 Future<wire.GeneratedYearlySwitchResponse?> getYearlySwitch({bool preview = false}) async {
   try {
     final response = await makeApiCall(
-      url: '${Env.apiBaseUrl}v1/payments/yearly-switch${preview ? '?preview=true' : ''}',
+      url: '${Env.apiBaseUrl}v1/payments/yearly-switch?first_year_offer=true${preview ? '&preview=true' : ''}',
       headers: {},
       method: 'GET',
       body: '',
@@ -210,12 +211,14 @@ Future<wire.GeneratedYearlySwitchResponse?> getYearlySwitch({bool preview = fals
 
 /// [switchNow] charges a monthly-to-yearly change today (prorated) instead of scheduling it: only
 /// [expectedAmountDue], the amount the yearly-switch preview showed at its [prorationDate].
+/// [firstYearOffer] asks for the first-year price that preview carried (the server checks the reader's arm).
 Future<Map<String, dynamic>?> upgradeSubscription({
   required String priceId,
   String? promotionCode,
   bool switchNow = false,
   int? prorationDate,
   int? expectedAmountDue,
+  bool firstYearOffer = false,
 }) async {
   final body = <String, dynamic>{'price_id': priceId};
   if (promotionCode != null && promotionCode.trim().isNotEmpty) {
@@ -225,6 +228,7 @@ Future<Map<String, dynamic>?> upgradeSubscription({
     body['switch_now'] = true;
     body['proration_date'] = prorationDate;
     body['expected_amount_due'] = expectedAmountDue;
+    if (firstYearOffer) body['first_year_offer'] = true;
   }
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/payments/upgrade-subscription',

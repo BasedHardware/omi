@@ -1047,7 +1047,7 @@ class _PlansSheetState extends State<PlansSheet> {
             livePlan: current?.plan,
             cancelScheduled: current?.cancelAtPeriodEnd ?? false,
             prepaidCodeEntry: provider.canRedeemPrepaidCode && !_isUpgrading && !_isRedeemingCode
-                ? PrepaidCodeEntry(redeem: _redeemStorefrontCode)
+                ? PrepaidCodeEntry(redeem: _redeemStorefrontCode, prepaidOnly: true)
                 : null,
             onRetry: _loadStorefront,
             onSelect: _selectStorefrontPrice,
