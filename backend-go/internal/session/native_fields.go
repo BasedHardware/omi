@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
-	"reflect"
 	"time"
 )
 
@@ -88,13 +87,20 @@ func Truthy(v any) bool {
 		return x != 0
 	case time.Time:
 		return true
-	}
-	r := reflect.ValueOf(v)
-	switch r.Kind() {
-	case reflect.Map, reflect.Slice, reflect.Array:
-		return r.Len() > 0
-	case reflect.Pointer, reflect.Interface:
-		return !r.IsNil()
+	case map[string]any:
+		return len(x) > 0
+	case map[string]string:
+		return len(x) > 0
+	case []any:
+		return len(x) > 0
+	case []string:
+		return len(x) > 0
+	case []map[string]any:
+		return len(x) > 0
+	case []byte:
+		return len(x) > 0
+	case json.RawMessage:
+		return len(x) > 0
 	}
 	return true
 }
@@ -129,7 +135,12 @@ func sameJSON(a, b json.RawMessage) bool {
 	if json.Unmarshal(a, &left) != nil || json.Unmarshal(b, &right) != nil {
 		return false
 	}
-	return reflect.DeepEqual(left, right)
+	ca, errA := json.Marshal(left)
+	cb, errB := json.Marshal(right)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return bytes.Equal(ca, cb)
 }
 
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }

@@ -15,7 +15,10 @@ import (
 const recordOwner = "record-owner"
 
 func recordChunk(start float64, clip, target string) session.Chunk {
-	meta, _ := json.Marshal(session.Metadata{ConversationID: target})
+	meta, err := json.Marshal(session.Metadata{ConversationID: target})
+	if err != nil {
+		panic(err)
+	}
 	return session.Chunk{UID: recordOwner, Key: session.Key(recordOwner, start, sha256.Sum256([]byte(clip))),
 		CaptureStart: start, CaptureEnd: start + 1, State: session.Pending, Route: session.GPU, Metadata: meta,
 		Object: session.ObjectRef{URI: "gs://test/" + clip, Generation: 1}}
@@ -179,10 +182,10 @@ func TestFinishedRecordingPublishesAndSummarizesWithoutIdle(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Both sessions published once and now hold one fresh, settled result.
-	if _, err := s.pool.Exec(t.Context(), `UPDATE session_chunks SET state='complete',result='{}' WHERE uid=$1`, recordOwner); err != nil {
+	if _, err = s.pool.Exec(t.Context(), `UPDATE session_chunks SET state='complete',result='{}' WHERE uid=$1`, recordOwner); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.pool.Exec(t.Context(), `UPDATE sessions SET conversation_id=target_conversation_id,
+	if _, err = s.pool.Exec(t.Context(), `UPDATE sessions SET conversation_id=target_conversation_id,
 		revision=2,flushed=1,dirty_since=clock_timestamp(),last_result_at=clock_timestamp() WHERE uid=$1`, recordOwner); err != nil {
 		t.Fatal(err)
 	}

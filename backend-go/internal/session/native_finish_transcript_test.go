@@ -177,11 +177,11 @@ func TestSettleTranscript(t *testing.T) {
 		t.Fatal(latency, ok)
 	}
 	for _, state := range []TranscriptState{TranscriptEmpty, TranscriptTerminalFailure} {
-		got, ok := SettleTranscript(binding, finish, job, row, nil, state)
-		if !ok || got.State != state || got.Lane != "" {
-			t.Errorf("%s: %+v", state, got)
+		settled, settledOK := SettleTranscript(binding, finish, job, row, nil, state)
+		if !settledOK || settled.State != state || settled.Lane != "" {
+			t.Errorf("%s: %+v", state, settled)
 		}
-		if _, observed := TranscriptLatency(got, finishNow); observed {
+		if _, observed := TranscriptLatency(settled, finishNow); observed {
 			t.Errorf("%s must not observe latency", state)
 		}
 	}
@@ -202,25 +202,25 @@ func TestSettleTranscript(t *testing.T) {
 	missing := TranscriptReceipt{State: TranscriptPendingMissingStamp}
 	unstamped := job
 	unstamped.Receipt = &missing
-	if got, _ := SettleTranscript(binding, finish, unstamped, row, jobs, TranscriptLanded); got.State != TranscriptMissingStamp {
+	if res, _ := SettleTranscript(binding, finish, unstamped, row, jobs, TranscriptLanded); res.State != TranscriptMissingStamp {
 		t.Error("a receipt opened without a stamp stays without one")
 	}
 	restamped := row
 	restamped.FinishStamp = &FinishStamp{At: finishNow}
-	if got, _ := SettleTranscript(binding, finish, job, restamped, jobs, TranscriptLanded); got.State != TranscriptMissingStamp {
+	if res, _ := SettleTranscript(binding, finish, job, restamped, jobs, TranscriptLanded); res.State != TranscriptMissingStamp {
 		t.Error("a restamped Finish no longer proves the opened intent")
 	}
 	soniox := FinishUnit{ProviderSettled: true, ProviderService: "soniox", Priority: IntValue(0)}
-	if got, _ := SettleTranscript(binding, finish, job, row, []FinishUnit{soniox, soniox}, TranscriptLanded); got.Lane != "soniox" || got.Priority != "fresh" {
-		t.Errorf("soniox: %+v", got)
+	if res, _ := SettleTranscript(binding, finish, job, row, []FinishUnit{soniox, soniox}, TranscriptLanded); res.Lane != "soniox" || res.Priority != "fresh" {
+		t.Errorf("soniox: %+v", res)
 	}
 	for name, speech := range map[string][]FinishUnit{
 		"none":        nil,
 		"mixed":       {jobs[0], soniox},
 		"unsupported": {{STTRoute: "provider", Priority: IntValue(0)}},
 	} {
-		if got, _ := SettleTranscript(binding, finish, job, row, speech, TranscriptLanded); got.State != TranscriptUnsupportedLane {
-			t.Errorf("%s: %+v", name, got)
+		if res, _ := SettleTranscript(binding, finish, job, row, speech, TranscriptLanded); res.State != TranscriptUnsupportedLane {
+			t.Errorf("%s: %+v", name, res)
 		}
 	}
 	for name, unit := range map[string]FinishUnit{
@@ -230,8 +230,8 @@ func TestSettleTranscript(t *testing.T) {
 		"boolean":       {Priority: IntOf(true)},
 		"null admitted": {AdmittedPriority: IntOf(nil), Priority: IntValue(0)},
 	} {
-		if got, _ := SettleTranscript(binding, finish, job, row, []FinishUnit{jobs[0], unit}, TranscriptLanded); got.State != TranscriptMissingPriority {
-			t.Errorf("%s: %+v", name, got)
+		if res, _ := SettleTranscript(binding, finish, job, row, []FinishUnit{jobs[0], unit}, TranscriptLanded); res.State != TranscriptMissingPriority {
+			t.Errorf("%s: %+v", name, res)
 		}
 	}
 	if _, ok := TranscriptLatency(got, finishNow.Add(-2*time.Minute)); ok {

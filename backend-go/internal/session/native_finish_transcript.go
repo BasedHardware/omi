@@ -138,8 +138,16 @@ type FinalizationJob struct {
 	Receipt        *TranscriptReceipt
 }
 
-// Priority names, indexed by batch priority.
-var priorityNames = [...]string{"fresh", "recent", "deep"}
+func priorityName(priority int64) string {
+	switch priority {
+	case 0:
+		return "fresh"
+	case 1:
+		return "recent"
+	default:
+		return "deep"
+	}
+}
 
 // SettleTranscript returns the receipt to write for state, or false when the
 // job is not this Finish's pending server batch capture. A landed transcript
@@ -185,7 +193,7 @@ func SettleTranscript(binding RecordBinding, finish FinishIdentity, job Finaliza
 	case priority < 0:
 		out.State = TranscriptMissingPriority
 	default:
-		out.Lane, out.Priority = lane, priorityNames[priority]
+		out.Lane, out.Priority = lane, priorityName(priority)
 	}
 	return out, true
 }

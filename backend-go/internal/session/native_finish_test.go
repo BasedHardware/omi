@@ -139,16 +139,20 @@ func TestSealBarrierOrder(t *testing.T) {
 	if got := SealBarrier(row); got != SealReady {
 		t.Fatal(got)
 	}
-	for want, change := range map[Barrier]func(*RecordRow){
-		SealAbsent:            func(r *RecordRow) { r.LaneOwner, r.Status = "other", "processing" },
-		SealRecordOpen:        func(r *RecordRow) { r.AudioClosed, r.ProjectionRevision = false, 0 },
-		SealTranscriptPending: func(r *RecordRow) { r.ProjectionRevision, r.NotesWritten = 0, true },
-		SealNotesWritten:      func(r *RecordRow) { r.NotesWritten = true },
-	} {
+	cases := []struct {
+		want   Barrier
+		change func(*RecordRow)
+	}{
+		{SealAbsent, func(r *RecordRow) { r.LaneOwner, r.Status = "other", "processing" }},
+		{SealRecordOpen, func(r *RecordRow) { r.AudioClosed, r.ProjectionRevision = false, 0 }},
+		{SealTranscriptPending, func(r *RecordRow) { r.ProjectionRevision, r.NotesWritten = 0, true }},
+		{SealNotesWritten, func(r *RecordRow) { r.NotesWritten = true }},
+	}
+	for _, tc := range cases {
 		changed := completedRecording()
-		change(&changed)
-		if got := SealBarrier(changed); got != want {
-			t.Errorf("want %q, got %q", want, got)
+		tc.change(&changed)
+		if got := SealBarrier(changed); got != tc.want {
+			t.Errorf("want %q, got %q", tc.want, got)
 		}
 	}
 }
@@ -263,16 +267,16 @@ func TestRequestedFinishPromotesWholeRecordProjection(t *testing.T) {
 	}
 	row := requestedRecording()
 	row.MergedInto = "survivor"
-	if got, _ := RequestedFinish(row, finishCID, false, job, finishNow, noWindow); !got.ClearRequest || got.Promote {
+	if got, err := RequestedFinish(row, finishCID, false, job, finishNow, noWindow); err != nil || !got.ClearRequest || got.Promote {
 		t.Error("a redirected recording withdraws the request without promoting")
 	}
 	legacy := FinishUnit{LegacyInputRevision: IntValue(7)}
-	if got, _ := RequestedFinish(requestedRecording(), finishCID, false, legacy, finishNow, noWindow); !got.Promote {
+	if got, err := RequestedFinish(requestedRecording(), finishCID, false, legacy, finishNow, noWindow); err != nil || !got.Promote {
 		t.Error("a matching legacy revision is the fallback")
 	}
 	row = requestedRecording()
 	row.Discarded = true
-	if got, _ := RequestedFinish(row, finishCID, true, job, finishNow, noWindow); !got.ClearRequest {
+	if got, err := RequestedFinish(row, finishCID, true, job, finishNow, noWindow); err != nil || !got.ClearRequest {
 		t.Error("a discarded silent recording withdraws the request")
 	}
 }
@@ -323,12 +327,12 @@ func TestRequestedFinishSilentWindow(t *testing.T) {
 	}
 	started := liveWindow()
 	started.FinishedAt = time.Time{}
-	if got, _ := RequestedFinish(row, finishCID, true, job, finishNow, window(started)); !got.Promote {
+	if got, err := RequestedFinish(row, finishCID, true, job, finishNow, window(started)); err != nil || !got.Promote {
 		t.Error("a window without an end uses its start for activity")
 	}
 	discarded := row
 	discarded.Discarded = true
-	if got, _ := RequestedFinish(discarded, finishCID, true, job, finishNow, window(liveWindow())); !got.ClearRequest {
+	if got, err := RequestedFinish(discarded, finishCID, true, job, finishNow, window(liveWindow())); err != nil || !got.ClearRequest {
 		t.Error("a discarded recording withdraws the request")
 	}
 	boom := errors.New("read failed")
@@ -337,7 +341,7 @@ func TestRequestedFinishSilentWindow(t *testing.T) {
 	}); !errors.Is(err, boom) {
 		t.Errorf("window read error %v", err)
 	}
-	if got, _ := RequestedFinish(row, finishCID, false, job, finishNow, noWindow); !got.Promote || got.Empty {
+	if got, err := RequestedFinish(row, finishCID, false, job, finishNow, noWindow); err != nil || !got.Promote || got.Empty {
 		t.Error("a spoken recording is promoted without reading the window")
 	}
 }

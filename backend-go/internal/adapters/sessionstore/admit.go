@@ -170,22 +170,28 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 	if details.Kind == session.ExternalUpload {
 		return out, nil
 	}
-	// A replayed chunk keeps its session, so record evidence is applied per
-	// session after every chunk is bound, including chunks admitted before.
+	if err := applyRecordChunks(ctx, tx, uid, out.chunks, details); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// applyRecordChunks applies record evidence once per session across every bound chunk.
+func applyRecordChunks(ctx context.Context, tx pgx.Tx, uid string, chunks []session.Chunk, details session.UploadDetails) error {
 	var applied []string
-	for _, c := range out.chunks {
+	for _, c := range chunks {
 		if c.SessionID == "" || slices.Contains(applied, c.SessionID) {
 			continue
 		}
 		applied = append(applied, c.SessionID)
 		if err := applyRecord(ctx, tx, uid, c.SessionID, details); err != nil {
-			return out, err
+			return err
 		}
 	}
 	if len(applied) == 0 {
-		return out, session.ErrInvalid
+		return session.ErrInvalid
 	}
-	return out, nil
+	return nil
 }
 
 // applyRecord merges sealed ranges into the session and orders its Finish.
