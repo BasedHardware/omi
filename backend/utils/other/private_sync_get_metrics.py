@@ -112,6 +112,15 @@ def _storage_class(kind: str, response, streamed: bool) -> str:
     return value if value in _STORAGE_CLASSES else 'other'
 
 
+def _count_call(call: tuple[str, str, str] | None, response, kwargs) -> None:
+    if call is None:
+        return
+    try:
+        CALLS.labels(*call, _storage_class(call[2], response, bool(kwargs.get('stream')))).inc()
+    except Exception:
+        pass  # Caller attribution must not interfere with the storage operation.
+
+
 _reader = ContextVar('private_sync_get_reader', default=Reader.OTHER)
 _retry_state: ContextVar[list[str] | None] = ContextVar('gcs_read_retry_state', default=None)
 _GCS_URL_PREFIXES = ('https://storage.googleapis.com/', 'https://storage.mtls.googleapis.com/')
@@ -187,16 +196,13 @@ def instrument_storage_session(session, bucket_name: str) -> None:
         except Exception:
             # Observability never changes the storage operation.
             read = None
-        response = None
         try:
             response = send(request, **kwargs)
-        finally:
-            # Counted once per attempt, after the response, so the object's class is known.
-            if call is not None:
-                try:
-                    CALLS.labels(*call, _storage_class(call[2], response, bool(kwargs.get('stream')))).inc()
-                except Exception:
-                    pass
+        except BaseException:
+            _count_call(call, None, kwargs)
+            raise
+        # Counted once per attempt, after the response, so the object's class is known.
+        _count_call(call, response, kwargs)
         try:
             if read is not None and 200 <= response.status_code < 300:
                 role, method = read
