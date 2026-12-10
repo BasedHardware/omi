@@ -20,7 +20,8 @@ import (
 )
 
 // openSinks fills each port from the configuration. Ports without a selected production
-// adapter keep the shadow adapter. close releases every connection opened here.
+// adapter keep the shadow adapter, and custody stays nil unless PUSHD_CUSTODY=live: a shadow
+// pod never writes audio. close releases every connection opened here.
 func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error, error) {
 	s := shadowSinks(cfg.shadowSettings)
 	var closers []func() error
@@ -49,21 +50,29 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 		return sinks{}, closeAll, errors.Join(err, closeAll())
 	}
 	s.settings = timedSettings{inner: live, m: m}
-	if cfg.adapters.devWebhooks != adapterLive {
-		return s, closeAll, nil
+	if cfg.adapters.devWebhooks == adapterLive {
+		notify, closeNotify, notifyErr := openNotifier(ctx, cfg, m, fcmClient, "")
+		if notifyErr != nil {
+			return sinks{}, closeAll, errors.Join(notifyErr, closeAll())
+		}
+		closers = append(closers, closeNotify)
+		hooks, hooksErr := devwebhook.New(redis, clock.System{}, notify, webhookObserver{m: m}, devwebhook.Config{})
+		if hooksErr != nil {
+			return sinks{}, closeAll, errors.Join(hooksErr, closeAll())
+		}
+		closers = append(closers, func() error { hooks.Close(); return nil })
+		s.transcripts[sinkTranscriptWebhook] = timedTranscript{name: sinkTranscriptWebhook, inner: hooks, m: m}
+		s.audio[pushd.AudioWebhook] = timedAudio{name: sinkAudioWebhook, inner: hooks, m: m}
 	}
-	notify, closeNotify, err := openNotifier(ctx, cfg, m, fcmClient, "")
-	if err != nil {
-		return sinks{}, closeAll, errors.Join(err, closeAll())
+	if cfg.adapters.custody == adapterLive {
+		custody, owner, release, custodyErr := openCustody(ctx, cfg.adapters)
+		if custodyErr != nil {
+			return sinks{}, closeAll, errors.Join(custodyErr, closeAll())
+		}
+		closers = append(closers, release)
+		s.custody = custody
+		s.settings = fencedSettings{owner: owner, inner: s.settings}
 	}
-	closers = append(closers, closeNotify)
-	hooks, err := devwebhook.New(redis, clock.System{}, notify, webhookObserver{m: m}, devwebhook.Config{})
-	if err != nil {
-		return sinks{}, closeAll, errors.Join(err, closeAll())
-	}
-	closers = append(closers, func() error { hooks.Close(); return nil })
-	s.transcripts[sinkTranscriptWebhook] = timedTranscript{name: sinkTranscriptWebhook, inner: hooks, m: m}
-	s.audio[pushd.AudioWebhook] = timedAudio{name: sinkAudioWebhook, inner: hooks, m: m}
 	return s, closeAll, nil
 }
 

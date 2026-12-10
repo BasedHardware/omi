@@ -358,7 +358,7 @@ spec:
                   optional: true
             {{- if .Values.privacyDecisionRedisSecret }}
             {{- $secret := .Values.privacyDecisionRedisSecret }}
-            {{- range $key := list "REDIS_DB_HOST" "REDIS_DB_PORT" "REDIS_DB_PASSWORD" }}
+            {{- range $key := list "REDIS_DB_HOST" "REDIS_DB_PORT" "REDIS_DB_USERNAME" "REDIS_DB_PASSWORD" }}
             - name: {{ replace "REDIS_DB_" "BPP_WRITE_REDIS_" $key }}
               valueFrom:
                 secretKeyRef:
