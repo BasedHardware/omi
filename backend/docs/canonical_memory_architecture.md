@@ -172,7 +172,9 @@ deterministic row identity make the same request UUID an exact retry/readback.
 `projection_sync` and `vector_sync` outbox events are the retry authority.
 Restricted items are delete-only. `memory_graph_assertions/{memory_id}` is the
 graph authority; retained historical graph data is a bounded read overlay and
-cannot admit or mutate a memory.
+cannot admit or mutate a memory. Canonical apply owns assertion creation and
+deletion together with the item transition; generic projection cleanup must
+not delete an assertion selected before a concurrent promotion.
 
 ## Privacy, export, and deletion
 
@@ -182,6 +184,22 @@ Canonical tombstones and historical override tombstones remove data from reads
 immediately; external provider cleanup may finish asynchronously. Export emits
 each live logical item once. Account-generation fences prevent old leases from
 resurrecting a recreated account.
+
+Account deletion grace defers projection delivery without exhausting its retry
+budget. After irreversible erasure, the surviving deletion marker authorizes
+delete-only provider compensation even when canonical state and the outbox row
+are gone. An upsert timeout or failure is ambiguous and must take this cleanup
+path before returning; it cannot assume an erased event will retry. The marker
+also remains authoritative when an operational hold parks an Auth-deleted wipe.
+
+Verification checklist for this boundary:
+- [x] Preserve a concurrently promoted graph assertion through grace and restore.
+- [x] Compensate both search and vector upserts after lost acknowledgements,
+  without recreating erased Firestore documents.
+- [x] Preserve restorable and explicitly access-allowed accounts; allow cleanup
+  for an irreversible wipe parked by an operational hold.
+- [ ] Verify provider settlement and erasure against staging before enabling
+  scheduled outbox dispatch; local provider fixtures are not staging evidence.
 
 ## Operational boundary
 

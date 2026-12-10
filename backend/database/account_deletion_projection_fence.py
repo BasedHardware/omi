@@ -6,7 +6,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, cast
 
-from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
+from database.account_deletion_policy import (
+    account_deletion_blocks_access,
+    account_deletion_restorable,
+    normalize_account_deletion_status,
+)
 
 ACCOUNT_DELETION_COLLECTION = "account_deletions"
 
@@ -56,7 +60,8 @@ def read_account_deletion_projection_fence(
         provider_cleanup_authorized=(
             status == "completed"
             or (
-                status in {"running", "failed", "retrying"}
+                account_deletion_blocks_access(status)
+                and not account_deletion_restorable(status)
                 and isinstance(payload.get("wipe_auth_deleted_at"), datetime)
             )
         ),

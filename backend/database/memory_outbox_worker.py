@@ -592,6 +592,23 @@ def _deliver_authoritative_projection_state(
                 raise failure from None
             if account_deletion_restorable(deletion.status):
                 raise _DeletionGrace(provider_may_have_changed=True) from None
+            if deletion.provider_cleanup_authorized:
+                # A failed response does not prove that the provider rejected
+                # the write. The wipe may already have erased this event, so
+                # compensate here instead of relying on an outbox retry.
+                side_effect_action = _perform_authoritative_side_effect(
+                    event=event,
+                    side_effects=side_effects,
+                    uid=uid,
+                    memory_id=memory_id,
+                    state=_AuthoritativeProjectionState(
+                        account_generation=event.account_generation,
+                        item=None,
+                        projection_writes_blocked=True,
+                    ),
+                    use_event_commit_id=False,
+                )
+                return _ProcessOutcome(settled_reason="account_erasure_cleanup", side_effect_action=side_effect_action)
             raise
         try:
             observed_state = _load_authoritative_projection_state(

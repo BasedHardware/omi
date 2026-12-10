@@ -113,8 +113,12 @@ class CanonicalShortTermMaintenanceReport:
 
 
 def _delete_atom_projection_and_citations(uid: str, memory_id: str, *, db_client: Any) -> bool:
-    """Delete every keyword/KG/review projection owned by one canonical memory."""
-    kg_db.delete_memory_graph_assertion(uid, memory_id, db_client=db_client)
+    """Delete derived projections; canonical apply owns graph assertions.
+
+    A newer promotion can commit its assertion after this delivery selected an
+    older non-indexable revision. Projection repair must never delete that
+    canonical assertion: the upsert adapter cannot reconstruct it on retry.
+    """
     if not delete_atom_keyword_doc(uid, memory_id, db_client=db_client):
         return False
     kg_db.prune_memory_citations_from_kg(uid, [memory_id], db_client=db_client)
