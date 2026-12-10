@@ -200,13 +200,14 @@ def test_a_pass_reads_several_pages_and_never_steps_back_over_rows_it_deleted(mo
     assert store.control[('control', retention.CLEANUP_CHECKPOINT)]['floor'] == floor.timestamp()
     table.calls.clear()
     table.add('late', last + timedelta(seconds=1))
+    retention.CLEANUP.last_started = None  # A full window again, whatever this test's own wall time.
     assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), pace=100) == 1
     assert table.calls[0] == {'after': None, 'floor': floor, 'limit': 500}
     # A restarted process resumes from the checkpoint, not from the head.
     retention.CLEANUP.reset()
     table.calls.clear()
     retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), pace=100)
-    assert table.calls[0]['floor'] == floor
+    assert table.calls[0]['floor'] == last + timedelta(seconds=1) - retention.CLEANUP_REWIND  # After 'late'.
 
 
 def test_a_pass_stops_at_its_row_budget_and_resumes_after_its_last_row(table):
@@ -233,22 +234,46 @@ def test_the_tick_deadline_stops_handing_rows(table):
     assert len(table.live) == 50 - deleted
 
 
-def test_rows_left_due_are_retried_up_to_a_bound_then_counted(table):
-    for n in range(retention.CLEANUP_RETRY_MAX + 5):
-        stuck = table.add(f'stuck-{n:03}', NOW - timedelta(hours=1), uri=None)
-        stuck.reference.update = lambda *a, **k: (_ for _ in ()).throw(retention.FailedPrecondition('changed'))
-    dropped = retention.CLEANUP_ROWS.labels(outcome='dropped')._value.get()
-    retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table))
-    assert len(retention.CLEANUP.retry) == retention.CLEANUP_RETRY_MAX
-    assert retention.CLEANUP_ROWS.labels(outcome='dropped')._value.get() == dropped + 5
+def test_rows_left_due_past_the_retry_bound_keep_the_scan_before_them(table, monkeypatch):
+    monkeypatch.setattr(retention, 'CLEANUP_RETRY_MAX', 3)
+
+    def changed(*_args, **_kwargs):
+        raise retention.FailedPrecondition('changed')
+
+    for n in range(5):
+        stuck = table.add(f'a-stuck-{n}', NOW - timedelta(hours=2) + timedelta(seconds=n), uri=None)
+        stuck.reference.update = changed
+    table.add('b-good', NOW - timedelta(hours=1))
+    overflow = retention.CLEANUP_ROWS.labels(outcome='overflow')._value.get()
+    store = Store(table)
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table)) == 1
+    assert retention.CLEANUP.retry == ['a-stuck-0', 'a-stuck-1', 'a-stuck-2']
+    assert retention.CLEANUP_ROWS.labels(outcome='overflow')._value.get() == overflow + 2
+    # The bound stays just before the first row the list could not take, so the next pass reads it again.
+    assert retention.CLEANUP.after == (NOW - timedelta(hours=2) + timedelta(seconds=2), 'a-stuck-2')
+    assert store.control[('control', retention.CLEANUP_CHECKPOINT)]['floor'] == retention.CLEANUP.after[0].timestamp()
+    table.calls.clear()
+    retention.CLEANUP.last_started = None
+    retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table))
+    assert table.calls[0]['after'] == (NOW - timedelta(hours=2) + timedelta(seconds=2), 'a-stuck-2')
+
+
+def test_a_pass_without_the_cleanup_lease_reads_and_deletes_nothing(table):
+    table.add('due', NOW - timedelta(hours=2))
+    assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table), leads=lambda: False) == 0
+    assert table.calls == [] and 'due' in table.live
 
 
 def test_legacy_switch_returns_to_one_hundred_rows_a_pass(table, monkeypatch):
     monkeypatch.setenv('OMI_GUARDED_SCAN_LEGACY', 'artifact_cleanup')
     for n in range(300):
         table.add(f'row-{n:03}', NOW - timedelta(hours=10) + timedelta(seconds=n))
-    assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table), pace=400) == 100
+    store = Store(table)
+    retention.CLEANUP.floor = NOW - timedelta(hours=1)  # A drained scan's bound does not apply.
+    retention.CLEANUP.loaded = True
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), pace=400) == 100
     assert table.calls == [{'after': None, 'floor': None, 'limit': 100}]
+    assert store.control == {}
 
 
 def test_a_concurrent_pass_in_the_same_process_does_nothing(table):

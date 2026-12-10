@@ -1030,6 +1030,36 @@ def test_expected_retry_classes_are_defined_where_the_router_matches_them():
         assert class_name in {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
 
 
+def test_artifact_cleanup_runs_on_one_instance_even_for_explicit_reconcile(monkeypatch):
+    """SCA-8001: cleanup's pace is fleet-wide, so its strict lease holds also where maintenance fails open."""
+    from utils.batch_pipeline import leader as leader_module
+    from utils.batch_pipeline.leader import ARTIFACT_CLEANUP, SERVING_MAINTENANCE, LeaderLease
+
+    # BATCH_PIPELINE_LEADER_LEASE_ENABLED=false: every advisory role leads; the strict cleanup role still elects.
+    monkeypatch.setattr(leader_module, 'leader_lease_enabled', lambda: False)
+    store = MemoryStore()
+    instances = []
+    for _ in range(2):
+        instance = Serving(
+            store,
+            projector=Mock(),
+            cleanup=Mock(),
+            enrichment_sweep=Mock(),
+            recovery=Mock(),
+            metrics=Mock(),
+            leader=LeaderLease(store, SERVING_MAINTENANCE, ttl_seconds=60),
+            cleanup_leader=LeaderLease(store, ARTIFACT_CLEANUP, ttl_seconds=60),
+        )
+        instance.held_dead_letter.tick = Mock()
+        instances.append(instance)
+    for instance in instances:
+        instance.reconcile(recover_quarantine=True)  # explicit: the advisory maintenance lease is not asked
+    first, second = instances
+    first.cleanup.assert_called_once()
+    second.cleanup.assert_not_called()
+    assert first.cleanup.call_args.kwargs['leads']() is True
+
+
 def test_periodic_maintenance_runs_on_one_serving_instance_per_lease():
     from utils.batch_pipeline.leader import SERVING_MAINTENANCE, LeaderLease
 

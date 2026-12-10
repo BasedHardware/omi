@@ -46,6 +46,7 @@ from utils.executors import db_executor, run_blocking, start_background_task, sy
 from utils.batch_pipeline.contracts import PoolCapacity, WorkResult
 from config.batch_pipeline_leader import UPLOAD_COALESCING_SCAN, UPLOAD_COALESCING_SCAN_TTL
 from utils.batch_pipeline.leader import (
+    ARTIFACT_CLEANUP,
     QUEUE_METRICS,
     SERVING_LEGACY_METRICS,
     SERVING_MAINTENANCE,
@@ -100,6 +101,7 @@ class Serving:
         leader=None,
         legacy_metrics_leader=None,
         outbox=None,
+        cleanup_leader=None,
     ):
         self.store = store
         self.metrics = metrics
@@ -117,6 +119,8 @@ class Serving:
         # A non-serving legacy /metrics process still runs idempotent maintenance,
         # but must not hold the lease used by the serving supervisor.
         self.legacy_metrics_leader = legacy_metrics_leader
+        # Strict lease for artifact cleanup (SCA-8001): its pace is fleet-wide, so exactly one deleter.
+        self.cleanup_leader = cleanup_leader
         # Rule batch_followup_recent_read: the follow-up scheduler's read of recent commits runs only
         # where the last periodic pass held the maintenance lease (see ``reconcile``).
         self.recent_lead = projection_followup_recent.RecentLead()
@@ -595,7 +599,10 @@ class Serving:
                         'event=batch_staging_reap outcome=retry exception_type=%s', type(error).__name__
                     )
             try:
-                self.cleanup(self.store, datetime.now(timezone.utc))
+                if self.cleanup_leader is None:
+                    self.cleanup(self.store, datetime.now(timezone.utc))
+                elif self.cleanup_leader.acquire():
+                    self.cleanup(self.store, datetime.now(timezone.utc), leads=self.cleanup_leader.is_current_holder)
             except Exception as error:
                 logging.getLogger(__name__).error(
                     'event=batch_cleanup outcome=retry exception_type=%s', type(error).__name__
@@ -715,6 +722,8 @@ def _serving_for_stage(stage: str) -> Serving:
         # Supervisor ticks every 20s; a lapsed holder hands over within 60s.
         leader=LeaderLease(store, SERVING_MAINTENANCE, ttl_seconds=60),
         legacy_metrics_leader=LeaderLease(store, SERVING_LEGACY_METRICS, ttl_seconds=60),
+        # A cleanup pass ends within about 35 s, inside this TTL, so a handover never overlaps two passes.
+        cleanup_leader=LeaderLease(store, ARTIFACT_CLEANUP, ttl_seconds=60),
     )
 
 

@@ -451,7 +451,8 @@ def _flag_invalid_cleanup_receipt(artifact: Any, now: datetime, reason: str) -> 
 #   scan from the head would step over every row cleanup deleted in that time.
 # The bound is process-local while the pass runs and is checkpointed in the ``control`` row
 # ``artifact_cleanup`` (with the ids of rows that stayed due and must be read again), so a new leader or a
-# restarted process resumes where cleanup stopped instead of at the head.
+# restarted process resumes where cleanup stopped instead of at the head. Serving runs it only under the strict
+# ``artifact_cleanup`` lease (utils/batch_pipeline/leader.py), so the pace is the fleet's.
 CLEANUP_SCAN = GuardedScan('artifact_cleanup', page_size=queries.DUE_ARTIFACTS_PAGE_MAX, max_pages=1)
 CLEANUP_PAGE_ROWS = queries.DUE_ARTIFACTS_PAGE_MAX
 # OMI_GUARDED_SCAN_LEGACY=artifact_cleanup: one page of 100 rows a pass, the pre-SCA-8001 rate.
@@ -465,7 +466,7 @@ CLEANUP_MAX_WINDOW_SECONDS = 60.0
 # After a pass reaches the end of the due rows, the next one starts this far before the last row it read, to
 # meet a row whose due time was written just behind the scan (clock skew, a transaction that committed late).
 CLEANUP_REWIND = timedelta(minutes=2)
-CLEANUP_RETRY_MAX = 100
+CLEANUP_RETRY_MAX = 1000
 CLEANUP_ROW_BATCH = 500
 CLEANUP_CHECKPOINT = 'artifact_cleanup'
 
@@ -479,7 +480,7 @@ CLEANUP_OBJECTS = Counter(
     'Object deletes attempted by artifact cleanup, by outcome',
     ['outcome'],
 )
-ROW_OUTCOMES = ('deleted', 'held', 'parked', 'deferred', 'retry', 'dropped')
+ROW_OUTCOMES = ('deleted', 'held', 'parked', 'deferred', 'retry', 'overflow')
 OBJECT_OUTCOMES = ('deleted', 'gone', 'failed')
 for _outcome in ROW_OUTCOMES:
     CLEANUP_ROWS.labels(outcome=_outcome)
@@ -595,21 +596,23 @@ def cleanup_completed_artifacts(
     limit: int | None = None,
     pace: float | None = None,
     clock: Callable[[], float] = time.monotonic,
+    leads: Callable[[], bool] | None = None,
 ) -> int:
     """Delete due objects, then their receipts, at the rule's pace. Returns receipts deleted.
 
-    ``pace`` (rows per second) replaces the rule for a caller that sets its own; ``limit`` caps a page."""
+    ``pace`` (rows per second) replaces the rule for a caller that sets its own; ``limit`` caps a page;
+    ``leads`` is checked before every page read (the strict cleanup lease), and a pass that lost it stops."""
     if not CLEANUP.lock.acquire(blocking=False):
         return 0  # Another maintenance path of this process is already cleaning.
     try:
         return _cleanup_pass(
-            store, now, _delete_cleanup_object if delete_uri is None else delete_uri, limit, pace, clock
+            store, now, _delete_cleanup_object if delete_uri is None else delete_uri, limit, pace, clock, leads
         )
     finally:
         CLEANUP.lock.release()
 
 
-def _cleanup_pass(store, now, delete_uri, limit, pace, clock) -> int:
+def _cleanup_pass(store, now, delete_uri, limit, pace, clock, leads) -> int:
     state = CLEANUP
     started = clock()
     rate = cleanup_pace.rows_per_second(now) if pace is None else max(0.0, float(pace))
@@ -628,7 +631,11 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock) -> int:
         return 0
     page = CLEANUP_PAGE_ROWS
     budget = max(1, int(rate * window))
-    if legacy(CLEANUP_SCAN.loop):
+    is_legacy = legacy(CLEANUP_SCAN.loop)
+    if is_legacy:
+        # The pre-SCA-8001 shape: one 100-row page from the head, no bound, no retry list, no checkpoint
+        # write. A head read steps over every index entry deleted in the retention window, so this is a kill
+        # switch, not a pace.
         result.mode = 'legacy'
         page = CLEANUP_LEGACY_PAGE_ROWS
         budget = min(budget, page)
@@ -637,11 +644,19 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock) -> int:
     tally['budget'] = budget
     deadline = started + CLEANUP_TICK_SECONDS
     touched: list[tuple[str, str]] = []
+    stopped = (lambda: False) if leads is None else (lambda: not leads())
     try:
+        if is_legacy:
+            if not stopped():
+                rows = queries.due_artifacts(store.client, store.namespace, now, min(page, budget))
+                result.pages, result.read = 1, len(rows)
+                _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, clock)
+                result.complete = len(rows) < min(page, budget)
+            return tally['deleted']
         if not state.loaded:
             _load_checkpoint(store, state)
-        if state.retry:
-            keys, state.retry = state.retry, []
+        if state.retry and not stopped():
+            keys, state.retry = state.retry[:budget], state.retry[budget:]
             collection = store.client.collection(f'{store.namespace}_artifacts')
             snapshots = list(store.client.get_all([collection.document(key) for key in keys]))
             result.read += len(keys)
@@ -653,9 +668,9 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock) -> int:
                 and (snapshot.to_dict() or {})['cleanup_after'] <= now
             ]
             handed = _clean_rows(store, due, now, delete_uri, result, touched, state, deadline, clock)
-            state.retry.extend(snapshot.id for snapshot in due[handed:])  # Not reached this pass.
+            state.retry[:0] = [snapshot.id for snapshot in due[handed:]]  # Not reached this pass: first next time.
             budget = max(0, budget - handed)
-        while budget > 0 and clock() < deadline:
+        while budget > 0 and clock() < deadline and not stopped():
             size = min(page, budget)
             rows = queries.due_artifacts(
                 store.client, store.namespace, now, size, state.after, state.floor if state.after is None else None
@@ -668,7 +683,9 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock) -> int:
                 last = rows[handed - 1]
                 state.after = ((last.to_dict() or {}).get('cleanup_after'), last.id)
             if handed < len(rows):
-                break  # The tick's time ran out; the next pass starts after the last row handed.
+                # The tick's time ran out, or the retry list overflowed: the next pass starts after the
+                # last row handed, so it reads the rest of this page again.
+                break
             if len(rows) < size:
                 result.complete = True
                 if state.after is not None and isinstance(state.after[0], datetime):
@@ -680,7 +697,7 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock) -> int:
         if touched:  # A2 shadow: re-copy (or delete) what this pass touched; no-op unless shadow mode
             mirror_refresh(store.namespace, touched)
         try:
-            if state.loaded:
+            if state.loaded and not is_legacy:
                 _save_checkpoint(store, state, now)
         except Exception as error:  # The in-memory scan goes on; the next pass writes it again.
             tally['checkpoint_error'] += 1
@@ -693,7 +710,8 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock) -> int:
 
 
 def _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, clock) -> int:
-    """Clean ``rows`` in order until the tick's deadline; returns how many were handed (a prefix of ``rows``)."""
+    """Clean ``rows`` in order until the tick's deadline. Returns the length of the prefix of ``rows`` the
+    scan may move past: every row handed, or up to the first row the full retry list could not take."""
     futures = []
     pending: set = set()
     for artifact in rows:
@@ -709,7 +727,8 @@ def _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, 
     removable = [artifact for artifact, row in zip(handed, prepared) if row.outcome == 'delete']
     failed_rows = _delete_rows(store.client, removable)
     tally = result.extra
-    for artifact, row in zip(handed, prepared):
+    resume = len(handed)  # The prefix the caller may move its bound past.
+    for index, (artifact, row) in enumerate(zip(handed, prepared)):
         result.scanned += 1
         if row.object is not None:
             tally[f'objects_{row.object}'] += 1
@@ -730,7 +749,9 @@ def _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, 
                 state.retry.append(artifact.id)
                 outcome = 'retry'
             else:
-                outcome = 'dropped'
+                # The retry list is full: keep the bound before this row, so the scan reads it again.
+                outcome = 'overflow'
+                resume = min(resume, index)
         tally[outcome] += 1
         CLEANUP_ROWS.labels(outcome=outcome).inc()
         if error is not None:
@@ -742,9 +763,9 @@ def _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, 
             result.progressed += 1
         else:
             result.stayed += 1
-    if tally['dropped']:
-        logger.error('event=batch_cleanup outcome=dropped count=%d', tally['dropped'])
-    return len(handed)
+    if tally['overflow']:
+        logger.warning('event=batch_cleanup outcome=overflow count=%d', tally['overflow'])
+    return resume
 
 
 def _delete_rows(client: Any, artifacts: list) -> dict[str, str]:

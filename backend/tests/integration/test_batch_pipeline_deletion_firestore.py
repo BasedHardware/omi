@@ -27,10 +27,17 @@ from utils.batch_pipeline.retention import (
     delete_batch_object,
     register_batch_artifact,
     expire_completed_segment,
-    cleanup_completed_artifacts,
 )
 
 pytestmark = pytest.mark.integration
+
+
+def cleanup_completed_artifacts(store, now, **kwargs):
+    """One cleanup pass from the head with no checkpoint. These tests move their clock back and forth,
+    while the scan's moving bound (SCA-8001) relies on due times being written at or after the clock."""
+    retention.CLEANUP.reset()
+    retention.CLEANUP.loaded = True
+    return retention.cleanup_completed_artifacts(store, now, **kwargs)
 
 
 @pytest.fixture
@@ -246,8 +253,8 @@ def test_completion_retention_waits_for_projection_and_object_erasure(state):
     assert cleanup_completed_artifacts(store, due - timedelta(seconds=1), delete_uri=lambda *v: erased.append(v)) == 0
     assert cleanup_completed_artifacts(store, due, delete_uri=lambda *v: erased.append(v)) == 1
     assert erased == [(uid, 'gs://synthetic/result')]
-    final = artifact_ref.get().to_dict()
-    assert 'uri' not in final and 'expires_at' in final
+    # SCA-8001: the receipt is deleted with its object, not kept for 45 days.
+    assert not artifact_ref.get().exists
 
 
 def test_incident_hold_and_uri_less_receipt_do_not_block_unrelated_or_privacy_cleanup(state, monkeypatch):

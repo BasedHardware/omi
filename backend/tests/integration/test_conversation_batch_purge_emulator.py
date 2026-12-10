@@ -2084,6 +2084,7 @@ def test_allowed_protection_edit_preserves_pending_artifact(plane, monkeypatch, 
 
 def test_late_sweep_settles_receipt_after_normal_retention_cleanup(plane, monkeypatch, tmp_path):
     from database.batch_pipeline_staging import ORPHAN_GRACE, reap_one
+    from utils.batch_pipeline import retention
     from utils.batch_pipeline.retention import cleanup_completed_artifacts
 
     client = plane.client
@@ -2111,11 +2112,11 @@ def test_late_sweep_settles_receipt_after_normal_retention_cleanup(plane, monkey
         assert (uid, target) == (plane.uid, uri)
         blob.delete()
 
+    retention.CLEANUP.reset()
+    retention.CLEANUP.loaded = True  # From the head: other tests' checkpoints share this emulator.
     assert cleanup_completed_artifacts(store, cleanup_at, delete_uri=delete_uri) == 1
-    cleaned = receipt.get()
-    assert cleaned.exists and not blob.exists()
-    assert 'uri' not in cleaned.to_dict() and cleaned.get('late_erasure_pending_until') == deadline
-    assert cleaned.get('expires_at') > cleanup_at
+    # SCA-8001: the receipt goes with its object; the late sweep then finds nothing left to erase.
+    assert not receipt.get().exists and not blob.exists()
 
     storage_factory = MagicMock(wraps=late_sweeps.create_storage_client)
     monkeypatch.setattr(late_sweeps, 'create_storage_client', storage_factory)

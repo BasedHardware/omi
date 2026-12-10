@@ -44,7 +44,10 @@ SERVING_LEGACY_METRICS = 'serving_legacy_metrics'
 QUEUE_METRICS = 'queue_metrics'
 TIMELINESS_METRICS = 'timeliness_metrics'
 PROJECTION_OUTBOX_SCAN = 'projection_outbox_scan'
-STRICT_ROLES = frozenset({UPLOAD_COALESCING_SCAN, PROJECTION_OUTBOX_SCAN})
+# Artifact cleanup deletes at a fleet-wide pace (SCA-8001): one deleter, fail closed, also for explicit
+# reconcile calls and when the advisory maintenance lease is off or failing open.
+ARTIFACT_CLEANUP = 'artifact_cleanup'
+STRICT_ROLES = frozenset({UPLOAD_COALESCING_SCAN, PROJECTION_OUTBOX_SCAN, ARTIFACT_CLEANUP})
 # Cover supervised tick jitter and sample RPCs between configured samples;
 # the default sampling cadence remains 300s.
 TIMELINESS_LEASE_GRACE_SECONDS = 60.0

@@ -28,10 +28,16 @@ What changes, in `backend/utils/batch_pipeline/retention.py` (`cleanup_completed
   entries of deleted rows for the database's version retention (7 days with point-in-time recovery on
   `omi-uc1`), and a scan from the head would step over every row cleanup deleted in that time. A pass resumes
   after the last row the previous one handed. A pass that reaches the end of the due rows starts the next one
-  2 minutes before its last row. The bound and the ids of rows that stayed due are checkpointed in the
-  `control` row `artifact_cleanup` after each pass, so a new leader or a restarted process resumes there.
-- **Leader only.** Cleanup still runs only in the serving maintenance pass of the lease holder, one pass at a
-  time per process.
+  2 minutes before its last row. The bound and the ids of rows that stayed due (up to 1,000, read again by
+  id on the next pass) are checkpointed in the `control` row `artifact_cleanup` after each pass, so a new
+  leader or a restarted process resumes there. When that list is full, the bound stays before the first row
+  it could not take, so the next pass reads that row again (`outcome=overflow`).
+- **One deleter.** Cleanup runs in the serving maintenance pass only while this process holds the strict,
+  fail-closed lease `artifact_cleanup` (60 s TTL, longer than a pass), also for an explicit
+  `POST /v2/batch-pipeline/reconcile` and when the advisory maintenance lease is off or failing open; the
+  lease is checked again before every page. One pass at a time per process.
+- **Coalescing.** Reattaching an already completed original no longer dates `cleanup_after` before the
+  clock, so no writer puts a row behind the bound.
 
 Readers of a missing receipt:
 
@@ -43,11 +49,13 @@ Readers of a missing receipt:
 - `scripts/reconcile_batch_privacy_migration_epoch.py` treats a missing target receipt after a valid source
   receipt as proof of cleanup (`receipt_deleted_after_cleanup`).
 
-Metrics: `omi_batch_pipeline_cleanup_rows_total{outcome=deleted|held|parked|deferred|retry|dropped}`,
+Metrics: `omi_batch_pipeline_cleanup_rows_total{outcome=deleted|held|parked|deferred|retry|overflow}`,
 `omi_batch_pipeline_cleanup_objects_total{outcome=deleted|gone|failed}`,
 `omi_batch_pipeline_cleanup_pace_rows_per_second{source}`, and the guarded-scan series for
-`loop="artifact_cleanup"`. Each pass logs one `event=scan_loop_pass loop=artifact_cleanup` line with the pace,
+`loop="artifact_cleanup"` (now kept by the backend-integration scrape rule too). Each pass logs one `event=scan_loop_pass loop=artifact_cleanup` line with the pace,
 budget and counts; no owner ids or URIs.
 
-Kill switches: the rule at `{"rows_per_second": 0}`; `OMI_GUARDED_SCAN_LEGACY=artifact_cleanup` returns to one
-100-row page a pass. Deleted objects and rows cannot be restored.
+Kill switches: the rule at `{"rows_per_second": 0}`; `OMI_GUARDED_SCAN_LEGACY=artifact_cleanup` returns to the
+previous shape, one 100-row page from the head a pass with no bound, retry list or checkpoint write (a head read
+steps over every row deleted in the retention window, so it is slow after a drain). Deleted objects and rows
+cannot be restored.
