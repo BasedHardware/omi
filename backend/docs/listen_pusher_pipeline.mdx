@@ -383,8 +383,8 @@ and the [sync window note](./listen_pusher_pipeline/changes/2026-12-01-v3-older-
 
 `CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` defaults to empty (off). It lists owner tags
 (`sha256(uid)[:12]`, the `owner=` tag of the blocked log) or `*`. This repository is public, so the list
-never goes in Git: it ships unbound on every loader, and a later change binds it to the Secret Manager
-secret of the same name, after an operator provisions it (version 1 `none`). It is read by every runtime
+never goes in Git: every loader binds it from the Secret Manager secret of the same name, pinned to one
+version (version 1 `none` admits nobody; later versions list the admitted tags). It is read by every runtime
 that runs builder passes (`store.load()`): the on-open builder on `backend` and `backend-integration`, and
 builder tasks on `backend-sync` and `backend-sync-backfill`. `pusher` and `backend-listen` only mark
 pending and enqueue. The sizes, cap and daily budget below must have one value on all four loaders
@@ -5754,7 +5754,9 @@ Transcript writes stamp the index before encryption. Complete coverage also requ
 member's `recording_speaker_scopes_at_creation: true` proof; only absent-document creation
 sets it. Later repairs cannot certify unseen generations. Excluded members or failed saves
 make coverage partial; mobile then names only the available conversations. Budgets of 64
-members, 10,000 lines and 30 scopes fail with 413 before writes; transactions recheck visibility.
+members, 10,000 lines and 30 scopes bound each request: a recording over them offers only the
+open conversation (partial); an over-budget selection or open conversation fails with 413 before
+writes. Transactions recheck visibility.
 Each member commits its own receipt after whole-request prevalidation and a transactional
 voice fence. The response reports successes and failures per member, so mobile rolls back
 only failed members after a late conflict. Identical recording retries are read-only and

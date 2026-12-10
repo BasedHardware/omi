@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Copias de seguridad de conversaciones guardadas",
     "homeLockedTitle": "{count, plural, =1{1 grabación en espera} other{{count} grabaciones en espera}}",
     "homeLockedSubtitle": "Guardada de forma segura · desbloquea para leer",
-    "homeLockedSubtitleNoPlans": "Guardada de forma segura hasta que se restablezca tu límite",
+    "homeLockedSubtitleNoPlans": "Guardadas a salvo · mejora tu plan para procesarlas",
     "homeTakingLonger": "Está tardando más de lo habitual",
     "homeFinishingOpensWhenReady": "Se abre en cuanto esté lista",
     "activityOnThisPhone": "En este teléfono",
@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "Procesando {processed}. {left} no caben en los minutos de este mes.",
     "heldProcessNoMinutes": "No quedan minutos este mes",
     "heldProcessNothingWaiting": "No hay nada esperando para procesar",
-    "onTheWayCloudHeldTitle": "Esperando a que se renueven tus minutos",
     "cloudHeldAudioStatus": "Se procesará gratis cuando se renueven tus minutos el {date}",
-    "heldProcessesFreeAfter": "Se procesará gratis después del {date}",
     "heldConversationBody": "Se procesará gratis cuando se renueven tus minutos el {date}. Procésalo ahora con los minutos de este mes o mejora tu plan.",
     "onTheWayCloudHeldSubtitle": "Se procesará gratis después del {date}, o mejora tu plan para procesarlo ahora",
     "onDeviceChargingOnly": "Descargar solo mientras se carga",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Llamar a la clínica dental antes del miércoles para confirmar el viernes a las 10",
     "homeSampleConversationLine1": "Hola, te llamamos de la clínica dental. Tenemos que cambiar tu limpieza del jueves.",
     "homeSampleConversationLine2": "El viernes me podría ir bien. Lo miro y les vuelvo a llamar.",
-    "homeSampleConversationLine3": "Claro. El viernes a las 10 está libre. Llámanos antes del miércoles y te lo guardamos."
+    "homeSampleConversationLine3": "Claro. El viernes a las 10 está libre. Llámanos antes del miércoles y te lo guardamos.",
+    "heldAudioWaitingTitle": "Pendiente de procesar",
+    "heldAudioWaitingStatus": "Pendiente de procesar",
+    "heldAudioKeptNotice": "Se guarda en tu teléfono. Nuestros servidores lo conservan 60 días.",
+    "heldAudioUpgradeToProcess": "Mejora tu plan para procesarlo ahora"
 }

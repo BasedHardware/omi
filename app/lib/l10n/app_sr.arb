@@ -12263,7 +12263,7 @@
     "syncDetailsBeingChecked": "Резервне копије сачуваних разговора",
     "homeLockedTitle": "{count, plural, =1{1 снимак на чекању} other{Снимци на чекању: {count}}}",
     "homeLockedSubtitle": "Безбедно сачувано · откључајте да бисте прочитали",
-    "homeLockedSubtitleNoPlans": "Безбедно сачувано до обнове лимита",
+    "homeLockedSubtitleNoPlans": "Безбедно сачувани · надогради за обраду",
     "homeTakingLonger": "Траје дуже него обично",
     "homeFinishingOpensWhenReady": "Отвориће се чим буде спреман",
     "activityOnThisPhone": "На овом телефону",
@@ -12453,9 +12453,7 @@
     "heldProcessPartial": "Обрађује се {processed}. За {left} није било довољно минута овог месеца.",
     "heldProcessNoMinutes": "Нема више минута за овај месец",
     "heldProcessNothingWaiting": "Ништа не чека на обраду",
-    "onTheWayCloudHeldTitle": "Чека се обнова минута",
     "cloudHeldAudioStatus": "Бесплатна обрада након обнове минута {date}",
-    "heldProcessesFreeAfter": "Бесплатна обрада после {date}",
     "heldConversationBody": "Бесплатна обрада након обнове минута {date}. Обрадите снимак сада користећи минуте за овај месец или надоградите план.",
     "onTheWayCloudHeldSubtitle": "Бесплатна обрада после {date} или надоградите план да бисте га обрадили сада",
     "onDeviceChargingOnly": "Преузимај само док се телефон пуни",
@@ -12643,5 +12641,9 @@
     "homeSampleConversationTask": "Позвати стоматолошку ординацију до среде и потврдити петак у 10",
     "homeSampleConversationLine1": "Добар дан, овде стоматолошка ординација. Морамо да померимо ваше чишћење у четвртак.",
     "homeSampleConversationLine2": "Петак би могао да одговара. Проверићу и позвати вас.",
-    "homeSampleConversationLine3": "Може. Петак у 10 је слободан. Позовите до среде и задржаћемо га."
+    "homeSampleConversationLine3": "Може. Петак у 10 је слободан. Позовите до среде и задржаћемо га.",
+    "heldAudioWaitingTitle": "Чека на обраду",
+    "heldAudioWaitingStatus": "Чека на обраду",
+    "heldAudioKeptNotice": "Сачувано на вашем телефону. Наши сервери га чувају 60 дана.",
+    "heldAudioUpgradeToProcess": "Надоградите за тренутну обраду"
 }

@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "Sikkerhetskopier av lagrede samtaler",
     "homeLockedTitle": "{count, plural, =1{1 opptak venter} other{{count} opptak venter}}",
     "homeLockedSubtitle": "Trygt lagret · lås opp for å lese",
-    "homeLockedSubtitleNoPlans": "Trygt lagret til grensen din nullstilles",
+    "homeLockedSubtitleNoPlans": "Trygt lagret · oppgrader for å behandle",
     "homeTakingLonger": "Tar lenger tid enn vanlig",
     "homeFinishingOpensWhenReady": "Åpnes så snart den er klar",
     "activityOnThisPhone": "På denne telefonen",
@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "Behandler {processed}. {left} fikk ikke plass innenfor månedens minutter.",
     "heldProcessNoMinutes": "Ingen minutter igjen denne måneden",
     "heldProcessNothingWaiting": "Ingenting venter på behandling",
-    "onTheWayCloudHeldTitle": "Venter på at minuttene dine fornyes",
     "cloudHeldAudioStatus": "Behandles gratis når minuttene dine fornyes {date}",
-    "heldProcessesFreeAfter": "Behandles gratis etter {date}",
     "heldConversationBody": "Behandles gratis når minuttene dine fornyes {date}. Behandle opptaket nå med månedens minutter, eller oppgrader.",
     "onTheWayCloudHeldSubtitle": "Behandles gratis etter {date}, eller oppgrader for å behandle det nå",
     "onDeviceChargingOnly": "Last ned bare mens telefonen lader",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "Ring tannlegen innen onsdag og bekreft fredag kl. 10",
     "homeSampleConversationLine1": "Hei, det er fra tannlegen. Vi må flytte tannrensen din på torsdag.",
     "homeSampleConversationLine2": "Fredag kan passe. Jeg sjekker og ringer tilbake.",
-    "homeSampleConversationLine3": "Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av."
+    "homeSampleConversationLine3": "Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av.",
+    "heldAudioWaitingTitle": "Venter på behandling",
+    "heldAudioWaitingStatus": "Venter på behandling",
+    "heldAudioKeptNotice": "Lagret på telefonen din. Serverne våre beholder det i 60 dager.",
+    "heldAudioUpgradeToProcess": "Oppgrader for å behandle nå"
 }

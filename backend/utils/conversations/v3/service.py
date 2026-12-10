@@ -158,7 +158,7 @@ def redacted_cause(error):
     kind = 'document' if big else 'request' if store.REQUEST_TOO_LARGE in text else None
     if not kind:
         return ' '.join(filter(None, (type(cause).__name__, detail)))
-    sizes = ','.join(re.findall(r'\(?(\d+) bytes', text)) or '-'
+    sizes = ','.join(n.replace(',', '') for n in re.findall(r'(\d[\d,]*) bytes', text)) or '-'
     return ' '.join(filter(None, (f'{type(cause).__name__} limit={kind} bytes={sizes}', detail)))
 
 

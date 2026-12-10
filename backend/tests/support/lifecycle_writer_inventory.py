@@ -4303,26 +4303,6 @@ FIELD_SITES = {
             ('status', 'target_memory_ids'),
         )
     ],
-    'utils/memory/projections.py': [
-        (
-            'rebuild_memory_memory_projections',
-            'status',
-            "'active'",
-            ('content', 'content_hash', 'memory_id', 'predicate', 'projection_source', 'status'),
-        ),
-        (
-            'rebuild_memory_memory_projections',
-            'status',
-            '_status(fact)',
-            ('content', 'evidence_count', 'memory_id', 'projection_source', 'status'),
-        ),
-        (
-            'rebuild_memory_memory_projections',
-            'status',
-            '_status(fact)',
-            ('content', 'memory_id', 'projection_source', 'status'),
-        ),
-    ],
     'utils/memory/required_promotion.py': [
         (
             'required_processing_payload',

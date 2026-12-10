@@ -111,8 +111,8 @@ KNOWN_RAW = {
     ),
     ('database/users.py', 'update_user_subscription.apply_paid_subscription', 'users', 'update'): (
         1,
-        'Subscription updates may also write the top-level first-paid epoch when the first-week flag is enabled; '
-        'with the flag off the existing subscription-only update remains. The real writer regression is covered.',
+        'Exists-only commercial subscription write with first-week sidecars when enabled. A Stripe invoice-grace '
+        'downgrade checks the current term and account deletion marker in this transaction before writing.',
     ),
     ('database/users.py', 'clear_byok_active', 'users', 'set'): (
         1,

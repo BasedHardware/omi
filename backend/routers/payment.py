@@ -16,6 +16,7 @@ from utils.billing_reads import billing_read_budget, read_billing_db, read_billi
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
 from utils import late_subscription_event
+import functools
 import os
 from datetime import datetime, timezone
 
@@ -1654,10 +1655,19 @@ async def _schedule_trial_ending_notification(
         return
     items = (subscription_obj.get('items') or {}).get('data') or []
     first_price = (items[0].get('price') or {}) if items else {}
-    if subscription_obj.get('currency') and subscription_obj.get('currency') != first_price.get('currency'):
-        # A local-currency trial: the charged amount is the Price's currency option (a Stripe read).
+    local_currency_trial = subscription_obj.get('currency') and subscription_obj.get('currency') != first_price.get(
+        'currency'
+    )
+    discount = subscription_obj.get('discount') or {}
+    coupon_by_id = isinstance(discount, Mapping) and isinstance(discount.get('coupon'), str)
+    if local_currency_trial or coupon_by_id:
+        # The charged amount needs a Stripe read: the Price's currency option, or a coupon sent as an id.
         body = await run_blocking(
-            stripe_executor, trial_reminder.trial_ending_reminder_body, uid, subscription_obj, int(time.time())
+            stripe_executor,
+            functools.partial(trial_reminder.trial_ending_reminder_body, retrieve_coupon=stripe.Coupon.retrieve),
+            uid,
+            subscription_obj,
+            int(time.time()),
         )
     else:
         body = trial_reminder.trial_ending_reminder_body(uid, subscription_obj, int(time.time()))
@@ -1811,7 +1821,8 @@ async def _end_unpaid_cancel_grace(event: dict) -> dict:
     Acts only when the invoice is the latest invoice of a canceled subscription
     and that subscription is the user's stored paid subscription, so a voided
     invoice that a live subscription superseded (e.g. the monthly switch voiding
-    the old yearly invoice) never changes entitlement.
+    the old yearly invoice) never changes entitlement. The transaction checks
+    both the stored entitlement and deletion authority again before writing.
     """
     invoice = event['data']['object']
     invoice_id = invoice.get('id')
@@ -1846,21 +1857,29 @@ async def _end_unpaid_cancel_grace(event: dict) -> dict:
     if (
         current is None
         or current.stripe_subscription_id != subscription_id
+        or current.provider is not None
         or current.status != SubscriptionStatus.active
         or not is_paid_plan(current.plan)
     ):
         return {"status": "success"}
     basic = project_subscription(subscription_obj, None, get_basic_plan_limits())
     try:
-        await run_blocking(db_executor, users_db.update_user_subscription, uid, basic.model_dump())
+        outcome = await run_blocking(
+            db_executor, users_db.update_user_subscription, uid, basic.model_dump(), expected_stripe_grace=current
+        )
     except FirestoreNotFound:
         logger.warning(f"Stripe webhook: user {uid} not found in Firestore, skipping {event['type']} grace end")
         return {"status": "success"}
-    await run_blocking(db_executor, set_credits_invalidation_signal, uid)
-    logger.info(
-        f"Ended paid-through grace for user {uid}: {event['type']} for invoice {invoice_id} "
-        f"of canceled sub {subscription_id}."
-    )
+    if outcome == 'deleting':
+        return {"status": "success", "message": "Account deletion is in progress."}
+    if outcome == 'changed':
+        raise HTTPException(status_code=503, detail='Subscription term changed while ending invoice grace')
+    if outcome == 'applied':
+        await run_blocking(db_executor, set_credits_invalidation_signal, uid)
+        logger.info(
+            f"Ended paid-through grace for user {uid}: {event['type']} for invoice {invoice_id} "
+            f"of canceled sub {subscription_id}."
+        )
     return {"status": "success"}
 
 

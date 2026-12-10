@@ -4757,7 +4757,7 @@
     "syncDetailsBeingChecked": "نسخ احتياطية للمحادثات المحفوظة",
     "homeLockedTitle": "{count, plural, =1{تسجيل واحد في الانتظار} other{{count} تسجيلات في الانتظار}}",
     "homeLockedSubtitle": "محفوظة بأمان · افتح القفل للقراءة",
-    "homeLockedSubtitleNoPlans": "محفوظة بأمان حتى تتجدد حصتك",
+    "homeLockedSubtitleNoPlans": "محفوظة بأمان · قم بالترقية للمعالجة",
     "homeTakingLonger": "يستغرق وقتًا أطول من المعتاد",
     "homeFinishingOpensWhenReady": "ستُفتح بمجرد أن تجهز",
     "activityOnThisPhone": "على هذا الهاتف",
@@ -4947,9 +4947,7 @@
     "heldProcessPartial": "جارٍ معالجة {processed}. لم تتسع دقائق هذا الشهر لـ {left}.",
     "heldProcessNoMinutes": "لا توجد دقائق متبقية لهذا الشهر",
     "heldProcessNothingWaiting": "لا شيء بانتظار المعالجة",
-    "onTheWayCloudHeldTitle": "بانتظار تجديد دقائقك",
     "cloudHeldAudioStatus": "ستتم معالجته مجانًا بعد تجديد دقائقك في {date}",
-    "heldProcessesFreeAfter": "ستتم معالجته مجانًا بعد {date}",
     "heldConversationBody": "ستتم معالجته مجانًا بعد تجديد دقائقك في {date}. عالجه الآن باستخدام دقائق هذا الشهر أو رقِّ خطتك.",
     "onTheWayCloudHeldSubtitle": "ستتم معالجته مجانًا بعد {date}، أو رقِّ خطتك لمعالجته الآن",
     "onDeviceChargingOnly": "التنزيل أثناء الشحن فقط",
@@ -5137,5 +5135,9 @@
     "homeSampleConversationTask": "اتصل بعيادة الأسنان قبل الأربعاء لتأكيد الجمعة الساعة 10",
     "homeSampleConversationLine1": "مرحبًا، معك عيادة الأسنان. نحتاج إلى تغيير موعد تنظيف أسنانك يوم الخميس.",
     "homeSampleConversationLine2": "قد يناسبني يوم الجمعة. سأتحقق وأعاود الاتصال بك.",
-    "homeSampleConversationLine3": "حسنًا. الجمعة الساعة 10 متاح. اتصل بنا قبل الأربعاء وسنحجزه لك."
+    "homeSampleConversationLine3": "حسنًا. الجمعة الساعة 10 متاح. اتصل بنا قبل الأربعاء وسنحجزه لك.",
+    "heldAudioWaitingTitle": "في انتظار المعالجة",
+    "heldAudioWaitingStatus": "في انتظار المعالجة",
+    "heldAudioKeptNotice": "محفوظ على هاتفك. تحتفظ به خوادمنا لمدة 60 يومًا.",
+    "heldAudioUpgradeToProcess": "الترقية للمعالجة الآن"
 }

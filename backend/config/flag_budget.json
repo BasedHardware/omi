@@ -1391,6 +1391,11 @@
     "PENDANT_JOURNAL_SHADOW": {
       "owner": "Goal: Pipeline / SCA-6380",
       "review_by": "2026-12-31"
+    },
+    "SYNC_UPLOAD_RESPONSE_ATTRIBUTION_ENABLED": {
+      "owner": "Goal: Margin",
+      "review_by": "2026-12-24",
+      "reason": "SCA-3376 PR-0 telemetry kill switch for upload-answer attribution counters"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",

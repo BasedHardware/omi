@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
+import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/superwall_paywall_page.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/billing/superwall_service.dart';
@@ -107,6 +110,20 @@ Future<void> _action(WidgetTester tester, String name) async {
 }
 
 void main() {
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+  });
+
+  testWidgets('the page records itself as the latest paywall, like today\'s trial page', (tester) async {
+    expect(PaywallPacing.shownRecently(), isFalse);
+    await _pump(tester, _Checkout(), present: false);
+    expect(PaywallPacing.shownRecently(), isTrue,
+        reason: 'automatic offers must keep the same 72 h distance in both arms');
+    expect(PaywallPacing.shownRecently(now: DateTime.now().add(PaywallPacing.window + const Duration(minutes: 1))),
+        isFalse);
+  });
+
   testWidgets('buy yearly opens our checkout with the catalog yearly price and closes as bought', (tester) async {
     final checkout = _Checkout();
     final harness = await _pump(tester, checkout);
