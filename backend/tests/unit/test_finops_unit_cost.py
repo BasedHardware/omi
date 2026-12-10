@@ -379,6 +379,23 @@ def test_system_bucket_keeps_measured_llm_and_takes_no_shared_pool():
     assert sum(r["llm_direct_residual"] for r in rows + [sys_row]) == pytest.approx(POOLS["llm_direct_residual"])
 
 
+@pytest.mark.parametrize(
+    ("attempts", "seconds", "first_share"),
+    [(0, 1200, 7 / 12), (400, 0, 7 / 12), (0, 0, 1 / 2)],
+)
+def test_shared_activity_reconciles_when_a_driver_has_no_usage(attempts, seconds, first_share):
+    totals = {**TOTALS, "attempts": attempts, "tx_sec": seconds, "shared_tx_sec": seconds}
+    users = [
+        _fact(attempts=attempts * 3 // 4, tx_sec=seconds * 3 / 4),
+        _fact(attempts=attempts // 4, tx_sec=seconds / 4),
+    ]
+    rows = [alloc.allocate_user_day(fact, POOLS, totals, n_users=2) for fact in users]
+    system = alloc.allocate_user_day(_fact(attempts=1_000_000), POOLS, totals, n_users=2, system=True)
+    assert rows[0]["shared_activity"] == pytest.approx(first_share * POOLS["shared_gcp"])
+    assert sum(row["shared_activity"] for row in rows) == pytest.approx(POOLS["shared_gcp"])
+    assert system["shared_activity"] == 0
+
+
 def test_system_uid_list_is_named_and_matches_the_ledger_sentinel():
     assert alloc.SYSTEM_UID_HASHES == frozenset({"anonymous"})
     ledger = (_FINOPS / "pull_ledger.py").read_text()

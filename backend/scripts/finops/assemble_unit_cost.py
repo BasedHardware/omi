@@ -178,6 +178,9 @@ def allocate_user_day(f: dict, pools: dict, totals: dict, n_users: int, system: 
     att_share = f["attempts"] / tot_att if tot_att else 0
     shared_tx_share = f["tx_sec"] / tot_shared_tx if tot_shared_tx else 0
     in_shared = n_users and not system
+    # Renormalize over the drivers that have usage. Headcount always contributes
+    # when there are eligible users, so a missing activity driver leaves no residual.
+    activity_weight = 2 + bool(tot_att) + bool(tot_shared_tx)
     r = {
         "llm_openai_measured": f["llm_openai"],
         "llm_gemini_list_memo": f["llm_gemini"],  # NOT added to totals: served by the PT reservation
@@ -187,7 +190,7 @@ def allocate_user_day(f: dict, pools: dict, totals: dict, n_users: int, system: 
         "desktop_pools": pools["desktop_pools"] * desk_share,
         "shared_headcount": pools["shared_gcp"] / n_users if in_shared else 0.0,
         "shared_activity": (
-            pools["shared_gcp"] * (0.5 / n_users + 0.25 * att_share + 0.25 * shared_tx_share) if in_shared else 0.0
+            pools["shared_gcp"] * (2 / n_users + att_share + shared_tx_share) / activity_weight if in_shared else 0.0
         ),
         "vertex_pt_fixed": pools["vertex_pt_fixed"] * gem_share,
         "stt_vendor_low": pools["stt_vendor_low"] * tx_share,
@@ -235,7 +238,7 @@ def reconcile_day(
             pools["shared_gcp"],
             allocated.get("shared_activity", 0.0),
             "gcp_billing_export",
-            "activity split (half headcount, quarter LLM attempts, quarter transcription); users only",
+            "activity split (headcount:LLM attempts:transcription = 2:1:1 over available drivers); users only",
         ),
         (
             "audio_pipeline_gcp",
