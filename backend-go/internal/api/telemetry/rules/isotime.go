@@ -50,7 +50,12 @@ func dateTime(year, month, day int, clock clockTime, offset time.Duration) (time
 	if local.Year() != year || int(local.Month()) != month || local.Day() != day {
 		return time.Time{}, false, false
 	}
-	return local.Add(-offset), false, true
+	if offset == 0 {
+		return local, false, true
+	}
+	// The instant keeps the offset it was written with, as a Python datetime does, so a
+	// response can render it the way Python would.
+	return local.Add(-offset).In(time.FixedZone("", int(offset/time.Second))), false, true
 }
 
 func firstRune(text string) (rune, int) {

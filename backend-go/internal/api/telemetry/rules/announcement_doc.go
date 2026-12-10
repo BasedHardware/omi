@@ -190,10 +190,15 @@ func DisplayFromDoc(raw map[string]any) (Display, bool) {
 	return out, ok
 }
 
-// modelInt is the model's lax integer: an integer, a float with no fraction, or a decimal
-// string. A bool is refused.
+// modelInt is the model's lax integer: an integer, a bool (0 or 1), a float with no
+// fraction, or a decimal string.
 func modelInt(value any) (int64, bool) {
 	switch v := value.(type) {
+	case bool:
+		if v {
+			return 1, true
+		}
+		return 0, true
 	case int64:
 		return v, true
 	case float64:

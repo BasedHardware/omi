@@ -8,123 +8,27 @@ import (
 // The helpers below render the planner's documents in the shape the Python backend stores,
 // so a plan can be compared with what plan_batch wrote for the same input.
 
-func pythonHistogram(h *Histogram) map[string]any {
-	buckets := make([]any, len(h.Buckets))
-	for index, count := range h.Buckets {
-		buckets[index] = count
-	}
-	return map[string]any{"count": h.Count, "sum_ms": h.SumMs, "buckets": buckets, "session": h.Session}
-}
-
-func pythonSeries(all map[string]*Series) map[string]any {
-	out := map[string]any{}
-	for key, s := range all {
-		durations := map[string]any{}
-		for name, hist := range s.Durations {
-			durations[name] = pythonHistogram(hist)
-		}
-		out[key] = map[string]any{
-			"platform": s.Platform, "channel": s.Channel, "family": s.Family, "dimensions": s.Dimensions,
-			"counters": s.Counters, "durations": durations,
-		}
-	}
-	return out
-}
-
-func pythonVoice(all map[string]*VoiceRow) map[string]any {
-	out := map[string]any{}
-	for key, row := range all {
-		out[key] = map[string]any{
-			"day": row.Day, "channel": row.Channel, "actor_id": row.ActorID, "health_event": row.HealthEvent,
-			"outcome": row.Outcome, "reason": row.Reason, "route": row.Route, "intent": row.Intent,
-			"population": row.Population, "count": row.Count, "duration_ms": row.DurationMs,
-			"latency_count": row.LatencyCount,
-		}
-	}
-	return out
-}
-
-func nullable(text string) any {
-	if text == "" {
-		return nil
-	}
-	return text
-}
-
-func pythonDay(d *Day) map[string]any {
-	out := map[string]any{
-		"schema_version": int64(1), "day": d.Day, "rollup_sealed": d.RollupSealed, "sealed_at": nullable(d.SealedAt),
-		"accepted_observations": d.AcceptedObservations, "accepted_batches": d.AcceptedBatches,
-		"last_accepted_at": nullable(d.LastAcceptedAt), "series": pythonSeries(d.Series), "voice": pythonVoice(d.Voice),
-	}
-	if d.Shards != nil {
-		manifest := map[string]any{}
-		for id := range d.Shards {
-			manifest[id] = true
-		}
-		out["shards"] = manifest
-	}
-	if d.SeriesCounts != nil {
-		out["series_counts"] = d.SeriesCounts
-	}
-	return out
-}
-
-func pythonShard(s *Shard) map[string]any {
-	return map[string]any{
-		"schema_version": int64(1), "day": s.Day, "shard_id": s.ShardID, "series": pythonSeries(s.Series),
-		"voice": pythonVoice(s.Voice),
-	}
-}
-
-func pythonAttempt(a *Attempt) map[string]any {
-	out := map[string]any{"owner": a.Owner, "attempt_id": a.AttemptID}
-	if a.RequestTerminal != "" {
-		out["request_terminal"] = a.RequestTerminal
-	}
-	if a.PendingSet {
-		out["pending"] = a.Pending
-	}
-	if a.AcceptedCompleted {
-		out["accepted_completed"] = true
-	}
-	if a.AcceptedSeriesKey != "" {
-		out["accepted_series_key"] = a.AcceptedSeriesKey
-	}
-	if a.AcceptedDay != "" {
-		out["accepted_day"] = a.AcceptedDay
-	}
-	return out
-}
-
 func pythonWritten(plan BatchPlan) map[string]any {
 	dedup, observations, attempts, days, shards := map[string]any{}, map[string]any{}, map[string]any{}, map[string]any{}, map[string]any{}
 	if !plan.Conflict {
 		for id, d := range plan.Dedup {
-			dedup[id] = map[string]any{
-				"owner": d.Owner, "event_id": d.EventID, "content_hash": d.ContentHash, "accepted_at": d.AcceptedAt,
-				"expires_at": d.ExpiresAt,
-			}
+			dedup[id] = DedupDoc(d)
 		}
 		for id, o := range plan.Observations {
-			observations[id] = map[string]any{
-				"owner": o.Owner, "event_id": o.EventID, "accepted_at": o.AcceptedAt, "expires_at": o.ExpiresAt,
-				"occurred_at": o.OccurredAt, "platform": o.Platform, "channel": o.Channel, "family": o.Family,
-				"attributes": o.Attributes, "content_hash": o.ContentHash,
-			}
+			observations[id] = ObservationDoc(o)
 		}
 		for id, a := range plan.Attempts {
-			attempts[id] = pythonAttempt(a)
+			attempts[id] = AttemptDoc(a)
 		}
 		for id, d := range plan.Days {
-			days[id] = pythonDay(d)
+			days[id] = DayDoc(d)
 		}
 		for id, s := range plan.Shards {
-			shards[id] = pythonShard(s)
+			shards[id] = ShardDoc(s)
 		}
 	}
 	return map[string]any{
-		"rate":  map[string]any{"window": plan.Rate.Window, "count": plan.Rate.Count, "owner": plan.Rate.Owner},
+		"rate":  RateDoc(plan.Rate),
 		"dedup": dedup, "observations": observations, "attempts": attempts, "days": days, "shards": shards,
 	}
 }
