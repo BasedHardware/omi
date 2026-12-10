@@ -1,6 +1,6 @@
-# Batch fixed-scan cut: scan parking, leader-only sweep, idle coalescing poll (SCA-7495 PR-3)
+# Batch fixed-scan cut: scan parking (SCA-7495 PR-3)
 
-Kill switch `BATCH_SCAN_PARKING`, on by default. Only `off` restores today's pages, sweep fan-out and poll.
+Kill switch `BATCH_SCAN_PARKING`, on by default. Only `off` restores today's unparked pages.
 
 ## Why
 
@@ -34,15 +34,12 @@ coalescing poll every 2 s for about a dozen groups a day. See
     Targeted and owed attempts never consult the clocks.
   - Recovery and erasure read rows by id or through other indexes.
   - A lost wake costs at most one timer.
-- **Leader-only sweep.** A periodic serving pass runs `Projector.sweep()` only on the instance that holds the
-  maintenance lease. Explicit `/reconcile` requests, commit wakes and owner drains still run everywhere.
 
 ## Rollout and readback
 
 - Ship-on. Rollback is `BATCH_SCAN_PARKING=off`; rows already parked return within 3600 s.
 - Proof number: the serving and follow-up read intercept is ≤ 1,800 reads/s. Upload-to-transcript p90 and v3
   `FINISH_TO_VISIBLE` p95 must be no worse than the 7-day baseline.
-- Metrics: `omi_batch_pipeline_scan_parking_total{page,outcome}` and
-  `omi_batch_pipeline_serving_sweep_total{outcome}`.
+- Metrics: `omi_batch_pipeline_scan_parking_total{page,outcome}`.
 - Parking acts only where the finish and follow-up clock backfill markers report complete. Otherwise the
   legacy pages run unchanged.

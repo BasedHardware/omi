@@ -268,45 +268,6 @@ def test_finish_parking_waits_for_the_clock_page(monkeypatch):
     assert not page.park('a', {'projection_state': 'persisted'})  # a failed hint leaves the row due
 
 
-# --- leader-only sweep --------------------------------------------------------------------------------
-
-
-class Lease:
-    def __init__(self, held):
-        self.held = held
-
-    def acquire(self):
-        return self.held
-
-
-def serving_with(lease):
-    projector = Mock()
-    projector.has_async_followups = False
-    service = Serving(MemoryStore(), projector=projector, leader=lease)
-    service._maintain = Mock()
-    return service, projector
-
-
-def test_a_periodic_pass_sweeps_only_on_the_maintenance_leader():
-    service, projector = serving_with(Lease(False))
-    projector.has_async_followups = False
-    service.reconcile(periodic=True)
-    projector.sweep.assert_not_called()
-    assert projector.has_async_followups is False
-    service, projector = serving_with(Lease(True))
-    service.reconcile(periodic=True)
-    projector.sweep.assert_called_once()
-
-
-def test_explicit_reconcile_and_parking_off_sweep_everywhere(monkeypatch):
-    service, projector = serving_with(Lease(False))
-    service.reconcile(periodic=False)
-    projector.sweep.assert_called_once()
-    monkeypatch.setenv('BATCH_SCAN_PARKING', 'off')
-    service.reconcile(periodic=True)
-    assert projector.sweep.call_count == 2
-
-
 @pytest.mark.parametrize('value,enabled', [(None, True), ('on', True), ('false', True), (' OFF ', False)])
 def test_only_off_disables_parking(monkeypatch, value, enabled):
     from config.batch_pipeline import scan_parking_enabled

@@ -1059,15 +1059,12 @@ def test_periodic_maintenance_runs_on_one_serving_instance_per_lease():
     follower.held_dead_letter.tick.assert_not_called()
     follower.sweep_held_dead_letters(periodic=True)
     follower.held_dead_letter.tick.assert_not_called()
-    # Periodic projection sweeps run on the maintenance leader only (BATCH_SCAN_PARKING);
-    # each instance still refreshes its own gauges.
-    leader.projector.sweep.assert_called_once()
-    follower.projector.sweep.assert_not_called()
+    # Projection throughput and each instance's own gauges are not leader-gated.
     for instance in instances:
+        instance.projector.sweep.assert_called_once()
         instance.metrics.refresh.assert_called_once()
     # Explicit RPC reconcile always runs, lease or not.
     follower.reconcile(recover_quarantine=True)
-    follower.projector.sweep.assert_called_once()
     follower.recovery.sweep.assert_called_once()
     follower.cleanup.assert_called_once()
     follower.held_dead_letter.tick.assert_called_once()

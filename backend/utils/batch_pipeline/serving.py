@@ -31,7 +31,6 @@ from config.batch_pipeline import (
     projection_pump_tick_seconds,
     scan_parking_enabled,
 )
-from prometheus_client import Counter
 from database.outbox import OutboxKind, outbox_for
 from database.batch_privacy_attempt import batch_privacy_attempt, with_batch_privacy_attempt
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -87,13 +86,6 @@ HELD_PARTIAL_WINDOW_SECONDS = 3600.0
 RELEASE_HELD_INTERVAL_SECONDS = 60.0
 # Count keys of one held-partial pass, summed across its budget-resumed segments.
 HELD_PASS_COUNT_KEYS = ('pages', 'units', 'partial', 'waiting', 'error', 'reads')
-SERVING_SWEEPS = Counter(
-    'omi_batch_pipeline_serving_sweep_total',
-    'Periodic serving projection sweeps: run on this instance, or skipped because another instance leads',
-    ['outcome'],
-)
-for _outcome in ('run', 'skipped_not_leader'):
-    SERVING_SWEEPS.labels(_outcome)
 
 
 class Serving:
@@ -415,19 +407,6 @@ class Serving:
         count_parking('event', 'unparked', changed)
         return changed
 
-    def _sweep_here(self, periodic: bool, leads: bool) -> bool:
-        """BATCH_SCAN_PARKING: a periodic pass sweeps only on the maintenance leader.
-
-        Every serving instance otherwise reads the same discovery pages each tick. Commit wakes, owner
-        drains and explicit reconcile requests still run everywhere. A non-leader keeps follow-up
-        discovery scheduled, as a sweep that saw an async row would.
-        """
-        if not periodic or leads or not scan_parking_enabled():
-            SERVING_SWEEPS.labels('run').inc()
-            return True
-        SERVING_SWEEPS.labels('skipped_not_leader').inc()
-        return False
-
     def reconcile(
         self,
         *,
@@ -471,7 +450,7 @@ class Serving:
             priority = self._reconcile_owner(owner_id, recovered)
         # Projection is throughput, ordered and fenced in its own transactions.
         # Metrics elect their own queue sampler; local samplers stay per instance.
-        if self.projector and serving_projection_sweep_enabled() and self._sweep_here(periodic, leads):
+        if self.projector and serving_projection_sweep_enabled():
             self.projector.sweep()
         # Catch-up rows this instance held for projection depth may now fit.
         for held_owner in list(self.merge.held_owners):
