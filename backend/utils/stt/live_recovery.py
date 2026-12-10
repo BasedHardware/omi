@@ -19,6 +19,10 @@ from utils.stt.recovery_state import RecoveryState
 from utils.stt.recovery_state import MAX_RECOVERY_TARGETS
 from config.live_stt_registry import routing_on
 from utils.stt.live_reason import LOCAL_DELIVERY_DEATH_REASONS
+from utils.journey_metrics_contract import bounded_app_build
+from utils.observability.transcription import bounded_client_platform
+from utils.product_metrics import sanitize_app_build
+from utils.stt.outcomes import bounded_provider
 
 logger = logging.getLogger(__name__)
 
@@ -75,11 +79,6 @@ def log_local_delivery_death(receiver: Any, dead_provider: str, reason: str) -> 
     Prometheus label. Closed vocabularies or bounded patterns only; no identifiers.
     """
     try:
-        from utils.journey_metrics_contract import bounded_app_build
-        from utils.observability.transcription import bounded_client_platform
-        from utils.product_metrics import sanitize_app_build
-        from utils.stt.outcomes import bounded_provider
-
         host = receiver.host
         context = getattr(host, 'client_device_context', None)
         codec = getattr(getattr(host, 'request', None), 'codec', None)
