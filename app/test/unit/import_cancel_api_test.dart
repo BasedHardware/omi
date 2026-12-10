@@ -66,11 +66,33 @@ void main() {
     for (final body in [
       '{}',
       '{broken',
+      '[]',
+      jsonEncode({'job_id': 'j1', 'status': 'cancelled', 'cancellation_pending': 'false'}),
+      jsonEncode({'job_id': 'j1', 'status': 'cancelled', 'conversations_created': 'not-a-count'}),
       jsonEncode({'job_id': 'j2', 'status': 'cancelled'}),
       jsonEncode({'job_id': 'j1', 'status': 'processing'})
     ]) {
       reply = body;
       expect(await cancelImportJob('j1'), isNull);
+    }
+  });
+  test('cancel wire receipts preserve settlement counts and missing legacy flags', () async {
+    for (final pending in [true, false, null]) {
+      reply = jsonEncode({
+        'job_id': 'j1',
+        'status': 'cancelled',
+        if (pending != null) 'cancellation_pending': pending,
+        'processed_files': 6,
+        'conversations_created': 4,
+        'conversations_skipped': 2,
+      });
+      final result = await cancelImportJob('j1');
+      expect(result, isNotNull);
+      expect(result!.cancellationPending, pending ?? false);
+      expect(result.isCancelling, pending ?? false);
+      expect(result.processedFiles, 6);
+      expect(result.conversationsCreated, 4);
+      expect(result.conversationsSkipped, 2);
     }
   });
   test('history failure is not an empty list; valid empty history still is', () async {

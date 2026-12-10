@@ -261,7 +261,8 @@ Future<ImportJobResponse?> cancelImportJob(String jobId) async {
       body: '',
     );
     if (response == null || response.statusCode != 200) return null;
-    final job = ImportJobResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+    final receipt = wire.GeneratedImportJobResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+    final job = ImportJobResponse.fromGenerated(receipt);
     return job.jobId == jobId && job.status == ImportJobStatus.cancelled ? job : null;
   } catch (e) {
     Logger.debug('Error cancelling import job: $e');

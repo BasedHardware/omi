@@ -2774,7 +2774,19 @@ def test_duplicate_worker_cannot_delete_upload_or_fail_active_owner(tmp_path, jo
     second_entered, second_release = threading.Event(), threading.Event()
     pool = ThreadPoolExecutor(max_workers=3)
     monkeypatch.setattr(tf, 'db_executor', pool)
-    monkeypatch.setattr(tf, '_CLAIM_DRAIN_TIMEOUT_SECONDS', 0.02)
+    if cancel_duplicate == 'timeout':
+        wait_for = asyncio.wait_for
+
+        async def expire_claim_drain(awaitable, timeout):
+            if timeout == tf._CLAIM_DRAIN_TIMEOUT_SECONDS:
+                assert second_entered.is_set() and not second_release.is_set()
+                # Expire only the shielded claim wait, just as wait_for would;
+                # the underlying database claim remains blocked and alive.
+                awaitable.cancel()
+                raise asyncio.TimeoutError
+            return await wait_for(awaitable, timeout=timeout)
+
+        monkeypatch.setattr(tf.asyncio, 'wait_for', expire_claim_drain)
 
     def first_waits_before_open(uid):
         first_entered.set()
