@@ -1040,7 +1040,32 @@ class Permit:
             return None
         from utils.executors import db_executor, run_blocking
 
-        return await run_blocking(db_executor, self.at_dispatch)
+        # If this coroutine is cancelled while the live walk runs in db_executor, close
+        # any per-request ExternalHold the worker acquires so cancellation never strands it.
+        cancel_lock = threading.Lock()
+        cancelled = False
+        acquired: list[ExternalHold] = []
+
+        def run() -> ExternalHold | None:
+            hold = self.at_dispatch()
+            if hold is None:
+                return None
+            with cancel_lock:
+                if cancelled:
+                    hold.close()
+                    return None
+                acquired.append(hold)
+                return hold
+
+        try:
+            return await run_blocking(db_executor, run)
+        except BaseException:
+            with cancel_lock:
+                cancelled = True
+                stray = acquired.pop() if acquired else None
+            if stray is not None:
+                stray.close()
+            raise
 
     def __enter__(self) -> 'Permit':
         if self._check is not None:
@@ -1278,12 +1303,20 @@ def _authorize(
     if current in COHORTS:
         decision(site, 'agree', current)
     request_hold = None
-    if not certificate and current == 'on' and epoch is not None:
-        with _epoch_lock:
-            acquired = _acquire_locked(client, epoch, 'external')
-            request_hold = ExternalHold(epoch.seq) if acquired else None
-        if request_hold is None and _epoch_frozen(client):
-            raise BatchPrivacyBlocked('privacy_epoch_frozen')
+    if not certificate and current == 'on':
+        # Revalidate the global epoch after the live walk so a rotation, expiry or
+        # freeze during the walk never lets an enforcing export proceed uncounted.
+        for _ in range(2):
+            current_epoch = global_epoch(client)
+            if current_epoch is None:
+                break
+            with _epoch_lock:
+                acquired = _acquire_locked(client, current_epoch, 'external')
+                request_hold = ExternalHold(current_epoch.seq) if acquired else None
+            if request_hold is not None:
+                break
+        if request_hold is None and (_epoch_frozen(client) or epoch is not None):
+            raise BatchPrivacyBlocked('privacy_epoch_frozen' if _epoch_frozen(client) else 'privacy_epoch_unavailable')
     return Permit(live_sent + PRECALL_MARGIN_SECONDS, 'live', request_hold, site=site, check=check)
 
 

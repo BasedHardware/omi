@@ -626,3 +626,136 @@ def test_dev_webhook_privacy_refusal_never_retries_dlqs_or_records_failure(monke
     assert len(post_attempts) == 1
     assert dlq_calls == []
     assert failure_calls == [] and breaker.failures == 0, 'privacy refusal must not penalize webhook health'
+
+
+# --- Lead2 #28023 BLOCK regressions: async cancellation & epoch rotation during live walk ---------------
+def test_async_cancellation_during_unheld_live_walk_never_strands_an_external_hold(w, now, monkeypatch):
+    """Cancelling an async export while its live walk runs in db_executor must not send or strand a hold."""
+    import asyncio
+    import httpx
+
+    permit = summary_permit(w)
+    walk_entered, release_walk = threading.Event(), threading.Event()
+    walk_finished = threading.Event()
+    sent: list[str] = []
+    real_assert = privacy.assert_batch_write_allowed
+
+    def slow_assert(*args, **kwargs):
+        walk_entered.set()
+        assert release_walk.wait(WAIT)
+        try:
+            return real_assert(*args, **kwargs)
+        finally:
+            walk_finished.set()
+
+    monkeypatch.setattr(privacy, 'assert_batch_write_allowed', slow_assert)
+
+    async def run():
+        with permit:
+            worker_ctx = contextvars.copy_context()
+            cert.bind_worker(worker_ctx, hold=False)
+
+        async def do_post():
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(lambda req: (sent.append(str(req.url)), httpx.Response(200))[1])
+            ) as client:
+                await client.post('https://example.test/webhook')
+
+        task = asyncio.create_task(do_post(), context=worker_ctx)
+        # Wait until the db_executor worker has entered the live walk, then cancel the coroutine.
+        while not walk_entered.is_set():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        # Release the blocked db_executor live walk and wait for it to finish cleanly.
+        release_walk.set()
+        assert await asyncio.to_thread(walk_finished.wait, WAIT)
+        # Give the executor wrapper a brief moment to execute its cancel_lock cleanup after real_assert.
+        for _ in range(50):
+            if cert.inflight('external') == 0:
+                break
+            await asyncio.sleep(0.01)
+
+    try:
+        asyncio.run(run())
+    finally:
+        release_walk.set()
+    assert sent == [], 'cancelled export must never send'
+    assert settled_inflight() == 0 and external_gauge() == 0, 'cancelled live walk must never strand an external hold'
+
+
+def test_epoch_rotation_during_unheld_live_walk_revalidates_or_refuses(w, pool, now, monkeypatch):
+    """An epoch rotation during the live walk acquires a hold on the new seq; an unreadable epoch refuses."""
+    import httpx
+
+    # Subcase 1: usable epoch rotates from seq=1 to seq=2 during the live walk -> counted under seq=2.
+    permit = summary_permit(w)
+    seen_seqs: list[tuple[int, int]] = []
+    real_assert = privacy.assert_batch_write_allowed
+
+    def rotate_during_walk(*args, **kwargs):
+        w.db.rows[EPOCH] = {'value': 'f' * 32, 'seq': 2, 'frozen': False}
+        now[0] += cert.EPOCH_CACHE_SECONDS + 1
+        return real_assert(*args, **kwargs)
+
+    monkeypatch.setattr(privacy, 'assert_batch_write_allowed', rotate_during_walk)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        total = cert.inflight('external')
+        with cert._epoch_lock:
+            seq2 = cert._inflight.get(('external', 2), 0)
+        seen_seqs.append((total, seq2))
+        return httpx.Response(200)
+
+    started1, release1 = threading.Event(), threading.Event()
+
+    @executor_marks.no_provider_call
+    def export_once():
+        started1.set()
+        assert release1.wait(WAIT)
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            return client.post('https://example.test/export')
+
+    with permit:
+        future = executors.submit_with_context(pool, export_once)
+        assert started1.wait(WAIT)
+    release1.set()
+    assert future.result(WAIT).status_code == 200
+    assert seen_seqs == [(1, 1)], f'expected active external hold on rotated seq=2, got {seen_seqs}'
+    assert settled_inflight() == 0
+
+
+def test_epoch_unreadable_during_unheld_live_walk_refuses_before_sending(w, pool, now, monkeypatch):
+    """If the epoch expires and becomes unreadable during the live walk, refuse rather than send uncounted."""
+    import httpx
+
+    sent: list[str] = []
+    permit2 = summary_permit(w)
+    started2, release2 = threading.Event(), threading.Event()
+    real_assert = privacy.assert_batch_write_allowed
+
+    def break_epoch_during_walk(*args, **kwargs):
+        w.epoch_error = True
+        now[0] += cert.EPOCH_CACHE_SECONDS + 1
+        return real_assert(*args, **kwargs)
+
+    monkeypatch.setattr(privacy, 'assert_batch_write_allowed', break_epoch_during_walk)
+
+    @executor_marks.no_provider_call
+    def export_unreadable():
+        started2.set()
+        assert release2.wait(WAIT)
+        with httpx.Client(
+            transport=httpx.MockTransport(lambda req: (sent.append(str(req.url)), httpx.Response(200))[1])
+        ) as client:
+            return client.post('https://example.test/export')
+
+    with permit2:
+        future2 = executors.submit_with_context(pool, export_unreadable)
+        assert started2.wait(WAIT)
+    release2.set()
+    err = future2.exception(timeout=WAIT)
+    assert isinstance(err, privacy.BatchPrivacyBlocked), f'expected BatchPrivacyBlocked, got {err!r}'
+    assert sent == [], 'must refuse rather than send uncounted when epoch cannot be acquired'
+    assert settled_inflight() == 0
