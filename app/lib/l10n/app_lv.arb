@@ -5139,5 +5139,6 @@
     "homeSampleConversationLine2": "Piektdiena varētu derēt. Pārbaudīšu un atzvanīšu.",
     "homeSampleConversationLine3": "Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.",
     "paywallTrialMonthlyNoTrial": "Bez bezmaksas izmēģinājuma",
-    "paywallTrialChargedToday": "{price}, maksa tiek iekasēta šodien"
+    "paywallTrialChargedToday": "{price}, maksa tiek iekasēta šodien",
+    "paywallPlanHeadline": "Lūk, ko jūs iegūstat ar Omi Pro."
 }

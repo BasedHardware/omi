@@ -5139,5 +5139,6 @@
     "homeSampleConversationLine2": "Vrijdag zou kunnen. Ik kijk het na en bel u terug.",
     "homeSampleConversationLine3": "Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij.",
     "paywallTrialMonthlyNoTrial": "Geen gratis proefperiode",
-    "paywallTrialChargedToday": "{price}, vandaag afgeschreven"
+    "paywallTrialChargedToday": "{price}, vandaag afgeschreven",
+    "paywallPlanHeadline": "Dit krijg je met Omi Pro."
 }

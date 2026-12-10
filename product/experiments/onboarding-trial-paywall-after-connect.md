@@ -42,7 +42,7 @@ keeps the arm for the run and the window closes at Agree: an answer that arrives
 run in the shipped order with no exposure (the account stays stored but unexposed, and is not in
 the readout).
 
-Play-billed Android is excluded. Play could carry this test (it changes order, not terms), but
+Play-billed Android is excluded (none today: prod keeps every Android build on Stripe). Play could carry this test (it changes order, not terms), but
 the readout needs provider-confirmed outcomes and Stripe is the one we can verify by uid today.
 
 **Precedence.** Shares traffic with `paywall-trial-yearly-only`, assigned independently; report
@@ -75,8 +75,11 @@ trial start; `Onboarding Completed` per exposed entrant; connected share of `Onb
 Choice`; refunds and disputes per first charge; `Product Error` per entrant. For `both`, the share
 of trial starts that came from the second paywall.
 
-**Sample size.** About 2,000 to 2,200 exposed per arm (three arms). At roughly 80 eligible
-onboarding readers a day that is about 75 to 80 days at 100% of eligible traffic.
+**Sample size.** About 2,000 to 2,200 exposed per arm (three arms): the primary metric is paid
+subscribers per entrant, a smaller effect than trial starts. About 258 accounts a day reach the
+onboarding paywall for the first time (PostHog, Nov 26 to Dec 9), nearly all eligible today (no
+Play-billed Android in prod, Superwall arm not enrolling): about 25 days at 100% of that traffic,
+plus the 21-day outcome window.
 
 **Decision rule.** Ship an arm when its paid subscribers per exposed entrant beat `signup` at the
 read and `Onboarding Completed` is not lower by more than 5% relative. Read at 2,000 exposed per

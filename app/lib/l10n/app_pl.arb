@@ -5174,5 +5174,6 @@
     "homeSampleConversationLine2": "Piątek może pasować. Sprawdzę i oddzwonię.",
     "homeSampleConversationLine3": "Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.",
     "paywallTrialMonthlyNoTrial": "Bez darmowego okresu próbnego",
-    "paywallTrialChargedToday": "{price}, płatne od dziś"
+    "paywallTrialChargedToday": "{price}, płatne od dziś",
+    "paywallPlanHeadline": "Oto co dostajesz z Omi Pro."
 }

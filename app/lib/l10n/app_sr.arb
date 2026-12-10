@@ -12645,5 +12645,6 @@
     "homeSampleConversationLine2": "Петак би могао да одговара. Проверићу и позвати вас.",
     "homeSampleConversationLine3": "Може. Петак у 10 је слободан. Позовите до среде и задржаћемо га.",
     "paywallTrialMonthlyNoTrial": "Без бесплатног пробног периода",
-    "paywallTrialChargedToday": "{price}, наплаћује се данас"
+    "paywallTrialChargedToday": "{price}, наплаћује се данас",
+    "paywallPlanHeadline": "Ево шта добијате уз Omi Pro."
 }

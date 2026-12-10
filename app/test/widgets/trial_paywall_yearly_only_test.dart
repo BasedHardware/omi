@@ -175,10 +175,10 @@ void main() {
     expect(terms(tester), '7 days free, then US\$29.99/month');
     expect(find.text('Try for US\$0.00'), findsOneWidget);
     expect(find.text('Billed monthly'), findsOneWidget);
-    await scrollToTop(tester);
     await captureRenderFrame(tester, 'test1-control-monthly-plans');
     await scrollToTop(tester);
     expect(find.byKey(const Key('trial_paywall_timeline')), findsOneWidget);
+    expect(find.text("Here's how your free trial works."), findsOneWidget);
     await captureRenderFrame(tester, 'test1-control-monthly');
 
     await tapCta(tester);
@@ -196,6 +196,7 @@ void main() {
     expect(terms(tester), '7 days free, then US\$269.91/year');
     expect(find.text('Try for US\$0.00'), findsOneWidget);
     expect(find.byKey(const Key('trial_paywall_timeline')), findsOneWidget);
+    expect(find.text("Here's how your free trial works."), findsOneWidget);
     await captureRenderFrame(tester, 'test1-yearly-only-yearly');
     final page = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down);
     await tester.scrollUntilVisible(find.byKey(const Key('trial_paywall_monthly')), 200, scrollable: page.first);
@@ -215,6 +216,8 @@ void main() {
     await captureRenderFrame(tester, 'test1-yearly-only-monthly-plans');
     await scrollToTop(tester);
     expect(find.byKey(const Key('trial_paywall_timeline')), findsNothing);
+    expect(find.text("Here's how your free trial works."), findsNothing, reason: 'no trial on the selected plan');
+    expect(find.text("Here's what you get with Omi Pro."), findsOneWidget);
     await captureRenderFrame(tester, 'test1-yearly-only-monthly');
 
     await tapCta(tester);

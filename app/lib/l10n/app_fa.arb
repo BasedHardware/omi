@@ -12645,5 +12645,6 @@
     "homeSampleConversationLine2": "شاید جمعه بشود. بررسی می‌کنم و دوباره تماس می‌گیرم.",
     "homeSampleConversationLine3": "حتماً. جمعه ساعت ۱۰ خالی است. تا چهارشنبه تماس بگیرید تا نگهش داریم.",
     "paywallTrialMonthlyNoTrial": "بدون دوره آزمایشی رایگان",
-    "paywallTrialChargedToday": "{price}، امروز کسر می‌شود"
+    "paywallTrialChargedToday": "{price}، امروز کسر می‌شود",
+    "paywallPlanHeadline": "این چیزی است که با Omi Pro به دست می‌آورید."
 }

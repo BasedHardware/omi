@@ -5139,5 +5139,6 @@
     "homeSampleConversationLine2": "Thứ Sáu có thể được. Để tôi xem rồi gọi lại.",
     "homeSampleConversationLine3": "Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.",
     "paywallTrialMonthlyNoTrial": "Không có dùng thử miễn phí",
-    "paywallTrialChargedToday": "{price}, thu phí hôm nay"
+    "paywallTrialChargedToday": "{price}, thu phí hôm nay",
+    "paywallPlanHeadline": "Đây là những gì bạn nhận được với Omi Pro."
 }

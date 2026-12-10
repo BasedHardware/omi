@@ -17209,4 +17209,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String paywallTrialChargedToday(String price) {
     return '$price, ಇಂದೇ ಶುಲ್ಕ';
   }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro ನೊಂದಿಗೆ ನಿಮಗೆ ಸಿಗುವುದು ಇದು.';
 }

@@ -17215,4 +17215,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String paywallTrialChargedToday(String price) {
     return '$price, terhelés ma';
   }
+
+  @override
+  String get paywallPlanHeadline => 'Ezt kapod az Omi Próval.';
 }

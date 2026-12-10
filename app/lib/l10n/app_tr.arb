@@ -5174,5 +5174,6 @@
     "homeSampleConversationLine2": "Cuma olabilir. Bakıp sizi geri ararım.",
     "homeSampleConversationLine3": "Tabii. Cuma saat 10 boş. Çarşambaya kadar ararsanız sizin için tutarız.",
     "paywallTrialMonthlyNoTrial": "Ücretsiz deneme yok",
-    "paywallTrialChargedToday": "{price}, bugün tahsil edilir"
+    "paywallTrialChargedToday": "{price}, bugün tahsil edilir",
+    "paywallPlanHeadline": "Omi Pro ile elde ettikleriniz."
 }

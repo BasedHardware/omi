@@ -16905,4 +16905,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String paywallTrialChargedToday(String price) {
     return '$price, 오늘 결제';
   }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro로 누리는 혜택입니다.';
 }

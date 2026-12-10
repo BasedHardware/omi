@@ -5235,5 +5235,6 @@
     "homeSampleConversationLine2": "A péntek jó lehet. Megnézem, és visszahívom.",
     "homeSampleConversationLine3": "Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.",
     "paywallTrialMonthlyNoTrial": "Nincs ingyenes próbaidőszak",
-    "paywallTrialChargedToday": "{price}, terhelés ma"
+    "paywallTrialChargedToday": "{price}, terhelés ma",
+    "paywallPlanHeadline": "Ezt kapod az Omi Próval."
 }

@@ -17150,4 +17150,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String paywallTrialChargedToday(String price) {
     return '$price, trækkes i dag';
   }
+
+  @override
+  String get paywallPlanHeadline => 'Det får du med Omi Pro.';
 }

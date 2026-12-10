@@ -21266,5 +21266,9 @@
                 "type": "String"
             }
         }
+    },
+    "paywallPlanHeadline": "Here's what you get with Omi Pro.",
+    "@paywallPlanHeadline": {
+        "description": "Paywall headline when the selected plan has no free trial"
     }
 }

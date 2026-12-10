@@ -5139,5 +5139,6 @@
     "homeSampleConversationLine2": "Vinerea ar putea merge. Verific și vă sun înapoi.",
     "homeSampleConversationLine3": "Sigur. Vineri la 10 e liber. Sunați-ne până miercuri și vi-l păstrăm.",
     "paywallTrialMonthlyNoTrial": "Fără perioadă de probă gratuită",
-    "paywallTrialChargedToday": "{price}, se încasează azi"
+    "paywallTrialChargedToday": "{price}, se încasează azi",
+    "paywallPlanHeadline": "Iată ce primești cu Omi Pro."
 }

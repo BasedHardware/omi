@@ -37,7 +37,8 @@ rule enrolls a reader once, if all of these hold, and the arm is stored on `user
 (`paywall_tests.trial_terms`):
 - free plan, never billed by Stripe or Google Play, still trial-eligible;
 - the build buys through Stripe (Play-billed Android builds are excluded: Play trials are Play
-  offers set per base plan, and the readout needs a Stripe-verifiable cohort);
+  offers set per base plan, and the readout needs a Stripe-verifiable cohort; none today, prod
+  keeps every Android build on Stripe);
 - not enrolled by `onboarding-superwall-paywall` (iOS Superwall arm, which replaces the native
   paywall) and not enrolled by `paywall-decline-offer` (#27897, whose control arm is the monthly
   7-day trial this test removes). Checked at assignment, and again at checkout: if one of those
@@ -86,9 +87,12 @@ the first charge): refunds, disputes, subscriptions ended by Support. Also trial
 reader and `Product Error` per reader.
 
 **Sample size.** About 780 exposed per arm detects a 7-point change in trial starts; revenue per
-viewer is noisier and likely needs about 1,500 per arm. At roughly 80 eligible onboarding readers
-a day (110 a day minus Play Android and the Superwall arm), that is about 20 days for the first
-read and about 38 days for the revenue read at 100% of eligible traffic.
+viewer is noisier and likely needs about 1,500 per arm. About 258 accounts a day open the onboarding
+paywall for the first time (PostHog `Paywall Opened`, `source = onboarding`, first per person, Nov 26
+to Dec 9: iOS 159, Android 97). Play-billed Android is none today (prod `ANDROID_BILLING=stripe`,
+empty Play cohort) and the Superwall arm enrolls nobody yet, so nearly all of them are eligible.
+At 100% of that traffic: about 6 days for the trial-start read and 12 for the revenue read, plus
+14 days of outcome window; less traffic if `paywall-decline-offer` takes its share first.
 
 **Decision rule.** Ship `yearly_only` if revenue per exposed reader is higher and paid subscribers
 per exposed reader are not lower by more than 5% relative, with no guardrail worse by more than

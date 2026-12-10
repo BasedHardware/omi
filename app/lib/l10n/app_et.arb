@@ -5139,5 +5139,6 @@
     "homeSampleConversationLine2": "Reede võiks sobida. Vaatan järele ja helistan tagasi.",
     "homeSampleConversationLine3": "Selge. Reedel kell 10 on vaba. Helistage kolmapäevaks ja hoiame selle teile.",
     "paywallTrialMonthlyNoTrial": "Tasuta prooviaega pole",
-    "paywallTrialChargedToday": "{price}, võetakse täna"
+    "paywallTrialChargedToday": "{price}, võetakse täna",
+    "paywallPlanHeadline": "Mida Omi Pro sulle annab."
 }

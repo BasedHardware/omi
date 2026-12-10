@@ -12645,5 +12645,6 @@
     "homeSampleConversationLine2": "שישי יכול להתאים. אבדוק ואחזור אליכם.",
     "homeSampleConversationLine3": "בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו.",
     "paywallTrialMonthlyNoTrial": "ללא תקופת ניסיון חינם",
-    "paywallTrialChargedToday": "{price}, החיוב היום"
+    "paywallTrialChargedToday": "{price}, החיוב היום",
+    "paywallPlanHeadline": "זה מה שמקבלים עם Omi Pro."
 }

@@ -5139,5 +5139,6 @@
     "homeSampleConversationLine2": "Петък може да ми е удобно. Ще проверя и ще ви се обадя.",
     "homeSampleConversationLine3": "Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим.",
     "paywallTrialMonthlyNoTrial": "Без безплатен пробен период",
-    "paywallTrialChargedToday": "{price}, таксува се днес"
+    "paywallTrialChargedToday": "{price}, таксува се днес",
+    "paywallPlanHeadline": "Ето какво получавате с Omi Pro."
 }

@@ -12645,5 +12645,6 @@
     "homeSampleConversationLine2": "शुक्रवार चालू शकेल. मी बघून परत फोन करतो.",
     "homeSampleConversationLine3": "ठीक आहे. शुक्रवारी 10 वाजता वेळ मोकळी आहे. बुधवारपर्यंत फोन करा, आम्ही ती राखून ठेवू.",
     "paywallTrialMonthlyNoTrial": "मोफत ट्रायल नाही",
-    "paywallTrialChargedToday": "{price}, आज शुल्क आकारले जाईल"
+    "paywallTrialChargedToday": "{price}, आज शुल्क आकारले जाईल",
+    "paywallPlanHeadline": "Omi Pro सोबत तुम्हाला हे मिळते."
 }

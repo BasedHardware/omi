@@ -12645,5 +12645,6 @@
     "homeSampleConversationLine2": "Пятніца можа падысці. Я праверу і ператэлефаную.",
     "homeSampleConversationLine3": "Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.",
     "paywallTrialMonthlyNoTrial": "Без бясплатнага пробнага перыяду",
-    "paywallTrialChargedToday": "{price}, спісваецца сёння"
+    "paywallTrialChargedToday": "{price}, спісваецца сёння",
+    "paywallPlanHeadline": "Вось што вы атрымліваеце з Omi Pro."
 }

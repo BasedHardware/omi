@@ -16869,4 +16869,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String paywallTrialChargedToday(String price) {
     return '$price，今天扣款';
   }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro 为你带来这些。';
 }

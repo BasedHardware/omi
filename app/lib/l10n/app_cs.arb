@@ -5139,5 +5139,6 @@
     "homeSampleConversationLine2": "Pátek by mohl jít. Podívám se a zavolám vám zpátky.",
     "homeSampleConversationLine3": "Dobře. Pátek v 10 je volný. Zavolejte do středy a podržíme ho.",
     "paywallTrialMonthlyNoTrial": "Bez zkušební verze zdarma",
-    "paywallTrialChargedToday": "{price}, účtováno dnes"
+    "paywallTrialChargedToday": "{price}, účtováno dnes",
+    "paywallPlanHeadline": "Tohle získáte s Omi Pro."
 }

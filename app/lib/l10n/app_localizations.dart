@@ -30026,6 +30026,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{price}, charged today'**
   String paywallTrialChargedToday(String price);
+
+  /// Paywall headline when the selected plan has no free trial
+  ///
+  /// In en, this message translates to:
+  /// **'Here\'s what you get with Omi Pro.'**
+  String get paywallPlanHeadline;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

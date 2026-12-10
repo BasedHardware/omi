@@ -17167,4 +17167,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String paywallTrialChargedToday(String price) {
     return '$price, veloitetaan tänään';
   }
+
+  @override
+  String get paywallPlanHeadline => 'Tämän saat Omi Prolla.';
 }

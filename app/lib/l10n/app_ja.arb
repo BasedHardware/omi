@@ -5139,5 +5139,6 @@
     "homeSampleConversationLine2": "金曜日なら大丈夫かもしれません。確認して折り返します。",
     "homeSampleConversationLine3": "わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。",
     "paywallTrialMonthlyNoTrial": "無料トライアルなし",
-    "paywallTrialChargedToday": "{price}、本日請求"
+    "paywallTrialChargedToday": "{price}、本日請求",
+    "paywallPlanHeadline": "Omi Proでできること。"
 }

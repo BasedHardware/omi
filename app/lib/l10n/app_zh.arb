@@ -5139,5 +5139,6 @@
     "homeSampleConversationLine2": "周五可能可以。我确认一下再给你回电。",
     "homeSampleConversationLine3": "好的。周五上午 10 点有空。周三前打给我们，我们就帮你留着。",
     "paywallTrialMonthlyNoTrial": "无免费试用",
-    "paywallTrialChargedToday": "{price}，今天扣款"
+    "paywallTrialChargedToday": "{price}，今天扣款",
+    "paywallPlanHeadline": "Omi Pro 为你带来这些。"
 }

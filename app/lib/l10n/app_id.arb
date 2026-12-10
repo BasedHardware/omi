@@ -5174,5 +5174,6 @@
     "homeSampleConversationLine2": "Jumat mungkin bisa. Saya cek dulu dan telepon balik.",
     "homeSampleConversationLine3": "Baik. Jumat pukul 10 masih kosong. Telepon kami sebelum Rabu dan kami tahan.",
     "paywallTrialMonthlyNoTrial": "Tanpa uji coba gratis",
-    "paywallTrialChargedToday": "{price}, ditagih hari ini"
+    "paywallTrialChargedToday": "{price}, ditagih hari ini",
+    "paywallPlanHeadline": "Inilah yang Anda dapatkan dengan Omi Pro."
 }

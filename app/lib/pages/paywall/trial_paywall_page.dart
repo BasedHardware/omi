@@ -495,8 +495,9 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                         const SizedBox(height: 18),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 24),
-                          child:
-                              Text(l10n.paywallTrialHeadline, textAlign: TextAlign.center, style: _Paper.headline(30)),
+                          // No trial on the selected plan: the trial headline would not be true.
+                          child: Text(withoutTrial ? l10n.paywallPlanHeadline : l10n.paywallTrialHeadline,
+                              textAlign: TextAlign.center, style: _Paper.headline(30)),
                         ),
                         const SizedBox(height: 20),
                         SizedBox(

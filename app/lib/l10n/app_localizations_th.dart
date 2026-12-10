@@ -17068,4 +17068,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String paywallTrialChargedToday(String price) {
     return '$price เรียกเก็บวันนี้';
   }
+
+  @override
+  String get paywallPlanHeadline => 'นี่คือสิ่งที่คุณได้รับกับ Omi Pro';
 }

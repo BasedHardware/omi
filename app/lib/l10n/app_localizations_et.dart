@@ -17149,4 +17149,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String paywallTrialChargedToday(String price) {
     return '$price, võetakse täna';
   }
+
+  @override
+  String get paywallPlanHeadline => 'Mida Omi Pro sulle annab.';
 }

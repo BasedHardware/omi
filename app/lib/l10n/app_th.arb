@@ -5139,5 +5139,6 @@
     "homeSampleConversationLine2": "วันศุกร์น่าจะได้ ขอเช็กก่อนแล้วจะโทรกลับครับ",
     "homeSampleConversationLine3": "ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ",
     "paywallTrialMonthlyNoTrial": "ไม่มีช่วงทดลองใช้ฟรี",
-    "paywallTrialChargedToday": "{price} เรียกเก็บวันนี้"
+    "paywallTrialChargedToday": "{price} เรียกเก็บวันนี้",
+    "paywallPlanHeadline": "นี่คือสิ่งที่คุณได้รับกับ Omi Pro"
 }

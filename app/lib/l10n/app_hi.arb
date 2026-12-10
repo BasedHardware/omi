@@ -5139,5 +5139,6 @@
     "homeSampleConversationLine2": "शुक्रवार चल सकता है। मैं देखकर आपको वापस कॉल करता हूं।",
     "homeSampleConversationLine3": "ठीक है। शुक्रवार 10 बजे खाली है। बुधवार तक कॉल करें, हम इसे रख लेंगे।",
     "paywallTrialMonthlyNoTrial": "कोई फ्री ट्रायल नहीं",
-    "paywallTrialChargedToday": "{price}, आज चार्ज होगा"
+    "paywallTrialChargedToday": "{price}, आज चार्ज होगा",
+    "paywallPlanHeadline": "Omi Pro के साथ आपको यह मिलता है।"
 }
