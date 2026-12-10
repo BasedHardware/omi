@@ -66,3 +66,8 @@ func pkceValue(v string) bool {
 	}
 	return true
 }
+
+// RedirectMismatch is the refusal for a token request whose redirect URI is not the grant's.
+func RedirectMismatch() *Refusal {
+	return &Refusal{Cause: CauseRedirectMismatch, Detail: "redirect_uri mismatch"}
+}

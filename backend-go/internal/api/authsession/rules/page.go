@@ -45,9 +45,19 @@ func HTMLEscape(s string) string {
 	return b.String()
 }
 
-// JSString is Jinja's tojson filter for a string: Python's json.dumps with ensure_ascii, then
-// "<", ">", "&" and "'" as \u escapes so the literal is safe inside a script element.
+// JSString is Jinja's tojson filter for a string: PyJSON, then "<", ">", "&" and "'" as \u
+// escapes so the literal is safe inside a script element.
 func JSString(s string) string {
+	return scriptSafe().Replace(PyJSON(s))
+}
+
+func scriptSafe() *strings.Replacer {
+	return strings.NewReplacer("<", `\u003c`, ">", `\u003e`, "&", `\u0026`, "'", `\u0027`)
+}
+
+// PyJSON is Python's json.dumps of a string with its defaults (ensure_ascii): printable
+// ASCII as it is, the short escapes, and everything else as \uXXXX in lower-case hex.
+func PyJSON(s string) string {
 	var b strings.Builder
 	b.WriteByte('"')
 	for _, r := range s {
@@ -66,8 +76,6 @@ func JSString(s string) string {
 			b.WriteString(`\b`)
 		case '\f':
 			b.WriteString(`\f`)
-		case '<', '>', '&', '\'':
-			writeUnicodeEscape(&b, uint16(r))
 		default:
 			writeJSRune(&b, r)
 		}

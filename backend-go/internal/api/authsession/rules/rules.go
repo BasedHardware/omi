@@ -32,6 +32,9 @@ const (
 	CauseVerifierMalformed
 	// CauseVerifierMismatch: the verifier does not hash to the challenge.
 	CauseVerifierMismatch
+	// CauseRedirectMismatch: the token request's redirect URI is not the one the code was
+	// issued for.
+	CauseRedirectMismatch
 )
 
 // Refusal is a refused value: the cause, and the detail string Python sends for it.
