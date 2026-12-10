@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"maps"
 	"net/http"
@@ -137,11 +138,15 @@ func TestLiveAdaptersAreWiredAndMeasured(t *testing.T) {
 	}
 }
 
-// Live FCM reads the owner's tokens from Firestore, posts Python's message to the project's
-// messages:send and counts the outcome and each device's code.
+// PUSHD_FCM selects the notifier. Live FCM reads the owner's tokens from Firestore, posts Python's message to the project's
+// messages:send and counts the outcome, each device's code and its Firestore reads.
+//
+// Not parallel: the SDK ignores the accounting interceptors while the emulator variable is
+// set, so the test clears it after reading it (as docstore's accounting test does).
 func TestLiveFCMIsWiredAndMeasured(t *testing.T) {
-	t.Parallel()
 	bench := docstoretest.Open(t)
+	host := os.Getenv(docstoretest.HostEnv)
+	t.Setenv(docstoretest.HostEnv, "")
 	project := strings.SplitN(bench.Raw.Collection("users").Path, "/", 3)[1]
 	if _, err := bench.Raw.Doc("users/u1/fcm_tokens/a").Set(t.Context(), map[string]any{"token": "tok"}); err != nil {
 		t.Fatal(err)
@@ -157,14 +162,19 @@ func TestLiveFCMIsWiredAndMeasured(t *testing.T) {
 		}
 	}))
 	t.Cleanup(fcm.Close)
-	cfg, err := readConfig(liveEnv(map[string]string{
-		"FIRESTORE_PROJECT": project, "FIRESTORE_EMULATOR_HOST": os.Getenv(docstoretest.HostEnv),
-	}))
+	cfg, err := readConfig(liveEnv(map[string]string{"FIRESTORE_PROJECT": project, "FIRESTORE_EMULATOR_HOST": host}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := newMetrics()
-	sender, closeFCM, err := openFCM(t.Context(), cfg, m, fcm.Client(), fcm.URL)
+	shadow, closeShadow, err := openNotifier(t.Context(), cfg, m, nil, "")
+	if _, isShadow := shadow.(unsentNotifier); err != nil || !isShadow || closeShadow() != nil {
+		t.Fatalf("PUSHD_FCM=shadow notifier = %T, %v", shadow, err)
+	}
+	cfg.adapters.fcm = adapterLive
+	sender, closeFCM, err := openNotifier(t.Context(), cfg, m, func(context.Context) (*http.Client, error) {
+		return fcm.Client(), nil
+	}, fcm.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +193,7 @@ func TestLiveFCMIsWiredAndMeasured(t *testing.T) {
 	defer mu.Unlock()
 	if len(paths) != 1 || paths[0] != "/v1/projects/"+project+"/messages:send" ||
 		value(m.fcmNotifications.WithLabelValues("sent")) != 1 || value(m.fcmNotifications.WithLabelValues("no_tokens")) != 1 ||
-		value(m.fcmDevices.WithLabelValues("OK")) != 1 {
+		value(m.fcmDevices.WithLabelValues("OK")) != 1 || value(m.firestoreReads.WithLabelValues("fcm_query")) < 1 {
 		t.Fatalf("paths %v; notifications and devices not counted", paths)
 	}
 }

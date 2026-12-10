@@ -154,6 +154,14 @@ func TestNotifyMatchesPythonSendNotification(t *testing.T) {
 			for _, code := range b.Codes {
 				codes[code]++
 			}
+			if len(b.Codes) == 0 {
+				// Python raised out of send_each and reported no codes; every device was still
+				// sent to and is counted, with ABORTED_PARSE for the response that aborted.
+				codes = maps.Clone(r.codes)
+				if r.codes[codeAbortedParse] == 0 {
+					t.Errorf("aborted batch counted no %s device: %v", codeAbortedParse, r.codes)
+				}
+			}
 			if !maps.Equal(r.codes, codes) {
 				t.Errorf("device codes = %v, Python %v", r.codes, codes)
 			}
@@ -319,17 +327,17 @@ func TestClassifyMirrorsFirebaseAdminsErrorParser(t *testing.T) {
 		`{"error": {"status": ""}}`:          {code: "INVALID_ARGUMENT"},
 		`{"error": {"status": 5}}`:           {code: "UNKNOWN"},
 		`{"error": {"status": []}}`:          {code: "INVALID_ARGUMENT"},
-		`{"error": {"status": ["x"]}}`:       {abort: true},
-		`{"error": "boom"}`:                  {abort: true},
+		`{"error": {"status": ["x"]}}`:       {code: codeAbortedParse, abort: true},
+		`{"error": "boom"}`:                  {code: codeAbortedParse, abort: true},
 		`{"error": {}}`:                      {code: "INVALID_ARGUMENT"},
 		`[1]`:                                {code: "INVALID_ARGUMENT"},
-		`{"error": {"details": "x"}}`:        {abort: true},
+		`{"error": {"details": "x"}}`:        {code: codeAbortedParse, abort: true},
 		`{"error": {"details": ""}}`:         {code: "INVALID_ARGUMENT"},
-		`{"error": {"details": null}}`:       {abort: true},
-		`{"error": {"details": [1]}}`:        {abort: true},
-		`{"error": {"details": [{"@type": "` + fcmErrorType + `", "errorCode": ["x"]}]}}`:             {abort: true},
+		`{"error": {"details": null}}`:       {code: codeAbortedParse, abort: true},
+		`{"error": {"details": [1]}}`:        {code: codeAbortedParse, abort: true},
+		`{"error": {"details": [{"@type": "` + fcmErrorType + `", "errorCode": ["x"]}]}}`:             {code: codeAbortedParse, abort: true},
 		`{"error": {"details": [{"@type": "` + fcmErrorType + `", "errorCode": "APNS_AUTH_ERROR"}]}}`: {code: "UNAUTHENTICATED"},
-		"\xff": {abort: true},
+		"\xff": {code: codeAbortedParse, abort: true},
 	} {
 		if got := classify(http.StatusBadRequest, []byte(body)); got != want {
 			t.Errorf("classify(400, %s) = %+v, want %+v", body, got, want)

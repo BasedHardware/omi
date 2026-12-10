@@ -37,6 +37,7 @@ type metrics struct {
 
 	settingsReads     *prometheus.CounterVec
 	firestoreReads    *prometheus.CounterVec
+	firestoreWrites   *prometheus.CounterVec
 	portSeconds       *prometheus.HistogramVec
 	webhookDeliveries *prometheus.CounterVec
 	webhookAttempts   *prometheus.CounterVec
@@ -75,7 +76,11 @@ func newMetrics() *metrics {
 			Name: "omi_pushd_settings_reads_total", Help: "Per-socket settings reads by result (ok, redis_error, firestore_error, error).",
 		}, []string{"result"}),
 		firestoreReads: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "omi_pushd_firestore_reads_total", Help: "Firestore read calls by operation (lookup, count).",
+			Name: "omi_pushd_firestore_reads_total",
+			Help: "Firestore reads by operation: settings lookup and count calls; FCM token documents read (fcm_lookup, fcm_not_found, fcm_query).",
+		}, []string{"op"}),
+		firestoreWrites: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_pushd_firestore_writes_total", Help: "Committed Firestore writes by operation (fcm_delete).",
 		}, []string{"op"}),
 		portSeconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "omi_pushd_port_seconds", Help: "Production adapter call latency by port and result.",
@@ -96,7 +101,7 @@ func newMetrics() *metrics {
 		}, []string{"code"}),
 	}
 	m.registry.MustRegister(m.active, m.sessions, m.frames, m.drops, m.dropBytes, m.dispatch, m.unported, m.inflight,
-		m.settingsReads, m.firestoreReads, m.portSeconds, m.webhookDeliveries, m.webhookAttempts, m.fcmNotifications, m.fcmDevices,
+		m.settingsReads, m.firestoreReads, m.firestoreWrites, m.portSeconds, m.webhookDeliveries, m.webhookAttempts, m.fcmNotifications, m.fcmDevices,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	for _, q := range []string{pushd.QueueTranscript, pushd.QueueSpeaker, pushd.QueueAudioBytes,
 		pushd.QueueAppBuffer, pushd.QueueWebhookBuffer} {

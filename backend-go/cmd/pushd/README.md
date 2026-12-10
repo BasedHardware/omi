@@ -148,11 +148,19 @@ Not reachable in this build: `serve` is refused while any port is unported.
   icon). Retries at most 4 on 500/503 (or 413/429/503 with `Retry-After`) and 1 on a
   transport failure. Moving a user from Python to pushd moves the notification; live FCM is
   refused in shadow mode, so it is never doubled.
+- **Access**: FCM authenticates with the pod's application-default identity. The chart's
+  only identity today is the read-only Firestore service account (`firestoreServiceAccount`),
+  which cannot send messages or delete token documents. Before `PUSHD_FCM=live`, pushd needs
+  an identity with FCM send (`roles/firebasecloudmessaging.admin` or a custom role with
+  `cloudmessaging.messages.create`) and Firestore write on `users/*/fcm_tokens`, in the
+  Firebase project named by `FIRESTORE_PROJECT`. That is an IAM change for David to
+  approve; the chart renders neither `PUSHD_FCM` nor such an identity.
 - **Cost per unit**: per notification, about 3 Firestore reads plus one per token, and one
   FCM call per token (FCM is free). Notifications come only from developer-webhook `message`
   replies longer than 5 characters and the one-time auto-disable notice, so the volume is
   that of Python's same path. Production number that proves it:
-  `omi_pushd_fcm_notifications_total` and `omi_pushd_firestore_reads_total` against Python's
+  `omi_pushd_fcm_notifications_total`, `omi_pushd_firestore_reads_total{op=~"fcm_.*"}` and
+  `omi_pushd_firestore_writes_total` against Python's
   `send_notification` log lines for the canary cohort.
 - **Implicit state**: none in process. The token list is read per call, as Python does. The
   deletion marker fences both the read and the cleanup, so a deleting account gets no push

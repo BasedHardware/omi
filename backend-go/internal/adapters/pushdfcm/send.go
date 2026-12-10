@@ -134,20 +134,20 @@ func (s *Sender) notify(ctx context.Context, uid, title, body string) (Outcome, 
 		return Cancelled, err
 	}
 	var invalid []string
-	succeeded := 0
+	succeeded, aborted := 0, false
 	for i, r := range results {
-		if r.abort {
-			return Aborted, nil
-		}
+		s.obs.Device(r.code)
 		switch {
+		case r.abort:
+			aborted = true
 		case r.code == codeOK:
 			succeeded++
 		case permanentFailure(r.code):
 			invalid = append(invalid, tokens[i])
 		}
 	}
-	for _, r := range results {
-		s.obs.Device(r.code)
+	if aborted {
+		return Aborted, nil
 	}
 	// Python logs a failed remove_bulk_tokens and returns 0; the caller sees no error.
 	if len(invalid) > 0 && !s.removed(ctx, uid, invalid) {
@@ -170,11 +170,15 @@ func (s *Sender) sendEach(ctx context.Context, uid, title, body string, tokens [
 	key := tag(uid, title, body)
 	results := make([]result, len(tokens))
 	var wg sync.WaitGroup
+	payloads := make([][]byte, len(tokens))
 	for i, token := range tokens {
 		payload, err := json.Marshal(newMessage(token, key, title, body))
 		if err != nil {
 			return nil, err
 		}
+		payloads[i] = payload
+	}
+	for i, payload := range payloads {
 		wg.Go(func() { results[i] = s.sendOne(ctx, payload) })
 	}
 	wg.Wait()
@@ -182,7 +186,8 @@ func (s *Sender) sendEach(ctx context.Context, uid, title, body string, tokens [
 }
 
 // result is one device send: firebase_admin's exception code, or "OK". abort marks a
-// response firebase_admin's error parser raises on, which fails the whole send_each.
+// response firebase_admin's error parser raises on, which fails the whole send_each; its
+// code is "ABORTED_PARSE" for the device metric.
 type result struct {
 	code  string
 	abort bool
@@ -296,7 +301,11 @@ func transportCode(err error) string {
 	return "UNAVAILABLE"
 }
 
-const codeOK = "OK"
+const (
+	codeOK = "OK"
+	// codeAbortedParse labels a response firebase_admin's parser raises on.
+	codeAbortedParse = "ABORTED_PARSE"
+)
 
 // permanentFailure is Python's PERMANENT_FAILURE_CODES. Only NOT_FOUND can occur:
 // firebase_admin reports UNREGISTERED as an UnregisteredError, whose code is NOT_FOUND.
@@ -371,14 +380,14 @@ func classify(status int, body []byte) result {
 		return result{code: "UNKNOWN"}
 	}
 	if !utf8.Valid(body) {
-		return result{abort: true}
+		return result{code: codeAbortedParse, abort: true}
 	}
 	errorDict, abort := platformError(body)
 	if abort {
-		return result{abort: true}
+		return result{code: codeAbortedParse, abort: true}
 	}
 	if fcm, abort := fcmCode(errorDict); abort {
-		return result{abort: true}
+		return result{code: codeAbortedParse, abort: true}
 	} else if fcm != "" {
 		return result{code: fcm}
 	}
@@ -390,11 +399,11 @@ func classify(status int, body []byte) result {
 		code = v
 	case []any:
 		if len(v) > 0 {
-			return result{abort: true}
+			return result{code: codeAbortedParse, abort: true}
 		}
 	case map[string]any:
 		if len(v) > 0 {
-			return result{abort: true}
+			return result{code: codeAbortedParse, abort: true}
 		}
 	default:
 		if truthy(v) {

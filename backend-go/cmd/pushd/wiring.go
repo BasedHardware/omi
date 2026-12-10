@@ -52,19 +52,11 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 	if cfg.adapters.devWebhooks != adapterLive {
 		return s, closeAll, nil
 	}
-	var notify devwebhook.Notifier = unsentNotifier{m: m}
-	if cfg.adapters.fcm == adapterLive {
-		client, _, clientErr := htransport.NewClient(ctx, option.WithScopes(fcmScopes...))
-		if clientErr != nil {
-			return sinks{}, closeAll, errors.Join(clientErr, closeAll())
-		}
-		sender, closeFCM, fcmErr := openFCM(ctx, cfg, m, client, "")
-		if fcmErr != nil {
-			return sinks{}, closeAll, errors.Join(fcmErr, closeAll())
-		}
-		closers = append(closers, closeFCM)
-		notify = sender
+	notify, closeNotify, err := openNotifier(ctx, cfg, m, fcmClient, "")
+	if err != nil {
+		return sinks{}, closeAll, errors.Join(err, closeAll())
 	}
+	closers = append(closers, closeNotify)
 	hooks, err := devwebhook.New(redis, clock.System{}, notify, webhookObserver{m: m}, devwebhook.Config{})
 	if err != nil {
 		return sinks{}, closeAll, errors.Join(err, closeAll())
@@ -145,10 +137,26 @@ func (o webhookObserver) Attempt(w devwebhook.Webhook, result string) {
 // credential asks for cloud-platform, which covers messages:send.
 var fcmScopes = []string{"https://www.googleapis.com/auth/cloud-platform"}
 
-// openFCM builds Python's send_notification on the owner's fenced Firestore token store.
-// client must attach the service account's OAuth token; an empty endpoint is FCM's.
-func openFCM(ctx context.Context, cfg config, m *metrics, client *http.Client, endpoint string) (*pushdfcm.Sender, func() error, error) {
-	docs, err := docstore.Open(ctx, cfg.adapters.firestore)
+// fcmClient is the FCM HTTP client with the pod's application-default credentials.
+func fcmClient(ctx context.Context) (*http.Client, error) {
+	client, _, err := htransport.NewClient(ctx, option.WithScopes(fcmScopes...))
+	return client, err
+}
+
+// openNotifier fills the developer webhooks' Notifier: the counting stand-in under
+// PUSHD_FCM=shadow, else Python's send_notification on the owner's fenced Firestore token
+// store. newClient must attach the service account's OAuth token; an empty endpoint is FCM's.
+func openNotifier(ctx context.Context, cfg config, m *metrics, newClient func(context.Context) (*http.Client, error),
+	endpoint string,
+) (devwebhook.Notifier, func() error, error) {
+	if cfg.adapters.fcm != adapterLive {
+		return unsentNotifier{m: m}, func() error { return nil }, nil
+	}
+	client, err := newClient(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	docs, err := docstore.Open(ctx, cfg.adapters.firestore, fcmAccounting(m))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -158,6 +166,19 @@ func openFCM(ctx context.Context, cfg config, m *metrics, client *http.Client, e
 		return nil, nil, errors.Join(err, docs.Close())
 	}
 	return sender, docs.Close, nil
+}
+
+// fcmAccounting counts the token store's Firestore reads in omi_pushd_firestore_reads_total
+// (op fcm_lookup, fcm_not_found or fcm_query: docstore's closed read kinds) and its writes
+// in omi_pushd_firestore_writes_total.
+func fcmAccounting(m *metrics) docstore.Accounting {
+	return docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Read: func(_, kind, _ string, count int) {
+			m.firestoreReads.WithLabelValues("fcm_" + kind).Add(float64(count))
+		},
+		Write: func(_, operation, _ string) { m.firestoreWrites.WithLabelValues("fcm_" + operation).Inc() },
+	}
 }
 
 // fcmObserver counts notification outcomes and per-device platform codes, both closed sets.
