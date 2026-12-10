@@ -528,7 +528,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        for config in cloud_run_gmp_sync.yaml cloud_run_gmp_backend_sync.yaml; do
+        for config in cloud_run_gmp_sync.yaml cloud_run_gmp_backend_sync.yaml cloud_run_gmp_backend_integration.yaml; do
           python3 "$DEPLOY_CONTROL_SCRIPTS/attach_cloud_run_gmp_sidecar.py" \
             --prepare-config \
             --config-env \
@@ -1452,11 +1452,11 @@ runs:
           if [[ "$service" == backend-integration && "${{ inputs.integration_canary }}" == true ]]; then continue; fi
           ingress=backend-1
           if [[ "$service" == backend-integration ]]; then ingress=backend-integration; fi
-          # SCA-6161: backend-sync carries the trial telemetry profile (service + revision
-          # target labels and the aggregate worker RSS family). Backfill and integration keep
-          # the unchanged sync profile.
+          # Backfill uses the shared profile. Sync also exports worker trial telemetry,
+          # and Integration adds revision attribution to the shared scrape settings.
           gmp_config=cloud_run_gmp_sync.yaml
           if [[ "$service" == backend-sync ]]; then gmp_config=cloud_run_gmp_backend_sync.yaml; fi
+          if [[ "$service" == backend-integration ]]; then gmp_config=cloud_run_gmp_backend_integration.yaml; fi
           args=(
             --project="${{ inputs.project_id }}"
             --region="${{ inputs.region }}"
