@@ -720,6 +720,7 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'false', category: ops_kill}
           GO_BATCH_WORKERD_URL: &batch_workerd_url {value: 'https://workerd-intake.internal.omi.me', category: service_discovery}
           GO_BATCH_WORKERD_AUDIENCE: &batch_workerd_audience {value: 'https://workerd-intake.internal.omi.me', category: service_auth}
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
@@ -2214,6 +2215,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'false', category: ops_kill}
           # Same image and main:app as backend, so it serves the same upload handler (SCA-7232).
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
@@ -2606,6 +2608,7 @@ overlay:
         derive_from: backend-integration
         # These logging controls are carried by integration only; strip them from the inherited pump env.
         forbidden_env:
+        - ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF
         - GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
         - GO_BATCH_SESSION_EDGE_KEY
         - GO_BATCH_SESSION_UID_ALLOWLIST
