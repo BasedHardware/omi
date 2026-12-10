@@ -69,6 +69,7 @@ wire.GeneratedCancelFlowOfferResponse _yearlyOffer(String offer, String group, i
     wire.GeneratedCancelFlowOfferResponse(
       experiment: 'cancel-flow-offer',
       arm: 'offer',
+      quoteId: 'shown-quote',
       offer: offer,
       group: group,
       firstYearAmount: 19900,
@@ -154,8 +155,8 @@ void main() {
           asked.add(reason);
           return answer;
         },
-        acceptTestOffer: (reason) async {
-          asked.add('accept:$reason');
+        acceptTestOffer: (reason, quoteId) async {
+          asked.add('accept:$reason:$quoteId');
           return acceptOk;
         },
       ),
@@ -201,7 +202,7 @@ void main() {
     expect(find.text(l10n.cancelOfferConfirmSwitchBody(r'US$16.58', r'US$269.91')), findsOneWidget);
     await tester.tap(find.text(l10n.yearlySwitchTitle));
     await tester.pumpAndSettle();
-    expect(asked.last, 'accept:too_expensive');
+    expect(asked.last, 'accept:too_expensive:shown-quote');
     expect(await result, isFalse);
     expect(usage.cancels, 0);
     expect(usage.refreshes, 1);
@@ -247,6 +248,7 @@ void main() {
     final answer = wire.GeneratedCancelFlowOfferResponse(
       experiment: 'cancel-flow-offer',
       arm: 'offer',
+      quoteId: 'shown-quote',
       offer: 'trial_extension',
       group: 'monthly_trial',
       extensionDays: 14,
@@ -288,6 +290,14 @@ void main() {
     }
     expect(exposures, isEmpty);
     expect(await events(tester, 'Subscription Cancel Offer Shown'), isEmpty);
+  });
+
+  test('incomplete or unsupported yearly terms are never offered', () {
+    final shown = _yearlyOffer('first_year_199', 'paid_yearly', 1924992000).toJson();
+    for (final key in ['quote_id', 'group', 'currency', 'charge_date', 'first_year_amount', 'renewal_amount']) {
+      final incomplete = Map<String, dynamic>.of(shown)..remove(key);
+      expect(CancelFlowTestOffer.fromWire(wire.GeneratedCancelFlowOfferResponse.fromJson(incomplete)), isNull);
+    }
   });
 
   testWidgets('a failed accept keeps the step open and can still cancel', (tester) async {

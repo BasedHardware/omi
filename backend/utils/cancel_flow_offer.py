@@ -28,10 +28,11 @@ idempotency keys, the same scheme as ``utils.retention_offer``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any, Callable, Optional
 
 import stripe
@@ -83,6 +84,13 @@ class Terms:
     currency: str = CURRENCY
     # Not shown: the Stripe objects the write needs.
     yearly_price_id: Optional[str] = None
+    original_unit_amount: Optional[int] = None
+    original_price_id: Optional[str] = None
+
+    def quote_id(self, subscription_id: str, reason: Optional[str]) -> str:
+        # Stable across workers. Both the visible terms and the billed Stripe price belong to this quote.
+        payload = json.dumps([1, subscription_id, reason, asdict(self)], sort_keys=True, separators=(',', ':'))
+        return hashlib.sha256(payload.encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -236,8 +244,12 @@ def evaluate(
     price = _get(items[0], 'price')
     if _get(sub, 'currency') != CURRENCY or _get(price, 'currency') != CURRENCY:
         return None, 'currency'
+    interval_count = _get(_get(price, 'recurring'), 'interval_count')
+    amount = _get(price, 'unit_amount')
+    if type(interval_count) is not int or interval_count != 1 or type(amount) is not int or amount <= 0:
+        return None, 'not_offered'
     prices = _plan_prices()
-    if prices is None or _get(price, 'id') not in prices:
+    if prices is None or _get(price, 'id') != prices[0 if group == 'monthly_trial' else 1]:
         return None, 'not_offered'
     customer_metadata = _get(customer, 'metadata') or {}
     claimed = _get(customer_metadata, offer_redemption.CANCEL_CLAIM)
@@ -250,7 +262,17 @@ def evaluate(
     trial_end = int(_get(sub, 'trial_end') or 0)
     if offer == TRIAL_EXTENSION:
         new_end = trial_end + EXTENSION_DAYS * 86400
-        return Terms(offer=offer, group=group, trial_end=new_end, extension_days=EXTENSION_DAYS), 'eligible'
+        return (
+            Terms(
+                offer=offer,
+                group=group,
+                trial_end=new_end,
+                extension_days=EXTENSION_DAYS,
+                original_unit_amount=amount,
+                original_price_id=_get(price, 'id'),
+            ),
+            'eligible',
+        )
 
     yearly_id = prices[1]
     yearly = price if offer == FIRST_YEAR else yearly_price(yearly_id)
@@ -260,7 +282,8 @@ def evaluate(
         or _get(yearly, 'active') is False
         or _get(yearly, 'currency') != CURRENCY
         or _get(recurring, 'interval') != 'year'
-        or int(_get(recurring, 'interval_count', 1) or 1) != 1
+        or type(_get(recurring, 'interval_count')) is not int
+        or _get(recurring, 'interval_count') != 1
     ):
         return None, 'no_yearly_price'
     renewal = int(_get(yearly, 'unit_amount') or 0)
@@ -287,6 +310,8 @@ def evaluate(
             renewal_amount=renewal,
             charge_date=charge_date,
             yearly_price_id=yearly_id,
+            original_unit_amount=amount,
+            original_price_id=_get(price, 'id'),
         ),
         'eligible',
     )
@@ -357,10 +382,14 @@ def terms_for(subscription_id: Optional[str], reason: Optional[str]) -> tuple[Op
         return None, 'unavailable'
 
 
-def apply_params(sub: Any, terms: Terms) -> dict:
+def _receipt(quote_id: str, reason: Optional[str], offer: str) -> str:
+    return hashlib.sha256(json.dumps([quote_id, reason, offer]).encode()).hexdigest()
+
+
+def apply_params(sub: Any, terms: Terms, receipt: str) -> dict:
     """The one Stripe write for this offer. Never charges now: every change bills at the next invoice."""
     # A cancellation can land after eligibility was read. This write only owns the offer terms.
-    params: dict = {'metadata': {offer_redemption.CANCEL_APPLIED: terms.offer}}
+    params: dict = {'metadata': {offer_redemption.CANCEL_APPLIED: terms.offer, offer_redemption.CANCEL_QUOTE: receipt}}
     if terms.offer == TRIAL_EXTENSION:
         params.update(trial_end=terms.trial_end, proration_behavior='none')
     elif terms.offer == FIRST_YEAR:
@@ -386,6 +415,8 @@ def accept(
     reason: Optional[str],
     resolve: Callable,
     paywall_tests: Callable[[], Optional[dict]],
+    *,
+    quote_id: Optional[str],
 ) -> Terms:
     """Apply this reader's offer once. Raises ValueError(reason) when it is not theirs to take;
     a matching retry returns the stored offer identifier.
@@ -394,6 +425,8 @@ def accept(
     metadata naming this subscription) carries a per-customer idempotency key; the write carries a fixed
     per-subscription key and stamps the subscription, so a retry replays it and never applies twice.
     """
+    if not quote_id:
+        raise ValueError('quote_required')
     _, customer = offer_redemption.retrieve_subscription(subscription_id)
     customer_id = customer['id']
     token = offer_redemption.acquire_lock(customer_id)
@@ -409,10 +442,10 @@ def accept(
                 offer_redemption.STAY_CLAIM
             ):
                 raise ValueError('already_used')
-            # Switching to yearly changes the cohort. Match the stored offer, never re-price the changed plan.
-            requested = (FIRST_YEAR, SWITCH_TO_YEARLY) if reason == TOO_EXPENSIVE else (TRIAL_EXTENSION,)
-            if applied not in requested:
-                raise ValueError('already_used')
+            if applied not in OFFERS or sub['metadata'].get(offer_redemption.CANCEL_QUOTE) != _receipt(
+                quote_id, reason, applied
+            ):
+                raise ValueError('stale_quote')
             return Terms(offer=applied)
         decision = decide(
             uid,
@@ -424,25 +457,52 @@ def accept(
         if decision.arm != OFFER or decision.terms is None:
             raise ValueError('control' if decision.arm == CONTROL else decision.reason)
         terms = decision.terms
+        if terms.quote_id(subscription_id, reason) != quote_id:
+            raise ValueError('stale_quote')
         offer_redemption.hold_lock(customer_id, token)
         offer_redemption.claim(customer_id, subscription_id, offer_redemption.CANCEL_CLAIM)
+        # A claim is a separate network write. Billing terms may have moved while it was in flight.
+        current = stripe.Subscription.retrieve(subscription_id, expand=['items.data.price', 'discounts'])
+        billing_fields = (
+            'id',
+            'customer',
+            'items',
+            'status',
+            'currency',
+            'trial_end',
+            'current_period_end',
+            'schedule',
+            'pending_update',
+            'pause_collection',
+            'collection_method',
+            'discounts',
+            'discount',
+        )
+        if any(current.get(field) != sub.get(field) for field in billing_fields):
+            raise ValueError('stale_quote')
         offer_redemption.hold_lock(customer_id, token)
-        _apply(sub, terms)
+        _apply(sub, terms, _receipt(quote_id, reason, terms.offer))
         return terms
     finally:
         offer_redemption.release_lock(customer_id, token)
 
 
-def _apply(sub: Any, terms: Terms) -> None:
+def _apply(sub: Any, terms: Terms, receipt: str) -> None:
     subscription_id = _get(sub, 'id')
     try:
         stripe.Subscription.modify(
-            subscription_id, idempotency_key=f'cancel-flow-offer-apply-{subscription_id}', **apply_params(sub, terms)
+            subscription_id,
+            idempotency_key=f'cancel-flow-offer-apply-{subscription_id}',
+            **apply_params(sub, terms, receipt),
         )
         return
     except stripe.StripeError as exc:
         logger.warning('cancel flow offer write failed: %s', type(exc).__name__)
         current = stripe.Subscription.retrieve(subscription_id)
-    if _get(_get(current, 'metadata') or {}, offer_redemption.CANCEL_APPLIED) == terms.offer:
+    metadata = _get(current, 'metadata') or {}
+    if (
+        metadata.get(offer_redemption.CANCEL_APPLIED) == terms.offer
+        and metadata.get(offer_redemption.CANCEL_QUOTE) == receipt
+    ):
         return  # the write landed even though the response failed
     raise ValueError('unavailable')

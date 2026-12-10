@@ -325,6 +325,7 @@ class GeneratedRetentionOfferResponse {
   final bool eligible;
   final int percentOff;
   final int? regularAmount;
+  final String? resumeToken;
 
   const GeneratedRetentionOfferResponse({
     this.currency,
@@ -333,6 +334,7 @@ class GeneratedRetentionOfferResponse {
     required this.eligible,
     required this.percentOff,
     this.regularAmount,
+    this.resumeToken,
   });
 
   factory GeneratedRetentionOfferResponse.fromJson(Map<String, dynamic> json) {
@@ -343,6 +345,7 @@ class GeneratedRetentionOfferResponse {
       eligible: _required(_readFieldValue<bool>(_readField(json, const ["eligible"]), "eligible", _readBool, requiredField: true, nullable: false), "eligible"),
       percentOff: _required(_readFieldValue<int>(_readField(json, const ["percent_off"]), "percent_off", _readInt, requiredField: true, nullable: false), "percent_off"),
       regularAmount: _readFieldValue<int>(_readField(json, const ["regular_amount"]), "regular_amount", _readInt, requiredField: false, nullable: true),
+      resumeToken: _readFieldValue<String>(_readField(json, const ["resume_token"]), "resume_token", _readString, requiredField: false, nullable: true),
     );
   }
 
@@ -354,6 +357,7 @@ class GeneratedRetentionOfferResponse {
       'eligible': eligible,
       'percent_off': percentOff,
       'regular_amount': regularAmount,
+      'resume_token': resumeToken,
     };
   }
 }
@@ -368,6 +372,7 @@ class GeneratedCancelFlowOfferResponse {
   final String? group;
   final int? monthlyEquivalentAmount;
   final String? offer;
+  final String? quoteId;
   final int? renewalAmount;
   final int? trialEnd;
 
@@ -381,6 +386,7 @@ class GeneratedCancelFlowOfferResponse {
     this.group,
     this.monthlyEquivalentAmount,
     this.offer,
+    this.quoteId,
     this.renewalAmount,
     this.trialEnd,
   });
@@ -396,6 +402,7 @@ class GeneratedCancelFlowOfferResponse {
       group: _readFieldValue<String>(_readField(json, const ["group"]), "group", _readString, requiredField: false, nullable: true),
       monthlyEquivalentAmount: _readFieldValue<int>(_readField(json, const ["monthly_equivalent_amount"]), "monthly_equivalent_amount", _readInt, requiredField: false, nullable: true),
       offer: _readFieldValue<String>(_readField(json, const ["offer"]), "offer", _readString, requiredField: false, nullable: true),
+      quoteId: _readFieldValue<String>(_readField(json, const ["quote_id"]), "quote_id", _readString, requiredField: false, nullable: true),
       renewalAmount: _readFieldValue<int>(_readField(json, const ["renewal_amount"]), "renewal_amount", _readInt, requiredField: false, nullable: true),
       trialEnd: _readFieldValue<int>(_readField(json, const ["trial_end"]), "trial_end", _readInt, requiredField: false, nullable: true),
     );
@@ -412,6 +419,7 @@ class GeneratedCancelFlowOfferResponse {
       'group': group,
       'monthly_equivalent_amount': monthlyEquivalentAmount,
       'offer': offer,
+      'quote_id': quoteId,
       'renewal_amount': renewalAmount,
       'trial_end': trialEnd,
     };
@@ -419,20 +427,24 @@ class GeneratedCancelFlowOfferResponse {
 }
 
 class GeneratedCancelFlowOfferRequest {
+  final String? quoteId;
   final String? reason;
 
   const GeneratedCancelFlowOfferRequest({
+    this.quoteId,
     this.reason,
   });
 
   factory GeneratedCancelFlowOfferRequest.fromJson(Map<String, dynamic> json) {
     return GeneratedCancelFlowOfferRequest(
+      quoteId: _readFieldValue<String>(_readField(json, const ["quote_id"]), "quote_id", _readString, requiredField: false, nullable: true),
       reason: _readFieldValue<String>(_readField(json, const ["reason"]), "reason", _readString, requiredField: false, nullable: true),
     );
   }
 
   Map<String, dynamic> toJson() {
     return {
+      'quote_id': quoteId,
       'reason': reason,
     };
   }
