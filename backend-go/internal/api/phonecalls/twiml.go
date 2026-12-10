@@ -54,12 +54,23 @@ func (s *Service) TwiML(ctx context.Context, call apix.Call, request twimlReques
 	switch {
 	case err != nil:
 		return "", refused(err)
-	case !quota.HasAccess():
+	case !quota.HasAccess() && !s.holdsSlot(ctx, call, quota, request.callSID):
 		return rules.Say(rules.SayLimitReached), nil
 	case !rules.DestinationAllowed(quota, to):
 		return rules.Say(rules.SayDestinationBlocked), nil
 	}
 	return s.dial(ctx, call, quota, caller, to, request.callSID)
+}
+
+// holdsSlot reports whether this call already holds one of the month's slots: Twilio asking
+// again about a call that took the last slot is answered as it was the first time. A
+// counter that cannot be read holds nothing.
+func (s *Service) holdsSlot(ctx context.Context, call apix.Call, quota rules.Quota, callSID string) bool {
+	if !rules.NeedsReservation(quota) || callSID == "" {
+		return false
+	}
+	held, err := s.ports.Usage.Holds(ctx, call, callSID)
+	return err == nil && held
 }
 
 // dial is the last two checks before the dial instruction: the caller id must still be

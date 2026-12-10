@@ -49,7 +49,7 @@ func TestRoutesAreThePythonRoutesEachWithAFullPolicy(t *testing.T) {
 
 func TestReasonsAreDeclaredOnce(t *testing.T) {
 	t.Parallel()
-	seen := map[apix.Reason]bool{}
+	seen := make(map[apix.Reason]bool)
 	for _, reason := range append(phonecalls.Reasons(), apix.ShellReasons()...) {
 		if seen[reason] {
 			t.Errorf("reason %q is declared twice, or is one of the shell's", reason)
@@ -269,7 +269,7 @@ func TestRemoveDeletesAtTwilioFirstAndKeepsTheRecordWhenThatFails(t *testing.T) 
 		t.Fatal("the record stays while Twilio still has the caller id")
 	}
 	w = &world{plan: paid(), record: phonecalls.Record{ID: "pn-1"}}
-	if _, err := w.request(t, "DELETE", removeRoute, in); err != nil || !slices.Equal(w.log, []string{"delete record pn-1"}) {
+	if _, err = w.request(t, "DELETE", removeRoute, in); err != nil || !slices.Equal(w.log, []string{"delete record pn-1"}) {
 		t.Fatalf("a record with no sid is deleted without asking Twilio: %v, %v", err, w.log)
 	}
 	w = &world{plan: paid(), recordErr: phonecalls.ErrNumberNotFound}

@@ -97,25 +97,25 @@ func (s *Service) place(ctx context.Context, call apix.Call, phone, operation st
 	result, err := s.ports.Provider.StartValidation(ctx, call, phone)
 	switch {
 	case err == nil:
-		if err := s.ports.Claims.Placed(ctx, call, phone, operation, result); err != nil {
-			return Validation{}, refused(err)
+		if recordErr := s.ports.Claims.Placed(ctx, call, phone, operation, result); recordErr != nil {
+			return Validation{}, refused(recordErr)
 		}
 		return result, nil
 	case errors.Is(err, ErrProviderAlreadyValidating):
-		if err := s.ports.Claims.Withdraw(ctx, call, phone, operation); err != nil {
-			return Validation{}, refused(err)
+		if withdrawErr := s.ports.Claims.Withdraw(ctx, call, phone, operation); withdrawErr != nil {
+			return Validation{}, refused(withdrawErr)
 		}
-		_, registered, err := s.ports.Provider.CallerID(ctx, call, phone)
+		_, registered, lookupErr := s.ports.Provider.CallerID(ctx, call, phone)
 		switch {
-		case err != nil:
-			return Validation{}, refused(err)
+		case lookupErr != nil:
+			return Validation{}, refused(lookupErr)
 		case registered:
 			return Validation{}, refusal(statusConflict, ReasonNumberRegistered, detailRegistered)
 		}
 		return Validation{}, refusal(statusConflict, ReasonVerificationInProgress, detailInProgress)
 	case errors.Is(err, ErrProviderRefused):
-		if err := s.ports.Claims.Withdraw(ctx, call, phone, operation); err != nil {
-			return Validation{}, refused(err)
+		if withdrawErr := s.ports.Claims.Withdraw(ctx, call, phone, operation); withdrawErr != nil {
+			return Validation{}, refused(withdrawErr)
 		}
 		return Validation{}, refusal(statusInternal, ReasonVerificationFailed, detailVerifyFailed)
 	case errors.Is(err, ErrProviderUnavailable):

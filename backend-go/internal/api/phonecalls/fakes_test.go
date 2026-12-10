@@ -21,8 +21,6 @@ const (
 
 func at() time.Time { return time.Date(2026, 12, 10, 21, 38, 49, 0, time.UTC) }
 
-func whole(n int64) *int64 { return &n }
-
 // world is every port of the unit as one scripted stand-in. It records the calls that
 // leave the process in order, so a test can assert what was done and what was not.
 type world struct {
@@ -34,6 +32,7 @@ type world struct {
 	used       int64
 	usedErr    error
 	reserved   bool
+	holds      bool
 	reserveErr error
 
 	begun     phonecalls.Beginning
@@ -66,7 +65,7 @@ type world struct {
 func paid() rules.Plan { return rules.Plan{Profile: rules.ProfilePaid} }
 
 func free(limit int64) rules.Plan {
-	return rules.Plan{Profile: rules.ProfileFree, Defaults: rules.Limits{MonthlyCalls: whole(limit), MaxDurationSeconds: whole(300)}}
+	return rules.Plan{Profile: rules.ProfileFree, Defaults: rules.Limits{MonthlyCalls: new(int64(limit)), MaxDurationSeconds: new(int64(300))}}
 }
 
 func (w *world) note(entry string) { w.log = append(w.log, entry) }
@@ -81,6 +80,8 @@ func (w *world) Reserve(_ context.Context, _ apix.Call, callSID string, _ int64,
 	w.note("reserve " + callSID)
 	return w.reserved, w.reserveErr
 }
+
+func (w *world) Holds(context.Context, apix.Call, string) (bool, error) { return w.holds, nil }
 
 func (w *world) Begin(_ context.Context, _ apix.Call, number, _ string, _ time.Time) (phonecalls.Beginning, error) {
 	w.note("begin " + number)

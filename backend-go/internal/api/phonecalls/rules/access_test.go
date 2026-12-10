@@ -9,10 +9,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/phonecalls/rules"
 )
 
-func whole(n int64) *int64 { return &n }
-
 func freePlan() rules.Plan {
-	return rules.Plan{Profile: rules.ProfileFree, Defaults: rules.Limits{MonthlyCalls: whole(0), MaxDurationSeconds: whole(300)}}
+	return rules.Plan{Profile: rules.ProfileFree, Defaults: rules.Limits{MonthlyCalls: new(int64(0)), MaxDurationSeconds: new(int64(300))}}
 }
 
 func paidPlan() rules.Plan { return rules.Plan{Profile: rules.ProfilePaid} }
@@ -31,7 +29,7 @@ func TestEffectiveOverlaysOnlyTheKnownFieldsOfThePlansOwnProfile(t *testing.T) {
 			map[string]any{"paid_plan": map[string]any{"monthly_call_limit": int64(9)}}, freePlan().Defaults},
 		"a sent field replaces the catalog value and the others stay": {freePlan(),
 			map[string]any{"free_plan": map[string]any{"monthly_call_limit": int64(3)}},
-			rules.Limits{MonthlyCalls: whole(3), MaxDurationSeconds: whole(300)}},
+			rules.Limits{MonthlyCalls: new(int64(3)), MaxDurationSeconds: new(int64(300))}},
 		"a null clears a limit": {freePlan(),
 			map[string]any{"free_plan": map[string]any{"max_duration_seconds": nil, "monthly_call_limit": nil}},
 			rules.Limits{}},
@@ -40,10 +38,10 @@ func TestEffectiveOverlaysOnlyTheKnownFieldsOfThePlansOwnProfile(t *testing.T) {
 		"an override that is not a map is ignored": {freePlan(), map[string]any{"free_plan": "3"}, freePlan().Defaults},
 		"a whole float is a whole number": {paidPlan(),
 			map[string]any{"paid_plan": map[string]any{"max_duration_seconds": float64(600)}},
-			rules.Limits{MaxDurationSeconds: whole(600)}},
+			rules.Limits{MaxDurationSeconds: new(int64(600))}},
 		"countries are taken as listed": {freePlan(),
 			map[string]any{"free_plan": map[string]any{"allowed_countries": []any{"us", "GB"}}},
-			rules.Limits{MonthlyCalls: whole(0), MaxDurationSeconds: whole(300), AllowedCountries: []string{"us", "GB"}}},
+			rules.Limits{MonthlyCalls: new(int64(0)), MaxDurationSeconds: new(int64(300)), AllowedCountries: []string{"us", "GB"}}},
 		"null countries mean no allowlist": {freePlan(),
 			map[string]any{"free_plan": map[string]any{"allowed_countries": nil}}, freePlan().Defaults},
 	} {
@@ -76,13 +74,13 @@ func TestTheGateAdmitsPaidPlansAndFreePlansWithCallsLeft(t *testing.T) {
 		quota rules.Quota
 		want  rules.Access
 	}{
-		"a paid plan always passes":                           {rules.Quota{Paid: true, MonthlyLimit: whole(0), Used: 99}, rules.AccessGranted},
+		"a paid plan always passes":                           {rules.Quota{Paid: true, MonthlyLimit: new(int64(0)), Used: 99}, rules.AccessGranted},
 		"a free plan with no limit passes":                    {rules.Quota{}, rules.AccessGranted},
-		"a free plan with calls left passes":                  {rules.Quota{MonthlyLimit: whole(3), Used: 2}, rules.AccessGranted},
-		"a free plan at its limit is exhausted":               {rules.Quota{MonthlyLimit: whole(3), Used: 3}, rules.AccessExhausted},
-		"a free plan past its limit is exhausted":             {rules.Quota{MonthlyLimit: whole(3), Used: 7}, rules.AccessExhausted},
-		"a free plan with a zero limit needs a paid plan":     {rules.Quota{MonthlyLimit: whole(0)}, rules.AccessPaidOnly},
-		"a free plan with a negative limit needs a paid plan": {rules.Quota{MonthlyLimit: whole(-1)}, rules.AccessPaidOnly},
+		"a free plan with calls left passes":                  {rules.Quota{MonthlyLimit: new(int64(3)), Used: 2}, rules.AccessGranted},
+		"a free plan at its limit is exhausted":               {rules.Quota{MonthlyLimit: new(int64(3)), Used: 3}, rules.AccessExhausted},
+		"a free plan past its limit is exhausted":             {rules.Quota{MonthlyLimit: new(int64(3)), Used: 7}, rules.AccessExhausted},
+		"a free plan with a zero limit needs a paid plan":     {rules.Quota{MonthlyLimit: new(int64(0))}, rules.AccessPaidOnly},
+		"a free plan with a negative limit needs a paid plan": {rules.Quota{MonthlyLimit: new(int64(-1))}, rules.AccessPaidOnly},
 	} {
 		if got := rules.Gate(c.quota); got != c.want || c.quota.HasAccess() != (c.want == rules.AccessGranted) {
 			t.Errorf("%s: Gate = %v, want %v", name, got, c.want)
@@ -113,8 +111,8 @@ func TestADestinationIsAllowedOnPaidPlansAndInsideAFreePlansAllowlist(t *testing
 
 func TestOnlyAFreePlanWithAFiniteLimitReservesAndASlotIsKeptOnlyWithinTheLimit(t *testing.T) {
 	t.Parallel()
-	if rules.NeedsReservation(rules.Quota{Paid: true, MonthlyLimit: whole(3)}) || rules.NeedsReservation(rules.Quota{}) ||
-		!rules.NeedsReservation(rules.Quota{MonthlyLimit: whole(3)}) {
+	if rules.NeedsReservation(rules.Quota{Paid: true, MonthlyLimit: new(int64(3))}) || rules.NeedsReservation(rules.Quota{}) ||
+		!rules.NeedsReservation(rules.Quota{MonthlyLimit: new(int64(3))}) {
 		t.Fatal("only a free plan with a finite limit reserves")
 	}
 	for name, c := range map[string]struct {
@@ -139,9 +137,9 @@ func TestTheTimeLimitIsThePlansPositiveMaximumOrNone(t *testing.T) {
 		want  int64
 	}{
 		"no maximum is no limit":       {rules.Quota{}, 0},
-		"a zero maximum is no limit":   {rules.Quota{MaxDurationSeconds: whole(0)}, 0},
-		"a negative maximum is none":   {rules.Quota{MaxDurationSeconds: whole(-5)}, 0},
-		"a positive maximum is itself": {rules.Quota{MaxDurationSeconds: whole(300)}, 300},
+		"a zero maximum is no limit":   {rules.Quota{MaxDurationSeconds: new(int64(0))}, 0},
+		"a negative maximum is none":   {rules.Quota{MaxDurationSeconds: new(int64(-5))}, 0},
+		"a positive maximum is itself": {rules.Quota{MaxDurationSeconds: new(int64(300))}, 300},
 	} {
 		if got := rules.TimeLimit(c.quota); got != c.want {
 			t.Errorf("%s: TimeLimit = %d", name, got)
@@ -166,7 +164,7 @@ func TestTheMonthsCounterKeyAndResetFollowTheUTCMonth(t *testing.T) {
 	if got := rules.ResetEpoch(eastern); got != time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC).Unix() {
 		t.Fatalf("reset = %d", got)
 	}
-	quota := rules.NewQuota(rules.ProfileFree, rules.Limits{MonthlyCalls: whole(2)}, 1, december)
+	quota := rules.NewQuota(rules.ProfileFree, rules.Limits{MonthlyCalls: new(int64(2))}, 1, december)
 	if quota.Paid || quota.Used != 1 || *quota.MonthlyLimit != 2 || quota.ResetAt != rules.ResetEpoch(december) {
 		t.Fatalf("quota = %+v", quota)
 	}

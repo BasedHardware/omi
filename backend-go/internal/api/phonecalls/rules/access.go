@@ -48,60 +48,58 @@ func Effective(plan Plan, config map[string]any) (Limits, error) {
 	if !isMap {
 		return limits, nil
 	}
-	var err error
+	valid := true
 	if value, present := override["monthly_call_limit"]; present {
-		if limits.MonthlyCalls, err = wholeOrNil(value); err != nil {
-			return Limits{}, err
-		}
+		limits.MonthlyCalls, valid = wholeOrNone(value, valid)
 	}
 	if value, present := override["max_duration_seconds"]; present {
-		if limits.MaxDurationSeconds, err = wholeOrNil(value); err != nil {
-			return Limits{}, err
-		}
+		limits.MaxDurationSeconds, valid = wholeOrNone(value, valid)
 	}
 	if value, present := override["allowed_countries"]; present {
-		if limits.AllowedCountries, err = countryList(value); err != nil {
-			return Limits{}, err
-		}
+		limits.AllowedCountries, valid = countryList(value, valid)
+	}
+	if !valid {
+		return Limits{}, ErrConfigMalformed
 	}
 	return limits, nil
 }
 
-func wholeOrNil(value any) (*int64, error) {
+// wholeOrNone reads an override number: nil for a stored null, the number when it is
+// whole. valid stays true only when it was true and the value is one of those.
+func wholeOrNone(value any, valid bool) (*int64, bool) {
 	switch typed := value.(type) {
 	case nil:
-		return nil, nil
+		return nil, valid
 	case int64:
-		return &typed, nil
+		return &typed, valid
 	case int:
-		whole := int64(typed)
-		return &whole, nil
+		return new(int64(typed)), valid
 	case float64:
 		if typed == math.Trunc(typed) && math.Abs(typed) < 1<<53 {
-			whole := int64(typed)
-			return &whole, nil
+			return new(int64(typed)), valid
 		}
 	}
-	return nil, ErrConfigMalformed
+	return nil, false
 }
 
-func countryList(value any) ([]string, error) {
+// countryList reads an override allowlist: a list of strings, or a stored null for none.
+func countryList(value any, valid bool) ([]string, bool) {
 	if value == nil {
-		return nil, nil
+		return nil, valid
 	}
 	items, isList := value.([]any)
 	if !isList {
-		return nil, ErrConfigMalformed
+		return nil, false
 	}
 	countries := make([]string, 0, len(items))
 	for _, item := range items {
 		country, isText := item.(string)
 		if !isText {
-			return nil, ErrConfigMalformed
+			return nil, false
 		}
 		countries = append(countries, country)
 	}
-	return countries, nil
+	return countries, valid
 }
 
 // Quota is what one request knows about the caller's right to place calls.

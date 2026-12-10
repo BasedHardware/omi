@@ -69,6 +69,8 @@ type Usage interface {
 	// Reserve spends one of the month's slots for the call and reports whether it holds
 	// one. A call that already asked gets its first answer and spends nothing more.
 	Reserve(ctx context.Context, call apix.Call, callSID string, limit int64, now time.Time) (bool, error)
+	// Holds reports whether the call already holds a slot from an earlier request.
+	Holds(ctx context.Context, call apix.Call, callSID string) (bool, error)
 }
 
 // Entitlements resolves the caller's valid plan. The rule belongs to the billing unit.

@@ -12,9 +12,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/phonecalls/rules"
 )
 
-// tokenHeader is the access token's header as PyJWT writes it for the Twilio SDK: keys
+// jwtHeader is the access JWT's header as PyJWT writes it for the Twilio SDK: keys
 // sorted, no spaces.
-const tokenHeader = `{"alg":"HS256","cty":"twilio-fpa;v=1","typ":"JWT"}`
+const jwtHeader = `{"alg":"HS256","cty":"twilio-fpa;v=1","typ":"JWT"}`
 
 // AccessToken mints the token the client SDK presents to Twilio to place calls through the
 // TwiML application as identity: an HS256 JWT with a voice grant for outgoing calls only,
@@ -33,7 +33,7 @@ func (c *Client) AccessToken(identity string, now time.Time) (string, error) {
 	payload.WriteString(`,"nbf":` + strconv.FormatInt(issued, 10))
 	payload.WriteString(`,"sub":` + jsonString(c.cfg.AccountSID) + `}`)
 	encoding := base64.RawURLEncoding
-	signing := encoding.EncodeToString([]byte(tokenHeader)) + "." + encoding.EncodeToString([]byte(payload.String()))
+	signing := encoding.EncodeToString([]byte(jwtHeader)) + "." + encoding.EncodeToString([]byte(payload.String()))
 	mac := hmac.New(sha256.New, []byte(c.cfg.APIKeySecret))
 	if _, err := mac.Write([]byte(signing)); err != nil {
 		return "", err
@@ -46,7 +46,8 @@ func jsonString(s string) string {
 	const hexDigits = "0123456789abcdef"
 	var b strings.Builder
 	b.WriteByte('"')
-	escape := func(unit uint16) {
+	// escape writes one UTF-16 code unit, which is below 0x10000 by construction.
+	escape := func(unit rune) {
 		b.WriteString(`\u`)
 		for shift := 12; shift >= 0; shift -= 4 {
 			b.WriteByte(hexDigits[unit>>shift&0xf])
@@ -68,15 +69,15 @@ func jsonString(s string) string {
 		case r == '\f':
 			b.WriteString(`\f`)
 		case r < 0x20:
-			escape(uint16(r))
+			escape(r)
 		case r < 0x80:
 			b.WriteRune(r)
 		case r > 0xffff:
 			high, low := utf16.EncodeRune(r)
-			escape(uint16(high))
-			escape(uint16(low))
+			escape(high)
+			escape(low)
 		default:
-			escape(uint16(r))
+			escape(r)
 		}
 	}
 	b.WriteByte('"')

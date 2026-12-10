@@ -21,7 +21,7 @@ type checkedWire struct {
 	PhoneNumberID *string `json:"phone_number_id"`
 }
 
-// numberWire is PhoneNumberResponse.
+// numberWire is PhoneNumberResponse. Its fields are Number's, in Number's order.
 type numberWire struct {
 	ID           string  `json:"id"`
 	PhoneNumber  string  `json:"phone_number"`
@@ -102,8 +102,7 @@ func encodeChecked(c Checked) apix.Output {
 func encodeNumbers(numbers []Number) apix.Output {
 	wire := numbersWire{Numbers: make([]numberWire, 0, len(numbers))}
 	for _, n := range numbers {
-		wire.Numbers = append(wire.Numbers, numberWire{ID: n.ID, PhoneNumber: n.PhoneNumber,
-			FriendlyName: n.FriendlyName, VerifiedAt: n.VerifiedAt, IsPrimary: n.IsPrimary})
+		wire.Numbers = append(wire.Numbers, numberWire(n))
 	}
 	return apix.Output{Body: wire}
 }

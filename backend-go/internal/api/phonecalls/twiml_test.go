@@ -114,6 +114,24 @@ func TestTheTwiMLSaysWhyItDoesNotDialAndStopsAtTheFirstReason(t *testing.T) {
 	}
 }
 
+func TestTwilioAskingAgainAboutACallThatHoldsASlotIsAnsweredAsBefore(t *testing.T) {
+	t.Parallel()
+	// The call took the month's last slot; Twilio asks again about the same call.
+	w := &world{signatureOK: true, plan: free(3), used: 3, holds: true, reserved: true, primary: phone, hasPrimary: true, verified: true}
+	got, err := w.twiml(t, twilioForm)
+	if err != nil || got.body != rules.Dial(phone, "+15550100002", 300) {
+		t.Fatalf("the call that holds a slot is dialled: %s, %v", got.body, err)
+	}
+	w.holds = false
+	if got, err := w.twiml(t, twilioForm); err != nil || got.body != rules.Say(rules.SayLimitReached) {
+		t.Fatalf("a call that holds none is refused: %s, %v", got.body, err)
+	}
+	w = &world{signatureOK: true, plan: free(0), holds: true, primary: phone, hasPrimary: true, verified: true}
+	if got, err := w.twiml(t, "To=%2B15550100002&From=uid-test-1"); err != nil || got.body != rules.Say(rules.SayLimitReached) {
+		t.Fatalf("a request that names no call holds nothing: %s, %v", got.body, err)
+	}
+}
+
 func TestTheTwiMLFailsLoudlyWhenItCannotDecide(t *testing.T) {
 	t.Parallel()
 	w := &world{signatureOK: true, plan: paid(), primaryErr: phonecalls.ErrNumberUnreadable}

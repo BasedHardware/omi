@@ -42,7 +42,11 @@ type stub struct {
 }
 
 func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	body, _ := io.ReadAll(r.Body)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "unreadable request", http.StatusBadRequest)
+		return
+	}
 	user, password, _ := r.BasicAuth()
 	s.mu.Lock()
 	s.requests = append(s.requests, seen{r.Method, r.URL.RequestURI(), string(body), r.Header.Get("Content-Type"), user, password})
@@ -50,7 +54,9 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_, _ = io.WriteString(w, answer)
+	if _, err := io.WriteString(w, answer); err != nil {
+		return
+	}
 }
 
 func fixture(t *testing.T, name string) string {
