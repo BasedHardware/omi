@@ -1,0 +1,24 @@
+# listen: the listen edge stream family
+
+`listend` sits between a `/v4/listen` client and the Python handler. A session is either
+**passthrough** (bytes relayed both ways, never parsed) or **edge** (audio decoded and sent to
+Python as LEP1 batches). The wire contract is
+[`docs/contracts/listen-edge-v1.md`](../../../docs/contracts/listen-edge-v1.md).
+
+This is a stream family (`internal/stream/<family>`): a long-lived socket session with no queue
+job. It does no I/O, and its ports, when they arrive, take this package's `Session` token
+instead of a queue capability (see `tools/archcheck/stream.go`).
+
+| Package | Holds |
+| --- | --- |
+| `listen` | the rollout cohort; later the session, its ports and `Session` |
+| [`lep`](lep/README.md) | the LEP1 codec and `edge_control` parsing |
+| [`rules`](rules/README.md) | admission, flush, close and client-text decisions as pure functions |
+
+| Rule | Test |
+| --- | --- |
+| `bucket(uid, "listend_edge_v1")` is SHA-256 of `salt:uid`, first 4 bytes big-endian, / 2^32 × 100: the backend's `config.policy.batch.cohort_bucket`, bit for bit on the golden values | `TestTheCohortBucketMatchesPythonBitForBit` |
+| A user is in the cohort when the bucket is below the percent | `TestACohortAdmitsBelowThePercentOnly` |
+
+The bucket lives here, not in `rules`, because SHA-256 is outside the rules allowlist; keeping
+Python's existing hash beats widening that list.

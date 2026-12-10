@@ -14680,6 +14680,16 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Anual: $monthly/lună în primul an';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Facturat anual: $price primul an, apoi $yearly pe an';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Același plan, plătit o dată pe an';
 
   @override
@@ -14691,10 +14701,23 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Primul an';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/lună, $price pe an';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'De plată azi';
 
   @override
   String get yearlySwitchRenews => 'Se reînnoiește';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date la $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Include credit pentru restul acestei luni.';
@@ -16096,7 +16119,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get homeLockedSubtitle => 'Păstrate în siguranță · deblochează pentru a citi';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Păstrate în siguranță până la reînnoirea limitei';
+  String get homeLockedSubtitleNoPlans => 'Păstrate în siguranță · treci la un plan superior pentru procesare';
 
   @override
   String get homeTakingLonger => 'Durează mai mult decât de obicei';
@@ -17244,4 +17267,13 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Calendar sincronizat';
+
+  @override
+  String get captureCheckSttKey => 'Verifică cheia API';
+
+  @override
+  String get captureSttAudioRefused => 'O parte din audio nu a fost transcris';
+
+  @override
+  String get capturePhoneWarm => 'Telefon cald, pauză';
 }

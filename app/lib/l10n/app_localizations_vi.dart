@@ -14618,6 +14618,16 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Theo năm: $monthly/tháng năm đầu';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Thanh toán theo năm: năm đầu $price, sau đó $yearly mỗi năm';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Cùng gói, thanh toán mỗi năm một lần';
 
   @override
@@ -14629,10 +14639,23 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Năm đầu';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/tháng, $price mỗi năm';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Thanh toán hôm nay';
 
   @override
   String get yearlySwitchRenews => 'Gia hạn';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date với giá $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Đã gồm khoản tín dụng cho phần còn lại của tháng này.';
@@ -16028,7 +16051,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get homeLockedSubtitle => 'Được lưu an toàn · Mở khóa để đọc';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Được lưu an toàn cho đến khi hạn mức của bạn được đặt lại';
+  String get homeLockedSubtitleNoPlans => 'Được lưu trữ an toàn · Nâng cấp để xử lý';
 
   @override
   String get homeTakingLonger => 'Mất lâu hơn bình thường';
@@ -17169,4 +17192,13 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Đã đồng bộ lịch';
+
+  @override
+  String get captureCheckSttKey => 'Kiểm tra khóa API';
+
+  @override
+  String get captureSttAudioRefused => 'Một phần âm thanh chưa được phiên âm';
+
+  @override
+  String get capturePhoneWarm => 'Điện thoại nóng, tạm dừng';
 }

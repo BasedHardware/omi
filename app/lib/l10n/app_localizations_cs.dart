@@ -14619,6 +14619,16 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Ročně: $monthly/měs. první rok';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Účtováno ročně: $price za první rok, pak $yearly ročně';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Stejný plán, platba jednou ročně';
 
   @override
@@ -14630,10 +14640,23 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'První rok';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/měs., $price ročně';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'K úhradě dnes';
 
   @override
   String get yearlySwitchRenews => 'Obnovení';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date za $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Zahrnuje kredit za zbytek tohoto měsíce.';
@@ -16025,7 +16048,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get homeLockedSubtitle => 'Bezpečně uloženo · odemkněte pro čtení';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Bezpečně uloženo, dokud se váš limit neobnoví';
+  String get homeLockedSubtitleNoPlans => 'Bezpečně uloženy · upgradujte ke zpracování';
 
   @override
   String get homeTakingLonger => 'Trvá to déle než obvykle';
@@ -17163,4 +17186,13 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalendář synchronizován';
+
+  @override
+  String get captureCheckSttKey => 'Zkontrolovat klíč API';
+
+  @override
+  String get captureSttAudioRefused => 'Část zvuku bez přepisu';
+
+  @override
+  String get capturePhoneWarm => 'Telefon se zahřál, pauza';
 }

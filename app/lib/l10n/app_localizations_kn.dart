@@ -14666,6 +14666,16 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'ವಾರ್ಷಿಕ: ಮೊದಲ ವರ್ಷ ತಿಂಗಳಿಗೆ $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'ವಾರ್ಷಿಕ ಬಿಲ್: ಮೊದಲ ವರ್ಷ $price, ನಂತರ ವರ್ಷಕ್ಕೆ $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'ಅದೇ ಯೋಜನೆ, ವರ್ಷಕ್ಕೊಮ್ಮೆ ಪಾವತಿ';
 
   @override
@@ -14677,10 +14687,23 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'ಮೊದಲ ವರ್ಷ';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return 'ತಿಂಗಳಿಗೆ $monthly, ವರ್ಷಕ್ಕೆ $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'ಇಂದು ಪಾವತಿ';
 
   @override
   String get yearlySwitchRenews => 'ನವೀಕರಣ';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'ಈ ತಿಂಗಳ ಉಳಿದ ಅವಧಿಯ ಕ್ರೆಡಿಟ್ ಒಳಗೊಂಡಿದೆ.';
@@ -16078,7 +16101,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get homeLockedSubtitle => 'ಸುರಕ್ಷಿತವಾಗಿ ಇರಿಸಲಾಗಿದೆ · ಓದಲು ಅನ್‌ಲಾಕ್ ಮಾಡಿ';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'ನಿಮ್ಮ ಮಿತಿ ಮರುಹೊಂದಿಸುವವರೆಗೆ ಸುರಕ್ಷಿತವಾಗಿ ಇರಿಸಲಾಗಿದೆ';
+  String get homeLockedSubtitleNoPlans => 'ಸುರಕ್ಷಿತವಾಗಿದೆ · ಪ್ರಕ್ರಿಯೆಗೆ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ';
 
   @override
   String get homeTakingLonger => 'ಸಾಮಾನ್ಯಕ್ಕಿಂತ ಹೆಚ್ಚು ಸಮಯ ತೆಗೆದುಕೊಳ್ಳುತ್ತಿದೆ';
@@ -17224,4 +17247,13 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'ಕ್ಯಾಲೆಂಡರ್ ಸಿಂಕ್ ಆಗಿದೆ';
+
+  @override
+  String get captureCheckSttKey => 'API ಕೀ ಪರಿಶೀಲಿಸಿ';
+
+  @override
+  String get captureSttAudioRefused => 'ಕೆಲವು ಆಡಿಯೋ ಪ್ರತಿಲಿಪಿಗೊಂಡಿಲ್ಲ';
+
+  @override
+  String get capturePhoneWarm => 'ಫೋನ್ ಬಿಸಿಯಾಗಿದೆ, ವಿರಾಮ';
 }

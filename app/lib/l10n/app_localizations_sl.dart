@@ -14644,6 +14644,16 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Letno: $monthly/mes. prvo leto';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Obračun letno: $price za prvo leto, nato $yearly na leto';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Isti paket, plačilo enkrat na leto';
 
   @override
@@ -14655,10 +14665,23 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Prvo leto';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mes., $price letno';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Za plačilo danes';
 
   @override
   String get yearlySwitchRenews => 'Podaljšanje';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date za $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Vključuje dobropis za preostanek tega meseca.';
@@ -16053,7 +16076,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get homeLockedSubtitle => 'Varno shranjeno · odklenite za branje';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Varno shranjeno, dokler se vaša omejitev ne obnovi';
+  String get homeLockedSubtitleNoPlans => 'Varno shranjeni · nadgradi za obdelavo';
 
   @override
   String get homeTakingLonger => 'Traja dlje kot običajno';
@@ -17194,4 +17217,13 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Koledar je sinhroniziran';
+
+  @override
+  String get captureCheckSttKey => 'Preverite ključ API';
+
+  @override
+  String get captureSttAudioRefused => 'Del zvoka ni prepisan';
+
+  @override
+  String get capturePhoneWarm => 'Telefon se segreva, premor';
 }

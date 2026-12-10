@@ -14632,6 +14632,16 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Tahunan: $monthly/bln di tahun pertama';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Ditagih tahunan: $price untuk tahun pertama, lalu $yearly per tahun';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Paket yang sama, dibayar setahun sekali';
 
   @override
@@ -14643,10 +14653,23 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Tahun pertama';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/bln, $price per tahun';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Dibayar hari ini';
 
   @override
   String get yearlySwitchRenews => 'Diperpanjang';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date seharga $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Termasuk kredit untuk sisa bulan ini.';
@@ -16042,7 +16065,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get homeLockedSubtitle => 'Tersimpan aman · buka kunci untuk membaca';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Tersimpan aman hingga kuota Anda direset';
+  String get homeLockedSubtitleNoPlans => 'Tersimpan aman · upgrade paket untuk memprosesnya';
 
   @override
   String get homeTakingLonger => 'Memakan waktu lebih lama dari biasanya';
@@ -17189,4 +17212,13 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalender tersinkronisasi';
+
+  @override
+  String get captureCheckSttKey => 'Periksa kunci API';
+
+  @override
+  String get captureSttAudioRefused => 'Sebagian audio tidak ditranskripsi';
+
+  @override
+  String get capturePhoneWarm => 'Ponsel hangat, dijeda';
 }

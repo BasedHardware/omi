@@ -14630,6 +14630,16 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Årsvis: $monthly/mån det första året';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Faktureras årsvis: $price första året, sedan $yearly per år';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Samma abonnemang, betalas en gång om året';
 
   @override
@@ -14641,10 +14651,23 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Första året';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mån, $price per år';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Att betala i dag';
 
   @override
   String get yearlySwitchRenews => 'Förnyas';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date för $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Inkluderar kredit för resten av månaden.';
@@ -16036,7 +16059,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get homeLockedSubtitle => 'Sparas säkert · lås upp för att läsa';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Sparas säkert tills din gräns nollställs';
+  String get homeLockedSubtitleNoPlans => 'Förvaras säkert · uppgradera för att bearbeta';
 
   @override
   String get homeTakingLonger => 'Tar längre tid än vanligt';
@@ -17181,4 +17204,13 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalendern är synkroniserad';
+
+  @override
+  String get captureCheckSttKey => 'Kontrollera API-nyckeln';
+
+  @override
+  String get captureSttAudioRefused => 'En del ljud har inte transkriberats';
+
+  @override
+  String get capturePhoneWarm => 'Telefonen är varm, pausar';
 }

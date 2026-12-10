@@ -14660,6 +14660,16 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Jaarlijks: $monthly/mnd het eerste jaar';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Jaarlijks gefactureerd: $price het eerste jaar, daarna $yearly per jaar';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Hetzelfde abonnement, één keer per jaar betaald';
 
   @override
@@ -14671,10 +14681,23 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Eerste jaar';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mnd, $price per jaar';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Vandaag te betalen';
 
   @override
   String get yearlySwitchRenews => 'Verlengt';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date voor $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Inclusief tegoed voor de rest van deze maand.';
@@ -16071,7 +16094,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get homeLockedSubtitle => 'Veilig bewaard · ontgrendel om te lezen';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Veilig bewaard tot je limiet opnieuw wordt ingesteld';
+  String get homeLockedSubtitleNoPlans => 'Veilig bewaard · upgrade om te verwerken';
 
   @override
   String get homeTakingLonger => 'Duurt langer dan gebruikelijk';
@@ -17220,4 +17243,13 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Agenda gesynchroniseerd';
+
+  @override
+  String get captureCheckSttKey => 'API-sleutel controleren';
+
+  @override
+  String get captureSttAudioRefused => 'Deel van de audio niet getranscribeerd';
+
+  @override
+  String get capturePhoneWarm => 'Telefoon warm, gepauzeerd';
 }

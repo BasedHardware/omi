@@ -14716,6 +14716,16 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Ετήσια: $monthly/μήνα τον πρώτο χρόνο';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Χρέωση ετήσια: $price τον πρώτο χρόνο, μετά $yearly τον χρόνο';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Ίδιο πρόγραμμα, μία πληρωμή τον χρόνο';
 
   @override
@@ -14727,10 +14737,23 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Πρώτος χρόνος';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/μήνα, $price ετησίως';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Πληρωτέο σήμερα';
 
   @override
   String get yearlySwitchRenews => 'Ανανέωση';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date στα $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Περιλαμβάνει πίστωση για το υπόλοιπο του μήνα.';
@@ -16138,7 +16161,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get homeLockedSubtitle => 'Ασφαλώς αποθηκευμένη · ξεκλειδώστε για ανάγνωση';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Ασφαλώς αποθηκευμένη μέχρι να ανανεωθεί το όριό σας';
+  String get homeLockedSubtitleNoPlans => 'Διατηρούνται με ασφάλεια · αναβαθμίστε για επεξεργασία';
 
   @override
   String get homeTakingLonger => 'Αργεί περισσότερο από το συνηθισμένο';
@@ -17298,4 +17321,13 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Το ημερολόγιο συγχρονίστηκε';
+
+  @override
+  String get captureCheckSttKey => 'Έλεγχος κλειδιού API';
+
+  @override
+  String get captureSttAudioRefused => 'Μέρος του ήχου δεν απομαγνητοφωνήθηκε';
+
+  @override
+  String get capturePhoneWarm => 'Τηλέφωνο ζεστό, παύση';
 }

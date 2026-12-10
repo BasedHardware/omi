@@ -14675,6 +14675,16 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Éves: $monthly/hó az első évben';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Éves számlázás: az első év $price, utána évi $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Ugyanaz a csomag, évente egyszer fizetve';
 
   @override
@@ -14686,10 +14696,23 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Első év';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/hó, évi $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Ma fizetendő';
 
   @override
   String get yearlySwitchRenews => 'Megújul';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Tartalmazza a hónap hátralévő részének jóváírását.';
@@ -16083,7 +16106,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get homeLockedSubtitle => 'Biztonságban tárolva · olvasáshoz oldd fel';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Biztonságban tárolva, amíg a kereted vissza nem áll';
+  String get homeLockedSubtitleNoPlans => 'Biztonságban őrzve · válts magasabb csomagra a feldolgozáshoz';
 
   @override
   String get homeTakingLonger => 'Szokásosnál tovább tart';
@@ -17230,4 +17253,13 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Naptár szinkronizálva';
+
+  @override
+  String get captureCheckSttKey => 'API-kulcs ellenőrzése';
+
+  @override
+  String get captureSttAudioRefused => 'A hang egy részének nincs átirata';
+
+  @override
+  String get capturePhoneWarm => 'Telefon meleg, szünet';
 }

@@ -110,14 +110,14 @@ func needsTests(dir string) bool {
 	return r != roleNone && r != roleRoot && r != roleConformance && !strings.HasSuffix(dir, "test")
 }
 
-// needsReadme is true for the queue, each family and each adapter: the packages that own
-// rules an agent must find before changing them.
+// needsReadme is true for the queue, each family, each stream family and each adapter: the
+// packages that own rules an agent must find before changing them.
 func needsReadme(dir string) bool {
 	parts := strings.Split(dir, "/")
 	switch roleOf(dir) {
 	case roleQueue, roleFamily:
 		return len(parts) == 2
-	case roleAdapter:
+	case roleAdapter, roleStream:
 		return len(parts) == 3
 	case roleNone, roleRoot, roleTool, rolePlatform, roleRules, roleConformance:
 		return false

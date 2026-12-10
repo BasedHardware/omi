@@ -82,6 +82,15 @@ void main() {
     );
   });
 
+  test('Contact Support is searchable only where the messenger is configured', () {
+    const configured =
+        SettingsSearchScope(deviceConnected: false, supportLinks: true, android: false, supportChat: true);
+    const unconfigured = SettingsSearchScope(deviceConnected: false, supportLinks: true, android: false);
+    String key(SettingsSearchEntry e) => e.key;
+    expect(searchSettings(en, en.contactSupportAction, configured).map(key), contains('contactSupportAction'));
+    expect(searchSettings(en, en.contactSupportAction, unconfigured).map(key), isNot(contains('contactSupportAction')));
+  });
+
   test('a remembered-but-disconnected pendant keeps Device Settings searchable', () {
     const remembered = SettingsSearchScope(
       deviceConnected: false,

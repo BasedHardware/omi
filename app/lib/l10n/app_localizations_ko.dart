@@ -14416,6 +14416,16 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return '연간: 첫해 월 $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return '연간 청구: 첫해 $price, 이후 연 $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => '같은 플랜, 1년에 한 번 결제';
 
   @override
@@ -14427,10 +14437,23 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => '첫해';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '월 $monthly, 연 $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => '오늘 결제 금액';
 
   @override
   String get yearlySwitchRenews => '갱신일';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => '이번 달 남은 기간의 크레딧이 포함됩니다.';
@@ -15794,7 +15817,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get homeLockedSubtitle => '안전하게 보관됨 · 잠금 해제하여 읽기';
 
   @override
-  String get homeLockedSubtitleNoPlans => '한도가 초기화될 때까지 안전하게 보관됩니다';
+  String get homeLockedSubtitleNoPlans => '안전하게 보관 · 처리하려면 업그레이드';
 
   @override
   String get homeTakingLonger => '평소보다 오래 걸리고 있습니다';
@@ -16919,4 +16942,13 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => '캘린더 동기화 완료';
+
+  @override
+  String get captureCheckSttKey => 'API 키 확인';
+
+  @override
+  String get captureSttAudioRefused => '일부 오디오가 녹취되지 않음';
+
+  @override
+  String get capturePhoneWarm => '휴대전화가 뜨거워 일시 중지';
 }
