@@ -294,10 +294,13 @@ func (x *exchange) recovered() {
 	// The response had started (a stream). There is no way to change it: drop the
 	// connection so the client sees a broken response, not a complete one.
 	x.reason = ReasonPanic
-	if conn, _, err := http.NewResponseController(x.w).Hijack(); err == nil {
-		if closeErr := conn.Close(); closeErr != nil {
-			x.reason = ReasonPanic
-		}
+	conn, _, err := http.NewResponseController(x.w).Hijack()
+	if err != nil {
+		return
+	}
+	if err := conn.Close(); err != nil {
+		x.s.log.LogAttrs(x.r.Context(), slog.LevelWarn, "could not close a connection after a panic",
+			slog.String("request_id", x.requestID))
 	}
 }
 
@@ -353,6 +356,7 @@ func newRequestID() string {
 	return hex.EncodeToString(raw[:])
 }
 
+// unixSeconds is t as Python's time.time() reports it: whole seconds plus the fraction.
 func unixSeconds(t time.Time) float64 {
-	return float64(t.UnixNano()) / float64(time.Second)
+	return float64(t.Unix()) + float64(t.Nanosecond())/float64(time.Second)
 }

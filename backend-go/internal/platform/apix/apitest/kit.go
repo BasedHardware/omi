@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -246,12 +247,9 @@ func (w *watcher) remember(uid string) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for _, known := range w.uids {
-		if known == uid {
-			return
-		}
+	if !slices.Contains(w.uids, uid) {
+		w.uids = append(w.uids, uid)
 	}
-	w.uids = append(w.uids, uid)
 }
 
 func (w *watcher) Write(p []byte) (int, error) {

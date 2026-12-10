@@ -19,9 +19,9 @@ import (
 
 // Config is the shell's typed configuration. The binary fills it in once.
 type Config struct {
-	// Addr is the API listener's address; OpsAddr serves /healthz, /readyz and /metrics.
-	// They must differ, so metrics are never on the public listener. Both are needed only
-	// by Serve.
+	// Addr is the API listener's address; OpsAddr serves /healthz, /readyz and /metrics on
+	// a second listener, so metrics are never on the public one. Serve needs both; one
+	// address for both fails at the second listen.
 	Addr, OpsAddr string
 	// Timeouts gives each deadline class its duration. A route whose class has no entry
 	// does not mount. DefaultTimeouts returns Python's defaults.

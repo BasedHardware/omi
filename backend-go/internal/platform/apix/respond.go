@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
@@ -48,14 +49,7 @@ func fromError(e *Error, declared map[Reason]bool) reply {
 	return r
 }
 
-func shellReason(reason Reason) bool {
-	for _, known := range ShellReasons() {
-		if reason == known {
-			return true
-		}
-	}
-	return false
-}
+func shellReason(reason Reason) bool { return slices.Contains(ShellReasons(), reason) }
 
 // encode marshals a body the way Starlette's JSONResponse does where it matters to a
 // client: compact, and without escaping <, > and &.

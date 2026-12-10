@@ -286,6 +286,25 @@ func (b *bench) seriesWithReason(t *testing.T, reason apix.Reason) int {
 	return count
 }
 
+// inflight is the omi_api_inflight gauge for the test unit.
+func (b *bench) inflight(t *testing.T) float64 {
+	t.Helper()
+	families, err := b.registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := 0.0
+	for _, f := range families {
+		if f.GetName() != "omi_api_inflight" {
+			continue
+		}
+		for _, metric := range f.GetMetric() {
+			total += metric.GetGauge().GetValue()
+		}
+	}
+	return total
+}
+
 func (b *bench) fallbacks(t *testing.T, unit, outcome string) float64 {
 	t.Helper()
 	return b.counter(t, "omi_api_limiter_fallback_total", map[string]string{"unit": unit, "outcome": outcome})

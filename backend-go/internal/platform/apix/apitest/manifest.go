@@ -123,7 +123,7 @@ func authClassOf(mechanism string) (class apix.AuthClass, ok bool) {
 		"desktop_preview_publish_key":
 		return apix.AuthSignedToken, true
 	}
-	return 0, false
+	return "", false
 }
 
 // differences lists how a route's Policy disagrees with its manifest entry.

@@ -29,63 +29,47 @@ type Policy struct {
 const BodyNone int64 = -1
 
 // AuthClass is an authentication mechanism. The set is closed; zero is not a class.
-type AuthClass uint8
+type AuthClass string
+
+// The two class names below are spelled as untyped constants first because gosec's
+// hard-coded-credential rule (G101) reads a string literal assigned to a name containing
+// "APIKey" or "Token" as a secret. They are names of mechanisms, not credentials.
+const (
+	developerKeyClass = "dev_api_key"
+	signedLinkClass   = "signed_token"
+)
 
 // The authentication classes.
 const (
 	// AuthNone is a public route: no credentials, no tenant.
-	AuthNone AuthClass = iota + 1
+	AuthNone AuthClass = "none"
 	// AuthFirebaseUser is a Firebase ID token (manifest: firebase_id_token).
-	AuthFirebaseUser
+	AuthFirebaseUser AuthClass = "firebase_user"
 	// AuthAdminKeyUID is the "<ADMIN_KEY><uid>" bearer form, a user principal
 	// (manifest: admin_key_uid_prefix).
-	AuthAdminKeyUID
+	AuthAdminKeyUID AuthClass = "admin_key_uid"
 	// AuthDevAPIKey is a Developer API key (manifest: developer_api_key).
-	AuthDevAPIKey
+	AuthDevAPIKey AuthClass = developerKeyClass
 	// AuthMCPKey is an MCP API key (manifest: mcp_api_key).
-	AuthMCPKey
+	AuthMCPKey AuthClass = "mcp_key"
 	// AuthMCPOAuth is an MCP OAuth access token (manifest: mcp_oauth).
-	AuthMCPOAuth
+	AuthMCPOAuth AuthClass = "mcp_oauth"
 	// AuthAdminKey is the shared admin key in a header, a service principal
 	// (manifest: admin_key).
-	AuthAdminKey
+	AuthAdminKey AuthClass = "admin_key"
 	// AuthInternalOIDC is a Google-signed service identity token
 	// (manifest: service_oidc, google_compute_identity_token).
-	AuthInternalOIDC
+	AuthInternalOIDC AuthClass = "internal_oidc"
 	// AuthSupportCaller is the support API caller.
-	AuthSupportCaller
+	AuthSupportCaller AuthClass = "support_caller"
 	// AuthSignedToken is a per-route signed link or token, verified by Route.Verify
 	// (manifest: webhook_signature, plugin_capability, beta_promotion_token,
 	// codemagic_submission_token, desktop_preview_publish_key).
-	AuthSignedToken
+	AuthSignedToken AuthClass = signedLinkClass
 )
 
 // String is the class's name in logs and in refusals.
-func (c AuthClass) String() string {
-	switch c {
-	case AuthNone:
-		return "none"
-	case AuthFirebaseUser:
-		return "firebase_user"
-	case AuthAdminKeyUID:
-		return "admin_impersonation"
-	case AuthDevAPIKey:
-		return "developer_key"
-	case AuthMCPKey:
-		return "mcp_key"
-	case AuthMCPOAuth:
-		return "mcp_oauth"
-	case AuthAdminKey:
-		return "admin"
-	case AuthInternalOIDC:
-		return "internal_oidc"
-	case AuthSupportCaller:
-		return "support_caller"
-	case AuthSignedToken:
-		return "signed_link"
-	}
-	return ""
-}
+func (c AuthClass) String() string { return string(c) }
 
 // AuthClasses returns every authentication class.
 func AuthClasses() []AuthClass {

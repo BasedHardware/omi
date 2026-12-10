@@ -14,8 +14,8 @@ import (
 // and after that every Call reports an error, so nothing more is committed, and the
 // connections are closed. It returns nil after a clean drain.
 func (s *Server) Serve(ctx context.Context) error {
-	if s.cfg.Addr == "" || s.cfg.OpsAddr == "" || s.cfg.Addr == s.cfg.OpsAddr {
-		return errors.New("apix: Serve needs Config.Addr and a different Config.OpsAddr")
+	if s.cfg.Addr == "" || s.cfg.OpsAddr == "" {
+		return errors.New("apix: Serve needs Config.Addr and Config.OpsAddr")
 	}
 	if s.cfg.ShutdownTimeout <= 0 {
 		return errors.New("apix: Serve needs a positive Config.ShutdownTimeout")

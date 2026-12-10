@@ -30,7 +30,7 @@ func TestUserAuthMatchesPythonForEveryRecordedHeader(t *testing.T) {
 			t.Parallel()
 			got := b.do(t, request{method: "GET", path: "/v1/things/7", headers: headers})
 			if tc.Python.Status == 0 {
-				if got.Code != http.StatusOK || !sameBody(t, got.Body.Bytes(), echoed{Tenant: tc.Python.Returned.(string), Class: "admin_impersonation", ID: "7"}) {
+				if got.Code != http.StatusOK || !sameBody(t, got.Body.Bytes(), echoed{Tenant: tc.Python.Returned.(string), Class: "admin_key_uid", ID: "7"}) {
 					t.Fatalf("Python accepted uid %v; Go answered %d %s", tc.Python.Returned, got.Code, got.Body)
 				}
 				return
@@ -99,7 +99,7 @@ func TestAdminKeyMatchesPythonForEveryRecordedCandidate(t *testing.T) {
 			}
 			got := b.do(t, request{method: "POST", path: "/v1/admin/things", headers: map[string]string{header: *tc.Presented}})
 			if tc.Python {
-				if got.Code != http.StatusOK || !sameBody(t, got.Body.Bytes(), echoed{Class: "admin"}) {
+				if got.Code != http.StatusOK || !sameBody(t, got.Body.Bytes(), echoed{Class: "admin_key"}) {
 					t.Errorf("%s: Python accepts the key; Go answered %d %s", header, got.Code, got.Body)
 				}
 				continue
@@ -197,7 +197,7 @@ func TestSignedTokenRouteIsVerifiedByItsOwnRule(t *testing.T) {
 	}
 	b := newBench(t, unitOf(signed))
 	ok := b.do(t, request{method: "POST", path: "/v1/links/9", body: "x", headers: map[string]string{"X-Signature": "good:9"}})
-	if ok.Code != http.StatusOK || !sameBody(t, ok.Body.Bytes(), echoed{Tenant: "uid-test-link", Class: "signed_link", Body: "x", ID: "9"}) {
+	if ok.Code != http.StatusOK || !sameBody(t, ok.Body.Bytes(), echoed{Tenant: "uid-test-link", Class: "signed_token", Body: "x", ID: "9"}) {
 		t.Fatalf("got %d %s", ok.Code, ok.Body)
 	}
 	bad := b.do(t, request{method: "POST", path: "/v1/links/9", body: "x", headers: map[string]string{"X-Signature": "good:8"}})
