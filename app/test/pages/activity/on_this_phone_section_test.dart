@@ -48,6 +48,15 @@ class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
     return ShareResultStatus.success;
   }
 
+  final savedAll = <List<String>>[];
+
+  @override
+  Future<({ShareResultStatus status, int saved, int skipped})> saveAllAudio(List<LocalRecording> recordings,
+      {void Function(int skipped)? onPartial}) async {
+    savedAll.add([for (final r in recordings) r.id]);
+    return (status: ShareResultStatus.success, saved: recordings.length, skipped: 0);
+  }
+
   @override
   Future<void> delete(LocalRecording rec) async {
     deleted.add(rec.id);
@@ -168,6 +177,29 @@ void main() {
     recordings.recordings = [_rec('processing', LocalRecordingState.processing)];
     await _frames(tester);
     expect(find.byKey(const Key('activity_on_this_phone')), findsNothing);
+  });
+
+  testWidgets('with nothing left to send, the header offers Save All for every recording on the phone', (tester) async {
+    final recordings = _Recordings([
+      _rec('ancient', LocalRecordingState.failed, minutesAgo: 70 * 24 * 60),
+      _rec('older', LocalRecordingState.pending, minutesAgo: 80 * 24 * 60),
+    ]);
+    await tester.pumpWidget(_app(recordings, const OnThisPhoneSection()));
+    await _frames(tester);
+    expect(find.byKey(const Key('activity_transcribe_all')), findsNothing);
+    await tester.tap(find.byKey(const Key('activity_save_all')));
+    await _frames(tester);
+    expect(
+        recordings.savedAll,
+        [
+          ['ancient', 'older']
+        ],
+        reason: 'one export, which also takes the owner_unknown files');
+    expect(recordings.saved, isEmpty);
+
+    recordings.recordings = [_rec('waiting', LocalRecordingState.pending), ...recordings.recordings];
+    await _frames(tester);
+    expect(find.byKey(const Key('activity_save_all')), findsNothing, reason: 'Transcribe all comes first');
   });
 
   testWidgets('Transcribe all stops at the allowance and says so', (tester) async {

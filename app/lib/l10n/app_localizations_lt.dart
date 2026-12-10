@@ -17207,6 +17207,9 @@ class AppLocalizationsLt extends AppLocalizations {
       'Gerai. Penktadienį 10 val. laisva. Paskambinkite iki trečiadienio ir palaikysime.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
   String get captureCheckSttKey => 'Patikrinkite API raktą';
 
   @override
