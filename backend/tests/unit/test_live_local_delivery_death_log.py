@@ -72,3 +72,11 @@ def test_log_never_raises(caplog):
     with caplog.at_level(logging.WARNING, logger=_LOGGER):
         log_local_delivery_death(Exploding(), 'soniox', 'send_queue_full')
     assert any('local delivery death log failed' in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize('codec', ['lc3', 'opus', 'pcm16'])
+def test_normalized_runtime_codecs_are_named(caplog, codec):
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        log_local_delivery_death(_receiver(codec=codec), 'soniox', 'send_queue_full')
+    (line,) = _lines(caplog)
+    assert line.endswith(f'codec={codec}')

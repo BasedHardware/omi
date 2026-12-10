@@ -23,7 +23,8 @@ from utils.stt.live_reason import LOCAL_DELIVERY_DEATH_REASONS
 logger = logging.getLogger(__name__)
 
 # Codec query values the listen route decodes; anything else logs as 'other'.
-_LOGGED_CODECS = frozenset({'pcm8', 'pcm16', 'linear16', 'opus', 'opus_fs320', 'aac', 'lc3_fs1030'})
+# The runtime normalizes host.request.codec (opus_fs320 -> opus, lc3_fs1030 -> lc3) before a death can log.
+_LOGGED_CODECS = frozenset({'pcm8', 'pcm16', 'linear16', 'opus', 'opus_fs320', 'aac', 'lc3', 'lc3_fs1030'})
 
 
 def _router_active(managed: bool, receiver: Any) -> bool:
