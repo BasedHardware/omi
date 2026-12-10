@@ -23,8 +23,8 @@ outbox row; the wake follows the commit, and a lost wake is re-woken by the outb
 unit also takes the merge class provider admission stamps (``fresh_on_vendor_route``), and a unit
 the merge would hold on the vendor route does not move. A scanned
 row the pump cannot move leaves the scan (``settle_in_transaction``), so it never holds the prefix.
-A row whose move raises cannot be written (the privacy fence refuses a blocked owner's job write), so
-it stays in the scan; the pass reads past a page that held such rows (``STUCK_SCAN_PAGES``).
+A row whose move or settle raises cannot be written (the privacy fence refuses a blocked owner's job write),
+so it stays in the scan; the guarded scan reads past it and resumes after it on the next pass (SCA-7909).
 
 A pass runs at most once per ``PUMP_INTERVAL_SECONDS`` fleet-wide (a Redis token): after each
 provider-stage delivery, which frees a slot, and from the enrichment maintenance sweep (every 2 min).
@@ -48,6 +48,7 @@ from config.batch_pipeline import (
 from config.batch_pipeline_vendor_overflow import overflow_enabled, thresholds
 from config.policy import BatchUnitPolicy
 from database.batch_pipeline_store import AGED_READY_SCAN_LIMIT, is_admissible_ready
+from database.guarded_scan import GuardedScan, Outcome
 from utils.batch_pipeline import vendor_route_contracts as contracts
 from utils.batch_pipeline import vendor_route_metrics as metrics
 from utils.batch_pipeline.provider_stt_admission import (
@@ -67,9 +68,12 @@ logger = logging.getLogger(__name__)
 PUMP_INTERVAL_SECONDS = 5.0
 # Moves per pass; with the 5 s pacing this is far above any vendor's slot bound.
 MAX_MOVES_PER_PASS = 32
-# Pages one pass reads when rows whose move raised stay in the scan. 2026-12-09: 100 such rows of
-# 4 privacy-blocked owners filled the only page and no unit moved for hours.
-STUCK_SCAN_PAGES = 8
+# Pages one pass reads past rows that stay in the scan (a move or settle that raised or was refused, a
+# unit waiting for a slot). 2026-12-09: 100 such rows of 4 privacy-blocked owners filled the only page
+# and no unit moved for hours. Past this bound the next pass resumes from the guarded scan's cursor, so
+# a longer head of stuck rows costs passes, not a stall; #27885 read up to 8 pages with no cursor.
+STUCK_SCAN_PAGES = 4
+PUMP_SCAN = GuardedScan('vendor_overflow_pump', page_size=AGED_READY_SCAN_LIMIT, max_pages=STUCK_SCAN_PAGES)
 
 
 @dataclass
@@ -230,7 +234,14 @@ def run_pass(
     vendors_for: Callable[[str], tuple[str, ...]],
     in_cohort: Callable[[dict], bool],
 ) -> PumpPass:
-    """One pump pass: fill the vendors' free slots with the oldest movable units. Never raises."""
+    """One pump pass: fill the vendors' free slots with the oldest movable units. Never raises.
+
+    The guarded scan (``PUMP_SCAN``) hands each due row to ``pump_one``. A row that moved or settled
+    left the scan; a row whose move or settle raised or was refused stays, and the scan reads past it
+    (up to ``STUCK_SCAN_PAGES`` pages, then from the next pass's cursor), so no head of stuck rows,
+    candidates or not, can stop the pump. A candidate whose vendors have no free slot is held: the
+    next pass starts no later than it, keeping the oldest unit first in line.
+    """
     result = PumpPass()
     try:
         aged = getattr(store, 'aged_ready', None)
@@ -241,77 +252,53 @@ def run_pass(
             return result
         enter_seconds = thresholds()[0]
         cutoff = now - enter_seconds
-        # Oldest first by the stamped due clock; the current threshold and a deferral's later availability are re-checked.
+        wakes: dict[str, str] = {}
 
         def settle(segment_id: str) -> bool:
+            settled = bool(
+                store.run(lambda tx: settle_in_transaction(tx, segment_id, now=now, enter_seconds=enter_seconds))
+            )
+            result.settled += settled
+            return settled
+
+        def pump_one(job: dict) -> Outcome:
+            segment_id = job['segment_id']
+            if not (movable(job, now, cutoff) and in_cohort(job) and vendors_for(job[OVERFLOW_LANGUAGE_FIELD])):
+                return Outcome.PROGRESSED if settle(segment_id) else Outcome.STAYED
+            service = next((s for s in vendors_for(job[OVERFLOW_LANGUAGE_FIELD]) if free.get(s, 0) > 0), None)
+            if service is None:
+                return Outcome.HELD  # Waits for its vendors' next free slot, first in line.
+            # A fresh reservation only (another pass or a running call may hold this unit's slot), with
+            # a lease token so the rollback below removes exactly this reservation.
+            lease = health.reserve_slot(service, segment_id)
+            if lease is None:
+                free[service] = 0
+                return Outcome.HELD
+            moved = False
             try:
-                return bool(
-                    store.run(lambda tx: settle_in_transaction(tx, segment_id, now=now, enter_seconds=enter_seconds))
-                )
-            except Exception as error:
-                logger.warning(
-                    'event=batch_vendor_overflow_settle outcome=error exception_type=%s', type(error).__name__
-                )
-                return False
-
-        wakes: dict[str, str] = {}
-        after = None
-        for _ in range(STUCK_SCAN_PAGES):
-            rows = aged(now, AGED_READY_SCAN_LIMIT) if after is None else aged(now, AGED_READY_SCAN_LIMIT, after=after)
-            result.scanned += len(rows)
-            # Rows this page left in the scan because their move raised.
-            stuck = 0
-            candidates = []
-            for job in rows:
-                if movable(job, now, cutoff) and in_cohort(job) and vendors_for(job[OVERFLOW_LANGUAGE_FIELD]):
-                    candidates.append(job)
-                else:
-                    result.settled += bool(settle(job['segment_id']))
-            for job in candidates:
-                if result.moved >= MAX_MOVES_PER_PASS or not any(free.values()):
-                    break
-                service = next((s for s in vendors_for(job[OVERFLOW_LANGUAGE_FIELD]) if free.get(s, 0) > 0), None)
-                if service is None:
-                    continue
-                segment_id = job['segment_id']
-                # A fresh reservation only (another pass or a running call may hold this unit's slot), with
-                # a lease token so the rollback below removes exactly this reservation.
-                lease = health.reserve_slot(service, segment_id)
-                if lease is None:
-                    free[service] = 0
-                    continue
-                moved, failed = False, False
-
-                def move(tx: Any, segment_id: str = segment_id, service: str = service) -> bool:
-                    return move_in_transaction(
+                moved = store.run(
+                    lambda tx: move_in_transaction(
                         tx, segment_id, service, now=now, cutoff=cutoff, outbox=outbox, wakes=wakes, in_cohort=in_cohort
                     )
-
-                try:
-                    moved = store.run(move)
-                except Exception as error:
-                    failed = True
-                    stuck += 1
-                    logger.warning(
-                        'event=batch_vendor_overflow_move outcome=error exception_type=%s', type(error).__name__
-                    )
+                )
+            finally:
                 if not moved:
                     health.release_reservation(service, segment_id, lease)
-                    if not failed:
-                        # The fresh read refused it (changed, or no longer linked): out of the scan too.
-                        result.settled += bool(settle(segment_id))
-                    continue
-                free[service] -= 1
-                result.moved += 1
-                metrics.overflow_diverted(service, int(job['priority']))
-            if (
-                not stuck
-                or len(rows) < AGED_READY_SCAN_LIMIT
-                or result.moved >= MAX_MOVES_PER_PASS
-                or not any(free.values())
-            ):
-                break
-            after = (rows[-1][OVERFLOW_DUE_FIELD], rows[-1]['segment_id'])
+            if not moved:
+                # The fresh read refused it (changed, or no longer linked): out of the scan too.
+                return Outcome.PROGRESSED if settle(segment_id) else Outcome.STAYED
+            free[service] -= 1
+            result.moved += 1
+            metrics.overflow_diverted(service, int(job['priority']))
+            return Outcome.PROGRESSED
+
+        scan = PUMP_SCAN.run(
+            lambda after, size: aged(now, size) if after is None else aged(now, size, after=after),
+            pump_one,
+            key=lambda job: (job[OVERFLOW_DUE_FIELD], job['segment_id']),
+            stop=lambda: result.moved >= MAX_MOVES_PER_PASS or not any(free.values()),
+        )
+        result.scanned = scan.read
         for row_id, wake_token in wakes.items():
             try:
                 outbox.wake(row_id, wake_token)

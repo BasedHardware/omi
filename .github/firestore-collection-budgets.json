@@ -254,21 +254,21 @@
       "collection": "summary_auto_retry",
       "owner": "Goal: Pipeline / SCA-6950",
       "unit": "one enabled automatic summary retry sweep pass",
-      "reads_per_unit_budget": 125,
-      "reads_per_day_budget": 12000,
+      "reads_per_unit_budget": 300,
+      "reads_per_day_budget": 28800,
       "basis": "planning-bound",
-      "source": "backend/database/summary_auto_retry.py and backend/utils/conversations/summary_auto_retry.py: one due-clock collection-group page of at most 25 armed rows (one-read minimum when empty), then per candidate one queue read and one owner-budget read inside the claim transaction; 96 passes per day. Failure writers blind-merge the arm (no read). Disabled passes read nothing. Conversation, attention and claim reads are charged to their own collections.",
-      "reviewed": "2026-12-05"
+      "source": "backend/database/summary_auto_retry.py and backend/utils/conversations/summary_auto_retry.py: due-clock collection-group pages of at most 25 armed rows (one-read minimum when empty), then per candidate one queue read and one owner-budget read inside the claim transaction; 96 passes per day. SCA-7909 guarded scan: a pass reads past rows that raise, up to 4 pages (100 rows), so the worst case is 100 page reads plus 200 claim reads; a pass whose rows settle still reads one page (at most 75). Failure writers blind-merge the arm (no read). Disabled passes read nothing. Conversation, attention and claim reads are charged to their own collections.",
+      "reviewed": "2026-12-10"
     },
     {
       "collection": "summary_auto_retry_budget",
       "owner": "Goal: Pipeline / SCA-6950",
       "unit": "one automatic summary retry claim transaction",
       "reads_per_unit_budget": 1,
-      "reads_per_day_budget": 2400,
+      "reads_per_day_budget": 9600,
       "basis": "planning-bound",
-      "source": "backend/database/summary_auto_retry.py: one global UTC-day counter document read per candidate claim transaction (at most 25 per pass, 96 passes per day), one write per owned claim, capped at 500 claims per day.",
-      "reviewed": "2026-12-05"
+      "source": "backend/database/summary_auto_retry.py: one global UTC-day counter document read per candidate claim transaction (at most 100 per pass with the SCA-7909 guarded scan, 96 passes per day), one write per owned claim, capped at 500 claims per day.",
+      "reviewed": "2026-12-10"
     }
   ],
   "dynamic": [

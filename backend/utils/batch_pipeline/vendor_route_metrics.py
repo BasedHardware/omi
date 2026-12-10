@@ -88,10 +88,15 @@ SHORT_SPEECH_SKIPPED_AUDIO = Counter(
     ['provider'],
 )
 OVERFLOW_DIVERTED = Counter(
-    contracts.METRIC_OVERFLOW_DIVERTED,
+    'omi_batch_pipeline_vendor_overflow_diverted_total',
     'GPU-ring units moved to a vendor slot after waiting past the overflow threshold',
     ['provider', 'priority'],
 )
+# Zero children from import, so increase() sees a new instance's first move: the overflow-pump stall
+# alarm (omi-batch-overflow-pump-stalled, SCA-7910) reads "no move in 5 minutes" from this counter.
+for _service in sorted(contracts.VENDOR_SERVICES):
+    for _priority in VENDOR_PRIORITIES:
+        OVERFLOW_DIVERTED.labels(provider=_service, priority=Priority(_priority).name.lower())
 SLOT_WAITS = Counter(
     contracts.METRIC_SLOT_WAITS, 'Provider-stage deliveries that waited for a vendor in-flight slot', ['provider']
 )

@@ -6,10 +6,15 @@ from typing import Any
 
 from database.batch_engine_pin import InvalidEnginePin, read_pin
 from database.batch_pipeline_store import Store
+from database.guarded_scan import GuardedScan
 
 # Cloud Run requests have a one-hour maximum; allow an additional hour for
 # detached bounded storage/transaction leaves after an interrupted upload.
 ORPHAN_GRACE = timedelta(hours=2)
+# Rows a receipt-level skip leaves due (erasure requested, accepted pre-unit custody) stay in the scan
+# for good; the scan reads past them and rotates across passes instead of stopping at the head. A pass
+# still reaps at most 100 rows on each serving tick, as before; two pages bound what stayed rows cost.
+REAP_SCAN = GuardedScan('staging_reaper', page_size=100, max_pages=2, deadline_seconds=60)
 
 
 def artifact_id(segment_id: str, uri: str) -> str:
@@ -24,20 +29,31 @@ def retire_upload_reservation(receipt: dict[str, Any]) -> None:
         receipt['late_erasure_pending_until'] = deadline
 
 
-def unsettled(client: Any, namespace: str, before: datetime, limit: int = 100) -> list[str]:
-    docs = (
+def unsettled(
+    client: Any, namespace: str, before: datetime, limit: int = 100, after: Any = None
+) -> list[tuple[str, Any]]:
+    """Due reservations oldest first as ``(id, write_pending_until)``; ``after`` is the last pair's reverse."""
+    query = (
         client.collection(f'{namespace}_artifacts')
         .where('write_pending_until', '<=', before)
         .order_by('write_pending_until')
-        .limit(max(1, min(limit, 100)))
-        .stream()
     )
-    return [doc.id for doc in docs]
+    if after is not None:
+        # The implicit order of a single inequality, made explicit for the cursor: no new index.
+        query = query.order_by('__name__').start_after({'write_pending_until': after[0], '__name__': after[1]})
+    docs = query.limit(max(1, min(limit, 100))).stream()
+    return [(doc.id, (doc.to_dict() or {}).get('write_pending_until')) for doc in docs]
 
 
 def reap(store: Any, now: datetime, *, limit: int = 100) -> int:
-    keys = unsettled(store.client, store.namespace, now - ORPHAN_GRACE, limit)
-    return sum(reap_one(store, key, now) for key in keys)
+    """One guarded pass; returns rows reaped. A raising or skipped row never stops the rows behind it."""
+    before = now - ORPHAN_GRACE
+    reaped = REAP_SCAN.run(
+        lambda after, size: unsettled(store.client, store.namespace, before, min(size, limit), after),
+        lambda row: reap_one(store, row[0], now),
+        key=lambda row: (row[1], row[0]),
+    )
+    return reaped.progressed
 
 
 def reap_one(store: Store, key: str, now: datetime) -> bool:
@@ -46,8 +62,16 @@ def reap_one(store: Store, key: str, now: datetime) -> bool:
         deadline = row.get('write_pending_until')
         if not isinstance(deadline, datetime) or deadline + ORPHAN_GRACE > now or row.get('erasure_requested'):
             return False
+        reserved = row.get('uri')
+        if not isinstance(reserved, str) or not reserved:
+            # No URI names no object: cleanup already erased it (and, before SCA-7909, left the
+            # reservation behind) or none was ever written. Retire the reservation so the row leaves the
+            # scan; its late-erasure window is kept, and no object or job is touched.
+            retire_upload_reservation(row)
+            tx.put('artifacts', key, row)
+            return True
         job = tx.get('jobs', row['segment_id'])
-        uri = row['uri'].split('#', 1)[0]
+        uri = reserved.split('#', 1)[0]
         source = tx.get('coalesce_sources', row['segment_id'])
         if source.get('uri', '').split('#', 1)[0] == uri:
             return False  # Accepted pre-unit custody has no TTL, including OFF/outage.

@@ -720,9 +720,11 @@ def test_get_pending_deletion_wipes_selects_incomplete_grace_and_due_completed_m
     assert [row['uid'] for row in result] == ['due', 'unfinished']
 
 
-def test_get_pending_deletion_wipes_respects_limit_with_over_fetch():
+def test_get_pending_deletion_wipes_respects_limit_with_over_fetch(monkeypatch):
     """The limit is still honoured even when over-fetching: only ``limit``
-    actionable records are returned (failed first, then stale pending)."""
+    actionable records are returned. Statuses share the limit round-robin
+    (SCA-7909), so a stale pending record is not starved by failed records;
+    the kill switch restores the old status-order fill (failed first)."""
     now = datetime.now(timezone.utc)
     stale_after = timedelta(minutes=10)
 
@@ -741,12 +743,15 @@ def test_get_pending_deletion_wipes_respects_limit_with_over_fetch():
     fake_db = types.SimpleNamespace()
     fake_db.collection = lambda name: fake_collection
 
+    monkeypatch.delenv('OMI_GUARDED_SCAN_LEGACY', raising=False)
     with patch.object(users_db, 'account_deletion_collection', lambda **_kwargs: fake_collection):
         result = users_db.get_pending_deletion_wipes(limit=2, stale_after=stale_after)
+    assert [r['uid'] for r in result] == ['fail1', 'stale1']
 
-    uids = {r['uid'] for r in result}
-    assert uids == {'fail1', 'fail2'}
-    assert len(result) == 2
+    monkeypatch.setenv('OMI_GUARDED_SCAN_LEGACY', 'account_deletion_reconcile')
+    with patch.object(users_db, 'account_deletion_collection', lambda **_kwargs: fake_collection):
+        result = users_db.get_pending_deletion_wipes(limit=2, stale_after=stale_after)
+    assert [r['uid'] for r in result] == ['fail1', 'fail2']
 
 
 def test_get_pending_deletion_wipes_includes_stale_running():
