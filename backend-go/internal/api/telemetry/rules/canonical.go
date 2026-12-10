@@ -112,7 +112,7 @@ func writeCanonicalString(b *strings.Builder, text string) {
 			b.WriteString(`\b`)
 		case r == '\f':
 			b.WriteString(`\f`)
-		case r < 0x20 || (r >= 0x80 && r <= 0xffff):
+		case r < 0x20 || (r >= 0x7f && r <= 0xffff):
 			writeEscape(b, r)
 		case r > 0xffff:
 			high, low := surrogates(r)
