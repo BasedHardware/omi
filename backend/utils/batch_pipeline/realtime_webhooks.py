@@ -6,8 +6,8 @@ received nothing. Once projection commits a unit part, this module sends that pa
 committed segments (the assignment's survivors) to those sinks, at no extra STT cost.
 
 - Users without a consumer pay two Redis reads (webhook toggle, enabled-app set) and nothing else.
-- Skips: kill switch, locked rows or bindings, redrives, captures older than
-  ``BATCH_REALTIME_WEBHOOK_MAX_AGE_SECONDS`` (default 7200; 0 disables the age guard), and
+- Skips: kill switch (``BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED`` via ``config.policy.kill_switch``),
+  locked rows or bindings, redrives, captures older than ``MAX_AGE_SECONDS`` (two hours), and
   record-origin parts whose capture a live STT stream already delivered (no ``server_batch_only``).
 - Delivery runs on one lazily started daemon event loop with at most 64 parts in flight, so a
   slow partner endpoint never holds a projection worker, and loop-bound HTTP clients stay valid.
@@ -20,13 +20,13 @@ import asyncio
 import atexit
 import logging
 import math
-import os
 import threading
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
 from prometheus_client import Counter
 
+from config.policy.kill_switches import kill_switch
 from config.server_batch import MARKER as SERVER_BATCH_ONLY
 from database.batch_realtime_webhook_claims import try_claim_batch_realtime_webhook_delivery
 from database.redis_db import get_enabled_apps, get_user_webhook_db, user_webhook_status_db
@@ -41,8 +41,7 @@ from utils.webhooks import realtime_transcript_webhook
 
 logger = logging.getLogger(__name__)
 
-_DISABLED_VALUES = frozenset({'false', '0', 'off', 'no'})
-DEFAULT_MAX_AGE_SECONDS = 7200.0
+MAX_AGE_SECONDS = 7200.0
 MAX_IN_FLIGHT = 64
 
 OMI_BATCH_REALTIME_WEBHOOK_DISPATCH_TOTAL = Counter(
@@ -54,16 +53,7 @@ OMI_BATCH_REALTIME_WEBHOOK_DISPATCH_TOTAL = Counter(
 
 def batch_realtime_webhook_dispatch_enabled() -> bool:
     """Kill switch, on by default."""
-    return os.getenv('BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED', 'true').strip().lower() not in _DISABLED_VALUES
-
-
-def batch_realtime_webhook_max_age_seconds() -> float:
-    raw = os.getenv('BATCH_REALTIME_WEBHOOK_MAX_AGE_SECONDS', '').strip()
-    try:
-        value = float(raw) if raw else DEFAULT_MAX_AGE_SECONDS
-    except ValueError:
-        return DEFAULT_MAX_AGE_SECONDS
-    return value if math.isfinite(value) and value >= 0 else DEFAULT_MAX_AGE_SECONDS
+    return kill_switch('BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED', log=False)
 
 
 def _record(outcome: BatchRealtimeWebhookOutcome) -> str:
@@ -229,9 +219,8 @@ def dispatch_batch_realtime_webhooks(
             return _record(BatchRealtimeWebhookOutcome.SKIPPED_REDRIVE)
         if binding.record_origin and not _server_batch_only(job, conversation):
             return _record(BatchRealtimeWebhookOutcome.SKIPPED_LIVE_COVERED)
-        max_age = batch_realtime_webhook_max_age_seconds()
         capture_end = float(part.capture_at) + max(0.0, float(part.duration_seconds or 0.0))
-        if max_age > 0 and float(now) - capture_end > max_age:
+        if float(now) - capture_end > MAX_AGE_SECONDS:
             return _record(BatchRealtimeWebhookOutcome.SKIPPED_STALE)
 
         has_dev_webhook = bool(user_webhook_status_db(uid, WebhookType.realtime_transcript)) and bool(

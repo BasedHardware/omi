@@ -6930,7 +6930,7 @@ survivors to the owner's `realtime_transcript` developer webhook and enabled
 realtime apps, the same sinks and payload as the live pusher path. Record-origin
 parts are sent only with the `server_batch_only` marker (no live stream covered
 them); locked rows, redrives and captures that ended more than
-`BATCH_REALTIME_WEBHOOK_MAX_AGE_SECONDS` ago (default 7200, 0 disables) are not.
+two hours ago (fixed `MAX_AGE_SECONDS`) are not.
 Delivery is at most once per `(segment_id, part_index)` (Redis `SET NX`, TTL 1
 day) and best effort: a full in-flight cap (64) drops the part. Kill switch
 `BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED` (default on). Counted in

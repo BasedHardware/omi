@@ -16,9 +16,9 @@ nothing for that speech.
   `database/batch_realtime_webhook_claims.py`), so delivery is at most once per part.
 - Delivery runs on one lazily started daemon event loop capped at 64 parts in flight; a full cap drops
   the part (`dropped_full`). A slow partner endpoint never holds a projection worker.
-- Skips: kill switch `BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED` (default on); locked binding or row;
-  redrives; captures that ended more than `BATCH_REALTIME_WEBHOOK_MAX_AGE_SECONDS` ago (default 7200,
-  0 disables); record-origin parts without the `server_batch_only` marker (top level or
+- Skips: kill switch `BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED` (default on, read through
+  `config.policy.kill_switch`); locked binding or row; redrives; captures that ended more than two
+  hours ago (fixed `MAX_AGE_SECONDS`); record-origin parts without the `server_batch_only` marker (top level or
   `external_data`, as `config.server_batch.owned` reads it), because a live stream already delivered them.
 - Metric: `omi_batch_realtime_webhook_dispatch_total{outcome}`.
 - Contract: [Mobile local-preview lane](../../listen_pusher_pipeline.mdx#mobile-local-preview-lane-kill-switch-default-on).

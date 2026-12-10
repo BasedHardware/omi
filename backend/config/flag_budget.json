@@ -31,11 +31,6 @@
       "review_by": "2027-01-15",
       "reason": "SCA-3363 (David approved option B 2026-12-09) ship-on kill switch for batch-arrival realtime webhook dispatch"
     },
-    "BATCH_REALTIME_WEBHOOK_MAX_AGE_SECONDS": {
-      "owner": "Goal: Churn",
-      "review_by": "2027-01-15",
-      "reason": "SCA-3363 companion staleness cutoff for batch-arrival realtime webhook dispatch"
-    },
     "ENRICHMENT_AGE_GATE_UNPARK_ENABLED": {
       "owner": "refactor-lead",
       "review_by": "2026-12-10",

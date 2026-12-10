@@ -161,7 +161,6 @@ def test_record_origin_dispatches_only_without_a_live_stream(monkeypatch, sinks,
         ({}, {'entry': {'projection_redriven_at': 1234.0}}, 'skipped_redrive'),
         ({}, {'receipt': {'silent_redrive': True}}, 'skipped_redrive'),
         ({}, {'part': SimpleNamespace(capture_at=NOW - 9000.0, duration_seconds=30.0)}, 'skipped_stale'),
-        ({'BATCH_REALTIME_WEBHOOK_MAX_AGE_SECONDS': '20'}, {}, 'skipped_stale'),
     ],
 )
 def test_ineligible_parts_never_submit(monkeypatch, env, kwargs, expected):
@@ -172,18 +171,15 @@ def test_ineligible_parts_never_submit(monkeypatch, env, kwargs, expected):
     submit.assert_not_called()
 
 
-def test_zero_max_age_disables_the_age_guard(monkeypatch, sinks):
-    monkeypatch.setenv('BATCH_REALTIME_WEBHOOK_MAX_AGE_SECONDS', '0')
-    _dev_webhook(monkeypatch)
-    submit, _ = _inline()
-    old = SimpleNamespace(capture_at=NOW - 90_000.0, duration_seconds=30.0)
-    assert _call(part=old, submit_fn=submit) == 'queued'
+@pytest.mark.parametrize('raw', ['false', 'off', '0', 'no', ' FALSE '])
+def test_kill_switch_values_disable(monkeypatch, raw):
+    monkeypatch.setenv('BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED', raw)
+    assert rw.batch_realtime_webhook_dispatch_enabled() is False
 
 
-@pytest.mark.parametrize('raw', ['abc', '-5', 'nan', 'inf'])
-def test_malformed_max_age_falls_back_to_default(monkeypatch, raw):
-    monkeypatch.setenv('BATCH_REALTIME_WEBHOOK_MAX_AGE_SECONDS', raw)
-    assert rw.batch_realtime_webhook_max_age_seconds() == rw.DEFAULT_MAX_AGE_SECONDS
+def test_kill_switch_defaults_on(monkeypatch):
+    monkeypatch.delenv('BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED', raising=False)
+    assert rw.batch_realtime_webhook_dispatch_enabled() is True
 
 
 def test_full_dispatcher_drops(monkeypatch):
