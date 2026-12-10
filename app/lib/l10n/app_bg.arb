@@ -4715,6 +4715,8 @@
     "playPaidAppUnavailable": "Не е налично за Android",
     "pageNotAvailableInApp": "Тази страница не е достъпна в приложението.",
     "shopOrderPlacedCheckEmail": "Поръчката е направена. Проверете имейла си за потвърждението.",
+    "prepaidCodeOnlyEntry": "Активиране на предплатен код",
+    "prepaidCodeOnlyDiscountError": "Тук могат да се активират само изцяло предплатени кодове.",
     "prepaidCodeEntry": "Имате код?",
     "prepaidCodeTitle": "Активиране на код",
     "prepaidCodeFieldHint": "Въведете вашия код",

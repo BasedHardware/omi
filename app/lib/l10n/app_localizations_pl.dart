@@ -15662,6 +15662,12 @@ class AppLocalizationsPl extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Zamówienie złożone. Potwierdzenie znajdziesz w e-mailu.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Zrealizuj kod przedpłacony';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Tutaj można zrealizować tylko kody w całości opłacone z góry.';
+
+  @override
   String get prepaidCodeEntry => 'Masz kod?';
 
   @override

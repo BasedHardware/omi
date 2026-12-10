@@ -4715,6 +4715,8 @@
     "playPaidAppUnavailable": "No disponible en Android",
     "pageNotAvailableInApp": "Esta página no está disponible en la app.",
     "shopOrderPlacedCheckEmail": "Pedido realizado. Revisa tu correo para ver la confirmación.",
+    "prepaidCodeOnlyEntry": "Canjear un código de prepago",
+    "prepaidCodeOnlyDiscountError": "Aquí solo se pueden canjear códigos pagados por completo por adelantado.",
     "prepaidCodeEntry": "¿Tienes un código?",
     "prepaidCodeTitle": "Canjear un código",
     "prepaidCodeFieldHint": "Introduce tu código",

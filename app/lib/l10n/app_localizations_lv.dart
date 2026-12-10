@@ -15653,6 +15653,12 @@ class AppLocalizationsLv extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Pasūtījums veikts. Apstiprinājumu meklējiet e-pastā.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Izmantot priekšapmaksas kodu';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Šeit var izmantot tikai pilnībā iepriekš apmaksātus kodus.';
+
+  @override
   String get prepaidCodeEntry => 'Vai jums ir kods?';
 
   @override
