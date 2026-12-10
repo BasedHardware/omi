@@ -173,14 +173,10 @@ def test_target_drift_refuses_before_either_write(scenario, restore):
     assert s.api.writes == []
 
 
-@pytest.mark.parametrize('restore', [False, True])
 @pytest.mark.parametrize('before_write', [False, True])
-def test_non_target_drift_fails_before_writing_or_at_readback(scenario, restore, before_write):
+def test_apply_non_target_drift_fails_before_writing_or_at_readback(scenario, before_write):
     s = scenario
     snapshot = capture(s)
-    if restore:
-        s.p.change_rules(s.api, snapshot, restore=False)
-    s.api.writes.clear()
 
     def drift():
         s.api.live['neighbor']['title'] = 'Unrelated concurrent edit'
@@ -190,8 +186,39 @@ def test_non_target_drift_fails_before_writing_or_at_readback(scenario, restore,
     else:
         s.api.after_write = drift
     with pytest.raises(ValueError, match='non-target rules changed against captured baseline: 1'):
-        s.p.change_rules(s.api, snapshot, restore=restore)
+        s.p.change_rules(s.api, snapshot, restore=False)
     assert len(s.api.writes) == (0 if before_write else 1)
+
+
+def test_restore_rejects_non_target_drift_during_readback(scenario):
+    s = scenario
+    snapshot = capture(s)
+    s.p.change_rules(s.api, snapshot, restore=False)
+    s.api.writes.clear()
+    s.api.after_write = lambda: s.api.live['neighbor'].update(title='Unrelated edit during restore')
+
+    with pytest.raises(ValueError, match='non-target rules changed against captured baseline: 1'):
+        s.p.change_rules(s.api, snapshot, restore=True)
+    assert s.api.writes == [('PUT', f'{RULES_API}/{PROMOTED}')]
+    assert HUMAN in s.api.live
+
+
+def test_restore_with_stale_apply_baseline_only_writes_the_two_targets(scenario):
+    s = scenario
+    snapshot = capture(s)
+    s.p.change_rules(s.api, snapshot, restore=False)
+    s.api.writes.clear()
+    s.api.live['neighbor']['title'] = 'Unrelated edit after apply'
+    before_restore = s.p.fingerprints(s.api.live)
+    assert before_restore != snapshot['non_targets']
+    assert all(s.p.definition(s.api.live[uid]) == s.desired[uid] for uid in (PROMOTED, HUMAN))
+
+    s.p.change_rules(s.api, snapshot, restore=True)
+
+    assert s.api.writes == [('PUT', f'{RULES_API}/{PROMOTED}'), ('DELETE', f'{RULES_API}/{HUMAN}')]
+    assert s.p.definition(s.api.live[PROMOTED]) == s.p.definition(s.previous)
+    assert HUMAN not in s.api.live
+    assert s.p.fingerprints(s.api.live) == before_restore
 
 
 def test_incorrect_target_readback_stops_subsequent_writes(scenario):

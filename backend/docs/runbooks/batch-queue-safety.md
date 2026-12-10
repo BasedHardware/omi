@@ -217,6 +217,8 @@ the original apply's `source_run_id`, and its pinned `source_sha`. A completed
 apply with a failed job is eligible if it uploaded the artifact. For each
 target still matching the applied definition and provenance, restore puts back
 its captured rule or deletes it if the preimage was absent. Restore skips
-targets already at their preimages and refuses unexpected target or non-target
-drift. Record the restore run and readback of both targets and the captured
-non-target baseline on the apply ticket.
+targets already at their preimages and refuses unexpected target drift. It
+takes a fresh non-target baseline when restore starts, so unrelated changes
+since apply can coexist with the rollback. It verifies that baseline after
+each write. Record the restore run and readback of both targets and the
+pre-restore non-target baseline on the apply ticket.

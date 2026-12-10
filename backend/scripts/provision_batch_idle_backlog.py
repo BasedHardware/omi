@@ -177,7 +177,8 @@ def matches(live: dict | None, expected: dict | None, provenance: str) -> bool:
 def change_rules(api: Grafana, snapshot: dict, *, restore: bool) -> None:
     live = live_rules(api)
     previous, desired = snapshot['previous'], snapshot['desired']
-    baseline, provenance = snapshot['non_targets'], snapshot['provenance']
+    baseline = fingerprints(live) if restore else snapshot['non_targets']
+    provenance = snapshot['provenance']
     target = previous if restore else desired
     expected = previous.copy()
     if restore:
