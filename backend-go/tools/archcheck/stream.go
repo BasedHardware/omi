@@ -61,7 +61,9 @@ func mentionsSession(t ast.Expr, alias string) bool {
 
 // sessionMisuse reports a stream family's session token made or stored outside the family
 // root, the one package that knows when a session starts and ends. Elsewhere it is only
-// received as a parameter, so it cannot outlive its session in a struct.
+// received as a parameter or returned, so it cannot be forged or outlive its session.
+// Making one covers a composite literal, a zero value declared with var or const, new, a
+// conversion, and a type declared as or aliasing the token.
 func sessionMisuse(module string, s source) []string {
 	var problems []string
 	for _, spec := range s.file.Imports {
@@ -78,8 +80,8 @@ func sessionMisuse(module string, s source) []string {
 			continue
 		}
 		ast.Inspect(s.file, func(n ast.Node) bool {
-			if lit, ok := n.(*ast.CompositeLit); ok && lit.Type != nil && mentionsSession(lit.Type, alias) {
-				problems = append(problems, s.at(lit.Pos(),
+			if made := sessionMade(n, alias); made != nil {
+				problems = append(problems, s.at(made.Pos(),
 					"%s.Session is made only by its stream family: take the one your port is handed", alias))
 			}
 			if st, ok := n.(*ast.StructType); ok {
@@ -94,6 +96,50 @@ func sessionMisuse(module string, s source) []string {
 		})
 	}
 	return problems
+}
+
+// sessionMade returns the node if it makes a session token outside its family root.
+func sessionMade(n ast.Node, alias string) ast.Node {
+	if lit, ok := n.(*ast.CompositeLit); ok && lit.Type != nil && mentionsSession(lit.Type, alias) {
+		return n
+	}
+	if spec, ok := n.(*ast.ValueSpec); ok && spec.Type != nil && holdsSession(spec.Type, alias) {
+		return n
+	}
+	if spec, ok := n.(*ast.TypeSpec); ok && isSession(spec.Type, alias) {
+		return n
+	}
+	call, ok := n.(*ast.CallExpr)
+	if !ok {
+		return nil
+	}
+	if isSession(call.Fun, alias) {
+		return n // A conversion.
+	}
+	if id, isIdent := ast.Unparen(call.Fun).(*ast.Ident); isIdent && id.Name == "new" && len(call.Args) == 1 &&
+		holdsSession(call.Args[0], alias) {
+		return n
+	}
+	return nil
+}
+
+// isSession reports whether a type expression is exactly alias.Session.
+func isSession(t ast.Expr, alias string) bool {
+	sel, ok := ast.Unparen(t).(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, isIdent := sel.X.(*ast.Ident)
+	return isIdent && pkg.Name == alias && sel.Sel.Name == sessionToken
+}
+
+// holdsSession reports whether the zero value of a type contains a session token: the token
+// itself or a fixed-size array of it. A pointer, slice, map or channel of it holds none.
+func holdsSession(t ast.Expr, alias string) bool {
+	if arr, ok := ast.Unparen(t).(*ast.ArrayType); ok && arr.Len != nil {
+		return holdsSession(arr.Elt, alias)
+	}
+	return isSession(t, alias)
 }
 
 // importAlias returns the name the file uses for an import path, or "".

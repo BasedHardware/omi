@@ -69,3 +69,22 @@ func TestARefusedEdgeControlIsNeverForwardedAndNamesNoMessageText(t *testing.T) 
 		}
 	}
 }
+
+func TestAnEdgeControlIsRecognisedByItsDecodedTypeNotItsBytes(t *testing.T) {
+	t.Parallel()
+	bs := `\`
+	for name, text := range map[string]string{
+		"an escape in the value":  `{"type":"edge` + bs + `u005fcontrol","version":1,"coalesce_ms":200,"vad":true}`,
+		"an escape in the key":    `{"typ` + bs + `u0065":"edge_control","version":1,"coalesce_ms":200,"vad":true}`,
+		"leading JSON whitespace": " \n\t" + `{"type":"edge_control","version":1,"coalesce_ms":200,"vad":true}`,
+	} {
+		kind, got, err := lep.ParseUpstream([]byte(text))
+		if kind != lep.UpstreamControl || err != nil || got.Coalesce != 200*time.Millisecond || !got.VAD {
+			t.Errorf("%s: got %v %+v, %v; want the control consumed", name, kind, got, err)
+		}
+	}
+	// Keys are case-sensitive, as in Python: "Type" is not "type".
+	if kind, _, err := lep.ParseUpstream([]byte(`{"Type":"edge_control","version":1}`)); kind != lep.UpstreamForward || err != nil {
+		t.Errorf("a message keyed Type was consumed: %v, %v", kind, err)
+	}
+}

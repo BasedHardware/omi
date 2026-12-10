@@ -143,3 +143,46 @@ func TestAStreamFamilyRootNeedsAReadmeAndEveryPackageNeedsTests(t *testing.T) {
 		}
 	}
 }
+
+func TestASessionTokenCannotBeMadeFromAZeroValueNewOrAConversion(t *testing.T) {
+	t.Parallel()
+	files := clean()
+	files["internal/adapters/socket/zero.go"] = `package socket
+
+import (
+	"context"
+
+	r "` + module + `/internal/stream/relay"
+)
+
+type alias = r.Session
+
+type named r.Session
+
+var global r.Session
+
+func zero(ctx context.Context, d Dialer) error {
+	var fake r.Session
+	p := new(r.Session)
+	c := r.Session(fake)
+	var many [2]r.Session
+	var none *r.Session
+	var list []r.Session
+	_, _, _, _ = c, many, none, list
+	return d.Dial(ctx, p, "")
+}
+
+func pass(s *r.Session) *r.Session { return s }
+`
+	found := problems(t, files)
+	for _, line := range []string{"zero.go:9", "zero.go:11", "zero.go:13", "zero.go:16", "zero.go:17", "zero.go:18", "zero.go:19"} {
+		expect(t, found, line, "r.Session is made only by its stream family")
+	}
+	for _, problem := range found {
+		for _, line := range []string{"zero.go:20:", "zero.go:21:", "zero.go:23:", "zero.go:24:", "zero.go:26:"} {
+			if strings.HasPrefix(problem, "internal/adapters/socket/"+line) {
+				t.Errorf("a pointer, slice, parameter or result was reported: %s", problem)
+			}
+		}
+	}
+}

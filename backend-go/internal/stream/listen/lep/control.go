@@ -96,8 +96,9 @@ func controlFields() []string {
 // it. A message is an edge_control when it is a JSON object whose "type" is the string
 // "edge_control"; anything else, including text that is not JSON, is forwarded.
 func ParseUpstream(text []byte) (Upstream, Control, error) {
-	// Most Python messages are transcripts: skip the JSON parse when the name is absent.
-	if !bytes.Contains(text, []byte(controlType)) {
+	// Decide on the decoded "type": a byte search would miss a JSON escape in the key or
+	// value. Only text that cannot be an object at all skips the parse.
+	if !bytes.HasPrefix(bytes.TrimLeft(text, " \t\n\r"), []byte("{")) {
 		return UpstreamForward, Control{}, nil
 	}
 	fields, ok := typedObject(text, controlType)
