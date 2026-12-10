@@ -792,6 +792,11 @@ def _upload_route_inputs(
     return admission_language, sampled
 
 
+def _intake_mode(uid, admission_store):
+    # Committed journal content cannot fall back to a legacy claimant.
+    return LegacySyncMode.DARK if admission_store is not None else legacy_dark.current_mode(uid)
+
+
 async def accept_upload(
     *,
     uid: str,
@@ -819,6 +824,7 @@ async def accept_upload(
     release: str | None = None,
     tail_capture_received_at: float | None = None,
     _coalescing_group: dict | None = None,
+    admission_store: FirestoreStore | None = None,
 ) -> JSONResponse | None:
     """None preserves a prior legacy receipt; batch outcomes never fall through.
 
@@ -835,9 +841,9 @@ async def accept_upload(
     phase = 'receipt_read'
     started = time.monotonic()
     try:
-        # A2 seam: the sync upload admission (intakes, jobs, owners, queues, control) is mirrored in shadow mode.
+        # A journal store is fenced per claim. Never cache it in the namespace-wide shadow store.
         store = await run_blocking(
-            db_executor, lambda: shadow_from_env(FirestoreStore(f'batch_pipeline_{current_stage()}'))
+            db_executor, lambda: admission_store or shadow_from_env(FirestoreStore(f'batch_pipeline_{current_stage()}'))
         )
         previous = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
         previous = await _coalescing_previous(store, previous, public_job_id, _coalescing_group)
@@ -895,7 +901,7 @@ async def accept_upload(
         if pin.admits_go and (byok_enabled or not session_log_configured()):
             return sync_unavailable_response()
         phase = 'ownership_fence'
-        mode = await run_blocking(db_executor, legacy_dark.current_mode, uid)
+        mode = await run_blocking(db_executor, _intake_mode, uid, admission_store)
         adopt = None
         if previous:
             if mode is LegacySyncMode.ON:
@@ -937,6 +943,7 @@ async def accept_upload(
             requires_compute_admission=True,
             conversation_id=conversation_id,
             privacy_generation=_coalescing_generation(_coalescing_group),
+            journal_generation=getattr(admission_store, 'generation', None),
             capture_source_conversation_id=(intake_context or {}).get('capture_source_conversation_id'),
         )
         phase = 'authorization'

@@ -921,6 +921,20 @@ class UnitAuthority:
 
 
 @contextmanager
+def journal_erasure_unit(uid: str, *, firestore_client: Any) -> Iterator[UnitAuthority]:
+    """Reuse the account wipe's authority, or acquire a bounded unit for standalone recovery."""
+    active = _ACTIVE_GATE.get()
+    if active is None:
+        with bounded_destructive_unit(uid, kind='pendant_original_erasure', firestore_client=firestore_client) as unit:
+            yield unit
+        return
+    owner, kind, token = active
+    if owner != uid:
+        raise DestructiveOperationInProgress("journal erasure changed account")
+    yield UnitAuthority(uid, kind, token, firestore_client, rpc_deadline.current())
+
+
+@contextmanager
 def bounded_destructive_unit(
     uid: str,
     *,

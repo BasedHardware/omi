@@ -30,6 +30,8 @@ from config.cloud_live_stt import resolve_cloud_live_stt_mode, suppresses_provid
 from config.translation import resolve_ondemand_config
 from routers.listen.contracts import ConversationCaptureOrigin
 from routers.listen.batch_preview import capture_batch_preview
+from utils.batch_pipeline import pendant_journal_shadow
+from utils.other.audio_opus import opus_decode_capacity
 from routers.listen.local_preview import (
     admit_local_preview,
     batch_only_live_path,
@@ -214,7 +216,6 @@ STT_DEATH_POLL_INTERVAL_SECONDS = 1.0
 SHUTDOWN_CLEANUP_SECONDS = 2.0
 
 # Longest frame the Opus format can carry, in milliseconds.
-OPUS_MAX_FRAME_MS = 120
 
 # Consecutive undecodable frames that mean the session's whole stream is unusable rather
 # than one corrupt packet: 1 s of audio at the 20 ms cadence omi clients encode with.
@@ -256,18 +257,6 @@ class _RecordingSTTSocket:
         if accepted is True and start_sample is not None and len(data) >= 2:
             self._epoch.note_accepted(start_sample, len(data) // 2)
         return accepted
-
-
-def opus_decode_capacity(sample_rate: int) -> int:
-    """Samples to hand `Decoder.decode` as its output-buffer size.
-
-    Opus packets are self-describing: `frame_size` is only the capacity of the buffer the
-    decoder writes into, and it never emits more samples than the packet actually holds, so
-    a 10 ms frame still decodes to 10 ms under a larger buffer. Sizing it to the negotiated
-    frame duration instead made libopus answer `buffer too small` for every longer frame a
-    client sent, and the receiver dropped the whole session's audio one frame at a time.
-    """
-    return sample_rate // 1000 * OPUS_MAX_FRAME_MS
 
 
 def _get_opuslib() -> Any:
@@ -2705,6 +2694,8 @@ class ListenReceiver(ReplayFilterMixin):
                     with reservation as frame:
                         source_claim = self._pending_source_frame
                         self._pending_source_frame = None
+                        if getattr(request, 'source', None) in ('omi', None):
+                            pendant_journal_shadow.socket(data, source_claim)
                         if len(data) <= 2:
                             if data:
                                 await self.raw_archive.append(

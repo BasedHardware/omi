@@ -4519,6 +4519,40 @@ _add(
 )
 
 
+_add(
+    DriverEntry(
+        'database.pendant_journal_queries.due_rows',
+        base={'now': 123.0},
+        domains={
+            'collection': [
+                ref_collection('pendant_journal_dispatch_dev'),
+                ref_collection('pendant_journal_dispatch_prod'),
+                ref_collection('pendant_journal_erasures_dev'),
+                ref_collection('pendant_journal_erasures_prod'),
+            ]
+        },
+        neutrals={'limit': _LIMIT},
+    )
+)
+_add(
+    DriverEntry(
+        'database.pendant_journal_queries.child_rows',
+        domains={
+            'parent': [ref_document('pendant_journal_dev/owner'), ref_document('pendant_journal_prod/owner')],
+            'name': [
+                'intents',
+                'pendant_journal_work',
+                'pages',
+                'epochs',
+                'quota',
+                'batch_inputs',
+                'pendant_journal_prior_attempts',
+            ],
+        },
+    )
+)
+
+
 # WQ7 canonical_statuses_dedupe: the lever-on helper batches missing-ID lookups as
 # __name__ IN document-reference queries (<=30 per batch) over the two owner
 # collections: memory_items first, then memory_historical_overrides for IDs still

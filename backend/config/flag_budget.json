@@ -1383,6 +1383,16 @@
       "owner": "batch-pipeline",
       "review_by": "2027-02-01",
       "registry": "config/feature-flags.yaml"
+    },
+    "PENDANT_JOURNAL_ENROLL_PERCENT": {
+      "owner": "Goal: Pipeline / SCA-6380",
+      "review_by": "2027-01-15",
+      "registry": "config/feature-flags.yaml"
+    },
+    "PENDANT_JOURNAL_SHADOW": {
+      "owner": "Goal: Pipeline / SCA-6380",
+      "review_by": "2027-01-15",
+      "registry": "config/feature-flags.yaml"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",
