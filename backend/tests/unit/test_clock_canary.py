@@ -13,7 +13,7 @@ BROKEN = 'tests/unit/test_other.py::test_broken_today'
 
 def _committed_lever_is_live() -> bool:
     """A simulated hardcoded-date bomb: a committed expiry compared with the wall clock."""
-    return date.today() <= date(2026, 12, 12)
+    return datetime.now(timezone.utc).date() <= date(2026, 12, 12)
 
 
 def stub_runner(failures_by_clock):

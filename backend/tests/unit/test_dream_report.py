@@ -251,7 +251,7 @@ def test_get_runs_reports_the_owner_history_without_a_truncation_header(client, 
 
 def test_stalled_run_stream_returns_the_runs_it_has_with_the_truncation_header(client, runtime, monkeypatch):
     """One slow Firestore op ends the list at the budget, not at the 90 s cutoff."""
-    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.25')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.5')
     now = datetime.now(timezone.utc)
     seed_owner(
         runtime,
@@ -273,12 +273,12 @@ def test_stalled_run_stream_returns_the_runs_it_has_with_the_truncation_header(c
         # Every Firestore call on this path must carry the budget's deadline
         # with retries disabled.
         assert retry is FIRESTORE_NO_RETRY
-        assert timeout is not None and 0 < timeout <= 0.25
+        assert timeout is not None and 0 < timeout <= 0.5
         rows = list(original_stream(query, transaction=transaction, timeout=timeout, retry=retry))
 
         def stream():
             yield rows[0]
-            time.sleep(0.3)
+            time.sleep(0.7)
             raise DeadlineExceeded('simulated stalled query stream')
 
         return stream()
@@ -296,7 +296,7 @@ def test_stalled_run_stream_returns_the_runs_it_has_with_the_truncation_header(c
 
 
 def test_spent_budget_stops_the_sequence_before_any_later_read(client, runtime, monkeypatch):
-    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.05')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.5')
     now = datetime.now(timezone.utc)
     seed_owner(runtime, dirty=1, runs=[('only-run', now, ['conversations/one'])])
     target_reads = []
@@ -317,7 +317,7 @@ def test_spent_budget_stops_the_sequence_before_any_later_read(client, runtime, 
 
     def stalled_state(document, transaction=None, **kwargs):
         if document.path == ('dream_users', UID):
-            time.sleep(0.08)
+            time.sleep(0.7)
             raise DeadlineExceeded('simulated stalled state read')
         return original_get(document, transaction=transaction, **kwargs)
 
@@ -337,7 +337,7 @@ def test_spent_budget_stops_the_sequence_before_any_later_read(client, runtime, 
 
 def test_stalled_eligibility_gate_answers_a_truncated_200(client, runtime, monkeypatch):
     """The gate is the path's first read: a budget trip answers 200 + header, never 504."""
-    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.05')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.5')
     seed_owner(runtime, passes=2, dirty=1, runs=[('only-run', datetime.now(timezone.utc), [])])
     streams = []
     original_stream = dream_firestore.Query.stream
@@ -351,7 +351,7 @@ def test_stalled_eligibility_gate_answers_a_truncated_200(client, runtime, monke
 
     def stalled_gate(document, transaction=None, **kwargs):
         if document.path == ('users', UID):
-            time.sleep(0.08)
+            time.sleep(0.7)
             raise DeadlineExceeded('simulated stalled eligibility read')
         return original_get(document, transaction=transaction, **kwargs)
 
