@@ -278,15 +278,18 @@ class LocalRecordingsProvider extends ChangeNotifier {
   /// Save All, the phone's one audio export: the audio of [recordings] plus every owner_unknown file
   /// on this phone (David's 2026-12-08 decision, REQ-004), as WAV files in one share sheet. Reads
   /// only: nothing is adopted, uploaded or deleted. A file that cannot be decoded is skipped and
-  /// counted. Throws when there is nothing to save.
+  /// counted; orphan reclaim is held off for the whole export. Throws when there is nothing to save.
   Future<({ShareResultStatus status, int saved, int skipped})> saveAllAudio(List<LocalRecording> recordings) async {
     final wals = [
       for (final r in recordings)
         if (_walFor(r) case final wal? when _audio.canPlayOrShare(wal)) wal,
     ];
-    final orphans = await (_ownerUnknownOverride ?? () => ownerUnknownAudioForExport(_ledger))();
-    if (wals.isEmpty && orphans.isEmpty) throw StateError('No audio on this phone to save');
-    return _audio.shareLocalAudio(wals, orphans);
+    // Reclaim waits until the WAVs are built: a file listed here is never unlinked mid-export.
+    return _ledger.holdingReclaimForExport(() async {
+      final orphans = await (_ownerUnknownOverride ?? () => ownerUnknownAudioForExport(_ledger))();
+      if (wals.isEmpty && orphans.isEmpty) throw StateError('No audio on this phone to save');
+      return _audio.shareLocalAudio(wals, orphans);
+    });
   }
 
   Future<void> seekTo(Duration position) => _audio.seekToPosition(position);
