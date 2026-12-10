@@ -127,9 +127,14 @@ array bodies, status codes, and rate buckets.
 
 ## Non-goals
 
-- No RFC 7591 Dynamic Client Registration — clients are either configured
-  (`MCP_OAUTH_CLIENTS_JSON` etc.) or self-describing via CIMD; the server
-  never mints client registrations.
+- Dynamic Client Registration is limited to public PKCE clients. Clients are
+  configured (`MCP_OAUTH_CLIENTS_JSON` etc.), self-describing via CIMD, or
+  registered through `POST /api/oauth/register` (RFC 7591,
+  `routers/mcp_sse.py`; `database/mcp_oauth.py:register_dynamic_public_client`).
+  Registered clients have no secret, exact-match redirect URIs only (https, or
+  loopback http), and expire after 7 days unused or 90 days idle. Identical
+  metadata re-registers to the same `client_id` while that client is live.
+  Confidential clients are never minted.
 - No MCP SDK transport; this is the custom FastAPI JSON-RPC implementation.
 - No REST response-contract changes beyond additive fields/headers
   (`updated_at`/`deleted`, `truncated`, `X-Next-Cursor`, `X-Scan-Truncated`)

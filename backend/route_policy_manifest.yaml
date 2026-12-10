@@ -741,7 +741,7 @@ routes:
     method: POST
     path: /api/oauth/register
     policy:
-      review_status: reviewed
+      review_status: legacy_unreviewed
       auth:
         mechanisms:
           - public

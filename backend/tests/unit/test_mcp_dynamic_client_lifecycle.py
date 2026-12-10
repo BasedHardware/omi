@@ -272,3 +272,29 @@ def test_successful_refresh_slides_dynamic_client_expiry(client, oauth_db, fake_
     stored = fake_db.collections["mcp_oauth_clients"][CLIENT_ID]
     assert stored["last_used_at"] == clock.now
     assert stored["expires_at"] == clock.now + timedelta(days=oauth_db.DYNAMIC_CLIENT_IDLE_TTL_DAYS)
+
+
+@pytest.mark.parametrize(
+    "body, error, description",
+    [
+        (
+            {"redirect_uris": [REDIRECT_URI], "client_name": "   "},
+            "invalid_client_metadata",
+            "client_name must be between 1 and 100 characters",
+        ),
+        (
+            {"redirect_uris": ["ftp://lifecycle.example/cb"]},
+            "invalid_redirect_uri",
+            "Invalid redirect URI configuration",
+        ),
+    ],
+)
+def test_registration_error_names_the_field_that_was_rejected(
+    client, mcp_sse, fake_db, clock, monkeypatch, body, error, description
+):
+    monkeypatch.setattr(mcp_sse, "check_rate_limit_inline_fail_closed", lambda *args, **kwargs: None)
+
+    response = client.post("/api/oauth/register", json=body)
+
+    assert response.status_code == 400
+    assert response.json() == {"error": error, "error_description": description}

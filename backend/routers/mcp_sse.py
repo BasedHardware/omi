@@ -311,6 +311,11 @@ async def mcp_register_client(request: Request, registration: McpClientRegistrat
             registration.redirect_uris,
             registration.grant_types,
         )
+    except mcp_oauth_db.DynamicClientMetadataError as exc:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "invalid_client_metadata", "error_description": str(exc)},
+        )
     except ValueError as exc:
         logger.warning(f"Dynamic client registration failed: {exc}", exc_info=True)
         return JSONResponse(

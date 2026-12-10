@@ -423,10 +423,14 @@ def validate_dynamic_redirect_uris(redirect_uris: object) -> List[str]:
     return validated
 
 
+class DynamicClientMetadataError(ValueError):
+    """Bad non-redirect registration metadata; the message is fixed text, safe to return to the client."""
+
+
 def _normalize_dynamic_grant_types(grant_types: Optional[List[str]]) -> List[str]:
     requested = set(grant_types or ["authorization_code"])
     if "authorization_code" not in requested or not requested.issubset(DYNAMIC_CLIENT_GRANT_TYPES):
-        raise ValueError("grant_types must include authorization_code and may include refresh_token")
+        raise DynamicClientMetadataError("grant_types must include authorization_code and may include refresh_token")
     return [grant for grant in DYNAMIC_CLIENT_GRANT_TYPES if grant in requested]
 
 
@@ -495,7 +499,7 @@ def register_dynamic_public_client(
     validated_redirect_uris = validate_dynamic_redirect_uris(redirect_uris)
     resolved_name = (client_name or "MCP client").strip()
     if not resolved_name or len(resolved_name) > 100:
-        raise ValueError("client_name must be between 1 and 100 characters")
+        raise DynamicClientMetadataError("client_name must be between 1 and 100 characters")
     resolved_grant_types = _normalize_dynamic_grant_types(grant_types)
     fingerprint = dynamic_client_fingerprint(resolved_name, validated_redirect_uris, resolved_grant_types)
     registration_ref = db.collection(DYNAMIC_CLIENT_REGISTRATIONS_COLLECTION).document(fingerprint)
