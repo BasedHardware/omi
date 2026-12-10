@@ -2,7 +2,7 @@
 
 Python read at `origin/main` `e9e08bd04a0830f85bf77a0f7e02686989cde551`.
 
-**The parity corpus is unrecorded.** The swarm's harness (`backend-go/docs/port-lane.md`, `cmd/parityd`, `make parity*`, `backend/testing/port_goldens`) is not on `origin/go-port/integration` (checked at `911abdbeb42`, 2026-12-10). The 76 cases under `backend-go/parity/corpus/updates/` are `given` and `when` only, with `"then": null` and `expect_go` null. No PARITY line exists for this unit. Nothing below is an oracle comparison in the harness's sense; each claim names its own layer.
+**The parity corpus is unrecorded.** The swarm's harness (`backend-go/docs/port-lane.md`, `cmd/parityd`, `make parity*`, `backend/testing/port_goldens`) is not on `origin/go-port/integration` (checked at `911abdbeb42` and again at `72203ffa5ca`, 2026-12-10; the second adds the `cmd/apid` skeleton, not the harness). The 76 cases under `backend-go/parity/corpus/updates/` are `given` and `when` only, with `"then": null` and `expect_go` null. No PARITY line exists for this unit. Nothing below is an oracle comparison in the harness's sense; each claim names its own layer.
 
 ## Layers
 
@@ -99,5 +99,5 @@ Sixteen of the cases exercise the nine routes that are not built in Go; they are
 ## What would change these claims
 
 - A change to any path in `sources.yaml`: regenerate the vectors and rerun the rule and route tests.
-- The `apix` shell landing: rerun the handler tests through `apitest.Handler`, add `apitest.CheckPolicies`, `CheckSeries` and `CheckDepartures`, and write `cmd/apid/mount_updates.go` and `cmd/parityd/unit_updates.go`.
+- The `apix` shell landing: rerun the handler tests through `apitest.Handler` and add `apitest.CheckPolicies`, `CheckSeries` and `CheckDepartures`. The two registration files wait for the document-store adapters: `WIRING.md`.
 - The harness landing: `make parity-record UNIT=updates`, then `make parity UNIT=updates`, `parity-selftest`, `parity-mutate`.
