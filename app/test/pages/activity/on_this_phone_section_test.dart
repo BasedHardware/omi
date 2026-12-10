@@ -178,8 +178,7 @@ void main() {
     expect(find.byKey(const Key('activity_on_this_phone')), findsNothing);
   });
 
-  testWidgets('with nothing left to send, the header offers Save All for every recording on the phone',
-      (tester) async {
+  testWidgets('with nothing left to send, the header offers Save All for every recording on the phone', (tester) async {
     final recordings = _Recordings([
       _rec('ancient', LocalRecordingState.failed, minutesAgo: 70 * 24 * 60),
       _rec('older', LocalRecordingState.pending, minutesAgo: 80 * 24 * 60),
@@ -189,9 +188,12 @@ void main() {
     expect(find.byKey(const Key('activity_transcribe_all')), findsNothing);
     await tester.tap(find.byKey(const Key('activity_save_all')));
     await _frames(tester);
-    expect(recordings.savedAll, [
-      ['ancient', 'older']
-    ], reason: 'one export, which also takes the owner_unknown files');
+    expect(
+        recordings.savedAll,
+        [
+          ['ancient', 'older']
+        ],
+        reason: 'one export, which also takes the owner_unknown files');
     expect(recordings.saved, isEmpty);
 
     recordings.recordings = [_rec('waiting', LocalRecordingState.pending), ...recordings.recordings];
