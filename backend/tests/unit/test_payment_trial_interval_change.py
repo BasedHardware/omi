@@ -99,6 +99,9 @@ def case(monkeypatch):
     ]:
         monkeypatch.setattr(owner, name, Mock())
     monkeypatch.setattr(payment, 'funded_processing_enabled', lambda uid: False)
+    arms = {}
+    monkeypatch.setattr(payment.omi_flags, 'resolve', lambda key, uid: None)
+    monkeypatch.setattr(payment.users_db, 'get_paywall_test_arms', lambda uid: arms)
     app = FastAPI()
     app.include_router(payment.router)
     app.dependency_overrides[payment.auth.get_current_user_uid] = lambda: 'fixture'
@@ -112,6 +115,8 @@ def case(monkeypatch):
         schedule_create=schedule_create,
         schedule_modify=schedule_modify,
         now=now,
+        arms=arms,
+        monkeypatch=monkeypatch,
     )
 
 
@@ -197,3 +202,38 @@ def test_paid_interval_change_still_schedules_for_period_end(case, trial_end):
     assert [phase['items'][0]['price'] for phase in phases] == [MONTH, YEAR]
     assert response.json()['schedule_id'] == 'sched_new'
     case['write'].assert_not_called()
+
+
+def _yearly_only(case, enabled=True):
+    case['arms']['trial_terms'] = {'arm': 'yearly_only'}
+    case['monkeypatch'].setattr(
+        payment.omi_flags,
+        'resolve',
+        lambda key, uid: payment.omi_flags.Resolved(enabled=enabled) if key == 'paywall-trial-yearly-only' else None,
+    )
+
+
+def test_yearly_only_reader_cannot_move_a_yearly_trial_onto_monthly(case):
+    case['set_sub'](YEAR)
+    _yearly_only(case)
+
+    response = change(case, MONTH)
+
+    assert response.status_code == 400
+    assert response.json()['detail'] == 'trial_unavailable'
+    case['modify'].assert_not_called()
+    case['write'].assert_not_called()
+
+
+def test_yearly_only_reader_keeps_the_trial_moving_onto_yearly(case):
+    case['set_sub'](MONTH)
+    _yearly_only(case)
+
+    assert change(case, YEAR).status_code == 200
+
+
+def test_yearly_only_switch_is_allowed_again_once_the_rule_is_off(case):
+    case['set_sub'](YEAR)
+    _yearly_only(case, enabled=False)
+
+    assert change(case, MONTH).status_code == 200

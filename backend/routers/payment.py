@@ -1325,6 +1325,11 @@ def upgrade_subscription_endpoint(
         # the key replays a retry of this change, never a later switch back.
         trial_end = stripe_sub.get('trial_end')
         if stripe_sub.get('status') == 'trialing' and trial_end:
+            # The yearly-only arm sells monthly without free days: no moving a yearly trial onto monthly.
+            if paywall_tests.monthly_trial_refused(
+                uid, request.price_id, resolve=omi_flags.resolve, stored=lambda: users_db.get_paywall_test_arms(uid)
+            ):
+                raise HTTPException(status_code=400, detail="trial_unavailable")
             modify_params = {
                 'items': [{'id': current_item_id, 'price': request.price_id}],
                 'proration_behavior': 'none',

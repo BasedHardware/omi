@@ -27,8 +27,9 @@ and not enrolled by a rule in ``EXCLUSIVE_WITH`` (either arm). Test 1 also steps
 decline-moment test (``paywall-decline-offer``), whose control is the monthly free trial this test
 removes: a reader that rule enrolls is never put in Test 1.
 
-Money. ``monthly_trial_refused`` is read by checkout: a reader stored in ``yearly_only`` whose rule
-still enrolls them gets no free days on any price that is not a yearly plan, whatever the client asks.
+Money. ``monthly_trial_refused`` is read by checkout and by a trial's interval switch: a reader stored
+in ``yearly_only`` whose rule still enrolls them gets no free days on any price that is not a yearly
+plan, whatever the client asks.
 """
 
 from __future__ import annotations
@@ -180,8 +181,12 @@ def monthly_trial_refused(
     resolve: Callable[[str, str], Optional[omi_flags.Resolved]],
     stored: Callable[[], dict],
 ) -> bool:
-    """Checkout's guard: free days on a non-yearly price for a reader stored in ``yearly_only`` while
-    the rule still enrolls them. Only stored readers: a build that never asked keeps today's terms."""
+    """Free days on a non-yearly price, at checkout or by switching a trial's interval, for a reader
+    stored in ``yearly_only`` while the rule still enrolls them and no rule in ``exclusive_with`` does.
+    Only stored readers: a build that never asked keeps today's terms."""
     if is_yearly_price(price_id) or not _enrolled(resolve, TRIAL_TERMS_KEY, uid):
+        return False
+    # A rule this test steps aside for, widened after the arm was stored, keeps its own terms.
+    if any(_enrolled(resolve, other, uid) for other in TRIAL_TERMS.exclusive_with):
         return False
     return _stored_arm(stored() or {}, TRIAL_TERMS) == YEARLY_ONLY

@@ -40,7 +40,9 @@ rule enrolls a reader once, if all of these hold, and the arm is stored on `user
   offers set per base plan, and the readout needs a Stripe-verifiable cohort);
 - not enrolled by `onboarding-superwall-paywall` (iOS Superwall arm, which replaces the native
   paywall) and not enrolled by `paywall-decline-offer` (#27897, whose control arm is the monthly
-  7-day trial this test removes). The exclusion is checked at assignment only.
+  7-day trial this test removes). Checked at assignment, and again at checkout: if one of those
+  rules enrolls a stored reader later, that rule's terms win and the reader is dropped from the
+  readout.
 
 Paywalls outside onboarding read the stored arm and never enroll. Builds without this code never
 ask, are never stored and are never refused at checkout.
@@ -52,16 +54,15 @@ not change it while Test 1 runs, otherwise Test 1's eligible population shifts m
 
 **Cells with Test 5 (cancel-flow offers, not built).** Its option C offers a yearly-trial canceller
 "switch to monthly at $29.99" as a price swap during the trial, which keeps free days on monthly: the
-thing `yearly_only` removes. A price swap does not pass through checkout, so this test's server
-guard does not stop it. Until the cancel-flow builder confirms one of these, report Test 1 by cell
-(`control`/`yearly_only` x Test 5 arm):
-1. preferred: Test 5 does not offer the monthly switch (or ends the trial at the switch) for an
-   account stored in `yearly_only` (`users/{uid}.paywall_tests.trial_terms.arm`);
-2. or Test 5 excludes Test 1 accounts entirely.
+thing `yearly_only` removes. The server refuses that swap for a `yearly_only` account
+(`/v1/payments/upgrade-subscription`, trial interval branch), so Test 5 must not show the option to
+those accounts (`users/{uid}.paywall_tests.trial_terms.arm`), or its button fails. Report Test 1 by
+Test 5 arm as a check.
 
 **Money safety.** `backend/routers/payment.py` refuses `trial_days` (400 `trial_unavailable`) for a
 non-yearly price when the account is stored in `yearly_only` and the rule is still active, so a
-client cannot grant itself a monthly trial. Only a configured yearly price counts as yearly;
+client cannot grant itself a monthly trial. Switching a running yearly trial to monthly
+(`/v1/payments/upgrade-subscription`) is refused the same way. Only a configured yearly price counts as yearly;
 anything unknown is refused. The trial checks now run before the cancel-scheduled reactivation
 path, so a trial request never reactivates or re-trials an existing subscription. Deactivating the
 rule stops the refusal at once (everyone back on today's terms).

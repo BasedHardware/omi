@@ -225,6 +225,12 @@ def test_guard_refuses_monthly_free_days_only_for_a_stored_yearly_only_reader(pr
     assert not _refused(MONTHLY, arm=tests.YEARLY_ONLY, enabled=False)  # rule off is the rollback
 
 
+def test_guard_steps_aside_for_a_decline_offer_reader_enrolled_later(prices):
+    stored = {'trial_terms': {'arm': tests.YEARLY_ONLY}}
+    resolve = _rules(tests.TRIAL_TERMS_KEY, 'paywall-decline-offer')
+    assert not tests.monthly_trial_refused('uid_1', MONTHLY, resolve=resolve, stored=lambda: stored)
+
+
 def _checkout(price_id, trial_days, stored):
     captured = {}
 
