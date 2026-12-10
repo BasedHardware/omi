@@ -1,7 +1,9 @@
 """Cold WAL admission fence for a registered live record, including rollback.
 
 No frame/segment/pusher path calls this. A named WAL reuses the record result
-only after its PCM is proven covered by that record's pinned raw references.
+only after its PCM is proven covered by that record's pinned raw references,
+or, in ``RECORD_WAL_PACKET_DIFF_MODE=enforce``, after every packet is found by
+hash in the live custody manifests (``record_wal_packet_diff``).
 An unproven/late tail remains client-owned; it never starts a second GPU job.
 """
 
@@ -25,7 +27,8 @@ from config.batch_pipeline import (
 from config.policy import resolve_batch_policy
 from config.record_gap_fill import gap_fill_enabled
 from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
-from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD
+from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD, SOURCE_FIELD
+from config.record_wal_packet_diff import packet_diff_mode
 from config.batch_pipeline_coverage_wait import (
     coverage_wait_memo_enabled,
     coverage_wait_retry_after_seconds,
@@ -55,6 +58,7 @@ from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
+from utils.batch_pipeline import record_wal_packet_diff
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
@@ -262,6 +266,20 @@ def _coverage_wait_key(uid, conversation_id, content_id, jobs, upload_identity):
     # different WAL for the same record must never inherit this one's miss.
     payload = json.dumps([uid, conversation_id, content_id, upload_identity, jobs], sort_keys=True, default=str)
     return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _current_attestation(intake, row):
+    """The intake's admitted-slice attestation, only while it describes this record revision and
+    exactly these units (the duplicate ledger's own test); otherwise None."""
+    attestation = intake.get(SOURCE_FIELD)
+    if (
+        not isinstance(attestation, dict)
+        or intake.get('coalesce_group')
+        or attestation.get('revision') != row.get('record_upload_revision')
+        or intake.get('segment_ids') != attestation.get('units')
+    ):
+        return None
+    return attestation
 
 
 def _covered(paths, jobs, artifacts):
@@ -483,13 +501,13 @@ async def registered_record_response(
         tx.check_privacy(uid, (conversation_id,))
         prior = tx.get('content', f'{uid}/{content_id}')
         if prior.get('dispatch_protocol') == 'batch_v1' and prior.get('job_id') == 'bp_' + content:
-            return prior, []
+            return prior, [], None
         intake = tx.get('intakes', 'bp_' + content)
         jobs = [tx.get('jobs', segment) for segment in intake.get('segment_ids', [])]
-        return prior, jobs
+        return prior, jobs, _current_attestation(intake, row)
 
     try:
-        prior, jobs = await run_blocking(db_executor, store.run, read)
+        prior, jobs, attestation = await run_blocking(db_executor, store.run, read)
     except BatchPrivacyBlocked:
         return JSONResponse(
             status_code=409,
@@ -556,6 +574,7 @@ async def registered_record_response(
         jobs,
         before_coverage,
         envelope_allowed=envelope_allowed,
+        attestation=attestation,
     )
     if isinstance(response, _WaitResponse) and response.coverage_wait:
         response.coverage_wait_conversation = conversation_id
@@ -659,6 +678,7 @@ async def _answer_registered_upload(
     jobs,
     before_coverage,
     envelope_allowed=True,
+    attestation=None,
 ) -> JSONResponse:
     # A prior native alias already has a proven disposition. New originals need
     # their own custody/status handle, never that old job's completed status.
@@ -734,6 +754,13 @@ async def _answer_registered_upload(
         identity = _upload_identity(paths)
         if identity is not None:
             coverage_key = _coverage_wait_key(uid, conversation_id, content_id, jobs, identity)
+    # A copy only its source-position proof may release (envelope_allowed False) is not
+    # released by packet identity either.
+    packet_mode = packet_diff_mode(uid) if jobs and not prior and client_device_id and envelope_allowed else 'off'
+    if packet_mode == 'enforce' and coverage_key is not None:
+        # A miss memoized before enforcement never ran the packet diff. Still 64 hex:
+        # the coverage-wait ticket embeds the key and only verifies that shape.
+        coverage_key = hashlib.sha256(('packet_diff_v1:' + coverage_key).encode()).hexdigest()
     memo_checked = False
     if coverage_key is not None and record_wait_memo_first_enabled() and not prior and jobs:
         # Fast path: the same bytes were already compared against these same
@@ -780,9 +807,31 @@ async def _answer_registered_upload(
         return _coverage_pending(uid, conversation_id, content, coverage_key, identity, memo='hit')
     failure_reason = RecordUploadWait.ARTIFACT_LOOKUP_FAILED
     try:
-        artifacts = await run_blocking(storage_executor, artifacts_for, store)
-        failure_reason = RecordUploadWait.COVERAGE_CHECK_FAILED
-        if not await run_blocking(sync_executor, _covered, paths, jobs, artifacts):
+        packet_state = None
+        if packet_mode != 'off':
+            # Before the PCM check: its decode removes the staged files the diff hashes.
+            packet_state = await record_wal_packet_diff.evaluate(
+                mode=packet_mode,
+                uid=uid,
+                cid=conversation_id,
+                source=source,
+                device=client_device_id,
+                paths=paths,
+                store=store,
+                attestation=attestation,
+            )
+        covered = packet_mode == 'enforce' and packet_state == 'matched'
+        if not covered:
+            artifacts = await run_blocking(storage_executor, artifacts_for, store)
+            failure_reason = RecordUploadWait.COVERAGE_CHECK_FAILED
+            covered = await run_blocking(sync_executor, _covered, paths, jobs, artifacts)
+            if packet_state is not None:
+                record_wal_metrics.packet_diff_pcm.labels(packet_state, 'covered' if covered else 'miss').inc()
+        if not covered:
+            if packet_mode == 'enforce' and packet_state in record_wal_packet_diff.RETRYABLE:
+                # Not a verdict on these bytes. No memo and no coverage ticket, so the
+                # phone's retry uploads and reaches the diff again.
+                coverage_key = None
             if coverage_key is not None:
                 await run_blocking(db_executor, remember_coverage_wait, coverage_key)
             return _coverage_pending(
