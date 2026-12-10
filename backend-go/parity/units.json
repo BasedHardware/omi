@@ -176,7 +176,8 @@
         "internal/api/pilot/**",
         "internal/adapters/pilotstore/**",
         "cmd/parityd/unit_pilot.go",
-        "parity/corpus/pilot/**"
+        "parity/corpus/pilot/**",
+        "docs/ports/pilot/**"
       ],
       "kind": "http",
       "lane": "wave0-cloud-harness",
