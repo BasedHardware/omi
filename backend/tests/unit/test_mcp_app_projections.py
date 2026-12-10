@@ -70,7 +70,13 @@ def marketplace(monkeypatch, app_doc):
     memory = _MemoryCache()
     redis = {}
     monkeypatch.setattr(
-        redis_db, 'r', SimpleNamespace(get=redis.get, set=lambda key, value, ex: redis.__setitem__(key, value))
+        redis_db,
+        'r',
+        SimpleNamespace(
+            get=lambda key: redis[key].encode() if key in redis else None,
+            getrange=lambda key, start, end: redis.get(key, '').encode()[start : end + 1],
+            set=lambda key, value, ex: redis.__setitem__(key, value),
+        ),
     )
     monkeypatch.setattr(apps_utils, 'get_memory_cache', lambda: memory)
     monkeypatch.setattr(apps_utils, 'get_app_by_id_db', lambda app_id: copy.deepcopy(app_doc))
