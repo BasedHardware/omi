@@ -394,20 +394,41 @@ def test_reserve_scales_with_units_and_never_takes_most_of_the_budget():
 def test_check_all_runs_concurrently_and_keeps_context():
     import contextvars
     import threading
+    from concurrent.futures import ThreadPoolExecutor
     from utils.conversations import batch_identity_evidence as evidence
 
     marker = contextvars.ContextVar('marker', default=None)
-    marker.set('caller')
-    barrier = threading.Barrier(4, timeout=5)
+    workers = evidence.batch_identity_revalidation_executor._max_workers
+    checks_per_call = max(2, (workers + 1) // 2)
+    total_checks = checks_per_call * 2
+    barrier = threading.Barrier(min(workers, total_checks), timeout=5)
     seen = []
+    active = 0
+    max_active = 0
+    lock = threading.Lock()
 
-    def check():
-        barrier.wait()  # Deadlocks unless four checks run at once.
-        seen.append(marker.get())
-        return True
+    def run(value):
+        nonlocal active, max_active
+        marker.set(value)
 
-    assert evidence.check_all([check] * 4)
-    assert seen == ['caller'] * 4
+        def check():
+            nonlocal active, max_active
+            with lock:
+                active += 1
+                max_active = max(max_active, active)
+            barrier.wait()
+            seen.append(marker.get())
+            with lock:
+                active -= 1
+            return True
+
+        return evidence.check_all([check] * checks_per_call)
+
+    with ThreadPoolExecutor(max_workers=2) as callers:
+        futures = [callers.submit(run, value) for value in ('first', 'second')]
+        assert all(future.result(timeout=10) for future in futures)
+    assert max_active == min(workers, total_checks)
+    assert sorted(seen) == sorted(['first'] * checks_per_call + ['second'] * checks_per_call)
     assert not evidence.check_all([lambda: True, lambda: False])
 
     def refuse():
@@ -463,3 +484,56 @@ def test_decoding_stops_in_time_for_revalidation(original, monkeypatch):
     assert tick[0] < deadline
     result.validate()  # Later revalidation still has time left.
     assert checked and max(checked) < deadline
+
+
+def test_read_timeout_after_a_unit_keeps_its_partial_vector(original, monkeypatch):
+    from types import SimpleNamespace
+    from utils.conversations import batch_identity_evidence as evidence
+    from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
+
+    lane, _, _ = original
+    segment = lane.conversation.transcript_segments[0]
+    tick = [0.0]
+    monkeypatch.setattr(evidence, 'time', SimpleNamespace(monotonic=lambda: tick[0]))
+    monkeypatch.setattr(
+        evidence.voice_centroids,
+        'extract',
+        lambda wav, turns, capture_at, extractor, **kwargs: (
+            kwargs['measured_windows'].__setitem__('SPEAKER_00', [(0.0, 2.0)])
+            or {'labels': [{'label': 'SPEAKER_00', 'vector': np.eye(1, 256)[0], 'seconds': 2.0}]}
+        ),
+    )
+
+    def read(store, uid, conversation, units, budget, diagnostics, failure):
+        return {'u': ('item', 'uri', SimpleNamespace(private_cloud_sync_enabled=True), 'policy')}
+
+    def decode(uid, conversation, references, store, artifacts, budget, deadline_arg, *a, **kw):
+        kw['identity_turns']['u'] = [{'speaker': 'SPEAKER_00', 'start': 0.0, 'end': 2.0}]
+        yield (
+            SimpleNamespace(segment_id='u', capture_at=0),
+            b'',
+            [
+                {
+                    'segment_id': segment.id,
+                    'projection_speaker': ('projection', 'SPEAKER_00'),
+                    'timestamp': (0.0, 2.0),
+                }
+            ],
+            lambda: True,
+        )
+        raise ArtifactReadLimit('synthetic read deadline after a completed unit')
+
+    monkeypatch.setattr(batch, 'read_unit_references', read)
+    monkeypatch.setattr(batch, 'decode_unit_evidence', decode)
+    result = evidence.load(
+        UID,
+        lane.conversation,
+        45.0,
+        cache={},
+        clip_seconds={},
+        extract=lambda *a, **kw: np.eye(1, 256)[0],
+        max_attempts=10,
+        reason=lambda _: None,
+    )
+    assert segment.id in result.vectors
+    assert result.vectors[segment.id].shape == (256,)

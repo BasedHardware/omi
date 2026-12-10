@@ -6,11 +6,10 @@ Only the existing encrypted conversation cache is written; no enrollment,
 retention extension, whole-pass diarization or transcription is performed.
 """
 
-import contextvars
 import hashlib
 import math
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import wait
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Callable
@@ -18,6 +17,7 @@ from typing import Callable
 import numpy as np
 from google.api_core.exceptions import DeadlineExceeded
 
+from config.backend_sync_workers import worker_budget
 from config.batch_conversation_speakers import batch_unit_scope, vendor_evidence_refused
 from utils.batch_pipeline import voice_centroids
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
@@ -25,6 +25,11 @@ from utils.conversations.speaker_embed_order import longest_first
 from utils.conversations.speaker_resolution_inputs import batch_provider_keys
 from utils.speaker_tag_prompts.clips import pcm_to_wav
 from utils.observability.owner_recognition_diagnostics import batch_embedding, resolver_counts
+from utils.executors import (
+    BATCH_IDENTITY_REVALIDATION_WORKERS,
+    batch_identity_revalidation_executor,
+    submit_with_context_retry,
+)
 
 # Every decoded unit is revalidated (one reference transaction plus source
 # fences) three times before publication: at the end of ``load``, after
@@ -34,7 +39,7 @@ from utils.observability.owner_recognition_diagnostics import batch_embedding, r
 # 48 units, revalidation p50 8.9 s) and discarded the evidence already paid for.
 # Decoding therefore stops early enough to leave room for them, and they run
 # concurrently.
-REVALIDATION_WORKERS = 8
+REVALIDATION_WORKERS = worker_budget(BATCH_IDENTITY_REVALIDATION_WORKERS)
 REVALIDATION_PASSES = 3
 # Grouping is bounded at 2 s; keep one more second for the cache upload.
 POST_DECODE_SECONDS = 3.0
@@ -55,11 +60,9 @@ def check_all(checks):
     """True when every check passes; the first raised error propagates."""
     if len(checks) <= 1:
         return all(check() for check in checks)
-    with ThreadPoolExecutor(max_workers=min(REVALIDATION_WORKERS, len(checks))) as pool:
-        # Each check runs in its own copy of the caller's context so
-        # diagnostics context variables stay visible inside the workers.
-        futures = [pool.submit(contextvars.copy_context().run, check) for check in checks]
-        return all([future.result() for future in futures])
+    futures = [submit_with_context_retry(batch_identity_revalidation_executor, check) for check in checks]
+    wait(futures)
+    return all(future.result() for future in futures)
 
 
 @dataclass

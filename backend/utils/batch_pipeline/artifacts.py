@@ -18,11 +18,13 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from google.cloud.storage.retry import DEFAULT_RETRY
-from google.api_core.exceptions import NotFound, PreconditionFailed
+from google.api_core.exceptions import DeadlineExceeded, NotFound, PreconditionFailed
+from requests.exceptions import Timeout as RequestsTimeout
 
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline import leaf_timings
 from utils.batch_pipeline import voice_centroids
+from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 from utils.batch_pipeline.source_audio import MAGIC as RECORD_MAGIC, materialize, read_reference
 from config.record_wal_storage import canonical_regional_bucket
 from config.refactor_modes import default_on
@@ -259,13 +261,26 @@ class ArtifactStore:
         if read_budget is not None:
             read_budget.begin()
 
+        def budgeted_read(read):
+            try:
+                return read()
+            except (DeadlineExceeded, RequestsTimeout, TimeoutError) as exc:
+                if read_budget is not None:
+                    try:
+                        read_budget.timeout(1)
+                    except ArtifactReadLimit as limit:
+                        raise limit from exc
+                raise
+
         def reload_size():
-            leaf_timings.call(
-                'download_metadata',
-                blob.reload,
-                if_generation_match=generation,
-                timeout=read_budget.timeout(30) if read_budget is not None else 30,
-                retry=None,
+            budgeted_read(
+                lambda: leaf_timings.call(
+                    'download_metadata',
+                    blob.reload,
+                    if_generation_match=generation,
+                    timeout=read_budget.timeout(30) if read_budget is not None else 30,
+                    retry=None,
+                )
             )
             if observed is not None:
                 observed.blob = blob
@@ -276,13 +291,15 @@ class ArtifactStore:
                 raise ValueError('stored batch artifact exceeds bounded payload size')
             if read_budget is not None:
                 read_budget.reserve(size)
-            return leaf_timings.call(
-                'download',
-                blob.download_as_bytes,
-                if_generation_match=generation,
-                **({'if_metageneration_match': metageneration} if metageneration else {}),
-                timeout=read_budget.timeout(60) if read_budget is not None else 60,
-                retry=None,
+            return budgeted_read(
+                lambda: leaf_timings.call(
+                    'download',
+                    blob.download_as_bytes,
+                    if_generation_match=generation,
+                    **({'if_metageneration_match': metageneration} if metageneration else {}),
+                    timeout=read_budget.timeout(60) if read_budget is not None else 60,
+                    retry=None,
+                )
             )
 
         listed = observed.blob if observed is not None else None
