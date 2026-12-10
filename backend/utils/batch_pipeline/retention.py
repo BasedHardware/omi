@@ -448,10 +448,11 @@ def cleanup_completed_artifacts(
     tally: Tally = Tally()
     try:
         CLEANUP_SCAN.run(
-            lambda after, size: queries.due_artifacts(store.client, store.namespace, now, min(size, limit), after),
+            lambda after, size: queries.due_artifacts(store.client, store.namespace, now, size, after),
             lambda artifact: _cleanup_one(store, artifact, now, delete_uri, touched, tally),
             key=lambda artifact: ((artifact.to_dict() or {}).get('cleanup_after'), artifact.id),
             extra=tally,
+            page_size=min(limit, CLEANUP_SCAN.page_size),
         )
     finally:
         if touched:  # A2 shadow: re-copy (or delete) what this pass touched; no-op unless shadow mode

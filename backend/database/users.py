@@ -875,6 +875,42 @@ def cancel_user_deletion_wipe(uid: str):
 # The account-deletion reconciler's scan (SCA-7909). ``OMI_GUARDED_SCAN_LEGACY`` naming it restores the
 # previous selection: one ``limit`` filled in status order.
 DELETION_RECONCILE_LOOP = 'account_deletion_reconcile'
+# Per-lane rotation for the fair selection (SCA-7909): the uid of the last record a full lane handed to the
+# reconciler. The next pass starts after it and wraps to the head, so records that keep failing at the
+# head of a lane never hide the ones behind them. Process-local and advisory: a restart starts at the head.
+_RECONCILE_LANE_CURSORS: dict[str, str] = {}
+
+
+class _RotatedLane:
+    """Up to ``cap`` rows of one lane from a uid-ordered stream: rows after the lane's cursor, then the head."""
+
+    def __init__(self, name: str, cap: int):
+        self.name, self.cap = name, cap
+        self.after = _RECONCILE_LANE_CURSORS.get(name)
+        self.rows: list[dict] = []
+        self.head: list[dict] = []
+
+    @property
+    def done(self) -> bool:
+        return len(self.rows) >= self.cap
+
+    def offer(self, row: dict) -> None:
+        if self.after is not None and row['uid'] <= self.after:
+            if len(self.head) < self.cap:
+                self.head.append(row)
+        elif not self.done:
+            self.rows.append(row)
+
+    def take(self) -> list[dict]:
+        return (self.rows + self.head)[: self.cap]
+
+    def remember(self, taken: list[dict], selected_uids: set[str]) -> None:
+        if len(taken) < self.cap:  # Every eligible row fit: nothing to rotate past.
+            _RECONCILE_LANE_CURSORS.pop(self.name, None)
+            return
+        handed = [row['uid'] for row in taken if row['uid'] in selected_uids]
+        if handed:
+            _RECONCILE_LANE_CURSORS[self.name] = handed[-1]
 
 
 def get_pending_deletion_wipes(
@@ -987,24 +1023,34 @@ def get_pending_deletion_wipes(
                 result.extend(islice(eligible(status, keep), limit - len(result)))
         return result
 
-    lanes: list[list[dict]] = []
+    cap = max(limit, 0)
+    rotations: list[_RotatedLane] = []
     for status, keep in statuses:
         if keep is not None:
-            lanes.append(list(islice(eligible(status, keep), max(limit, 0))))
+            lane = _RotatedLane(status, cap)
+            for row in eligible(status, keep):
+                lane.offer(row)
+                if lane.done:
+                    break  # Head rows sort before the cursor, so they are already buffered.
+            rotations.append(lane)
             continue
         # One grace stream feeds two lanes, so admissions whose immediate actions keep failing never
         # crowd out wipes whose grace window has ended.
-        grace_lanes: dict[str, list[dict]] = {'due': [], 'actions': []}
+        grace_lanes = {name: _RotatedLane(f'{status}:{name}', cap) for name in ('due', 'actions')}
         for doc in account_deletion_collection().where('wipe_status', '==', status).stream():
-            if all(len(rows) >= limit for rows in grace_lanes.values()):
+            if all(lane.done for lane in grace_lanes.values()):
                 break
             data = doc.to_dict() or {}
             lane = grace_lanes.get(account_deletion_grace_db.grace_reconcile_lane(data, now) or '')
-            if lane is not None and len(lane) < limit:
-                lane.append(data | {'uid': doc.id})
-        lanes.extend(grace_lanes.values())
-    fair = [row for rank in zip_longest(*lanes) for row in rank if row is not None]
-    return fair[: max(limit, 0)]
+            if lane is not None:
+                lane.offer(data | {'uid': doc.id})
+        rotations.extend(grace_lanes.values())
+    lanes = [lane.take() for lane in rotations]
+    fair = [row for rank in zip_longest(*lanes) for row in rank if row is not None][:cap]
+    selected = {row['uid'] for row in fair}
+    for lane, taken in zip(rotations, lanes):
+        lane.remember(taken, selected)
+    return fair
 
 
 @transactional

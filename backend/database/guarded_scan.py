@@ -140,9 +140,13 @@ class GuardedScan(Generic[Row]):
             raise ValueError('page_size and max_pages must be positive')
         self.loop = loop
         SATURATED.labels(loop=loop)  # Exported at zero from the first scrape, so increase() sees the first pass.
+        # Panel F4: the no-progress rule joins on this series, so a loop that never progresses after a start
+        # must still export it. Starting at construction gives a fresh process one alert window of grace.
+        LAST_PROGRESS.labels(loop=loop).set(time.time())
         self.page_size = page_size
         self.max_pages = max_pages
-        self.progress_budget = page_size if progress_budget is None else max(1, progress_budget)
+        # None: one page of progressed rows ends a pass (the page actually fetched, see ``run``).
+        self.progress_budget = None if progress_budget is None else max(1, progress_budget)
         self.deadline_seconds = deadline_seconds
         self.min_interval_seconds = min_interval_seconds
         self._cursor: Any = None
@@ -175,12 +179,17 @@ class GuardedScan(Generic[Row]):
         extra: Tally | None = None,
         clock: Callable[[], float] = time.monotonic,
         log: bool = True,
+        page_size: int | None = None,
     ) -> ScanPass:
         """Run one pass. ``fetch(after, limit)`` returns due rows after ``after`` (``None``: the head),
         oldest first; ``key(row)`` is the value the next page starts after. A handler that returns a
         bool means progressed (True) or stayed (False/None). A row error of a ``catch`` type is counted
         and the scan moves on; ``propagate`` types, anything outside ``catch`` and errors from ``fetch``
-        (a failed page read is the caller's existing retry path) end the pass."""
+        (a failed page read is the caller's existing retry path) end the pass. ``page_size`` overrides the
+        configured page for this pass; a caller whose fetch returns fewer rows than the configured page
+        must pass it, or a full short fetch reads as the end of the due rows."""
+        size = self.page_size if page_size is None else max(1, page_size)
+        budget = size if self.progress_budget is None else self.progress_budget
         result = ScanPass(self.loop, extra=extra if extra is not None else Tally())
         is_legacy = legacy(self.loop)
         started = clock()
@@ -204,7 +213,7 @@ class GuardedScan(Generic[Row]):
         ended_early = False
         try:
             while result.pages < (1 if is_legacy else self.max_pages):
-                rows = list(fetch(after, self.page_size))
+                rows = list(fetch(after, size))
                 result.pages += 1
                 result.read += len(rows)
                 for row in rows:
@@ -218,10 +227,10 @@ class GuardedScan(Generic[Row]):
                     prev = key(row)
                 if ended_early:
                     break
-                if len(rows) < self.page_size:
+                if len(rows) < size:
                     result.complete = True
                     break
-                if result.progressed >= self.progress_budget:
+                if result.progressed >= budget:
                     break
                 after = prev
         finally:

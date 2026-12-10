@@ -326,7 +326,7 @@ def entries():
             covered_by=('database.batch_pipeline_staging.unsettled',),
             reason='guarded scan (SCA-7909) pages the sole query through unsettled; rows run in transactions',
             expect_observed=False,
-            body_digest='010cc4e8ee09b6c4bb2926ccd3e7e49243ac8b2c05f8ec392da0a6f176582c55',
+            body_digest='4e0f971336b1da80524d191807d6f22a7f3f26139ae8cf53e50022689bd6dbed',
         ),
         DriverEntry(
             'database.batch_pipeline_staging.unsettled',
@@ -704,7 +704,7 @@ def entries():
             covered_by=('database.batch_pipeline_store.due_page',),
             reason='guarded promotion (SCA-7909) pages its waiting-state query through due_page; promotion uses document transactions',
             expect_observed=False,
-            body_digest='794f5c429ef476fc53db90cfd0bf0d365fd17f70bad39692c5316ce401264d75',
+            body_digest='6ee33d7de94284779c1779f46bc38025c11c25c45de70ed1e1a7b0bcafcdb02d',
         ),
         DriverEntry(
             'database.batch_pipeline_store.due_page',

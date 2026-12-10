@@ -984,11 +984,10 @@ def promote_record_recoveries(client: Any, namespace: str, now: float, limit: in
         return bool(record_recovery_gate.promote(client, namespace, row[0], now))
 
     return PROMOTE_SCAN.run(
-        lambda after, size: due_page(
-            client, namespace, record_recovery_gate.WAITING_STATE, now, min(size, limit), after
-        ),
+        lambda after, size: due_page(client, namespace, record_recovery_gate.WAITING_STATE, now, size, after),
         promote,
         key=lambda row: (row[1], row[0]),
+        page_size=min(limit, PROMOTE_SCAN.page_size),
     ).progressed
 
 

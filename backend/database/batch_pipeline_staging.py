@@ -49,9 +49,10 @@ def reap(store: Any, now: datetime, *, limit: int = 100) -> int:
     """One guarded pass; returns rows reaped. A raising or skipped row never stops the rows behind it."""
     before = now - ORPHAN_GRACE
     reaped = REAP_SCAN.run(
-        lambda after, size: unsettled(store.client, store.namespace, before, min(size, limit), after),
+        lambda after, size: unsettled(store.client, store.namespace, before, size, after),
         lambda row: reap_one(store, row[0], now),
         key=lambda row: (row[1], row[0]),
+        page_size=min(limit, REAP_SCAN.page_size),
     )
     return reaped.progressed
 

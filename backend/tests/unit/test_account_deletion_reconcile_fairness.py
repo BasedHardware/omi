@@ -18,6 +18,13 @@ from services.users import account_deletion
 LOOP = 'account_deletion_reconcile'
 
 
+@pytest.fixture(autouse=True)
+def _fresh_lane_cursors():
+    users_db._RECONCILE_LANE_CURSORS.clear()
+    yield
+    users_db._RECONCILE_LANE_CURSORS.clear()
+
+
 def test_the_guard_and_the_kill_switch_share_one_loop_name():
     assert account_deletion.DELETION_RECONCILE_SCAN.loop == users_db.DELETION_RECONCILE_LOOP == LOOP
 
@@ -198,3 +205,26 @@ def test_grace_action_retry_backoff():
     assert grace_db.grace_actions_retry_due(reset, now)
     assert grace_db.grace_reconcile_lane(twice | {'grace_actions_complete': False}, now) is None
     assert grace_db.grace_reconcile_lane({'grace_actions_complete': True, 'wipe_due_at': now}, now) == 'due'
+
+
+def test_a_full_lane_of_records_that_keep_failing_rotates_to_the_records_behind_it(monkeypatch):
+    """Panel F2: more than ``limit`` failed markers whose claim keeps raising must not pin the rest."""
+    store = _Store({f'a-failed-{i:03d}': {'wipe_status': 'failed', 'wipe_attempts': 1} for i in range(150)})
+    monkeypatch.delenv(guarded_scan.LEGACY_ENV, raising=False)
+    monkeypatch.setattr(users_db, 'account_deletion_collection', lambda **_kwargs: store)
+
+    first = [row['uid'] for row in users_db.get_pending_deletion_wipes(limit=100)]
+    second = [row['uid'] for row in users_db.get_pending_deletion_wipes(limit=100)]
+    third = [row['uid'] for row in users_db.get_pending_deletion_wipes(limit=100)]
+
+    assert first == [f'a-failed-{i:03d}' for i in range(100)]
+    assert second == [f'a-failed-{i:03d}' for i in [*range(100, 150), *range(50)]]
+    assert third == [f'a-failed-{i:03d}' for i in range(50, 150)]
+
+
+def test_a_lane_that_fits_keeps_no_cursor(flood, monkeypatch):
+    store, _ = flood
+    for uid in [uid for uid in store.markers if uid.startswith(('a-', 'b-', 'c-grace-'))]:
+        del store.markers[uid]
+    users_db.get_pending_deletion_wipes(limit=100)
+    assert users_db._RECONCILE_LANE_CURSORS == {}

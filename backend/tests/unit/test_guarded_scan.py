@@ -195,8 +195,11 @@ def test_progress_metrics_and_timestamps():
         assert guarded_scan.ROWS.labels(loop='test_metrics', outcome=outcome)._value.get() == 1
     assert guarded_scan.LAST_PASS.labels(loop='test_metrics')._value.get() > 0
     assert guarded_scan.LAST_PROGRESS.labels(loop='test_metrics')._value.get() > 0
-    GuardedScan('test_metrics_idle', page_size=10, max_pages=1).run(Rows([(0, 'stay')]).fetch, lambda r: False, key)
-    assert guarded_scan.LAST_PROGRESS.labels(loop='test_metrics_idle')._value.get() == 0
+    idle = GuardedScan('test_metrics_idle', page_size=10, max_pages=1)
+    created = guarded_scan.LAST_PROGRESS.labels(loop='test_metrics_idle')._value.get()
+    assert created > 0  # Panel F4: exported from construction, so the no-progress rule can join on it.
+    idle.run(Rows([(0, 'stay')]).fetch, lambda r: False, key)
+    assert guarded_scan.LAST_PROGRESS.labels(loop='test_metrics_idle')._value.get() == created
 
 
 def test_run_rows_guards_a_hint_list():
@@ -224,3 +227,19 @@ def test_a_pass_that_leaves_due_rows_unread_counts_as_saturated():
     short.run(Rows([(n, f'stay-{n:03}') for n in range(15)]).fetch, lambda row: False, key)
     short.run_rows(['a'], lambda row: False)
     assert saturated('test_unsaturated') == 0
+
+
+def test_a_capped_fetch_that_returns_a_full_page_keeps_paging():
+    """Panel F1: the protected retry share fetches 75 ordinary rows; 75 staying rows are not the end."""
+    rows = Rows([*[(n, f'stay-{n:03d}') for n in range(75)], (100, 'work')])
+    done = []
+
+    def handle(row):
+        if row[1] == 'work':
+            done.append(row)
+            return True
+        return False
+
+    scan = GuardedScan('test_capped_fetch', page_size=100, max_pages=2)
+    result = scan.run(lambda after, limit: rows.fetch(after, limit), handle, key, page_size=75)
+    assert done == [(100, 'work')] and result.pages == 2 and rows.fetches == [None, (74, 'stay-074')]
