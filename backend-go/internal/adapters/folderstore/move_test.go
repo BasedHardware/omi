@@ -7,15 +7,14 @@ import (
 	"sync"
 	"testing"
 
-	"cloud.google.com/go/firestore"
-
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 func (b bench) count(t *testing.T, folder string) any {
 	t.Helper()
-	return b.read(t, b.folders().Doc(folder))["conversation_count"]
+	return b.read(t, folderPath(folder))["conversation_count"]
 }
 
 func TestMoveFilesTheConversationMarksTheChoiceAndRecountsBothFolders(t *testing.T) {
@@ -30,11 +29,11 @@ func TestMoveFilesTheConversationMarksTheChoiceAndRecountsBothFolders(t *testing
 	if err := b.store.Move(t.Context(), b.call, "c1", &target); err != nil {
 		t.Fatal(err)
 	}
-	moved := b.read(t, b.conversations().Doc("c1"))
+	moved := b.read(t, conversationPath("c1"))
 	if moved["folder_id"] != "b" || moved["folder_user_set"] != true || moved["status"] != "completed" {
 		t.Fatalf("only the folder fields change: %v", moved)
 	}
-	a, bb := b.read(t, b.folders().Doc("a")), b.read(t, b.folders().Doc("b"))
+	a, bb := b.read(t, folderPath("a")), b.read(t, folderPath("b"))
 	if a["conversation_count"] != int64(1) || bb["conversation_count"] != int64(1) {
 		t.Fatalf("counts are recounted, so a stale stored count heals: a=%v b=%v", a["conversation_count"], bb["conversation_count"])
 	}
@@ -44,7 +43,7 @@ func TestMoveFilesTheConversationMarksTheChoiceAndRecountsBothFolders(t *testing
 	if err := b.store.Move(t.Context(), b.call, "c3", &target); err != nil {
 		t.Fatal(err)
 	}
-	if b.count(t, "a") != int64(1) || b.count(t, "b") != int64(1) || b.read(t, b.folders().Doc("b"))["revision"] != int64(7) {
+	if b.count(t, "a") != int64(1) || b.count(t, "b") != int64(1) || b.read(t, folderPath("b"))["revision"] != int64(7) {
 		t.Fatal("a discarded conversation moves without changing a count, and both folders are still stamped")
 	}
 }
@@ -62,7 +61,7 @@ func TestMoveOutOfEveryFolderStoresWhatWasSent(t *testing.T) {
 	if err := b.store.Move(t.Context(), b.call, "c2", &empty); err != nil {
 		t.Fatal(err)
 	}
-	c1, c2 := b.read(t, b.conversations().Doc("c1")), b.read(t, b.conversations().Doc("c2"))
+	c1, c2 := b.read(t, conversationPath("c1")), b.read(t, conversationPath("c2"))
 	if value, has := c1["folder_id"]; !has || value != nil || c1["folder_user_set"] != true {
 		t.Fatalf("a null target is stored as null: %v", c1)
 	}
@@ -80,7 +79,7 @@ func TestMoveWithinOneFolderStampsItTwiceAndKeepsItsCount(t *testing.T) {
 	if err := b.store.Move(t.Context(), b.call, "c1", &target); err != nil {
 		t.Fatal(err)
 	}
-	a := b.read(t, b.folders().Doc("a"))
+	a := b.read(t, folderPath("a"))
 	if a["conversation_count"] != int64(1) || a["revision"] != int64(5) {
 		t.Fatalf("want count 1 and two revision steps, got %v", a)
 	}
@@ -110,7 +109,7 @@ func TestMoveRefusesMissingDeletedRecordingAndLockedConversationsAndMissingFolde
 	if err := b.store.Move(t.Context(), b.call, "fine", &ghost); !errors.Is(err, folders.ErrFolderNotFound) {
 		t.Fatalf("want folder not found, got %v", err)
 	}
-	fine := b.read(t, b.conversations().Doc("fine"))
+	fine := b.read(t, conversationPath("fine"))
 	if _, set := fine["folder_user_set"]; set || fine["folder_id"] != "gone" || b.count(t, "a") != int64(0) {
 		t.Fatalf("a refused move writes nothing: %v", fine)
 	}
@@ -119,30 +118,44 @@ func TestMoveRefusesMissingDeletedRecordingAndLockedConversationsAndMissingFolde
 	}
 }
 
-// finalize plays the finalization writer: in its own transaction it reads the conversation,
-// and unless the user has chosen a folder it assigns one and counts it, and it always
-// writes its own fields. It is the conflicting writer the move must neither lose nor undo.
+// finalize plays the finalization writer the way the Go worker writes: one fenced
+// transaction that reads the conversation at a version, and unless the user has chosen a
+// folder assigns one and counts it, and always writes its own fields. It is the conflicting
+// writer the move must neither lose nor undo.
 func (b bench) finalize(ctx context.Context, id, folder string) error {
-	conversation, assigned := b.conversations().Doc(id), b.folders().Doc(folder)
-	return b.Raw.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
-		snapshot, err := tx.Get(conversation)
+	conversation, err := docstore.Doc("users", owner, "conversations", id)
+	if err != nil {
+		return err
+	}
+	assigned, err := docstore.Doc("users", owner, "folders", folder)
+	if err != nil {
+		return err
+	}
+	return b.Store.Fenced(ctx, b.call, owner, func(tx *docstore.Tx) error {
+		var row, count map[string]any
+		version, err := tx.GetVersion(conversation, &row)
 		if err != nil {
 			return err
 		}
-		row := snapshot.Data()
-		updates := []firestore.Update{{Path: "status", Value: "completed"}, {Path: "structured.title", Value: "Generated"}}
-		if row["folder_user_set"] != true && row["folder_id"] == nil {
-			count, err := tx.Get(assigned)
-			if err != nil {
+		updates := map[string]any{"status": "completed", "structured.title": "Generated"}
+		assign := row["folder_user_set"] != true && row["folder_id"] == nil
+		if assign {
+			if _, err := tx.Get(assigned, &count); err != nil {
 				return err
 			}
-			updates = append(updates, firestore.Update{Path: "folder_id", Value: folder})
-			next := count.Data()["conversation_count"].(int64) + 1
-			if err := tx.Update(assigned, []firestore.Update{{Path: "conversation_count", Value: next}}); err != nil {
-				return err
-			}
+			updates["folder_id"] = folder
 		}
-		return tx.Update(conversation, updates)
+		if err := tx.UpdateAtVersion(conversation, updates, version); err != nil {
+			return err
+		}
+		if !assign {
+			return nil
+		}
+		members, isInt := count["conversation_count"].(int64)
+		if !isInt {
+			return errors.New("the assigned folder has no integer count")
+		}
+		return tx.Update(assigned, map[string]any{"conversation_count": members + 1})
 	})
 }
 
@@ -166,11 +179,12 @@ func TestMoveAndFinalizationWriteNeitherLosesTheOther(t *testing.T) {
 		if err := errors.Join(moveErr, finalizeErr); err != nil {
 			t.Fatalf("round %d: %v", round, err)
 		}
-		row := b.read(t, b.conversations().Doc(id))
+		row := b.read(t, conversationPath(id))
 		if row["folder_id"] != "chosen" || row["folder_user_set"] != true {
 			t.Fatalf("round %d: the user's folder must win: %v", round, row)
 		}
-		if row["status"] != "completed" || row["structured"].(map[string]any)["title"] != "Generated" {
+		structured, isMap := row["structured"].(map[string]any)
+		if row["status"] != "completed" || !isMap || structured["title"] != "Generated" {
 			t.Fatalf("round %d: finalization's fields must survive the move: %v", round, row)
 		}
 		if b.count(t, "chosen") != int64(round+1) || b.count(t, "assigned") != int64(0) {
@@ -194,21 +208,21 @@ func TestBulkMoveMovesEveryConversationOrNone(t *testing.T) {
 	if !errors.As(err, &missing) || missing.ID != "absent" || !missing.Bulk {
 		t.Fatalf("the first refused conversation, in request order, names the refusal: %v", err)
 	}
-	if _, err := b.store.BulkMove(t.Context(), b.call, "t", []string{"c1", "locked"}); !errors.Is(err, folders.ErrConversationLocked) {
-		t.Fatalf("want locked, got %v", err)
+	if _, lockedErr := b.store.BulkMove(t.Context(), b.call, "t", []string{"c1", "locked"}); !errors.Is(lockedErr, folders.ErrConversationLocked) {
+		t.Fatalf("want locked, got %v", lockedErr)
 	}
-	if b.read(t, b.conversations().Doc("c1"))["folder_id"] != "a" || b.read(t, b.folders().Doc("t"))["revision"] != int64(1) {
+	if b.read(t, conversationPath("c1"))["folder_id"] != "a" || b.read(t, folderPath("t"))["revision"] != int64(1) {
 		t.Fatal("a refused bulk move moves nothing")
 	}
-	if _, err := b.store.BulkMove(t.Context(), b.call, "ghost", nil); !errors.Is(err, folders.ErrFolderNotFound) {
-		t.Fatalf("want folder not found, got %v", err)
+	if _, ghostErr := b.store.BulkMove(t.Context(), b.call, "ghost", nil); !errors.Is(ghostErr, folders.ErrFolderNotFound) {
+		t.Fatalf("want folder not found, got %v", ghostErr)
 	}
 	moved, err := b.store.BulkMove(t.Context(), b.call, "t", []string{"c1", "c2", "c3", "c1"})
 	if err != nil || moved != 4 {
 		t.Fatalf("the result counts the ids as sent: %d, %v", moved, err)
 	}
 	for _, id := range []string{"c1", "c2", "c3"} {
-		if row := b.read(t, b.conversations().Doc(id)); row["folder_id"] != "t" || row["folder_user_set"] != true {
+		if row := b.read(t, conversationPath(id)); row["folder_id"] != "t" || row["folder_user_set"] != true {
 			t.Fatalf("%s was not moved: %v", id, row)
 		}
 	}
@@ -217,11 +231,11 @@ func TestBulkMoveMovesEveryConversationOrNone(t *testing.T) {
 		t.Fatalf("counts: a=%v b=%v t=%v", b.count(t, "a"), b.count(t, "b"), b.count(t, "t"))
 	}
 	for _, folder := range []string{"a", "b", "t"} {
-		if b.read(t, b.folders().Doc(folder))["revision"] != int64(3) {
+		if b.read(t, folderPath(folder))["revision"] != int64(3) {
 			t.Fatalf("%s must be stamped exactly once", folder)
 		}
 	}
-	if moved, err := b.store.BulkMove(t.Context(), b.call, "t", nil); err != nil || moved != 0 || b.read(t, b.folders().Doc("t"))["revision"] != int64(3) {
+	if moved, err := b.store.BulkMove(t.Context(), b.call, "t", nil); err != nil || moved != 0 || b.read(t, folderPath("t"))["revision"] != int64(3) {
 		t.Fatalf("an empty bulk move writes nothing: %d, %v", moved, err)
 	}
 }

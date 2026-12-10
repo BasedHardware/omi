@@ -12,7 +12,7 @@ import (
 
 func (b bench) members(t *testing.T, folder string) int {
 	t.Helper()
-	rows, err := b.conversations().Where("folder_id", "==", folder).Documents(t.Context()).GetAll()
+	rows, err := b.Raw.Collection("users/"+owner+"/conversations").Where("folder_id", "==", folder).Documents(t.Context()).GetAll()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,12 +34,12 @@ func TestDeleteRehomesMembersIntoTheNamedFolderAndDeletesTheFolder(t *testing.T)
 	if b.Exists(t, "users/"+owner+"/folders/doomed") || b.members(t, "doomed") != 0 || b.members(t, "target") != 3 {
 		t.Fatal("the folder is gone and every member is in the target")
 	}
-	target := b.read(t, b.folders().Doc("target"))
+	target := b.read(t, folderPath("target"))
 	if target["conversation_count"] != int64(2) || target["revision"] != int64(3) {
 		t.Fatalf("the target counts its kept members and is stamped once: %v", target)
 	}
-	c2 := b.read(t, b.conversations().Doc("c2"))
-	if _, marked := c2["folder_user_set"]; marked || b.read(t, b.conversations().Doc("other"))["folder_id"] != "elsewhere" {
+	c2 := b.read(t, conversationPath("c2"))
+	if _, marked := c2["folder_user_set"]; marked || b.read(t, conversationPath("other"))["folder_id"] != "elsewhere" {
 		t.Fatal("a re-home is not the user's choice, and other conversations are untouched")
 	}
 }
@@ -54,7 +54,7 @@ func TestDeleteWithNoTargetUsesTheDefaultFolderOrClearsTheFolder(t *testing.T) {
 	if err := b.store.Delete(t.Context(), b.call, "first", ""); err != nil {
 		t.Fatal(err)
 	}
-	c1 := b.read(t, b.conversations().Doc("c1"))
+	c1 := b.read(t, conversationPath("c1"))
 	if value, has := c1["folder_id"]; !has || value != nil {
 		t.Fatalf("with no default folder a member's folder becomes null: %v", c1)
 	}
@@ -62,7 +62,7 @@ func TestDeleteWithNoTargetUsesTheDefaultFolderOrClearsTheFolder(t *testing.T) {
 	if err := b.store.Delete(t.Context(), b.call, "second", ""); err != nil {
 		t.Fatal(err)
 	}
-	if b.read(t, b.conversations().Doc("c2"))["folder_id"] != "legacy-default" || b.count(t, "legacy-default") != int64(1) {
+	if b.read(t, conversationPath("c2"))["folder_id"] != "legacy-default" || b.count(t, "legacy-default") != int64(1) {
 		t.Fatal("an old default folder receives the members")
 	}
 }
@@ -135,7 +135,7 @@ func TestDeleteAndMoveIntoTheFolderLeaveNoMemberBehind(t *testing.T) {
 		if b.Exists(t, "users/"+owner+"/folders/"+doomed) || b.members(t, doomed) != 0 {
 			t.Fatalf("round %d: the deleted folder still has a member (move error: %v)", round, moveErr)
 		}
-		row := b.read(t, b.conversations().Doc(id))
+		row := b.read(t, conversationPath(id))
 		if moveErr != nil && row["folder_id"] != "keep" {
 			t.Fatalf("round %d: a refused move must leave the conversation where it was: %v", round, row)
 		}

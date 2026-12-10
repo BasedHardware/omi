@@ -43,9 +43,14 @@ type Member struct {
 
 // MemberOf reads a stored conversation's membership.
 func MemberOf(fields map[string]any) Member {
-	folder, _ := fields["folder_id"].(string)
-	discarded, isBool := fields["discarded"].(bool)
-	return Member{Folder: folder, Counted: isBool && !discarded}
+	var member Member
+	if folder, isText := fields["folder_id"].(string); isText {
+		member.Folder = folder
+	}
+	if discarded, isBool := fields["discarded"].(bool); isBool {
+		member.Counted = !discarded
+	}
+	return member
 }
 
 // Recount is one folder whose stored count is rewritten by a move: its count becomes the

@@ -21,11 +21,11 @@ func (s *Store) EnsureDefaults(ctx context.Context, call folders.Call, now time.
 	}
 	var listing folders.Listing
 	err = s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
-		any, hasErr := tx.HasChildren(parent, foldersCollection)
+		has, hasErr := tx.HasChildren(parent, foldersCollection)
 		if hasErr != nil {
 			return hasErr
 		}
-		if any {
+		if has {
 			listed, scanErr := scanFolders(tx, owner)
 			listing = valid(listed)
 			return scanErr

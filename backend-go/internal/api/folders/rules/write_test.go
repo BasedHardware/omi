@@ -1,12 +1,10 @@
 package rules
 
 import (
-	"reflect"
+	"maps"
 	"slices"
 	"testing"
 )
-
-func ptr[T any](value T) *T { return &value }
 
 func TestSystemFoldersAreThreeAndNoneIsTheDefault(t *testing.T) {
 	t.Parallel()
@@ -68,12 +66,12 @@ func TestNextOrderIsOnePastTheHighestIntegerOrder(t *testing.T) {
 
 func TestNewFolderTakesCreateDefaultsForAbsentOrEmptyColourAndIcon(t *testing.T) {
 	t.Parallel()
-	plain := NewFolder(Draft{Name: "Trips", Color: ptr(""), Icon: nil}, "id-1", 4, stamp())
+	plain := NewFolder(Draft{Name: "Trips", Color: new(""), Icon: nil}, "id-1", 4, stamp())
 	if plain.Color != DefaultColor || plain.Icon != CreateDefaultIcon || plain.Order != 4 ||
 		!plain.CreatedAt.Equal(stamp()) || !plain.UpdatedAt.Equal(stamp()) || plain.IsSystem || plain.ConversationCount != 0 {
 		t.Fatalf("unexpected folder %+v", plain)
 	}
-	styled := NewFolder(Draft{Name: "Trips", Color: ptr("#fff"), Icon: ptr("x"), Description: ptr("d")}, "id-1", 1, stamp())
+	styled := NewFolder(Draft{Name: "Trips", Color: new("#fff"), Icon: new("x"), Description: new("d")}, "id-1", 1, stamp())
 	if styled.Color != "#fff" || styled.Icon != "x" || *styled.Description != "d" {
 		t.Fatalf("unexpected folder %+v", styled)
 	}
@@ -88,14 +86,14 @@ func TestPatchFieldsWriteOnlyWhatWasSent(t *testing.T) {
 	}{
 		{"an empty patch writes nothing", Patch{}, map[string]any{}},
 		{"a sent null description clears it", Patch{DescriptionSent: true}, map[string]any{"description": nil}},
-		{"sent values are written", Patch{Name: ptr("n"), Color: ptr("c"), Icon: ptr("i"), Order: ptr(int64(0)),
-			Description: ptr("d"), DescriptionSent: true},
+		{"sent values are written", Patch{Name: new("n"), Color: new("c"), Icon: new("i"), Order: new(int64(0)),
+			Description: new("d"), DescriptionSent: true},
 			map[string]any{"name": "n", "color": "c", "icon": "i", "order": int64(0), "description": "d"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := PatchFields(tc.patch); !reflect.DeepEqual(got, tc.want) {
+			if got := PatchFields(tc.patch); !maps.Equal(got, tc.want) {
 				t.Fatalf("PatchFields = %v, want %v", got, tc.want)
 			}
 		})

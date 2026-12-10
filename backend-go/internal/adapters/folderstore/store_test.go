@@ -3,11 +3,10 @@ package folderstore_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"testing"
 	"time"
-
-	"cloud.google.com/go/firestore"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
@@ -46,19 +45,24 @@ func open(t *testing.T) bench {
 	return bench{Bench: b, store: folderstore.New(b.Store, ids), call: caller(owner)}
 }
 
-func (b bench) folders() *firestore.CollectionRef {
-	return b.Raw.Collection("users").Doc(owner).Collection("folders")
-}
+func folderPath(id string) string       { return "users/" + owner + "/folders/" + id }
+func conversationPath(id string) string { return "users/" + owner + "/conversations/" + id }
 
-func (b bench) conversations() *firestore.CollectionRef {
-	return b.Raw.Collection("users").Doc(owner).Collection("conversations")
-}
-
-func (b bench) put(t *testing.T, ref *firestore.DocumentRef, fields map[string]any) {
+func (b bench) put(t *testing.T, path string, fields map[string]any) {
 	t.Helper()
-	if _, err := ref.Set(t.Context(), fields); err != nil {
+	if _, err := b.Raw.Doc(path).Set(t.Context(), fields); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// folderCount is how many folder documents the owner has.
+func (b bench) folderCount(t *testing.T) int {
+	t.Helper()
+	all, err := b.Raw.Collection("users/" + owner + "/folders").Documents(t.Context()).GetAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(all)
 }
 
 // folder seeds a stored folder with the fields Python writes; extra overrides or adds.
@@ -67,10 +71,8 @@ func (b bench) folder(t *testing.T, id string, order int64, extra map[string]any
 	fields := map[string]any{"id": id, "name": "Folder " + id, "description": nil, "color": "#6B7280", "icon": "📁",
 		"created_at": at(), "updated_at": at(), "order": order, "is_default": false, "is_system": false,
 		"category_mapping": nil, "conversation_count": int64(0), "revision": int64(1)}
-	for name, value := range extra {
-		fields[name] = value
-	}
-	b.put(t, b.folders().Doc(id), fields)
+	maps.Copy(fields, extra)
+	b.put(t, folderPath(id), fields)
 }
 
 func (b bench) conversation(t *testing.T, id string, fields map[string]any) {
@@ -79,16 +81,22 @@ func (b bench) conversation(t *testing.T, id string, fields map[string]any) {
 		fields["discarded"] = false
 	}
 	fields["created_at"] = at()
-	b.put(t, b.conversations().Doc(id), fields)
+	b.put(t, conversationPath(id), fields)
 }
 
-func (b bench) read(t *testing.T, ref *firestore.DocumentRef) map[string]any {
+func (b bench) read(t *testing.T, path string) map[string]any {
 	t.Helper()
-	snapshot, err := ref.Get(t.Context())
+	snapshot, err := b.Raw.Doc(path).Get(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	return snapshot.Data()
+}
+
+// storedAt reports whether a stored timestamp field equals want.
+func storedAt(value any, want time.Time) bool {
+	stored, isTime := value.(time.Time)
+	return isTime && stored.Equal(want)
 }
 
 func TestEnsureDefaultsCreatesTheThreeSystemFoldersWithPythonsIDs(t *testing.T) {
@@ -106,10 +114,10 @@ func TestEnsureDefaultsCreatesTheThreeSystemFoldersWithPythonsIDs(t *testing.T) 
 			t.Fatalf("unexpected system folder %+v", folder)
 		}
 	}
-	stored := b.read(t, b.folders().Doc(want["work"]))
+	stored := b.read(t, folderPath(want["work"]))
 	if stored["name"] != "Work" || stored["icon"] != "💼" || stored["revision"] != int64(1) || stored["id"] != want["work"] ||
 		stored["conversation_count"] != int64(0) || stored["category_mapping"] != "work" ||
-		!stored["created_at"].(time.Time).Equal(at().Truncate(time.Microsecond)) {
+		!storedAt(stored["created_at"], at().Truncate(time.Microsecond)) {
 		t.Fatalf("the stored document must have Python's shape: %v", stored)
 	}
 	again, err := b.store.EnsureDefaults(t.Context(), b.call, at().Add(time.Hour))
@@ -121,14 +129,13 @@ func TestEnsureDefaultsCreatesTheThreeSystemFoldersWithPythonsIDs(t *testing.T) 
 func TestEnsureDefaultsLeavesAnAccountWithAnyFolderDocumentAlone(t *testing.T) {
 	t.Parallel()
 	b := open(t)
-	b.put(t, b.folders().Doc("unordered"), map[string]any{"name": "no order field"})
+	b.put(t, folderPath("unordered"), map[string]any{"name": "no order field"})
 	listing, err := b.store.EnsureDefaults(t.Context(), b.call, at())
 	if err != nil || listing.Listed != 0 {
 		t.Fatalf("a folder without an order is not listed but still means the account has folders: %+v, %v", listing, err)
 	}
-	all, err := b.folders().Documents(t.Context()).GetAll()
-	if err != nil || len(all) != 1 {
-		t.Fatalf("no system folder may be created: %d documents, %v", len(all), err)
+	if b.folderCount(t) != 1 {
+		t.Fatal("no system folder may be created")
 	}
 }
 
@@ -146,9 +153,8 @@ func TestTwoCallersCreatingTheDefaultsCreateOneSet(t *testing.T) {
 	if err := errors.Join(errs...); err != nil {
 		t.Fatal(err)
 	}
-	all, err := b.folders().Documents(t.Context()).GetAll()
-	if err != nil || len(all) != 3 {
-		t.Fatalf("want exactly the three system folders, got %d, %v", len(all), err)
+	if got := b.folderCount(t); got != 3 {
+		t.Fatalf("want exactly the three system folders, got %d", got)
 	}
 }
 
@@ -159,7 +165,7 @@ func TestListReturnsValidFoldersInOrderAndCountsEveryListedDocument(t *testing.T
 	b.folder(t, "a", 2, nil)
 	b.folder(t, "first", 0, map[string]any{"description": "d", "is_system": true})
 	b.folder(t, "nameless", 1, map[string]any{"name": ""})
-	b.put(t, b.folders().Doc("unordered"), map[string]any{"name": "no order field", "created_at": at(), "updated_at": at()})
+	b.put(t, folderPath("unordered"), map[string]any{"name": "no order field", "created_at": at(), "updated_at": at()})
 	listing, err := b.store.List(t.Context(), b.call)
 	if err != nil || listing.Listed != 4 || len(listing.Folders) != 3 {
 		t.Fatalf("List = %+v, %v", listing, err)
@@ -192,7 +198,7 @@ func TestCreateAppendsAfterTheHighestOrderAndStoresPythonsShape(t *testing.T) {
 	if err != nil || created.ID != "folder-new-1" || created.Order != 8 || created.Icon != rules.CreateDefaultIcon {
 		t.Fatalf("Create = %+v, %v", created, err)
 	}
-	stored := b.read(t, b.folders().Doc(created.ID))
+	stored := b.read(t, folderPath(created.ID))
 	want := map[string]any{"id": created.ID, "name": "Trips", "description": nil, "color": "#6B7280", "icon": "📁",
 		"order": int64(8), "is_default": false, "is_system": false, "category_mapping": nil,
 		"conversation_count": int64(0), "revision": int64(1)}
@@ -201,7 +207,7 @@ func TestCreateAppendsAfterTheHighestOrderAndStoresPythonsShape(t *testing.T) {
 			t.Errorf("stored %s = %#v, want %#v", name, stored[name], value)
 		}
 	}
-	if len(stored) != len(want)+2 || !stored["updated_at"].(time.Time).Equal(created.UpdatedAt) {
+	if len(stored) != len(want)+2 || !storedAt(stored["updated_at"], created.UpdatedAt) {
 		t.Fatalf("unexpected stored document %v", stored)
 	}
 }
@@ -228,24 +234,24 @@ func TestUpdateWritesOnlyWhatWasSentAndStampsTheRevision(t *testing.T) {
 	t.Parallel()
 	b := open(t)
 	b.folder(t, "stamped", 1, map[string]any{"description": "old", "revision": int64(4)})
-	b.put(t, b.folders().Doc("old"), map[string]any{"name": "Old", "created_at": at(), "updated_at": at(), "order": int64(2)})
+	b.put(t, folderPath("old"), map[string]any{"name": "Old", "created_at": at(), "updated_at": at(), "order": int64(2)})
 	name, later := "Renamed", at().Add(time.Hour)
 	got, err := b.store.Update(t.Context(), b.call, "stamped", folders.Patch{Name: &name, DescriptionSent: true}, later)
 	if err != nil || got.Name != name || got.Description != nil || !got.UpdatedAt.Equal(later.Truncate(time.Microsecond)) {
 		t.Fatalf("Update = %+v, %v", got, err)
 	}
-	stored := b.read(t, b.folders().Doc("stamped"))
+	stored := b.read(t, folderPath("stamped"))
 	if stored["revision"] != int64(5) || stored["description"] != nil || stored["color"] != "#6B7280" {
 		t.Fatalf("a stamped folder's revision advances by one and unsent fields stay: %v", stored)
 	}
-	if _, err := b.store.Update(t.Context(), b.call, "old", folders.Patch{Name: &name}, later); err != nil {
-		t.Fatal(err)
+	if _, oldErr := b.store.Update(t.Context(), b.call, "old", folders.Patch{Name: &name}, later); oldErr != nil {
+		t.Fatal(oldErr)
 	}
-	if stored := b.read(t, b.folders().Doc("old")); stored["revision"] != int64(2) {
+	if stored := b.read(t, folderPath("old")); stored["revision"] != int64(2) {
 		t.Fatalf("the first stamp of an old folder is 2, never 1: %v", stored["revision"])
 	}
 	unchanged, err := b.store.Update(t.Context(), b.call, "stamped", folders.Patch{}, later.Add(time.Hour))
-	if err != nil || !unchanged.UpdatedAt.Equal(got.UpdatedAt) || b.read(t, b.folders().Doc("stamped"))["revision"] != int64(5) {
+	if err != nil || !unchanged.UpdatedAt.Equal(got.UpdatedAt) || b.read(t, folderPath("stamped"))["revision"] != int64(5) {
 		t.Fatalf("an empty patch returns the folder and writes nothing: %+v, %v", unchanged, err)
 	}
 }
@@ -275,16 +281,16 @@ func TestReorderSetsEachFoldersIndexAndRefusesUnknownIDs(t *testing.T) {
 	if !errors.As(err, &unknown) || len(unknown.IDs) != 2 || unknown.IDs[0] != "ghost" || unknown.IDs[1] != "gone" {
 		t.Fatalf("want the unknown ids in request order, got %v", err)
 	}
-	if b.read(t, b.folders().Doc("c"))["order"] != int64(2) {
+	if b.read(t, folderPath("c"))["order"] != int64(2) {
 		t.Fatal("a refused reorder must write nothing")
 	}
 	later := at().Add(time.Hour)
 	if err := b.store.Reorder(t.Context(), b.call, []string{"c", "b"}, later); err != nil {
 		t.Fatal(err)
 	}
-	c, bb, a := b.read(t, b.folders().Doc("c")), b.read(t, b.folders().Doc("b")), b.read(t, b.folders().Doc("a"))
+	c, bb, a := b.read(t, folderPath("c")), b.read(t, folderPath("b")), b.read(t, folderPath("a"))
 	if c["order"] != int64(0) || bb["order"] != int64(1) || bb["revision"] != int64(5) || c["revision"] != int64(3) ||
-		!c["updated_at"].(time.Time).Equal(later.Truncate(time.Microsecond)) {
+		!storedAt(c["updated_at"], later.Truncate(time.Microsecond)) {
 		t.Fatalf("named folders take their index, a new time and a blind revision step: %v %v", c, bb)
 	}
 	if a["order"] != int64(0) || a["revision"] != int64(1) {
@@ -304,7 +310,7 @@ func TestReorderOfAFolderDeletedMeanwhileIsRefused(t *testing.T) {
 	if err := b.store.Reorder(t.Context(), b.call, []string{"b", "a"}, at()); !errors.As(err, &unknown) {
 		t.Fatalf("want unknown folder ids, got %v", err)
 	}
-	if b.Exists(t, "users/"+owner+"/folders/b") || b.read(t, b.folders().Doc("a"))["order"] != int64(0) {
+	if b.Exists(t, "users/"+owner+"/folders/b") || b.read(t, folderPath("a"))["order"] != int64(0) {
 		t.Fatal("the deleted folder must not come back and nothing may be reordered")
 	}
 }
@@ -339,10 +345,9 @@ func TestAnOwnerBeingDeletedIsRefusedAndNothingIsWritten(t *testing.T) {
 			t.Errorf("%s: want ErrOwnerDeleting, got %v", name, err)
 		}
 	}
-	a, conversation := b.read(t, b.folders().Doc("a")), b.read(t, b.conversations().Doc("c1"))
-	all, err := b.folders().Documents(t.Context()).GetAll()
-	if err != nil || len(all) != 2 || a["name"] != "Folder a" || a["order"] != int64(0) || conversation["folder_id"] != "a" {
-		t.Fatalf("nothing may change for an owner being deleted: %d folders, %v, %v, %v", len(all), a, conversation, err)
+	a, conversation := b.read(t, folderPath("a")), b.read(t, conversationPath("c1"))
+	if b.folderCount(t) != 2 || a["name"] != "Folder a" || a["order"] != int64(0) || conversation["folder_id"] != "a" {
+		t.Fatalf("nothing may change for an owner being deleted: %v, %v", a, conversation)
 	}
 	if _, set := conversation["folder_user_set"]; set {
 		t.Fatal("the refused move must not mark the conversation")

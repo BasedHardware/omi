@@ -1,7 +1,7 @@
 package rules
 
 import (
-	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -67,12 +67,12 @@ func TestASingleMoveRecountsTheFolderLeftAndTheFolderEntered(t *testing.T) {
 			[]Recount{{Folder: "a", Stamps: 2}}},
 		{"a move out of every folder recounts only the folder left", Member{Folder: "a", Counted: true}, "",
 			[]Recount{{Folder: "a", Delta: -1, Stamps: 1}}},
-		{"an unfiled conversation moved nowhere recounts nothing", Member{Counted: true}, "", []Recount{}},
+		{"an unfiled conversation moved nowhere recounts nothing", Member{Counted: true}, "", nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := SingleMove(tc.member, tc.target); !reflect.DeepEqual(got, tc.want) {
+			if got := SingleMove(tc.member, tc.target); !slices.Equal(got, tc.want) {
 				t.Fatalf("SingleMove = %+v, want %+v", got, tc.want)
 			}
 		})
@@ -84,10 +84,10 @@ func TestABulkMoveRecountsEveryAffectedFolderOnce(t *testing.T) {
 	members := []Member{{Folder: "a", Counted: true}, {Folder: "a"}, {Folder: "b", Counted: true}, {Counted: true},
 		{Folder: "t", Counted: true}}
 	want := []Recount{{Folder: "a", Delta: -1, Stamps: 1}, {Folder: "b", Delta: -1, Stamps: 1}, {Folder: "t", Delta: 3, Stamps: 1}}
-	if got := BulkMove(members, "t"); !reflect.DeepEqual(got, want) {
+	if got := BulkMove(members, "t"); !slices.Equal(got, want) {
 		t.Fatalf("BulkMove = %+v, want %+v", got, want)
 	}
-	if got := BulkMove([]Member{{Folder: "a"}}, "t"); !reflect.DeepEqual(got, []Recount{{Folder: "a", Stamps: 1}, {Folder: "t", Stamps: 1}}) {
+	if got := BulkMove([]Member{{Folder: "a"}}, "t"); !slices.Equal(got, []Recount{{Folder: "a", Stamps: 1}, {Folder: "t", Stamps: 1}}) {
 		t.Fatalf("the target is recounted even when no count changes: %+v", got)
 	}
 	if Rehome(members) != 4 || MaxBulkMove*2+1 >= 500 || DeletePage+2 >= 500 {

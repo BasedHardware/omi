@@ -125,8 +125,8 @@ func (s *Store) Move(ctx context.Context, call folders.Call, conversationID stri
 			return err
 		}
 		if id := rules.TargetID(target); id != "" {
-			if err := targetExists(tx, owner, id); err != nil {
-				return err
+			if missing := targetExists(tx, owner, id); missing != nil {
+				return missing
 			}
 		}
 		recounts, err := readRecounts(tx, owner, rules.SingleMove(moved.facts, rules.TargetID(target)))
