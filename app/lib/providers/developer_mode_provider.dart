@@ -295,22 +295,29 @@ class DeveloperModeProvider extends BaseProvider {
       return _saveWebhookUrl(type: type, url: url);
     }
 
-    var w1 = saveWebhook('audio_bytes', '${webhookAudioBytes.text.trim()},${webhookAudioBytesDelay.text.trim()}');
-    var w2 = saveWebhook('realtime_transcript', webhookOnTranscriptReceived.text.trim());
-    var w3 = saveWebhook('memory_created', webhookOnConversationCreated.text.trim());
-    var w4 = saveWebhook('day_summary', webhookDaySummary.text.trim());
+    // Fields remain editable while the requests run. Only their submitted values can be
+    // acknowledged; a newer edit must still offer Save and the discard confirmation.
+    final submitted = _webhookText();
+    var w1 = saveWebhook('audio_bytes', '${submitted['audio']!.trim()},${submitted['audioDelay']!.trim()}');
+    var w2 = saveWebhook('realtime_transcript', submitted['transcript']!.trim());
+    var w3 = saveWebhook('memory_created', submitted['conversation']!.trim());
+    var w4 = saveWebhook('day_summary', submitted['daySummary']!.trim());
     // var w4 = setUserWebhookUrl(type: 'audio_bytes_websocket', url: webhookWsAudioBytes.text.trim());
     var webhooksSaved = false;
     try {
       webhooksSaved = !(await Future.wait([w1, w2, w3, w4])).contains(false);
       if (webhooksSaved) {
-        prefs.webhookAudioBytes = webhookAudioBytes.text;
-        prefs.webhookAudioBytesDelay = webhookAudioBytesDelay.text;
-        prefs.webhookOnTranscriptReceived = webhookOnTranscriptReceived.text;
-        prefs.webhookOnConversationCreated = webhookOnConversationCreated.text;
-        prefs.webhookDaySummary = webhookDaySummary.text;
-        _markWebhooksSaved();
-        _lastDirty = false;
+        _savedWebhookText = {
+          ..._savedWebhookText,
+          for (final type in webhooksToSave)
+            for (final field in _webhookFields[type]!) field: submitted[field]!,
+        };
+        prefs.webhookAudioBytes = _savedWebhookText['audio'] ?? '';
+        prefs.webhookAudioBytesDelay = _savedWebhookText['audioDelay'] ?? '';
+        prefs.webhookOnTranscriptReceived = _savedWebhookText['transcript'] ?? '';
+        prefs.webhookOnConversationCreated = _savedWebhookText['conversation'] ?? '';
+        prefs.webhookDaySummary = _savedWebhookText['daySummary'] ?? '';
+        _lastDirty = hasUnsavedWebhookChanges;
       }
     } catch (e) {
       Logger.error('Error occurred while updating endpoints: $e');

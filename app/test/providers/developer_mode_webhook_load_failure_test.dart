@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -129,5 +131,42 @@ void main() {
     provider.webhookOnTranscriptReceived.text = 'https://example.com/new';
     expect(await provider.saveSettings(), isTrue);
     expect(sent, {'realtime_transcript': 'https://example.com/new'});
+  });
+
+  test('edits made while saving stay unsaved and are sent on the next Save', () async {
+    final acknowledgement = Completer<bool>();
+    final sent = <String, String>{};
+    var delayAcknowledgement = true;
+    final provider = _NoStatusReadProvider(
+      fetchWebhookUrl: ({required String type}) async => '',
+      saveWebhookUrl: ({required String type, required String url}) async {
+        sent[type] = url;
+        if (delayAcknowledgement) return acknowledgement.future;
+        return true;
+      },
+    );
+    addTearDown(provider.dispose);
+    await provider.initialize();
+    provider.webhookOnTranscriptReceived.text = 'https://example.com/submitted';
+    final saving = provider.saveSettings();
+    expect(sent, {'realtime_transcript': 'https://example.com/submitted'});
+
+    // Both the submitted field and a previously untouched field remain editable.
+    provider.webhookOnTranscriptReceived.text = 'https://example.com/newer';
+    provider.webhookOnConversationCreated.text = 'https://example.com/conversation';
+    acknowledgement.complete(true);
+    expect(await saving, isTrue);
+    expect(provider.hasUnsavedWebhookChanges, isTrue);
+    expect(SharedPreferencesUtil().webhookOnTranscriptReceived, 'https://example.com/submitted');
+    expect(SharedPreferencesUtil().webhookOnConversationCreated, isEmpty);
+
+    delayAcknowledgement = false;
+    sent.clear();
+    expect(await provider.saveSettings(), isTrue);
+    expect(sent, {
+      'realtime_transcript': 'https://example.com/newer',
+      'memory_created': 'https://example.com/conversation',
+    });
+    expect(provider.hasUnsavedWebhookChanges, isFalse);
   });
 }

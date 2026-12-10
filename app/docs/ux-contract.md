@@ -300,7 +300,8 @@ for every locale (`hardcoded-text` counts `Text('…')` with letters in it).
   conversation display and timeout, payment methods, phone calls. Developer Settings keeps only
   developer tools (webhooks, MCP, API keys, firmware channels, experiments).
 - A setting applies when it changes. A page with a Save button is an editor (§2): it guards unsaved
-  edits.
+  edits. Developer webhook saves acknowledge only the values submitted; newer edits made during
+  the request remain unsaved and retain the Save/discard guard.
 - Language is chosen in one place.
 
 ## 13. Page states
