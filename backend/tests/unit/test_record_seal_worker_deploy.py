@@ -81,9 +81,11 @@ def test_adapter_freshness_dedup_and_prometheus_scrape_path():
     adapter = yaml.safe_load(
         (BACKEND / 'charts/monitoring/prometheus-adapter/prod_omi_prometheus_adapter.yaml').read_text()
     )
-    rule = next(rule for rule in adapter['rules']['external'] if rule['name'].get('as') == 'omi_record_seal_backlog')
+    # Held back for the Listen-only render (SCA-8188); the supplied rules file
+    # keeps the reviewed form for the combined adapter rollout.
+    assert all(rule['name'].get('as') != 'omi_record_seal_backlog' for rule in adapter['rules']['external'])
     example = yaml.safe_load((CHART / 'prometheus-adapter-rules.yaml').read_text())
-    assert rule['metricsQuery'] == example['external'][0]['metricsQuery']
+    rule = next(rule for rule in example['external'] if rule['name'].get('as') == 'omi_record_seal_backlog')
     assert 'max by (namespace, worker_release)' in rule['metricsQuery']
     assert 'refreshed_at_seconds < 60' in rule['metricsQuery'] and 'vector(0)' not in rule['metricsQuery']
     monitoring = yaml.safe_load(
