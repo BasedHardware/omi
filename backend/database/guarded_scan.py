@@ -288,10 +288,12 @@ class GuardedScan(Generic[Row]):
     def _export(self, result: ScanPass, log: bool) -> None:
         try:
             now = time.time()
-            for outcome in ('progressed', 'stayed', 'error'):
-                count = getattr(result, outcome)
-                if count:
-                    ROWS.labels(loop=self.loop, outcome=outcome).inc(count)
+            if result.progressed:
+                ROWS.labels(loop=self.loop, outcome='progressed').inc(result.progressed)
+            if result.stayed:
+                ROWS.labels(loop=self.loop, outcome='stayed').inc(result.stayed)
+            if result.error:
+                ROWS.labels(loop=self.loop, outcome='error').inc(result.error)
             LAST_PASS.labels(loop=self.loop).set(now)
             if result.progressed:
                 LAST_PROGRESS.labels(loop=self.loop).set(now)

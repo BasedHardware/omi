@@ -252,12 +252,13 @@ def sweep(
             store = SweepReadStore(store, budget)
             storage_client, artifacts = create_storage_client(), artifacts_for(store)
 
-        def fetch(after, size):
+        def read_page(after, size):
             if runtime_reads:
-                return _exact_page(
+                page = _exact_page(
                     discover_pending(store.client, store.namespace, budget=budget, limit=size, after=after, keyed=True),
                     size,
                 )
+                return [entry if isinstance(entry, tuple) else (entry, None) for entry in page]
             # An injected discovery has no cursor: it is the whole first page.
             return (
                 []
@@ -265,7 +266,16 @@ def sweep(
                 else [(job_id, None) for job_id in _exact_page(discover(store.client, store.namespace), size)]
             )
 
-        phase = 'classification'
+        def fetch(after, size):
+            nonlocal phase
+            rows = read_page(after, size)
+            report['discovered'] += len(rows)
+            if phase == 'discovery':
+                # The first page closes the discovery phase, as before paging (one progress event per phase).
+                emit()
+                phase = 'classification'
+            return rows
+
         candidates = []
         now = time.time()
         # Ages of the sampled open rows this sweeper can still act on, keyed by

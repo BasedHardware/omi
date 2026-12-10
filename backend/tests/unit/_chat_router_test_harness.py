@@ -224,6 +224,10 @@ def wire_common_stubs(install) -> SimpleNamespace:
     evidence_erasure = _real_observability_module('speaker_evidence_erasure', 'SWEEP_STARTED')
     sys.modules['utils.observability.speaker_evidence_erasure'] = evidence_erasure
     observability.speaker_evidence_erasure = evidence_erasure
+    # utils.metrics also installs the logged exception-event counter (SCA-7910).
+    exception_events = _real_observability_module('exception_events', 'EXCEPTION_EVENTS')
+    sys.modules['utils.observability.exception_events'] = exception_events
+    observability.exception_events = exception_events
 
     journey_observability = install('utils.observability.journeys', ModuleType('utils.observability.journeys'))
 
