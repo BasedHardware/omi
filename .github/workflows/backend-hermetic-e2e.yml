@@ -111,7 +111,15 @@ jobs:
 
     steps: &merge_group_hermetic_e2e_steps
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # A blobless checkout hydrates the sparse cone lazily inside its own
+        # `git checkout`, and actions/checkout retries only its ref fetch, not
+        # that hydration. Run 48612694343 attempt 1 (job 149401504096) died
+        # there with "fatal: early EOF" / "could not fetch a599ea2... from
+        # promisor remote" and passed on attempt 2 of the same commit. Keep the
+        # job alive and retry the hydration below.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           sparse-checkout: |
@@ -123,6 +131,42 @@ jobs:
         # env retries transfers below 1 KB/s, but a trickling fetch can take
         # longer than five minutes (498s observed). Bound it at ten minutes.
         timeout-minutes: 10
+
+      - &recover_sparse_checkout
+        name: Recover checkout after a truncated blob fetch
+        # The same recovery for every sparse job in this workflow: a lazy blob
+        # pack that arrives truncated is transient (the commit checks out on the
+        # next attempt), so re-run the fetch, the cone and the checkout.
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: |
+          # A failed checkout can leave its index lock behind; no git process
+          # holds it once the checkout step has ended.
+          for attempt in 1 2 3; do
+            echo "::notice::checkout hydration attempt ${attempt}/3"
+            rm -f .git/index.lock
+            # The failed action may have stopped before configuring the cone, so
+            # re-apply it here; the checkout below then hydrates only these paths.
+            if git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules \
+                 --filter=blob:none --depth=1 origin "$TARGET_SHA" \
+               && git sparse-checkout init --cone \
+               && git sparse-checkout set .github backend contracts scripts \
+               && git checkout --progress --force "$TARGET_SHA"; then
+              # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+              # (errors) both retry rather than reading as complete.
+              if git diff --quiet HEAD --; then
+                exit 0
+              fi
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep 20
+            fi
+          done
+          echo "::error::checkout still fails after three attempts; see the git error above"
+          exit 1
 
       - name: Resolve merge-group backend scope
         id: merge_group_scope
@@ -187,7 +231,11 @@ jobs:
 
     steps: &merge_group_listen_pusher_stack_gauntlet_steps
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Retried by the shared recovery step below: the lazy blob hydration
+        # inside this action has no retry of its own.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           sparse-checkout: |
@@ -196,6 +244,8 @@ jobs:
             contracts
             scripts
         timeout-minutes: 10
+
+      - *recover_sparse_checkout
 
       - name: Resolve merge-group backend scope
         id: merge_group_scope
@@ -328,7 +378,11 @@ jobs:
 
     steps: &merge_group_sync_cloud_tasks_stack_gauntlet_steps
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Retried by the shared recovery step below: the lazy blob hydration
+        # inside this action has no retry of its own.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           sparse-checkout: |
@@ -337,6 +391,8 @@ jobs:
             contracts
             scripts
         timeout-minutes: 10
+
+      - *recover_sparse_checkout
 
       - name: Resolve merge-group backend scope
         id: merge_group_scope
@@ -523,8 +579,12 @@ jobs:
           fi
 
       - name: Checkout code
+        id: checkout
         if: steps.applies.outputs.run == 'true' && github.event_name != 'merge_group'
         uses: actions/checkout@v7
+        # Retried by the shared recovery step below: the lazy blob hydration
+        # inside this action has no retry of its own.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           sparse-checkout: |
@@ -533,6 +593,8 @@ jobs:
             contracts
             scripts
         timeout-minutes: 10
+
+      - *recover_sparse_checkout
 
       - name: Set up Python
         if: steps.applies.outputs.run == 'true'
@@ -664,7 +726,11 @@ jobs:
 
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Retried by the shared recovery step below: the lazy blob hydration
+        # inside this action has no retry of its own.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           sparse-checkout: |
@@ -673,6 +739,8 @@ jobs:
             contracts
             scripts
         timeout-minutes: 10
+
+      - *recover_sparse_checkout
 
       - name: Set up Python
         uses: actions/setup-python@v6

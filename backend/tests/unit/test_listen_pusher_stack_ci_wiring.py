@@ -281,6 +281,56 @@ def test_hermetic_scope_checkout_materializes_only_the_paths_it_reads() -> None:
         assert action.startswith('./.github/'), action
 
 
+def test_sparse_gauntlet_checkouts_retry_lazy_blob_hydration() -> None:
+    """A truncated lazy blob pack must not fail a gauntlet job on a clean commit.
+
+    Every gauntlet job checks out a blobless sparse tree, so the product blobs
+    arrive inside actions/checkout's own `git checkout`, which retries only its
+    ref fetch. Run 48612694343 attempt 1 (job 149401504096, "Sync Cloud Tasks
+    Stack Gauntlet") died there with "fatal: early EOF" / "could not fetch
+    a599ea2... from promisor remote" and passed on attempt 2 of the same commit.
+    Keep the job alive on a checkout failure and retry the hydration, verified
+    against HEAD, so a transient pack never reaches the merge gate as red.
+    """
+    workflow = yaml.safe_load((_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text())
+
+    sparse_jobs = (
+        'hermetic-e2e',
+        'listen-pusher-stack-gauntlet',
+        'sync-cloud-tasks-stack-gauntlet',
+        'pipeline-lab-scenarios',
+        'replay-harness-phase0a-gauntlet',
+    )
+    for job_name in sparse_jobs:
+        steps = workflow['jobs'][job_name]['steps']
+        checkout_index = next(
+            index
+            for index, step in enumerate(steps)
+            if step.get('name') == 'Checkout code' and step.get('uses', '').startswith('actions/checkout@')
+        )
+        checkout = steps[checkout_index]
+
+        assert checkout['id'] == 'checkout', job_name
+        assert checkout['continue-on-error'] is True, job_name
+        assert checkout['timeout-minutes'] == 10, job_name
+        patterns = str(checkout['with']['sparse-checkout']).split()
+        assert patterns == ['.github', 'backend', 'contracts', 'scripts'], job_name
+
+        recover = steps[checkout_index + 1]
+        assert recover['name'] == 'Recover checkout after a truncated blob fetch', job_name
+        assert recover['if'] == "steps.checkout.outcome == 'failure'", job_name
+        assert recover['timeout-minutes'] == 10, job_name
+        assert recover['env']['TARGET_SHA'] == '${{ inputs.nightly_main_sha || github.sha }}', job_name
+        run = recover['run']
+        assert 'for attempt in 1 2 3' in run, job_name
+        assert '--filter=blob:none --depth=1 origin "$TARGET_SHA"' in run, job_name
+        assert 'git sparse-checkout set .github backend contracts scripts' in run, job_name
+        assert 'git checkout --progress --force "$TARGET_SHA"' in run, job_name
+        # A tree that still differs from HEAD must fail, never read as recovered.
+        assert 'git diff --quiet HEAD --' in run, job_name
+        assert run.rstrip().endswith('exit 1'), job_name
+
+
 def test_hermetic_e2e_tokenizer_warmup_is_cached_and_bounded() -> None:
     workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
     job = workflow.split('  hermetic-e2e:\n', 1)[1].split('\n  listen-pusher-stack-gauntlet:\n', 1)[0]
