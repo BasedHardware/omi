@@ -1053,6 +1053,10 @@ class ListenSessionRuntime:
             return
         if was_local_preview:
             restore_non_preview_path(self.receiver)
+        if getattr(self, 'first_run_live_words', False) is True:
+            # The phone-file lane takes pendant audio off this socket; the first-run voice step needs it here.
+            self.mobile_standard_batch = False
+            return
         if mobile_standard_batch_rollout_enabled():
             await warm_rollout_cohorts(self.request.uid)
         # Keep live delivery for any enabled integration; inventory errors retain live.
