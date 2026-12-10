@@ -7,11 +7,14 @@ import (
 )
 
 // FieldError is one entry of FastAPI's 422 body: {"loc": [...], "type": ..., "msg": ...}.
-// Loc holds strings and, for a JSON syntax error, the byte offset.
+// Loc holds strings and, for a JSON syntax error, the byte offset. Input is the offending
+// value as FastAPI echoes it: the raw query string, or the JSON value from the body; nil
+// for a missing parameter.
 type FieldError struct {
-	Loc  []any
-	Type string
-	Msg  string
+	Loc   []any
+	Type  string
+	Msg   string
+	Input any
 }
 
 const (
@@ -56,11 +59,11 @@ func QueryInt(p IntParam, values []string) (int, *FieldError) {
 	}
 	negative, digits, ok := intShape(raw)
 	if !ok {
-		return 0, &FieldError{Loc: []any{"query", p.Name}, Type: "int_parsing", Msg: msgIntParsing}
+		return 0, &FieldError{Loc: []any{"query", p.Name}, Type: "int_parsing", Msg: msgIntParsing, Input: raw}
 	}
 	if len(digits) > maxIntDigits {
 		return 0, &FieldError{
-			Loc: []any{"query", p.Name}, Type: "int_parsing_size",
+			Loc: []any{"query", p.Name}, Type: "int_parsing_size", Input: raw,
 			Msg: "Unable to parse input string as an integer, exceeded maximum size",
 		}
 	}
@@ -76,13 +79,13 @@ func QueryInt(p IntParam, values []string) (int, *FieldError) {
 	}
 	if (fits && value < p.Min) || (!fits && negative) {
 		return 0, &FieldError{
-			Loc: []any{"query", p.Name}, Type: "greater_than_equal",
+			Loc: []any{"query", p.Name}, Type: "greater_than_equal", Input: raw,
 			Msg: "Input should be greater than or equal to " + strconv.Itoa(p.Min),
 		}
 	}
 	if !fits || value > p.Max {
 		return 0, &FieldError{
-			Loc: []any{"query", p.Name}, Type: "less_than_equal",
+			Loc: []any{"query", p.Name}, Type: "less_than_equal", Input: raw,
 			Msg: "Input should be less than or equal to " + strconv.Itoa(p.Max),
 		}
 	}
@@ -123,10 +126,10 @@ func QueryLiteral(name string, values []string, allowed []string, fallback strin
 	if contains(allowed, raw) {
 		return raw, nil
 	}
-	return "", literalError([]any{"query", name}, allowed)
+	return "", literalError([]any{"query", name}, allowed, raw)
 }
 
-func literalError(loc []any, allowed []string) *FieldError {
+func literalError(loc []any, allowed []string, input any) *FieldError {
 	quoted := make([]string, len(allowed))
 	for i, item := range allowed {
 		quoted[i] = "'" + item + "'"
@@ -135,7 +138,7 @@ func literalError(loc []any, allowed []string) *FieldError {
 	if n := len(quoted); n > 1 {
 		list = strings.Join(quoted[:n-1], ", ") + " or " + quoted[n-1]
 	}
-	return &FieldError{Loc: loc, Type: "literal_error", Msg: "Input should be " + list}
+	return &FieldError{Loc: loc, Type: "literal_error", Msg: "Input should be " + list, Input: input}
 }
 
 // QueryString validates a string query parameter with a maximum length in characters.
@@ -145,7 +148,7 @@ func QueryString(name string, values []string, maxChars int) *FieldError {
 		return nil
 	}
 	return &FieldError{
-		Loc: []any{"query", name}, Type: "string_too_long",
+		Loc: []any{"query", name}, Type: "string_too_long", Input: raw,
 		Msg: "String should have at most " + strconv.Itoa(maxChars) + " characters",
 	}
 }

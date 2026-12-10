@@ -378,7 +378,10 @@ def validation_vectors() -> None:
     def errors(response: Any) -> Any:
         if response.status_code != 422:
             return None
-        return [{'loc': e['loc'], 'type': e['type'], 'msg': e['msg']} for e in response.json()['detail']]
+        return [
+            {'loc': e['loc'], 'type': e['type'], 'msg': e['msg'], 'input': e.get('input')}
+            for e in response.json()['detail']
+        ]
 
     gets = [
         '/v1/static-map?pins=1,1&width=320&height=200',

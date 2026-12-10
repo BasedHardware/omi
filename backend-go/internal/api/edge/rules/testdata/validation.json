@@ -47,6 +47,7 @@
   {
    "errors": [
     {
+     "input": "blue",
      "loc": [
       "query",
       "theme"
@@ -80,6 +81,7 @@
   {
    "errors": [
     {
+     "input": "",
      "loc": [
       "query",
       "theme"
@@ -113,6 +115,7 @@
   {
    "errors": [
     {
+     "input": null,
      "loc": [
       "query",
       "pins"
@@ -121,6 +124,7 @@
      "type": "missing"
     },
     {
+     "input": null,
      "loc": [
       "query",
       "width"
@@ -129,6 +133,7 @@
      "type": "missing"
     },
     {
+     "input": null,
      "loc": [
       "query",
       "height"
@@ -165,6 +170,7 @@
   {
    "errors": [
     {
+     "input": "63",
      "loc": [
       "query",
       "width"
@@ -173,6 +179,7 @@
      "type": "greater_than_equal"
     },
     {
+     "input": "1281",
      "loc": [
       "query",
       "height"
@@ -202,6 +209,7 @@
   {
    "errors": [
     {
+     "input": "abc",
      "loc": [
       "query",
       "width"
@@ -210,6 +218,7 @@
      "type": "int_parsing"
     },
     {
+     "input": "1.5",
      "loc": [
       "query",
       "height"
@@ -279,6 +288,7 @@
   {
    "errors": [
     {
+     "input": "0x40",
      "loc": [
       "query",
       "width"
@@ -308,6 +318,7 @@
   {
    "errors": [
     {
+     "input": "",
      "loc": [
       "query",
       "width"
@@ -385,6 +396,7 @@
   {
    "errors": [
     {
+     "input": "1e2",
      "loc": [
       "query",
       "width"
@@ -414,6 +426,7 @@
   {
    "errors": [
     {
+     "input": "99999999999999999999999",
      "loc": [
       "query",
       "width"
@@ -443,6 +456,7 @@
   {
    "errors": [
     {
+     "input": "-64",
      "loc": [
       "query",
       "width"
@@ -472,6 +486,7 @@
   {
    "errors": [
     {
+     "input": "64.5",
      "loc": [
       "query",
       "width"
@@ -501,6 +516,7 @@
   {
    "errors": [
     {
+     "input": "64.",
      "loc": [
       "query",
       "width"
@@ -509,6 +525,7 @@
      "type": "int_parsing"
     },
     {
+     "input": ".0",
      "loc": [
       "query",
       "height"
@@ -538,6 +555,7 @@
   {
    "errors": [
     {
+     "input": "64_",
      "loc": [
       "query",
       "height"
@@ -567,6 +585,7 @@
   {
    "errors": [
     {
+     "input": "\uff16\uff14",
      "loc": [
       "query",
       "width"
@@ -596,6 +615,7 @@
   {
    "errors": [
     {
+     "input": "true",
      "loc": [
       "query",
       "width"
@@ -676,6 +696,7 @@
   {
    "errors": [
     {
+     "input": "0",
      "loc": [
       "query",
       "limit"
@@ -697,6 +718,7 @@
   {
    "errors": [
     {
+     "input": "51",
      "loc": [
       "query",
       "limit"
@@ -718,6 +740,7 @@
   {
    "errors": [
     {
+     "input": "x",
      "loc": [
       "query",
       "limit"
@@ -739,6 +762,7 @@
   {
    "errors": [
     {
+     "input": "",
      "loc": [
       "query",
       "limit"
@@ -772,6 +796,7 @@
   {
    "errors": [
     {
+     "input": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
      "loc": [
       "query",
       "cursor"
@@ -805,6 +830,7 @@
   {
    "errors": [
     {
+     "input": "0",
      "loc": [
       "query",
       "limit"
@@ -813,6 +839,7 @@
      "type": "greater_than_equal"
     },
     {
+     "input": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
      "loc": [
       "query",
       "cursor"
@@ -861,6 +888,7 @@
   {
    "errors": [
     {
+     "input": "abc",
      "loc": [
       "query",
       "page_size"
@@ -894,6 +922,7 @@
   {
    "errors": [
     {
+     "input": "",
      "loc": [
       "query",
       "page_size"
@@ -934,6 +963,7 @@
   {
    "errors": [
     {
+     "input": "two",
      "loc": [
       "query",
       "account_generation"
@@ -955,6 +985,7 @@
   {
    "errors": [
     {
+     "input": "",
      "loc": [
       "query",
       "account_generation"
@@ -976,6 +1007,7 @@
   {
    "errors": [
     {
+     "input": null,
      "loc": [
       "query",
       "surface"
@@ -1016,6 +1048,7 @@
   {
    "errors": [
     {
+     "input": "ios",
      "loc": [
       "query",
       "surface"
@@ -1037,6 +1070,7 @@
   {
    "errors": [
     {
+     "input": "",
      "loc": [
       "query",
       "surface"
@@ -1074,6 +1108,7 @@
   {
    "errors": [
     {
+     "input": "MOBILE",
      "loc": [
       "query",
       "surface"
@@ -1123,6 +1158,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": "6f1c2a54-3f0e-4a57-9a3e-2b1f0c9d8e7",
      "loc": [
       "body",
       "event_id"
@@ -1138,6 +1174,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": "6f1c2a543f0e-4a57-9a3e-2b1f0c9d8e7a",
      "loc": [
       "body",
       "event_id"
@@ -1153,6 +1190,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": "not-a-uuid",
      "loc": [
       "body",
       "event_id"
@@ -1168,6 +1206,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": 12,
      "loc": [
       "body",
       "event_id"
@@ -1183,6 +1222,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": null,
      "loc": [
       "body",
       "event_id"
@@ -1198,6 +1238,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": "clicked",
      "loc": [
       "body",
       "action"
@@ -1213,6 +1254,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": 5,
      "loc": [
       "body",
       "action"
@@ -1228,6 +1270,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": "web",
      "loc": [
       "body",
       "surface"
@@ -1243,6 +1286,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": "email",
      "loc": [
       "body",
       "channel"
@@ -1258,6 +1302,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": 1,
      "loc": [
       "body",
       "extra"
@@ -1273,6 +1318,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": 1,
      "loc": [
       "body",
       "b"
@@ -1281,6 +1327,7 @@
      "type": "extra_forbidden"
     },
     {
+     "input": 2,
      "loc": [
       "body",
       "a"
@@ -1296,6 +1343,9 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": {
+      "action": "shown"
+     },
      "loc": [
       "body",
       "event_id"
@@ -1304,6 +1354,9 @@
      "type": "missing"
     },
     {
+     "input": {
+      "action": "shown"
+     },
      "loc": [
       "body",
       "surface"
@@ -1312,6 +1365,9 @@
      "type": "missing"
     },
     {
+     "input": {
+      "action": "shown"
+     },
      "loc": [
       "body",
       "channel"
@@ -1327,6 +1383,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": {},
      "loc": [
       "body",
       "event_id"
@@ -1335,6 +1392,7 @@
      "type": "missing"
     },
     {
+     "input": {},
      "loc": [
       "body",
       "action"
@@ -1343,6 +1401,7 @@
      "type": "missing"
     },
     {
+     "input": {},
      "loc": [
       "body",
       "surface"
@@ -1351,6 +1410,7 @@
      "type": "missing"
     },
     {
+     "input": {},
      "loc": [
       "body",
       "channel"
@@ -1366,6 +1426,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": "x",
      "loc": [
       "body",
       "event_id"
@@ -1374,6 +1435,7 @@
      "type": "uuid_parsing"
     },
     {
+     "input": "y",
      "loc": [
       "body",
       "action"
@@ -1382,6 +1444,7 @@
      "type": "literal_error"
     },
     {
+     "input": "z",
      "loc": [
       "body",
       "surface"
@@ -1390,6 +1453,7 @@
      "type": "literal_error"
     },
     {
+     "input": "w",
      "loc": [
       "body",
       "channel"
@@ -1398,6 +1462,7 @@
      "type": "literal_error"
     },
     {
+     "input": true,
      "loc": [
       "body",
       "more"
@@ -1413,6 +1478,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": [],
      "loc": [
       "body"
      ],
@@ -1427,6 +1493,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": "text",
      "loc": [
       "body"
      ],
@@ -1441,6 +1508,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": null,
      "loc": [
       "body"
      ],
@@ -1455,6 +1523,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": 5,
      "loc": [
       "body"
      ],
@@ -1469,6 +1538,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": {},
      "loc": [
       "body",
       12
@@ -1484,6 +1554,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": {},
      "loc": [
       "body",
       0
@@ -1499,6 +1570,7 @@
    "content_type": "application/json",
    "errors": [
     {
+     "input": null,
      "loc": [
       "body"
      ],
@@ -1513,6 +1585,7 @@
    "content_type": null,
    "errors": [
     {
+     "input": null,
      "loc": [
       "body"
      ],
@@ -1533,6 +1606,7 @@
    "content_type": "text/plain",
    "errors": [
     {
+     "input": "{\"event_id\": \"6f1c2a54-3f0e-4a57-9a3e-2b1f0c9d8e7a\", \"action\": \"shown\", \"surface\": \"ios\", \"channel\": \"feed\"}",
      "loc": [
       "body"
      ],
