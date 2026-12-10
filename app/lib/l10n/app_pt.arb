@@ -5178,6 +5178,7 @@
     "homeSampleConversationLine1": "Olá, aqui é do consultório dentário. Precisamos remarcar sua limpeza de quinta-feira.",
     "homeSampleConversationLine2": "Sexta pode dar certo. Vou ver e ligo de volta.",
     "homeSampleConversationLine3": "Claro. Sexta às 10 está livre. Ligue até quarta e seguramos para você.",
+    "phoneOnlyDownloadAll": "Download all",
     "captureCheckSttKey": "Verificar chave de API",
     "captureSttAudioRefused": "Parte do áudio não transcrita",
     "capturePhoneWarm": "Telefone quente, pausando",
