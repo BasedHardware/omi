@@ -7,7 +7,9 @@ retention extension, whole-pass diarization or transcription is performed.
 """
 
 import hashlib
+import math
 import time
+from concurrent.futures import wait
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Callable
@@ -15,6 +17,7 @@ from typing import Callable
 import numpy as np
 from google.api_core.exceptions import DeadlineExceeded
 
+from config.backend_sync_workers import worker_budget
 from config.batch_conversation_speakers import batch_unit_scope, vendor_evidence_refused
 from utils.batch_pipeline import voice_centroids
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
@@ -22,6 +25,44 @@ from utils.conversations.speaker_embed_order import longest_first
 from utils.conversations.speaker_resolution_inputs import batch_provider_keys
 from utils.speaker_tag_prompts.clips import pcm_to_wav
 from utils.observability.owner_recognition_diagnostics import batch_embedding, resolver_counts
+from utils.executors import (
+    BATCH_IDENTITY_REVALIDATION_WORKERS,
+    batch_identity_revalidation_executor,
+    submit_with_context_retry,
+)
+
+# Every decoded unit is revalidated (one reference transaction plus source
+# fences) three times before publication: at the end of ``load``, after
+# grouping, and after the cache upload. Run serially after decoding has spent
+# the whole deadline, those checks raised ``ArtifactReadLimit`` on half of
+# backend-sync's first passes (ro-prod 2026-12-10: 1,270 of 2,566 exits, p50
+# 48 units, revalidation p50 8.9 s) and discarded the evidence already paid for.
+# Decoding therefore stops early enough to leave room for them, and they run
+# concurrently.
+REVALIDATION_WORKERS = worker_budget(BATCH_IDENTITY_REVALIDATION_WORKERS)
+REVALIDATION_PASSES = 3
+# Grouping is bounded at 2 s; keep one more second for the cache upload.
+POST_DECODE_SECONDS = 3.0
+# Never let the reserve take more than this share of the whole budget.
+MAX_RESERVE_SHARE = 0.4
+DEFAULT_CHECK_SECONDS = 0.5
+
+
+def revalidation_reserve(checks, check_seconds, budget_seconds):
+    """Seconds to keep free after decoding ``checks + 1`` units."""
+    per_check = sum(check_seconds) / len(check_seconds) if check_seconds else DEFAULT_CHECK_SECONDS
+    waves = math.ceil((checks + 1) / REVALIDATION_WORKERS)
+    wanted = REVALIDATION_PASSES * waves * per_check * 1.5 + POST_DECODE_SECONDS
+    return min(wanted, MAX_RESERVE_SHARE * max(0.0, budget_seconds))
+
+
+def check_all(checks):
+    """True when every check passes; the first raised error propagates."""
+    if len(checks) <= 1:
+        return all(check() for check in checks)
+    futures = [submit_with_context_retry(batch_identity_revalidation_executor, check) for check in checks]
+    wait(futures)
+    return all(future.result() for future in futures)
 
 
 @dataclass
@@ -39,6 +80,7 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
     # Import only on this admitted path; reconstruction is shared with the
     # final pass, but its GPU runner, budget reservation and admission are not.
     from utils.conversations import final_pass_batch as batch
+    from utils.batch_pipeline.artifact_policy import StagingBucketUnconfigured
 
     keys = batch_provider_keys(conversation.transcript_segments)
     units = sorted(
@@ -50,9 +92,18 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
     )
     if len(units) > batch.MAX_UNITS:
         raise OverflowError('unit limit')
+    budget_seconds = deadline - time.monotonic()
     budget = ArtifactReadBudget(deadline, 128 * 1024 * 1024, batch.MAX_UNITS * 2)
     store = batch.FirestoreStore(f'batch_pipeline_{batch.current_stage()}')
-    artifacts = batch.artifacts_for(store)
+    try:
+        artifacts = batch.artifacts_for(store)
+    except StagingBucketUnconfigured:
+        # Pusher runs this resolver but cannot read the staging bucket. It
+        # raised RuntimeError here on every batch conversation (ro-prod
+        # 2026-12-10, about 140 an hour); refuse typed, before any read.
+        reason('endpoint_unconfigured')
+        resolver_counts(stop_stage='reference_read_s', stop_reason='endpoint_unconfigured')
+        return None
     diagnostics = {}
     failure = batch.UnitFailureContext()
     timings = dict.fromkeys(('reference_read_s', 'artifact_decode_s', 'embedding_s', 'revalidation_s'), 0.0)
@@ -84,6 +135,7 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
     # Whole-unit sharing, erasure, expiry and receipt ownership refusals are
     # intentionally identical to the established reconstruction contract.
     checks = []
+    check_seconds = []
     result = BatchEvidence({}, {}, lambda: None)
     active_cache_keys = set()
     original_turns = {}
@@ -105,6 +157,12 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
             )
         )
         while True:
+            # Reads, embedding and the next decode all stop at the work
+            # deadline; the remainder belongs to revalidation.
+            work_deadline = deadline - revalidation_reserve(len(checks), check_seconds, budget_seconds)
+            budget.deadline = work_deadline
+            if time.monotonic() >= work_deadline:
+                raise ArtifactReadLimit('artifact read deadline')
             with measured('artifact_decode_s'):
                 entry = next(decoded, None)
             if entry is None:
@@ -112,8 +170,10 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
             item, pcm, words, validate = entry
             del entry
             with measured('revalidation_s'):
+                began = time.monotonic()
                 if not validate():
                     raise PermissionError('batch evidence changed')
+                check_seconds.append(time.monotonic() - began)
             checks.append(validate)
             unit = item.segment_id
             reference = references[unit]
@@ -176,12 +236,12 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
                             all_turns.append(dict(speaker=label, start=low, end=high))
 
                 def embed(clip):
-                    if result.attempted >= max_attempts or time.monotonic() >= deadline:
+                    if result.attempted >= max_attempts or time.monotonic() >= work_deadline:
                         raise TimeoutError('batch identity embedding budget')
                     result.attempted += 1
                     batch_embedding('attempted')
                     vector = extract(
-                        clip, 'batch_voice.wav', timeout=min(10, deadline - time.monotonic()), use_cache=False
+                        clip, 'batch_voice.wav', timeout=min(10, work_deadline - time.monotonic()), use_cache=False
                     )
                     result.successful += 1
                     batch_embedding('successful')
@@ -204,7 +264,7 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
                         all_turns,
                         item.capture_at,
                         embed,
-                        execution_deadline=deadline,
+                        execution_deadline=work_deadline,
                         exclude_labels={turn['speaker'] for turn in all_turns} - allowed,
                         measured_windows=measured_windows,
                     )
@@ -263,9 +323,8 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
 
     def revalidate():
         with measured('revalidation_s'):
-            for check in checks:
-                if not check():
-                    raise PermissionError('batch evidence changed')
+            if not check_all(checks):
+                raise PermissionError('batch evidence changed')
 
     revalidate()
     for key in list(cache):
