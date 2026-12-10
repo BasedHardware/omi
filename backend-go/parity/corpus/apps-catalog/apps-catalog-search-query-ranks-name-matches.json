@@ -1,0 +1,994 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "apps-catalog",
+ "id": "apps-catalog-search-query-ranks-name-matches",
+ "rules": [
+  "search.match",
+  "search.sort"
+ ],
+ "given": {
+  "clock": "2026-12-10T21:00:00Z",
+  "id_seed": 7,
+  "firestore": {
+   "plugins_data/app-public-chat": {
+    "fields": {
+     "id": {
+      "stringValue": "app-public-chat"
+     },
+     "name": {
+      "stringValue": "Slack Notes"
+     },
+     "uid": {
+      "stringValue": "uid-test-owner"
+     },
+     "private": {
+      "booleanValue": false
+     },
+     "approved": {
+      "booleanValue": true
+     },
+     "status": {
+      "stringValue": "approved"
+     },
+     "category": {
+      "stringValue": "other"
+     },
+     "author": {
+      "stringValue": "Test Author"
+     },
+     "description": {
+      "stringValue": "Chat with your notes"
+     },
+     "image": {
+      "stringValue": "https://img.example.test/app-public-chat.png"
+     },
+     "capabilities": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "chat"
+        }
+       ]
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     }
+    }
+   },
+   "plugins_data/app-public-summary": {
+    "fields": {
+     "id": {
+      "stringValue": "app-public-summary"
+     },
+     "name": {
+      "stringValue": "Budget Summary"
+     },
+     "uid": {
+      "stringValue": "uid-test-owner"
+     },
+     "private": {
+      "booleanValue": false
+     },
+     "approved": {
+      "booleanValue": true
+     },
+     "status": {
+      "stringValue": "approved"
+     },
+     "category": {
+      "stringValue": "financial"
+     },
+     "author": {
+      "stringValue": "Test Author"
+     },
+     "description": {
+      "stringValue": "Summaries for slack budgets"
+     },
+     "image": {
+      "stringValue": "https://img.example.test/app-public-summary.png"
+     },
+     "capabilities": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "memories"
+        }
+       ]
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     }
+    }
+   },
+   "plugins_data/app-public-notify": {
+    "fields": {
+     "id": {
+      "stringValue": "app-public-notify"
+     },
+     "name": {
+      "stringValue": "Nudge"
+     },
+     "uid": {
+      "stringValue": "uid-test-owner"
+     },
+     "private": {
+      "booleanValue": false
+     },
+     "approved": {
+      "booleanValue": true
+     },
+     "status": {
+      "stringValue": "approved"
+     },
+     "category": {
+      "stringValue": "other"
+     },
+     "author": {
+      "stringValue": "Test Author"
+     },
+     "description": {
+      "stringValue": "About app-public-notify"
+     },
+     "image": {
+      "stringValue": "https://img.example.test/app-public-notify.png"
+     },
+     "capabilities": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "proactive_notification"
+        }
+       ]
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "proactive_notification": {
+      "mapValue": {
+       "fields": {
+        "scopes": {
+         "arrayValue": {
+          "values": [
+           {
+            "stringValue": "user_name"
+           },
+           {
+            "stringValue": "user_chat"
+           }
+          ]
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "plugins_data/app-public-integration": {
+    "fields": {
+     "id": {
+      "stringValue": "app-public-integration"
+     },
+     "name": {
+      "stringValue": "Slackbot"
+     },
+     "uid": {
+      "stringValue": "uid-test-owner"
+     },
+     "private": {
+      "booleanValue": false
+     },
+     "approved": {
+      "booleanValue": true
+     },
+     "status": {
+      "stringValue": "approved"
+     },
+     "category": {
+      "stringValue": "other"
+     },
+     "author": {
+      "stringValue": "Test Author"
+     },
+     "description": {
+      "stringValue": "About app-public-integration"
+     },
+     "image": {
+      "stringValue": "https://img.example.test/app-public-integration.png"
+     },
+     "capabilities": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "external_integration"
+        },
+        {
+         "stringValue": "chat"
+        }
+       ]
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "external_integration": {
+      "mapValue": {
+       "fields": {
+        "triggers_on": {
+         "stringValue": "memory_creation"
+        },
+        "webhook_url": {
+         "stringValue": "https://hook.example.test/in"
+        },
+        "auth_steps": {
+         "arrayValue": {
+          "values": [
+           {
+            "mapValue": {
+             "fields": {
+              "name": {
+               "stringValue": "Sign in"
+              },
+              "url": {
+               "stringValue": "https://app.example.test/auth"
+              }
+             }
+            }
+           }
+          ]
+         }
+        },
+        "app_home_url": {
+         "stringValue": "https://app.example.test"
+        },
+        "actions": {
+         "arrayValue": {
+          "values": [
+           {
+            "mapValue": {
+             "fields": {
+              "action": {
+               "stringValue": "create_facts"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "plugins_data/app-popular": {
+    "fields": {
+     "id": {
+      "stringValue": "app-popular"
+     },
+     "name": {
+      "stringValue": "Trivia"
+     },
+     "uid": {
+      "stringValue": "uid-test-owner"
+     },
+     "private": {
+      "booleanValue": false
+     },
+     "approved": {
+      "booleanValue": true
+     },
+     "status": {
+      "stringValue": "approved"
+     },
+     "category": {
+      "stringValue": "entertainment-and-fun"
+     },
+     "author": {
+      "stringValue": "Test Author"
+     },
+     "description": {
+      "stringValue": "About app-popular"
+     },
+     "image": {
+      "stringValue": "https://img.example.test/app-popular.png"
+     },
+     "capabilities": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "chat"
+        }
+       ]
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "is_popular": {
+      "booleanValue": true
+     }
+    }
+   },
+   "plugins_data/app-persona": {
+    "fields": {
+     "id": {
+      "stringValue": "app-persona"
+     },
+     "name": {
+      "stringValue": "Slack Persona"
+     },
+     "uid": {
+      "stringValue": "uid-test-owner"
+     },
+     "private": {
+      "booleanValue": false
+     },
+     "approved": {
+      "booleanValue": true
+     },
+     "status": {
+      "stringValue": "approved"
+     },
+     "category": {
+      "stringValue": "other"
+     },
+     "author": {
+      "stringValue": "Test Author"
+     },
+     "description": {
+      "stringValue": "About app-persona"
+     },
+     "image": {
+      "stringValue": "https://img.example.test/app-persona.png"
+     },
+     "capabilities": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "persona"
+        }
+       ]
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     }
+    }
+   },
+   "plugins_data/app-disabled": {
+    "fields": {
+     "id": {
+      "stringValue": "app-disabled"
+     },
+     "name": {
+      "stringValue": "Broken"
+     },
+     "uid": {
+      "stringValue": "uid-test-owner"
+     },
+     "private": {
+      "booleanValue": false
+     },
+     "approved": {
+      "booleanValue": true
+     },
+     "status": {
+      "stringValue": "approved"
+     },
+     "category": {
+      "stringValue": "other"
+     },
+     "author": {
+      "stringValue": "Test Author"
+     },
+     "description": {
+      "stringValue": "About app-disabled"
+     },
+     "image": {
+      "stringValue": "https://img.example.test/app-disabled.png"
+     },
+     "capabilities": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "chat"
+        }
+       ]
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "disabled": {
+      "booleanValue": true
+     },
+     "disabled_reason": {
+      "stringValue": "webhook failing"
+     }
+    }
+   },
+   "plugins_data/app-paid": {
+    "fields": {
+     "id": {
+      "stringValue": "app-paid"
+     },
+     "name": {
+      "stringValue": "Premium"
+     },
+     "uid": {
+      "stringValue": "uid-test-owner"
+     },
+     "private": {
+      "booleanValue": false
+     },
+     "approved": {
+      "booleanValue": true
+     },
+     "status": {
+      "stringValue": "approved"
+     },
+     "category": {
+      "stringValue": "other"
+     },
+     "author": {
+      "stringValue": "Test Author"
+     },
+     "description": {
+      "stringValue": "About app-paid"
+     },
+     "image": {
+      "stringValue": "https://img.example.test/app-paid.png"
+     },
+     "capabilities": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "chat"
+        }
+       ]
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "is_paid": {
+      "booleanValue": true
+     },
+     "price": {
+      "doubleValue": 4.99
+     },
+     "payment_plan": {
+      "stringValue": "monthly_recurring"
+     },
+     "payment_link": {
+      "stringValue": "https://buy.example.test/paid"
+     }
+    }
+   },
+   "plugins_data/app-private-owner": {
+    "fields": {
+     "id": {
+      "stringValue": "app-private-owner"
+     },
+     "name": {
+      "stringValue": "Owner Private"
+     },
+     "uid": {
+      "stringValue": "uid-test-owner"
+     },
+     "private": {
+      "booleanValue": true
+     },
+     "approved": {
+      "booleanValue": false
+     },
+     "status": {
+      "stringValue": "approved"
+     },
+     "category": {
+      "stringValue": "other"
+     },
+     "author": {
+      "stringValue": "Test Author"
+     },
+     "description": {
+      "stringValue": "About app-private-owner"
+     },
+     "image": {
+      "stringValue": "https://img.example.test/app-private-owner.png"
+     },
+     "capabilities": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "chat"
+        }
+       ]
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     }
+    }
+   },
+   "plugins_data/app-pending-owner": {
+    "fields": {
+     "id": {
+      "stringValue": "app-pending-owner"
+     },
+     "name": {
+      "stringValue": "Owner Pending"
+     },
+     "uid": {
+      "stringValue": "uid-test-owner"
+     },
+     "private": {
+      "booleanValue": false
+     },
+     "approved": {
+      "booleanValue": false
+     },
+     "status": {
+      "stringValue": "under-review"
+     },
+     "category": {
+      "stringValue": "other"
+     },
+     "author": {
+      "stringValue": "Test Author"
+     },
+     "description": {
+      "stringValue": "About app-pending-owner"
+     },
+     "image": {
+      "stringValue": "https://img.example.test/app-pending-owner.png"
+     },
+     "capabilities": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "chat"
+        }
+       ]
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     }
+    }
+   },
+   "plugins_data/app-approved-private": {
+    "fields": {
+     "id": {
+      "stringValue": "app-approved-private"
+     },
+     "name": {
+      "stringValue": "Approved Private"
+     },
+     "uid": {
+      "stringValue": "uid-test-owner"
+     },
+     "private": {
+      "booleanValue": true
+     },
+     "approved": {
+      "booleanValue": true
+     },
+     "status": {
+      "stringValue": "approved"
+     },
+     "category": {
+      "stringValue": "other"
+     },
+     "author": {
+      "stringValue": "Test Author"
+     },
+     "description": {
+      "stringValue": "About app-approved-private"
+     },
+     "image": {
+      "stringValue": "https://img.example.test/app-approved-private.png"
+     },
+     "capabilities": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "chat"
+        }
+       ]
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     }
+    }
+   },
+   "plugins_data/app-private-other": {
+    "fields": {
+     "id": {
+      "stringValue": "app-private-other"
+     },
+     "name": {
+      "stringValue": "Other Private"
+     },
+     "uid": {
+      "stringValue": "uid-test-other"
+     },
+     "private": {
+      "booleanValue": true
+     },
+     "approved": {
+      "booleanValue": false
+     },
+     "status": {
+      "stringValue": "approved"
+     },
+     "category": {
+      "stringValue": "other"
+     },
+     "author": {
+      "stringValue": "Test Author"
+     },
+     "description": {
+      "stringValue": "About app-private-other"
+     },
+     "image": {
+      "stringValue": "https://img.example.test/app-private-other.png"
+     },
+     "capabilities": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "chat"
+        }
+       ]
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     }
+    }
+   },
+   "plugins_data/app-pending-tester": {
+    "fields": {
+     "id": {
+      "stringValue": "app-pending-tester"
+     },
+     "name": {
+      "stringValue": "Beta Build"
+     },
+     "uid": {
+      "stringValue": "uid-test-dev"
+     },
+     "private": {
+      "booleanValue": false
+     },
+     "approved": {
+      "booleanValue": false
+     },
+     "status": {
+      "stringValue": "approved"
+     },
+     "category": {
+      "stringValue": "other"
+     },
+     "author": {
+      "stringValue": "Test Author"
+     },
+     "description": {
+      "stringValue": "About app-pending-tester"
+     },
+     "image": {
+      "stringValue": "https://img.example.test/app-pending-tester.png"
+     },
+     "capabilities": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "chat"
+        }
+       ]
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     }
+    }
+   },
+   "plugins_data/app-mcp-private": {
+    "fields": {
+     "id": {
+      "stringValue": "app-mcp-private"
+     },
+     "name": {
+      "stringValue": "MCP Private"
+     },
+     "uid": {
+      "stringValue": "uid-test-other"
+     },
+     "private": {
+      "booleanValue": true
+     },
+     "approved": {
+      "booleanValue": false
+     },
+     "status": {
+      "stringValue": "approved"
+     },
+     "category": {
+      "stringValue": "other"
+     },
+     "author": {
+      "stringValue": "Test Author"
+     },
+     "description": {
+      "stringValue": "About app-mcp-private"
+     },
+     "image": {
+      "stringValue": "https://img.example.test/app-mcp-private.png"
+     },
+     "capabilities": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "chat"
+        }
+       ]
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "external_integration": {
+      "mapValue": {
+       "fields": {
+        "mcp_server_url": {
+         "stringValue": "https://mcp.example.test/mcp"
+        }
+       }
+      }
+     }
+    }
+   },
+   "plugins_data/app-deleting-creator": {
+    "fields": {
+     "id": {
+      "stringValue": "app-deleting-creator"
+     },
+     "name": {
+      "stringValue": "Leaving"
+     },
+     "uid": {
+      "stringValue": "uid-test-leaving"
+     },
+     "private": {
+      "booleanValue": false
+     },
+     "approved": {
+      "booleanValue": true
+     },
+     "status": {
+      "stringValue": "approved"
+     },
+     "category": {
+      "stringValue": "other"
+     },
+     "author": {
+      "stringValue": "Test Author"
+     },
+     "description": {
+      "stringValue": "About app-deleting-creator"
+     },
+     "image": {
+      "stringValue": "https://img.example.test/app-deleting-creator.png"
+     },
+     "capabilities": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "chat"
+        }
+       ]
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     }
+    }
+   },
+   "plugins_data/app-malformed": {
+    "fields": {
+     "id": {
+      "stringValue": "app-malformed"
+     },
+     "uid": {
+      "stringValue": "uid-test-owner"
+     },
+     "private": {
+      "booleanValue": false
+     },
+     "approved": {
+      "booleanValue": true
+     },
+     "status": {
+      "stringValue": "approved"
+     },
+     "category": {
+      "stringValue": "other"
+     },
+     "author": {
+      "stringValue": "Test Author"
+     },
+     "description": {
+      "stringValue": "About app-malformed"
+     },
+     "image": {
+      "stringValue": "https://img.example.test/app-malformed.png"
+     },
+     "capabilities": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "chat"
+        }
+       ]
+      }
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     }
+    }
+   },
+   "testers/uid-test-tester": {
+    "fields": {
+     "uid": {
+      "stringValue": "uid-test-tester"
+     },
+     "apps": {
+      "arrayValue": {
+       "values": [
+        {
+         "stringValue": "app-pending-tester"
+        }
+       ]
+      }
+     }
+    }
+   },
+   "account_deletions/uid-test-leaving": {
+    "fields": {
+     "wipe_status": {
+      "stringValue": "wipe_in_progress"
+     }
+    }
+   }
+  },
+  "redis": {
+   "plugins:app-public-chat:installs": {
+    "string": "120"
+   },
+   "plugins:app-public-summary:installs": {
+    "string": "40"
+   },
+   "plugins:app-public-integration:installs": {
+    "string": "300"
+   },
+   "plugins:app-popular:installs": {
+    "string": "900"
+   },
+   "plugins:app-paid:installs": {
+    "string": "-3"
+   },
+   "plugins:app-public-chat:reviews": {
+    "string": "{\"uid-test-r1\": {\"score\": 5, \"review\": \"Great\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-r1\"}, \"uid-test-other\": {\"score\": 4, \"review\": \"\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-other\"}, \"uid-test-r2\": {\"score\": 3.5, \"review\": \"Fine\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-r2\"}}"
+   },
+   "plugins:app-popular:reviews": {
+    "string": "{\"uid-test-r1\": {\"score\": 2, \"review\": \"Meh\", \"username\": \"reviewer\", \"response\": \"\", \"rated_at\": \"2026-12-02T09:00:00+00:00\", \"uid\": \"uid-test-r1\"}}"
+   },
+   "users:uid-test-owner:enabled_plugins": {
+    "set": [
+     "app-public-chat",
+     "app-private-owner"
+    ]
+   },
+   "users:uid-test-other:enabled_plugins": {
+    "set": [
+     "app-public-chat",
+     "app-persona",
+     "app-mcp-private"
+    ]
+   },
+   "apps:app-public-chat:money_made": {
+    "string": "12.5"
+   },
+   "apps:app-public-chat:usage_count": {
+    "string": "300"
+   },
+   "apps:app-paid:money_made": {
+    "string": "3.0"
+   },
+   "apps:app-paid:usage_count": {
+    "string": "9"
+   },
+   "users:uid-test-other:paid_apps:app-paid": {
+    "string": "app-paid"
+   }
+  },
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "GET",
+  "path": "/v2/apps/search",
+  "query": [
+   [
+    "q",
+    "  SLACK "
+   ]
+  ],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-other"
+   ]
+  ]
+ },
+ "then": null,
+ "normalize": [
+  "set-order"
+ ],
+ "expect_go": null,
+ "python": null
+}
