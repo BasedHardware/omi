@@ -19,7 +19,18 @@ def stage_name():
     return stage
 
 
+# Enrollment stays closed in code until two custody gaps found in review of #27957 are fixed:
+# F1, a journal erasure whose GCS outcome is unknown leaves the owner's destructive gate
+# remote_inflight with no settlement path for kind 'pendant_original_erasure';
+# F2, quarantine_fenced, projection privacy and scheduler probes ignore journal_generation,
+# so a revoked journal job keeps merge_pending forever. The fixing PR flips this.
+# PENDANT_JOURNAL_ENROLL_PERCENT alone cannot open enrollment; the shadow is unaffected.
+ENROLLMENT_UNLOCKED = False
+
+
 def elected(uid):
+    if not ENROLLMENT_UNLOCKED:
+        return False
     raw = os.getenv('PENDANT_JOURNAL_ENROLL_PERCENT', '0')
     if raw not in {'1', '5', '10', '100'}:
         return False

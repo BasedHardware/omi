@@ -44,6 +44,9 @@ def serving(monkeypatch, tmp_path):
 
     monkeypatch.setenv('BUCKET_BATCH_PIPELINE', 'demo-batch')
     monkeypatch.setattr(local_storage, 'create_storage_client', lambda: LocalStorageClient(tmp_path))
+    import config.batch_pipeline_pendant_journal as journal_config
+
+    monkeypatch.setattr(journal_config, 'ENROLLMENT_UNLOCKED', True)
     monkeypatch.setenv('PENDANT_JOURNAL_ENROLL_PERCENT', '100')
     monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
     monkeypatch.setattr(service, 'get_data_plane_firestore_client', lambda: client)

@@ -11,3 +11,12 @@ def test_go_batch_owner_cannot_register_a_journal_epoch(monkeypatch):
     monkeypatch.setattr(service, 'repository', lambda *a, **kw: pytest.fail('read Firestore for a refused owner'))
     with pytest.raises(IntakeDenied, match='go batch owner'):
         service.capability('synthetic-owner', Source('d' * 64, 'e' * 32))
+
+
+def test_enrollment_stays_closed_until_custody_gaps_are_fixed(monkeypatch):
+    import config.batch_pipeline_pendant_journal as journal_config
+
+    monkeypatch.setenv('PENDANT_JOURNAL_ENROLL_PERCENT', '100')
+    assert journal_config.elected('synthetic-owner') is False
+    monkeypatch.setattr(journal_config, 'ENROLLMENT_UNLOCKED', True)
+    assert journal_config.elected('synthetic-owner') is True
