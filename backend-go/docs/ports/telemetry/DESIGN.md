@@ -100,12 +100,12 @@ Three public lists filter the root `announcements` collection in memory after an
 | Firestore | `client_telemetry_days/{YYYY-MM-DD}` | 1, 3, 4 | `Fenced` (1); global read (3, 4) |
 | Firestore | `client_telemetry_day_shards/{day}#s{0..15}` | 1, 3 | `Fenced` (1); global read (3) |
 | Firestore | `client_telemetry_signal_memberships/{sha256(uid)}-{hour}`, `client_telemetry_signal_hour_shards/{day}-{0..15}` | 1 | `Fenced`, only for `device_signal` and `fallback` observations |
-| Firestore | `client_telemetry_channel_roster/__anchor__`, `/{actor uid}` | 3 | global read |
+| Firestore | `client_telemetry_channel_roster` (one row, to learn whether it holds any document), `/{actor uid}` | 3 | global read (T14) |
 | Firestore | `client_telemetry_dedup`, `client_telemetry_observations` where `expires_at <= now` | 5 | bounded projected scan |
 | Firestore | `users/{uid}/conversations/{id}` (fields `recording`, `deleted`, provenance names) | 8 | `Fenced` |
 | Firestore | `users/{uid}/recording_sessions/{id}` | 8 | `Fenced` |
 | Firestore | `feedback_events/mobile-feedback-{sha256(uid:feedback_id)}` | 8 | `Fenced` |
-| Firestore | `csat_config/product` | 9, 10 | inside the caller's fenced transaction, behind a 60-second adapter cache |
+| Firestore | `csat_config/product` | 9, 10 | global read behind a 60-second adapter cache, outside the rating transaction |
 | Firestore | `csat_ratings/{platform}_{uid}` | 10 | `Fenced` |
 | Firestore | `users/{uid}` (existence) | 12 | `Fenced` |
 | Firestore | `announcements` (equality queries on `type`, `active`, `app_version`, `firmware_version`) | 13 to 16, 18 | bounded projected scan |
@@ -135,7 +135,7 @@ Three public lists filter the root `announcements` collection in memory after an
 
 Stored field names and types are Python's exactly (both runtimes read the same collections during a ramp): the stored structs are unexported in `internal/adapters/telemetrystore` with `firestore` tags. Telemetry timestamps are the ISO strings `iso_z` writes; announcement and feedback timestamps are Firestore timestamps; `csat_ratings.created_at` is integer seconds.
 
-Global (non-tenant) reads and writes need docstore methods that do not exist on `origin/main` (`Fenced` requires an owner). They are requested in `requests/docstore-global.md`; until they land the admin routes and the public announcement lists are coded against ports and their adapter methods are the last thing tested.
+Global (non-tenant) reads use what docstore has today: `Reader.Lookup` for point reads and `Store.ScanCollection` for the bounded scans. Global **writes** have no docstore method (`Fenced` requires an owner), so six operations (routes 4, 5, 6, 20, 21, 22) are coded and decided by tested pure rules but their adapter methods return `ErrNeedsGlobalWrites`, which the handlers answer `503` with a declared reason. The transaction each one needs is in `requests/docstore-global.md`. `apid`'s builder does not hand out a global reader or the process metrics registry yet (`requests/builder-dependencies.md`).
 
 ## Cost per unit
 
@@ -146,20 +146,20 @@ Firestore document reads (R) and writes (W) per request; `n` events, `u` distinc
 | 1 batch | R `1 + n + u + d + s + (h to 2h)`; W `1 + 2n + u + d + s + (h to 2h)` | the same, plus R 1 (deletion marker) | none |
 | 1 batch, rate limited | R as above, W 0 | R 2 (marker, rate), W 0: the limit is decided before the other reads | none |
 | 2 home rows | 0 | 0 | none |
-| 3 aggregates, `D` days | R `D + shards` + up to 256 rate documents + 1 anchor + one per hinted owner | R `D + shards` + 1 anchor + one per distinct actor in the returned voice rows | none |
-| 4 seal | R 2, W 1 | R 1, W 1 | none |
-| 5 purge | R every document in three collections on every call; W up to 900 deletes | R at most 600 index-matched rows; W up to 600 deletes | none |
-| 6 enroll | W 1 | W 1 | none |
+| 3 aggregates, `D` days | R `D + shards` + up to 256 rate documents + 1 anchor + one per hinted owner | R `D + shards`, and when the window has voice rows 1 roster row + one per distinct actor in them | none |
+| 4 seal | R 2, W 1 | R 1, W 1 (designed; 503 until `docstore-global`) | none |
+| 5 purge | R every document in three collections on every call; W up to 900 deletes | R at most 600 index-matched rows; W up to 600 deletes (designed; 503 until `docstore-global`) | none |
+| 6 enroll | W 1 | W 1 (designed; 503 until `docstore-global`) | none |
 | 7 fleet | Redis 1 script | Redis 1 script | none |
 | 8 feedback | R 1 to 3 (binding, conversation, read-back), W 1 | R 1 marker + 1 to 3, W 0 or 1 | PostHog capture, free tier event |
-| 9 csat config | R 0 or 1 (60 s cache) | R 1 marker + 0 or 1 | none |
+| 9 csat config | R 0 or 1 (60 s cache) | R 1 marker (the shell's gate) + 0 or 1 | none |
 | 10 csat rating | R 0 or 1, W 1 | R 1 marker + 0 or 1 + 1 (existing rating), W 0 or 1 | none |
 | 11 unsubscribe GET | 0 | 0 | none |
 | 12 unsubscribe POST | W 1 | R 2 (marker, user), W 0 or 1 | none |
 | 13 to 15 public lists | R one per matching document | the same | none |
 | 16 pending | R all dismissals + all active announcements + 0 or 1 | R 1 marker + the same | none |
 | 17 dismiss | R 1, W 1 | R 1 marker + 1, W 1 | none |
-| 18 to 22 admin | R 1 to 3, W 0 or 1 | R 1, W 0 or 1 | none |
+| 18 to 22 admin | R 1 to 3, W 0 or 1 | 18, 19: R one per returned document; 20 to 22: R 1, W 0 or 1 (designed; 503 until `docstore-global`) | none |
 
 The fenced marker read is the one systematic increase: one read per tenant request, the price of Departure D1. The batch route's own read count dominates it (a 20-event batch reads about 25 documents).
 
@@ -184,8 +184,9 @@ Prometheus series this unit owns (label values only from the closed sets named):
 | `omi_client_<histogram>_bucket`, `_count` | `platform`, `build_channel`, `le` | six registry histograms | bounded by the registry |
 | `omi_client_sync_backlog_*`, `omi_client_pendant_ring_*`, `omi_client_sync_backlog_snapshots_total`, `omi_client_pendant_ring_transfer_pass_total` | `platform`, `build_channel`, `build_band` or `drain_cohort`, `fw_band`, `le`, `outcome` | registry sets; `build_band` is a registry build, `older` or `unknown` | bounded by the registry |
 | `omi_telemetry_product_event_total` (new) | `result` | `sent`, `failed`, `not_configured` | 3 |
+| `omi_announcements_store_fault_served_empty_total` (new, T8) | none | | 1 |
 
-Python's own bound for the fleet families is `max_series()` = 8,906 at this commit (`config/fleet_telemetry.py:53`, evaluated with the worktree's interpreter; it counts Python's `_created` series, which Go does not emit). The Go adapter computes the same bound from the embedded registry and `TestFleetSeriesStayWithinTheRegistryBound` asserts the registered series never exceed it. An event, outcome, histogram, platform or channel outside the registry never becomes a label: the request is refused with the declared reason (`unknown_event`, `unknown_outcome`, `unknown_histogram`, `invalid_schema`) and only `omi_client_telemetry_rejected_total{reason}` moves. That is already Python's behaviour (`config/fleet_telemetry.py:79-92`), so it is parity, not a departure. For client telemetry the same holds through `_enum` (422) and `_bucket` (folds to `unknown`), and nothing from a client batch is a Prometheus label at all.
+Python's own bound for the fleet families is `max_series()` = 8,906 at this commit (`config/fleet_telemetry.py:53`, evaluated with the worktree's interpreter; it counts Python's `_created` series, which Go does not emit). The Go adapter computes its own bound from the embedded registry (7,207: Python's formula without the `_created` series and the server-observed upload series) and `TestFleetSeriesStayWithinTheRegistryBound` records every beacon the validator can admit and asserts the exposed series equal that bound and stay under Python's. An event, outcome, histogram, platform or channel outside the registry never becomes a label: the request is refused with the declared reason (`unknown_event`, `unknown_outcome`, `unknown_histogram`, `invalid_schema`) and only `omi_client_telemetry_rejected_total{reason}` moves. That is already Python's behaviour (`config/fleet_telemetry.py:79-92`), so it is parity, not a departure. For client telemetry the same holds through `_enum` (422) and `_bucket` (folds to `unknown`), and nothing from a client batch is a Prometheus label at all.
 
 HTTP request metrics are the shell's (`omi_api_requests_total{unit,route,method,status_class,reason}`); the unit's reasons are in `reasons.go`.
 
@@ -196,7 +197,7 @@ HTTP request metrics are the shell's (`omi_api_requests_total{unit,route,method,
 | Executor submissions (`utils.executors` in `client_telemetry.py:30` and `fleet_telemetry.py:14`) | Seven `run_blocking(db_executor|critical_executor, …)` sites (`client_telemetry.py:97,161,232,248,275`; `fleet_telemetry.py:80,82`). Each is **awaited**: it moves blocking I/O off the event loop and the response waits for it. None outlives the request. | Every site is an **in-request** call through a port. No queue job is needed and none is added. |
 | PostHog capture after the feedback write (`mobile_feedback.py:146`) | Queued in the client library's background thread with `max_retries=0`; lost if the pod dies before the flush. | In-request, best-effort, bounded by its own short timeout, identity `call.Operation("feedback-product-event")` so a client retry does not double count. Counted by `omi_telemetry_product_event_total{result}`. Never fails the request. At-most-once in both runtimes; no work outlives the request. |
 | Home-row peaks (`utils/home_rows_metric.py:32`, a module dict and lock) | Pod-local, capped at 50,000 keys, fail-open, double counts a user who hits two pods (`:1-7`). | The same, owned explicitly: one `HomeRows` value built in the mount file, a mutex and a map inside the adapter, the day taken from the injected clock. Declared at-most-once and pod-local. |
-| Fleet counters and histogram deltas (`utils/observability/fleet.py`, module collectors) | Process-local Prometheus state; no persistence (`routers/fleet_telemetry.py:1`). | The same series on the server's registry, built once in the mount file. |
+| Fleet counters and histogram deltas (`utils/observability/fleet.py`, module collectors) | Process-local Prometheus state; no persistence (`routers/fleet_telemetry.py:1`). | The same series, registered once in the mount file. Until the builder hands out the process registry they sit on a registry of their own and are not scraped (`requests/builder-dependencies.md`). |
 | Ingest result counter (`utils/client_telemetry_metrics.py`) | Process-local; "accepted counters live in Firestore, not here". | The same. |
 | Roster hints (`client_telemetry.py:182`, a module set cleared at 512 entries) | Which owners get a roster lookup depends on which pod served their ingest. | Removed (T3): the roster is read for exactly the actors present in the rows being returned. |
 | CSAT config cache (`database/csat.py:118`, 60 s process cache) | Admin edits appear within 60 s per pod. | One cached value in the adapter with the injected clock, same 60 s; key `csat_config/product`, owner the adapter instance, epoch the fetch time. A stale value changes copy text and the comment threshold only. |
@@ -242,20 +243,27 @@ Shared departures that have an instance here: **D1** (cases below), **D3** (`rea
 
 | Id | Python | Go | Why healthier | Case |
 | --- | --- | --- | --- | --- |
-| D1 | No deletion-marker read in the batch transaction (`database/client_telemetry.py:145`), the feedback create (`database/feedback.py:205-207`), the CSAT create (`database/csat.py:154-156`) or the dismissal set (`database/announcements.py`, `dismiss_announcement`); the gate is only the auth dependency, before the handler runs | Each is one `docstore.Fenced` transaction; a blocked owner gets the shell's gate response and nothing is written | the write and "not being deleted" are one atomic step | `d1-batch-owner-deleting`, `d1-feedback-owner-deleting`, `d1-csat-rating-owner-deleting`, `d1-dismiss-owner-deleting` |
-| T1 | `set_lifecycle_opted_out` merges into `users/{uid}` whether or not the document exists (`utils/email/lifecycle.py:149-159`) | Go updates only an existing user document; with none it writes nothing and returns the same 200 page | a link kept in an old mailbox cannot create a user document for an account that is gone; senders already treat a missing document as opted out (`:143-144`) | `t1-unsubscribe-no-user-document` |
-| T2 | The same write runs for an owner whose deletion marker blocks | no write; the same 200 page | D1 for a route whose caller is identified by token | `t2-unsubscribe-owner-deleting` |
-| T3 | Roster lookups cover process-local hints plus the ids of up to 256 rate documents, which are hashes while the roster is keyed by raw owner id (`routers/client_telemetry.py:185-189`, `database/client_telemetry.py:58-71`, `client_telemetry_ops.py:118-124`) | the roster is read for exactly the distinct `actor_id`s of the voice rows in the window | the same request gives the same answer on every pod; no collection scan | `t3-aggregates-roster-by-row-actor` |
-| T4 | Create is read-then-`set` (`routers/announcements.py:306-324`) | one transaction with create semantics: the loser of a race is 409 | no silent overwrite | sequential parity `announcements-create-duplicate`; the race itself in `TestCreateAnnouncementRefusesAConcurrentDuplicate` |
-| T5 | Seal checks freshness outside the sealing transaction (`client_telemetry_ops.py:80-93`) | check and seal in one transaction | no seal over an in-flight batch | sequential parity `seal-day-recent-acceptance`; the race in `TestSealDayRechecksFreshnessInsideTheTransaction` |
+| D1 | No deletion-marker read in the batch transaction (`database/client_telemetry.py:145`), the feedback create (`database/feedback.py:205-207`), the CSAT create (`database/csat.py:154-156`) or the dismissal set (`database/announcements.py`, `dismiss_announcement`); the gate is only the auth dependency, before the handler runs | Each is one `docstore.Fenced` transaction; a blocked owner gets the shell's gate response and nothing is written | the write and "not being deleted" are one atomic step | `telemetry-d1-batch-owner-deleting`, `telemetry-d1-feedback-owner-deleting`, `telemetry-d1-csat-rating-owner-deleting`, `telemetry-d1-dismiss-owner-deleting`, `telemetry-d1-pending-owner-deleting`; emulator: `TestAcceptRefusesAnOwnerBeingDeletedAndWritesNothing`, `TestTenantWritesRefuseAnOwnerBeingDeleted` |
+| T1 | `set_lifecycle_opted_out` merges into `users/{uid}` whether or not the document exists (`utils/email/lifecycle.py:149-159`) | Go updates only an existing user document; with none it writes nothing and returns the same 200 page | a link kept in an old mailbox cannot create a user document for an account that is gone; senders already treat a missing document as opted out (`:143-144`) | `telemetry-t1-unsubscribe-no-user-document`; emulator: `TestOptOutWritesOnlyToAUserDocumentThatExists` |
+| T2 | The same write runs for an owner whose deletion marker blocks | no write; the same 200 page | D1 for a route whose caller is identified by token | `telemetry-t2-unsubscribe-owner-deleting` |
+| T3 | Roster lookups cover process-local hints plus the ids of up to 256 rate documents, which are hashes while the roster is keyed by raw owner id (`routers/client_telemetry.py:185-189`, `database/client_telemetry.py:58-71`, `client_telemetry_ops.py:118-124`) | the roster is read for exactly the distinct `actor_id`s of the voice rows in the window | the same request gives the same answer on every pod; no collection scan | `telemetry-t3-aggregates-roster-by-row-actor`; `TestAggregatesReadTheRosterForTheActorsOfTheRows` |
+| T4 | Create is read-then-`set` (`routers/announcements.py:306-324`) | one transaction with create semantics: the loser of a race is 409 | no silent overwrite | sequential parity `telemetry-announcements-create-duplicate`. The transaction waits on `docstore-global`; the race test is written with it, none exists yet |
+| T5 | Seal checks freshness outside the sealing transaction (`client_telemetry_ops.py:80-93`) | check and seal in one transaction | no seal over an in-flight batch | sequential parity `telemetry-seal-day-recent-acceptance`; the decision is `TestSealCheckRefusesUnsettledMalformedAndFreshDays`. The transaction waits on `docstore-global`; the race test is written with it, none exists yet |
 | T6 | Stored `app_build` falls to `unknown` once the process has seen 128 distinct builds (`utils/product_metrics.py:140-146`) | always the value derived from the request | the stored value does not depend on pod history | `TestAppBuildDoesNotDependOnProcessHistory` (no parity case: a fresh Python process agrees with Go) |
-| T7 | Purge streams three whole collections per call and counts `client_telemetry_attempts`, whose documents carry no `expires_at` and are never deleted (`client_telemetry_ops.py:170-194`) | a bounded query `expires_at <= now` on the two collections that have the field, the expiry rechecked by the pure rule before each delete; the response keeps all three keys with `client_telemetry_attempts: 0` | read cost is bounded by the batch size, not the collection | `purge-expired-deletes-only-expired` (same response and `firestore_after`; the cost column shows the difference) |
-| T8 | A failed announcements query or dismissal read is logged and served as an empty list or "not dismissed" (`database/announcements.py`, every `except Exception`) | the same wire response, with the declared reason `store_unavailable_served_empty` on the request counter | the outage is countable without changing what released apps receive | `TestPendingAnnouncementsCountAStoreFaultServedEmpty` |
-| T9 | Non-JSON literals `NaN`, `Infinity` in a batch body are parsed by `json.loads` and then rejected by a field rule with a field-specific message | rejected as `request body is not valid JSON` | same status and code (`422 telemetry_invalid`); Go's decoder does not admit non-JSON | `t9-batch-nan-literal` |
+| T7 | Purge streams three whole collections per call and counts `client_telemetry_attempts`, whose documents carry no `expires_at` and are never deleted (`client_telemetry_ops.py:170-194`) | a bounded query `expires_at <= now` on the two collections that have the field, the expiry rechecked by the pure rule before each delete; the response keeps all three keys with `client_telemetry_attempts: 0` | read cost is bounded by the batch size, not the collection | `telemetry-purge-expired-deletes-only-expired` (same response and `firestore_after`; the cost column shows the difference) |
+| T8 | A failed announcements query or dismissal read is logged and served as an empty list or "not dismissed" (`database/announcements.py`, every `except Exception`) | the same wire response, counted on `omi_announcements_store_fault_served_empty_total` (`apix.Output` carries no reason, so the count is the unit's own series) | the outage is countable without changing what released apps receive | `TestPendingAnnouncementsCountAStoreFaultServedEmpty` |
+| T9 | Non-JSON literals `NaN`, `Infinity` in a batch body are parsed by `json.loads` and then rejected by a field rule with a field-specific message | rejected as `request body is not valid JSON` | same status and code (`422 telemetry_invalid`); Go's decoder does not admit non-JSON | `TestBatchBodyWithANonJSONLiteralIsNotJSON` (no parity case: `parity-case/v1` carries a JSON body only) |
+| T10 | Enroll returns the stored document, which holds a `datetime`, through `JSONResponse` (`routers/client_telemetry.py:280`, `database/client_telemetry_ops.py:120`) | `200` with `owner`, `channel` and `updated_at` as an ISO string | the operator gets the receipt of the write that was made | `telemetry-t10-enroll-channel-beta` |
+| T11 | FastAPI validates the declared query, header and body parameters before the handler compares the key (`routers/client_telemetry.py:144-150`, `routers/announcements.py:290-303`), so a malformed request with no valid key is answered `422` | the shell authenticates first: no valid key is `403` whatever the body | validation detail is given only to an authenticated operator | `telemetry-t11-aggregates-malformed-and-unauthenticated`, `telemetry-t11-admin-create-malformed-and-unauthenticated` |
+| T12 | Store errors in the announcement admin routes and the dismissal are not caught (`routers/announcements.py:183-211`, `:250-396`); a create id that is blank goes to the store as given | a store fault is `503` with the declared reason `announcement_unavailable`; a blank create id is `422` | a fault is countable and retryable; no document under a blank id | `telemetry-t12-admin-create-blank-id`; `TestAdminUpdateAnswersMissingBeforeEmpty`, `TestDismissNeedsAnAnnouncementOrANoticeID` |
+| T13 | The batch transaction reads the attempt and aggregate documents before it knows the owner is over the rate limit (`database/client_telemetry.py:145-208`) | the rate document is read and checked first; a limited owner costs two reads | the limit bounds the cost of the request it refuses | `telemetry-batch-rate-limited` (same response; the cost column shows the difference); `TestNextRateLimitsTheEleventhBatchOfAWindow` |
+| T14 | The roster counts as seeded when `client_telemetry_channel_roster/__anchor__` exists (`database/client_telemetry_ops.py:144`); nothing writes that document | seeded when the collection holds any document, which is the rule the function's own comment states | the store reserves ids of the form `__x__` (the emulator refuses both the read and the write with `InvalidArgument`), so the anchor cannot exist | `telemetry-t3-aggregates-roster-by-row-actor`; emulator: `TestAggregatesAreReadBackThroughDaysAndRoster` |
 
 Not a departure: unknown telemetry names. See "Per-route validation": both runtimes refuse or fold them and neither creates a series.
 
-Open points for the captain, filed as requests rather than decided here: how the admin-key class takes its header name and denial body per route (three shapes in this unit); how a route whose manifest auth is `public` gets a tenant capability from a unit-verified token; a unit-defined 413 body for route 1.
+Approximations the vectors do not cover, stated so nobody reads parity into them: ISO week dates (`2026-W50-4`) in announcement timestamps are refused where pydantic accepts them; the `le_seconds` floats in the aggregates response are formatted by Go's JSON encoder (`1.0` in Python is `1` in Go); a request whose `Content-Length` is not an integer is answered by the HTTP server, not the unit.
+
+Open points, filed as requests rather than decided here: `requests/apix-shapes.md` (HTML bodies, per-route admin denial bodies and header names, unit-defined 413 bodies, the manifest's auth class for the feedback route), `requests/docstore-global.md`, `requests/builder-dependencies.md`, `requests/omi-flags-port.md`, `requests/rules-crypto-allowlist.md`.
 
 ## Decision
 
@@ -267,28 +275,32 @@ Two shapes were considered.
 
 ```
 internal/api/telemetry/
-  unit.go        Unit(p Ports) apix.Unit
+  unit.go        Unit(Ports, Config, clock.Clock) (apix.Unit, error); the embedded fleet contract
   routes.go      22 apix.Route values with full Policy
-  ports.go       Batches, TelemetryOps, FleetLimiter, FleetSink, Feedback, CSAT,
-                 Preferences, Announcements, AnnouncementAdmin, Notices, ProductEvents,
-                 HomeRows, IngestCounter (each ≤ 6 methods; every context-taking method takes apix.Call)
-  handlers_*.go  thin: decode, rules, ports, encode
+  ports.go       Batches, Aggregates, Operations, FleetLimiter, Metrics, Feedback, ProductEvents,
+                 CSAT, Preferences, Announcements, AnnouncementAdmin, Notices
+                 (each ≤ 6 methods; every context-taking method takes apix.Call)
+  handlers_client.go, handlers_fleet.go, handlers_user.go,
+  handlers_announcements.go, handlers_admin.go      thin: decode, rules, ports, encode
+  decode.go      the pydantic-shaped body and query decoders
+  token.go       the unsubscribe token (HMAC) and its pages
   wire.go        unexported JSON structs; decode/encode only
   reasons.go     Reason constants and Reasons()
   rules/         canonical JSON and hashing inputs, batch validation (generated tables),
                  batch planning, aggregate projection, signal hours, fleet schema and window,
-                 feedback, CSAT, unsubscribe token, versions and announcement targeting, notice payload
+                 feedback, CSAT, versions and announcement targeting, notice payload,
+                 the stored document shapes; gen/ holds the Python vector generators
 internal/adapters/telemetrystore/
-  batches.go, ops.go, feedback.go, csat.go, preferences.go, announcements.go   docstore
-  limiter.go                                                                 redisx
-  events.go                                                                  httpx (PostHog)
-  metrics.go, homerows.go                                                    Prometheus, in-process
+  store.go, batches.go, feedback.go, announcements.go   docstore
+  limiter.go                                            redisx; product events; NoNotices
+  metrics.go                                            Prometheus and the home-row peaks, in-process
+cmd/apid/mount_telemetry.go                             builds the unit from the builder
 ```
 
 Domain types carry no JSON or Firestore tags; `wire.go` and the adapter's `stored…` structs are the only translations. The batch transaction is the one non-trivial port: the family gives the adapter a pure `plan` function (`rules.PlanBatch`) and the adapter owns the read set and the writes, so the decision is testable as a table and the transaction as an emulator test. SHA-256 and HMAC are not on the `rules` import allowlist, so hashing is a function parameter of the rules that need it (`rules.Digest func([]byte) string`), supplied by the family from `crypto/sha256`; request `rules-crypto-allowlist` asks for the direct import.
 
 Why B: the surfaces share the auth classes, the error body for telemetry (`{"code","message"}`), the clock and the metric adapter; one reason set keeps the request-series count small (22 routes × about 30 reasons, before the shell's own); and the registration rule is one file per unit.
 
-Until `internal/platform/apix` exists on `origin/go-port/integration`, the family compiles against `apixshim.go`, a verbatim copy of the contract's §2 to §4 types (`Call`, `Input`, `Output`, `Error`, `Route`, `Policy`, `Unit`) marked with a `CLEANUP-NOTE`; it is deleted and replaced by imports when the shell lands. No server is written here.
+The family is written against `internal/platform/apix` as it stands on `origin/go-port/integration` (types and `CallForTest`; `Server.Mount`, `apitest` and `CheckPolicies` are not built there yet). No server is written here, and the handlers are tested by calling `Route.Handle` directly.
 
-ETA: 14 hours of lane time for rules, adapters, handlers and the unrecorded corpus; about 4 more once the shell, the harness and the docstore global methods exist (swap the shim, write the two registration files, record and reach `score=1.00`).
+ETA: spent about 13 hours of lane time on rules, handlers, adapters, the mount file and the unrecorded corpus. Remaining: about 3 hours once `docstore` has a global transaction (six adapter methods and their emulator and race tests), and about 3 more once the harness is on the integration branch (`cmd/parityd/unit_telemetry.go`, record, reach `score=1.00`).

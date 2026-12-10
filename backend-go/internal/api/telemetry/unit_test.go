@@ -343,3 +343,25 @@ func TestFeedbackAndCSATOutcomesMapToPythonResponses(t *testing.T) {
 		t.Errorf("unsubscribe write fault: got %d, want the neutral page", got.status)
 	}
 }
+
+// TestBatchBodyWithANonJSONLiteralIsNotJSON is departure T9: a batch body that carries NaN
+// or Infinity, which json.loads admits and Python then refuses field by field, is refused
+// as a body that is not JSON, with the same status and code, and never reaches the store.
+func TestBatchBodyWithANonJSONLiteralIsNotJSON(t *testing.T) {
+	t.Parallel()
+	for _, literal := range []string{"NaN", "Infinity", "-Infinity"} {
+		ports := &recorder{}
+		body := bytes.Replace(batchBody(t), []byte("1200"), []byte(literal), 1)
+		if !bytes.Contains(body, []byte(literal)) {
+			t.Fatalf("the fixture no longer has the latency to replace")
+		}
+		got := serve(t, newUnit(t, ports), request{method: "POST", path: "/v1/telemetry/client/batches", body: body})
+		want := `{"detail":{"code":"telemetry_invalid","message":"request body is not valid JSON"}}`
+		if got.status != 422 || plainJSON(t, got.body) != want || !slices.Equal(ports.ingest, []IngestResult{IngestInvalid}) {
+			t.Errorf("%s: status %d, body %s, ingest %v", literal, got.status, plainJSON(t, got.body), ports.ingest)
+		}
+		if len(ports.batchSeen.Observations) != 0 {
+			t.Errorf("%s: the store saw the batch", literal)
+		}
+	}
+}

@@ -1,0 +1,34 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-12-10T12:00:30Z",
+  "faults": [],
+  "firestore": {},
+  "id_seed": 7,
+  "objects": {},
+  "providers": [],
+  "redis": {}
+ },
+ "id": "telemetry-t11-aggregates-malformed-and-unauthenticated",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "aggregates",
+  "auth",
+  "T11"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "telemetry",
+ "when": {
+  "headers": [],
+  "method": "GET",
+  "path": "/v1/telemetry/client/aggregates",
+  "query": [
+   [
+    "days",
+    "zero"
+   ]
+  ]
+ }
+}
