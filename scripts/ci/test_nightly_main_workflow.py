@@ -54,7 +54,10 @@ PR_EVENT_ONLY_WORKFLOWS = {"pr-metadata.yml"}
 NIGHTLY_ONLY_WORKFLOWS = {"backend-slow-timing-tests.yml"}
 # Repo Checks' metadata job moved to the event-only workflow above; it must not
 # run from the pinned nightly reusable call that has no PR body or labels.
-REMOVED_NIGHTLY_JOBS = {"repo-checks.yml": {"metadata-preflight"}}
+REMOVED_NIGHTLY_JOBS = {
+    "repo-checks.yml": {"metadata-preflight"},
+    "backend-hermetic-e2e.yml": {"replay-harness-phase0a-gauntlet"},
+}
 ADDED_NIGHTLY_JOBS = {"repo-checks.yml": {"main-push-manifest"}}
 
 MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
