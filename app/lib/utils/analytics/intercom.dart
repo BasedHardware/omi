@@ -27,6 +27,7 @@ class IntercomManager {
   AuthSessionSnapshot? _nativeSession;
   int _sessionRevision = 0;
   int? _anonymousRevision;
+  bool _initialized = false;
 
   Future<void> _serializeIdentity(Future<void> Function() operation) {
     final pending = _identityTail.then((_) => operation());
@@ -76,16 +77,21 @@ class IntercomManager {
     _identityTail = Future<void>.value();
     _nativeSession = null;
     _anonymousRevision = null;
+    _initialized = false;
   }
 
   Intercom get intercom => Intercom.instance;
 
-  /// Whether the messenger can be shown on this platform with the configured
+  /// Whether the messenger can be shown: the SDK was initialized with this platform's
   /// credentials. UI that offers a chat entry point hides itself when false.
-  bool get isIntercomEnabled => _isIntercomEnabled;
+  bool get isIntercomEnabled => _initialized;
 
-  bool get _isIntercomEnabled =>
-      PlatformService.isIntercomSupported && (Env.intercomAppId != null && Env.intercomAppId!.isNotEmpty);
+  /// initialize() needs the App ID and the running platform's SDK key; without both every call fails.
+  bool get _isIntercomEnabled {
+    bool set(String? value) => value != null && value.isNotEmpty;
+    final platformKey = PlatformService.isAndroid ? Env.intercomAndroidApiKey : Env.intercomIOSApiKey;
+    return PlatformService.isIntercomSupported && set(Env.intercomAppId) && set(platformKey);
+  }
 
   factory IntercomManager() {
     return _instance;
@@ -99,6 +105,7 @@ class IntercomManager {
           iosApiKey: Env.intercomIOSApiKey,
           androidApiKey: Env.intercomAndroidApiKey,
         ));
+    _initialized = true;
   }
 
   Future displayChargingArticle(String device) async {
@@ -179,10 +186,12 @@ class IntercomManager {
       await intercom.loginUnidentifiedUser(
         statusCallback: IntercomStatusCallback(onSuccess: () => identified = true),
       );
-      if (!identified || !current()) {
+      if (!identified) {
         await intercom.logout();
         return;
       }
+      // A session change while logging in keeps this user: a following identified login merges it.
+      if (!current()) return;
       _anonymousRevision = revision;
     });
   }

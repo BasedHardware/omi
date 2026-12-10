@@ -13,6 +13,9 @@ import 'package:omi/utils/analytics/intercom.dart';
 /// name on every signed-in launch, so a returning user's support conversation says who they are.
 /// The SDK writes "" as a real value, so a missing email or name must go as null, never as "".
 
+/// The running platform's Intercom SDK key; null models a build without one.
+String? _platformKey = 'test-key';
+
 class _Env implements EnvFields {
   @override
   String? get posthogApiKey => null;
@@ -21,9 +24,9 @@ class _Env implements EnvFields {
   @override
   String? get intercomAppId => 'test-app';
   @override
-  String? get intercomIOSApiKey => null;
+  String? get intercomIOSApiKey => _platformKey;
   @override
-  String? get intercomAndroidApiKey => null;
+  String? get intercomAndroidApiKey => _platformKey;
   @override
   String? get googleClientId => null;
   @override
@@ -76,7 +79,7 @@ void main() {
 
   /// Native SDK state as the plugin reports it: null is nobody, '' is anonymous, else the user id.
   String? nativeUser;
-  void statefulNative() {
+  void statefulNative({Future<void> Function()? beforeAnonymousLogin}) {
     nativeUser = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
@@ -84,6 +87,7 @@ void main() {
         case 'logout':
           nativeUser = null;
         case 'loginUnidentifiedUser':
+          await beforeAnonymousLogin?.call();
           nativeUser = '';
         case 'loginIdentifiedUserWithUserId':
           nativeUser = (call.arguments as Map)['userId'] as String;
@@ -363,5 +367,43 @@ void main() {
     await manager.displayMessenger();
     expect(calls.map((call) => call.method).skipWhile((m) => m != 'updateUser').skip(1).first, 'logout');
     expect(nativeUser, '');
+  });
+
+  test('signing in while the anonymous login is in flight keeps that user for the merge', () async {
+    final started = Completer<void>();
+    final release = Completer<void>();
+    statefulNative(beforeAnonymousLogin: () {
+      started.complete();
+      return release.future;
+    });
+    gateway.user = null;
+    auth.handleAuthUserChanged(null);
+    SharedPreferencesUtil().uid = '';
+    final anonymous = manager.loginUnidentifiedUser();
+    await started.future;
+    gateway.user = const AuthUserSnapshot(uid: 'uid-1', email: 'ada@example.com');
+    auth.handleAuthUserChanged('uid-1');
+    SharedPreferencesUtil().uid = 'uid-1';
+    release.complete();
+    await anonymous;
+    await manager.syncCurrentUser();
+    expect(calls.map((call) => call.method).skipWhile((m) => m != 'loginUnidentifiedUser'), isNot(contains('logout')));
+    expect(nativeUser, 'uid-1');
+  });
+
+  test('a build without the platform SDK key never initializes Intercom or offers support chat', () async {
+    _platformKey = null;
+    addTearDown(() => _platformKey = 'test-key');
+    await manager.initIntercom();
+    await manager.displayMessenger();
+    expect(calls, isEmpty);
+    expect(manager.isIntercomEnabled, isFalse);
+  });
+
+  test('support chat is offered only once the SDK has initialized', () async {
+    expect(manager.isIntercomEnabled, isFalse);
+    await manager.initIntercom();
+    expect(calls.map((call) => call.method), ['initialize']);
+    expect(manager.isIntercomEnabled, isTrue);
   });
 }

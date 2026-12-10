@@ -80,7 +80,9 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// Intercom configured (App ID and platform key). Off in setUp, which would otherwise initialize the SDK.
 bool _supportEnabled = false;
+const _intercomChannel = MethodChannel('maido.io/intercom');
 
 class _TestEnvFields implements EnvFields {
   @override
@@ -90,9 +92,9 @@ class _TestEnvFields implements EnvFields {
   @override
   String? get intercomAppId => _supportEnabled ? 'test-app' : null;
   @override
-  String? get intercomIOSApiKey => null;
+  String? get intercomIOSApiKey => _supportEnabled ? 'test-key' : null;
   @override
-  String? get intercomAndroidApiKey => null;
+  String? get intercomAndroidApiKey => _supportEnabled ? 'test-key' : null;
   @override
   String? get googleClientId => null;
   @override
@@ -159,6 +161,19 @@ void main() {
     await PlatformManager.initializeServices();
   });
 
+  /// Contact Support appears once the Intercom SDK has initialized.
+  Future<void> enableSupport(WidgetTester tester) async {
+    _supportEnabled = true;
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(_intercomChannel, (_) async => null);
+    await tester.runAsync(() => PlatformManager.instance.intercom.initIntercom());
+    addTearDown(() async {
+      _supportEnabled = false;
+      await PlatformManager.instance.intercom.disposeForTesting();
+      messenger.setMockMethodCallHandler(_intercomChannel, null);
+    });
+  }
+
   Future<void> pumpSheet(WidgetTester tester, {DeviceProvider? device}) async {
     tester.view.physicalSize = const Size(1200, 4000);
     tester.view.devicePixelRatio = 1;
@@ -197,6 +212,7 @@ void main() {
       (
     tester,
   ) async {
+    await enableSupport(tester);
     await pumpSheet(tester);
     final rows = _rowsOnScreen(tester);
     expect(rows.map(_keyOf).toList(), [
@@ -215,7 +231,7 @@ void main() {
       'settings_row_people',
       'settings_row_activityLog',
       'settings_group_help',
-      'settings_row_contact_support', // where Intercom is supported (the host test is)
+      'settings_row_contact_support', // where Intercom is configured (the test env is)
       'settings_row_feedback', // where Intercom is supported (the host test is)
       'settings_group_developer',
     ]);
@@ -249,6 +265,7 @@ void main() {
   testWidgets('every row that was on the sheet or on Profile is still reachable at the same depth or less', (
     tester,
   ) async {
+    await enableSupport(tester);
     await pumpSheet(tester);
 
     // Depth 0: the sheet itself.
@@ -407,8 +424,7 @@ void main() {
   });
 
   testWidgets('Contact Support on the sheet opens the Intercom messenger, also from search', (tester) async {
-    _supportEnabled = true;
-    addTearDown(() => _supportEnabled = false);
+    await enableSupport(tester);
     AuthService.installLocalHarnessTokenGateway(_SupportGateway());
     AuthService.instance.markAuthenticatedUser('uid-1234567');
     expect(Env.intercomAppId, 'test-app');
@@ -442,8 +458,7 @@ void main() {
   });
 
   testWidgets('failed support login shows a retry that opens only after identity succeeds', (tester) async {
-    _supportEnabled = true;
-    addTearDown(() => _supportEnabled = false);
+    await enableSupport(tester);
     AuthService.installLocalHarnessTokenGateway(_SupportGateway());
     AuthService.instance.markAuthenticatedUser('uid-1234567');
     const intercom = MethodChannel('maido.io/intercom');
@@ -480,6 +495,16 @@ void main() {
     expect(loginAttempts, 2);
     expect(calls.where((method) => method == 'displayMessenger'), ['displayMessenger']);
     await tester.runAsync(() => PlatformManager.instance.intercom.disposeForTesting());
+  });
+
+  testWidgets('Contact Support is hidden, also from search, where Intercom is not configured', (tester) async {
+    await pumpSheet(tester);
+    expect(find.byKey(const ValueKey('settings_row_contact_support')), findsNothing);
+    await tester.tap(find.bySemanticsLabel(en.search));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), en.contactSupportAction);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(OmiSettingsRow, en.contactSupportAction), findsNothing);
   });
 
   testWidgets('search still finds a moved row and opens the page that holds it', (tester) async {
