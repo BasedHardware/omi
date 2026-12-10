@@ -26,4 +26,5 @@ route that accepts `AuthFirebaseUser` takes traffic.
 
 "Seen head" is the lane branch's head at the last round. "Merged head" is the newest lane commit
 contained in the integration branch. "Case files" counts `parity/corpus/<unit>/*.json`;
-"accepted departures" counts those whose `expect_go` the captain has set.
+"accepted departures" counts those whose `expect_go` the captain has set. "Open requests" lists a
+unit's request files with no answer, or with an answer that says `Status: open`.

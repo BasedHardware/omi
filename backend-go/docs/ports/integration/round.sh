@@ -5,7 +5,8 @@
 #                           origin/main, only swarm paths differ from origin/main
 #   round.sh lane <lane>    check and merge one lane branch; prints one verdict line:
 #                           MERGED, UNCHANGED, ABSENT or REFUSED <why>
-#   round.sh finish         record every lane's head in seen.tsv and rewrite ../README.md
+#   round.sh finish         record every lane's head in seen.tsv, rewrite ../README.md and
+#                           rebuild ../../port-map.yaml from the units' sources.yaml
 #
 # Run it from the captain's worktree, lanes in lanes.tsv order. It never pushes, never forces
 # and never edits a lane's files. A lane is merged without committing first; the mount list is
@@ -155,17 +156,26 @@ finish() {
             merged="not merged"
             if [[ -n $head ]]; then
                 printf '%s\t%s\n' "$name" "$head" >>"$tmp"
-                base=$(git merge-base HEAD "$head")
-                git merge-base --is-ancestor "$base" origin/main || merged="\`${base:0:11}\`"
-                [[ $name == gp-00-captain ]] && merged="(this branch)"
+                # The newest head of this lane that a round merged, from the merge subjects.
+                base=$(git log --first-parent --format=%s HEAD |
+                    sed -n "s|^merge(go-port): lane/$name at \([0-9a-f]*\).*|\1|p" | head -n 1)
+                if [[ -n $base ]]; then
+                    merged="\`${base:0:11}\`"
+                fi
+                if [[ $name == gp-00-captain ]]; then
+                    merged="(this branch)"
+                fi
             fi
-            cases=$(find "$go_dir/parity/corpus/$unit" -name '*.json' 2>/dev/null | wc -l | tr -d ' ')
+            cases=$( (find "$go_dir/parity/corpus/$unit" -name '*.json' 2>/dev/null || true) | wc -l | tr -d ' ')
             departures=$( (grep -l '"expect_go": *[^n ]' "$go_dir/parity/corpus/$unit"/*.json 2>/dev/null || true) | wc -l | tr -d ' ')
             open=""
             for requests in "$go_dir/docs/ports/$unit/requests"/*.md; do
                 [[ -e $requests ]] || continue
                 answered=$here/answers/$unit-$(basename "$requests")
-                [[ -e $answered ]] || open+="\`$(basename "$requests" .md)\` "
+                # An answer that says "Status: open" has not closed its request.
+                if [[ ! -e $answered ]] || grep -q '^Status: open' "$answered"; then
+                    open+="\`$(basename "$requests" .md)\` "
+                fi
             done
             printf '| %s | %s | %s | %s | %s | %s | %s | %s |\n' "$name" "$unit" \
                 "${head:+\`${head:0:11}\`}" "$merged" \
@@ -174,7 +184,26 @@ finish() {
         done
     } >"$here/../README.md"
     mv "$tmp" "$here/seen.tsv"
+    port_map
     echo "FINISHED: seen.tsv and docs/ports/README.md rewritten; review, run make check through omi-heavy, write rounds/<UTC>.md, commit, push"
+}
+
+# port_map rebuilds docs/port-map.yaml: the file as it is on origin/main (the finalization and
+# batch families, byte for byte), then each unit's own list from docs/ports/<unit>/sources.yaml
+# under the unit's name, in lanes.tsv order.
+port_map() {
+    local name unit sources
+    {
+        git show origin/main:backend-go/docs/port-map.yaml
+        for name in $(lanes); do
+            unit=$(field "$name" 2)
+            sources=$go_dir/docs/ports/$unit/sources.yaml
+            [[ -f $sources ]] || continue
+            echo "$unit:"
+            awk '/^sources:/ { on = 1; next } on && /^  - / { sub(/[ \t]*#.*$/, ""); print; next } on && !/^[ \t]*(#|$)/ { on = 0 }' "$sources"
+        done
+    } >"$go_dir/docs/port-map.yaml.tmp"
+    mv "$go_dir/docs/port-map.yaml.tmp" "$go_dir/docs/port-map.yaml"
 }
 
 case ${1:-} in
