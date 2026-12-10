@@ -66,15 +66,11 @@ def choices_page() -> int:
 
 
 def choices_examine() -> int:
-    """Choice rows one paid-first probe reads before it stops keeping work slots."""
-    return int(
-        _env_number(
-            os.getenv('CAP_HOLD_REDRIVE_CHOICES_EXAMINE', ''),
-            CHOICES_EXAMINE_CEILING,
-            low=1,
-            high=CHOICES_EXAMINE_CEILING,
-        )
-    )
+    """Choice rows one paid-first probe reads before it stops keeping work slots.
+
+    A fixed bound, not a new env flag (flag budget): the page size stays the tuning knob.
+    """
+    return max(choices_page(), CHOICES_EXAMINE_CEILING)
 
 
 def owner_items() -> int:
