@@ -24,9 +24,13 @@ from utils.other.local_storage import create_storage_client
 
 DISCOVERY_LIMIT = 128
 SEAL_LIMIT = 64
-# Discovery pages one run reads past rows it parks or cannot classify (SCA-7909); a run is a fresh process,
-# so there is no cross-run cursor and this bound is the whole reach: pages x discovery limit rows.
+# Discovery pages one run reads past rows it parks or cannot classify (SCA-7909).
 DISCOVERY_PAGES = 4
+# A run is a fresh process, so the discovery cursor is kept in one control document and the next run starts
+# after the rows this run read (SCA-7909). The document has no scheduler field, so control-shard queries never
+# select it. It is advisory: an unreadable or lost cursor restarts discovery at the head, and every row is
+# re-read and re-checked before a seal. Only apply mode writes it (one hourly run at a time: Forbid).
+CURSOR_KEY = 'record_seal_sweeper_cursor'
 POD_LIST_PATH = f'/api/v1/namespaces/{NAMESPACE}/pods?labelSelector=app.kubernetes.io%2Fname%3Dpusher'
 SERVICE_ACCOUNT_PATH = Path('/var/run/secrets/kubernetes.io/serviceaccount')
 MAX_INVENTORY_BYTES = 8 * 1024 * 1024
@@ -53,6 +57,35 @@ class SweepReport(TypedDict):
     scan_progressed: int
     scan_stayed: int
     scan_error: int
+    scan_cursor: str
+    scan_cursor_saved: bool
+
+
+def _cursor_ref(client, namespace):
+    return client.collection(f'{namespace}_control').document(CURSOR_KEY)
+
+
+def load_cursor(client, namespace, budget):
+    """``(available_at, job_id)`` to start after, ``None`` for the head, or ``False`` if unreadable."""
+    try:
+        row = _cursor_ref(client, namespace).get(timeout=budget.timeout(), retry=None).to_dict() or {}
+    except Exception:
+        return False
+    at, job_id = row.get('available_at'), row.get('job_id')
+    if isinstance(job_id, str) and job_id and isinstance(at, (int, float)) and not isinstance(at, bool):
+        return (at, job_id)
+    return None
+
+
+def save_cursor(client, namespace, cursor, budget) -> bool:
+    at, job_id = cursor if cursor is not None else (None, None)
+    try:
+        _cursor_ref(client, namespace).set(
+            {'available_at': at, 'job_id': job_id, 'updated_at': time.time()}, timeout=budget.timeout(), retry=None
+        )
+        return True
+    except (Exception, BudgetExhausted):  # Apply already ran: a lost cursor only repeats rows next run.
+        return False
 
 
 class BadRow(ValueError):
@@ -182,6 +215,8 @@ def sweep(
         'scan_progressed': 0,
         'scan_stayed': 0,
         'scan_error': 0,
+        'scan_cursor': 'head',
+        'scan_cursor_saved': False,
     }
     budget = budget or SweepBudget(sweeper_config.budget_seconds())
     counts = Counter()
@@ -314,6 +349,7 @@ def sweep(
                 return Outcome.STAYED
             elif len(candidates) >= seal_limit:
                 counts['seal_cap'] += 1
+                outcome = Outcome.HELD  # Sealable but past this run's seal slots: the next run starts here.
             else:
                 candidates.append(job_id)
                 report['candidates'] += 1
@@ -325,9 +361,15 @@ def sweep(
 
         # Pages run past parked and malformed rows until the seal slots are full; the rest of a page is
         # still classified for the backlog report, as before. A read error still fails the run closed.
-        scan = GuardedScan(
+        scanner = GuardedScan(
             'record_seal_sweeper', page_size=discovery_limit, max_pages=DISCOVERY_PAGES, progress_budget=seal_limit
-        ).run(fetch, classify, key=lambda entry: (entry[1], entry[0]), catch=(BadRow,), log=False)
+        )
+        if runtime_reads:
+            start = load_cursor(store.client, store.namespace, budget)
+            budget.check()
+            report['scan_cursor'] = 'unreadable' if start is False else 'resumed' if start else 'head'
+            scanner.resume(start or None)
+        scan = scanner.run(fetch, classify, key=lambda entry: (entry[1], entry[0]), catch=(BadRow,), log=False)
         report['discovered'] = scan.read
         report['discovery_saturated'] = not scan.complete
         report['scan_read'] = scan.read
@@ -363,6 +405,9 @@ def sweep(
                 counts.update(applied)
                 raise
             counts.update(result)
+            if runtime_reads:
+                # After apply, so a run that fails before it repeats the same rows next hour.
+                report['scan_cursor_saved'] = save_cursor(store.client, store.namespace, scanner.cursor, budget)
         else:
             counts.update(entry['disposition'] for entry in plan['entries'])
         emit()

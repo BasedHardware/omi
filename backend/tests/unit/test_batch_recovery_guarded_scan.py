@@ -175,3 +175,94 @@ def test_discovery_pages_past_a_full_page_of_parked_rows(seal, monkeypatch):
     assert seal.call_args.args[1] == ['b-good']
     assert report['parked'] == 32 and report['discovered'] == 33 and len(pages) == 2
     assert report['discovery_saturated'] is False
+
+
+def _cross_run_sweep(monkeypatch, jobs, rows, saved):
+    order = sorted((float(i), key) for i, key in enumerate(sorted(jobs)))
+
+    def discover_pending(client, namespace, *, budget=None, limit=128, after=None, keyed=False):
+        return [(key, at) for at, key in order if after is None or (at, key) > tuple(after)][:limit]
+
+    monkeypatch.setattr(sweeper, 'discover_pending', discover_pending)
+    monkeypatch.setattr(sweeper, 'SweepReadStore', lambda store, budget: store)
+    monkeypatch.setattr(sweeper, 'create_storage_client', lambda: object())
+    monkeypatch.setattr(sweeper, 'artifacts_for', lambda store: object())
+    monkeypatch.setattr(sweeper, 'load_cursor', lambda client, namespace, budget: saved.get('cursor'))
+    monkeypatch.setattr(
+        sweeper, 'save_cursor', lambda client, namespace, cursor, budget: saved.update(cursor=cursor) or True
+    )
+
+    def run():
+        return sweeper.sweep(
+            _sweeper_store(jobs, rows),
+            None,
+            None,
+            inventory=lambda: {},
+            runtime_reads=True,
+            discovery_limit=32,
+            seal_limit=4,
+        )
+
+    return run
+
+
+def test_a_later_run_reaches_rows_behind_four_full_pages_of_staying_rows(seal, monkeypatch):
+    """Sol, SCA-7909: each hourly run is a new process; the stored cursor carries discovery past the read cap."""
+    parked = {
+        f'a-parked-{n:03}': {'state': 'record_pending', 'owner_id': 'synthetic', 'conversation_id': 'p'}
+        for n in range(sweeper.DISCOVERY_PAGES * 32)
+    }
+    jobs = {**parked, 'b-good': {'state': 'record_pending', 'owner_id': 'synthetic', 'conversation_id': 'record-1'}}
+    rows = {'synthetic/p': {'record_upload_sessions': {}}, **_sealable(1)}
+    saved = {}
+    run = _cross_run_sweep(monkeypatch, jobs, rows, saved)
+
+    first = run()
+    assert first['outcome'] == 'ok' and first['scan_cursor'] == 'head'
+    assert (first['scan_read'], first['candidates'], first['discovery_saturated']) == (128, 0, True)
+    assert saved['cursor'] == (127.0, 'a-parked-127')
+
+    second = run()
+    assert second['outcome'] == 'ok' and second['scan_cursor'] == 'resumed'
+    assert seal.call_args.args[1] == ['b-good'] and second['scan_read'] == 1
+    assert saved['cursor'] is None  # A short page reached the end: the next run starts at the head again.
+
+
+def test_rows_past_the_seal_slots_are_where_the_next_run_starts(seal, monkeypatch):
+    jobs = {
+        f'row-{n}': {'state': 'record_pending', 'owner_id': 'synthetic', 'conversation_id': f'record-{n}'}
+        for n in range(6)
+    }
+    rows = {key: value for n in range(6) for key, value in _sealable(n).items()}
+    saved = {}
+    run = _cross_run_sweep(monkeypatch, jobs, rows, saved)
+    first = run()
+    assert seal.call_args.args[1] == ['row-0', 'row-1', 'row-2', 'row-3']
+    assert first['dispositions']['seal_cap'] == 2 and saved['cursor'] == (3.0, 'row-3')
+    run()
+    assert seal.call_args.args[1] == ['row-4', 'row-5']
+
+
+def test_the_cursor_document_round_trips_and_an_unreadable_one_starts_at_the_head():
+    docs = {}
+
+    class Ref:
+        def __init__(self, path):
+            self.path = path
+
+        def get(self, **kwargs):
+            if self.path not in docs:
+                raise RuntimeError('unavailable')
+            return SimpleNamespace(to_dict=lambda: dict(docs[self.path]))
+
+        def set(self, value, **kwargs):
+            docs[self.path] = value
+
+    client = SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda key: Ref(f'{name}/{key}')))
+    budget = SimpleNamespace(timeout=lambda: 5.0)
+    assert sweeper.load_cursor(client, 'batch_pipeline_test', budget) is False
+    assert sweeper.save_cursor(client, 'batch_pipeline_test', (12.5, 'job'), budget)
+    assert set(docs) == {f'batch_pipeline_test_control/{sweeper.CURSOR_KEY}'}
+    assert sweeper.load_cursor(client, 'batch_pipeline_test', budget) == (12.5, 'job')
+    assert sweeper.save_cursor(client, 'batch_pipeline_test', None, budget)
+    assert sweeper.load_cursor(client, 'batch_pipeline_test', budget) is None
