@@ -33,11 +33,17 @@ SUBSCRIPTION = '/v1/users/me/subscription'
 PLANS = '/v1/payments/available-plans'
 
 
-# A loaded CI runner can spend the default 0.5s budget on request setup alone
-# (0.25s CPU measured for one of these GETs), which returns the typed 503
-# before the first Firestore RPC. The deadline case below keeps real headroom
-# so its provider DeadlineExceeded, not elapsed wall time, drives the outcome.
-DEADLINE_BUDGET_SECONDS = 8.0
+# Request setup for these GETs can cost ~0.25s CPU on a loaded CI runner, so a
+# short read budget races the clock: the route's deadline expires before the
+# first Firestore RPC and returns the right 503 with zero SDK calls. The
+# outcome tests below assert which outcome the route picks, never how fast it
+# got there, so they run on a wide budget. Only the wall tests use a short one.
+BILLING_BUDGET_SECONDS = 8.0
+BILLING_GET_WALL_SECONDS = 10.0
+# Short enough to reach the internal deadline during a stalled read, wide
+# enough that request setup cannot consume it first.
+STALL_BUDGET_SECONDS = 2.5
+STALL_GET_WALL_SECONDS = 4.0
 
 
 def _billing_client(monkeypatch, *, get_wall: float, budget_seconds: float):
@@ -147,17 +153,17 @@ def _billing_client(monkeypatch, *, get_wall: float, budget_seconds: float):
 
 @pytest.fixture
 def billing(monkeypatch):
-    return _billing_client(monkeypatch, get_wall=2, budget_seconds=0.5)
+    return _billing_client(monkeypatch, get_wall=BILLING_GET_WALL_SECONDS, budget_seconds=BILLING_BUDGET_SECONDS)
 
 
 @pytest.fixture
-def deadline_billing(monkeypatch):
-    return _billing_client(monkeypatch, get_wall=10, budget_seconds=DEADLINE_BUDGET_SECONDS)
+def stall_billing(monkeypatch):
+    return _billing_client(monkeypatch, get_wall=STALL_GET_WALL_SECONDS, budget_seconds=STALL_BUDGET_SECONDS)
 
 
 @pytest.mark.parametrize('path', [SUBSCRIPTION, PLANS])
-def test_firestore_deadline_is_typed_and_retryable(deadline_billing, path):
-    client, api = deadline_billing
+def test_firestore_deadline_is_typed_and_retryable(billing, path):
+    client, api = billing
     api.batch_get_documents.side_effect = DeadlineExceeded('fixture')
     response = client.get(path)
     assert response.status_code == 503
@@ -165,11 +171,11 @@ def test_firestore_deadline_is_typed_and_retryable(deadline_billing, path):
     assert response.json() == {'detail': {'error': 'billing_read_budget_exhausted', 'retryable': True}}
     assert api.batch_get_documents.call_count == 1
     assert api.batch_get_documents.call_args.kwargs['retry'] is FIRESTORE_NO_RETRY
-    assert 0 < api.batch_get_documents.call_args.kwargs['timeout'] <= DEADLINE_BUDGET_SECONDS
+    assert 0 < api.batch_get_documents.call_args.kwargs['timeout'] <= BILLING_BUDGET_SECONDS
 
 
-def test_handler_returns_inside_wall_if_sdk_does_not_return_in_time(billing):
-    client, api = billing
+def test_handler_returns_inside_wall_if_sdk_does_not_return_in_time(stall_billing):
+    client, api = stall_billing
     release = Event()
     entered = Event()
 
@@ -183,7 +189,7 @@ def test_handler_returns_inside_wall_if_sdk_does_not_return_in_time(billing):
     try:
         response = client.get(SUBSCRIPTION)
         assert entered.is_set()
-        assert time.monotonic() - started < 1.8
+        assert time.monotonic() - started < STALL_GET_WALL_SECONDS - 0.5
         assert response.status_code == 503
         assert response.headers['retry-after'] == '1'
     finally:
@@ -193,7 +199,7 @@ def test_handler_returns_inside_wall_if_sdk_does_not_return_in_time(billing):
 @pytest.mark.parametrize('path', [SUBSCRIPTION, PLANS])
 async def test_stalled_stripe_leaves_database_worker_free(billing, monkeypatch, path):
     client, _ = billing
-    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '1')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '2')
     monkeypatch.setattr(stripe, 'api_key', 'sk_test_fixture')
     monkeypatch.setattr(users, 'get_generic_cache', lambda _: None)
     entered = Event()
@@ -203,7 +209,7 @@ async def test_stalled_stripe_leaves_database_worker_free(billing, monkeypatch, 
     def stall(self, method, url, **kwargs):
         stripe_threads.append(current_thread().name)
         entered.set()
-        release.wait(3)
+        release.wait(4)
         raise requests.exceptions.ReadTimeout('fixture')
 
     monkeypatch.setattr(requests.Session, 'request', stall)
@@ -211,13 +217,13 @@ async def test_stalled_stripe_leaves_database_worker_free(billing, monkeypatch, 
         monkeypatch.setattr(billing_reads, 'db_executor', database_pool)
         response_task = asyncio.create_task(asyncio.to_thread(client.get, path))
         try:
-            assert await asyncio.to_thread(entered.wait, 2)
+            assert await asyncio.to_thread(entered.wait, 3)
             db_thread = await asyncio.wait_for(
                 billing_reads.read_billing_db(lambda: current_thread().name), timeout=0.5
             )
             assert db_thread != stripe_threads[0]
             assert stripe_threads[0].startswith('stripe')
-            response = await asyncio.wait_for(response_task, timeout=2)
+            response = await asyncio.wait_for(response_task, timeout=3)
             assert response.status_code == 503
             assert response.headers['retry-after'] == '1'
             assert response.json() == {'detail': {'error': 'billing_read_budget_exhausted', 'retryable': True}}
@@ -246,7 +252,7 @@ def test_subscription_success_and_every_rpc_uses_the_same_remaining_budget(billi
     budgets, timeouts, retries = zip(*calls)
     assert all(budget is budgets[0] for budget in budgets)
     assert all(retry is FIRESTORE_NO_RETRY for retry in retries)
-    assert 0.5 >= timeouts[0] > timeouts[-1] > 0
+    assert BILLING_BUDGET_SECONDS >= timeouts[0] > timeouts[-1] > 0
     assert budgets[0].docs_scanned == len(calls)
     expected = Path(__file__).with_name('fixtures').joinpath('subscription_before_read_budget.json').read_bytes()
     assert response.content == expected.rstrip(b'\n')
@@ -307,7 +313,7 @@ def test_local_currency_timeout_keeps_the_original_prices(billing, monkeypatch):
     assert response.status_code == 200
     assert response.content == baseline.content
     assert [url.split('?')[0].rsplit('/', 1)[-1] for url, _ in sent] == ['price_month', 'price_year', 'cus_fixture']
-    assert all(0 < sum(timeout) <= 0.5 for _, timeout in sent)
+    assert all(0 < sum(timeout) <= BILLING_BUDGET_SECONDS for _, timeout in sent)
     assert 'currency_options' in sent[0][0]
 
 
