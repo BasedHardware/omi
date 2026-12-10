@@ -16409,6 +16409,18 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Waiting to process';
+
+  @override
+  String get heldAudioWaitingStatus => 'Waiting to process';
+
+  @override
+  String get heldAudioKeptNotice => 'Saved on your phone. Our servers keep it 60 days.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Upgrade to process now';
+
+  @override
   String get cloudHeldAudioBody => 'Process now uses this month\'s minutes, newest first.';
 
   @override
@@ -16431,16 +16443,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nothing is waiting to process';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Waiting for your minutes to renew';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Processes free after your minutes renew on $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Processes free after $date';
   }
 
   @override

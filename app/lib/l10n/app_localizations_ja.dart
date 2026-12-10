@@ -16181,6 +16181,18 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => '処理待ち';
+
+  @override
+  String get heldAudioWaitingStatus => '処理待ち';
+
+  @override
+  String get heldAudioKeptNotice => 'お使いの端末に保存されています。サーバーでは60日間保管されます。';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'アップグレードして今すぐ処理';
+
+  @override
   String get cloudHeldAudioBody => '今すぐ処理すると今月分を使い、新しい録音から順に処理します。';
 
   @override
@@ -16203,16 +16215,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get heldProcessNothingWaiting => '処理待ちの録音はありません';
 
   @override
-  String get onTheWayCloudHeldTitle => '今月の利用分の更新待ち';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '$dateに今月の利用分が更新された後、無料で処理されます';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date以降、無料で処理されます';
   }
 
   @override

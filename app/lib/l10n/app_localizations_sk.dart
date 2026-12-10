@@ -16429,6 +16429,18 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Čaká na spracovanie';
+
+  @override
+  String get heldAudioWaitingStatus => 'Čaká na spracovanie';
+
+  @override
+  String get heldAudioKeptNotice => 'Uložené vo vašom telefóne. Naše servery ju uchovávajú 60 dní.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Inovujte pre okamžité spracovanie';
+
+  @override
   String get cloudHeldAudioBody => 'Spracovanie teraz použije minúty na tento mesiac, najnovšie nahrávky ako prvé.';
 
   @override
@@ -16451,16 +16463,8 @@ class AppLocalizationsSk extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nič nečaká na spracovanie';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Čaká sa na obnovenie minút';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Bezplatne sa spracuje po obnovení minút $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Bezplatné spracovanie po $date';
   }
 
   @override
