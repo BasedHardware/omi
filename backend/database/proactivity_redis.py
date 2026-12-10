@@ -5,16 +5,16 @@ from functools import lru_cache
 from typing import Any
 
 from database import redis_db
-from database.redis_connection import create_shared_redis_client
+from database.redis_connection import create_shared_redis_client, redis_username_kwargs
 
 
 @lru_cache(maxsize=1)
-def _client(host: str, port: int, password: str | None) -> Any:
+def _client(host: str, port: int, password: str | None, username: str) -> Any:
     return create_shared_redis_client(
         host=host,
         port=port,
         password=password,
-        username='default',
+        username=username,
         health_check_interval=30,
         socket_connect_timeout=0.2,
         socket_timeout=0.2,
@@ -24,13 +24,19 @@ def _client(host: str, port: int, password: str | None) -> Any:
 def get_client() -> Any:
     """Use v2 bindings when present; otherwise reuse the host's normal Redis.
 
-    Explicit v2 hosts never inherit the normal store's password or port. Reading
-    settings at the call boundary keeps imports free of new clients or I/O.
+    Explicit v2 hosts never inherit the normal store's password, username or
+    port. Reading settings at the call boundary keeps imports free of new
+    clients or I/O.
     """
     host = os.getenv('PROACTIVITY_REDIS_HOST', '').strip()
     if not host:
         return redis_db.r
-    return _client(host, int(os.getenv('PROACTIVITY_REDIS_PORT', '6379')), os.getenv('PROACTIVITY_REDIS_PASSWORD'))
+    return _client(
+        host,
+        int(os.getenv('PROACTIVITY_REDIS_PORT', '6379')),
+        os.getenv('PROACTIVITY_REDIS_PASSWORD'),
+        redis_username_kwargs('PROACTIVITY_REDIS_').get('username', 'default'),
+    )
 
 
 def set_mentor_sent_at(uid: str, *, app_id: str, ts: int, ttl: int) -> None:

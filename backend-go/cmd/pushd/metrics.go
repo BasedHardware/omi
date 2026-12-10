@@ -22,6 +22,7 @@ const (
 	reasonCapacity       = "capacity"
 	reasonShutdown       = "shutdown"
 	reasonFrameTooLarge  = "frame_too_large"
+	reasonOwnerDeleting  = "owner_deleting"
 )
 
 type metrics struct {

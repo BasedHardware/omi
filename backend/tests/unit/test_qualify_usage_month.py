@@ -19,6 +19,8 @@ from scripts import qualify_usage_month as check
 ROOT = Path(__file__).resolve().parents[3]
 CONFIG = ROOT / 'backend/deploy/runtime_env'
 PATCH = CONFIG / 'pending/usage-month-enable-5.patch'
+# backend and backend-integration already serve the monthly reader at 100; only this surface is still 0.
+PENDING_SERVICES = ('backend-sync-backfill',)
 NOW = datetime(2026, 11, 7, 6, tzinfo=timezone.utc)
 WINDOW = {
     'started_at': '2026-11-07T03:00:00+00:00',
@@ -229,7 +231,7 @@ def test_served_defaults_remain_unchanged(monkeypatch):
         assert lever_percent('usage_month_cache') == lever_percent('usage_month_total') == 0
 
 
-def test_pending_patch_only_proposes_six_monthly_lever_changes(tmp_path):
+def test_pending_patch_only_proposes_the_two_remaining_monthly_lever_changes(tmp_path):
     # Apply only to a disposable copy; the served tree stays byte-for-byte intact.
     destination = tmp_path / 'backend/deploy/runtime_env'
     shutil.copytree(CONFIG, destination)
@@ -237,19 +239,18 @@ def test_pending_patch_only_proposes_six_monthly_lever_changes(tmp_path):
     before = read_yaml(CONFIG / 'prod.overlay.yaml')
     after = read_yaml(destination / 'prod.overlay.yaml')
     services = after['overlay']['cloud_run']['services']
-    for name in check.SERVICES:
+    for name in PENDING_SERVICES:
         desc = services[name]['env']['FIRESTORE_READ_LEVERS']
         levers = json.loads(desc['value'])
         assert levers['usage_month_cache'] == levers['usage_month_total'] == 5
-        expected_monthly = 0 if name == 'backend-sync-backfill' else 100
-        levers.update(usage_month_cache=expected_monthly, usage_month_total=expected_monthly)
+        levers.update(usage_month_cache=0, usage_month_total=0)
         original = before['overlay']['cloud_run']['services'][name]['env']['FIRESTORE_READ_LEVERS']['value']
-        assert levers == json.loads(original)
+        assert levers == json.loads(original)  # an enable from 0: the patch never lowers a served percent
         desc['value'] = original
-    assert after == before  # sync, epochs and every other input are preserved
+    assert after == before  # already-enabled surfaces, sync, epochs and every other input are preserved
 
 
-def test_pending_patch_composes_only_the_six_reviewed_values(tmp_path):
+def test_pending_patch_composes_only_the_two_reviewed_values(tmp_path):
     destination = tmp_path / 'backend/deploy/runtime_env'
     shutil.copytree(CONFIG, destination)
     subprocess.run(['git', 'apply', str(PATCH)], cwd=tmp_path, check=True, capture_output=True)
@@ -258,8 +259,7 @@ def test_pending_patch_composes_only_the_six_reviewed_values(tmp_path):
     served = read_yaml(ROOT / 'backend/deploy/runtime_env.yaml')
     assert monthly_config(before) == monthly_config(served)  # pending patch is never a compose input
     after = compose(base_path=destination / '_base.yaml', runtime_env_dir=destination)
-    # SCA-3120: the prod projection pump derives integration's env, so it follows the patched literal.
-    for service in (*check.SERVICES, 'backend-projection-pump'):
+    for service in PENDING_SERVICES:
         original = before['environments']['prod']['cloud_run']['services'][service]['env']['FIRESTORE_READ_LEVERS']
         candidate = after['environments']['prod']['cloud_run']['services'][service]['env']['FIRESTORE_READ_LEVERS']
         levers = json.loads(candidate['value'])
